@@ -27,7 +27,21 @@ const msg1 = (content = "hi") => [{ role: "user", content }];
 process.env.POSTHOG_TEST_CAPTURE = "1";
 
 // Bare OpenAI-style names map to OpenRouter ids — drop-in SDK compatibility.
-ok(canonicalModel("gpt-4o-mini") === "openai/gpt-4o-mini", "bare gpt name maps to openai/");
+// The ordinary ids below are ones no RETIRING_MODELS entry maps to a
+// successor, so each assertion reads the same on any date; an id that does
+// retire (gpt-4o-mini, 2027-01-14) is read with the retiring clock pinned on
+// each side of its date.
+ok(canonicalModel("gpt-6-luna") === "openai/gpt-6-luna", "bare gpt name maps to openai/");
+{
+  const { setRetiringClockForTest } = await import("../src/tools/llm-gateway-kit.js");
+  try {
+    setRetiringClockForTest(() => Date.parse("2027-01-13T23:59:59Z"));
+    const before = canonicalModel("gpt-4o-mini");
+    setRetiringClockForTest(() => Date.parse("2027-01-14T00:00:00Z"));
+    const after = canonicalModel("gpt-4o-mini");
+    ok(before === "openai/gpt-4o-mini" && after === "openai/gpt-6-luna", `bare gpt-4o-mini maps to openai/gpt-4o-mini the day before its shutdown and to its successor from it (${before}, ${after})`);
+  } finally { setRetiringClockForTest(null); }
+}
 ok(canonicalModel("claude-opus-4") === "anthropic/claude-opus-4", "bare claude name maps to anthropic/");
 ok(canonicalModel("gemini-3.5-flash-lite") === "google/gemini-3.5-flash-lite", "bare gemini name maps to google/");
 ok(canonicalModel("o3-mini") === "openai/o3-mini", "bare o3 name maps to openai/");
@@ -87,8 +101,8 @@ ok(tierFor("poolside/laguna-xs-2.1") === "v1-chat-nano", "laguna-xs (retiring) s
 ok(!tierAllows("v1-chat-premium", "openai/gpt-5.6-luna-pro") || tierFor("openai/gpt-5.6-luna-pro") === "v1-chat-nano", "luna-pro variant still resolves to nano first");
 
 // validateRequest — happy path clamps and passthrough.
-const v = validateRequest({ model: "gpt-4o-mini", messages: msg1(), max_tokens: 999999, temperature: 0.2, stream: false }, "v1-chat");
-ok(v.model === "openai/gpt-4o-mini", "request model canonicalised");
+const v = validateRequest({ model: "gpt-6-luna", messages: msg1(), max_tokens: 999999, temperature: 0.2, stream: false }, "v1-chat");
+ok(v.model === "openai/gpt-6-luna", "request model canonicalised");
 ok(v.max_tokens === TIERS["v1-chat"].maxTokens, "max_tokens clamped to tier cap");
 ok(v.temperature === 0.2, "temperature passed through");
 ok(!("stream" in v), "stream:false dropped from upstream body");
@@ -116,8 +130,8 @@ throws(() => validateRequest({ model: "gpt-4o-mini", messages: Array.from({ leng
 // the allowlist as before.
 {
   const rej = (m) => { try { validateRequest({ model: m, messages: msg1() }, "v1-chat"); return null; } catch (e) { return e; } };
-  const on = rej("openai/gpt-4o-mini:online");
-  ok(on?.statusCode === 400 && /:online/.test(on.message) && /grounded/.test(on.message) && !/billed/.test(on.message) && /openai\/gpt-4o-mini"/.test(on.message), `":online" refused with a self-explaining 400 naming the plain id (${on?.message})`);
+  const on = rej("openai/gpt-6-luna:online");
+  ok(on?.statusCode === 400 && /:online/.test(on.message) && /grounded/.test(on.message) && !/billed/.test(on.message) && /openai\/gpt-6-luna"/.test(on.message), `":online" refused with a self-explaining 400 naming the plain id (${on?.message})`);
   const ba = rej("openai/gpt-4o-mini:batch");
   ok(ba?.statusCode === 400 && /:batch/.test(ba.message) && /asynchronous/.test(ba.message), `":batch" refused with a self-explaining 400 (${ba?.message})`);
   ok(rej("openai/gpt-4o-mini:nitro") === null, "routing-only variant :nitro still admitted");
@@ -515,7 +529,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     const v = validateRequest({ messages: msg1("hello"), quality: "best" }, "v1-chat-auto");
     ok(v.quality === undefined, "quality never rides to the upstream body");
   }
-  ok(validateRequest({ model: "gpt-4o-mini", messages: msg1() }, "v1-chat-auto").model === "openai/gpt-4o-mini", "explicit ranked model honored on the auto tier");
+  ok(validateRequest({ model: "gpt-6-luna", messages: msg1() }, "v1-chat-auto").model === "openai/gpt-6-luna", "explicit ranked model honored on the auto tier");
   throws(() => validateRequest({ model: "openai/gpt-4o", messages: msg1() }, "v1-chat-auto"), "/v1/pro/chat/completions", "off-ranking model still self-corrects to its home tier");
   {
     const v = validateRequest({ messages: msg1(), max_tokens: 99999 }, "v1-chat-auto");
@@ -524,7 +538,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
 
   // Ordering lock: the auto tier is listed LAST, so tierFor keeps resolving
   // explicit models to their pre-existing home tiers.
-  ok(tierFor("openai/gpt-4o-mini") === "v1-chat", "tierFor: gpt-4o-mini's home stays the base tier");
+  ok(tierAllows("v1-chat-auto", "qwen/qwen3.8-flash") && tierFor("qwen/qwen3.8-flash") === "v1-chat", "tierFor: qwen3.8-flash (also on auto) keeps the base tier as its home");
   ok(tierFor("deepseek/deepseek-chat") === "v1-chat-nano", "tierFor: deepseek-chat's home stays the nano tier");
 
   // Handler: routed request uses the category ranking as the failover chain
@@ -552,9 +566,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   ok(calls.join(",") === AUTO_RANKINGS.fast.code[0], `fast band serves its own ranking head (got ${calls.join(",")})`);
 
   calls.length = 0;
-  const explicit = await auto.handler({ model: "gpt-4o-mini", messages: msg1(), max_tokens: 5 });
+  const explicit = await auto.handler({ model: "gpt-6-luna", messages: msg1(), max_tokens: 5 });
   ok(explicit.agent402_router === undefined, "explicit-model requests carry no router annotation");
-  ok(calls.join(",") === "openai/gpt-4o-mini", `explicit model goes straight upstream (got ${calls.join(",")})`);
+  ok(calls.join(",") === "openai/gpt-6-luna", `explicit model goes straight upstream (got ${calls.join(",")})`);
   globalThis.fetch = realFetch;
   delete process.env.OPENROUTER_API_KEY;
 
@@ -1132,7 +1146,7 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   const big = worstCaseUpstreamCost({ model: "google/gemini-3.5-flash-lite", messages: [{ role: "user", content: "x ".repeat(8000) }], max_tokens: 1024 }, g);
   ok(big.totalUsd <= g.price * MARGIN, `largest grounded call (16k chars in on the priciest ranked model, 1024 out, 5 results) stays under the margin bound`);
   ok(pck("v1-chat-grounded", { messages: msg1(), cache: true }) === null, "grounded answers are never cacheable (the web moves)");
-  ok(tierFor("openai/gpt-4o-mini") === "v1-chat" && tierFor("google/gemini-3.5-flash-lite") !== "v1-chat-grounded", "grounded is listed last: explicit models still resolve to their home tiers");
+  ok(tierFor("qwen/qwen3.8-flash") === "v1-chat" && tierFor("google/gemini-3.5-flash-lite") !== "v1-chat-grounded", "grounded is listed last: explicit models still resolve to their home tiers");
   process.env.OPENROUTER_API_KEY = "test-key";
   const realFetch = globalThis.fetch;
   let seen = null;
@@ -1222,10 +1236,10 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     const solDefault = worstCaseUpstreamCost({ model: "openai/gpt-6.2-sol", messages: msg1(), max_tokens: 64 }, premium);
     ok(sol.cost.prompt === Math.min(rs.prompt * 3, premium.maxPrice.prompt) && sol.cost.completion === Math.min(rs.completion * 3, premium.maxPrice.completion) && solDefault.cost.prompt === Math.min(rs.prompt, premium.maxPrice.prompt), "gpt-6.2-sol at priority on premium is priced at three times its row (under the tier's bound); a default call at the row");
   }
-  // Refused where it would breach: a 20k-char CJK prompt on gpt-4o clears the
+  // Refused where it would breach: a 20k-char CJK prompt on gpt-6.1-sol clears the
   // budget at the default rate (output clamped) and busts it at priority - a
   // 400 before any spend, never a loss-making call.
-  const cjk = { model: "openai/gpt-4o", messages: msg1("漢".repeat(20000)), max_tokens: 4096 };
+  const cjk = { model: "openai/gpt-6.1-sol", messages: msg1("漢".repeat(20000)), max_tokens: 4096 };
   const okDefault = validateRequest(cjk, "v1-chat-pro");
   ok(okDefault.max_tokens < 4096 && worstCaseUpstreamCost(okDefault, pro).totalUsd <= pro.price * MARGIN, "control: the same body at the default tier is accepted with max_tokens clamped under the margin bound");
   throws(() => validateRequest({ ...cjk, service_tier: "priority" }, "v1-chat-pro"), "Input is too large", "the same body at priority is refused 400 (input alone over the margin budget at the priority rate)");
@@ -1594,8 +1608,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     const inList = T[slug].prefixes.some((p) => expect === p || expect.startsWith(p.endsWith("/") ? p : p + "-") || expect === p);
     ok(inList || (tierFor(expect) !== slug && T[tierFor(expect)].price <= T[slug].price), `${slug}: the default is inside the tier's own allowlist, or named it keeps a cheaper home (${tierFor(expect)})`);
   }
-  const explicit = vr({ model: "openai/gpt-4o-mini", messages: [{ role: "user", content: "hi" }], max_tokens: 16 }, "v1-chat", { clamp: false });
-  ok(explicit.model === "openai/gpt-4o-mini" && explicit.__defaultedModel === undefined, "an explicit model is never marked as defaulted");
+  const explicit = vr({ model: "qwen/qwen3.8-flash", messages: [{ role: "user", content: "hi" }], max_tokens: 16 }, "v1-chat", { clamp: false });
+  ok(explicit.model === "qwen/qwen3.8-flash" && explicit.__defaultedModel === undefined, "an explicit model is never marked as defaulted");
   const routed = vr({ messages: [{ role: "user", content: "hi" }], max_tokens: 16 }, "v1-chat-auto", { clamp: false });
   ok(routed.__defaultedModel === undefined, "the auto tier routes; it does not default");
   // model "default" names no model: served as the tier default, not refused
@@ -1811,8 +1825,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     }
     // control: an explicit model on its own route is untouched
     seen = [];
-    const plain = await byS("v1-chat").handler({ model: "openai/gpt-4o-mini", messages: m }, reqAt(TIERS["v1-chat"].price));
-    ok(plain.agent402_router === undefined && plain.agent402_tier === undefined && seen[0]?.model === "openai/gpt-4o-mini", "control: an explicit base model on the base route is served as before");
+    const plain = await byS("v1-chat").handler({ model: "qwen/qwen3.8-flash", messages: m }, reqAt(TIERS["v1-chat"].price));
+    ok(plain.agent402_router === undefined && plain.agent402_tier === undefined && seen[0]?.model === "qwen/qwen3.8-flash", "control: an explicit base model on the base route is served as before");
   } finally { globalThis.fetch = realFetch; delete process.env.OPENROUTER_API_KEY; }
 }
 
@@ -1847,7 +1861,14 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     ok(b.model === use && b.__substitutedFrom === id && !Object.keys(b).includes("__substitutedFrom"), `${id}: served as ${use}, the requested id carried non-enumerably for the reply`);
     K.setRetiringClockForTest(null);
   }
-  ok(!K.modelCostRows().some(([p]) => Object.hasOwn(RETIRING_MODELS, p) && !K.retirementPending(RETIRING_MODELS[p])), "no cost row prices a retiring id (a scheduled one keeps its row until its date)");
+  // Read as of a fixed day the table was checked against (rows only ever
+  // leave), so the check holds on any date: a scheduled entry's row is kept
+  // until its date, and the loop above proves a retired id is served (and so
+  // priced) as its successor from that date whether or not its row is left.
+  {
+    const TABLE_CHECKED = Date.parse("2026-12-16T00:00:00Z");
+    ok(!K.modelCostRows().some(([p]) => Object.hasOwn(RETIRING_MODELS, p) && !K.retirementPending(RETIRING_MODELS[p], TABLE_CHECKED)), "no cost row prices a retiring id (a scheduled one keeps its row until its date)");
+  }
   // gemini-4-argon retired 2026-12-15: its served-as-itself rows (flex and
   // reasoning efforts) left with the date, and a caller naming it, bare or
   // with a routing variant, is served by gemini-4-neon in the same shape.
@@ -1884,8 +1905,9 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     K.setRetiringClockForTest(() => Date.parse("2027-01-14T00:00:00Z"));
     const dated = validateRequest({ model: "openai/gpt-4o-2024-08-06", messages: m1 }, "v1-chat-pro");
     ok(dated.model === "openai/gpt-6.1-terra" && dated.__substitutedFrom === "openai/gpt-4o-2024-08-06", "a dated snapshot follows its family id onto the successor, the requested snapshot named");
-    K.setRetiringClockForTest(null);
+    K.setRetiringClockForTest(() => Date.parse("2027-01-13T23:59:59Z"));
     ok(validateRequest({ model: "openai/gpt-4o-2024-08-06", messages: m1 }, "v1-chat-pro").model === "openai/gpt-4o-2024-08-06", "before the date a dated snapshot is served as asked");
+    K.setRetiringClockForTest(null);
   }
   // Claude Sonnet 4.5 retires 2026-11-30: a stock Anthropic client's dated id
   // is served as itself until the day, then by claude-sonnet-5.5, the swap named.

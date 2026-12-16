@@ -110,7 +110,20 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
   ok(sent.at(-1).model === "gpt-6-luna" && sent.at(-1).reasoning_effort === "low", "llm: gpt-6-luna by id gets reasoning_effort low by default");
   await pro.handler({ model: "gpt-6.1-sol", messages: m, reasoning_effort: "high" });
   ok(sent.at(-1).reasoning_effort === "high", "llm-pro: a buyer reasoning_effort rides through on a reasoning model");
-  await assert.rejects(llm.handler({ model: "gpt-4o-mini", messages: m, reasoning_effort: "low" }), /not supported by gpt-4o-mini/);
+  // gpt-4o-mini is not a reasoning model while it is served as itself, so a
+  // buyer effort is refused the day before its 2027-01-14 shutdown; from that
+  // day it is served as gpt-6-luna, which takes the effort. The clock is
+  // pinned on each side, so this reads the same on any date.
+  {
+    const realNow = Date.now;
+    try {
+      Date.now = () => Date.parse("2027-01-13T23:59:59Z");
+      await assert.rejects(llm.handler({ model: "gpt-4o-mini", messages: m, reasoning_effort: "low" }), /not supported by gpt-4o-mini/);
+      Date.now = () => Date.parse("2027-01-14T00:00:00Z");
+      await llm.handler({ model: "gpt-4o-mini", messages: m, reasoning_effort: "low" });
+      ok(sent.at(-1).model === "gpt-6-luna" && sent.at(-1).reasoning_effort === "low", "llm: from 2027-01-14 gpt-4o-mini with reasoning_effort is served as gpt-6-luna, the effort sent");
+    } finally { Date.now = realNow; }
+  }
   await assert.rejects(pro.handler({ model: "gpt-6.1-sol", messages: m, reasoning_effort: "ultra" }), /must be one of/);
   n += 2;
   const before = Date.parse("2027-01-13T23:59:59Z"), on = Date.parse("2027-01-14T00:00:00Z");
