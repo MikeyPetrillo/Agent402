@@ -71,7 +71,9 @@ try {
   // Its controls: a page's other parts, a pdf's page, a json fetch, an agent card, a page in a browser.
   for (const [q, want] of [["get page speed", "page-speed"], ["page speed", "page-speed"], ["load time of a page", "page-speed"], ["page change", "page-change"], ["watch a page for changes", "page-change"],
     ["page images", "page-images"], ["get images from a page", "page-images"], ["pdf page", "pdf"], ["split pdf pages", "pdf-extract-pages"], ["fetch json", "fetch-json"],
-    ["a2a card", "a2a-card-fetch"], ["fetch an a2a agent card", "a2a-card-fetch"], ["grab favicon", "favicon-grab"], ["render a page", "render"], ["open a page in a headless browser", "browser-session"]]) {
+    ["a2a card", "a2a-card-fetch"], ["fetch an a2a agent card", "a2a-card-fetch"], ["grab favicon", "favicon-grab"], ["render a page", "render"], ["open a page in a headless browser", "browser-session"],
+    // The reader's phrase with another job's word in the same ask: that job leads.
+    ["fetch the page then summarize it", "summarize"], ["fetch a page then take a screenshot", "screenshot"]]) {
     const f = await findTop(q);
     ok(f === want, `CONTROL find "${q}" -> ${want} (got ${f})`);
   }

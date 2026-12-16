@@ -203,7 +203,9 @@ for (const q of ["fetch a page", "grab a page", "load a page", "get a page", "op
 }
 for (const q of ["get page speed", "page speed", "load time of a page", "page change", "watch a page for changes", "page images", "get images from a page", "pdf page", "fetch json",
   "fetch json from an api", "next page of results", "get the next page of results", "landing page", "build a landing page", "fetch an a2a agent card", "load a page in a browser",
-  "open a page in a headless browser", "render a page", "get page title", "fetch a page and summarize it", "", "page", "fetch", null, undefined, { toString: 1 }]) {
+  "open a page in a headless browser", "render a page", "get page title", "fetch a page and summarize it",
+  // The phrase stands (bounded) but the ask holds another job's word.
+  "fetch the page then summarize it", "fetch a page then take a screenshot", "", "page", "fetch", null, undefined, { toString: 1 }]) {
   ok(boundedPhraseNames(q) === null, `${JSON.stringify(q) ?? String(q)} asks for no tool whole`);
 }
 {
