@@ -520,7 +520,9 @@ for (const [label, [handler, input]] of Object.entries(largest)) {
 // minutes later for a caller that may have left.
 {
   const slow = validatePptx(largest["pptx-create (100 slides with full tables)"][1]);
-  const blockers = Array.from({ length: OFFICE_POOL_MAX }, () => runOfficeOp("pptx", slow));
+  // The blockers only hold the builders; a deadline of their own longer than
+  // the default keeps a slow host from killing them, which is not under test.
+  const blockers = Array.from({ length: OFFICE_POOL_MAX }, () => runOfficeOp("pptx", slow, { timeoutMs: 120_000 }));
   const t0 = performance.now();
   let got = null;
   try { await runOfficeOp("xlsx", validateXlsx({ rows: [["queued"]] }), { timeoutMs: 20 }); got = { statusCode: 200 }; }

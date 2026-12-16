@@ -122,7 +122,7 @@ for (const [name, list] of [["TODAY", TODAY], ["UNSHIFTABLE", UNSHIFTABLE]]) {
 // The suites this branch adds or changes with a literal ISO date, against the
 // merge base with main (HEAD's first parent on main), run shifted too, so a
 // new suite that would rot fails in the change that adds it.
-const git = (...a) => execFileSync("git", ["-c", "core.quotepath=off", ...a], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (...a) => execFileSync("git", ["-c", "core.quotepath=off", ...a], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
 function baseRef() {
   if (process.env.DATE_ROT_BASE) return git("rev-parse", "--verify", "--quiet", "--end-of-options", `${process.env.DATE_ROT_BASE}^{commit}`);
@@ -152,7 +152,10 @@ function changedDated() {
 const isDated = (file) => { try { return DATED_RE.test(readFileSync(join(ROOT, file), "utf8")); } catch { return false; } };
 const all = process.env.DATE_ROT_ALL === "1";
 const targets = new Map(RUNS.map((r) => [r.file, r.why]));
-for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (!TODAY[f] && !UNSHIFTABLE[f] && !targets.has(f)) targets.set(f, all ? "a dated suite" : `adds a literal date against ${base.slice(0, 9)}`);
+// This guard never runs itself shifted: a copy would start its own shifted
+// runs, each starting more, until the host runs out of memory.
+const SELF = "scripts/test-date-rot.js";
+for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (f !== SELF && !TODAY[f] && !UNSHIFTABLE[f] && !targets.has(f)) targets.set(f, all ? "a dated suite" : `adds a literal date against ${base.slice(0, 9)}`);
 // Each suite runs 40 days ahead (the next month or two), 400 days ahead (a
 // fixture's year, a fiscal year, a yearly window) and on 3 January next (the
 // year's first days, where a window counted back from today needs two earlier
@@ -160,6 +163,7 @@ for (const f of (all ? [...inLanes].filter(isDated) : changedDated())) if (!TODA
 const AHEAD = [...new Set([SHIFT_DAYS, 400, daysToYearStart()])];
 console.log(`# ${targets.size} suites shifted ${AHEAD.map((d) => `+${d}`).join(", ")} days (${RUNS.length} named, ${targets.size - RUNS.length} ${all ? "dated" : "changed and dated"}; base ${base ? base.slice(0, 9) : "none"})`);
 
+ok(!targets.has(SELF), "the guard is never one of its own shifted runs");
 const CONCURRENCY = Math.max(1, Number(process.env.DATE_ROT_CONCURRENCY) || 3);
 const queue = [...targets].flatMap(([file, why]) => AHEAD.map((days) => ({ file, why, days })));
 const results = [];
