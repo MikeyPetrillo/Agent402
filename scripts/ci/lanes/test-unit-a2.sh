@@ -73,6 +73,8 @@ t node scripts/test-timsort-steps.js
 # @step 3: Shared limits (REAL redis: the counter primitive on both backends, two Redis instances read one count, a store that does not answer is a miss and never an exception; then two servers and two control replicas on one Redis: a breaker, a money guard and a budget counted on A refuse on B, an operator session minted on A is honoured and revoked on B, the judge's token ceiling and a wallet's in-flight runs are summed across A and B)
 t node scripts/test-shared-limits.js
 t node scripts/test-shared-limits-crossprocess.js
+# The operator wrong-credential and sign-in form budgets hold across servers and restarts on one Redis, and a server whose Redis does not answer counts on its own (REAL redis)
+t node scripts/test-operator-budget-shared.js
 # A flood of failed credits keys keeps one fixed counter per client on the store (REAL redis).
 t node scripts/test-credits-badkey-redis.js
 # MPP session payments with their channel state on a REAL redis (every scenario of the offline suite, the restart through a new store instance)

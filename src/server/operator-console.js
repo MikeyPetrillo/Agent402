@@ -64,14 +64,19 @@ const loginCredentialOf = (token) => {
 };
 app.post("/__operator/login", async (req, res) => {
   const ip = (req.ip || req.socket.remoteAddress || "?").trim();
-  if (limitedWithRetryAfter(res, operatorLoginLimiter.check(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
-  if (req.body && typeof req.body === "object" && Object.hasOwn(req.body, "passkey")) return passkeyLogin(req, res, ip);
+  // Peek, compare, then charge a wrong token only: a correct token sign-in
+  // never spends the budget, and past it no credential is compared at all.
+  if (limitedWithRetryAfter(res, operatorLoginLimiter.peek(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
+  // Every passkey request (its options issue a challenge) spends the budget.
+  if (req.body && typeof req.body === "object" && Object.hasOwn(req.body, "passkey")) { operatorLoginLimiter.check(ip); return passkeyLogin(req, res, ip); }
   const token = typeof req.body?.token === "string" ? req.body.token : "";
   const opened = loginCredentialOf(token);
   await passkeysReady();
   await refreshPasskeys();
-  if (passkeysRequired()) { noteOperatorAuthFailure(req, "fail-login", opened?.label || null); return res.status(403).json({ ok: false, error: "sign in with a passkey", passkey: true }); }
-  if (!opened) { noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  // With a passkey registered a token is answered alike, right or wrong, and
+  // spends the budget alike, so neither the answer nor the count tells them apart.
+  if (passkeysRequired()) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login", opened?.label || null); return res.status(403).json({ ok: false, error: "sign in with a passkey", passkey: true }); }
+  if (!opened) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
   noteOperatorAccess("sign-in", { ip, actor: opened.label });
   // A correct root token supersedes whatever failures this IP has accumulated.
   // Without this the operator can lock themselves out with no way back: an

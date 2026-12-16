@@ -847,6 +847,7 @@
     "PAYAI_FACILITATOR_URL": "URL of the same fallback facilitator.",
     "PAID_ANSWER_CONTRACT": "The paid answer contract (src/paid-answer-contract.js): on (exactly) states each listed tool's required answer fields in its 402 and the connector, and answers 502 (sent through the CDN as 503 with originalStatus) instead of an answer that misses one; off by default.",
     "PAYMENT_GUIDE_402": "First-contact 402 payment guide block; on unless set to off.",
+    "PAYMENT_LOCAL_SIGNATURE_CHECK": "Set to off to stop the refused-credential gate recovering an x402 EVM payment's signature before any facilitator call; such a payment is then read as unchecked (src/refused-credential-gate.js).",
     "PAYMENT_NETWORKS": "Comma list of networks offered in each 402; the primary NETWORK is always first.",
     "PAYMENT_REQUIRED_BODY": "Payment required body.",
     "PAYMENT_REQUIRED_COMPACT": "Payment required compact.",

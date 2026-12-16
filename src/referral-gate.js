@@ -1039,7 +1039,9 @@ export function createLineSampler({ perMinute = 20, now = Date.now, print = () =
  * @param {(req) => void} [o.isolate]          keep this run out of the direct routes' money guards
  * @param {(req, endsAtMs) => void} [o.presentWindow]  present the run's deadline as its payment window
  * @param {(ms, fn) => any} [o.withCeiling]    run fn with handler budgets capped at ms
- * @param {{limited, note}} [o.credentialLimiter]  the refused-credential limiter
+ * @param {{limited, note, payerLimited?, notePayer?}} [o.credentialLimiter]  the refused-credential limiter:
+ *   limited/note on the client address for credentials that fail a local check,
+ *   payerLimited/notePayer on the payer wallet for signed payments refused at the facilitator
  * @param {() => ({active: boolean, leftMs: number})} [o.draining]
  * @param {(tx, payer, slug) => number} [o.saleBooked]  how many sales stand for this payer and slug under this transaction
  * @param {(req) => void} [o.onSettledSale]    a settled sale by this client (paid-client allowance)
@@ -2759,11 +2761,18 @@ export function createReferralGate({
     }
     // A payment is taken on GET and POST only (a HEAD answer has no body to deliver).
     if (req.method !== "GET" && req.method !== "POST") { res.setHeader("Allow", "GET, POST"); return res.status(405).json({ error: "A paid call is a GET or a POST. Nothing was charged.", tool: def.slug }); }
-    if (credentialLimiter?.limited(req)) {
-      res.setHeader("Retry-After", "60");
-      return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
-    }
-    const refuseCredential = (reason) => { counters.refused++; credentialLimiter?.note(req); return refusePayment(res, reason); };
+    // The address count refuses only what could not be a real payment: a
+    // credential that fails a local check below reads 429 once its address
+    // is past the budget. One that passes every local check is never refused
+    // by the address; a refusal of it is counted against its payer, and past
+    // that wallet's budget its next payment reads 429 (credentialLimiter.payer*).
+    const refuseCredential = (reason) => {
+      if (credentialLimiter?.limited(req)) {
+        res.setHeader("Retry-After", "60");
+        return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
+      }
+      counters.refused++; credentialLimiter?.note(req); return refusePayment(res, reason);
+    };
 
     const payment = decodePaymentHeader(raw);
     if (!payment) return refuseCredential("invalid_request");
@@ -2775,6 +2784,10 @@ export function createReferralGate({
     // server: a forged one costs nothing outbound. A signature that is not an
     // ECDSA one by `from` (a contract wallet's) is not taken on this route.
     if (!(await isLocalReceiveSignature(auth, signature))) { counters.signatureRefused++; return refuseCredential("invalid_exact_evm_payload_signature"); }
+    if (credentialLimiter?.payerLimited?.(payer)) {
+      res.setHeader("Retry-After", "60");
+      return res.status(429).json({ error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 });
+    }
 
     const key = referralReplayKey(auth);
     const digest = createHash("sha256").update(`${signature.toLowerCase()}\n${lc(auth.to)}\n${auth.value}\n${auth.validAfter}\n${auth.validBefore}`).digest("hex");
@@ -3022,7 +3035,8 @@ export function createReferralGate({
         verifyAccepted();
         counters.verifyRefused++;
         refusalLog.line(`verify refused ${def.slug} payer=${shortPayer(payer)} reason=${v.ok ? "payer_mismatch" : v.reason} status=${v.status}`);
-        credentialLimiter?.note(req);
+        // Signed by this payer and refused at the facilitator: its wallet's count, never the address's.
+        if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer); else credentialLimiter?.note(req);
         return refusePayment(res, v.ok ? "invalid_payment" : (v.reason || "invalid_payment"), { retryable: v.retryable });
       }
       noteAnswered("verify");

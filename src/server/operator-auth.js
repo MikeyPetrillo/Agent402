@@ -17,6 +17,7 @@ import { noteOperatorAccess } from "../operator-access-record.js";
 import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_PER_HOUR, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR } from "../operator-attempt-limits.js";
 import { OP_SESSION_ID_RE, actorAllows, actorLabel, actorOfToken, legacyOperatorTokenAccepted, noteLegacyTokenUse, operatorActors, requestPath, sessionBindingOf, sessionIdFor } from "../operator-actors.js";
 import { passkeySessionLive, passkeysReady, passkeysRequired } from "../operator-passkeys.js";
+import { createSharedFailureBudget } from "../shared-failure-budget.js";
 
 export function createOperatorAuth(ctx) {
 const { BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie } = ctx;
@@ -141,6 +142,12 @@ async function syncOperatorSession(req) {
   // A session another container minted is judged only once the passkey store
   // was read (until then every non-passkey session is refused, fail closed).
   await passkeysReady();
+  // The address's wrong-credential holds first (src/shared-failure-budget.js):
+  // a budget spent on another container, or before a restart, is read here,
+  // so the gate's peek below and every gate after it refuse it unread.
+  if (getOperatorToken(req) || readCookie(req, OPERATOR_COOKIE)) await refreshOperatorAttempts(operatorAttemptIp(req));
+  // The sign-in form's own budget, read before the form compares a token.
+  if (req.method === "POST" && req.path === "/login") await operatorLoginLimiter.refresh(operatorAttemptIp(req));
   const sid = readCookie(req, OPERATOR_COOKIE);
   if (!sid || !OP_SID_RE.test(sid)) return;
   if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return;
@@ -247,8 +254,16 @@ function operatorWriteRefused(req) {
 // and _PER_HOUR wrong credentials. Both count wrong credentials only, so the
 // right token spends neither, however busy the guessing; an address that
 // guessed is slowed, and a correct sign-in at the sign-in form clears it.
-const operatorAttemptBase = createRateLimiter("operator-attempt", { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR });
-const operatorAttemptTight = createRateLimiter("operator-attempt-elevated", { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR });
+//
+// SHARED. Both budgets are kept in the shared store as well (Redis, through
+// src/shared-failure-budget.js): wrong credentials counted on one container,
+// or before a deploy, hold the address on every container after it. Each
+// container still counts on its own first, and decides on that count alone
+// while the store does not answer.
+const operatorAttemptBase = createSharedFailureBudget("opattempt", createRateLimiter("operator-attempt", { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR }), { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR, control: "operator-attempt" });
+const operatorAttemptTight = createSharedFailureBudget("opattempt-tight", createRateLimiter("operator-attempt-elevated", { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR }), { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR, control: "operator-attempt" });
+/** Read an address's shared holds into this process (a no-op without the store; never rejects). */
+const refreshOperatorAttempts = (ip) => Promise.all([operatorAttemptBase.refresh(ip), operatorAttemptTight.refresh(ip)]);
 const operatorGuessingElevated = () => operatorAuthStatus(false).status === "elevated";
 // The one budget every reader consults (peek), charges (check) and clears
 // (reset): the per-address one, and the tighter one while guessing is elevated.
@@ -381,8 +396,11 @@ const reqIsHttps = (req) =>
 // check would say otherwise (audit R-12).
 const IS_PROD = process.env.NODE_ENV === "production";
 const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
-// Rate-limit operator login so the root token can't be brute-forced.
-const operatorLoginLimiter = createRateLimiter("operator-login", { perMin: 5, perHour: 30 });
+// Rate-limit operator login so the root token can't be brute-forced. Only a
+// wrong token spends it (the form peeks, compares, then charges a miss), and
+// it is kept in the shared store like the attempt budgets above.
+const OPERATOR_LOGIN_PER_MIN = 5, OPERATOR_LOGIN_PER_HOUR = 30;
+const operatorLoginLimiter = createSharedFailureBudget("oplogin", createRateLimiter("operator-login", { perMin: 5, perHour: 30 }), { perMin: OPERATOR_LOGIN_PER_MIN, perHour: OPERATOR_LOGIN_PER_HOUR, control: "operator-login" });
 // @inline-end
 return { operatorActorOf, operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
 }

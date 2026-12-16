@@ -73,6 +73,31 @@ Operations:
   of the credential that made it, and every passkey enrollment, removal,
   sign-in and refused sign-in.
 
+### 2026-12-16 (Refused credentials)
+Security:
+- An x402 payment in the EVM exact scheme on a priced route is read here
+  before any settlement provider is asked: one whose fields, payee, amount,
+  validity window or signature fail is answered the route's 402 with the
+  reason as its hint and counted against its address, and past that address's
+  budget such a payment answers 429 with Retry-After. A payment that passes
+  these checks is never refused for its address; one the settlement provider
+  then refuses is counted against its paying wallet, and past that wallet's
+  budget its next payment answers 429. A request with no payment is a price
+  check as before.
+- The operator credential budgets and the operator sign-in form's budget are
+  kept in the shared store: an address that spent one on one server, or before
+  a restart, is held on every server; a server whose store does not answer
+  counts on its own. A correct sign-in clears its address on every server.
+- The operator sign-in form counts only wrong tokens: a correct sign-in never
+  spends its budget, and past the budget no token is compared.
+Operations:
+- The status probe's own token, at 32 characters or more, is still compared
+  from an address whose operator credential budget is spent, so wrong
+  credentials from others on the same address do not hold the probe back; a
+  wrong value compared there is counted against a probe budget of its own per
+  address, past which nothing is compared, and the operator token is not
+  compared from an address whose budget is spent.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",

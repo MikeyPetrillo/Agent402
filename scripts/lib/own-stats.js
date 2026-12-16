@@ -24,6 +24,7 @@
 // ownStoreEnv() (./own-stores.js) and bootServer() (./boot-server.js) name
 // their own directory for the server they boot and take precedence there.
 // scripts/test-stats-store-hygiene.js keeps every suite on one of these.
+import "./local-signature-check.js"; // stub facilitators take made-up signatures (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

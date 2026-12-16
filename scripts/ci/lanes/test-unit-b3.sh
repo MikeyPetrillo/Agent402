@@ -36,7 +36,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (52 scripts, one process each)
+# @step 2: Offline suites (53 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -84,6 +84,8 @@ t node scripts/test-thin-canonical.js
 t node scripts/test-operator-auth.js
 # Repeated wrong credentials (operator token and login, credits keys, connector tokens and code exchange, wallet sign-in, seller owner proof) are slowed or refused after a stated count keyed past the address where an identity exists, and a correct caller elsewhere is still served; the caps are printed (port-0 boots - offline)
 t node scripts/test-repeated-signins.js
+# Refused payment credentials on every priced route: junk PAYMENT-SIGNATURE, X-PAYMENT and Authorization Payment headers read 429 past the per-address budget and stop reaching the facilitator; a payment that verifies never spends it (paid boot, stub facilitator, offline)
+t node scripts/test-refused-credential-throttle.js
 # The operator access record: wrong credentials, sign-ins, sign-outs and operator writes kept 90 days with the client as a keyed hash, no token or session material, a bounded row count that drops failures first, and a daily prune (offline)
 t node scripts/test-operator-access-record.js
 # The sign-in record: buyer sign-ins on the balance page, the connector and wallet sign-in, and the grants and credits keys revoked, kept 90 days under keyed digests of the client and the account, bounded with refused rows shed first, a daily prune, read on an operator route (offline; boots a FREE_MODE server)
