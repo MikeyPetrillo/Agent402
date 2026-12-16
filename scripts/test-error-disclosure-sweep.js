@@ -40,7 +40,8 @@ import { fileURLToPath } from "node:url";
 import { bootServer } from "./lib/boot-server.js";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
 import { scanTree } from "./lib/env-reads.js";
-import { faultAnswerText, FAULT_TEXT } from "../src/tools/redact.js";
+import { faultAnswerText, holdsInternalDetail, FAULT_TEXT, FAULT_TEXT_SCAN_MAX } from "../src/tools/redact.js";
+import { URL_INPUT_MAX_CHARS } from "../src/url-input-cap.js";
 import { leastOurs, bound } from "./lib/ours-clock.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -166,12 +167,15 @@ for (const [text, kept, why] of [
   ["STATE_DATABASE_URL is not reachable", false, "a setting's name"],
 ]) ok((faultAnswerText(text) === text) === kept && (kept || faultAnswerText(text) === FAULT_TEXT), `a 5xx answers ${kept ? "unchanged" : "the fixed text for"} ${why}`);
 
-// ---- 0b. the rule costs time linear in the text ----------------------------
+// ---- 0b. the rule costs time linear in the text, and reads a bounded prefix --
 // A fault's message can carry the caller's whole input (a skill's failed step
 // quotes a 20,000-character dotted name), so every pattern is timed on the
-// shapes scripts/test-redos-free-tier.js sends, at twice its length. The
-// control: the quadratic pattern this rule once held (a name run before
-// ".internal") is over the same bound on the same text, so the timer reads it.
+// shapes scripts/test-redos-free-tier.js sends, at twice its length, read
+// whole (holdsInternalDetail, the patterns themselves). The control: the
+// quadratic pattern this rule once held (a name run before ".internal") is over
+// the same bound on the same text, so the timer reads it. On top of that the
+// answer rule reads no message past FAULT_TEXT_SCAN_MAX characters: a longer
+// one is the fixed text unread, so no future pattern can scale with input.
 {
   const N = 40_000;
   const shapes = {
@@ -184,7 +188,7 @@ for (const [text, kept, why] of [
   let worst = { ms: 0, name: "" };
   for (const [name, shape] of Object.entries(shapes)) {
     for (const text of [shape, `step failed for ${shape}: lookup refused`]) {
-      const { ms } = leastOurs(() => faultAnswerText(text), { enough: LIMIT.ms / 4 });
+      const { ms } = leastOurs(() => holdsInternalDetail(text), { enough: LIMIT.ms / 4 });
       if (ms > worst.ms) worst = { ms, name };
     }
   }
@@ -192,8 +196,23 @@ for (const [text, kept, why] of [
   const quadratic = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i;
   const control = leastOurs(() => quadratic.test(shapes.aDot), { attempts: 1 });
   ok(control.ms > LIMIT.ms, `the control: the earlier quadratic pattern is over the bound on the same text (${control.ms.toFixed(1)} ms)`);
-  ok(faultAnswerText(`getaddrinfo ENOTFOUND ${shapes.aDot}`) !== FAULT_TEXT && faultAnswerText(`connect to ${shapes.aDot.slice(0, 200)}db.internal failed`) === FAULT_TEXT,
-    "a long dotted name is answered unchanged, and one that ends in an internal host is answered the fixed text");
+  const longName = shapes.aDot.slice(0, FAULT_TEXT_SCAN_MAX - 100);
+  ok(faultAnswerText(`getaddrinfo ENOTFOUND ${longName}`) !== FAULT_TEXT && faultAnswerText(`connect to ${longName}db.internal failed`) === FAULT_TEXT,
+    "a long dotted name inside the bound is answered unchanged, and one that ends in an internal host is answered the fixed text");
+  // The bound: a 200,000-character message is the fixed text, read in no
+  // more time than a short one, whatever its shape; the controls are a
+  // message of exactly the bound answered unchanged and one character more
+  // answered the fixed text, both with no internal detail in them.
+  const huge = `step failed for ${"a.".repeat(100_000)}: lookup refused`;
+  const atBound = "x".repeat(FAULT_TEXT_SCAN_MAX);
+  ok(faultAnswerText(atBound) === atBound && faultAnswerText(atBound + "x") === FAULT_TEXT,
+    `a message of ${FAULT_TEXT_SCAN_MAX} characters is read and answered unchanged, one character more is the fixed text`);
+  const hugeTime = leastOurs(() => faultAnswerText(huge), { enough: 1 });
+  ok(faultAnswerText(huge) === FAULT_TEXT && hugeTime.ms <= 1, `a ${huge.length}-character message is answered the fixed text unread (${hugeTime.ms.toFixed(2)} ms, bound 1 ms)`);
+  // The control for the timer on that case: the patterns read whole take
+  // measurably longer on the same text, so a rule that reads it all fails.
+  const hugeRead = leastOurs(() => holdsInternalDetail(huge), { attempts: 3 });
+  ok(hugeRead.ms > hugeTime.ms, `the control: reading the same message whole takes longer (${hugeRead.ms.toFixed(2)} ms)`);
 }
 
 // ---- 1. FREE_MODE ----------------------------------------------------------
@@ -259,6 +278,26 @@ for (const [text, kept, why] of [
     ok(mcpControl && mcpControl.isError !== true && mcpControl.structuredContent?.result?.hex?.length === 64, "the control: /mcp catalog.call answers the hash tool for any other text");
     await hit(srv.url, ports, "free /mcp malformed", "/mcp", { method: "POST", headers: JSON_H, body: "{\"jsonrpc\":" });
     report("free mode, a handler that throws a dependency's fault (route and connector)", before);
+
+    // A URL past the cap (src/url-input-cap.js) is the caller's 400 with the
+    // field named, before any step runs: a 98,000-character dotted URL once
+    // rode six failed steps' messages and every scrub of them. Controls: a URL
+    // at the cap is run as before (here a loopback page the fetch guard
+    // refuses, so no step is served and no answer names the cap), and the
+    // connector's free call answers a short URL.
+    const longUrl = "http://127.0.0.1:9/" + "a.".repeat(49_000);
+    const atCap = "http://127.0.0.1:9/" + "x".repeat(URL_INPUT_MAX_CHARS - "http://127.0.0.1:9/".length);
+    const post = async (path, body) => { const r = await fetch(srv.url + path, { method: "POST", headers: JSON_H, body: JSON.stringify(body) }); return { status: r.status, body: await r.text() }; };
+    const capped = await post("/api/skill/content-extraction", { urls: [longUrl] });
+    ok(capped.status === 400 && JSON.parse(capped.body).error.startsWith('"urls[0]" is ') && !capped.body.includes("a.a.a."), `a pack sent a ${longUrl.length}-character URL answers 400 naming the field, quoting none of it (${capped.status})`);
+    const atCapAnswer = await post("/api/skill/content-extraction", { urls: [atCap] });
+    ok(atCapAnswer.status !== 400 || !/a URL may be at most/.test(atCapAnswer.body), `control: a URL of exactly ${URL_INPUT_MAX_CHARS} characters runs the pack as before (${atCapAnswer.status})`);
+    const direct = await post("/api/extract", { url: longUrl });
+    ok(direct.status === 400 && /^"url" is /.test(JSON.parse(direct.body).error), `a contents route sent the same URL answers 400 naming the field (${direct.status})`);
+    const mcp = async (url) => (await fetch(srv.url + "/mcp", { method: "POST", headers: { ...JSON_H, accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "catalog.call", arguments: { slug: "url-parse", params: { url } } } }) })).text();
+    const viaMcp = await mcp(longUrl), viaMcpShort = await mcp("https://ex.com:8080/a/b?x=1");
+    ok(/\\*"url\\*" is [\d,]+ characters long/.test(viaMcp) && !viaMcp.includes("a.a.a."), "the connector's free call answers the same refusal, naming the field");
+    ok(/ex\.com/.test(viaMcpShort) && !/characters long/.test(viaMcpShort), "control: the connector's free call answers a short URL");
   } finally { await srv.stop(); }
 }
 

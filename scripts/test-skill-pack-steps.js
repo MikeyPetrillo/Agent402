@@ -200,8 +200,10 @@ for (const pack of SKILL_PACKS) {
   try { await runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": async () => { throw Object.assign(new Error("our own parse error"), { statusCode: 500 }); } } }); } catch (x) { e3 = x; }
   const ours = packFailureOf(e3)?.failedSteps || [];
   ok(ours.length >= 3 && ours.every((st) => st.blocked === undefined && st.starved === undefined && st.attribution === undefined && st.statusCode === 500), `steps that ran and failed with our own error are neither marked nor attributed (${ours.length} steps)`);
-  // The fields are bounded and checked.
-  const big = packFailureOf({ pack: "p", failedSteps: Array.from({ length: 90 }, (_, i) => ({ slug: `s-${i}`, statusCode: 502, error: "x".repeat(5000), attribution: "Upstream <b>", after: ["../x"], blocked: true, starved: true })) });
+  // The fields are bounded and checked. The message is under the fault text
+  // rule's scan bound (src/tools/redact.js FAULT_TEXT_SCAN_MAX), so it is a
+  // 5xx step's own words, cut to the field's cap.
+  const big = packFailureOf({ pack: "p", failedSteps: Array.from({ length: 90 }, (_, i) => ({ slug: `s-${i}`, statusCode: 502, error: "x".repeat(4000), attribution: "Upstream <b>", after: ["../x"], blocked: true, starved: true })) });
   ok(big.failedSteps.length === 40 && big.failedSteps[0].error.length === 400 && big.failedSteps[0].attribution === undefined && big.failedSteps[0].after.length === 0 && big.failedSteps[0].blocked === true && big.failedSteps[0].starved === undefined && packFailureOf({ pack: "Bad Pack", failedSteps: [{ slug: "a" }] }) === null && packFailureOf(new Error("x")) === null,
     "the fields are bounded: at most forty steps, a capped message, checked slugs and attribution words, and none for any other error");
   // A step's message is scrubbed like the answer's own (src/tools/redact.js):

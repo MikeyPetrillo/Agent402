@@ -413,10 +413,20 @@ const INTERNAL_DETAIL_RES = [
   /\bSELECT\b[^\n]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"\n]{0,200}" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+/,
   /\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|URLS|KEY|TOKEN|SECRET|PASSWORD|MNEMONIC)\b/,
 ];
+// A message longer than this is answered as FAULT_TEXT unread, so the rule's
+// cost is bounded by this length whatever a pattern does: no 5xx message a
+// buyer is owed runs to pages, and one that does is a fault quoting its input.
+export const FAULT_TEXT_SCAN_MAX = 4096;
+/** Whether `text` holds internal detail, read over its whole length (each pattern is linear). */
+export function holdsInternalDetail(text) {
+  const s = String(text ?? "");
+  return INTERNAL_DETAIL_RES.some((re) => re.test(s));
+}
 /** The text a 5xx answer carries for `text` (already passed through redactSecrets). */
 export function faultAnswerText(text) {
   const s = String(text ?? "");
-  return INTERNAL_DETAIL_RES.some((re) => re.test(s)) ? FAULT_TEXT : s;
+  if (s.length > FAULT_TEXT_SCAN_MAX) return FAULT_TEXT;
+  return holdsInternalDetail(s) ? FAULT_TEXT : s;
 }
 
 // Upstream error text a keyless kit relays to the buyer: the message field of

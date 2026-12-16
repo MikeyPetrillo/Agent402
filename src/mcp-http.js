@@ -14,6 +14,7 @@ import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
+import { overlongUrlRefusal } from "./url-input-cap.js";
 import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
 import { runAsCallerOf, provenCallerKeysOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
@@ -2779,6 +2780,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           if (signal?.aborted) throw Object.assign(new Error("request aborted"), { statusCode: 499 });
           const tooDeep = inputDepthRefusal(params);
           if (tooDeep) throw Object.assign(new Error(tooDeep), { statusCode: 400 });
+          // A URL past the cap is the caller's 400, as on the route (src/url-input-cap.js).
+          const overlong = overlongUrlRefusal(params);
+          if (overlong) throw Object.assign(new Error(overlong), { statusCode: 400 });
           const callReq = { headers: {}, query: params, body: params, ip, signal };
           result = await runAsCallerOf(callReq, () => runAsRouteCall(() => entry.def.handler(params, callReq)));
           // The blocking-domains record (src/blocking-domains.js): a call served
