@@ -274,6 +274,13 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
   const rows = routeQuery({ query: "load a page", top: 25, include: "all", ...ctx }).results;
   ok(rows[0]?.slug === "extract" && rows[0]?.seller !== origin, `route "load a page" names this host's extractor, not an outside row of its slug (${rows[0]?.seller})`);
   cache.clear();
+  // Outside rows only: one named for the words leads, and the outside row with the extractor's slug is not lifted over it.
+  cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [
+    { seller: origin, method: "POST", route: "/api/extract", slug: "extract", name: "Extract", description: "Read a page.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] },
+    { seller: origin, method: "GET", route: "/api/timer", slug: "timer", name: "Page load", description: "Time a page load.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const outside = routeQuery({ query: "load a page", top: 25, include: "external", ...ctx }).results;
+  ok(outside.length === 2 && (outside[0]?.sellerProvided?.slug ?? outside[0]?.slug) !== "extract", `route "load a page" over outside rows lifts no row by the extractor's slug (${outside.map((x) => x.sellerProvided?.slug ?? x.slug).join(", ")})`);
+  cache.clear();
 }
 
 // ---- /api/find ----
