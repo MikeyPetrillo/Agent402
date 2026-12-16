@@ -357,6 +357,20 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   ok(shapeRefusal({ url: "data:image/png;base64," + "A".repeat(200_000) }, { slug: "image-ocr" }) === null, "control: a data: URL (a picture's bytes) is left to the tool's own size rule");
   ok(shapeRefusal({ text: long, html: long, curl: long }, PARSE) === null && !isUrlField("curl") && !isUrlField("hurl") && isUrlField("pageUrls"), "control: a long value in a field that names no URL is not read");
   ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/"] }, { slug: "extract" })?.includes("reads one per call"), "control: the one-URL tools' list refusal still answers");
+  // A plural field's string is the documented newline- or comma-separated
+  // list: each URL in it is held to the cap, never the list's whole length.
+  const list = Array.from({ length: 120 }, (_, i) => `https://example.com/articles/2026/12/some-long-article-slug-number-${i}`);
+  for (const [sep, name] of [["\n", "newline"], [",", "comma"], [", ", "comma and space"], ["\u3000", "ideographic space"]]) {
+    const joined = list.join(sep);
+    ok(joined.length > MAX && shapeRefusal({ urls: joined }, PACK) === null, `a ${joined.length}-character ${name}-separated list of 120 URLs is not refused`);
+  }
+  const nineK = "https://a.example/" + "a".repeat(9000 - "https://a.example/".length);
+  for (const [v, name] of [[nineK, "alone"], [`https://b.example/\n${nineK}`, "after a short one"], [`${list.slice(0, 3).join(",")},${nineK},https://c.example/`, "inside a comma list"], ["https://a.example/" + "a\u0001".repeat(4600), "joined by a control character the packs do not split on"]]) {
+    const m = shapeRefusal({ urls: v }, PACK);
+    ok(typeof m === "string" && m.startsWith('"urls" holds a URL ') && m.includes(MAX.toLocaleString("en-US")), `control: one URL past the cap in a list string is still refused, ${name} (${m?.slice(0, 50)})`);
+  }
+  ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
+  ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

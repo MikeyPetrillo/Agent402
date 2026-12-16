@@ -12,14 +12,18 @@
 // screenshot routes read it directly).
 //
 // Read: every top-level field whose name says it holds URLs (`url`, `urls`,
-// `imageUrl`, `callback_url`...), a string or a list of strings. A data: URL
-// is a picture's bytes, not an address, and is bounded by each tool's own
+// `imageUrl`, `callback_url`...), a string or a list of strings. A string in
+// a plural field (`urls`, `pageUrls`, `image_urls`) may be a newline- or
+// comma-separated list (skill-content-extraction documents that form), so
+// each URL in it is held to the cap, never the list's whole length. A data:
+// URL is a picture's bytes, not an address, and is bounded by each tool's own
 // inline-size rule, so it is not read here.
 //
 // Pure module: no imports.
 
 export const URL_INPUT_MAX_CHARS = 8192;
 const URL_FIELD_RE = /^(?:urls?|[A-Za-z0-9_]*[a-z0-9](?:Urls?|URLs?)|[A-Za-z0-9_]*_urls?)$/;
+const PLURAL_URL_FIELD_RE = /(?:urls|URLs)$/;
 const isDataUrl = (s) => /^\s*data:/i.test(s.slice(0, 64));
 
 /** The field name that holds URLs, by its name. */
@@ -27,14 +31,40 @@ export function isUrlField(key) {
   return typeof key === "string" && URL_FIELD_RE.test(key);
 }
 
-/** { field, length } for the first URL field value over the cap, or null. */
+// The longest URL in a newline- or comma-separated list, in one pass: the
+// parts are the runs between whitespace and commas, as the packs split them
+// (skill-runner.js firstUrl). A data: URL carries its own comma, so a part
+// that starts one runs to the next whitespace and is not read.
+function longestListedUrl(v) {
+  // JavaScript's \s, the class the packs split on: tab to carriage return and
+  // space, then the Unicode spaces above 127.
+  let longest = 0;
+  const isSpace = (at) => {
+    const k = v.charCodeAt(at);
+    return (k >= 9 && k <= 13) || k === 32 || (k > 127 && /\s/.test(v[at]));
+  };
+  for (let i = 0; i < v.length;) {
+    if (v.charCodeAt(i) === 44 || isSpace(i)) { i++; continue; }
+    const data = isDataUrl(v.slice(i, i + 64));
+    let j = i;
+    while (j < v.length && !isSpace(j) && (data || v.charCodeAt(j) !== 44)) j++;
+    if (!data && j - i > longest) longest = j - i;
+    i = j;
+  }
+  return longest;
+}
+
+/** { field, length, listed? } for the first URL field value over the cap, or null. */
 export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   for (const key of Object.keys(input)) {
     if (!isUrlField(key)) continue;
     const v = input[key];
     if (typeof v === "string") {
-      if (v.length > max && !isDataUrl(v)) return { field: key, length: v.length };
+      if (v.length <= max || isDataUrl(v)) continue;
+      if (!PLURAL_URL_FIELD_RE.test(key)) return { field: key, length: v.length };
+      const longest = longestListedUrl(v);
+      if (longest > max) return { field: key, length: longest, listed: true };
     } else if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) {
         const e = v[i];
@@ -49,5 +79,7 @@ export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
 export function overlongUrlRefusal(input, max = URL_INPUT_MAX_CHARS) {
   const at = overlongUrlAt(input, max);
   if (!at) return null;
-  return `"${at.field}" is ${at.length.toLocaleString("en-US")} characters long; a URL may be at most ${max.toLocaleString("en-US")} characters`;
+  const n = at.length.toLocaleString("en-US");
+  const lead = at.listed ? `"${at.field}" holds a URL ${n} characters long` : `"${at.field}" is ${n} characters long`;
+  return `${lead}; a URL may be at most ${max.toLocaleString("en-US")} characters`;
 }
