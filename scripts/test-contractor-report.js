@@ -163,7 +163,9 @@ try {
   }
 
   // ---------------------------------------------------------- 3. the report
-  const handler = makeContractorHandler("contractor-report");
+  // The handler reads the suite's clock, as the probes above do, so the fiscal
+  // year in progress is the fixture's (FY2027) whatever day the suite runs.
+  const handler = makeContractorHandler("contractor-report", { now: () => NOW });
   stub();
   prose = "## Snapshot\nThe search matched 42 contract awards with contract obligations of $749,000.25 from FY2024 to FY2026 [2][4]. The largest fiscal year was FY2025 at $450,000.20 [2].\n\n## Awarding agencies\nThe Department of Example obligated $600,000.20, 80.1% of all contract obligations [3]. See [the record](https://evil.example/x) and <img src=x>.";
   const out = await handler({ recipient: "Example Systems" });
@@ -312,7 +314,7 @@ try {
     const exact = await handler({ recipient: "Example Systems" });
     ok(synthCalls === 1 && exact.meta.match.kind === "exact" && exact.meta.match.mode === "exact" && exact.meta.match.organization === "EXAMPLE SYSTEMS, INC." && exact.tables.find((t) => t.name === "recipients").rows[0][1] === "ABC123DEF456", "an exact match is reported, named in the meta, and first in the profiles table");
     ok(/1\. EXAMPLE SYSTEMS, INC\. · EXACT NAME MATCH · UEI ABC123DEF456/.test(synthPrompt) && /An award or sub-award that names another recipient belongs to that other recipient\./.test(synthPrompt) && !/EXAMPLE SYSTEMS FEDERAL LLC · EXACT/.test(synthPrompt), "the material marks the exact match and says another recipient's awards are not its own");
-    ok(/ Source: USAspending\.gov, U\.S\. Department of the Treasury, Bureau of the Fiscal Service, https:\/\/www\.usaspending\.gov\. Accessed \d{4}-\d{2}-\d{2}\. Not affiliated/.test(exact.report) && exact.meta.citation === K.sourceCitation() && K.sourceCitation(NOW).endsWith("Accessed 2026-12-01."), "the report cites the source the way the source suggests, with the day it was read");
+    ok(/ Source: USAspending\.gov, U\.S\. Department of the Treasury, Bureau of the Fiscal Service, https:\/\/www\.usaspending\.gov\. Accessed \d{4}-\d{2}-\d{2}\. Not affiliated/.test(exact.report) && exact.meta.citation === K.sourceCitation(NOW) && K.sourceCitation(NOW).endsWith("Accessed 2026-12-01."), "the report cites the source the way the source suggests, with the day it was read (the run's own clock)");
 
     // Several organizations, none of that name: answered with the candidates, before the model.
     const several = { ...FIXTURE, recipients: { page_metadata: { total: 45 }, results: [profile("EXAMPLE SYSTEMS HOLDING CORPORATION", "MBP111AAA222", "P"), profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888"), profile("EXAMPLE SYSTEMS FEDERAL, L.L.C.", "KHK333BBB444"), profile("EXAMPLE SYSTEMS FEDERAL LLC", "ZZZ999YYY888", "P")] } };

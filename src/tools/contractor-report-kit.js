@@ -662,9 +662,12 @@ export function tidyRecordLines(prose, pr) {
 
 const priceUsdOf = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, "")) || null;
 
-function makeContractorHandlerInner(tierSlug) {
+function makeContractorHandlerInner(tierSlug, now) {
   const t = CONTRACTOR_TIERS[tierSlug];
   return async (input, req) => {
+    // One reading of the clock per run: the window's end, the fiscal year in
+    // progress and the citation's access date are the same day.
+    const at = now();
     // Job progress (src/job-progress.js): a no-op outside an async job or task.
     const steps = stepProgress(2, req);
     steps.next("reading federal award records");
@@ -674,7 +677,7 @@ function makeContractorHandlerInner(tierSlug) {
     const user = safeUser(req);
 
     // 1) PROBES (free, deterministic).
-    const pr = await probeContractor(query, { topAwards: t.topAwards, agencies: t.agencies, subAwards: t.subAwards, recipients: t.recipients, narrow: matchMode === "exact" });
+    const pr = await probeContractor(query, { topAwards: t.topAwards, agencies: t.agencies, subAwards: t.subAwards, recipients: t.recipients, narrow: matchMode === "exact", now: at });
     // A name that fits several organizations and none exactly is the buyer's
     // to narrow: answered here, before the synthesis call and its settle
     // point, so nothing is settled or charged for it.
@@ -715,7 +718,7 @@ ${material}`;
     // Every number the model wrote, traced to the material it was given (src/report-grounding.js).
     // The prompt as the check reads it: every recipient name withheld.
     const grounding = checkReportGrounding(prose, synthPrompt.split(material).join(groundingMaterial), { withheldNames });
-    const citation = sourceCitation();
+    const citation = sourceCitation(at);
     const sourceList = numbered.map((s) => sourceLine(s)).join("\n");
     // The award list's scope and the merged sub-award records, in code under
     // their headings (in the notes when the prose has no such heading).
@@ -743,8 +746,9 @@ ${material}`;
   };
 }
 
-export function makeContractorHandler(tierSlug) {
-  const run = makeContractorHandlerInner(tierSlug);
+/** The tier's handler; `now` is the clock a run reads (the real one unless a caller passes its own). */
+export function makeContractorHandler(tierSlug, { now = () => new Date() } = {}) {
+  const run = makeContractorHandlerInner(tierSlug, now);
   return async (input, req) => {
     // CONTRACTOR_REPORT off (src/contractor-report-switch.js): no read leaves
     // this server and no run is counted.
