@@ -41,7 +41,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { guardsTable } from "./lib/credits-guards-table.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { serverSource } from "./lib/server-source.js";
-import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR, OPERATOR_ATTEMPT_PER_HOUR } from "../src/server/operator-auth.js";
+import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR, OPERATOR_ATTEMPT_PER_HOUR } from "../src/operator-attempt-limits.js";
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const { createSiweMessage } = await import("viem/siwe");
@@ -63,7 +63,7 @@ const OWNER = limiterOf(SRC, "reputation-owner");
 ok(LOGIN && WALLET && OWNER, "the sign-in form, wallet sign-in and owner-proof budgets are read from the source");
 const ALERT = 40; // this run's OPERATOR_AUTH_FAIL_ALERT (the pager's hour count)
 const G = guardsTable();
-cap("operator token, wrong values per address", `${OPERATOR_ATTEMPT_PER_MIN}/min, ${OPERATOR_ATTEMPT_PER_HOUR}/hour`, "src/server/operator-auth.js OPERATOR_ATTEMPT_PER_*");
+cap("operator token, wrong values per address", `${OPERATOR_ATTEMPT_PER_MIN}/min, ${OPERATOR_ATTEMPT_PER_HOUR}/hour`, "src/operator-attempt-limits.js OPERATOR_ATTEMPT_PER_*");
 cap("operator token, wrong values per address while guessing is elevated", `${OPERATOR_ATTEMPT_ELEVATED_PER_MIN}/min, ${OPERATOR_ATTEMPT_ELEVATED_PER_HOUR}/hour`, "OPERATOR_ATTEMPT_ELEVATED_PER_*; elevated = OPERATOR_AUTH_FAIL_ALERT wrong values service-wide in an hour, default 100");
 cap("operator sign-in form, attempts per address", `${LOGIN.perMin}/min, ${LOGIN.perHour}/hour`, "operator-login limiter");
 cap("credits key, failed lookups per client network", `${G.badKey.failedMax} per ${G.badKey.windowMs / 60_000} min`, "private table badKey (CREDITS_GUARDS_JSON)");

@@ -14,13 +14,7 @@ import { OP_SESSION_TTL_MS, opSessionIdleMs } from "../operator-session-limits.j
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "../shared-limits.js";
 import { createLimiter as createRateLimiter } from "../rate-limit.js";
 import { noteOperatorAccess } from "../operator-access-record.js";
-
-// The operator credential budgets (wrong credentials per address; see the
-// guessing limiter below).
-export const OPERATOR_ATTEMPT_PER_MIN = 10;
-export const OPERATOR_ATTEMPT_PER_HOUR = 60;
-export const OPERATOR_ATTEMPT_ELEVATED_PER_MIN = 2;
-export const OPERATOR_ATTEMPT_ELEVATED_PER_HOUR = 5;
+import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_PER_HOUR, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR } from "../operator-attempt-limits.js";
 
 export function createOperatorAuth(ctx) {
 const { BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie } = ctx;
