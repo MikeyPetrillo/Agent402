@@ -21,6 +21,11 @@ import { BUNDLE_TOOLS } from "../src/tools/bundle-kit.js";
 import { GOV_TOOLS } from "../src/tools/gov-kit.js";
 import { refAnswerOf } from "../src/resale-terms.js";
 import { OPEN_METEO_LICENSE_FIELDS, OPEN_METEO_PLACE_LICENSE_FIELDS, OPEN_METEO_PLACE_ATTRIBUTION, withoutLicenseFields, OPEN_METEO_ATTRIBUTION, OPEN_METEO_SITE_URL, CC_BY_4_URL, GEONAMES_ATTRIBUTION, C3S_CREDIT, FEMA_NOTICE, ATTRIBUTIONS } from "../src/data-attribution.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its handlers stamp the UTC day they ran, read against a day computed here,
+// by code whose clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };

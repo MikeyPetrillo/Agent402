@@ -23,6 +23,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { waitUntil } from "./lib/wait-until.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 const dir = mkdtempSync(join(tmpdir(), "a402-x-search-stats-"));
 const STATS_FILE = join(dir, "x-search-author-stats.json");

@@ -25,6 +25,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { serverSource } from "./lib/server-source.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 delete process.env.SPONSORED_LISTINGS;
 process.env.ANSWER_SHARE = "on";
@@ -226,11 +231,13 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const pf = payment(wallet()); const f = fakeCall(pf, { input: "x" });
   await claim(f.req, f.res);
   ok(store.snapshot().campaigns[c.id].heldMicro === 3_000, "a claim reserves list + fee");
+  // The day the claim was counted under: its release gives back that day's counters.
+  const claimDays = Object.values(store.snapshot().holds).map((h) => h.day);
   f.res.statusCode = 502;
   ok(fca.allowanceSettleDecision(ctxOf(pf)) === undefined, "a failed call is not skipped (a 4xx/5xx is never settled anyway)");
   await m.finishSponsoredFirstCall(f.req, { store });
   const s1 = store.snapshot();
-  ok(s1.campaigns[c.id].heldMicro === 0 && s1.campaigns[c.id].committedMicro === 0 && Object.keys(s1.holds).length === 0 && Object.values(s1.days)[0].service === 0, "a call that is not served gives the reservation and the counters back");
+  ok(s1.campaigns[c.id].heldMicro === 0 && s1.campaigns[c.id].committedMicro === 0 && Object.keys(s1.holds).length === 0 && claimDays.length === 1 && s1.days[claimDays[0]]?.service === 0, "a call that is not served gives the reservation and the counters back");
   const again = fakeCall(payment(pf.payload.payload.authorization.from), { input: "x" });
   ok((await claim(again.req, again.res))?.granted === true, "control: that wallet can still redeem after a failed call");
   await m.finishSponsoredFirstCall(again.req, { store });

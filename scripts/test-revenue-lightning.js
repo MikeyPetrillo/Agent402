@@ -21,6 +21,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JSDOM } from "jsdom";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 const dir = mkdtempSync(join(tmpdir(), "a402-rev-ln-"));
 process.env.REVENUE_LEDGER_DB = join(dir, "ledger.db");

@@ -44,6 +44,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { Challenge, Credential } from "mppx";
+import { oneUtcDay } from "../scripts/lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(180_000);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const INDEX = join(HERE, "index.js");

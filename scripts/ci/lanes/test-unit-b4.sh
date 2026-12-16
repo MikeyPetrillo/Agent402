@@ -13,6 +13,8 @@ t node scripts/test-data-kit.js
 t node scripts/test-holidays-kit.js
 # Dated rows: calendars that run out, paths that switch themselves off on a date, renewals; graded on both sides of each date (offline)
 t node scripts/test-dated-rows.js
+# One UTC day: a counted span is moved past a UTC midnight inside it, and starts at once otherwise (offline, fake clock)
+t node scripts/test-one-utc-day.js
 # Dependency holds: a version-range ignore starts after the installed line, no reason names another Node major, Socket accepts name held versions (offline)
 t node scripts/test-dependency-holds.js
 # Deploy job's Bazaar gate: validator runs graded per route, the step's own shell driven with canned runs (offline)

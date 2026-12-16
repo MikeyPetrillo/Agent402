@@ -15,6 +15,11 @@ import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 const DIR = mkdtempSync(join(tmpdir(), "credits-ops-"));
 process.env.CREDITS_OPS_COUNTS_FILE = join(DIR, "counts.json");
