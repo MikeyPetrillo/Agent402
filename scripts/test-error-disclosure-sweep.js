@@ -64,7 +64,8 @@ const DEP_RES = DEP_NAMES.map((n) => [n, new RegExp(`(?<![\\w@/.-])${esc(n)}(?:@
 const SYSTEM_PATH = /(?<![\w.:/~%-])\/(?:app|Users|home|private|tmp|var|opt|usr|srv|root|workspace|mnt|etc|proc|runner)\/[\w.@+-]/g;
 const STACK_FRAME = /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:\/\/|node:|\/)[^\s()]*:\d+:\d+\)?/;
 const SQL = /\bSELECT\b[^\n"]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"]*" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+\b/g;
-const LOOPBACK_PORT = /(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{1,5})/g;
+// A loopback or unspecified address followed by a port number.
+const LOOPBACK_WITH_PORT_RE = /(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{1,5})/g;
 const INTERNAL_HOST = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i;
 const SETTING = /\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g;
 
@@ -89,7 +90,7 @@ function findings(text, ports) {
   if (/node:internal\//.test(s)) out.push("a runtime-internal frame");
   for (const [n, re] of DEP_RES) { const m = re.exec(s); if (m && !published(m[0])) out.push(`a dependency version (${m[0]})`); }
   const ih = INTERNAL_HOST.exec(s); if (ih) out.push(`an internal host (${ih[0]})`);
-  for (const m of s.matchAll(LOOPBACK_PORT)) if (Number(m[1]) !== ports.bound) out.push(`a loopback port (${m[0]})`);
+  for (const m of s.matchAll(LOOPBACK_WITH_PORT_RE)) if (Number(m[1]) !== ports.bound) out.push(`a loopback port (${m[0]})`);
   for (const p of ports.stubs) if (new RegExp(`[:/]${p}(?!\\d)`).test(s)) out.push(`a stub's port (${p})`);
   for (const m of s.matchAll(SQL)) if (!published(m[0])) out.push(`SQL (${m[0].slice(0, 50)})`);
   for (const m of s.matchAll(SETTING)) if (ENV_NAMES.has(m[0]) && !published(m[0]) && !(ports.freeMode && FREE_MODE_OWN.has(m[0]))) out.push(`a setting name (${m[0]})`);
