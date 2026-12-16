@@ -15,6 +15,7 @@ import { DEFAULTS as TRAFFIC_DEFAULTS } from "./traffic-classifier.js";
 import { backupKeepDays } from "./backup.js";
 import { KEEP_DAYS as DISCOVERY_REFUSALS_KEEP_DAYS } from "./discovery-refusals.js";
 import { OPERATOR_ACCESS_KEEP_DAYS } from "./operator-access-record.js";
+import { SIGN_IN_RECORD_KEEP_DAYS } from "./sign-in-record.js";
 import { WISH_STALE_DAYS, wishRetentionDays } from "./wish.js";
 import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { RECEIPT_STORE_DAYS, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
@@ -182,7 +183,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-15.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-16.</p>
 <!--lg-top-->
 </section>
 
@@ -330,8 +331,11 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     <code>${STATEMENT_WALLET_HEADER}</code> header and the signature in
     <code>${STATEMENT_PROOF_HEADER}</code>, or a wallet session where wallet sign-in is on. <code>/api/spend-statement</code> takes no payment. A credits key opens only its own charges
     there, to whoever presents it. A used signature is remembered as its wallet, our host name and its
-    time, in this server's memory only (at most 20,000 at once, each until its five-minute window
-    closes), so it cannot be used twice; it is never written anywhere.
+    time, in this server's memory (at most 20,000 at once) and, as a one-way hash of those three, in our
+    shared Redis store, each until its five-minute window closes, so it cannot be used twice on any of our
+    servers. To bound how often one account's statement is read, the statements read for a wallet or a
+    credits key are counted per minute and per hour in the same store under a one-way hash of the wallet
+    or the key's id (never the wallet or the key), each count deleted when its hour ends.
     Each kept receipt is deleted ${RECEIPT_STORE_DAYS} days after it was issued;</li>
     <li>when a paid answer is streamed, we keep its signed receipt (the same fields) under a random
     token that only that answer's response head names, never under its settlement (a transaction is
@@ -395,7 +399,13 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   raises its limit on unpaid price quotes (one hour at most), on the demand board (combined with the day), and in the
   record of sign-ins to and sign-outs from our own operator console, wrong operator credentials sent to this server and changes made
   through that console (the day, the kind of event, a count, the first and last time it happened and, for a change, the console page it was made on; never
-  the credential itself; each row is deleted after ${OPERATOR_ACCESS_KEEP_DAYS} days).
+  the credential itself; each row is deleted after ${OPERATOR_ACCESS_KEEP_DAYS} days), and in the <span id="sign-in-record">record of
+  buyer sign-ins</span>: a sign-in code asked for, a sign-in made or refused and a sign-out, on the credits balance page, through
+  the connector sign-in and with a wallet, where each is offered, and an app connected or disconnected and a credits key
+  revoked (the day, the kind of event, whether it succeeded, a count, the first and last time it happened, a keyed hash
+  of the account it names (an email, a key's id, a wallet or a connected app; never the account itself) and, where one
+  applies, a short reason such as why an app was disconnected; never a code, a token or a session id; each row is
+  deleted after ${SIGN_IN_RECORD_KEEP_DAYS} days).
   Requests reach our server through Cloudflare, which adds headers locating the visitor from the IP address
   (country, region, city and approximate coordinates); we read only ${geoBlockOn ? `the country and the region, to
   refuse requests from the countries and regions we do not serve (see the terms)${modelRegions ? ", to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only)" : ""}, ${personalWhereClause()}for the tax record each
@@ -504,7 +514,9 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   paid another way. The session only reads: a write still takes a payment signed by that wallet.
   We keep each one-time code for at most five minutes and until it is used, and we give you a signed session token that
   names the wallet address and chain and lasts at most an hour; we do not store the token. When you sign out we keep
-  a random id of the token until it would have expired, so it is refused. The signed message is checked and not kept.</li>
+  a random id of the token until it would have expired, so it is refused. The signed message is checked and not kept.
+  Each sign-in, refused sign-in and sign-out is counted in the <a href="#sign-in-record">record of buyer sign-ins</a>, with a keyed hash of the
+  wallet a sign-in proved, never the address.</li>
 ` : ""}${webBotAuthOn ? `  <li id="signed-agents"><b>Signed agents.</b> When a request carries an HTTP message signature for automated
   agents, we read the address of the agent's published key list from the request, fetch that list from the agent's
   own site and check the signature. We count requests by the agent address when the signature checks out, and as
@@ -692,7 +704,7 @@ route (the day, the first and last time, the tool, the payment rail and network,
 the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
 a one-word description of its format and a band for its length, and for one we could not read, or refused for its version or its transaction's encoding, the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
 paying wallet only when its payment verified on that request; no IP address, request body or signature) is kept privately for
-${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The consent a card checkout records (that you accepted
+${PAYMENT_REFUSAL_RETENTION_DAYS} days, so we can tell why a payment did not go through after our logs expire. A route-and-execute call's record (the payer's wallet address or credits key id, the outcome and the seller host) is kept privately for ${routerCallKeepDays()} days. The record of buyer sign-ins (described under IP addresses above) is kept privately for ${SIGN_IN_RECORD_KEEP_DAYS} days. The consent a card checkout records (that you accepted
 the terms, asked us to start at once and, for a monitor, agreed to the automatic renewal at the price shown, with the
 time and the checkout session id) is kept with the purchase or subscription record for as long as that record is kept. A feedback verdict and its reason are kept with the sale they rate${awsOn ? `; an AWS payment that bought no answer is kept ${AWS_UNANSWERED_KEEP_DAYS} days` : ""}.
 Server events in our analytics tool (PostHog) are kept for one year, and Google Analytics event and user data for 2 months. Aggregate, non-personal counters (total calls served per tool) are kept for the public
@@ -706,7 +718,7 @@ the record within ${backupKeepDays()} days.</p>
 <p>If you are in the European Economic Area, the United Kingdom or Switzerland, the controller of the data described
 on this page is <strong>${LEGAL_ENTITY_NAME}</strong> (formerly ${FORMER_LEGAL_NAME})
 (see <a href="/company">/company</a>).${representatives ? ` ${representatives}` : ""} Our legal bases are: the contract you enter by paying, for a paid
-call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments,
+call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments, the record of buyer sign-ins,
 rate limiting, abuse control and, outside the regions above, the page counters; our legitimate interest in giving access to
 public information, for the public posts${companiesHouseOn ? " and public register entries" : ""} about people that some tools return, which come from public sources and which
 anyone named in them can object to; our legal obligations and our

@@ -53,6 +53,7 @@ import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
 import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
+import { noteSignInEvent } from "./sign-in-record.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
@@ -600,6 +601,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source });
+    if (r.status === 200 || r.status === 429) noteSignInEvent("balance-code", { outcome: r.status === 200 ? "ok" : "limited", ip: clientIp(req), subject: typeof req.body?.email === "string" ? `email:${req.body.email.trim().slice(0, 320)}` : null });
     if (r.status === 429) res.set("Retry-After", String(retryAfterSecondsOf(r.retryAfter)));
     if (r.status === 200 && r.pending) res.setHeader("Set-Cookie", codeCookie(r.pending, Math.floor(SIGN_IN_TTL_MS / 1000)));
     res.status(r.status).json(r.status === 200 ? { ok: true, message: r.message } : { error: r.message });
@@ -617,6 +619,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     const v = await account.verifyCode(readCookie(req, CODE_COOKIE), req.body?.code, clientIp(req)).catch(() => ({ status: "unavailable" }));
+    if (v.status !== "unavailable") noteSignInEvent("balance-sign-in", { outcome: v.status === "ok" ? "ok" : v.status === "locked" ? "limited" : "fail", ip: clientIp(req), subject: v.email ? `email:${v.email}` : null, reason: v.status === "ok" ? "code" : v.status });
     if (v.status === "ok") {
       res.setHeader("Set-Cookie", [cookie(v.sid, Math.floor(SESSION_MAX_MS / 1000)), codeCookie("", 0)]);
       return res.json({ ok: true });
@@ -638,6 +641,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res).set("Referrer-Policy", "no-referrer");
     if (!sameOriginWrite(req, siteOrigin)) return res.status(403).type("html").send(page.notice("Open the link again", `<p>Sign in from the link in your email. <a href="${ACCOUNT_PATH}">Back to your balance</a>.</p>`));
     const s = await account.redeem(String(req.body?.t || "")).catch(() => null);
+    noteSignInEvent("balance-sign-in", { outcome: s ? "ok" : "fail", ip: clientIp(req), subject: s?.email ? `email:${s.email}` : null, reason: "link" });
     if (!s) return res.status(400).type("html").send(page.notice("This sign-in link has expired", `<p>${LINK_LIFE_NOTE()} <a href="${ACCOUNT_PATH}">Ask for a new one</a>.</p>`));
     res.setHeader("Set-Cookie", cookie(s.sid, Math.floor(SESSION_MAX_MS / 1000)));
     res.redirect(303, ACCOUNT_PATH);
@@ -647,6 +651,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     await account.signOut(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
+    if (readCookie(req, ACCOUNT_COOKIE)) noteSignInEvent("balance-sign-out", { ip: clientIp(req) });
     res.setHeader("Set-Cookie", cookie("", 0));
     res.json({ ok: true });
   });

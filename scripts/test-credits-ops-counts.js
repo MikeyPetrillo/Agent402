@@ -112,7 +112,9 @@ const priceFor = (m, p) => (p === "/api/whois" ? { priceUsd: 0.001, slug: "whois
   ok((oauth.match(/noteCreditsOps\("signInsRevoked"\)/g) || []).length === 4 && (oauth.match(/noteCreditsOps\("signInsGranted"\)/g) || []).length === 1, "the connector counts a grant made and each way a grant ends (the owner, a reused code or token, the app, its credits key revoked)");
   // A revoked credits key ends every grant made from it: each one is counted.
   const byKey = /async function revokeForKey\([\s\S]*?\n  \}\n/.exec(oauth)?.[0] || "";
-  ok(/for \(const id of ended\) \{ forgetGrant\(id\); noteCreditsOps\("signInsRevoked"\); \}/.test(byKey), "a credits key revoked counts one sign-in revoked per grant it ends");
+  // endedGrant forgets the kept copy, marks the grant out in the shared store and records it (src/mcp-oauth.js).
+  const endedFn = /async function endedGrant\([\s\S]*?\n  \}\n/.exec(oauth)?.[0] || "";
+  ok(/for \(const id of ended\) \{ await endedGrant\(id, "key-revoked", \{ keyId: k \}\); noteCreditsOps\("signInsRevoked"\); \}/.test(byKey) && /forgetGrant\(gid\)/.test(endedFn), "a credits key revoked counts one sign-in revoked per grant it ends");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

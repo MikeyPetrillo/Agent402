@@ -30,10 +30,20 @@
 // SPEND_STATEMENT_RAIL, checkable offline with the published keys or at
 // POST /api/receipts/verify.
 //
-// No write: nothing is stored. A proof is spent by what it signs (wallet,
+// No write but the spent proofs: a proof is spent by what it signs (wallet,
 // host, time), never by its signature bytes, since one signature has more than
-// one valid encoding (its v byte, its high-s twin); the spent proofs are kept
-// in this process's memory until their window closes, bounded.
+// one valid encoding (its v byte, its high-s twin). The spent proofs are kept
+// in this process's memory until their window closes, bounded, and in the
+// shared store (`proofStore`, src/shared-limits.js: a counter keyed by a digest
+// of what the proof signs, expiring with its window), so a proof spent on one
+// replica is refused on another. A store that does not answer leaves this
+// process's record to decide.
+//
+// HOW OFTEN. Past the per-address limiter in server.js, each proven account
+// (the wallet a proof or session proved, the credits key the store
+// recognized) has its own bound across replicas (`limit`,
+// src/identity-read-limit.js): read only once the identity is proven, never
+// on a header the request only names, and answered 429 with Retry-After.
 import { createHash } from "node:crypto";
 import { recoverMessageAddress } from "viem";
 import { makeAuditReportHandler, auditWindowOf, reportDigest } from "./tools/audit-report-kit.js";
@@ -45,6 +55,9 @@ import { SPEND_STATEMENT_PATH, SPEND_STATEMENT_SLUG, SPEND_STATEMENT_DOCUMENT, S
 export { SPEND_STATEMENT_PATH, SPEND_STATEMENT_SLUG, SPEND_STATEMENT_DOCUMENT, SPEND_STATEMENT_RAIL, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER };
 export const PROOF_SKEW_SECONDS = 300;
 export const PROOF_SEEN_MAX = 20_000;
+/** Statements one proven account reads, across replicas (server.js wires src/identity-read-limit.js). */
+export const SPEND_STATEMENT_ACCOUNT_PER_MIN = 6;
+export const SPEND_STATEMENT_ACCOUNT_PER_HOUR = 60;
 /** The most credits history entries a statement reads (src/credits.js HISTORY_MAX). */
 export const CREDITS_ROWS_MAX = 300;
 
@@ -74,9 +87,26 @@ const headerOf = (req, name) => {
  * `host` this server's host name (a proof names it); `iss` the issuer;
  * `routeOf(slug)` a tool's route. Readers are injectable for tests.
  */
-export function createSpendStatement({ credits = null, host = null, iss = "", routeOf = () => null, now = () => Date.now(), signer = () => (receiptsServed() ? receiptKeys().signer : null), auditDeps = {} } = {}) {
+export function createSpendStatement({ credits = null, host = null, iss = "", routeOf = () => null, now = () => Date.now(), signer = () => (receiptsServed() ? receiptKeys().signer : null), auditDeps = {}, limit = null, proofStore = null } = {}) {
   const serverHost = typeof host === "string" && host.trim() ? host.trim().toLowerCase() : null;
   const seen = new Map(); // signed content (wallet|host|time) -> expiry ms, oldest first
+  /** True when the proof was not spent before, here or (with a store) on any replica. */
+  async function spendShared(content, expiresAt, t) {
+    if (!spend(content, expiresAt, t)) return false;
+    if (!proofStore || typeof proofStore.counterAdd !== "function") return true;
+    let r = null;
+    try { r = await proofStore.counterAdd("stmt-proof", sha256Hex(content).slice(0, 40), 1, Math.max(1_000, expiresAt - t + 1_000), { now: t }); } catch { r = null; }
+    return !(r?.ok && Number(r.value) > 1);
+  }
+  /** The account's own bound: null to serve, or the 429 answer. */
+  async function limited(subject) {
+    if (typeof limit !== "function") return null;
+    let r = null;
+    try { r = await limit(subject); } catch { r = null; }
+    if (!r?.limited) return null;
+    const s = Math.max(1, Math.ceil(Number(r.retryAfterSeconds) || 60));
+    return { status: 429, headers: { "Retry-After": String(s) }, body: { error: `Too many statement requests for this account; retry in ${s} seconds.`, reason: "rate_limited", retryAfterSeconds: s } };
+  }
   function spend(content, expiresAt, t) {
     // Entries go in time order: drop the closed ones from the front, then the
     // oldest while the map is full (a proof dropped early is still bounded by
@@ -103,7 +133,7 @@ export function createSpendStatement({ credits = null, host = null, iss = "", ro
     let signer = null;
     try { signer = await recoverMessageAddress({ message: spendStatementProofMessage({ host: serverHost, wallet, time: shape.time }), signature: shape.signature }); } catch { signer = null; }
     if (typeof signer !== "string" || signer.toLowerCase() !== wallet) return { error: bad("The proof does not recover to the named wallet: sign the statement proof message with that wallet.", 401) };
-    if (!spend(`${wallet}|${serverHost}|${time}`, (time + PROOF_SKEW_SECONDS) * 1000, t)) return { error: bad("This proof was already used; sign a new one for each request.", 401) };
+    if (!(await spendShared(`${wallet}|${serverHost}|${time}`, (time + PROOF_SKEW_SECONDS) * 1000, t))) return { error: bad("This proof was already used; sign a new one for each request.", 401) };
     return { wallet };
   }
 
@@ -132,6 +162,8 @@ export function createSpendStatement({ credits = null, host = null, iss = "", ro
     const w = auditWindowOf({ from: input.from, to: input.to }, now());
     const view = await store.spendView(key, { limit: CREDITS_ROWS_MAX });
     if (!view) return null;
+    const refused = await limited(`credits:${view.keyId}`);
+    if (refused) return { refused };
     const all = Array.isArray(view.rows) ? view.rows : [];
     const inWindow = all.filter((r) => r.type === "charge").map((r) => ({ ...r, ms: Date.parse(r.at) })).filter((r) => Number.isFinite(r.ms) && r.ms >= w.fromMs && r.ms <= w.toMs).sort((a, b) => a.ms - b.ms);
     const oldest = all.reduce((m, r) => { const ms = Date.parse(r.at); return Number.isFinite(ms) ? Math.min(m, ms) : m; }, Infinity);
@@ -186,6 +218,7 @@ export function createSpendStatement({ credits = null, host = null, iss = "", ro
         if (q.format && q.format !== "json") return { status: 400, body: { error: "A credits statement is JSON only." } };
         const out = await creditsStatement(store, auth.slice(7).trim(), q);
         if (!out) return { status: 401, body: { error: "Unknown credits key.", reason: "unknown-key" }, badKey: true };
+        if (out.refused) return out.refused;
         return { status: 200, body: { ...out, verification } };
       }
       let wallet = null;
@@ -207,6 +240,8 @@ export function createSpendStatement({ credits = null, host = null, iss = "", ro
           },
         } };
       }
+      const refused = await limited(`wallet:${String(wallet).toLowerCase()}`);
+      if (refused) return refused;
       const out = await walletStatement(wallet)(q, req);
       if (out && out.__binary) return { binary: out.__binary, contentType: out.contentType, headers: out.headers || {} };
       return { status: 200, body: { ...out, verification: { ...out.verification, ...verification } } };
