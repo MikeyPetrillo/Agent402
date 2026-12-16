@@ -23,6 +23,7 @@ import { strict as assert } from "node:assert";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { otherCaseBase58, isBase58 } from "./lib/base58-case.js";
 
 const dir = mkdtempSync(join(tmpdir(), "a402-late-settle-"));
 process.env.REFUND_DB_DIR = dir;
@@ -1038,8 +1039,9 @@ await check("a Solana or Algorand transaction a facilitator answers twice serves
   }
   // Base58 is case-sensitive: a signature differing only in case is another transaction.
   const s = solSig(81);
-  const flipped = s.replace(/[a-z]/, (c) => c.toUpperCase());
+  const flipped = otherCaseBase58(s);
   assert.notEqual(flipped, s);
+  assert.ok(isBase58(flipped), "the flipped signature is still base58: another transaction id, not a malformed one");
   assert.notEqual(claims.txClaimKey(SOL, s), claims.txClaimKey(SOL, flipped));
   assert.deepEqual(await settled(SOL, s), { served: true });
   assert.deepEqual(await settled(SOL, flipped), { served: true });
