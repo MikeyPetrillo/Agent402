@@ -15,9 +15,9 @@ const base = "v1-chat", nanoT = "v1-chat-nano";
 ok(LLM_RESPONSES_TOOLS.length === 6 && LLM_RESPONSES_TOOLS.every((t) => t.route === `POST ${RESPONSES_PATH_BY_TIER[t.slug.replace(/-responses$/, "")]}` && WALLET_ONLY_SLUGS.has(t.slug)), "five Responses routes on the tier paths, all wallet-only");
 
 // ---- validation ----
-const v = validateResponsesRequest({ model: "openai/gpt-4o-mini", input: "hi", instructions: "terse", max_output_tokens: 99999, temperature: 0.1, text: { format: { type: "text" } } }, base);
-ok(v.body.model === "openai/gpt-4o-mini" && v.body.max_output_tokens === TIERS[base].maxTokens && v.body.store === false && v.body.instructions === "terse" && v.body.text.format.type === "text", `valid body: max_output_tokens clamped to the cap (${v.body.max_output_tokens}), store forced false, instructions/text pass`);
-ok(validateResponsesRequest({ model: "openai/gpt-4o-mini", input: "hi" }, base).body.max_output_tokens === Math.min(TIERS[base].defaultMaxTokens || 1024, TIERS[base].maxTokens), "max_output_tokens defaults to the tier's own budget, like the chat wire");
+const v = validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: "hi", instructions: "terse", max_output_tokens: 99999, temperature: 0.1, text: { format: { type: "text" } } }, base);
+ok(v.body.model === "google/gemini-3.1-flash-lite" && v.body.max_output_tokens === TIERS[base].maxTokens && v.body.store === false && v.body.instructions === "terse" && v.body.text.format.type === "text", `valid body: max_output_tokens clamped to the cap (${v.body.max_output_tokens}), store forced false, instructions/text pass`);
+ok(validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: "hi" }, base).body.max_output_tokens === Math.min(TIERS[base].defaultMaxTokens || 1024, TIERS[base].maxTokens), "max_output_tokens defaults to the tier's own budget, like the chat wire");
 {
   const reasoning = "v1-chat-premium";
   const model = TIERS[reasoning].defaultModel;
@@ -25,23 +25,23 @@ ok(validateResponsesRequest({ model: "openai/gpt-4o-mini", input: "hi" }, base).
   ok(v.body.max_output_tokens === Math.min(TIERS[reasoning].defaultMaxTokens, TIERS[reasoning].maxTokens) && v.body.max_output_tokens > 1024, `a tier whose model reasons before it speaks gets its generous default (${reasoning}: ${v.body.max_output_tokens}), not a hardcoded 1024 that reasoning consumes`);
 }
 for (const [label, body] of [
-  ["no input", { model: "openai/gpt-4o-mini" }],
-  ["previous_response_id", { model: "openai/gpt-4o-mini", input: "hi", previous_response_id: "resp_1" }],
-  ["background", { model: "openai/gpt-4o-mini", input: "hi", background: true }],
-  ["server tool web_search", { model: "openai/gpt-4o-mini", input: "hi", tools: [{ type: "web_search_preview" }] }],
-  ["server tool mcp", { model: "openai/gpt-4o-mini", input: "hi", tools: [{ type: "mcp", server_label: "x" }] }],
-  ["input_file part", { model: "openai/gpt-4o-mini", input: [{ role: "user", content: [{ type: "input_file", file_id: "f" }] }] }],
-  ["bad role", { model: "openai/gpt-4o-mini", input: [{ role: "tool", content: "x" }] }],
-  ["unknown item type", { model: "openai/gpt-4o-mini", input: [{ type: "computer_call", id: "x" }] }],
-  ["bad reasoning effort", { model: "openai/gpt-4o-mini", input: "hi", reasoning: { effort: "ultra" } }],
+  ["no input", { model: "google/gemini-3.1-flash-lite" }],
+  ["previous_response_id", { model: "google/gemini-3.1-flash-lite", input: "hi", previous_response_id: "resp_1" }],
+  ["background", { model: "google/gemini-3.1-flash-lite", input: "hi", background: true }],
+  ["server tool web_search", { model: "google/gemini-3.1-flash-lite", input: "hi", tools: [{ type: "web_search_preview" }] }],
+  ["server tool mcp", { model: "google/gemini-3.1-flash-lite", input: "hi", tools: [{ type: "mcp", server_label: "x" }] }],
+  ["input_file part", { model: "google/gemini-3.1-flash-lite", input: [{ role: "user", content: [{ type: "input_file", file_id: "f" }] }] }],
+  ["bad role", { model: "google/gemini-3.1-flash-lite", input: [{ role: "tool", content: "x" }] }],
+  ["unknown item type", { model: "google/gemini-3.1-flash-lite", input: [{ type: "computer_call", id: "x" }] }],
+  ["bad reasoning effort", { model: "google/gemini-3.1-flash-lite", input: "hi", reasoning: { effort: "ultra" } }],
   ["model on wrong tier", { model: "anthropic/claude-opus-5", input: "hi" }],
-  ["too large", { model: "openai/gpt-4o-mini", input: "x".repeat(TIERS[base].maxInputChars + 1) }],
+  ["too large", { model: "google/gemini-3.1-flash-lite", input: "x".repeat(TIERS[base].maxInputChars + 1) }],
 ]) {
   let e = null; try { validateResponsesRequest(body, base); } catch (x) { e = x; }
   ok(e?.statusCode === 400, `${label} -> 400 (${String(e?.message || "").slice(0, 70)})`);
 }
 {
-  const r = validateResponsesRequest({ model: "openai/gpt-4o-mini", input: [
+  const r = validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: [
     { role: "developer", content: "be terse" },
     { role: "user", content: [{ type: "input_text", text: "what is in this image?" }, { type: "input_image", image_url: "data:image/png;base64," + "A".repeat(100_000) }] },
     { type: "function_call", call_id: "c1", name: "f", arguments: "{}" },
@@ -53,17 +53,17 @@ for (const [label, body] of [
   {
     const { attributeNamespaces } = await import("../src/tools/tool-namespaces.js");
     const ns = { type: "namespace", name: "crm", description: "CRM tools", tools: [{ type: "function", name: "get_customer", parameters: { type: "object" } }] };
-    const rv = validateResponsesRequest({ model: "openai/gpt-4o-mini", input: "hi", tools: [ns, { type: "function", name: "plain", parameters: { type: "object" } }] }, base);
+    const rv = validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: "hi", tools: [ns, { type: "function", name: "plain", parameters: { type: "object" } }] }, base);
     ok(rv.body.tools.length === 2 && rv.body.tools[0].type === "function" && rv.body.tools[0].name === "get_customer" && /^\[crm\] CRM tools\./.test(rv.body.tools[0].description), "a namespace flattens into Responses-shaped function tools with the namespace context in the description");
     ok(rv.namespaceOf?.get_customer === "crm" && rv.namespaceOf.plain === undefined, "the validator returns the name -> namespace map for the functions that came from a namespace only");
     const out = [{ type: "function_call", name: "get_customer", call_id: "c1", arguments: "{}" }, { type: "function_call", name: "plain", call_id: "c2", arguments: "{}" }, { type: "function_call", name: "get_customer", call_id: "c3", arguments: "{}", namespace: "theirs" }];
     attributeNamespaces(out, rv.namespaceOf);
     ok(out[0].namespace === "crm" && out[1].namespace === undefined && out[2].namespace === "theirs", "output attribution: a namespaced function_call gets namespace, a plain one does not, an existing namespace is never overwritten");
-    let e = null; try { validateResponsesRequest({ model: "openai/gpt-4o-mini", input: "hi", tools: [{ type: "namespace", name: "crm", tools: [{ type: "web_search_preview" }] }] }, base); } catch (x) { e = x; }
+    let e = null; try { validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: "hi", tools: [{ type: "namespace", name: "crm", tools: [{ type: "web_search_preview" }] }] }, base); } catch (x) { e = x; }
     ok(e && /not served inside a namespace/.test(e.message), "a server tool nested in a namespace is refused by name");
     const items = (n) => Array.from({ length: n }, () => ({ role: "user", content: "x" }));
-    ok(validateResponsesRequest({ model: "openai/gpt-4o-mini", input: items(600) }, "v1-chat-metered").body.input.length === 600, "the metered Responses route accepts 600 input items");
-    let f = null; try { validateResponsesRequest({ model: "openai/gpt-4o-mini", input: items(201) }, base); } catch (x) { f = x; }
+    ok(validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: items(600) }, "v1-chat-metered").body.input.length === 600, "the metered Responses route accepts 600 input items");
+    let f = null; try { validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", input: items(201) }, base); } catch (x) { f = x; }
     ok(f && /\/v1\/metered\/responses allows 1000/.test(f.message), "a flat tier's 200-item refusal names the metered route that would serve it");
   }
   ok(r.imageCount === 1 && JSON.stringify(r.probe).length < 2000 && r.body.tools.length === 1 && r.body.input.length === 4, "item-list input with an image, function tools and tool outputs validates; probe drops the image payload");
@@ -80,8 +80,8 @@ const reply = (model, over = {}) => ({ id: "resp_1", object: "response", status:
 let seen = [];
 globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); seen.push({ url: String(url), b }); return { ok: true, status: 200, text: async () => JSON.stringify(reply(b.model)) }; };
 const baseTool = bySlug("v1-chat-responses");
-const out = await baseTool.handler({ model: "openai/gpt-4o-mini", input: "hi", max_output_tokens: 64, text: { format: { type: "json_schema", name: "a", schema: { type: "object" } } } }, fakeReq);
-ok(seen[0].url.endsWith("/api/v1/responses") && seen[0].b.model === "openai/gpt-4o-mini" && seen[0].b.store === false && seen[0].b.max_output_tokens === 64, "upstream call hits OpenRouter /responses with store:false and the cap");
+const out = await baseTool.handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64, text: { format: { type: "json_schema", name: "a", schema: { type: "object" } } } }, fakeReq);
+ok(seen[0].url.endsWith("/api/v1/responses") && seen[0].b.model === "google/gemini-3.1-flash-lite" && seen[0].b.store === false && seen[0].b.max_output_tokens === 64, "upstream call hits OpenRouter /responses with store:false and the cap");
 ok(seen[0].b.provider?.max_price && seen[0].b.provider?.require_parameters === true && seen[0].b.session_id === seen[0].b.user && seen[0].b.cache_control?.type === "ephemeral", "server-owned max_price + require_parameters (json_schema) + session_id + cache_control ride");
 ok(out.output[0].content[0].text === "Hello there." && !("cost" in out.usage) && !("is_byok" in out.usage), "Responses body passes through with billing fields stripped");
 {
@@ -113,14 +113,14 @@ globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); seen.
 const pe = await bySlug("v1-chat-nano-responses").handler({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 64 }, fakeReq);
 ok(pe.output[0].content[0].text === "Hello there." && seen.join(",") === "google/gemini-3.1-flash-lite:flex,deepseek/deepseek-v4.1-flash", `incomplete-with-nothing-said is never served: chain walked on, same-model default retry skipped (${seen.join(" -> ")})`);
 globalThis.fetch = async (url, init) => { const b = JSON.parse(init.body); return { ok: true, status: 200, text: async () => JSON.stringify(reply(b.model, { status: "failed", error: { code: "server_error", message: "boom" } })) }; };
-await baseTool.handler({ model: "openai/gpt-4o-mini", input: "hi" }, fakeReq).then(() => ok(false, "failed status must not serve"), (e) => ok(e.statusCode === 502 && /boom/.test(e.message), "status failed -> 502 with the upstream message"));
+await baseTool.handler({ model: "google/gemini-3.1-flash-lite", input: "hi" }, fakeReq).then(() => ok(false, "failed status must not serve"), (e) => ok(e.statusCode === 502 && /boom/.test(e.message), "status failed -> 502 with the upstream message"));
 // stream: nested response.usage scrubbed end to end
 {
   const frames = [];
-  const completed = 'data: {"type":"response.completed","response":{"id":"r","model":"openai/gpt-4o-mini","status":"completed","output":[],"usage":{"input_tokens":6,"output_tokens":3,"cost":0.0000018,"is_byok":false,"cost_details":{"upstream_inference_cost":0.0000018}}},"sequence_number":11}\n\n';
+  const completed = 'data: {"type":"response.completed","response":{"id":"r","model":"google/gemini-3.1-flash-lite","status":"completed","output":[],"usage":{"input_tokens":6,"output_tokens":3,"cost":0.0000018,"is_byok":false,"cost_details":{"upstream_inference_cost":0.0000018}}},"sequence_number":11}\n\n';
   globalThis.fetch = async () => ({ ok: true, status: 200, body: { async *[Symbol.asyncIterator]() { yield Buffer.from('data: {"type":"response.created","response":{"id":"r","usage":null},"sequence_number":0}\n\n'); yield Buffer.from('data: {"type":"response.output_text.delta","delta":"Hello","sequence_number":4}\n\n'); yield Buffer.from(completed); } } });
   const res = { headersSent: false, writeHead() { this.headersSent = true; }, flushHeaders() {}, write(c) { frames.push(String(c)); }, end() { this.ended = true; }, on() {} };
-  const h = await baseTool.handler({ model: "openai/gpt-4o-mini", input: "hi", stream: true }, fakeReq);
+  const h = await baseTool.handler({ model: "google/gemini-3.1-flash-lite", input: "hi", stream: true }, fakeReq);
   await h.__sse(res);
   const all = frames.join("");
   ok(res.ended && /response.created/.test(all) && /output_text.delta/.test(all) && /response.completed/.test(all) && /"input_tokens":6/.test(all) && !/cost|is_byok/.test(all), "streamed Responses events pass through end to end; nested response.usage billing scrubbed");
@@ -193,7 +193,7 @@ delete process.env.OPENROUTER_API_KEY;
 {
   const v = validateResponsesRequest({ input: "hi", max_output_tokens: 16 }, "v1-chat");
   ok(v.body.model === "openai/gpt-6-luna" && v.defaultedModel === "openai/gpt-6-luna", "no model on v1-chat -> the tier default, marked defaultedModel");
-  const e = validateResponsesRequest({ model: "openai/gpt-4o-mini", ...{ input: "hi", max_output_tokens: 16 } }, "v1-chat");
+  const e = validateResponsesRequest({ model: "google/gemini-3.1-flash-lite", ...{ input: "hi", max_output_tokens: 16 } }, "v1-chat");
   ok(e.defaultedModel === null, "an explicit model is not marked as defaulted");
 }
 
@@ -224,7 +224,7 @@ delete process.env.OPENROUTER_API_KEY;
   const baseR = bySlug("v1-chat-responses"), nanoR = bySlug("v1-chat-nano-responses");
   const OPUS = "anthropic/claude-opus-5";
   ok(typeof baseR.tierQuote === "function" && typeof baseR.quote !== "function" && typeof bySlug("v1-chat-auto-responses").tierQuote !== "function" && typeof bySlug("v1-chat-metered-responses").tierQuote !== "function", "flat Responses routes carry tierQuote (never quote); auto and metered do not");
-  ok(baseR.tierQuote({ model: OPUS, input: "hi" }) === T["v1-chat-premium"].price && baseR.tierQuote({ model: "openai/gpt-4o-mini", input: "hi" }) === T["v1-chat"].price, "base Responses route: premium model quotes premium, base model keeps base");
+  ok(baseR.tierQuote({ model: OPUS, input: "hi" }) === T["v1-chat-premium"].price && baseR.tierQuote({ model: "google/gemini-3.1-flash-lite", input: "hi" }) === T["v1-chat"].price, "base Responses route: premium model quotes premium, base model keeps base");
   ok(nanoR.tierQuote({ model: OPUS, input: "hi" }) === T["v1-chat-premium"].price && baseR.tierQuote({ model: "not-a-real/model", input: "hi" }) === T["v1-chat"].price, "nano route + premium model quotes premium; an unknown model quotes the route price");
   ok(baseR.price === "$0.02", "the base Responses route's catalog price is unchanged");
   process.env.OPENROUTER_API_KEY = "test-key";
@@ -246,7 +246,7 @@ delete process.env.OPENROUTER_API_KEY;
       ok(e?.statusCode === 400 && /\/v1\/premium\/responses/.test(e.message) && pbmSeen.length === 0, `${label}: the 400 naming the premium Responses path, nothing sent upstream`);
     }
     pbmSeen = [];
-    const same = await baseR.handler({ model: "openai/gpt-4o-mini", input: "hi" }, reqAt(0.02)).catch((e) => ({ threw: `${e?.statusCode} ${e?.message}` }));
+    const same = await baseR.handler({ model: "google/gemini-3.1-flash-lite", input: "hi" }, reqAt(0.02)).catch((e) => ({ threw: `${e?.statusCode} ${e?.message}` }));
     ok(JSON.stringify(pbmSeen[0]?.provider?.max_price) === JSON.stringify(T["v1-chat"].maxPrice) && same.agent402_tier === undefined, "a same-tier model keeps the base config and carries no agent402_tier");
     // model "auto" (2026-09-29): quoted and served as the auto tier on this wire
     ok(baseR.tierQuote({ model: "auto", input: "hi" }) === T["v1-chat-auto"].price && nanoR.tierQuote({ model: "auto", input: "hi" }) === T["v1-chat-auto"].price, "model \"auto\" quotes the auto price on flat Responses routes");
