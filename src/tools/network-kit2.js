@@ -71,7 +71,7 @@ const CRT_RETRY_WITHIN_MS = 3000;
 // and 502). Reads are spaced by a pause that doubles from CRT_PAUSE_MS, so a
 // degraded spell is not met with a burst, and no read starts with less than
 // CRT_MIN_ROOM_MS of the window left. A 429, a 503 or an answer carrying
-// Retry-After is never asked again, and every read after a call's first one
+// Retry-After is never asked again, and every read after a call's second one
 // is held to a pace shared by every call (CRT_MINUTE_MAX, below).
 export const CRT_MAX_READS = 5;
 const CRT_PAUSE_MS = 500;
@@ -124,18 +124,21 @@ export function resetCertspotterReads() { certspotterReads.length = 0; }
 
 // crt.sh publishes no usage policy; its operator's latest word in its own
 // group is a per-address limit of a few requests a minute. A call's FIRST read
-// always goes (a buyer is never refused for the reads of others). Each read
-// after it, the asking again above, takes one of CRT_MINUTE_MAX reads in any
-// rolling minute, counted across every call of the handler in this process,
-// first reads included: with that many crt.sh reads in the last minute, a call
-// stops at the read it has (its answer is the one it would give at
-// CRT_MAX_READS). The count is per process, like the Cert Spotter hour's: this
+// always goes, and so does its first repeat read, the one asking again that a
+// quick failure has always had (a buyer is never refused for the reads of
+// others): neither is counted, so no caller's failing calls can take another
+// caller's retry. Each read after those two takes one of CRT_MINUTE_MAX reads
+// in any rolling minute, counted across every call of the handler in this
+// process: with that many such reads in the last minute, a call stops at the
+// read it has (its answer is the one it would give at CRT_MAX_READS). The
+// count is per process, like the Cert Spotter hour's: this
 // module keeps no shared store, so the minute's reads are divided by
 // RATE_LIMIT_REPLICAS (as src/shared-limit.js divides its budgets), and the
 // replicas together stay within the one figure. A crt.sh answer that carries Retry-After (any status), a 429
 // or a 503 is the log saying it is busy: it ends that call's reads and stops
-// every call's repeat reads until Retry-After passes (CRT_BUSY_DEFAULT_MS
-// without a readable one, at most CRT_BUSY_MAX_MS).
+// every call's repeat reads, the first repeat read included, until
+// Retry-After passes (CRT_BUSY_DEFAULT_MS without a readable one, at most
+// CRT_BUSY_MAX_MS).
 export const CRT_MINUTE_MAX = Math.max(1, Math.floor(5 / Math.max(1, Number(process.env.RATE_LIMIT_REPLICAS) || 1)));
 const CRT_MINUTE_MS = 60_000;
 export const CRT_BUSY_DEFAULT_MS = 60_000;
@@ -145,22 +148,22 @@ let crtBusyUntil = 0;
 function pruneCrtReads(now) {
   while (crtReadTimes.length && now - crtReadTimes[0] >= CRT_MINUTE_MS) crtReadTimes.shift();
 }
-/** Count a call's first crt.sh read: it always goes. */
-export function noteCrtFirstRead(now = Date.now()) {
-  pruneCrtReads(now);
-  crtReadTimes.push(now);
-  // Only whether CRT_MINUTE_MAX reads fall inside the minute is ever asked,
-  // so the newest that many are all that is kept.
-  while (crtReadTimes.length > CRT_MINUTE_MAX) crtReadTimes.shift();
+/** Whether the log said it is busy and its wait has not passed: no repeat
+ *  read goes, a call's first repeat read included. */
+export function crtBusyNow(now = Date.now()) {
+  return now < crtBusyUntil;
 }
-/** Whether a repeat read could go now (reads nothing into the count). */
+/** Whether a repeat read past a call's first could go now (reads nothing
+ *  into the count). */
 export function crtRepeatAllowed(now = Date.now()) {
-  if (now < crtBusyUntil) return false;
+  if (crtBusyNow(now)) return false;
   pruneCrtReads(now);
   return crtReadTimes.length < CRT_MINUTE_MAX;
 }
-/** Take one repeat read from the minute's allowance; false when the log said
- *  it is busy and its wait has not passed, or the minute's reads are spent. */
+/** Take one repeat read past a call's first from the minute's allowance;
+ *  false when the log said it is busy and its wait has not passed, or the
+ *  minute's reads are spent. Only these reads are counted, so the count never
+ *  holds more than CRT_MINUTE_MAX. */
 export function takeCrtRepeatRead(now = Date.now()) {
   if (!crtRepeatAllowed(now)) return false;
   crtReadTimes.push(now);
@@ -290,7 +293,6 @@ async function certTransparencyHandler(body) {
       (e) => { if (meta.busy && e && typeof e === "object") e.busy = true; throw e; });
   };
   const crtStarted = Date.now();
-  noteCrtFirstRead(crtStarted);
   const crtP = crtRead();
   let csP = null;
   const fireCertspotter = () => (csP ??= takeCertspotterRead()
@@ -313,8 +315,10 @@ async function certTransparencyHandler(body) {
     // rows serve at once; two quick empty lists in a row are the answer (a
     // real empty one, as far as the log can say). A 429, a client error, a
     // read that could not connect or the window passing ends the reads, and
-    // so does the log saying it is busy or the minute's repeat reads being
-    // spent (CRT_MINUTE_MAX, shared by every call). With
+    // so does the log saying it is busy (for every call, until its wait
+    // passes) or, past the call's first repeat read, which always goes, the
+    // minute's repeat reads being spent (CRT_MINUTE_MAX, shared by every
+    // call). With
     // no rows and no such answer, a call that read an empty list is a 502 that
     // says the list may be unfinished, never "no certificates"; one that read
     // none answers the log's last failing status, else the window's passing.
@@ -338,9 +342,11 @@ async function certTransparencyHandler(body) {
       if (reads >= CRT_MAX_READS) break;
       const pause = pauseMs * 2 ** (reads - 1);
       if (windowEndsAt - Date.now() - pause < minRoomMs) break;
-      if (!crtRepeatAllowed()) break;
+      // The call's first repeat read is its own; later ones share the minute's.
+      const ownRepeat = reads === 1;
+      if (ownRepeat ? crtBusyNow() : !crtRepeatAllowed()) break;
       await new Promise((resolve) => setTimeout(resolve, pause));
-      if (!takeCrtRepeatRead()) break;
+      if (ownRepeat ? crtBusyNow() : !takeCrtRepeatRead()) break;
       readStarted = Date.now();
       pending = crtRead();
     }

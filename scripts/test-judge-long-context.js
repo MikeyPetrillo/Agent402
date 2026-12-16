@@ -304,7 +304,7 @@ const stub = (status = 200, payload = null) => async (url, init) => {
 {
   const src = serverSource();
   ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS\.filter\(\(t\) => t\.slug !== JUDGE_LONG_SLUG \|\| judgeLongOffered\(\)\) : \[\];/.test(src), "server.js lists the route only while it is offered");
-  ok(/\["\/v1\/judge\/long-context", LONG_CONTEXT_PARSER_BYTES\]/.test(src) && /app\.use\("\/v1\/judge\/long-context", unlessBodyUnread\(express\.json\(\{ limit: LONG_CONTEXT_PARSER_BYTES, inflate: false \}\)\)\);/.test(src), "the route is a large-body route with its own parser (its unpaid body is read under the large-body gate's limiter)");
+  ok(/\["\/v1\/judge\/long-context", LONG_CONTEXT_PARSER_BYTES\]/.test(src) && /app\.use\("\/v1\/judge\/long-context", largeJson\("\/v1\/judge\/long-context", LONG_CONTEXT_PARSER_BYTES\)\);/.test(src) && /\["\/v1\/judge\/long-context", LONG_LIMITS\.stateChars \+ LARGE_JSON_MAX_TOKENS\]/.test(src), "the route is a large-body route with its own parser (its unpaid body is read under the large-body gate's limiter, its structure bounded by its state's length)");
   const { WALLET_ONLY_SLUGS } = await import("../src/pow.js");
   const { METERED_SLUGS } = await import("../src/metered-slugs.js");
   ok(WALLET_ONLY_SLUGS.has(JUDGE_LONG_SLUG) && METERED_SLUGS.has(JUDGE_LONG_SLUG), "it is wallet-only and metered (CI holds no key)");

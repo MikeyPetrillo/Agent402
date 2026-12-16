@@ -7,7 +7,7 @@
 // stubbing globalThis.fetch (the handler passes ssrfDispatcher, but the call is
 // the global fetch) — no network, deterministic.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage, CERT_LOG_UNFINISHED_MESSAGE, CRT_MAX_READS, CRT_MINUTE_MAX, CRT_BUSY_DEFAULT_MS, resetCrtReads, noteCrtFirstRead, takeCrtRepeatRead, noteCrtBusy, retryAfterMs } from "../src/tools/network-kit2.js";
+import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage, CERT_LOG_UNFINISHED_MESSAGE, CRT_MAX_READS, CRT_MINUTE_MAX, CRT_BUSY_DEFAULT_MS, resetCrtReads, crtBusyNow, takeCrtRepeatRead, noteCrtBusy, retryAfterMs } from "../src/tools/network-kit2.js";
 import { isUpstreamErrorShape } from "./lib/upstream-outage.js";
 import { HANDLER_BUDGET_MS } from "../src/upstream-deadline.js";
 import { CRTSH_ATTRIBUTION, CYMRU_ATTRIBUTION, withoutAnswerOnlyFields } from "../src/data-attribution.js";
@@ -397,10 +397,11 @@ try {
   } finally { restoreTiming(); restore(); delete process.env.CERTSPOTTER_API_KEY; resetCertspotterReads(); }
 }
 
-// The crt.sh reads are paced across calls: a call's first read always goes;
-// the reads after it share CRT_MINUTE_MAX in any rolling minute with every
-// other call, and the log saying it is busy (Retry-After, a 429, a 503) ends
-// the call's reads and holds every call's repeat reads until it passes.
+// The crt.sh reads are paced across calls: a call's first read and its first
+// repeat read always go, uncounted; the reads after those share CRT_MINUTE_MAX
+// in any rolling minute with every other call, and the log saying it is busy
+// (Retry-After, a 429, a 503) ends the call's reads and holds every call's
+// repeat reads, the first repeat read included, until it passes.
 {
   delete process.env.CERTSPOTTER_API_KEY;
   const restorePause = setCertLogTimingForTests({ pauseMs: 5 });
@@ -409,15 +410,14 @@ try {
     // The limiter alone, on a fixed clock.
     resetCrtReads();
     const t0 = Date.parse("2026-12-16T00:00:00Z");
-    noteCrtFirstRead(t0);
     let taken = 0;
     for (let i = 1; i < 10; i++) if (takeCrtRepeatRead(t0 + i)) taken++;
-    ok(CRT_MINUTE_MAX === 5 && taken === CRT_MINUTE_MAX - 1, `a first read and ${taken} repeat reads fill the minute's ${CRT_MINUTE_MAX}`);
-    noteCrtFirstRead(t0 + 20);
-    ok(!takeCrtRepeatRead(t0 + 30), "a first read past the minute's reads still goes, and no repeat read follows it");
+    ok(CRT_MINUTE_MAX === 5 && taken === CRT_MINUTE_MAX, `${taken} shared repeat reads fill the minute's ${CRT_MINUTE_MAX}`);
+    ok(!takeCrtRepeatRead(t0 + 30), "past the minute's reads no shared repeat read is granted");
     ok(takeCrtRepeatRead(t0 + 60_000 + 25), "a minute after the reads, a repeat read is granted again");
     resetCrtReads();
     noteCrtBusy(null, t0);
+    ok(crtBusyNow(t0 + CRT_BUSY_DEFAULT_MS - 1) && !crtBusyNow(t0 + CRT_BUSY_DEFAULT_MS), `busy with no Retry-After: busy for ${CRT_BUSY_DEFAULT_MS} ms`);
     ok(!takeCrtRepeatRead(t0 + CRT_BUSY_DEFAULT_MS - 1) && takeCrtRepeatRead(t0 + CRT_BUSY_DEFAULT_MS), `busy with no Retry-After: no repeat read for ${CRT_BUSY_DEFAULT_MS} ms, then one`);
     resetCrtReads();
     noteCrtBusy(retryAfterMs("7", t0), t0);
@@ -425,16 +425,39 @@ try {
     ok(retryAfterMs(new Date(t0 + 12_000).toUTCString(), t0) === 12_000 && retryAfterMs("soon", t0) === null && retryAfterMs(undefined, t0) === null, "Retry-After as an HTTP date is read; an unreadable one is none");
     resetCrtReads();
 
-    // Two calls whose reads fail fast, side by side: at most CRT_MINUTE_MAX reads together.
+    // Two calls whose reads fail fast, side by side: each makes its own two
+    // reads, and the reads past those share CRT_MINUTE_MAX between them.
     stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); });
     const both = await Promise.allSettled([tool.handler({ domain: "example.com" }), tool.handler({ domain: "example.org" })]);
-    ok(reads <= CRT_MINUTE_MAX && reads >= 2 && both.every((p) => p.status === "rejected" && p.reason?.statusCode === 502 && /crt\.sh returned HTTP 502/.test(p.reason.message)),
-      `two calls failing fast send at most ${CRT_MINUTE_MAX} reads together, each its own 502 (${reads} reads)`);
-    // A third call in the same minute: its first read goes, no repeat read.
+    ok(reads === 2 * 2 + CRT_MINUTE_MAX && reads < 2 * CRT_MAX_READS && both.every((p) => p.status === "rejected" && p.reason?.statusCode === 502 && /crt\.sh returned HTTP 502/.test(p.reason.message)),
+      `two calls failing fast send their own two reads each and share ${CRT_MINUTE_MAX} more, each its own 502 (${reads} reads, under ${2 * CRT_MAX_READS})`);
+    // A third call in the same minute: its first read and its one repeat read
+    // go, and no shared read follows them.
     reads = 0;
     let third = null;
     try { await tool.handler({ domain: "example.net" }); } catch (e) { third = e; }
-    ok(reads === 1 && third?.statusCode === 502, `a call after the minute's reads are spent still gets its first read, and only it (${reads})`);
+    ok(reads === 2 && third?.statusCode === 502, `a call after the minute's shared reads are spent still asks again once, and only once (${reads})`);
+    // Five failing calls (a failing call is not charged) then another
+    // caller's quick failure: its one repeat read still goes and serves its rows.
+    resetCrtReads();
+    let victimReads = 0;
+    reads = 0;
+    stub((url) => {
+      if (!isHost(url, "crt.sh")) return Promise.reject(new Error("unexpected host"));
+      if (decodeURIComponent(url).includes("victim.example")) return Promise.resolve(++victimReads === 1 ? errRes(502) : jsonRes(CRT_ROWS));
+      reads++; return Promise.resolve(errRes(502));
+    });
+    await Promise.allSettled(Array.from({ length: 5 }, (_, i) => tool.handler({ domain: `attacker${i}.example` })));
+    ok(reads === 5 * 2 + CRT_MINUTE_MAX, `five failing calls make their own two reads each and spend the minute's shared ${CRT_MINUTE_MAX} (${reads} reads)`);
+    let victim = null;
+    try { victim = await tool.handler({ domain: "victim.example" }); } catch { /* the failure below */ }
+    ok(victim?.count === 1 && victimReads === 2, `after them, another caller's quick failure still gets its one repeat read and serves its rows (${victimReads} reads)`);
+    // The control for the shared cap: a victim whose second read fails too
+    // stops there, its third read refused by the spent minute.
+    victimReads = 0;
+    globalThis.fetch = (url) => { if (isHost(String(url), "crt.sh")) { victimReads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); };
+    try { await tool.handler({ domain: "victim.example" }); } catch { /* 502 */ }
+    ok(victimReads === 2, `control: past its own repeat read, the spent minute refuses the victim a third (${victimReads} reads)`);
     // Control: a lone call still asks again, up to CRT_MAX_READS.
     reads = 0;
     stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); });
@@ -454,12 +477,13 @@ try {
     ok(reads === 1 && busy?.statusCode === 502 && /crt\.sh returned HTTP 503/.test(busy.message), `a 503 with Retry-After ends the call's reads after one (${reads} reads, ${busy?.message})`);
     reads = 0;
     try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
-    ok(reads === 1, `inside its Retry-After, the next call reads once and does not ask again (${reads} reads)`);
+    ok(reads === 1, `inside its Retry-After, the next call reads once and does not ask again, not even its own one repeat read (${reads} reads)`);
     await new Promise((r) => setTimeout(r, 1050));
     reads = 0;
     try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
-    // The two reads above are still inside the minute, so it asks again up to the minute's reads.
-    ok(reads === CRT_MINUTE_MAX - 2, `after its Retry-After, a call asks again, up to the minute's reads (${reads} reads)`);
+    // The reads above were each call's own (none counted), so it asks again
+    // up to CRT_MAX_READS.
+    ok(reads === CRT_MAX_READS, `after its Retry-After, a call asks again, its own repeat read and the shared ones (${reads} reads)`);
     // A 503 with no Retry-After ends the reads too.
     reads = 0;
     stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(503)); } return Promise.reject(new Error("unexpected host")); });

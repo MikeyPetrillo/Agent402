@@ -30,7 +30,13 @@ API:
   limit as the maxLength of each URL field that takes one URL (a tighter one
   where the tool sets it); in a list of URLs sent as one string,
   each URL is held to it alone and the list to 163,840 characters, and a data: URL is held to each tool's own
-  size limit instead.
+  size limit instead. An entry of a list of URLs that is not a string answers
+  400 naming the entry.
+Limits:
+- A JSON request body on the large-upload routes or the metered tier that
+  holds more JSON elements than any request to its route needs answers 413
+  before it is parsed, and one sent there in a charset other than UTF-8
+  answers 415; a picture, a document or a query is read as before.
 Security:
 - Tools that fetch a URL, the browser tools and the browser's outbound proxy
   log each destination they refuse by its class (cloud metadata, loopback,
@@ -62,10 +68,10 @@ MCP:
 Tools:
 - Cert-transparency asks its certificate log again after a failure or an empty
   list, a few times with growing pauses inside the call's 18-second window;
-  those repeat reads share one pace across every call, and a log that says it
-  is busy (a rate limit, a 503 or Retry-After) ends the call's reads at once
-  and pauses repeat reads for the wait the log names, or a minute when it
-  names none.
+  every call may ask again once, and the repeat reads after that share one
+  pace across every call. A log that says it is busy (a rate limit, a 503 or
+  Retry-After) ends the call's reads at once and pauses every repeat read for
+  the wait the log names, or a minute when it names none.
 
 ### 2026-12-15 (Indexer outages and the shared spend lock)
 Tools:
