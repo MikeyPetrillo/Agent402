@@ -21,10 +21,13 @@
 # weekly ceiling are one buy, refused whole over MAX_ROUTES routes or over the
 # per-run cap (repo variable BAZAAR_PRESENCE_MAX_USD). The routes priced above
 # it (which bazaar-keepalive-tail.yml also buys twice a month) are a second
-# buy, in a process of its own under caps of its own: refused whole over
-# ABOVE_MAX_ROUTES routes or over the repo variable
+# buy, in a process of its own under caps of its own: filled cheapest first
+# (a route an earlier check left waiting first) while it stays within
+# ABOVE_MAX_ROUTES routes and the repo variable
 # BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD (unset: the default in
-# scripts/lib/keepalive-plan.js), which is also the most that process may sign.
+# scripts/lib/keepalive-plan.js), which is also the most that process may sign;
+# a route with no room waits for a later check, one over the caps alone is
+# refused.
 #
 # ONE issue under a fixed title opens when a route missing on two readable
 # checks in a row has been absent for 24 hours (PAGE_AFTER_ABSENT_MS, counted

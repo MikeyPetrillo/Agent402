@@ -511,9 +511,12 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   one of our own wallets). MODE=slugs buys exactly an explicit list, refused whole on a slug with no
   cleanup rule. A sequence route is sized by its whole sequence under the presence caps. Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
-  refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
-  (unset: the default in `scripts/lib/keepalive-plan.js`, at least route-execute-pro's list price, so
-  the dear tiers are bought there), which is also the most that process may sign. A route the feed
+  filled cheapest first (a route an earlier check left waiting goes first) while the buy stays within
+  three routes and the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD` (unset: the default in
+  `scripts/lib/keepalive-plan.js`, at least route-execute-pro's list price, so the dear tiers are
+  bought there), which is also the most that process may sign; a route with no room beside the ones
+  bought waits, missing, and a later check buys it, and one over the caps alone is refused and asked
+  again on each check. A route the feed
   lacks that CDP's validator
   reports valid and indexed, with a crawl at most 6 hours before the check and the route first found
   absent at most 6 hours before it (`FEED_LAG_GRACE_MS`: the feed lags a fresh crawl), is not

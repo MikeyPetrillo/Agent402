@@ -479,6 +479,31 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   ok(slugsOf(both.aboveBuy).join() === "route-execute-max,route-execute-mid" && slugsOf(both.buy).join() === "cheap-a,route-execute-plus" && !both.refused && !both.aboveRefused, `max and mid are bought above the ceiling, plus and a cheap route by the route buy (${slugsOf(both.aboveBuy).join()} | ${slugsOf(both.buy).join()})`);
   const pro = decide({ reading: rd("/api/route/execute-pro", "/api/cheap-a"), prev: null });
   ok(slugsOf(pro.aboveBuy).join() === "route-execute-pro" && slugsOf(pro.buy).join() === "cheap-a" && !pro.refused, "a missing -pro leaves the route buy as it is");
+  // -max and -pro missing together are over the cap side by side: -max (the
+  // cheaper) is bought on this check, -pro waits and is bought on the next.
+  const MAX = "POST /api/route/execute-max";
+  for (const [label, prevState] of [["newly missing", null], ["left unbought as route-execute by earlier checks", { missing: { [PRO]: "route-execute", [MAX]: "route-execute" }, unreadable: 0, absentSince: { [PRO]: hoursAgo(20), [MAX]: hoursAgo(20) } }]]) {
+    const c1 = decide({ reading: rd("/api/route/execute-pro", "/api/route/execute-max"), prev: prevState });
+    ok(slugsOf(c1.aboveBuy).join() === "route-execute-max" && slugsOf(c1.aboveWaiting).join() === "route-execute-pro" && !c1.aboveRefused && c1.state.missing[MAX] === "bought" && c1.state.missing[PRO] === "waiting", `-max and -pro ${label}: -max is bought now and -pro waits (${slugsOf(c1.aboveBuy).join()} | waiting ${slugsOf(c1.aboveWaiting).join()})`);
+    const c2 = decide({ reading: rd("/api/route/execute-pro", "/api/route/execute-max"), prev: c1.state, openIssue: true });
+    ok(slugsOf(c2.aboveBuy).join() === "route-execute-pro" && c2.state.missing[PRO] === "bought" && c2.state.missing[MAX] === "bought", `the next check buys -pro and not -max again (${slugsOf(c2.aboveBuy).join()})`);
+    const c3 = decide({ reading: rd("/api/route/execute-pro", "/api/route/execute-max"), prev: c2.state, openIssue: true });
+    ok(c3.aboveBuy.length === 0, "and the third check buys neither again");
+  }
+  // A tier an earlier check refused (a cap since raised) is asked again.
+  const wasRefused = decide({ reading: rd("/api/route/execute-pro"), prev: { missing: { [PRO]: "refused" }, unreadable: 0, absentSince: { [PRO]: hoursAgo(20) } } });
+  ok(slugsOf(wasRefused.aboveBuy).join() === "route-execute-pro" && wasRefused.state.missing[PRO] === "bought", "a route above the ceiling an earlier check refused is asked again, and bought when it fits");
+  // Three routes above the ceiling, each over a third of the cap: one check
+  // buys what fits, the next the rest; none is refused.
+  const dear3 = { endpoints: [tierRow("max", "$0.55"), tierRow("pro", "$3.30"), row("report-x", "$2.40"), row("keep", "$0.001")] };
+  const all3 = dear3.endpoints.map((r) => r.path), gone3 = ["/api/route/execute-max", "/api/route/execute-pro", "/api/report-x"];
+  const rd3 = () => reading([all3.filter((p) => !gone3.includes(p)), all3.filter((p) => !gone3.includes(p))], dear3);
+  const t1 = decide({ reading: rd3(), prev: null });
+  ok(slugsOf(t1.aboveBuy).join() === "report-x,route-execute-max" && slugsOf(t1.aboveWaiting).join() === "route-execute-pro" && !t1.aboveRefused, `three over-ceiling routes: the two that fit together are bought, -pro waits (${slugsOf(t1.aboveBuy).join()} | waiting ${slugsOf(t1.aboveWaiting).join()})`);
+  const t2 = decide({ reading: rd3(), prev: t1.state, now: LATER });
+  ok(slugsOf(t2.aboveBuy).join() === "route-execute-pro" && decide({ reading: rd3(), prev: t2.state, now: LATER }).aboveBuy.length === 0, "the next check buys -pro, then none again");
+  ok([t1, t2].every((d) => d.aboveBuy.reduce((t, r) => t + r.micros, 0) <= DEFAULT_ABOVE_MAX_SPEND_USD * 1e6 && d.aboveBuy.length <= DEFAULT_ABOVE_MAX_ROUTES), "each check's buy above the ceiling stays within both caps");
+  ok(/- `POST \/api\/route\/execute-pro`: not bought yet: the buy above the ceiling had no room for it beside the routes it bought; a later check buys it/.test(issueBody({ ...t1, paging: t1.newlyMissing })), "the issue says a waiting route is bought by a later check");
   ok(!logLines(now).some((l) => DOLLAR_FIGURE.test(l)), "the log names no figure");
 }
 
@@ -597,10 +622,20 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   ok(back.action === "close" && slugsOf(gone.aboveBuy).join() === "r1", "seen listed again, then missing: a new absence, bought once more");
   const three = decide({ reading: rd("r1", "r2", "r4"), prev: null });
   ok(three.aboveBuy.length === 3 && !three.aboveRefused, "three routes above the ceiling within the cap are bought");
+  // Over the route-count cap: the cheapest three are bought, the fourth waits
+  // (missing, not refused) and is bought by the next check, first in line.
   const four = decide({ reading: rd("r1", "r2", "r3", "r4"), prev: null });
-  ok(four.aboveBuy.length === 0 && /route-count/.test(four.aboveRefused || "") && ["r1", "r2", "r3", "r4"].every((x) => four.state.missing[`POST /api/${x}`] === "refused"), "a fourth route refuses the whole buy above the ceiling, remembered as refused");
+  ok(slugsOf(four.aboveBuy).sort().join() === "r1,r2,r4" && !four.aboveRefused && slugsOf(four.aboveWaiting).join() === "r3" && four.state.missing["POST /api/r3"] === "waiting" && ["r1", "r2", "r4"].every((x) => four.state.missing[`POST /api/${x}`] === "bought"), `a fourth route over the route-count cap waits for the next check; the cheapest three are bought (${slugsOf(four.aboveBuy).join()} | waiting ${slugsOf(four.aboveWaiting).join()})`);
+  const fourNext = decide({ reading: rd("r1", "r2", "r3", "r4"), prev: four.state, now: LATER });
+  ok(slugsOf(fourNext.aboveBuy).join() === "r3" && fourNext.state.missing["POST /api/r3"] === "bought", `the next check buys the route that waited, and none of the three again (${slugsOf(fourNext.aboveBuy).join()})`);
+  ok(decide({ reading: rd("r1", "r2", "r3", "r4"), prev: fourNext.state, now: LATER }).aboveBuy.length === 0, "and the check after buys none of the four again");
+  // Over the dollar cap: the routes that fit, cheapest first, are bought and
+  // the rest wait; never more than the cap is planned.
   const overCap = decide({ reading: rd("r1", "r3", "big"), prev: null });
-  ok(overCap.aboveBuy.length === 0 && /over the cap/.test(overCap.aboveRefused || ""), "list prices together over the cap above the ceiling refuse that buy");
+  ok(slugsOf(overCap.aboveBuy).join() === "r1,r3" && slugsOf(overCap.aboveWaiting).join() === "big" && !overCap.aboveRefused && overCap.state.missing["POST /api/big"] === "waiting", `list prices together over the cap above the ceiling: the cheapest that fit are bought, the rest wait (${slugsOf(overCap.aboveBuy).join()} | waiting ${slugsOf(overCap.aboveWaiting).join()})`);
+  ok(overCap.aboveBuy.reduce((t, r) => t + r.micros, 0) <= DEFAULT_ABOVE_MAX_SPEND_USD * 1e6, "the routes bought stay within the cap above the ceiling");
+  const overCapNext = decide({ reading: rd("r1", "r3", "big", "r4"), prev: overCap.state, now: LATER });
+  ok(overCapNext.aboveBuy.map((r) => r.slug).join() === "big,r4" && overCapNext.state.missing["POST /api/big"] === "bought", `the route that waited goes first on the next check, before a cheaper newly missing one (${slugsOf(overCapNext.aboveBuy).join()})`);
   const lowCap = decide({ reading: rd("r1", "cheap-a"), prev: null, aboveMaxSpendUsd: "0.5" });
   ok(lowCap.aboveBuy.length === 0 && lowCap.aboveRefused && slugsOf(lowCap.buy).join() === "cheap-a" && !lowCap.refused, "the cap above the ceiling is its own: refusing it leaves the route buy as it is");
   const lowRouteCap = decide({ reading: rd("r1", "cheap-a"), prev: null, maxSpendUsd: "0.001" });
@@ -617,7 +652,8 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   ok(DEFAULT_ABOVE_MAX_ROUTES === 3 && DEFAULT_ABOVE_MAX_SPEND_USD === PRESENCE_ABOVE_CEILING_MAX_SPEND_USD && DEFAULT_MAX_SPEND_USD === PRESENCE_MAX_SPEND_USD, "the defaults are the shared plan's");
   const lines = logLines(one);
   ok(lines.some((l) => l === "  missing POST /api/r1 (above the ceiling)") && lines.includes("Routes above the ceiling to buy: 1.") && !lines.some((l) => DOLLAR_FIGURE.test(l)), `the log names the route and the count, never a figure (${lines.join(" | ")})`);
-  ok(logLines(four).some((l) => /^Refusing the buy above the ceiling: over the route-count cap\./.test(l)), "a refusal above the ceiling is logged in words");
+  ok(logLines(four).some((l) => l === "  left for a later check (no room under the caps above the ceiling beside the routes bought): POST /api/r3") && logLines(four).includes("Routes above the ceiling to buy: 3."), "a route that waits is named in the log");
+  ok(logLines(lowCap).some((l) => /^Refusing 1 route\(s\) above the ceiling on their own: estimate over the cap\./.test(l)), "a refusal above the ceiling is logged in words");
 }
 
 // --- MCP tool listings: bought once per absence under their own cap --------------
@@ -733,7 +769,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
     `run(): the route above the ceiling goes to above_slugs= with its own cap, apart from slugs= (${ab.out.replace(/\n/g, " ")})`);
   ok(/^above_slugs=$/m.test(a.out) && /^above_cap=$/m.test(a.out), "run(): with nothing above the ceiling to buy, no cap is written");
   const abSet = await runOnce("abset", fetchFor({ walks: [pagesOf(without("report")), pagesOf(without("report"))] }), { ABOVE_MAX_SPEND_USD: "0.5" });
-  ok(/^above_slugs=$/m.test(abSet.out) && abSet.lines.some((l) => /^Refusing the buy above the ceiling/.test(l)), "run(): ABOVE_MAX_SPEND_USD under the route's price refuses it");
+  ok(/^above_slugs=$/m.test(abSet.out) && abSet.lines.some((l) => /^Refusing 1 route\(s\) above the ceiling on their own/.test(l)), "run(): ABOVE_MAX_SPEND_USD under the route's price refuses it");
   const offMain = await runOnce("offmain", fetchFor({ walks: [pagesOf(without("report")), pagesOf(without("report"))] }), { HOLD_BUY: "1" });
   ok(/^above_slugs=$/m.test(offMain.out) && /^mcp_slugs=$/m.test(offMain.out), "run(): HOLD_BUY=1 (a run off main, or a pass queued) writes no list for any buy");
   const all = [a, b, u, p, e, sw, cap, st, lost, noBody, holdRun, ab, abSet, offMain, ...dl];
