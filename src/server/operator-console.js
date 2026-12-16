@@ -47,9 +47,11 @@ app.get("/__operator/login", (_req, res) => {
 });
 app.post("/__operator/login", async (req, res) => {
   const ip = (req.ip || req.socket.remoteAddress || "?").trim();
-  if (limitedWithRetryAfter(res, operatorLoginLimiter.check(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
+  // Peek, compare, then charge a wrong token only: a correct sign-in never
+  // spends the budget, and past it no token is compared at all.
+  if (limitedWithRetryAfter(res, operatorLoginLimiter.peek(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
   const token = typeof req.body?.token === "string" ? req.body.token : "";
-  if (!operatorTokenOk(token)) { noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  if (!operatorTokenOk(token)) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
   noteOperatorAccess("sign-in", { ip });
   // A correct root token supersedes whatever failures this IP has accumulated.
   // Without this the operator can lock themselves out with no way back: an

@@ -17,7 +17,9 @@
 //      from an address that did not guess is still served (the operator is
 //      never locked out by somebody else's guessing), and a correct sign-in
 //      clears the address;
-//   2. the operator sign-in form: 429 with Retry-After past its budget;
+//   2. the operator sign-in form: 429 with Retry-After past its budget of
+//      wrong tokens, where the right token is not compared either; a correct
+//      sign-in never spends it (many in a row all sign in);
 //   3. credits keys: 429 with Retry-After past the bad-key bound, a real key
 //      from another network served;
 //   4. connector sign-in (OAuth): a bad access token is answered with
@@ -172,6 +174,26 @@ try {
     ok(r.n === LOGIN.perMin + 1 && retryAfterOf(r.res) >= 1, `sign-in form: refused 429 with Retry-After after ${LOGIN.perMin} attempts (at ${r.n})`);
     if (r.res) await drain(r.res);
     ok((await drain(await form("198.51.100.20", TOKEN))).status === 200, "sign-in form: the right token from another address signs in");
+    const held = await form(L, TOKEN);
+    ok(held.status === 429, `sign-in form: past the budget the right token from the refused address is not compared either (${held.status})`);
+    await drain(held);
+    // Only a wrong token spends the form's budget: a correct sign-in is never
+    // counted, so an operator signing in again and again is never refused.
+    const C = "203.0.113.21";
+    const rights = [];
+    for (let i = 0; i < LOGIN.perMin + 2; i++) rights.push((await drain(await form(C, TOKEN))).status);
+    ok(rights.every((x) => x === 200), `sign-in form: ${LOGIN.perMin + 2} correct sign-ins in a row from one address all sign in (${rights.join(",")})`);
+    const M = "203.0.113.22";
+    for (let i = 1; i < LOGIN.perMin; i++) await drain(await form(M, `m-bad-${i}`));
+    const after = [];
+    for (let i = 0; i < 3; i++) after.push((await drain(await form(M, TOKEN))).status);
+    ok(after.every((x) => x === 200), `sign-in form: after ${LOGIN.perMin - 1} wrong tokens the right one signs in, and again (${after.join(",")})`);
+    // CONTROL: the correct sign-ins above spent nothing, so the address still
+    // has exactly one wrong try left: the next wrong one is answered 401 and
+    // the one after it 429.
+    const lastWrong = await form(M, "m-bad-last"); await drain(lastWrong);
+    const refused = await form(M, "m-bad-over"); await drain(refused);
+    ok(lastWrong.status === 401 && refused.status === 429 && retryAfterOf(refused) >= 1, `sign-in form: control: the ${LOGIN.perMin}th wrong token is answered 401 and the next 429 (${lastWrong.status}, ${refused.status})`);
   }
 
   // ---- 3. credits keys ----------------------------------------------------------
