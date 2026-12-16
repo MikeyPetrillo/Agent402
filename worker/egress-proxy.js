@@ -39,7 +39,7 @@ const refuse = (res) => {
 // fetch path refuse the same hosts.
 export async function resolvePinned(host) {
   let addrs;
-  try { addrs = await resolvePublicAddresses(host); }
+  try { addrs = await resolvePublicAddresses(host, { via: "proxy" }); }
   catch { throw new Error(EGRESS_REFUSAL); }
   return addrs[0]; // pinned: connect to this exact validated IP, no re-resolution
 }

@@ -13,6 +13,7 @@ import { capByCeiling, ceilingPassed, ceilingLeftMs, assertBeforeCeiling } from 
 import { FETCH_UA, PROBE_UA, CRAWLER_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js";
 import { challengeByHeaders } from "../page-status.js";
+import { noteEgressRefusal } from "../egress-refusal-log.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 /** The size a fetch is held to when its caller names none. */
@@ -293,6 +294,56 @@ export function isPrivateIp(ip) {
   return false;
 }
 
+// The class of a refused destination, for the refusal's log line
+// (src/egress-refusal-log.js): never the host itself. A name is judged by
+// itself first (the metadata names, localhost, an internal or single-label
+// name), then by the first private address it resolved to; a name with no
+// address is "unresolved". An IPv6 literal that carries an IPv4 address
+// (mapped, compatible, translated, NAT64, 6to4) is judged by that address.
+const METADATA_V4 = new Set(["169.254.169.254", "169.254.170.2", "100.100.100.200"]);
+const METADATA_NAMES = new Set(["metadata.google.internal", "metadata.goog", "metadata", "instance-data"]);
+function v4ClassOf(ip) {
+  const [a, b] = ip.split(".").map(Number);
+  if (METADATA_V4.has(ip)) return "metadata";
+  if (a === 127 || a === 0) return "loopback";
+  if (a === 169 && b === 254) return "link-local";
+  return "private";
+}
+function embeddedV4Of(g) {
+  const v4 = (hi, lo) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || (g[5] === 0 && (g[6] || g[7] > 1)))) return v4(g[6], g[7]);
+  if (g.slice(0, 4).every((x) => x === 0) && g[4] === 0xffff && g[5] === 0) return v4(g[6], g[7]);
+  if (g[0] === 0x64 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1) && g[3] === 0 && g[4] === 0 && g[5] === 0) return v4(g[6], g[7]);
+  if (g[0] === 0x2002) return v4(g[1], g[2]);
+  return null;
+}
+function ipClassOf(ip) {
+  if (!ip.includes(":")) return v4ClassOf(ip);
+  const g = expandV6(ip.toLowerCase().replace(/%.*$/, ""));
+  if (!g) return "private";
+  const v4 = embeddedV4Of(g);
+  if (v4) return v4ClassOf(v4);
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return "loopback";
+  if (g[0] === 0xfd00 && g[1] === 0x0ec2 && g.slice(2, 7).every((x) => x === 0) && g[7] === 0x254) return "metadata";
+  if ((g[0] & 0xffc0) === 0xfe80) return "link-local";
+  return "private";
+}
+/** The destination class of a refused host (and the addresses it resolved to, when any). */
+export function refusedDestinationClass(host, addresses = null) {
+  const h = String(host || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (isIP(h)) return ipClassOf(h);
+  if (METADATA_NAMES.has(h)) return "metadata";
+  if (h === "localhost" || h.endsWith(".localhost")) return "loopback";
+  const priv = Array.isArray(addresses) ? addresses.find((a) => isPrivateIp(String(a?.address ?? a))) : null;
+  if (priv) { const c = ipClassOf(String(priv.address ?? priv)); if (c !== "private") return c; }
+  if (h.endsWith(".internal") || h.endsWith(".local") || h.endsWith(".lan") || !h.includes(".")) return "internal-host";
+  return priv ? "private" : "unresolved";
+}
+/** Log one refusal of `host` on path `via` (null: a host this server chose, not logged). */
+function noteRefused(host, via, addresses = null) {
+  if (via) noteEgressRefusal(refusedDestinationClass(host, addresses), via);
+}
+
 function badRequest(message) {
   const err = new Error(message);
   err.statusCode = 400;
@@ -416,14 +467,23 @@ function isSingleLabel(host) {
  * that could not answer throws the retryable lookupUnavailable. Shared by the
  * connect-time pin below and the browser's egress proxy (worker/egress-proxy.js).
  */
-export async function resolvePublicAddresses(host, { families = [4, 6] } = {}) {
+// `via`: the path named on the refusal's log line (src/egress-refusal-log.js);
+// null logs nothing (a first try that a second family may still answer).
+export async function resolvePublicAddresses(host, { families = [4, 6], via = "connect" } = {}) {
   const name = String(host).replace(/^\[|\]$/g, "");
+  // The refusal carries its destination class (not enumerable), so a caller
+  // that logs it later (pinnedAddresses) names the class this check read.
+  const refused = (cause, addresses = null) => {
+    const cls = refusedDestinationClass(name, addresses);
+    if (via) noteEgressRefusal(cls, via);
+    return Object.defineProperty(blockedError(cause), "destinationClass", { value: cls, enumerable: false });
+  };
   const literal = isIP(name);
   if (literal) {
-    if (isPrivateIp(name)) throw blockedError();
+    if (isPrivateIp(name)) throw refused();
     return [{ address: name, family: literal }];
   }
-  if (isSingleLabel(name)) throw blockedError();
+  if (isSingleLabel(name)) throw refused();
   let entries;
   try {
     entries = await resolveHostAddresses(name, { families });
@@ -431,9 +491,10 @@ export async function resolvePublicAddresses(host, { families = [4, 6] } = {}) {
     // A name that does not resolve is refused exactly like a name with a
     // private answer: on a redirect hop the two must read the same. A
     // resolver that could not answer at all is neither, and is retryable.
-    throw isTransientLookupError(err) ? lookupUnavailable(err) : blockedError(err);
+    if (isTransientLookupError(err)) throw lookupUnavailable(err);
+    throw refused(err);
   }
-  if (!entries.length || entries.some((e) => isPrivateIp(e.address))) throw blockedError();
+  if (!entries.length || entries.some((e) => isPrivateIp(e.address))) throw refused(undefined, entries);
   return entries;
 }
 
@@ -453,12 +514,15 @@ function noAddressOfFamily(err) {
  * addresses resolves and is connected where the network allows it, instead of
  * being refused as a name that does not resolve.
  */
-export async function pinnedAddresses(hostname) {
+export async function pinnedAddresses(hostname, { via = "connect" } = {}) {
   try {
-    return await resolvePublicAddresses(hostname, { families: [4] });
+    return await resolvePublicAddresses(hostname, { families: [4], via: null });
   } catch (err) {
-    if (!noAddressOfFamily(err)) throw err;
-    return resolvePublicAddresses(hostname, { families: [6] });
+    if (!noAddressOfFamily(err)) {
+      if (err?.code === SSRF_BLOCK_CODE && via) noteEgressRefusal(err.destinationClass || "private", via);
+      throw err;
+    }
+    return resolvePublicAddresses(hostname, { families: [6], via });
   }
 }
 
@@ -485,6 +549,7 @@ function guardedConnector() {
   return (opts, callback) => {
     const host = String(opts?.hostname || "").replace(/^\[|\]$/g, "");
     if (isIP(host) && isPrivateIp(host)) {
+      noteRefused(host, "connect");
       return callback(blockedError(), null);
     }
     return connect(opts, callback);
@@ -520,17 +585,23 @@ export function isSsrfBlock(err) {
 const hostCache = new Map();
 const HOST_CACHE_TTL_MS = 2_000;
 export async function hostIsPublic(hostname) {
-  if (isIP(hostname)) return !isPrivateIp(hostname);
+  if (isIP(hostname)) {
+    if (!isPrivateIp(hostname)) return true;
+    noteRefused(hostname, "render");
+    return false;
+  }
   const now = Date.now();
   const hit = hostCache.get(hostname);
   if (hit && hit.exp > now) return hit.ok;
   let ok = false;
+  let addrs = null;
   try {
-    const addrs = await resolveHostAddresses(hostname);
+    addrs = await resolveHostAddresses(hostname);
     ok = addrs.length > 0 && addrs.every((a) => !isPrivateIp(a.address));
   } catch {
     ok = false;
   }
+  if (!ok) noteRefused(hostname, "render", addrs);
   if (hostCache.size > 5000) hostCache.clear();
   hostCache.set(hostname, { ok, exp: now + HOST_CACHE_TTL_MS });
   return ok;
@@ -540,11 +611,13 @@ export async function hostIsPublic(hostname) {
  * Validate that a URL is http(s) and does not resolve to a private address.
  * Returns the parsed URL. Shared by the plain fetcher and the browser renderer.
  */
-export async function assertPublicUrl(rawUrl, { ownUpstream = false, sink = null } = {}) {
-  if (!ownUpstream) return assertCallerUrl(rawUrl, sink);
+// `via`: the path a refusal's log line names ("fetch", or "render" for the
+// browser's up-front check); a host this server chose logs nothing.
+export async function assertPublicUrl(rawUrl, { ownUpstream = false, sink = null, via = "fetch" } = {}) {
+  if (!ownUpstream) return assertCallerUrl(rawUrl, sink, via);
   // A host this server chose (a kit's fixed API), not one the caller
   // supplied: a refusal of its name is our 503, never the caller's 400.
-  return assertCallerUrl(rawUrl, sink).catch((err) => { throw asOwnUpstreamRefusal(err); });
+  return assertCallerUrl(rawUrl, sink, null).catch((err) => { throw asOwnUpstreamRefusal(err); });
 }
 /** The up-front refusal of a host name, re-stated as our 503 for a host this
  *  server chose; any other error (a malformed URL, a ceiling) unchanged. */
@@ -553,7 +626,7 @@ function asOwnUpstreamRefusal(err) {
 }
 /** `sink`: when given, `sink.addresses` is set to the addresses the check
  *  read for the host ([{ address, family }]; a literal IP as itself). */
-async function assertCallerUrl(rawUrl, sink = null) {
+async function assertCallerUrl(rawUrl, sink = null, via = "fetch") {
   // Inside a run whose ceiling has passed (src/run-ceiling.js) no lookup starts.
   assertBeforeCeiling();
   let url;
@@ -580,19 +653,22 @@ async function assertCallerUrl(rawUrl, sink = null) {
   // One message for "does not resolve" and "resolves to a private address",
   // so the answer cannot tell the caller which internal names exist.
   if (isIP(host) ? isPrivateIp(host) : false) {
+    noteRefused(host, via);
     throw badRequest(UNRESOLVED_OR_PRIVATE);
   }
-  if (isSingleLabel(host)) throw badRequest(UNRESOLVED_OR_PRIVATE);
+  if (isSingleLabel(host)) { noteRefused(host, via); throw badRequest(UNRESOLVED_OR_PRIVATE); }
   if (!isIP(host)) {
     let resolved;
     try {
       resolved = await resolveHostAddresses(host);
     } catch (err) {
       if (isTransientLookupError(err)) throw lookupUnavailable(err);
+      noteRefused(host, via);
       throw badRequest(UNRESOLVED_OR_PRIVATE);
     }
     // Every A and AAAA answer is checked, not only the one a connection would pick.
     if (resolved.some((a) => isPrivateIp(a.address))) {
+      noteRefused(host, via, resolved);
       throw badRequest(UNRESOLVED_OR_PRIVATE);
     }
     if (sink) sink.addresses = resolved;
@@ -712,7 +788,7 @@ async function followRedirectHops(response, fromUrl, headers, { beforeRedirect, 
  */
 export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, headers = {}, method = "GET", body, timeoutMs = FETCH_TIMEOUT_MS, validators = null, allowNotModified = false, ownUpstream, userAgent = FETCH_UA, errorBodyMaxBytes = 0, beforeRedirect = null, onResolved = null } = {}) {
   const sink = {};
-  const url = await assertPublicUrl(rawUrl, { sink }).catch((err) => { throw ownUpstream ? asOwnUpstreamRefusal(err) : err; });
+  const url = await assertPublicUrl(rawUrl, { sink, via: ownUpstream ? null : "fetch" }).catch((err) => { throw ownUpstream ? asOwnUpstreamRefusal(err) : err; });
   // `onResolved(addresses, url)`: the addresses the check above read for the
   // host, before anything is sent; whatever it throws is thrown as it is,
   // with nothing sent.
@@ -780,7 +856,7 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
       // checks the address again at connect and connects to the one it checked.
       send: async (hopUrl, hopHeaders) => {
         assertBeforeCeiling();
-        await resolvePublicAddresses(hopUrl.hostname);
+        await resolvePublicAddresses(hopUrl.hostname, { via: ownUpstream ? null : "connect" });
         return fetch(hopUrl.href, { method: "GET", signal: controller.signal, redirect: "manual", dispatcher: ssrfDispatcher, headers: requestHeaders(hopHeaders) });
       },
     }));
