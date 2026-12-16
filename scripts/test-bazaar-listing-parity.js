@@ -136,12 +136,18 @@ export function withCurrentCredits(text) {
 // and its input field descriptions inside the byte budget. Reworded on
 // purpose, shorter: favicon-grab (2026-12-14, 29e97443c: helper lines folded
 // into its labels), onchain-sql-v2 and onchain-sql-lean-v2 (2026-12-14,
-// e97496710: column types read with a zero-row type query).
+// e97496710: column types read with a zero-row type query). weather-current,
+// weather-daily and weather-hourly (2026-12-16, c8f34964f): the field and unit list
+// moved from the description into the listing's output schema, inside the
+// listing byte budget.
 export const RESOURCED_DESCRIPTIONS = Object.freeze({
   "github-repo": "2026-12-05",
   "favicon-grab": "2026-12-14 29e97443c",
   "onchain-sql-v2": "2026-12-14 e97496710",
   "onchain-sql-lean-v2": "2026-12-14 e97496710",
+  "weather-current": "2026-12-16 c8f34964f",
+  "weather-daily": "2026-12-16 c8f34964f",
+  "weather-hourly": "2026-12-16 c8f34964f",
 });
 
 /** A base listing's text with each spaced dash closed up: the no-dash copy
