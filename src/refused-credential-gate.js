@@ -80,7 +80,25 @@ const HINTS = {
  * network (null when unknown). Returns { kind: "unchecked" } |
  * { kind: "invalid", reason, payload } | { kind: "valid", payer }. Never throws.
  */
-export async function classifyX402Payment(value, { payToFor, nowSec = Math.floor(Date.now() / 1000), checkSignature = true } = {}) {
+export async function classifyX402Payment(value, opts = {}) {
+  const c = readX402Payment(value, opts);
+  if (c.kind !== "signature") return c;
+  try {
+    const signer = await provenX402Signer(value, { payTo: c.ours, anyTime: true });
+    if (!signer) return { kind: "invalid", reason: "invalid_exact_evm_payload_signature", payload: c.payload };
+    return { kind: "valid", payer: signer };
+  } catch {
+    return { kind: "unchecked" };
+  }
+}
+
+/**
+ * Every check of classifyX402Payment but the signature, with no await, so a
+ * request it does not need to hold is passed on in the same turn. Returns
+ * classifyX402Payment's kinds, or { kind: "signature", ours, payload } when
+ * only the signature is left to read.
+ */
+export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now() / 1000), checkSignature = true } = {}) {
   const unchecked = { kind: "unchecked" };
   try {
     if (typeof value !== "string" || !value || x402PaymentNetwork(value) === null) return unchecked;
@@ -109,9 +127,7 @@ export async function classifyX402Payment(value, { payToFor, nowSec = Math.floor
     if (BigInt(validBefore) + BigInt(EXPIRED_GRACE_SEC) <= now) return invalid("invalid_exact_evm_payload_authorization_valid_before");
     if (BigInt(validAfter) > now + BigInt(VALID_AFTER_SLACK_SEC)) return invalid("invalid_exact_evm_payload_authorization_valid_after");
     if (!checkSignature) return unchecked;
-    const signer = await provenX402Signer(value, { payTo: ours, anyTime: true });
-    if (!signer) return invalid("invalid_exact_evm_payload_signature");
-    return { kind: "valid", payer: signer };
+    return { kind: "signature", ours, payload: p };
   } catch {
     return unchecked;
   }
@@ -133,12 +149,13 @@ const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it
 export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn() }) {
   const busy = (res, body) => { res.set("Retry-After", "60"); return res.status(429).json(body); };
   const countOnRefusal = (res, fn) => responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
-  /** Read the request's x402 header, when it carries one. */
-  async function classify(req) {
+  /** Read the request's x402 header, when it carries one: a result, or a promise of one when its signature is left to read. */
+  function classify(req) {
     const name = X402_HEADERS.find((n) => typeof req.headers[n] === "string" && req.headers[n]);
     if (!name) return { kind: "unchecked" };
-    const c = await classifyX402Payment(req.headers[name], { payToFor: (network) => payToFor(req, network), checkSignature });
-    return { ...c, name };
+    const c = readX402Payment(req.headers[name], { payToFor: (network) => payToFor(req, network), checkSignature });
+    if (c.kind !== "signature") return { ...c, name };
+    return classifyX402Payment(req.headers[name], { payToFor: (network) => payToFor(req, network), checkSignature }).then((r) => ({ ...r, name }));
   }
   /** Remove a locally invalid payment, so the paywall answers its 402 with no verify. */
   function dropInvalid(req, c) {
@@ -158,7 +175,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
     return (req, res, next) => {
       if (!looksLikePayment(req.headers) || !isPriced(req)) return next();
       const ip = clientIp(req);
-      classify(req).then((c) => {
+      const decide = (c) => {
         if (c.kind === "invalid") {
           if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           dropInvalid(req, c);
@@ -178,7 +195,11 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           countOnRefusal(res, () => addressLimiter.check(ip));
         }
         return next();
-      }, () => next());
+      };
+      let c;
+      try { c = classify(req); } catch { return next(); }
+      if (c && typeof c.then === "function") return void c.then(decide, () => next());
+      return decide(c);
     };
   }
   return { middleware, classifyX402Payment };
