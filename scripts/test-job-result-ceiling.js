@@ -113,6 +113,22 @@ const prod = await store.create({ slug: "v1-videos", runKey: null });
 await store.complete(prod.taskId, clip(7_400_000), { receipt, priceUsd: 0.25 });
 const prodRec = await store.get(prod.taskId);
 ok(prodRec.status === "completed" && prodRec.result?.body?.data?.[0]?.b64_json?.length === C.base64Bytes(7_400_000) && !booked.length, `the production case (a 9.87 MB answer) is kept and delivered, nothing owed (${prodRec.status})`);
+// 2026-12-15: two image-animate-clip jobs settled a 200 whose answer was just
+// over the 8 MiB default (8,392,995 and 8,402,327 bytes of JSON, a 4 s clip in
+// base64); each was charged and dropped. A clip answer of that exact size is kept.
+const clipOfJsonBytes = (jsonBytes) => {
+  const empty = Buffer.byteLength(JSON.stringify(clip(0).body));
+  return { httpStatus: 200, headers: {}, body: { ...clip(0).body, data: [{ b64_json: "A".repeat(jsonBytes - empty), media_type: "video/mp4" }] } };
+};
+for (const size of [8_392_995, 8_402_327]) {
+  const answer = clipOfJsonBytes(size);
+  const measured = Buffer.byteLength(JSON.stringify(answer.body));
+  const animate = await store.create({ slug: "image-animate-clip", runKey: null });
+  await store.complete(animate.taskId, answer, { receipt, priceUsd: 0.25 });
+  const rec = await store.get(animate.taskId);
+  ok(measured === size && measured > TASK_MAX_RESULT_DEFAULT_BYTES, `the image-animate-clip production answer is ${size} bytes, over the default record size (${measured})`);
+  ok(rec.status === "completed" && rec.result?.body?.data?.[0]?.b64_json?.length === answer.body.data[0].b64_json.length && !booked.length, `image-animate-clip: a ${size}-byte answer is kept and delivered, nothing owed (${rec.status}, booked ${booked.length})`);
+}
 const worst = await store.create({ slug: "v1-videos-clip", runKey: null });
 await store.complete(worst.taskId, clip(C.VIDEO_CLIP_MAX_BYTES), { receipt, priceUsd: 0.25 });
 ok((await store.get(worst.taskId)).status === "completed", "a clip at the download bound is kept too");
