@@ -829,7 +829,7 @@ import { mppSettledMethod, mppSettledWire, lightningPaymentOf } from "./mpp-sett
 import { mountLightningRefunds, refundsAwaitingClaim } from "./lightning-refunds.js";
 import { confirmTempoSettlement } from "./tempo-confirm.js";
 import { KIT } from "./tools/kit.js";
-import { redactSecrets } from "./tools/redact.js";
+import { redactSecrets, faultAnswerText } from "./tools/redact.js";
 import { warmLazyDeps } from "./tools/lazy-deps.js";
 import { KIT2 } from "./tools/kit2.js";
 import { UNIT_CATEGORIES, convertAnyUnit } from "./tools/convert-gen.js";
@@ -8115,7 +8115,7 @@ async function serveCachedDiscovery(path, policy, input, computeFn, analyticsSlu
     // Scrubbed like the route binder's answer (src/tools/redact.js).
     const errorMessage = redactSecrets(err?.message);
     logToolError(analyticsSlug, status, errorMessage, undefined, synthetic);
-    res.status(status).json({ error: errorMessage });
+    res.status(status).json({ error: status >= 500 ? faultAnswerText(errorMessage) : errorMessage });
   } finally {
     const latencyMs = Date.now() - startedAt;
     // A client refused earlier today that is now served: a Map lookup, and a
@@ -13933,7 +13933,7 @@ function sendToolError(res, err, slug) {
   // A list still loading after a boot (a retry with Retry-After) is warming, not a failure.
   if (err?.warming === true && status === 503) markWarming(res);
   return res.status(status).json({
-    error: errorMessage || "request failed",
+    error: (status >= 500 ? faultAnswerText(errorMessage) : errorMessage) || "request failed",
     ...(slug ? { tool: slug } : {}),
     ...toolErrorFields(err),
     ...errorCodeField(status, err),
@@ -14099,7 +14099,8 @@ const memHandler = (fn) => withToolCallLog((req) => CATALOG[`${req.method} ${req
     res.json(await fn(req, actor, targetOwner(req, actor)));
   } catch (err) {
     const status = err.statusCode || 500;
-    res.status(status).json({ error: redactSecrets(err?.message), ...errorCodeField(status) });
+    const message = redactSecrets(err?.message);
+    res.status(status).json({ error: status >= 500 ? faultAnswerText(message) : message, ...errorCodeField(status) });
   }
 });
 
@@ -14617,7 +14618,9 @@ for (const tool of ALL_KIT) {
           }),
         });
       } else {
-        res.status(status).json({ error: errorMessage, tool: tool.slug, ...provenance });
+        // A 5xx answers the fault's words only when they hold no internal
+        // detail (src/tools/redact.js faultAnswerText); the log above keeps them.
+        res.status(status).json({ error: status >= 500 ? faultAnswerText(errorMessage) : errorMessage, tool: tool.slug, ...provenance });
       }
     } finally {
       // The handler ended: this request starts no settlement from here on,

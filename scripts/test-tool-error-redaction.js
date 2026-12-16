@@ -224,14 +224,14 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   const { readFileSync } = await import("node:fs");
   const server = serverSource();
   const discovery = server.slice(server.indexOf("async function serveCachedDiscovery("), server.indexOf("async function serveCachedDiscovery(") + 8000);
-  ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message");
+  ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message (a 5xx through faultAnswerText)");
   const send = server.slice(server.indexOf("function sendToolError("), server.indexOf("function sendToolError(") + 1500);
-  ok(/const errorMessage = redactSecrets\(err\?\.message\)/.test(send) && /error: errorMessage \|\| "request failed"/.test(send) && !/err\?\.message \|\| "request failed"/.test(send), "sendToolError answers the scrubbed message");
+  ok(/const errorMessage = redactSecrets\(err\?\.message\)/.test(send) && /error: \(status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage\) \|\| "request failed"/.test(send) && !/err\?\.message \|\| "request failed"/.test(send), "sendToolError answers the scrubbed message");
   const wish = server.slice(server.indexOf('app.post("/api/wish"'), server.indexOf('app.post("/api/wish"') + 600);
   ok(/json\(\{ error: redactSecrets\(err\?\.message\) \}\)/.test(wish), "/api/wish answers the scrubbed message");
   const mem = server.slice(server.indexOf("const memHandler = "), server.indexOf("const memHandler = ") + 2500);
   // The answer may carry the stable errorCode beside the scrubbed message (src/stable-error-code.js).
-  ok(/json\(\{ error: redactSecrets\(err\?\.message\)(?:, \.\.\.errorCodeField\(status\))? \}\)/.test(mem) && !/error: err\?\.message/.test(mem), "the memory routes answer the scrubbed message");
+  ok(/const message = redactSecrets\(err\?\.message\);\s+res\.status\(status\)\.json\(\{ error: status >= 500 \? faultAnswerText\(message\) : message(?:, \.\.\.errorCodeField\(status\))? \}\)/.test(mem) && !/error: err\?\.message/.test(mem), "the memory routes answer the scrubbed message (a 5xx through faultAnswerText)");
   // No route block answers or logs a thrown message raw: inside every app
   // route (literal paths, paths held in a named constant and the catalog binder's app[method](path, ...)), a
   // line that builds a json/send answer, a problem body, an error/detail/message field or a
