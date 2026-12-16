@@ -48,7 +48,7 @@
 import { extractArticle } from "./extract.js";
 import { LLM_GATEWAY_TOOLS, TIERS, costFor, failoverChain, worstCaseUpstreamCost } from "./llm-gateway-kit.js";
 import { upstreamCosts } from "../upstream-costs.js";
-import { summaryModel, summaryMaxWords, clipForSummary, MAX_SUMMARY_INPUT_BYTES, SUMMARY_FRAMING } from "./pdf-summarize-kit.js";
+import { summaryModel, summaryReasoning, summaryMaxWords, clipForSummary, MAX_SUMMARY_INPUT_BYTES, SUMMARY_FRAMING } from "./pdf-summarize-kit.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 
 function bad(message, statusCode = 400) {
@@ -93,8 +93,11 @@ export function summaryCostBudgetUsd() {
   return (price - (Number.isFinite(fee) && fee > 0 ? fee : 0)) * SUMMARY_COST_SHARE;
 }
 
+/** The model a summary body names and, where that model takes it, no
+ *  reasoning (summaryReasoning, pdf-summarize-kit.js). */
+const summaryHead = () => { const model = summaryModel(); return { model, ...summaryReasoning(model) }; };
 const summaryBody = (document, maxWords) => ({
-  model: summaryModel(),
+  ...summaryHead(),
   max_tokens: SUMMARY_MAX_OUTPUT_TOKENS,
   messages: [
     { role: "system", content: FRAMING },
@@ -154,7 +157,7 @@ const PART_MIN_BYTES = 2_000;
 
 /** One part's summary call. */
 export const partBody = (part, index, count) => ({
-  model: summaryModel(),
+  ...summaryHead(),
   max_tokens: PART_MAX_OUTPUT_TOKENS,
   messages: [
     { role: "system", content: FRAMING },
@@ -165,7 +168,7 @@ export const partBody = (part, index, count) => ({
   ],
 });
 const reduceBody = (summaries, maxWords) => ({
-  model: summaryModel(),
+  ...summaryHead(),
   max_tokens: SUMMARY_MAX_OUTPUT_TOKENS,
   messages: [
     { role: "system", content: FRAMING },

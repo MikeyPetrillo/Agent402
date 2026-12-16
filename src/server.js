@@ -4867,7 +4867,10 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // settle failure, an outage or a reason the buyer did not cause); one whose
 // signature does not recover to the wallet it names (a contract wallet's, or
 // junk) goes to verify, and a verify refusal the buyer caused is counted
-// against the client address, never that wallet. Credentials with no local check here keep the
+// against the client address, never that wallet; a wallet named in `from`
+// that settled here within the hour is not refused by that address count
+// while its own budget of refused headers naming it holds (a contract wallet
+// behind a shared address). Credentials with no local check here keep the
 // behavior they had (the metered tier's address count, below). The metered
 // tier mounts the same gate; the /ref copies keep their own checks (src/
 // referral-gate.js). Not mounted under FREE_MODE.
@@ -4876,6 +4879,7 @@ const REFUSED_CREDENTIALS = createRefusedCredentialGate({
   // The metered tier's count (meteredUnverifiedLimiter, below): one per-address budget for every priced route.
   addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
   payerLimiter: refusedPaymentPayerLimiter,
+  settledPayerLimiter: createRateLimiter("refused-payment-settled-payer", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR }),
   clientIp, looksLikePayment,
   payToFor: (req, network) => { const rails = paymentRailsLive(); return rails ? payToForRoute(catalogDefForRefusal({ method: req.method, path: fullPathOf(req) })?.slug || "", network, rails) : null; },
 });

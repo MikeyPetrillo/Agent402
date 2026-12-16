@@ -41,6 +41,18 @@
 //              address's budget such a header reads 429. A contract wallet
 //              that verifies and settles is never counted, and neither is an
 //              outage. On the metered tier it keeps that tier's address count.
+//              A `from` that settled a payment here within the last hour (a
+//              final 200 with a settlement receipt, the facilitator having
+//              verified it against the wallet's code) is never refused by the
+//              address count, so a contract-wallet buyer behind a shared
+//              address (NAT, a shared egress) is not held up by other
+//              people's junk. Anyone can name a settled `from`, so the
+//              exemption has a budget of its own keyed on that wallet: a
+//              header naming it that verify refuses for a reason the buyer
+//              caused is counted there, and past that budget the address
+//              count applies to it again. A forged header therefore reaches
+//              verify at most that budget's times per settled wallet, and the
+//              settled wallets held are bounded (SETTLED_PAYERS_MAX).
 //   unchecked  every other credential: rails with no local signature check
 //              here (Solana, Algorand, Stellar and Lightning payments, MPP
 //              `Payment` credentials, credits keys), EVM payments outside the
@@ -94,7 +106,7 @@ const HINTS = {
  * Read one x402 header value. `payToFor(network)` is the route's payee on a
  * network (null when unknown). Returns { kind: "unchecked" } |
  * { kind: "invalid", reason, payload } | { kind: "valid", payer } |
- * { kind: "foreign" }. Never throws.
+ * { kind: "foreign", from } (`from` in lower case). Never throws.
  */
 export async function classifyX402Payment(value, opts = {}) {
   const c = readX402Payment(value, opts);
@@ -103,7 +115,7 @@ export async function classifyX402Payment(value, opts = {}) {
     // A signature that does not recover to `from` may be a contract
     // wallet's (EIP-1271): the facilitator reads it, never this gate.
     const signer = await provenX402Signer(value, { payTo: c.ours, anyTime: true });
-    return signer ? { kind: "valid", payer: signer } : { kind: "foreign" };
+    return signer ? { kind: "valid", payer: signer } : { kind: "foreign", from: String(c.payload.payload.authorization.from).toLowerCase() };
   } catch {
     return { kind: "unchecked" };
   }
@@ -196,6 +208,35 @@ export function buyerCausedRefusal(req, res) {
   } catch { return false; }
 }
 
+/** How long a `from` that settled stays exempt from the address count, and
+ *  the most wallets held at once (the oldest is dropped first). */
+export const SETTLED_PAYER_TTL_MS = 60 * 60 * 1000;
+export const SETTLED_PAYERS_MAX = 10_000;
+/** The wallets (lower case) that settled a payment within `ttlMs`, at most
+ *  `max` of them, in this process (as the limiters are). Written only on a
+ *  final 200 that carries a settlement receipt. */
+export function createSettledPayers({ ttlMs = SETTLED_PAYER_TTL_MS, max = SETTLED_PAYERS_MAX, now = () => Date.now() } = {}) {
+  const at = new Map();
+  return {
+    has(addr) {
+      const k = String(addr || "").toLowerCase();
+      const t = at.get(k);
+      if (t === undefined) return false;
+      if (now() - t >= ttlMs) { at.delete(k); return false; }
+      return true;
+    },
+    add(addr) {
+      const k = String(addr || "").toLowerCase();
+      if (!ADDR.test(k)) return;
+      at.delete(k);
+      at.set(k, now());
+      while (at.size > max) at.delete(at.keys().next().value);
+    },
+    get size() { return at.size; },
+  };
+}
+const settledHere = (res) => Boolean(res.getHeader("payment-response") || res.getHeader("x-payment-response"));
+
 /** The 429 bodies. */
 const ADDRESS_BUSY = { error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 };
 const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 };
@@ -208,8 +249,11 @@ const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it
  * @param {(headers) => boolean} o.looksLikePayment
  * @param {(req, network) => string|null} o.payToFor  the route's payee on a network
  * @param {boolean} [o.checkSignature]  recover the signature here (PAYMENT_LOCAL_SIGNATURE_CHECK)
+ * @param {{peek, check}} [o.settledPayerLimiter]  the settled-payer exemption's own budget, keyed on
+ *   `from` (lower case); without it no `from` is exempt from the address count
+ * @param {{has, add}} [o.settledPayers]  the wallets that settled recently (createSettledPayers)
  */
-export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn() }) {
+export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn(), settledPayerLimiter = null, settledPayers = createSettledPayers() }) {
   const busy = (res, body) => { res.set("Retry-After", "60"); return res.status(429).json(body); };
   const countOnRefusal = (res, fn) => responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
   /** Read the request's x402 header, when it carries one: a result, or a promise of one when its signature is left to read. */
@@ -252,18 +296,30 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           countOnRefusal(res, () => { if (buyerCausedRefusal(req, res)) payerLimiter.check(c.payer); });
           return next();
         }
+        // A `from` that settled here recently is not refused by the address
+        // count while its own exemption budget holds (see the header).
+        const named = c.kind === "foreign" && settledPayerLimiter && settledPayers.has(c.from);
+        const exempt = named && !settledPayerLimiter.peek(c.from).limited;
+        const watchForeign = (counts) => responseOnce(res, "finish", () => {
+          if (res.statusCode === 200 && settledHere(res)) { if (settledPayerLimiter) settledPayers.add(c.from); return; }
+          if (res.statusCode !== 401 && res.statusCode !== 402) return;
+          const buyers = buyerCausedRefusal(req, res);
+          if (counts(buyers)) addressLimiter.check(ip);
+          if (named && buyers) settledPayerLimiter.check(c.from);
+        });
         if (c.kind === "foreign" && !legacyAddressCount(req)) {
           // Counted against the sender's address, never `from`, and only on a
           // refusal the buyer caused: a wallet that settles is never counted.
-          if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
+          if (!exempt && addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          countOnRefusal(res, () => { if (buyerCausedRefusal(req, res)) addressLimiter.check(ip); });
+          watchForeign((buyers) => buyers);
           return next();
         }
         if (legacyAddressCount(req)) {
-          if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
+          if (!exempt && addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          countOnRefusal(res, () => addressLimiter.check(ip));
+          if (c.kind === "foreign") watchForeign(() => true);
+          else countOnRefusal(res, () => addressLimiter.check(ip));
         }
         return next();
       };

@@ -100,13 +100,15 @@ Security:
   the settlement provider as before; when the settlement provider refuses it
   for a reason the buyer caused, it is counted against the address that sent
   it, never against the wallet it names, and past that address's budget such
-  a payment answers 429. One signed by its own wallet that the settlement
-  provider then refuses for a reason the buyer caused (its signature, its
-  balance, a used authorization, a closed window) is counted against that
-  wallet, and past the wallet's budget its next payment answers 429. A
-  settlement provider that does not answer or answers in a form we cannot
-  read, a settlement that fails and any other refusal are never counted. A
-  request with no payment is a price check as before.
+  a payment answers 429. A wallet that settled a payment here within the last
+  hour is not refused for the address it sends from, while refused payments
+  naming it stay under a budget of their own. One signed by its own wallet
+  that the settlement provider then refuses for a reason the buyer caused (its
+  signature, its balance, a used authorization, a closed window) is counted
+  against that wallet, and past the wallet's budget its next payment answers
+  429. A settlement provider that does not answer or answers in a form we
+  cannot read, a settlement that fails and any other refusal are never
+  counted. A request with no payment is a price check as before.
 - The operator credential budgets and the operator sign-in form's budget are
   kept in the shared store: an address that spent one on one server, or before
   a restart, is held on every server; a server whose store does not answer
@@ -138,7 +140,14 @@ Tools:
 - `summarize` and `pdf-summarize` write their summaries with
   `openai/gpt-6-luna`, OpenAI's named successor to `gpt-4o-mini`, which shuts
   down 2027-01-14. Their prices and the 50 to 500 word length are the same,
-  and each answer still names the model that served it.
+  and each answer still names the model that served it. They ask the model
+  for no reasoning where it allows that, so a short summary's room is not
+  spent on reasoning.
+Gateway:
+- A fallback model that does not take the reasoning effort a call asked for is
+  sent the nearest effort it takes, and a model whose reasoning cannot be
+  turned off is sent its lowest effort for a call that turns reasoning off;
+  `agent402_reasoning_adjusted` names either change.
 
 ### 2026-12-15 (Search for reading a web page)
 Search:

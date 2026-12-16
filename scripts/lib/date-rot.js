@@ -1,6 +1,7 @@
 // What scripts/test-date-rot.js and scripts/date-rot-sweep.js share: the
-// shifted environment, one suite run, the suites the CI lanes run, and the
-// two named lists.
+// shifted environment, one suite run, the suites the CI lanes run, each lane
+// step's environment and whether it needs a shared store, the bounded run
+// queue, and the two named lists.
 //
 // A suite "rots" when it passes today and fails once the calendar moves: it
 // fixes a row at a date and reads it through a module whose clock defaults to
@@ -9,6 +10,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { load } from "js-yaml";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const PRELOAD = fileURLToPath(new URL("./clock-shift-preload.js", import.meta.url));
@@ -115,4 +117,75 @@ export function laneSuites(root = ROOT) {
   const out = new Set();
   for (const { cmd } of laneCommands(root)) { const m = /^node (scripts\/[\w./-]+\.m?js)$/.exec(cmd); if (m) out.add(m[1]); }
   return out;
+}
+
+// A step whose env names one of these needs a shared store (Postgres, Redis):
+// its suites fail under CI without one (the no-silent-skips rule), so neither
+// the push guard nor the weekly sweep runs them shifted.
+export const STORE_KEY = /^(REDIS_URL|STATE_DATABASE_URL|ANALYTICS_DATABASE_URL)/;
+/** Store variables a shifted run never inherits from the caller. */
+export const STORE_ENV = ["REDIS_URL", "STATE_DATABASE_URL", "STATE_DATABASE_URL_FOR_TEST", "ANALYTICS_DATABASE_URL", "LEDGER_JOURNAL_REDIS"];
+// Literal values only: a `${{ }}` expression (a secret, a matrix value) is dropped.
+const literal = (env) => Object.fromEntries(Object.entries(env || {}).filter(([, v]) => !/\$\{\{/.test(String(v))).map(([k, v]) => [k, String(v)]));
+
+/** The lane steps of deploy.yml: "lane step" -> { env, store }. */
+export function laneSteps(root = ROOT) {
+  const wf = load(readFileSync(new URL(".github/workflows/deploy.yml", `file://${root.endsWith("/") ? root : root + "/"}`), "utf8"));
+  const out = new Map();
+  for (const job of Object.values(wf.jobs || {})) {
+    for (const st of job.steps || []) {
+      const m = /run-step\.sh (\S+) (\S+)/.exec(String(st.run || ""));
+      if (!m) continue;
+      const names = Object.keys({ ...(job.env || {}), ...(st.env || {}) });
+      out.set(`${m[1]} ${m[2]}`, { env: { ...literal(job.env), ...literal(st.env) }, store: names.some((k) => STORE_KEY.test(k)) });
+    }
+  }
+  return out;
+}
+
+/** Each plain `node <file>` lane suite with the step that runs it: file ->
+ *  { lane, step, env, store }. A suite listed in more than one step takes a
+ *  store-free one when it has one. */
+export function laneSuiteSteps(root = ROOT, steps = laneSteps(root), commands = laneCommands(root)) {
+  const out = new Map();
+  for (const { lane, step, cmd } of commands) {
+    const m = /^node (scripts\/[\w./-]+\.m?js)$/.exec(cmd);
+    const s = steps.get(`${lane} ${step}`);
+    if (!m || !s) continue;
+    const had = out.get(m[1]);
+    if (!had || (had.store && !s.store)) out.set(m[1], { lane, step, env: s.env, store: s.store });
+  }
+  return out;
+}
+
+/** The push guard's shifted runs: the named RUNS, then each candidate (a
+ *  changed and dated suite) that is not the guard itself, not in TODAY or
+ *  UNSHIFTABLE, and whose lane step needs no shared store (the sweep's rule).
+ *  { targets: Map file -> { why, env }, storeSkipped: [file] }. */
+export function pushTargets({ runs = RUNS, candidates = [], why = () => "", suiteSteps, self = "scripts/test-date-rot.js" }) {
+  const targets = new Map();
+  const storeSkipped = [];
+  const envOf = (f) => suiteSteps.get(f)?.env || {};
+  for (const r of runs) targets.set(r.file, { why: r.why, env: envOf(r.file) });
+  for (const f of candidates) {
+    if (f === self || TODAY[f] || UNSHIFTABLE[f] || targets.has(f)) continue;
+    const s = suiteSteps.get(f);
+    if (!s) continue;
+    if (s.store) { storeSkipped.push(f); continue; }
+    targets.set(f, { why: why(f), env: s.env });
+  }
+  return { targets, storeSkipped };
+}
+
+/** Run `items` through `run(item)` `concurrency` at a time; once `budgetMs`
+ *  has passed since the start, start no further item. Returns { results,
+ *  notRun }: the caller fails on a nonempty notRun, naming each one. */
+export async function runBounded(items, { run, concurrency = 3, budgetMs = Infinity, now = () => performance.now() }) {
+  const queue = [...items];
+  const results = [];
+  const started = now();
+  await Promise.all(Array.from({ length: Math.max(1, concurrency) }, async () => {
+    while (queue.length && now() - started < budgetMs) results.push(await run(queue.shift()));
+  }));
+  return { results, notRun: queue };
 }

@@ -1525,7 +1525,11 @@ export function defaultModelFor(tier, ctx = {}) {
  *  other model: as sent. */
 export function effortOnDefault(effort, model, usual) {
   if (effort === undefined || model === usual || !modelBlockedHere(usual)) return effort;
-  const takes = reasoningProfile(model)?.efforts || [];
+  return nearestEffort(reasoningProfile(model)?.efforts || [], effort);
+}
+/** `effort` where `takes` lists it, else the highest listed effort below it,
+ *  else the lowest listed one (undefined when `takes` is empty). */
+export function nearestEffort(takes, effort) {
   if (takes.includes(effort)) return effort;
   const at = takes.filter((e) => REASONING_EFFORTS.indexOf(e) <= REASONING_EFFORTS.indexOf(effort));
   return at[at.length - 1] ?? takes[0];
@@ -3200,21 +3204,44 @@ export const LINK_PROBE = Symbol("linkProbe");
 export function reasoningAdjustedNote(field, requested, used, reason) {
   return { field, requested, used, reason };
 }
+/** The disclosure reason when a link's model does not list the effort asked. */
+export const MODEL_EFFORTS_REASON = "model_efforts";
 /** The `reasoning` object for one chain link on the chat and Responses wires,
  *  with its disclosure when a buyer setting was fitted. A buyer who set none
  *  gets the tier default (defaultReasoningFor); a buyer budget follows the
- *  clamped cap (fitReasoningToCap, which may refuse the link); then the
+ *  clamped cap (fitReasoningToCap, which may refuse the link); an effort the
+ *  link's model does not list (a fallback or successor link: the requested
+ *  model's own list is checked before the walk) is sent as the nearest one it
+ *  lists (nearestEffort: "none" on a model where reasoning is mandatory reads
+ *  its lowest effort), so no link is sent a value its model refuses; then the
  *  buyer's effort and budget are fitted to the answer (fitEffortToBudget,
  *  fitBudgetForAnswer). `capField` names the wire's cap in the disclosure. */
 export function reasoningForLink(buyerReasoning, model, tierSlug, cap, capField = "max_tokens") {
   if (buyerReasoning === undefined) return { reasoning: defaultReasoningFor(model, tierSlug, cap), note: null };
   let reasoning = fitReasoningToCap(buyerReasoning, cap);
   let note = null;
-  if (!reasoning || typeof reasoning !== "object" || reasoningOutsideMaxTokens(model)) return { reasoning, note };
+  if (!reasoning || typeof reasoning !== "object") return { reasoning, note };
+  if (reasoning.enabled === false && reasoningProfile(model)?.mandatory) {
+    // A model where reasoning is mandatory refuses `enabled: false` (400):
+    // its lowest effort is the least reasoning it allows (reasoningOffFor).
+    const off = reasoningOffFor(model);
+    note = reasoningAdjustedNote("reasoning.enabled", false, off.effort, MODEL_EFFORTS_REASON);
+    const { enabled: _off, ...rest } = reasoning;
+    reasoning = { ...rest, ...off };
+  }
+  if (typeof reasoning.effort === "string") {
+    const takes = reasoningProfile(model)?.efforts;
+    if (takes?.length && !takes.includes(reasoning.effort)) {
+      const used = nearestEffort(takes, reasoning.effort);
+      note = reasoningAdjustedNote("reasoning.effort", reasoning.effort, used, MODEL_EFFORTS_REASON);
+      reasoning = { ...reasoning, effort: used };
+    }
+  }
+  if (reasoningOutsideMaxTokens(model)) return { reasoning, note };
   if (reasoning.effort !== undefined) {
     const used = fitEffortToBudget(model, tierSlug, reasoning.effort, cap);
     if (used !== reasoning.effort) {
-      note = reasoningAdjustedNote("reasoning.effort", reasoning.effort, used, capField);
+      note = reasoningAdjustedNote("reasoning.effort", note ? note.requested : reasoning.effort, used, capField);
       reasoning = { ...reasoning, effort: used };
     }
   }
@@ -5494,7 +5521,7 @@ const INPUT_SCHEMA = {
     zdr: { type: "boolean", description: "Optional - true routes only to zero-data-retention providers (OpenRouter provider.zdr); the only provider preference a caller may set." },
     model_fallback: { type: "boolean", description: "Optional, default true - when the requested model has no available upstream host, a same-family successor costing no more (or the tier's own fallback model) serves instead, and the reply names a successor in agent402_model_substituted. false: serve only the requested model, never a fallback, and return the error." },
     cache_control: { description: 'Optional - prompt caching preference. Default ON ({type:"ephemeral"}, 5-minute TTL): repeated prefixes across your turns are served from the provider cache (same price to you). Send false to disable. ttl:"1h" is not offered.' },
-    reasoning: { type: "object", description: 'Optional - {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max", max_tokens?, exclude?, enabled?}. Reasoning tokens count against max_tokens. Omitted: low effort on the budget tiers, the model default on premium. reasoning_effort (string) is accepted as an alias. An effort above "low", or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_tokens is lowered before the call (the cap and the price stay as they are), and an answer that still comes back empty for length is retried once on the same model at its lowest supported effort when the call\'s price and time allow. Either change is named in agent402_reasoning_adjusted {field, requested, used, reason}, sent as the X-Agent402-Reasoning-Adjusted header on a stream.' },
+    reasoning: { type: "object", description: 'Optional - {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max", max_tokens?, exclude?, enabled?}. Reasoning tokens count against max_tokens. Omitted: low effort on the budget tiers, the model default on premium. reasoning_effort (string) is accepted as an alias. An effort above "low", or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_tokens is lowered before the call (the cap and the price stay as they are), and an answer that still comes back empty for length is retried once on the same model at its lowest supported effort when the call\'s price and time allow. A fallback model that does not take the effort asked is sent the nearest one it takes. Each change is named in agent402_reasoning_adjusted {field, requested, used, reason}, sent as the X-Agent402-Reasoning-Adjusted header on a stream.' },
     max_completion_tokens: { type: "integer", description: "Optional - alias of max_tokens (newer OpenAI SDKs send this)." },
     tools: { type: "array", description: 'Optional - OpenAI function tools {type:"function", function:{...}}, or a tool namespace {type:"namespace", name, tools:[...]} (flattened into its functions). The pro and premium routes also accept bounded server tools (web search, web fetch and the current date) with server-owned limits; GET /v1/models names their types; stop_server_tools_when and max_tool_calls are refused. A request with a server tool is never served from the prompt cache.' },
   },
