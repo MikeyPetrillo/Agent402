@@ -401,9 +401,12 @@ const easIndexerRead = (url) => ({
   body: { query: "query { attestations(take: 1) { id } }" },
   answers: (text) => Array.isArray(jsonOf(text)?.data?.attestations),
 });
-// The MediaWiki API's busy codes (src/tools/licensed-media-kit.js BUSY_ERROR;
-// scripts/test-upstream-outage.js holds the two equal).
-export const COMMONS_BUSY_ERROR = /^(?:ratelimited|maxlag|cirrussearch-[a-z-]*busy[a-z-]*)$/i;
+// The MediaWiki API's busy codes (src/tools/licensed-media-kit.js isBusyCode;
+// scripts/test-upstream-outage.js holds the two equal on a list of codes).
+export function isCommonsBusyCode(code) {
+  const c = String(code ?? "").toLowerCase();
+  return c === "ratelimited" || c === "maxlag" || (/^cirrussearch-[a-z-]+$/.test(c) && c.includes("busy"));
+}
 export const MARKED_SOURCE_READS = Object.freeze({
   ...Object.fromEntries(EVM_LANE_URLS.map((u) => [new URL(u).hostname, evmLaneRead(u)])),
   ...Object.fromEntries(EAS_INDEXER_URLS.map((u) => [new URL(u).hostname, easIndexerRead(u)])),
@@ -485,7 +488,7 @@ export const MARKED_SOURCE_READS = Object.freeze({
     url: "https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6&srsearch=lighthouse&srlimit=1&format=json&formatversion=2",
     method: "GET",
     answers: (text) => { try { const j = JSON.parse(text); return !j?.error && Array.isArray(j?.query?.search); } catch { return false; } },
-    busy: (text) => COMMONS_BUSY_ERROR.test(String(jsonOf(text)?.error?.code ?? "")),
+    busy: (text) => isCommonsBusyCode(jsonOf(text)?.error?.code),
   },
 });
 

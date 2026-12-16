@@ -17,7 +17,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { pushAll } from "./lib/spread-safe.js";
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
-import { LICENSED_MEDIA_TOOLS, SEARCH_REST, BUSY_RETRY, BUSY_ERROR, licenseClassOf, MEDIA_MAX_FILES } from "../src/tools/licensed-media-kit.js";
+import { LICENSED_MEDIA_TOOLS, SEARCH_REST, BUSY_RETRY, isBusyCode, licenseClassOf, MEDIA_MAX_FILES } from "../src/tools/licensed-media-kit.js";
 import { toolErrorFields } from "../src/tool-error-fields.js";
 import { toolErrorRetryAfter } from "../src/rate-limit.js";
 import { withRunCeiling } from "../src/run-ceiling.js";
@@ -146,7 +146,7 @@ try {
       `${code} twice: 503, Retry-After, sourceOutage and a busy message after two reads (${e?.statusCode} ${e?.message} ${JSON.stringify(fields)})`);
   }
   busyLeft = 0; busyCode = "cirrussearch-too-busy-error";
-  ok(BUSY_ERROR.test("cirrussearch-too-busy-error") && !BUSY_ERROR.test("cirrussearch-backend-error") && !BUSY_ERROR.test("badvalue") && !BUSY_ERROR.test("readonly"), "busy codes are the busy family only");
+  ok(isBusyCode("cirrussearch-too-busy-error") && !isBusyCode("cirrussearch-backend-error") && !isBusyCode("badvalue") && !isBusyCode("readonly") && !isBusyCode({ code: "maxlag" }), "busy codes are the busy family only");
   // Control: a parameter error is read once and answered as before (502, no mark).
   mode = "badvalue"; reads = sentAt.length;
   let e = await caught({});

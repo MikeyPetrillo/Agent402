@@ -38,12 +38,17 @@ const PARAMETER_ERROR = /^(?:bad|invalid|missing|unknown|unrecognized|nosuch|too
 // other cirrussearch-*busy* codes), its replicas lag (maxlag) or it limits
 // the client (ratelimited). Commons answers them as HTTP 200 with an `error`,
 // and the same request a moment later often runs.
-export const BUSY_ERROR = /^(?:ratelimited|maxlag|cirrussearch-[a-z-]*busy[a-z-]*)$/i;
+// Read in one pass each: a fixed name, or the search backend's prefix, its
+// one character class, and the word busy.
+export function isBusyCode(code) {
+  const c = String(code ?? "").toLowerCase();
+  return c === "ratelimited" || c === "maxlag" || (/^cirrussearch-[a-z-]+$/.test(c) && c.includes("busy"));
+}
 // A busy search is read once more after a short pause, never past the run's
 // ceiling (the pause and a read's room, `readRoomMs`, must fit in what it
 // has left); busy again, the answer is a 503 with Retry-After.
 export const BUSY_RETRY = { pauseMs: 1_500, readRoomMs: 1_000, retryAfterSeconds: 30 };
-const isBusy = (data) => BUSY_ERROR.test(String(data?.error?.code ?? ""));
+const isBusy = (data) => isBusyCode(data?.error?.code);
 
 export const SEARCH_REST = { slowMs: 1_000, restMs: 5_000 };
 let restUntil = 0;

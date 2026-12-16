@@ -18,7 +18,7 @@ import {
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
   isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails, keyedMarkedSourceReads, markedSourceReads, ALCHEMY_KEYED_LANES,
-  isBusyMarkedOutage, busyPairEntries, markedReadState, directMarkedReadAnswer, COMMONS_BUSY_ERROR,
+  isBusyMarkedOutage, busyPairEntries, markedReadState, directMarkedReadAnswer, isCommonsBusyCode,
 } from "./lib/upstream-outage.js";
 import { evmBalancesUrl } from "../src/tools/wallet-balances-rpc.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
@@ -153,8 +153,9 @@ try {
       && markedReadState(commons, { status: 200, text: JSON.stringify({ error: { code: "cirrussearch-backend-error" } }) }) === "fails"
       && markedReadState(commons, { status: 429, text: "" }) === "fails" && markedReadState(commons, { status: 0, text: "" }) === "fails",
     "a Commons read is rows (answers), a busy code (busy), or anything else (fails)");
-    const { BUSY_ERROR } = await import("../src/tools/licensed-media-kit.js");
-    ok(BUSY_ERROR.source === COMMONS_BUSY_ERROR.source && BUSY_ERROR.flags === COMMONS_BUSY_ERROR.flags, "the runner's busy codes are the tool's");
+    const { isBusyCode } = await import("../src/tools/licensed-media-kit.js");
+    const codes = ["cirrussearch-too-busy-error", "cirrussearch-regex-too-busy-error", "maxlag", "ratelimited", "RATELIMITED", "cirrussearch-backend-error", "cirrussearch-busy", "cirrussearch-", "badvalue", "readonly", "maxlag2", "xcirrussearch-too-busy-error", "cirrussearch-too-busy-error ", "", null, undefined];
+    ok(codes.every((c) => isBusyCode(c) === isCommonsBusyCode(c)) && codes.filter((c) => isBusyCode(c)).length === 6, "the runner's busy codes are the tool's");
     ok(JSON.stringify(busyPairEntries("licensed-media-search").map(([h]) => h)) === JSON.stringify(["commons.wikimedia.org"]) && busyPairEntries("sol-price").length === 0 && busyPairEntries("cert-transparency").length === 0, "only a declared host with a busy rule is read around the call");
     const sweep = readFileSync(join(ROOT, "scripts", "test-non-metered-examples.js"), "utf8");
     const sAt = (...parts) => sweep.indexOf(parts.join(""));
