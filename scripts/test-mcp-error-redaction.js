@@ -20,6 +20,7 @@
 //    that quotes err.message raw fails here).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { oursMs } from "./lib/ours-clock.js";
+import { isHost } from "./lib/url-host.js";
 process.env.FREE_MODE = "true";
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
 process.env.AGENT402_MCP_MAX_PER_HOUR = "1000000";
@@ -122,7 +123,9 @@ try {
   const plain = await errorOf("leaky-plain");
   ok(typeof plain === "string" && plain.includes("upstream refused the call") && !plain.includes(FAKE_KEY), "a 5xx with no internal detail keeps its scrubbed reason");
   const input = await errorOf("leaky-input");
-  ok(typeof input === "string" && input.includes("upstream refused the call") && input.includes("db.internal.example"), "a 4xx keeps its scrubbed reason and the host readable");
+  // The host read from the scrubbed connection URL the reason carries, by its parsed host.
+  const inputDsn = typeof input === "string" ? input.match(/postgres:\/\/[^\s"'<>()]+/)?.[0] : null;
+  ok(typeof input === "string" && input.includes("upstream refused the call") && isHost(inputDsn, "db.internal.example"), `a 4xx keeps its scrubbed reason and the host readable (${inputDsn})`);
 
   transportFails = true;
   const cut = await rpc("tools/call", { name: "catalog.call", arguments: { slug: "fine", params: {} } });
