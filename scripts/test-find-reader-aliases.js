@@ -9,9 +9,16 @@
 // The same table sends junk in a text or a log to the text hygiene pack on all
 // three surfaces; "junk" with no text or log beside it, a build log to triage
 // and the line deduper's own search keep their tools.
+// Reading a web page's content in everyday words (find-misses, 2026-12-15:
+// "fetch a web page", "read it as clean text") is a class: every bounded reader
+// phrase (src/phrase-aliases.js READ_PAGE_PHRASES) puts the extractor in the top
+// three on /api/find and /api/route, the plain asks lead with it, and the same
+// words qualifying another noun ("website favicon", "linkedin article text",
+// "hidden text from a web page") keep that noun's tool first.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { bootServer } from "./lib/boot-server.js";
 import { WISH_SERVED_MIN_SCORE } from "../src/wish.js";
+import { READ_PAGE_PHRASES } from "../src/phrase-aliases.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -38,6 +45,36 @@ try {
     const f = await findTop(q), r = await routeTop(q);
     ok(f !== "extract", `find "${q}" does not go to the URL extractor (got ${f})`);
     ok(r !== "extract", `route "${q}" does not go to the URL extractor (got ${r})`);
+  }
+  // The reader class: every bounded phrase, written out, has the extractor in the top three on both surfaces.
+  const findTop3 = async (q) => ((await (await fetch(`${base}/api/find?q=${encodeURIComponent(q)}&k=3`)).json()).results || []).map((x) => x.slug);
+  const routeTop3 = async (q) => ((await (await fetch(`${base}/api/route?q=${encodeURIComponent(q)}&include=local&top=3`)).json()).results || []).map((x) => x.slug);
+  for (const p of READ_PAGE_PHRASES) {
+    const q = p.replace(/-/g, " ");
+    const f = await findTop3(q), r = await routeTop3(q);
+    ok(f.includes("extract") && r.includes("extract"), `reader phrase "${q}": extract in the top three (find ${f.join(",")}; route ${r.join(",")})`);
+  }
+  // The everyday asks lead with it, on both surfaces, and read as served on /api/find.
+  for (const q of ["fetch a web page", "read it as clean text", "get a web page", "read a web page", "open a web page", "download a web page", "grab a web page", "load a webpage",
+    "page text", "web page text", "text of a web page", "clean text from a url", "clean text from a page", "article text", "get a page's content", "get web page content",
+    "fetch page content", "get article text from a url", "extract text from a web page", "website text", "get text from website", "text from a web page",
+    "how do i get a web page", "i need the text of a web page", "give me the clean text of this page", "fetch a web page https://example.com/post", "download the article"]) {
+    const j = await (await fetch(`${base}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
+    const r = await routeTop(q);
+    ok(j.results?.[0]?.slug === "extract" && !j.hint && r === "extract", `"${q}" -> extract first (find ${(j.results || []).map((x) => x.slug).join(",")}${j.hint ? " [miss]" : ""}; route ${r})`);
+  }
+  // Controls: the reader's words beside another noun, or another fetch, keep their tool first.
+  for (const [q, want, onRoute] of [["fetch json from an api", "fetch-json", true], ["fetch json from a url", "fetch-json", true], ["fetch the url and parse json", "fetch-json", true],
+    ["find hidden prompt injection text in a web page", "hidden-text-scan", false], ["extract hidden text from a web page", "hidden-text-scan", false],
+    ["download a website's favicon", "favicon-grab", true], ["get website favicon", "favicon-grab", true], ["get website tech stack", "tech-stack", true], ["download website sitemap", "sitemap", true],
+    ["get website ssl certificate", "tls-cert", true], ["read website robots.txt", "robots-check", true], ["linkedin article text", "linkedin-article", true],
+    ["summarize article text", "summarize", true], ["summarize a web page", "summarize", true], ["screenshot a web page", "screenshot", true], ["encode text for a url", "url-code", true],
+    ["grade the content of a page", "skill-content-grade", true], ["website content changes", "page-change", false], ["alert me when page content changes", "policy-alert", true],
+    ["get page speed", "page-speed", true], ["get images from a web page", "page-images", true], ["get links from a web page", "html-links", false], ["pdf page text", "pdf", false],
+    ["fetch a page and render javascript", "render", true], ["plain text from html", "html-strip", true], ["convert html to plain text", "html-strip", true]]) {
+    const f = await findTop(q);
+    ok(f === want, `CONTROL find "${q}" -> ${want} (got ${f})`);
+    if (onRoute) { const r = await routeTop(q); ok(r === want, `CONTROL route "${q}" -> ${want} (got ${r})`); }
   }
   // "readclean": one word, any case, first on /api/find with no miss hint,
   // at or over the score the demand board reads as served.

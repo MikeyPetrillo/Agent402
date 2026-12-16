@@ -762,6 +762,38 @@
     {
       "q": "read a page as plain text",
       "top": "extract"
+    },
+    {
+      "q": "fetch a web page",
+      "top": "extract"
+    },
+    {
+      "q": "read it as clean text",
+      "top": "extract"
+    },
+    {
+      "q": "get a web page",
+      "top": "extract"
+    },
+    {
+      "q": "text of a web page",
+      "top": "extract"
+    },
+    {
+      "q": "page text",
+      "top": "extract"
+    },
+    {
+      "q": "article text",
+      "top": "extract"
+    },
+    {
+      "q": "clean text from a url",
+      "top": "extract"
+    },
+    {
+      "q": "get text from website",
+      "top": "extract"
     }
   ]
 }

@@ -30,7 +30,7 @@ const { SKILL_PACKS } = await import("../src/skills.js");
 const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { routeQuery, _cacheForTests } = await import("../src/x402-index.js");
 const { findTools } = await import("../src/find.js");
-const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits } = await import("../src/phrase-aliases.js");
+const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits, BOUNDED_PHRASE_ALIASES, PHRASE_BOUNDS, READ_PAGE_PHRASES } = await import("../src/phrase-aliases.js");
 const { arithmeticAsk } = await import("../src/query-terms.js");
 const { KIT: KIT1 } = await import("../src/tools/kit.js");
 const { KIT2 } = await import("../src/tools/kit2.js");
@@ -85,7 +85,7 @@ for (const [q, slug, words] of [
   ["crypto market overview", "crypto-global", "crypto market overview"],
   ["crypto market intelligence summary", "crypto-global", "crypto intelligence market"],
   // "it" is a function word: a follow-up step names its page by it.
-  ["fetch the page, then read it as clean text", "extract", "as clean read text"],
+  ["fetch the page, then read it as clean text", "extract", "as clean fetch page read text"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -103,8 +103,22 @@ for (const q of ["current gold price", "current stock price", "current price", "
   // A text that is no page, or a page read for something else: html-strip, the
   // hygiene pack, fetch-json and hidden-text-scan keep their own.
   "clean text", "plain text", "read the csv as clean text", "convert html to plain text", "fetch json from a url", "fetch the url and parse json",
-  "find hidden prompt injection text in a web page", "text of a web page", "fetch it", "read it",
+  "find hidden prompt injection text in a web page", "fetch it", "read it",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
+// ---- bounded phrases: the reader's everyday words, with nothing beside them that is another job ----
+for (const [q, words] of [["text of a web page", "page text web"], ["fetch a web page", "fetch page web"], ["how do i get a web page", "get page web"], ["i need the text of a web page", "page text web"],
+  ["get a page's content", "content get page"], ["clean text from a url", "from text url"], ["article text", "article text"], ["download the article", "article download"],
+  ["fetch a web page https://example.com/post", "fetch page web"], ["read www.example.com/post as a web page", null], ["give me the clean text of this page", "page text"]]) {
+  const got = phraseAliasHits(q)?.get("extract");
+  const w = got ? [...got].sort().join(" ") : null;
+  ok(words === null ? !got || !got.has("read") : w === words, `"${q}" writes the reader's phrase (${w || "none"})`);
+}
+// The same words qualifying another noun, on either side, are that noun's job.
+for (const q of ["download a website's favicon", "get website favicon", "download website sitemap", "get website ssl certificate", "read website robots.txt", "get website tech stack",
+  "linkedin article text", "pdf page text", "extract hidden text from a web page", "encode text for a url", "check url content type", "grade the content of a page",
+  "alert me when page content changes", "website content changes", "summarize the text of a web page", "get page speed", "load page images", "get page title"]) {
+  ok(!phraseAliasHits(q)?.has("extract"), `"${q}" writes no reader phrase`);
+}
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
   const t0 = oursMs();
@@ -160,6 +174,27 @@ for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
   }
 }
 ok(has("password") && has("market-calendar") && has("public-holidays") && has("bank-holidays") && has("base64") && has("qr") && has("hash") && has("jwt-decode") && has("crypto-price") && has("crypto-history") && has("bond-price") && has("token-price") && has("business-days") && has("calc") && has("sun-times") && has("sharpe-ratio"), "the kits hold the tools and the neighbors these cases name");
+
+// Every bounded phrase, generated: it counts written alone, after a fetching
+// verb or a request, and before "as markdown"; it does not count with a noun
+// qualifying it after its window, nor (a phrase that opens on its noun) before it.
+ok(Object.keys(BOUNDED_PHRASE_ALIASES).every((slug) => ALL.has(slug)) && READ_PAGE_PHRASES.length >= 40, `the bounded table names catalog tools (${READ_PAGE_PHRASES.length} reader phrases)`);
+// A page is never a bound: "website" beside "get website" would let the page qualify itself.
+ok(!["web", "page", "webpage", "website", "article", "url", "link", "site"].some((w) => PHRASE_BOUNDS.has(w)), "no page noun is a bound word");
+for (const [slug, phrases] of Object.entries(BOUNDED_PHRASE_ALIASES)) {
+  for (const p of phrases) {
+    const words = p.split("-"), text = words.join(" ");
+    const has = (q) => words.every((w) => phraseAliasHits(q)?.get(slug)?.has(w));
+    ok(/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(p) && !words.some((w) => PHRASE_SKIP.has(w)), `${slug}: bounded "${p}" is two words or more, none a function word`);
+    ok(!(PHRASE_ALIASES[slug] || []).includes(p) || ["fetch-web-page", "fetch-webpage"].includes(p), `${slug}: bounded "${p}" is not also a plain phrase (the two plain reader rows excepted)`);
+    const opensOnVerb = /^(?:fetch|get|read|open|download|grab|load|retrieve)-/.test(p);
+    ok(has(text) && has(`please ${text}`) && has(`${text} as markdown`) && has(`i need ${text} https://example.com/a`), `${slug}: "${p}" counts alone, after a request and before "as markdown"`);
+    // The two plain reader rows count anywhere, as every plain phrase does ("fetch the web page at this link").
+    const plain = (PHRASE_ALIASES[slug] || []).includes(p);
+    ok(plain || (!has(`${text} favicon`) && !has(`${text} changes`) && !has(`${text} sitemap`)), `${slug}: "${p}" does not count with a noun after it${plain ? " (also a plain phrase: counts anywhere)" : ""}`);
+    ok(opensOnVerb ? has(`how to ${text}`) && has(`agent should ${text}`) : !has(`pdf ${text}`) && !has(`hidden ${text}`), `${slug}: "${p}" ${opensOnVerb ? "opens on its verb whatever precedes it" : "does not count with a noun before it"}`);
+  }
+}
 
 // ---- /api/route ----
 for (const [q, want] of [["current bitcoin price", "crypto-price"], ["what is the current price of bitcoin", "crypto-price"], ["current eth price", "crypto-price"],
