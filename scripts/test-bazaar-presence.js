@@ -1083,7 +1083,7 @@ const runOnce = async (name, fetchJson, extraEnv = {}, validate = unreadableVali
   const docRoutes = doc.match(/more than (\d+) routes also refuses/)?.[1];
   ok(docRoutes && Number(docRoutes) === DEFAULT_MAX_ROUTES && load(wfSrc).jobs.presence.env.MAX_ROUTES === docRoutes, "CLAUDE.md's route cap matches the workflow's and the script's");
   const flat = doc.replace(/\s*\n\s*/g, " ");
-  ok(/A route priced above the ceiling is a second buy in a process of its own, refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`/.test(flat) && DEFAULT_ABOVE_MAX_ROUTES === 3, "CLAUDE.md documents the buy above the ceiling, its route count and its repo variable");
+  ok(/A route priced above the ceiling is a second buy in a process of its own, filled cheapest first \(a route an earlier check left waiting goes first\) while the buy stays within three routes and the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`/.test(flat) && /a route with no room beside the ones bought waits, missing, and a later check buys it, and one over the caps alone is refused and asked again on each check/.test(flat) && DEFAULT_ABOVE_MAX_ROUTES === 3, "CLAUDE.md documents the buy above the ceiling, its fill, its route count and its repo variable");
   ok(/buys one that was listed and left once per absence through MODE=mcp[^.]*`BAZAAR_PRESENCE_MCP_MAX_USD`/.test(flat) && !/never buys one/.test(flat), "CLAUDE.md documents the MCP listing buy and its repo variable, and no longer says the check never buys one");
   const lanes = ["test-unit-c2"].map((l) => read(`scripts/ci/lanes/${l}.sh`)).join("\n");
   ok(/node scripts\/test-bazaar-presence\.js/.test(lanes), "this suite runs in a CI lane");
