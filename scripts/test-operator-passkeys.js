@@ -233,8 +233,9 @@ try {
     const ip = "10.77.0.1";
     const codes = [];
     for (let i = 0; i < LOGIN_PER_MIN + 3; i++) {
-      const o = (await call("POST", "/__operator/login", { ip, body: { passkey: "options" } })).json?.publicKey;
-      codes.push((await call("POST", "/__operator/login", { ip, body: { passkey: A.get(o, { origin: ORIGIN }) } })).status);
+      const opt = await call("POST", "/__operator/login", { ip, body: { passkey: "options" } });
+      if (!opt.json?.publicKey) { codes.push(`options ${opt.status}`); continue; }
+      codes.push((await call("POST", "/__operator/login", { ip, body: { passkey: A.get(opt.json.publicKey, { origin: ORIGIN }) } })).status);
     }
     ok(codes.every((c) => c === 200), `${LOGIN_PER_MIN + 3} correct passkey sign-ins from one address all succeed (${codes.join(",")})`);
     const bad = "10.77.0.2";

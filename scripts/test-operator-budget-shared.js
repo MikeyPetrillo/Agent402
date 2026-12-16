@@ -24,7 +24,8 @@
 //      rotated actor token ends it (control: a server with the same token
 //      honors it); a passkey challenge taken from the store is single use:
 //      one assertion sent to two servers at once signs in exactly once
-//      (control: a fresh challenge from one server is accepted on the other).
+//      (control: a fresh challenge from one server is accepted on the other),
+//      and two concurrent takes of one challenge in this process, one wins.
 // Deliberately does not skip without REDIS_URL: CI provides the service
 // container (the shared-limits step of the test-unit-a2 lane).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
@@ -173,6 +174,18 @@ try {
     // challenge stands between one assertion and two sign-ins.
     const across = (await call(E.url, "POST", "/__operator/login", { body: { passkey: "options" } })).json?.publicKey;
     ok((await call(Fsame.url, "POST", "/__operator/login", { body: { passkey: K.get(across, { origin: ORIGIN, counter: 0 }) } })).status === 200, "control: a challenge issued on one server is accepted on the other");
+    // In this process against the same Redis: a challenge another container
+    // issued (none kept here) taken by two uses at once, one wins.
+    process.env.SHARED_LIMITS_PREFIX = `${PREFIX}inproc`;
+    const pk = await import("../src/operator-passkeys.js");
+    for (let round = 0; round < 3; round++) {
+      const c = await pk.issueChallenge("auth");
+      pk._resetOperatorPasskeysForTests(); // forget this process's copy: only the store holds it
+      const taken = await Promise.all([pk.takeChallenge(c, "auth"), pk.takeChallenge(c, "auth")]);
+      ok(taken.filter(Boolean).length === 1, `two concurrent takes of one challenge from the store, one wins (round ${round + 1}: ${taken})`);
+    }
+    const kept = await pk.issueChallenge("auth");
+    ok(await pk.takeChallenge(kept, "auth"), "control: a challenge this process issued is taken once through the store");
     for (let round = 0; round < 3; round++) {
       const o = (await call(E.url, "POST", "/__operator/login", { body: { passkey: "options" } })).json?.publicKey;
       const cred = K.get(o, { origin: ORIGIN, counter: 0 });
