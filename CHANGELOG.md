@@ -32,6 +32,11 @@ API:
   each URL is held to it alone and the list to 163,840 characters, and a data: URL is held to each tool's own
   size limit instead. An entry of a list of URLs that is not a string answers
   400 naming the entry.
+Limits:
+- A JSON request body on the large-upload routes or the metered tier that
+  holds more JSON elements than any request to its route needs answers 413
+  before it is parsed, and one sent there in a charset other than UTF-8
+  answers 415; a picture, a document or a query is read as before.
 Security:
 - Tools that fetch a URL, the browser tools and the browser's outbound proxy
   log each destination they refuse by its class (cloud metadata, loopback,

@@ -13,6 +13,8 @@ import { lastModifiedMiddleware } from "./last-modified.js";
 import { operatorRoutesOf } from "./operator-routes.js";
 import { createLargeBodyGate, largeBodyInflightMaxBytes, httpRequestTimeoutMs, unlessBodyUnread, UNPAID_LIMITS as LARGE_BODY_UNPAID_LIMITS } from "./large-body-gate.js";
 import { createMcpLargeJson } from "./mcp-large-body.js";
+import { boundedJson, TOO_MANY_ELEMENTS } from "./json-structure-bound.js";
+import { OFFICE_LIMITS } from "./tools/office-ops.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "./mcp-flagship.js";
 import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attempt.js";
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
@@ -1277,7 +1279,7 @@ import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, l
 import { createPowChallengeLimit } from "./pow-challenge-limit.js";
 import { classifyWishes, wishClassifyEnabled } from "./wish-classify.js";
 import { rerankMisses, rerankEnabled } from "./discovery-rerank.js";
-import { JUDGE_TOOLS, judgeEnabled, judgeLongOffered, JUDGE_LONG_SLUG, LONG_CONTEXT_PARSER_BYTES } from "./tools/judge-kit.js";
+import { JUDGE_TOOLS, judgeEnabled, judgeLongOffered, JUDGE_LONG_SLUG, LONG_CONTEXT_PARSER_BYTES, LONG_LIMITS } from "./tools/judge-kit.js";
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
@@ -4862,7 +4864,8 @@ const LARGE_BODY_ROUTES = [
 // is both large-bodied and priced from its body, and one that were would keep
 // the global 100 KB parser (its direct route reads the body unpaid to quote it,
 // which the gate below decides per catalog route).
-const REFERRAL_LARGE_BODY_ROUTES = LARGE_BODY_ROUTES.flatMap(([path, limit]) => referralTwinsOf((p) => p === path).filter((twin) => !priceFnOf(referralDefOfPath(twin))).map((twin) => [twin, limit]));
+const REFERRAL_LARGE_BODY_SOURCE = new Map();
+const REFERRAL_LARGE_BODY_ROUTES = LARGE_BODY_ROUTES.flatMap(([path, limit]) => referralTwinsOf((p) => p === path).filter((twin) => !priceFnOf(referralDefOfPath(twin))).map((twin) => { REFERRAL_LARGE_BODY_SOURCE.set(twin, path); return [twin, limit]; }));
 pushAll(LARGE_BODY_ROUTES, REFERRAL_LARGE_BODY_ROUTES);
 // The JSON body limit each route's parser applies, published per operation in
 // /openapi.json (x-agent402-max-body-bytes): a large-body route's own limit,
@@ -4891,6 +4894,29 @@ app.use(createLargeBodyGate({
   // unpaid share (an eighth) apart from it.
   unpaidPools: { mcp: Math.floor(largeBodyInflightMaxBytes() / 2) },
 }));
+// Every JSON parser past the global 100 KB counts the body's structure before
+// it parses it (src/json-structure-bound.js): a body holding more elements
+// than any request to its route needs is refused 413 unparsed, so a forged
+// credential header (which the gate does not verify) can no longer buy a
+// 33 MB parse of nested empty lists. A picture, a document or a query is one
+// long string and a few options: LARGE_JSON_MAX_TOKENS. The routes that take
+// many values say how many: the Office builders' 50,000 cells (a row of
+// objects spends a key and a comma on each), the long-context judgment's
+// state (an object or a list as long as its character cap), and the metered
+// tier's chat turns and tool schemas (a quarter of its 1 MB, several times
+// the densest schema text). The connector's large messages are bounded by its
+// own parser (src/mcp-large-body.js). The operator's seller-verification
+// parser reads only after the operator token, and the other parsers past
+// 100 KB (128 KB and 256 KB) are bounded by their size.
+const LARGE_JSON_MAX_TOKENS = 8192;
+const LARGE_JSON_MAX_TOKENS_BY_PATH = new Map([
+  ...["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"].map((p) => [p, 4 * OFFICE_LIMITS.xlsx.cells + LARGE_JSON_MAX_TOKENS]),
+  ["/v1/judge/long-context", LONG_LIMITS.stateChars + LARGE_JSON_MAX_TOKENS],
+]);
+const METERED_JSON_MAX_TOKENS = MB / 4;
+const largeJsonMaxTokensOf = (path) => LARGE_JSON_MAX_TOKENS_BY_PATH.get(path) ?? LARGE_JSON_MAX_TOKENS;
+/** The parser of a large-body route: its limit, no inflate, its element bound. */
+const largeJson = (path, limit) => unlessBodyUnread(boundedJson({ limit, inflate: false, maxTokens: largeJsonMaxTokensOf(path) }));
 // The metered tier prices every request from its body, so a big body is a big
 // quote, never an unpriced cost - it can take real agent-host turns. A Claude
 // Code turn is ~110 KB (system prompt + 22 tool schemas, measured 2026-08-27)
@@ -4905,33 +4931,33 @@ app.use(createLargeBodyGate({
 // multipart envelope; anything larger is refused by the parser, not by us
 // reading it into memory twice.
 app.use(["/v1/audio/transcriptions", "/v1/pro/audio/transcriptions"], unlessBodyUnread(express.raw({ type: "multipart/form-data", limit: "26mb", inflate: false })));
-app.use("/v1/metered", express.json({ limit: "1mb" }));
-if (REFERRAL_METERED_PATHS.length) app.use(REFERRAL_METERED_PATHS, express.json({ limit: "1mb" }));
-for (const [twin, limit] of REFERRAL_LARGE_BODY_ROUTES) app.use(twin, unlessBodyUnread(express.json({ limit, inflate: false })));
+app.use("/v1/metered", boundedJson({ limit: "1mb", maxTokens: METERED_JSON_MAX_TOKENS }));
+if (REFERRAL_METERED_PATHS.length) app.use(REFERRAL_METERED_PATHS, boundedJson({ limit: "1mb", maxTokens: METERED_JSON_MAX_TOKENS }));
+for (const [twin, limit] of REFERRAL_LARGE_BODY_ROUTES) app.use(twin, largeJson(REFERRAL_LARGE_BODY_SOURCE.get(twin), limit));
 // html-frames carries a whole HTML document (512 KB cap, checked by the
 // handler) and, for a frame check, up to 8 MB of baseline PNG as base64
 // (the handler's cap); the limit leaves room for the JSON escaping.
-app.use("/api/html-frames", unlessBodyUnread(express.json({ limit: "12mb", inflate: false })));
+app.use("/api/html-frames", largeJson("/api/html-frames", "12mb"));
 // onchain-sql: a 60,000-character query is up to 120 KB once JSON-escaped;
 // the handler's own cap (SQL_MAX_CHARS) checks the text again.
-app.use(["/api/onchain-sql", "/api/onchain-sql-lean", "/api/onchain-sql-v2", "/api/onchain-sql-lean-v2"], unlessBodyUnread(express.json({ limit: "256kb", inflate: false })));
+app.use(["/api/onchain-sql", "/api/onchain-sql-lean", "/api/onchain-sql-v2", "/api/onchain-sql-lean-v2"], largeJson("/api/onchain-sql", "256kb"));
 // Office builders: the caps in OFFICE_LIMITS are checked again by each handler.
-app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], unlessBodyUnread(express.json({ limit: "2mb", inflate: false })));
+app.use(["/api/xlsx-create", "/api/docx-create", "/api/pptx-create"], largeJson("/api/xlsx-create", "2mb"));
 // name-records: the handler checks the image's base64 and its 4 MB cap again.
-app.use("/api/name-records", unlessBodyUnread(express.json({ limit: "6mb", inflate: false })));
+app.use("/api/name-records", largeJson("/api/name-records", "6mb"));
 // Long-context judgment: the handler checks the state and body bounds again.
-app.use("/v1/judge/long-context", unlessBodyUnread(express.json({ limit: LONG_CONTEXT_PARSER_BYTES, inflate: false })));
+app.use("/v1/judge/long-context", largeJson("/v1/judge/long-context", LONG_CONTEXT_PARSER_BYTES));
 // Image edit: up to four reference images as base64 in JSON, or one as a
 // multipart file (OpenAI's images.edit() wire). The handler checks each image.
-app.use(["/v1/images/edits", "/v1/pro/images/edits"], unlessBodyUnread(express.json({ limit: "34mb", inflate: false })));
+app.use(["/v1/images/edits", "/v1/pro/images/edits"], largeJson("/v1/images/edits", "34mb"));
 app.use(["/v1/images/edits", "/v1/pro/images/edits"], unlessBodyUnread(express.raw({ type: "multipart/form-data", limit: "7mb", inflate: false })));
 // Image to video: one picture up to 6 MB as base64 in JSON (about 8 MB on the
 // wire); the handler checks its size and header again.
-app.use("/api/image-animate", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
-app.use("/api/image-animate-clip", unlessBodyUnread(express.json({ limit: "9mb", inflate: false })));
+app.use("/api/image-animate", largeJson("/api/image-animate", "9mb"));
+app.use("/api/image-animate-clip", largeJson("/api/image-animate-clip", "9mb"));
 // Inline images on the wallet-only image tools; each handler holds the decoded
 // size, format and pixel header again (src/inline-image.js).
-app.use(INLINE_IMAGE_ROUTES, unlessBodyUnread(express.json({ limit: INLINE_IMAGE_BODY_BYTES, inflate: false })));
+app.use(INLINE_IMAGE_ROUTES, largeJson(INLINE_IMAGE_ROUTES[0], INLINE_IMAGE_BODY_BYTES));
 // The connector's large messages: buffered, their structure counted, then
 // parsed; a message at or under 100 KB keeps the global parser.
 app.use("/mcp", unlessBodyUnread(createMcpLargeJson({ limitBytes: MCP_LARGE_BODY_BYTES, maxTokens: MCP_MAX_TOOL_INPUT_ELEMENTS })));
@@ -14883,8 +14909,9 @@ app.use((err, req, res, _next) => {
   if (wantsJson) {
     // A 413 on a flat LLM tier is an agent with a big prompt (one client hit
     // it five times in 30 minutes, 2026-08-28): say where big bodies go.
-    const tooLarge = status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
-    res.status(status).json({ ok: false, error: status === 400 ? "bad-request" : status === 413 ? "payload-too-large" : status === 429 ? "rate-limited" : "internal", ...tooLarge, ...errorCodeField(status) });
+    // A bounded parser's refusal (src/json-structure-bound.js) says why in its own words.
+    const tooLarge = (status === 413 && err?.type === TOO_MANY_ELEMENTS) || (status === 415 && err?.type === "charset.unsupported") ? { hint: err.message } : status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
+    res.status(status).json({ ok: false, error: status === 400 ? "bad-request" : status === 413 ? "payload-too-large" : status === 415 ? "unsupported-media-type" : status === 429 ? "rate-limited" : "internal", ...tooLarge, ...errorCodeField(status) });
   } else {
     res.status(status).type("html").send(errorPageHtml(status));
   }

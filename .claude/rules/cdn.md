@@ -8,6 +8,7 @@ paths:
   - "src/slow-routes.js"
   - "src/slow-sync-window.js"
   - "src/large-body-gate.js"
+  - "src/json-structure-bound.js"
   - "src/tools/fetch-guard.js"
   - "src/mcp-loopback.js"
   - "src/price-webhooks.js"
@@ -48,6 +49,14 @@ Loaded when an edge, job or fetch-guard file is read.
   text and are unchanged.
 - **Client address:** `trust proxy` is `TRUST_PROXY_HOPS` (`src/trust-proxy.js`): unset or invalid reads 0 with a boot warning (req.ip is the socket address and no X-Forwarded-For counts), production sets 1; with 0, a genuine loopback replay (MCP marker or async-job token) takes the buyer address it carries. `src/cdn-client-ip.js` redefines `req.ip` right after `trust proxy`: CF-Connecting-IP is the client only when the edge-reported peer is inside the embedded CDN ranges (plus `CF_IP_RANGES_EXTRA`) and the header parses as an address; from any other peer it is ignored. `CDN_PROXY` (`cloudflare` or `on`, default off) turns the resolver and the CDN sync window on, and while on a peer's CF-Connecting-IP counts (and the request is `req.viaCdn`) only when it also carries `CDN_ORIGIN_SECRET` in `X-Origin-Auth` (constant-time compare, stripped before handlers), so off or without the secret `req.ip` is the trust-proxy address. Read the client address only through `req.ip`.
   `cdnOrigin` on `/api/gateway-status` reads `unauthenticated` while a CDN-range peer reached the origin without the secret inside the window. Our own loopback replay (an async job's or the MCP connector's, proven by its per-process token or marker on a loopback socket: `isReplay` in `cdnClientIpMiddleware`) carries the buyer's address and no secret and is never counted.
+- **Large body structure:** every JSON parser past the global 100 KB (the gate's routes, their `/ref`
+  twins, the metered tier) is `boundedJson` (`src/json-structure-bound.js`): the body's structural
+  characters outside strings are counted in one byte pass before JSON.parse, and a body past its
+  route's bound (`LARGE_JSON_MAX_TOKENS` in server.js, 8,192, wider for the Office builders, the
+  long-context judgment and the metered tier) is refused 413 unparsed, a non-UTF-8 charset 415. The
+  gate does not verify a credential header, so this, not the header, bounds a forged-header body's
+  parse. The connector's large parser counts with the same function. A new large-limit JSON parser
+  is mounted through `largeJson` (or `boundedJson`), never a bare `express.json`.
 - **Large bodies:** `src/large-body-gate.js` sits before the parsers of the routes that take more
   than the global 100 KB body: it refuses a Content-Encoding (415), answers an unpaid oversized
   body whose price does not read it without reading it, rate-limits the unpaid ones that are

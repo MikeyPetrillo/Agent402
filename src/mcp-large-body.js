@@ -19,46 +19,15 @@
 // `largeInput` (it reads an inline image under its own caps), so a free
 // tool's work stays bounded by the 100 KB a small body carries.
 import express from "express";
+import { structuralTokensWithin } from "./json-structure-bound.js";
 
 /** The request mark a body read on this large path carries. */
 export const MCP_LARGE_BODY = Symbol.for("agent402.mcpLargeBody");
 /** True when this request's body was read on the connector's large path. */
 export function readOnLargePath(req) { return Boolean(req && req[MCP_LARGE_BODY]); }
 
-/** Structural characters ({ [ , :) outside JSON strings, counted up to `max`;
- *  returns max + 1 as soon as the count passes it. Linear in the body.
- *  Bytes only: a string or an array would compare characters or elements
- *  against byte codes, count nothing and pass any bound, so either throws. */
-export function structuralTokensWithin(buf, max) {
-  if (typeof buf !== "object" || buf === null || Array.isArray(buf) || !Buffer.isBuffer(buf)) {
-    throw new TypeError("structuralTokensWithin reads a Buffer");
-  }
-  let n = 0;
-  let i = 0;
-  const len = buf.length;
-  while (i < len) {
-    const c = buf[i];
-    if (c === 0x22) {
-      // Inside a string: jump to each closing quote, skipping escaped ones.
-      let j = i + 1;
-      for (;;) {
-        j = buf.indexOf(0x22, j);
-        if (j < 0) return n; // unterminated: JSON.parse will refuse it
-        let k = j - 1, slashes = 0;
-        while (k > i && buf[k] === 0x5c) { slashes++; k--; }
-        if (slashes % 2 === 0) break;
-        j++;
-      }
-      i = j + 1;
-      continue;
-    }
-    if (c === 0x7b || c === 0x5b || c === 0x2c || c === 0x3a) {
-      if (++n > max) return n;
-    }
-    i++;
-  }
-  return n;
-}
+// The count is the one every large JSON body is held to (src/json-structure-bound.js).
+export { structuralTokensWithin };
 
 const JSON_TYPE = /^application\/(?:[\w.+-]*\+)?json\b/i;
 
