@@ -313,7 +313,10 @@ function onMessage(w, m) {
     case "started": {
       const job = w.inflight.get(m.id);
       w.lastProgressAt = Date.now();
-      if (job) job.started = true;
+      // The deadline times the query's own run: it starts again here, so a
+      // query that waited its turn behind a burst is not judged by the queue's
+      // time (the queue is bounded by the progress check in onDeadline).
+      if (job && !job.started) { job.started = true; clearTimeout(job.timer); armDeadline(job); }
       return;
     }
     case "result": {
