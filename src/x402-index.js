@@ -16022,7 +16022,7 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 // read their view of the cache (so a suite can stop one right after it has).
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
-export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
+export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null } = {}) {
   // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
   // for that pass, off this query's slices, rather than read them here.
   if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
@@ -16032,8 +16032,23 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   // shortlist after its page) scans nothing and goes straight on.
   const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
   const release = scans && routeIndexHasBacklog() ? await backlogTurn() : null;
+  // A caller that stopped waiting while this query waited for its turn (its
+  // busy answer is already sent: `signal`) scans nothing: the turn passes on
+  // at once, so the queries behind it are not held by work nobody reads.
+  if (signal?.aborted) { release?.(); throw routeQueryAbandoned(); }
+  // `onTurn(true)` while this query holds a backlog turn, `onTurn(false)` when
+  // it ends: the server's busy limit counts the wait for a turn, not the turn.
+  if (release) { try { onTurn?.(true); } catch { /* a meter never fails a query */ } }
   try { return await routeQueryInThreadRun(args, sliceMs, onBusy); }
-  finally { release?.(); }
+  finally {
+    if (release) { release(); try { onTurn?.(false); } catch { /* see above */ } }
+  }
+}
+function routeQueryAbandoned() {
+  const e = new Error("router query abandoned: its caller stopped waiting before its turn");
+  e.code = "router_query_abandoned";
+  e.statusCode = 503;
+  return e;
 }
 // Unindexed entries (a boot's warm start, a peer pull) are scanned whole by
 // every query that reads them (routeIndexUnindexedLive), each from its own view
