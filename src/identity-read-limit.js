@@ -20,7 +20,6 @@
 import { createHash } from "node:crypto";
 import { maxOf } from "./spread-safe.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
-import { maxOf } from "./spread-safe.js";
 
 const MIN_MS = 60_000;
 const HOUR_MS = 3_600_000;
