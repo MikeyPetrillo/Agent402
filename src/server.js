@@ -4097,6 +4097,16 @@ app.post("/followups/stop", async (req, res) => {
 // and each such refusal counts as a wrong credential. The names it reads
 // (OP_SESSION_SHARED, syncOperatorSession) are defined with the operator auth
 // below; the callback runs at request time, after they init.
+// A public surface's operator branch (X-Operator-Token) reads the address's
+// wrong-credential holds from the shared store first, as the /__operator
+// mount below does through syncOperatorSession: a budget spent on another
+// container, or before a restart, refuses the header there too. Only a
+// request carrying the header reaches the store.
+app.use((req, res, next) => {
+  const t = req.headers["x-operator-token"];
+  if (!OP_SESSION_SHARED || typeof t !== "string" || !t || String(req.path || "").toLowerCase().startsWith("/__operator")) return next();
+  syncOperatorSession(req).then(() => next(), () => next());
+});
 app.use("/__operator", (req, res, next) => {
   res.set("Cache-Control", "no-store, private");
   res.set("Pragma", "no-cache");
