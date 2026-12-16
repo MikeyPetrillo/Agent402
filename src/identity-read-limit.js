@@ -18,6 +18,7 @@
 // decides: an owner read is never refused for a store outage alone, and one
 // process never serves more than the bound.
 import { createHash } from "node:crypto";
+import { maxOf } from "./spread-safe.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 
 const MIN_MS = 60_000;
@@ -59,7 +60,7 @@ export function createIdentityReadLimit(name, { perMin, perHour, store = shared,
     if (!over.length) return { limited: false, retryAfterSeconds: 0, shared: viaShared };
     // Give the refused unit back in every window, so the refusal costs nothing.
     void addAll(tag, -1, t).catch(() => {});
-    const endsAt = Math.max(...over.map((c) => c.endsAt));
+    const endsAt = maxOf(over.map((c) => c.endsAt));
     return { limited: true, retryAfterSeconds: Math.max(1, Math.ceil((endsAt - t) / 1000)), shared: viaShared };
   }
   return { check, perMin, perHour };
