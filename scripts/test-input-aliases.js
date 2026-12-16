@@ -374,9 +374,10 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   {
     const { URL_LIST_MAX_CHARS } = await import("../src/url-input-cap.js");
     const huge = "https://a.example/ " + "a\u00a0".repeat(2_000_000);
-    const t0 = performance.now();
+    const { oursMs } = await import("./lib/ours-clock.js");
+    const t0 = oursMs();
     const m = shapeRefusal({ urls: huge }, PACK);
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(typeof m === "string" && m.includes("a list of URLs sent as one string may be at most") && ms < 20, `a ${huge.length}-character list string is refused whole without a walk (${ms.toFixed(1)} ms: ${m?.slice(0, 60)})`);
     const atList = Array.from({ length: Math.floor(URL_LIST_MAX_CHARS / 100) }, (_, i) => `https://example.com/${String(i).padStart(78, "p")}`).join("\n").slice(0, URL_LIST_MAX_CHARS);
     ok(atList.length <= URL_LIST_MAX_CHARS && shapeRefusal({ urls: atList }, PACK) === null, `control: a ${atList.length}-character list at the bound is read part by part and not refused`);
