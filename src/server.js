@@ -4122,7 +4122,7 @@ app.use("/__operator", (req, res, next) => {
     if (operatorAttemptSpent(req)) return operatorNotFound(req, res);
     if (operatorAuthed(req)) {
       // Every operator write is kept in the operator access record (the route, never the query or body).
-      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") noteOperatorAccess("write", { ip: operatorAttemptIp(req), method: req.method, path: req.path });
+      if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") noteOperatorAccess("write", { ip: operatorAttemptIp(req), method: req.method, path: req.path, actor: operatorActorOf(req) });
       return next();
     }
     return operatorNotFound(req, res);
@@ -4141,7 +4141,8 @@ app.get("/__operator/access-record.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   const kind = typeof req.query.kind === "string" && OPERATOR_ACCESS_KINDS.includes(req.query.kind) ? req.query.kind : null;
   const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.since) ? req.query.since : null;
-  res.set("Cache-Control", "private, no-store").json(await operatorAccessView({ kind, since, limit: req.query.limit }));
+  const actor = typeof req.query.actor === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(req.query.actor) ? req.query.actor : null;
+  res.set("Cache-Control", "private, no-store").json(await operatorAccessView({ kind, since, actor, limit: req.query.limit }));
 });
 setTimeout(contained("operator-access-prune-start", () => {
   pruneOperatorAccess().catch(() => {});
@@ -5640,6 +5641,9 @@ app.get("/api/gateway-status", async (req, res) => {
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
+    // The shared operator token (src/operator-actors.js): operator view only;
+    // off / in-use / attention (still accepted while actor tokens are configured).
+    ...(full ? { operatorLegacyToken: operatorLegacyTokenStatus({ full }) } : {}),
     // The 16-accept cap (src/accepts-cap.js): none / by-order (only the
     // accepts its drop order names are left out of some 402s) / tail-cut
     // (it cuts further accepts too) / off (no paywall). One word publicly;
@@ -7089,8 +7093,11 @@ app.post("/api/tollbooth/waitlist", (_req, res) => {
 // appears in a logged URL.
 const OPERATOR_TOKEN = process.env.AGENT402_OPERATOR_TOKEN || "";
 const OPERATOR_COOKIE = "a402_op";
+// The shared token, until OPERATOR_LEGACY_TOKEN=off. Per-actor tokens and
+// passkey sessions are read beside it (src/operator-actors.js,
+// src/operator-passkeys.js, src/server/operator-auth.js).
 const operatorTokenOk = (t) => {
-  if (!OPERATOR_TOKEN || typeof t !== "string") return false;
+  if (!OPERATOR_TOKEN || typeof t !== "string" || !legacyOperatorTokenAccepted()) return false;
   return secretEqual(t, OPERATOR_TOKEN);
 };
 // Minimal cookie reader (no cookie-parser dependency): pull one named cookie
@@ -7193,7 +7200,7 @@ function gatewayProbeRead(req) {
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });
-const { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
+const { operatorActorOf, operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
 // Declarations, so they hoist: routes registered above this line call them.
 export function operatorAuthStatus(full = false) { return operatorAuth.operatorAuthStatus(full); }
 function operatorAuthed(req, opts) { return operatorAuth.operatorAuthed(req, opts); }
@@ -12429,7 +12436,7 @@ if (FREE_MODE) {
   // feeds both.
   startSanctionsScreen({ firstTickDelayMs: 15_000 });
   const x402PayerScreen = createX402PayerScreen();
-  const settlePreference = settlePreferenceMiddleware({ authed: operatorAuthed });
+  const settlePreference = settlePreferenceMiddleware({ authed: (req) => operatorAuthed(req, { capability: "settle-via" }) });
   // Payment-nonce replay guard (M3, defends "Five Attacks on x402" Attack II).
   // Defense-in-depth over settle-before-grant: rejects a duplicate payment
   // authorization before it reaches the facilitator and closes the concurrent-
@@ -13435,6 +13442,7 @@ app.use((req, res, next) => {
 import { INFLIGHT_WINDOW_MS as HANGUP_INFLIGHT_WINDOW_MS } from "./hangup-forgiveness.js";
 import { testSeam, testSeamOn } from "./test-seams.js";
 import { createOperatorAuth } from "./server/operator-auth.js";
+import { legacyOperatorTokenAccepted, operatorLegacyTokenStatus } from "./operator-actors.js";
 import { registerOperatorConsole } from "./server/operator-console.js";
 import { registerOperatorOps } from "./server/operator-ops.js";
 import { registerOperatorIndex } from "./server/operator-index.js";

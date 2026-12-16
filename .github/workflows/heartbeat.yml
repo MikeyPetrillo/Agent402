@@ -102,7 +102,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Narrow credential for POST /api/status/probe; falls back to OP_TOKEN.
           PROBE_TOKEN: ${{ secrets.STATUS_PROBE_TOKEN }}
           STATUS: ${{ steps.probe.outputs.status }}
@@ -1007,7 +1007,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Keys the public reasons mark below; it has no other role.
           MARK_KEY: ${{ secrets.REFERRAL_MARK_KEY }}
         run: |
@@ -1719,7 +1719,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.childSafetyReport.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in clear|pending|due|unknown) ;; *) WORD=unknown ;; esac
@@ -1751,7 +1751,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.formInboxSweep.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|stale|unknown) ;; *) WORD=unknown ;; esac
@@ -1785,7 +1785,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.unclaimedReport.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|due|overdue|unknown) ;; *) WORD=unknown ;; esac
@@ -1818,7 +1818,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.sellerFaults.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|spreading|unknown) ;; *) WORD=unknown ;; esac
@@ -2053,7 +2053,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.refundsOwed.status // "unknown"' 2>/dev/null || echo unknown)
@@ -2097,7 +2097,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.creditsRefunds.status // "unknown"' 2>/dev/null || echo unknown)
@@ -2752,7 +2752,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           if [ -z "$OP_TOKEN" ]; then echo "no operator token; skipping"; exit 0; fi
           read1() { curl -s --max-time 15 -H "Authorization: Bearer $OP_TOKEN" "$PROD/__operator/serving-health.json"; }
@@ -2861,7 +2861,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_rec() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.status // "unknown"' 2>/dev/null || echo unknown; }
           STATUS=$(read_rec)
@@ -2901,7 +2901,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_win() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '"\(.mppReconcile.window7d // "unknown") \(.mppReconcile.status // "unknown") \(.mppReconcile.day // "?")"' 2>/dev/null || true; }
           read -r WIN DAILY DAY <<< "$(read_win)" || true
@@ -2933,7 +2933,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_cf() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.chargedFailedStatus // "unknown"' 2>/dev/null || echo unknown; }
           CF=$(read_cf)
@@ -3100,7 +3100,7 @@ jobs:
           # "true" when the BNB_RAIL repo variable is on: the operator intends
           # the BNB Chain rail, so the rails check requires eip155:56.
           BNB_RAIL_INTENDED: ${{ vars.BNB_RAIL == 'on' }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Narrow credential for POST /api/status/probe; falls back to OP_TOKEN.
           PROBE_TOKEN: ${{ secrets.STATUS_PROBE_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

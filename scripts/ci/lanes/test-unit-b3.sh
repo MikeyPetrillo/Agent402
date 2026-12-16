@@ -36,7 +36,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (49 scripts, one process each)
+# @step 2: Offline suites (51 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -90,6 +90,10 @@ t node scripts/test-operator-access-record.js
 t node scripts/test-secret-equal.js
 # Every route the booted router registers under /__operator refuses a caller without the token
 t node scripts/test-operator-routes-refuse.js
+# Per-actor operator tokens: rules and their refusals, a scoped actor read on its path and answered as no credential elsewhere (counted as fail-scope), the shared token until OPERATOR_LEGACY_TOKEN=off, the actor table held to the workflows and the routes (port-0 boots)
+t node scripts/test-operator-actors.js
+# Operator passkeys: the WebAuthn checks with a software authenticator (origin, rpId, UV, challenge reuse and expiry, counter regression), enrollment and removal rules, token sign-in refused once a passkey exists, header automation unchanged (offline, then port-0 boots)
+t node scripts/test-operator-passkeys.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)
 t node scripts/test-router-calls.js
 t node scripts/test-operator-sales-views.js

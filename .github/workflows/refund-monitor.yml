@@ -46,7 +46,7 @@ jobs:
       - name: Check the refund ledger
         id: check
         env:
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_REFUND_MONITOR || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           set +e
           OUT=$(node scripts/refund-monitor.js 2>&1); CODE=$?

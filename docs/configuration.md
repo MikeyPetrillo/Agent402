@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1349 variables in 133 groups.
+1353 variables in 133 groups.
 
 ## Contents
 
@@ -42,7 +42,7 @@ holds it.
 | `AGENT402_MCP_TASK_POLL_MS` | Agent402 MCP task poll, in milliseconds. |  | `src/mcp-tasks.js` |
 | `AGENT402_MCP_TASK_RUN_MS` | Agent402 MCP task and async job run bound, in milliseconds; the loopback dispatcher's waits are derived from it (src/run-limits.js). | `360000` | `src/run-limits.js` |
 | `AGENT402_MCP_TASK_TTL_MS` | Agent402 MCP task lifetime, in milliseconds. |  | `src/mcp-tasks.js` |
-| `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/server.js` |
+| `AGENT402_OPERATOR_TOKEN` | Token that unlocks /__operator/* and the operator view of public surfaces (a credential, set on the host). |  | `src/operator-actors.js`, `src/server.js` |
 | `AGENT402_REPO_URL` | Agent402 repo URL. |  | `src/repo-link.js` |
 | `AGENT402_ROUTER_WORKER` | Agent402 router worker. |  | `src/router-pool.js` |
 | `AGENT402_SHOW_ROUTER` | Agent402 show router. |  | `src/changelog.js`, `src/discovery.js`, `src/mcp-http.js` and 1 more |
@@ -995,7 +995,11 @@ holds it.
 | --- | --- | --- | --- |
 | `OPERATOR_ACCESS_FILE` | Operator access record file path when the server runs without a state database. |  | `src/operator-access-record.js` |
 | `OPERATOR_ACCESS_FLUSH_MS` | How often, in milliseconds, the operator access record's counted rows are folded into its document. |  | `src/operator-access-record.js` |
+| `OPERATOR_ACTOR_TOKENS` | Per-actor operator tokens as JSON: actor name to the SHA-256 digest of its token and the routes it is honored on (docs/operator-actors.md). Digests only, never a token. |  | `src/operator-actors.js` |
 | `OPERATOR_AUTH_FAIL_ALERT` | Failed operator-token attempts per hour before the guessing alarm pages. | `100` | `src/server/operator-auth.js` |
+| `OPERATOR_LEGACY_TOKEN` | Set to off to refuse the shared operator token (AGENT402_OPERATOR_TOKEN) once every caller has an actor token; unset, it is accepted. |  | `src/operator-actors.js` |
+| `OPERATOR_PASSKEYS_FILE` | Operator passkey store file path when the server runs without a state database. |  | `src/operator-passkeys.js` |
+| `OPERATOR_PASSKEY_ENROLL` | Set to on to let a signed-in operator browser session register a passkey; unset, no passkey can be added. |  | `src/operator-passkeys.js` |
 | `OPERATOR_SESSION_IDLE_SECONDS` | Idle lifetime of a browser operator session, in seconds. |  | `src/operator-session-limits.js` |
 
 ## OUR

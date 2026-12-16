@@ -265,7 +265,7 @@ try {
   {
     const steps = checkJob.steps || [];
     const runStep = steps.find((st) => /node scripts\/ref-check\.js/.test(st.run || ""));
-    ok(runStep && runStep.env?.AGENT402_OPERATOR_TOKEN === "${{ secrets.AGENT402_OPERATOR_TOKEN }}" && steps.filter((st) => JSON.stringify(st).includes("AGENT402_OPERATOR_TOKEN")).length === 1 && !JSON.stringify(checkJob.env || {}).includes("OPERATOR") && !JSON.stringify(pageJob).includes("OPERATOR"), "the operator token is on the check step alone (no job or workflow scope, not in the page job)");
+    ok(runStep && runStep.env?.AGENT402_OPERATOR_TOKEN === "${{ secrets.OPERATOR_TOKEN_REF_CHECK || secrets.AGENT402_OPERATOR_TOKEN }}" && steps.filter((st) => JSON.stringify(st).includes("AGENT402_OPERATOR_TOKEN")).length === 1 && !JSON.stringify(checkJob.env || {}).includes("OPERATOR") && !JSON.stringify(pageJob).includes("OPERATOR"), "the operator token is on the check step alone (no job or workflow scope, not in the page job)");
     ok(!steps.some((st) => /--detail/.test(st.run || "")), "the workflow never runs the check with --detail (its log is public)");
     ok(!/upload-artifact/.test(wfText), "the workflow uploads no artifact of the run");
   }

@@ -4637,7 +4637,7 @@ try {
       // The operator token reads the operator view and nothing else: it is never given to the hashing command.
       const refStep = heartbeat.slice(heartbeat.indexOf("- name: Referral settlement check"), heartbeat.indexOf("# The MPP subscription engine (mppSubscriptions"));
       const tokenLines = refStep.split("\n").map((l) => l.trim()).filter((l) => /OP_TOKEN/.test(l) && !l.startsWith("#"));
-      const tokenHashed = tokenLines.length !== 3 || tokenLines[0] !== "OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}" || tokenLines[1] !== `if [ -n "$EXISTING" ] && [ -n "$OP_TOKEN" ]; then` || tokenLines[2] !== EXPECTED_TAG_LINES[0] || /openssl[^\n]*OP_TOKEN/.test(heartbeat) || !/MARK_KEY: \$\{\{ secrets\.REFERRAL_MARK_KEY \}\}/.test(refStep);
+      const tokenHashed = tokenLines.length !== 3 || tokenLines[0] !== "OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}" || tokenLines[1] !== `if [ -n "$EXISTING" ] && [ -n "$OP_TOKEN" ]; then` || tokenLines[2] !== EXPECTED_TAG_LINES[0] || /openssl[^\n]*OP_TOKEN/.test(heartbeat) || !/MARK_KEY: \$\{\{ secrets\.REFERRAL_MARK_KEY \}\}/.test(refStep);
       const tagPosted = JSON.stringify(tagLines) !== JSON.stringify(EXPECTED_TAG_LINES) || /changed since the last note/.test(heartbeat);
       // THE STEP ITSELF, run against stand-ins for gh and curl: one open issue, the word at attention.
       {

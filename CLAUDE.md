@@ -425,6 +425,24 @@ Every answer carries nosniff, a referrer policy and HSTS, a parser-refused reque
 A browser operator session ends after `OPERATOR_SESSION_IDLE_SECONDS` (default 1800) with no
 request, inside its 8-hour lifetime; a write carrying the session cookie needs Sec-Fetch-Site
 `same-origin` or an Origin equal to BASE_URL's (a header-token caller needs neither).
+Each caller holds its own token (`src/operator-actors.js`, `OPERATOR_ACTOR_TOKENS`: actor ->
+SHA-256 digest and rules `<METHODS> <path>`, exact or `/*` prefix, or the `settle-via`
+capability); outside its rules a token is answered as no credential and counted as a wrong one
+(`fail-scope`). One actor per workflow, reading `secrets.OPERATOR_TOKEN_<ACTOR>` before the shared
+secret; the table is `docs/operator-actors.md` (held to the workflows and routes by
+`scripts/test-operator-actors.js`): brave-reconcile and charged-failure-alert GET /__operator/stats;
+credits-winddown GET wind-down.json, POST wind-down/refunds; dataset-health GET dataset.json;
+heartbeat POST /api/status/probe, GET /api/gateway-status, GET referral.json, serving-health.json,
+mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-routes.json;
+refund-backfill POST refunds/backfill; refund-monitor GET refunds.json; refund GET refunds.json,
+POST refunds/update, sanctions-events, lightning/refund-send; solana-refund-send GET refunds.json,
+POST refunds/update; spend settle-via, POST seller-verification; wish-issues and wish-reports GET
+wishes.json (paths under /__operator unless shown). The shared token works until
+`OPERATOR_LEGACY_TOKEN=off` (`operatorLegacyToken` on the operator view). The console signs in
+with a passkey (`src/operator-passkeys.js`, `src/webauthn.js`, node:crypto only): once one is
+registered no token opens a browser session (header automation unchanged); enrollment needs
+`OPERATOR_PASSKEY_ENROLL=on` and a browser session, removal a passkey session
+(`scripts/test-operator-passkeys.js`).
 
 ## Dev / CI / deploy workflow
 - **Develop on branch `claude/sweet-brown-i99jl3`.** `main` is protected: PR required, never
