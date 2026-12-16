@@ -401,6 +401,9 @@ const easIndexerRead = (url) => ({
   body: { query: "query { attestations(take: 1) { id } }" },
   answers: (text) => Array.isArray(jsonOf(text)?.data?.attestations),
 });
+// The MediaWiki API's busy codes (src/tools/licensed-media-kit.js BUSY_ERROR;
+// scripts/test-upstream-outage.js holds the two equal).
+export const COMMONS_BUSY_ERROR = /^(?:ratelimited|maxlag|cirrussearch-[a-z-]*busy[a-z-]*)$/i;
 export const MARKED_SOURCE_READS = Object.freeze({
   ...Object.fromEntries(EVM_LANE_URLS.map((u) => [new URL(u).hostname, evmLaneRead(u)])),
   ...Object.fromEntries(EAS_INDEXER_URLS.map((u) => [new URL(u).hostname, easIndexerRead(u)])),
@@ -476,10 +479,13 @@ export const MARKED_SOURCE_READS = Object.freeze({
   },
   // The Commons API licensed-media-search reads (src/tools/enrich-kit.js
   // COMMONS_API): one file search, one row, read through its search backend.
+  // Its search is busy one moment and answers the next (an HTTP 200 whose
+  // `error` is a busy code), so a busy read is judged apart (`busy`, below).
   "commons.wikimedia.org": {
     url: "https://commons.wikimedia.org/w/api.php?action=query&list=search&srnamespace=6&srsearch=lighthouse&srlimit=1&format=json&formatversion=2",
     method: "GET",
     answers: (text) => { try { const j = JSON.parse(text); return !j?.error && Array.isArray(j?.query?.search); } catch { return false; } },
+    busy: (text) => COMMONS_BUSY_ERROR.test(String(jsonOf(text)?.error?.code ?? "")),
   },
 });
 
@@ -539,21 +545,57 @@ const MARKED_STATUSES = new Set([502, 503, 504]);
 export function isMarkedOutage(status, body) {
   return MARKED_STATUSES.has(status) && body?.sourceOutage === true;
 }
+/** True when the marked outage says its source was busy (hint source-busy,
+ *  src/tools/licensed-media-kit.js): a source that is busy one moment and
+ *  answers the next. */
+export function isBusyMarkedOutage(status, body) {
+  return isMarkedOutage(status, body) && body?.hint === "source-busy";
+}
+// A BUSY SOURCE IS READ AROUND THE CALL. A source whose entry has a `busy`
+// rule refuses one read as busy and answers the next, so one runner read
+// made after the call says nothing about the moment the tool read it. A sweep
+// reads such a host beside each of the tool's calls and once more after a
+// call that answered busy (busyPairEntries, the reads kept per host as
+// `busyReads`), and the verdict judges those reads:
+//   - a busy answer (isBusyMarkedOutage) is excused when any read around the
+//     call is busy or fails, and fails when every one answers with rows;
+//   - any other marked answer is excused only by a read that fails: a busy
+//     read is the source answering, never evidence of another failure.
+// With no reads kept (a caller that makes none), one read is made now.
+/** [host, entry] of `slug`'s declared marked hosts that have a `busy` rule. */
+export function busyPairEntries(slug, root = ROOT, markedReads = MARKED_SOURCE_READS) {
+  if (!declaresUpstreamHosts(slug, root)) return [];
+  return [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(markedReads, h) && typeof markedReads[h].busy === "function").map((h) => [h, markedReads[h]]);
+}
+/** What one runner read of a marked source shows: "fails" (no answer, a 429,
+ *  500 and above, another status, or an answer `answers` refuses that is not
+ *  busy), "busy" (the entry's `busy` rule) or "answers". */
+export function markedReadState(entry, read) {
+  const status = Number(read?.status) || 0;
+  const text = String(read?.text ?? "");
+  if (status !== 200) return "fails";
+  if (typeof entry?.busy === "function" && entry.busy(text)) return "busy";
+  return entry.answers(text) ? "answers" : "fails";
+}
 /** What the runner's read is, for a verdict's words. */
 const markedReadWords = (entry) => `${entry.keyed ? "keyed " : ""}${entry.body?.method ? `JSON-RPC ${entry.body.method} call` : `${entry.method || "GET"} read`}`;
 /** The runner's own read of a marked source (keyless, or keyed with the
  *  runner's own key; its error is never printed): true when it FAILS (no
  *  answer within 10 s, 429, 500 and above, or an answer `answers` refuses). */
 export async function directMarkedReadFails(entry) {
+  return markedReadState(entry, await directMarkedReadAnswer(entry)) === "fails";
+}
+/** The runner's own read of a marked source: { status, text }, status 0 for
+ *  no answer within 10 s (its error is never printed). */
+export async function directMarkedReadAnswer(entry) {
   try {
     const post = entry.method === "POST";
     const res = await fetch(entry.url, { method: post ? "POST" : "GET", headers: { "User-Agent": RUNNER_UA, Accept: "application/json", ...(post ? { "Content-Type": "application/json" } : {}), ...(entry.headers || {}) }, ...(post ? { body: JSON.stringify(entry.body) } : {}), signal: AbortSignal.timeout(10_000) });
     let text = "";
     try { text = await res.text(); } catch { /* the status is still evidence */ }
-    if (res.status >= 500 || res.status === 429) return true;
-    return res.status !== 200 || !entry.answers(text);
+    return { status: res.status, text };
   } catch {
-    return true;
+    return { status: 0, text: "" };
   }
 }
 /** The declared hosts the booted server recorded a failed request to in
@@ -563,7 +605,7 @@ function failedHostsBetween(t0, t1, logPath) {
   if (!Number.isFinite(t0) || !Number.isFinite(t1)) return new Set();
   return new Set(failuresBetween(t0, t1, logPath).filter((r) => r.error || r.status >= 500 || r.status === 429).map((r) => String(r.host).toLowerCase()));
 }
-async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t0, t1, logPath }) {
+async function markedOutageVerdict({ slug, root, readMarkedFails, readMarkedAnswer = directMarkedReadAnswer, markedReads, t0, t1, logPath, busy = false, busyReads = null }) {
   if (!declaresUpstreamHosts(slug, root)) return { verdict: "fail", reason: `${slug} marks a source outage but declares no upstream host` };
   let hosts = [...upstreamHostsForSlug(slug, root)].filter((h) => Object.hasOwn(markedReads, h));
   if (!hosts.length) return { verdict: "fail", reason: `${slug} marks a source outage but declares no host the runner can read` };
@@ -573,10 +615,23 @@ async function markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t
     hosts = hosts.filter((h) => failed.has(h));
     if (!hosts.length) return { verdict: "fail", reason: `${slug} marks a source outage, but no failed request to a declared host the runner can read was recorded during the call` };
   }
+  const seen = [];
   for (const h of hosts) {
-    if (await readMarkedFails(markedReads[h])) return { verdict: "upstream", hosts: [h], evidence: `${slug} marks its source's outage and declares ${h}, which fails the runner's own ${markedReadWords(markedReads[h])} too` };
+    const entry = markedReads[h];
+    if (typeof entry.busy === "function") {
+      const kept = busyReads?.get?.(h);
+      const around = Array.isArray(kept) && kept.length > 0;
+      const states = (around ? kept : [await readMarkedAnswer(entry)]).map((r) => markedReadState(entry, r));
+      const where = around ? `, read ${states.length} time${states.length === 1 ? "" : "s"} around the call` : "";
+      if (busy && states.some((x) => x !== "answers")) return { verdict: "upstream", hosts: [h], evidence: `${slug} answers its source busy and declares ${h}, which ${states.includes("busy") ? "answers the runner's own" : "fails the runner's own"} ${markedReadWords(entry)}${states.includes("busy") ? " busy" : ""} too${where}` };
+      if (!busy && states.includes("fails")) return { verdict: "upstream", hosts: [h], evidence: `${slug} marks its source's outage and declares ${h}, which fails the runner's own ${markedReadWords(entry)} too${where}` };
+      seen.push(`${h} answers the runner's own ${markedReadWords(entry)}${states.includes("busy") ? (busy ? "" : " (busy, which is the source answering)") : " with rows"}${where}`);
+      continue;
+    }
+    if (await readMarkedFails(entry)) return { verdict: "upstream", hosts: [h], evidence: `${slug} marks its source's outage and declares ${h}, which fails the runner's own ${markedReadWords(entry)} too` };
+    seen.push(`${h} answers the runner's own ${markedReadWords(entry)}`);
   }
-  return { verdict: "fail", reason: `${slug} marks a source outage, but ${hosts.map((h) => `${h} answers the runner's own ${markedReadWords(markedReads[h])}`).join(", ")}` };
+  return { verdict: "fail", reason: `${slug} marks a source outage, but ${seen.join(", ")}` };
 }
 
 /** The status the server wrote: a 502 or 504 that reached the caller through
@@ -594,8 +649,8 @@ export async function upstreamOutageVerdict(args) {
   const st = statusAsWritten(args?.status, args?.body);
   return verdictAsWritten(st === args?.status ? args : { ...args, status: st });
 }
-async function verdictAsWritten({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, markedReads = markedSourceReads() }) {
-  if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, markedReads, t0, t1, logPath });
+async function verdictAsWritten({ slug, shapeSlug = slug, status, body, refused = accessRefusalStatus(status, body), t0, t1, logPath = upstreamFailureLogPath(), readFails = directReadFails, readStatus = directReadStatus, readAnswer = directReadAnswer, root = ROOT, reads = RUNNER_SOURCE_READS, readMarkedFails = directMarkedReadFails, readMarkedAnswer = directMarkedReadAnswer, markedReads = markedSourceReads(), busyReads = null }) {
+  if (!refused && isMarkedOutage(status, body)) return markedOutageVerdict({ slug, root, readMarkedFails, readMarkedAnswer, markedReads, t0, t1, logPath, busy: isBusyMarkedOutage(status, body), busyReads });
   if (!refused && !isUpstreamErrorShape(status, body)) return { verdict: "fail", reason: "not an upstream-error answer" };
   const hosts = upstreamHostsForSlug(slug, root);
   if (!hosts.size) return { verdict: "fail", reason: "no upstream host in the tool's definition" };

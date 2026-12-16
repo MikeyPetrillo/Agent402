@@ -298,7 +298,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (/api/reliability); re-exported here for the scripts that import it.
 import { METERED_SLUGS, meteredPackSlugs } from "../src/metered-slugs.js";
 import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-kit.js";
-import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
+import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin, busyPairEntries, directMarkedReadAnswer, isBusyMarkedOutage } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 import { ratesUrl } from "../src/tools/frankfurter.js";
@@ -678,10 +678,24 @@ async function callExample(path, method, op, slug) {
   // beside every attempt (pairedReadUrls): a timeout is graded by the read
   // made at the same moment, not by one made after the call.
   const pairUrls = isSkill ? [] : pairedReadUrls(slug);
+  // A declared source that is busy one moment and answers the next (a marked
+  // read with a `busy` rule, busyPairEntries): read beside every attempt and
+  // once more after an attempt that answered it busy, the reads kept per host
+  // (`busyReads`) for the verdict on the last attempt.
+  const busyEntries = isSkill ? [] : busyPairEntries(slug);
   const attempt = async () => {
     lastStart = Date.now();
     const pairs = pairUrls.map((u) => directReadWithin(u, timeout).then((p) => [u, p]));
-    const withPairs = async (out) => (pairs.length ? { ...out, paired: new Map(await Promise.all(pairs)) } : out);
+    const besideBusy = busyEntries.map(([h, e]) => directMarkedReadAnswer(e).then((p) => [h, p]));
+    const withBusy = async (out) => {
+      if (!busyEntries.length) return out;
+      const beside = await Promise.all(besideBusy);
+      const after = isBusyMarkedOutage(out.status, out.body) ? await Promise.all(busyEntries.map(([h, e]) => directMarkedReadAnswer(e).then((p) => [h, p]))) : [];
+      const busyReads = new Map();
+      for (const [h, p] of [...beside, ...after]) { if (!busyReads.has(h)) busyReads.set(h, []); busyReads.get(h).push(p); }
+      return { ...out, busyReads };
+    };
+    const withPairs = async (out) => withBusy(pairs.length ? { ...out, paired: new Map(await Promise.all(pairs)) } : out);
     return withPairs(await (async () => { try {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
       const ct = res.headers.get("content-type") || "";
@@ -1552,7 +1566,7 @@ async function main() {
     // server's preload, and the runner's direct read of that same request
     // failing too. An access refusal (401/403/429) is excused only when the
     // runner's direct read gets that same status. Otherwise this fails below.
-    const outage = await upstreamOutageVerdict({ slug: t.slug, status: r.status, body: r.body, t0: r.t0, t1: r.t1 });
+    const outage = await upstreamOutageVerdict({ slug: t.slug, status: r.status, body: r.body, t0: r.t0, t1: r.t1, ...(r.busyReads ? { busyReads: r.busyReads } : {}) });
     if (outage.verdict === "upstream") {
       skippedRunnerUnreachable++;
       console.log(`\nskip - ${t.slug}: ${outage.evidence} (upstream, not our defect)`);

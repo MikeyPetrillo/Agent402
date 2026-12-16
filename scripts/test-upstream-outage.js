@@ -18,6 +18,7 @@ import {
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
   isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails, keyedMarkedSourceReads, markedSourceReads, ALCHEMY_KEYED_LANES,
+  isBusyMarkedOutage, busyPairEntries, markedReadState, directMarkedReadAnswer, COMMONS_BUSY_ERROR,
 } from "./lib/upstream-outage.js";
 import { evmBalancesUrl } from "../src/tools/wallet-balances-rpc.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
@@ -111,10 +112,55 @@ try {
     ok(v.verdict === "upstream" && /solana-rpc\.publicnode\.com/.test(v.evidence) && /getSlot/.test(v.evidence), `sol-price's marked outage while the node fails the runner's own call too: excused (${v.evidence || v.reason})`);
     v = await verdictOf({ readMarkedFails: read(false) });
     ok(v.verdict === "fail" && /answers the runner's own JSON-RPC getSlot call/.test(v.reason), `control: the same answer while the node answers the runner FAILS (${v.reason})`);
-    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(true) });
+    // Commons is read by its answer (a busy rule): each read is { status, text }.
+    const ROWS = JSON.stringify({ query: { search: [{ title: "File:Light.jpg" }] } });
+    const BUSY = JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "Search is currently too busy. Please try again later." } });
+    const answer = (status, text) => async (entry) => { calls++; ok(typeof entry?.url === "string" && typeof entry.busy === "function", "the runner's Commons read is its listed entry"); return { status, text }; };
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(503, "down") });
     ok(v.verdict === "upstream" && /commons\.wikimedia\.org/.test(v.evidence), `licensed-media-search's marked refusal while Commons fails the runner's own search too: excused (${v.evidence || v.reason})`);
-    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(false) });
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(200, ROWS) });
     ok(v.verdict === "fail" && /commons\.wikimedia\.org answers the runner's own GET read/.test(v.reason), `control: the same answer while Commons answers the runner FAILS (${v.reason})`);
+    // A busy Commons: the busy answer is judged by the runner's reads around the call.
+    const busyBody = { error: "Wikimedia Commons' search is busy right now and did not run this search - retry in 30 seconds", sourceOutage: true, hint: "source-busy", retryAfterSeconds: 30 };
+    const around = (...texts) => new Map([["commons.wikimedia.org", texts.map((t) => (typeof t === "string" ? { status: 200, text: t } : t))]]);
+    ok(isBusyMarkedOutage(503, busyBody) && !isBusyMarkedOutage(503, mediaBody) && !isBusyMarkedOutage(503, { error: "x", hint: "source-busy" }) && !isBusyMarkedOutage(400, busyBody), "a busy answer is a marked outage that says source-busy");
+    calls = 0;
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around(ROWS, BUSY), readMarkedAnswer: answer(200, ROWS) });
+    ok(v.verdict === "upstream" && /answers its source busy and declares commons\.wikimedia\.org, which answers the runner's own GET read busy too, read 2 times around the call/.test(v.evidence) && calls === 0, `a busy answer while the runner's read around the call is busy too: excused by the reads around it, no later read (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around({ status: 0, text: "" }, ROWS) });
+    ok(v.verdict === "upstream" && /fails the runner's own GET read too, read 2 times around the call/.test(v.evidence), `a busy answer while a read around the call gets no answer: excused (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around(ROWS, ROWS), readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "fail" && /commons\.wikimedia\.org answers the runner's own GET read with rows, read 2 times around the call/.test(v.reason) && calls === 0, `control: a busy answer while every read around the call gets rows FAILS, whatever a later read says (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "upstream" && calls === 1, `with no reads kept around the call, one read now is made: busy excuses a busy answer (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, readMarkedAnswer: answer(200, ROWS) });
+    ok(v.verdict === "fail" && calls === 2, `control: with no reads kept, one read now with rows FAILS a busy answer (${v.reason})`);
+    // A tool error that is not busy is never excused by a busy read.
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, busyReads: around(BUSY, BUSY) });
+    ok(v.verdict === "fail" && /busy, which is the source answering/.test(v.reason), `control: a marked refusal that is not busy FAILS while every read around the call is busy (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "fail", `control: a marked refusal that is not busy FAILS while a read now is busy (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, busyReads: around(BUSY, { status: 503, text: "down" }) });
+    ok(v.verdict === "upstream", `a marked refusal that is not busy, while a read around the call fails outright: excused as before (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 500, body: busyBody, busyReads: around(BUSY) });
+    ok(v.verdict === "fail", "control: a busy-marked 500 is no marked outage and FAILS while the runner reads busy");
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: { error: busyBody.error, hint: "source-busy" }, busyReads: around(BUSY) });
+    ok(v.verdict === "fail", "control: busy words with no sourceOutage mark FAIL while the runner reads busy");
+    // The runner's read states and the busy codes, held equal to the tool's.
+    const commons = MARKED_SOURCE_READS["commons.wikimedia.org"];
+    ok(markedReadState(commons, { status: 200, text: ROWS }) === "answers" && markedReadState(commons, { status: 200, text: BUSY }) === "busy"
+      && markedReadState(commons, { status: 200, text: JSON.stringify({ error: { code: "maxlag" } }) }) === "busy"
+      && markedReadState(commons, { status: 200, text: JSON.stringify({ error: { code: "cirrussearch-backend-error" } }) }) === "fails"
+      && markedReadState(commons, { status: 429, text: "" }) === "fails" && markedReadState(commons, { status: 0, text: "" }) === "fails",
+    "a Commons read is rows (answers), a busy code (busy), or anything else (fails)");
+    const { BUSY_ERROR } = await import("../src/tools/licensed-media-kit.js");
+    ok(BUSY_ERROR.source === COMMONS_BUSY_ERROR.source && BUSY_ERROR.flags === COMMONS_BUSY_ERROR.flags, "the runner's busy codes are the tool's");
+    ok(JSON.stringify(busyPairEntries("licensed-media-search").map(([h]) => h)) === JSON.stringify(["commons.wikimedia.org"]) && busyPairEntries("sol-price").length === 0 && busyPairEntries("cert-transparency").length === 0, "only a declared host with a busy rule is read around the call");
+    const sweep = readFileSync(join(ROOT, "scripts", "test-non-metered-examples.js"), "utf8");
+    const sAt = (...parts) => sweep.indexOf(parts.join(""));
+    ok(sAt("const besideBusy = busyEntries.map(([h, e]) => ", "directMarkedReadAnswer(e)") > 0 && sAt("const besideBusy", " = ") < sAt("const res = await fetch(url, { ...init, ", "signal: AbortSignal.timeout(timeout) });")
+      && sAt("isBusyMarkedOutage(out.status, out.body) ? await ", "Promise.all(busyEntries.map(") > 0 && sAt("t1: r.t1, ...(r.busyReads ? { busyReads: ", "r.busyReads } : {}) });") > 0,
+    "the sweep reads a busy source beside each attempt, again after a busy answer, and grades by those reads");
     calls = 0;
     v = await verdictOf({ slug: "licensed-media-search", status: 502, body: { error: mediaBody.error }, readMarkedFails: read(true) });
     ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && calls === 0, `control: the same words with no mark FAIL without a read, whatever the source does (${v.reason})`);
@@ -138,6 +184,17 @@ try {
     const rpcAt = (s2) => ({ ...MARKED_SOURCE_READS["solana-rpc.publicnode.com"], url: `http://127.0.0.1:${s2.address().port}/` });
     ok(!(await directMarkedReadFails(rpcAt(live))) && node.last?.method === "POST" && JSON.parse(node.last.body).method === "getSlot", "the runner's JSON-RPC read (a POST of getSlot) of a node that answers a slot does not fail");
     ok(await directMarkedReadFails(rpcAt(sick)) && await directMarkedReadFails(rpcAt(gone)) && await directMarkedReadFails({ ...rpcAt(live), url: "http://127.0.0.1:1/" }), "a JSON-RPC error with no result, a 503 or no answer fails the runner's read");
+    const commonsBusy = await node(200, JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "busy" } }));
+    const commonsRows = await node(200, JSON.stringify({ query: { search: [{ title: "File:A.jpg" }] } }));
+    const commonsAt = (s2) => ({ ...MARKED_SOURCE_READS["commons.wikimedia.org"], url: `http://127.0.0.1:${s2.address().port}/` });
+    const busyRead = await directMarkedReadAnswer(commonsAt(commonsBusy));
+    ok(busyRead.status === 200 && markedReadState(commonsAt(commonsBusy), busyRead) === "busy" && !(await directMarkedReadFails(commonsAt(commonsBusy))) && !(await directMarkedReadFails(commonsAt(commonsRows))) && node.last?.method === "GET",
+      "the runner's Commons read: a busy answer is read as busy, which is not a failed read, and rows are rows");
+    const busyVerdict = await upstreamOutageVerdict({ slug: "licensed-media-search", status: 502, body: { error: "Wikimedia Commons could not run this search - retry shortly", sourceOutage: true }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), markedReads: { ...MARKED_SOURCE_READS, "commons.wikimedia.org": commonsAt(commonsBusy) } });
+    ok(busyVerdict.verdict === "fail", `control (live stub): a refusal that is not busy FAILS while the runner's own read of Commons answers busy (${busyVerdict.reason})`);
+    const busyExcused = await upstreamOutageVerdict({ slug: "licensed-media-search", status: 503, body: { error: "busy", sourceOutage: true, hint: "source-busy" }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), markedReads: { ...MARKED_SOURCE_READS, "commons.wikimedia.org": commonsAt(commonsBusy) } });
+    ok(busyExcused.verdict === "upstream", `a busy answer is excused while the runner's own read of Commons answers busy (${busyExcused.evidence || busyExcused.reason})`);
+    for (const s2 of [commonsBusy, commonsRows]) s2.close();
     const apiUp = await node(200, '{"batchcomplete":true,"query":{"search":[{"title":"File:Lighthouse.jpg"}]}}');
     const apiErr = await node(200, '{"error":{"code":"internal_api_error_Elastica","info":"search backend"}}');
     const apiAt = (s2) => ({ ...MARKED_SOURCE_READS["commons.wikimedia.org"], url: `http://127.0.0.1:${s2.address().port}/w/api.php?action=query` });
