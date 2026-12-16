@@ -449,8 +449,9 @@ try {
     });
     await Promise.allSettled(Array.from({ length: 5 }, (_, i) => tool.handler({ domain: `attacker${i}.example` })));
     ok(reads === 5 * 2 + CRT_MINUTE_MAX, `five failing calls make their own two reads each and spend the minute's shared ${CRT_MINUTE_MAX} (${reads} reads)`);
-    const victim = await tool.handler({ domain: "victim.example" });
-    ok(victim.count === 1 && victimReads === 2, `after them, another caller's quick failure still gets its one repeat read and serves its rows (${victimReads} reads)`);
+    let victim = null;
+    try { victim = await tool.handler({ domain: "victim.example" }); } catch { /* the failure below */ }
+    ok(victim?.count === 1 && victimReads === 2, `after them, another caller's quick failure still gets its one repeat read and serves its rows (${victimReads} reads)`);
     // The control for the shared cap: a victim whose second read fails too
     // stops there, its third read refused by the spent minute.
     victimReads = 0;
