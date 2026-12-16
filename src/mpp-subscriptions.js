@@ -2510,12 +2510,13 @@ export function createMppSubscriptions({
   /** The subscriber stops the recurring pull. We honour the period they already
    *  paid for: no further charge is ever attempted, and the subscription stays
    *  active until that period ends. Requires the manage token minted at
-   *  activation, which only the subscriber (and their email) ever saw. */
+   *  activation, which only the subscriber (and their email) ever saw. A
+   *  wrong token is answered as an unknown id, as the status route answers
+   *  it, so the cancel route never says whether a subscription exists. */
   async function cancel(subId, token) {
     await ready;
     const rec = await readRec(subId);
-    if (!rec) { const e = new Error("Unknown subscription"); e.statusCode = 404; throw e; }
-    if (!manageTokenOk(subId, token)) { const e = new Error("Not authorized to manage this subscription"); e.statusCode = 403; throw e; }
+    if (!rec || !manageTokenOk(subId, token)) { const e = new Error("Unknown subscription"); e.statusCode = 404; throw e; }
     if (rec.status === "canceled") return publicView(rec);
     const at = now();
     const endsAt = paidThroughAt(rec);
