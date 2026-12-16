@@ -4484,6 +4484,8 @@ try {
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
     onNewKey: (n) => { void _creditsAccount?.sendNewKeyNotice(n); },
+    // A key its holder revokes ends the connector grants made from it (src/mcp-oauth.js).
+    onRevoked: ({ keyId }) => _mcpOAuth?.revokeForKey(keyId),
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
     // Stripe-facing tags are keyed digests (never an email or an address).
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),

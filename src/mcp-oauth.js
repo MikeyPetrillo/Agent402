@@ -502,6 +502,22 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     if (ok) { forgetGrant(id); noteCreditsOps("signInsRevoked"); }
     return Boolean(ok);
   }
+  // A credits key revoked by its holder (src/credits.js revokeByKey,
+  // revokeFor) ends every grant made from it: its access and refresh tokens
+  // stop at once, as an owner's disconnect does. Resolves the count ended.
+  async function revokeForKey(keyId) {
+    const k = String(keyId || "");
+    if (!/^[0-9a-f]{12}$/.test(k)) return 0;
+    const ended = [];
+    await change((b) => {
+      ended.length = 0;
+      for (const [id, g] of Object.entries(b.grants)) if (g && g.keyId === k && revokeIn(b, id, "key-revoked")) ended.push(id);
+      return ended.length ? true : SKIP_UPDATE;
+    });
+    for (const id of ended) forgetGrant(id);
+    if (ended.length) noteCreditsOps("signInsRevoked");
+    return ended.length;
+  }
   const capOf = (v) => {
     const n = Number(String(v ?? "").trim());
     const max = creditsBalanceMaxCents() / 100;
@@ -1157,5 +1173,5 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     });
   }
 
-  return { enabled, mount, resolveBearer, grantsForEmail, grantsForKey, revokeForEmail, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
+  return { enabled, mount, resolveBearer, grantsForEmail, grantsForKey, revokeForEmail, revokeForKey, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
 }
