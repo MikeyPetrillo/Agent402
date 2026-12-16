@@ -1434,10 +1434,10 @@ for (const [name, over, detail] of failCases) {
     }
   });
 
-  await acheck("offsite backup: held, failed, stale, unencrypted and unconfigured page, ok clears, off and unknown do neither; body echoes only known words", async () => {
+  await acheck("offsite backup: held, failed, stale, unencrypted, unconfigured, not-expiring and unproven page, ok clears, off and unknown do neither; body echoes only known words", async () => {
     const { judge, ALARMS } = await import("../workers/status-probe/src/index.js");
     const T = "Scheduled check needs review: offsite-backup";
-    for (const w of ["held", "failed", "stale", "unencrypted", "unconfigured"]) assert.equal(judge({ gateway: { backup: { status: w } } })[T], "bad", w);
+    for (const w of ["held", "failed", "stale", "unencrypted", "unconfigured", "not-expiring", "unproven"]) assert.equal(judge({ gateway: { backup: { status: w } } })[T], "bad", w);
     assert.equal(judge({ gateway: { backup: { status: "ok" } } })[T], "good");
     assert.equal(judge({ gateway: { backup: { status: "off" } } })[T], "quiet");
     assert.equal(judge({ gateway: { backup: { status: "unknown" } } })[T], "quiet");
@@ -1445,6 +1445,7 @@ for (const [name, over, detail] of failCases) {
     const a = ALARMS.find((x) => x.title === T);
     assert.match(a.body({ gateway: { backup: { status: "held" } } }), /backup\.status=held\./);
     assert.match(a.body({ gateway: { backup: { status: "unconfigured" } } }), /backup\.status=unconfigured\.[\s\S]*- unconfigured: the BACKUP_S3_\* bucket variables are unset in production/);
+    assert.match(a.body({ gateway: { backup: { status: "not-expiring" } } }), /backup\.status=not-expiring\.[\s\S]*- not-expiring: a night older than the retention period/);
     assert.match(a.body({ gateway: { backup: { status: "<b>x</b>" } } }), /backup\.status=unknown\./);
   });
 

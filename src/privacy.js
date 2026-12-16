@@ -714,8 +714,8 @@ time and the checkout session id) is kept with the purchase or subscription reco
 Server events in our analytics tool (PostHog) are kept for one year, and Google Analytics event and user data for 2 months. Aggregate, non-personal counters (total calls served per tool) are kept for the public
 <a href="/api/stats">/api/stats</a> page.</p>
 <p><b>Backups.</b> Each night we copy the stored records above (the state database, including the
-email, memory and ledger records) to separate object storage, and each copy is deleted
-after ${backupKeepDays()} days. A deletion you ask for therefore reaches the last backup that still holds
+email, memory and ledger records) to separate object storage, and each copy, including any further copy
+we keep of it, is deleted by the storage's retention rule after ${backupKeepDays()} days. A deletion you ask for therefore reaches the last backup that still holds
 the record within ${backupKeepDays()} days.</p>
 
 <h2 id="your-rights">Your rights (EU, UK and Switzerland)</h2>

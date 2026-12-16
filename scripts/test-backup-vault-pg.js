@@ -11,6 +11,8 @@
 //     runs, even with its digest matching
 //   - the restore refuses to run as a superuser role (the drill's own role
 //     has no superuser rights, so a tampered backup cannot run a program)
+//   - a night that restores no table fails the drill, and an empty night
+//     planted after today is never the one drilled (control: the intact night)
 //   - the throwaway cluster is gone after each drill
 // Requires STATE_DATABASE_URL and Postgres server binaries (initdb, pg_ctl);
 // under CI either missing is a failure.
@@ -119,6 +121,25 @@ try {
   ok(j3.ok === true && j3.status.drill.result === "ok" && j3.status.drill.at !== j2.status.drill.at, "after a failed drill the next run drills again unasked, and passes on the intact night");
   const j4 = await vj.runVaultJob({ env: jobEnv, log: () => {} });
   ok(j4.ok === true && j4.status.drill.at === j3.status.drill.at, "a run inside the month after a passing drill does not drill again");
+
+  // 2b. A night that restores no table fails the drill, and a night dated
+  // after today is never the one drilled (an empty manifest planted far ahead
+  // would otherwise drill ok forever).
+  {
+    const emptyMan = (d) => bk.encryptBackupBuffer(gzipSync(Buffer.from(JSON.stringify({ ...man, day: d, objects: [] }))), encKey);
+    const futureKey = bk.manifestKey("2099-12-31", true);
+    store.vault.set(futureKey, emptyMan("2099-12-31"));
+    const jf = await vj.runVaultJob({ env: jobEnv, drill: "force", log: () => {} });
+    ok(jf.ok === true && jf.status.drill.result === "ok" && jf.status.drill.day === run.day && jf.status.newestDay === run.day, `an empty night planted in 2099 is not the one drilled: today's night is, and passes (${JSON.stringify(jf.status.drill)})`);
+    store.vault.delete(futureKey);
+    store.vault.set(mk, emptyMan(run.day));
+    const je = await vj.runVaultJob({ env: jobEnv, drill: "force", log: () => {} });
+    ok(je.ok === false && je.status.drill.result === "failed" && je.status.drill.tables === 0, `a night whose manifest lists nothing restores no table and fails the drill (${JSON.stringify(je.status.drill)})`);
+    ok(drillDirs().length === 0, "...and nothing is left behind");
+    store.vault.set(mk, store.src.get(mk));
+    const jr = await vj.runVaultJob({ env: jobEnv, drill: "force", log: () => {} });
+    ok(jr.ok === true && jr.status.drill.result === "ok" && jr.status.drill.tables >= 4, "the intact night drills ok again (control)");
+  }
 
   // 3. A schema object carrying a second statement is refused, digest and all.
   {

@@ -170,7 +170,9 @@ ok(trust.includes(`cached answers up to ${Math.round(IDEM_TTL_MS / 60000)} minut
 ok(/for one hour, or 24 hours for the per-client daily allowance/.test(privacy) && trust.includes("one hour, or 24 hours for the free trial's daily allowance"), "counter windows match the privacy policy");
 ok(/An entry is removed only\s*\n?\/\/ after its database write committed/.test(src("src/ledger-journal-redis.js")) && trust.includes("until its database write commits"), "a journaled money record lives until its database write commits (src/ledger-journal-redis.js)");
 ok(trust.includes(`A nightly copy of the state database ${backupKeepDays()} days`) || new RegExp(`nightly copy of the state database\\s+${backupKeepDays()} days`).test(trust), `backup retention on /trust is backupKeepDays() (${backupKeepDays()})`);
-ok(privacy.includes(`deleted after ${backupKeepDays()} days`), "the privacy policy states the same backup retention");
+ok(privacy.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`) && trust.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`), "the privacy policy states the same backup retention, kept by the storage's retention rule as /trust says");
+ok(!/deletes each copy|each copy is deleted\s+after/.test(trust + privacy), "neither page says the server itself deletes the backups (the storage's retention rule does)");
+ok(trust.includes(`not-expiring`) && /if \(status\.retention === "not-expiring"/.test(src("src/backup.js")), "/trust names the not-expiring word, which the backup word reads from the retention reading");
 
 ok(trust.includes("Backups (separate object storage)") && !/offsite/i.test(trust) && privacy.includes("object storage"), "backups are named as separate object storage, consistent with the hosting row and /privacy");
 
@@ -202,7 +204,7 @@ ok(/const staleMs = backupStaleHours\(\) \* 3600_000;/.test(src("src/backup.js")
 {
   const worker = src("workers/status-probe/src/index.js"), hb = src(".github/workflows/heartbeat.yml");
   const bad = (worker.match(/const BACKUP_BAD = new Set\(\[([^\]]*)\]\)/) || [])[1] || "";
-  for (const w of ["stale", "failed", "held", "unencrypted"]) {
+  for (const w of ["stale", "failed", "held", "unencrypted", "not-expiring"]) {
     ok(bad.includes(`"${w}"`) && new RegExp(`held\\|failed\\|stale\\|unencrypted`).test(hb), `both observers page on backup=${w}`);
   }
 }
