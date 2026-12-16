@@ -24,10 +24,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import "./lib/guard-dns-offline.js"; // name checks answer from this process
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -125,7 +124,8 @@ const spanMs = (named, name) => named.filter((x) => x.startsWith(`${name} `)).re
 
 // ---- the registry-fallback stores --------------------------------------------------
 {
-  const src = readFileSync(fileURLToPath(new URL("../src/x402-index.js", import.meta.url)), "utf8");
+  const { indexSource } = await import("./lib/server-source.js");
+  const src = indexSource();
   const unchanged = src.slice(src.indexOf("async function fallbackReadUnchanged("), src.indexOf("async function crawlSellerOnce("));
   ok(/laneSpan\("crawl-store", \(\) => cache\.set\(originUrl, \{/.test(unchanged) && !/\n {2}cache\.set\(/.test(unchanged), "a registry-fallback read that stands on its derivation stores in a named span");
   const fallback = src.slice(src.indexOf("// The store in a crawl-lane turn of its own, a named span"), src.indexOf("if (openapiTools.length) await noteFallbackDerivation("));
