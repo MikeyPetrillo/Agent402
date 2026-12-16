@@ -130,12 +130,13 @@ export function resetCertspotterReads() { certspotterReads.length = 0; }
 // first reads included: with that many crt.sh reads in the last minute, a call
 // stops at the read it has (its answer is the one it would give at
 // CRT_MAX_READS). The count is per process, like the Cert Spotter hour's: this
-// module keeps no shared store, and production serves from one replica, one
-// egress address. A crt.sh answer that carries Retry-After (any status), a 429
+// module keeps no shared store, so the minute's reads are divided by
+// RATE_LIMIT_REPLICAS (as src/shared-limit.js divides its budgets), and the
+// replicas together stay within the one figure. A crt.sh answer that carries Retry-After (any status), a 429
 // or a 503 is the log saying it is busy: it ends that call's reads and stops
 // every call's repeat reads until Retry-After passes (CRT_BUSY_DEFAULT_MS
 // without a readable one, at most CRT_BUSY_MAX_MS).
-export const CRT_MINUTE_MAX = 5;
+export const CRT_MINUTE_MAX = Math.max(1, Math.floor(5 / Math.max(1, Number(process.env.RATE_LIMIT_REPLICAS) || 1)));
 const CRT_MINUTE_MS = 60_000;
 export const CRT_BUSY_DEFAULT_MS = 60_000;
 const CRT_BUSY_MAX_MS = HOUR_MS;

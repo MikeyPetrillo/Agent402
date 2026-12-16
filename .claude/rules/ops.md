@@ -240,7 +240,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `BLS_API_KEY`: fred-series' BLS reads; keyless the day budget is 20 (the API allows 25), with the
   key 450 (the API allows 500), reads cached by decade. `CERTSPOTTER_API_KEY`: cert-transparency's
   second search runs only with it, at most 100 reads an hour per process; past that crt.sh answers
-  alone (no refusal). `SOLANA_DEVNET_RPC_URL`: wallet-balances on solana-devnet (unset, the devnet
+  alone (no refusal). crt.sh: a call's first read always goes; its repeat reads share 5 a rolling minute
+  divided by `RATE_LIMIT_REPLICAS`, and a busy answer (Retry-After, 429, 503) pauses them.
+  `SOLANA_DEVNET_RPC_URL`: wallet-balances on solana-devnet (unset, the devnet
   host of the provider behind `SOLANA_RPC_URL`). search-suggest's per-minute ceiling and queue-wait
   bound count as a cap too.
 - **CI's data keys:** `OPEN_METEO_API_KEY`, `BLS_CI_API_KEY` (handed to the server as `BLS_API_KEY`, never the production BLS key; the BLS-backed macro tools; the step
