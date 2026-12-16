@@ -25,14 +25,6 @@ export function markInPauses() {
   setFlagsFromString("--no-incremental-marking");
 }
 
-/** The collector's own default from now on: marking in incremental steps and
- *  concurrently, as production runs. For a window that bounds the thread CPU
- *  of a whole job rather than one turn: with marking held to pauses the job's
- *  own code reads dearer outside them (scripts/test-readers-turns.js). */
-export function markIncrementally() {
-  setFlagsFromString("--incremental-marking");
-}
-
 /** A log of the collector's reported pauses from now on: `stop()` ends it and
  *  takes the entries not yet handed over; `pausedIn(from, to)` is the pause
  *  time inside [from, to] (performance.now()). */
