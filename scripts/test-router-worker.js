@@ -259,10 +259,11 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   ok(backlogThen > 0 && shortlist.results.length > 0 && shortlistAt < behindAt, `a shortlist call over its page's memo is not queued behind another query's turn (backlog ${backlogThen} entries; shortlist ${Math.round(behindAt - shortlistAt)} ms before the query queued ahead of it)`);
 }
 {
-  // A query's scan of the backlog decides a row is a candidate by its text
-  // alone: the injection and category verdicts (the listing screens, most of a
-  // cold query's time) are read for the rows that score, not for every row it
-  // tests. Rows of text no screen has read yet, one query driven to its end in
+  // A query's scan of the backlog decides a row is a candidate by its text:
+  // the category verdict (a screen of every row, a fifth of a cold query's
+  // time) is read for the rows that score, not for every row it tests; the
+  // injection verdict is read for every row (the served screen reads its
+  // kept answers). Rows of text no screen has read yet, one query driven to its end in
   // this turn, so the drain reads none of them in between.
   const origins = [];
   for (let i = 0; i < 100; i++) {
@@ -276,7 +277,7 @@ const burstQueries = Array.from({ length: BURST }, (_, k) => `get the ${HOT[k % 
   while (!r.done) r = steps.next();
   const read = origins.map(_verdictsReadForTest).filter(Boolean).reduce((a, x) => ({ rows: a.rows + x.rows, injected: a.injected + x.injected, excluded: a.excluded + x.excluded }), { rows: 0, injected: 0, excluded: 0 });
   ok(r.value.results.length > 0 && read.rows === 3000, `one query scanned the fresh backlog and answered (${read.rows} rows, ${r.value.results.length} answered)`);
-  ok(read.injected <= read.rows / 4 && read.excluded <= read.rows / 4, `the scan read the verdicts of the rows that score only (injection ${read.injected}, category ${read.excluded} of ${read.rows})`);
+  ok(read.injected === read.rows && read.excluded <= read.rows / 4, `the scan read the category verdicts of the rows that score only (category ${read.excluded}, injection ${read.injected} of ${read.rows})`);
 }
 
 async function bootAndBurst(routerWorkers) {

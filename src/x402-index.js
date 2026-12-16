@@ -15104,9 +15104,10 @@ function computeToolStatics(t) {
     // this same module) can hand it to route-execute. The rule is about what
     // the router buys from other sellers: this host's own catalog tools, which
     // it serves under its own upstream terms, are never excluded by it.
-    // Left for its first reader (staticsExcluded) where the injection verdict
-    // is: only a row that scores asks it.
-    excluded: t.seller === LOCAL_SELLER ? false : inlineIndexing > 0 ? undefined : excludedCategoryKept(t) !== null,
+    // Left for its first reader (staticsExcluded) in an inline build and in a
+    // query's backlog scan (toolStaticsVerdictLater): only a row that scores
+    // asks it.
+    excluded: t.seller === LOCAL_SELLER ? false : inlineIndexing > 0 || backlogScanning > 0 ? undefined : excludedCategoryKept(t) !== null,
     // A listed route whose text, joined to its seller, is a URL on another
     // host or outside a path seller's prefix ("@other.host/x",
     // ".other.host/x"), or no URL at all: the row is never ranked, so
@@ -15702,19 +15703,20 @@ function staticsInjected(st, t) {
   if (st.injected === undefined) st.injected = rowReadsAsInstruction(t);
   return st.injected;
 }
-/** toolStatics, with the injection verdict left for its first reader where an
- *  inline build would leave it (INLINE_DEFERS_VERDICTS). Synchronous: the count
- *  is never held across a query's yield. */
 /** A row's excluded-category verdict from its statics, read now when it was
  *  left for its first reader. */
 function staticsExcluded(st, t) {
   if (st.excluded === undefined) st.excluded = excludedCategoryKept(t) !== null;
   return st.excluded;
 }
+/** toolStatics for a query's backlog scan, with the excluded-category verdict
+ *  left for its first reader on the main thread (INLINE_DEFERS_VERDICTS); the
+ *  injection verdict is read now. Synchronous: nothing is held across a yield. */
+let backlogScanning = 0;
 function toolStaticsVerdictLater(t, origin) {
   if (!INLINE_DEFERS_VERDICTS) return toolStatics(t, origin);
-  inlineIndexing++;
-  try { return toolStatics(t, origin); } finally { inlineIndexing--; }
+  backlogScanning++;
+  try { return toolStatics(t, origin); } finally { backlogScanning--; }
 }
 function routeIndexSync(opts) {
   if (!INLINE_DEFERS_VERDICTS) return routeIndexSyncOnce(opts);
@@ -16391,12 +16393,12 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // exactly as it will once indexed.
     const selectedBy = [];
     for (let k = 0; k < nTerms; k++) if (selecting[k]) selectedBy.push(shortTerm[k] ? ((tok) => tok === terms[k]) : ((tok) => tok.includes(terms[k])));
-    // A row read here is a candidate or not by its text alone: its injection
-    // verdict is left for scoreRow (staticsInjected), so only a candidate pays
-    // the screen. Read here for every row of the backlog, the screen was most
-    // of a cold query's time (8 s on the production-sized fixture at boot), and
-    // a burst of them took turns past the discovery deadline
-    // (scripts/test-router-worker.js, the in-thread boot).
+    // A row read here is a candidate or not by its text: its excluded-category
+    // verdict is left for scoreRow (staticsExcluded), so only a row that
+    // scores pays that screen. Its injection verdict is still read here, for
+    // every row: its kept answers are the ones the served row's screen reads,
+    // and a payTo scan reads every row's served screen in steps bounded by
+    // rows (scripts/test-offload-stalls.js).
     // Every token is a piece of the row's text, so a selecting term that is
     // in neither the text nor a name token selects none of its tokens: such a
     // row is not a candidate, and only a row holding a term is split.
