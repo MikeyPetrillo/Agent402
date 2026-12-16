@@ -388,6 +388,31 @@ export function redactSecrets(text) {
   return out.replace(USERINFO_IN_TEXT_RE, "$1[redacted]@");
 }
 
+// A 5xx a handler did not plan says what failed inside this server: a
+// dependency's own message can carry an absolute path (this build's tree, a
+// package under node_modules, a file URL), stack frames, a private network
+// host and port, a database statement or driver wording, or a setting's name.
+// None of that is the buyer's to read, so such a message is answered as the
+// fixed FAULT_TEXT; every other message (our own 5xx wording, an upstream's
+// relayed reason) is answered unchanged, and the log keeps the original.
+export const FAULT_TEXT = "The tool failed on our side.";
+const INTERNAL_DETAIL_RES = [
+  /file:\/\/\/[\w.@~%-]/i,
+  /node_modules|node:internal\//,
+  /(?<![\w.:/~%-])\/(?:app|Users|home|private|tmp|var|opt|usr|srv|root|workspace|mnt|etc|proc|runner)\/[\w.@+-]/,
+  /\n\s*at\s\S/,
+  /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:|node:|\/)[^\s()]*:\d+:\d+/,
+  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.internal\b/i,
+  /\b(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}):\d{1,5}\b|\[::1\]:\d/,
+  /\bSELECT\b[^\n]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"\n]{0,200}" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+/,
+  /\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|URLS|KEY|TOKEN|SECRET|PASSWORD|MNEMONIC)\b/,
+];
+/** The text a 5xx answer carries for `text` (already passed through redactSecrets). */
+export function faultAnswerText(text) {
+  const s = String(text ?? "");
+  return INTERNAL_DETAIL_RES.some((re) => re.test(s)) ? FAULT_TEXT : s;
+}
+
 // Upstream error text a keyless kit relays to the buyer: the message field of
 // a JSON body when there is one (else the text), redacted whole before it is
 // cut, with hidden and control characters removed and whitespace folded, at
