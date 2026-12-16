@@ -122,6 +122,9 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     if (!ADDR.test(String(from)) || !ADDR.test(String(to)) || !HEX32.test(String(nonce)) || ![amount, validAfter, validBefore].every((v) => UINT.test(String(v)))) return invalid("invalid_exact_evm_payload_authorization");
     const lc = (a) => String(a).toLowerCase();
     if (lc(to) !== lc(ours) || lc(accepted.payTo) !== lc(ours)) return invalid("invalid_exact_evm_payload_recipient_mismatch");
+    // Only a lone v2 `amount` is judged here: a v1 `maxAmountRequired` (alone or
+    // beside it) is read by intake's own alias rule, so it is never refused here.
+    if (accepted.amount == null || accepted.maxAmountRequired != null) return unchecked;
     if (String(amount) !== String(accepted.amount)) return invalid("invalid_exact_evm_payload_authorization_value");
     const now = BigInt(nowSec);
     if (BigInt(validBefore) + BigInt(EXPIRED_GRACE_SEC) <= now) return invalid("invalid_exact_evm_payload_authorization_valid_before");

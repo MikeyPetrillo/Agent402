@@ -160,6 +160,10 @@ try {
   const misaddressed = await send("203.0.113.75", { "payment-signature": await payment(BUYER, { to: OTHER.address }) });
   ok(misaddressed.status === 402 && misaddressed.json_?.reason === "invalid_exact_evm_payload_recipient_mismatch", `an authorization to another payee is invalid locally (${misaddressed.json_?.reason})`);
   ok(verifies === v3, `neither reached the facilitator (verifies ${v3} -> ${verifies})`);
+  const v1Alias = (h) => { const d = JSON.parse(Buffer.from(h, "base64").toString("utf8")); d.accepted = { ...d.accepted, maxAmountRequired: d.accepted.amount }; delete d.accepted.amount; return Buffer.from(JSON.stringify(d), "utf8").toString("base64"); };
+  const s2 = settles;
+  const aliased = await send("203.0.113.77", { "payment-signature": v1Alias(await payment(BUYER)) });
+  ok(aliased.status === 200 && settles === s2 + 1, `a valid payment naming its amount by the v1 maxAmountRequired is not refused locally: served and settled (${aliased.status}, ${aliased.json_?.reason || ""})`);
   const mpp = () => ({ authorization: `Payment ${Buffer.from(JSON.stringify({ challenge: { id: "x", method: "tempo", intent: "charge", request: "e30" }, payload: { type: "transaction", signature: "0x00" } })).toString("base64url")}` });
   const r5 = await until429("203.0.113.76", async () => mpp(), N + 5);
   ok(r5.at === null, `an MPP credential (no local check here) keeps its behavior from before on a catalog route: never counted (${[...new Set(r5.codes)].join(",")})`);
