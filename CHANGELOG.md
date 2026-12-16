@@ -68,10 +68,10 @@ MCP:
 Tools:
 - Cert-transparency asks its certificate log again after a failure or an empty
   list, a few times with growing pauses inside the call's 18-second window;
-  those repeat reads share one pace across every call, and a log that says it
-  is busy (a rate limit, a 503 or Retry-After) ends the call's reads at once
-  and pauses repeat reads for the wait the log names, or a minute when it
-  names none.
+  every call may ask again once, and the repeat reads after that share one
+  pace across every call. A log that says it is busy (a rate limit, a 503 or
+  Retry-After) ends the call's reads at once and pauses every repeat read for
+  the wait the log names, or a minute when it names none.
 
 ### 2026-12-15 (Indexer outages and the shared spend lock)
 Tools:
