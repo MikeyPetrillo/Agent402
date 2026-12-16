@@ -17,7 +17,7 @@ ok(snap.rails[1].balanceAsOf === lg.asOf && snap.rails[0].balanceAsOf === "2026-
 
 const src = readFileSync(new URL("../src/revenue-live.js", import.meta.url), "utf8");
 const fn = src.slice(src.indexOf("export async function revenueSnapshot"), src.indexOf("export function lastGoodSnapshot"));
-ok(fn.indexOf("if (diskLastGood?.rails?.length) return lastGoodSnapshot(diskLastGood);") > fn.indexOf("if (cached) return cached;") && fn.indexOf("return lastGoodSnapshot(diskLastGood)") < fn.indexOf("Promise.race"), "a cold snapshot serves the saved reading before it would wait on the scan");
+ok(fn.indexOf("if (diskLastGood?.rails?.length) return lastGoodSnapshot(diskLastGood);") > fn.indexOf("if (cached) return cached;") && fn.indexOf("return lastGoodSnapshot(diskLastGood)") < fn.indexOf("await Promise.race([\n    refreshing,"), "a cold snapshot serves the saved reading before it would wait on the scan");
 const refresh = src.slice(src.indexOf("async function refreshSnapshot"));
 ok(/const evmKeys = scannedEvmKeys\(\);/.test(refresh) && /Promise\.all\(evmKeys\.map\(evm\)\)/.test(refresh) && /const evm = \(name\) => bounded\(/.test(refresh) && RAILS.filter((r) => r.caip2.startsWith("eip155:")).length === scannedEvmKeys().length && /bounded\("Solana", solanaRail/.test(refresh) && /bounded\("Stellar", stellarRail/.test(refresh) && /bounded\("Algorand", algorandRail/.test(refresh), "every rail is bounded as a whole");
 // A retired rail (src/rails.js RETIRED_RAILS) is no longer scanned live, and

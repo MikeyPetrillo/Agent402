@@ -58,7 +58,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   containers never run the same tick; a store registers its first load with `trackStoreReady` and
   the server awaits `stateStoresReady` before it listens. `/api/gateway-status` reports `stateDb`.
   The live revenue snapshot (`src/revenue-live.js`) reports `revenueLive` (fresh, due, stale,
-  cold): a snapshot missing an offered rail rescans at once, a failed scan backs off 30 s, and
+  cold): a snapshot missing an offered rail rescans at once, a failed scan backs off 30 s, a
+  refresh past `REVENUE_REFRESH_DEADLINE_MS` (the scan lease's length) is abandoned so the next
+  read starts one, a stale snapshot carries `stale` and `ageSeconds` on /api/revenue, and
   the status Worker pages on stale (`scripts/test-revenue-shared-scan.js`).
 - **Stock token swap reader:** `src/stock-swap-reader.js` walks the listed stock token pools' Swap
   logs on Robinhood Chain under the lease `stock-swap-reader` every 5 minutes (forward from the newest

@@ -322,7 +322,7 @@ if (process.env.NODE_ENV === "test" && process.env.REVENUE_TEST_GATED_EVM) Objec
 let railsChangedAt = 0;
 // The live snapshot's injectable scan, shared store, lease and clock (tests
 // replace them with _setRevenueSnapshotDepsForTest).
-const snapDeps = { scan: null, store: undefined, lease: null, now: () => Date.now() };
+const snapDeps = { scan: null, store: undefined, lease: null, now: () => Date.now(), refreshDeadlineMs: null };
 function activateGatedEvm(caip2) {
   for (const [key, cfg] of Object.entries(GATED_EVM)) {
     if (cfg.caip2 === caip2 && !EVM[key]) { EVM[key] = cfg; railsChangedAt = snapDeps.now(); }
@@ -947,7 +947,10 @@ export function revenueCadenceFields(snap, now = snapDeps.now()) {
   const freshness = revenueSnapshotFreshness(snap, now);
   // A snapshot missing a rail read now is due at once, whatever its age.
   const due = !Number.isFinite(at) ? null : freshness === "fresh" ? Math.max(at + REVENUE_SNAPSHOT_TTL_MS, now) : now;
-  return { cacheSeconds: REVENUE_API_MAX_AGE_S, refreshesEverySeconds: Math.round(REVENUE_SNAPSHOT_TTL_MS / 1000), nextRefreshAt: due == null ? null : new Date(due).toISOString(), freshness };
+  // A snapshot past its period and grace is marked in fields, with its age:
+  // the refresh behind it is not landing, so a reader does not take it as current.
+  const staleMark = freshness === "stale" ? { stale: true, ageSeconds: Math.max(0, Math.round((now - at) / 1000)) } : {};
+  return { cacheSeconds: REVENUE_API_MAX_AGE_S, refreshesEverySeconds: Math.round(REVENUE_SNAPSHOT_TTL_MS / 1000), nextRefreshAt: due == null ? null : new Date(due).toISOString(), freshness, ...staleMark };
 }
 
 /** The operator view: the full snapshot, balances and totalUsd included. */
@@ -2138,9 +2141,15 @@ const SNAPSHOT_TTL_MS = REVENUE_SNAPSHOT_TTL_MS; // src/refresh-cadence.js: defa
 // keeps serving what it has and looks again shortly. Without a database each
 // process scans on its own, as before.
 const SHARED_RETRY_MS = 30_000;
+// The most one refresh (the saved-copy read, the lease, the scan and the save)
+// is waited on. Past it the refresh is abandoned and the next request starts
+// a new one, so a read or a store call that never answers cannot hold the
+// snapshot for good. Equal to the scan lease, so the lease a hung refresh
+// holds has lapsed by then; well inside REVENUE_SNAPSHOT_GRACE_MS.
+export const REVENUE_REFRESH_DEADLINE_MS = 10 * 60_000;
 const SHARED_RECENT_ROWS = 50; // per rail, in the saved copy (the page lists far fewer)
 const sharedSnapDoc = createJsonDocument({ name: "revenue-snapshot", log: () => {} });
-const scanLeased = leased("revenue-snapshot-refresh", { ttlMs: 10 * 60_000, failOpen: true, log: () => {} }, (fn) => fn());
+const scanLeased = leased("revenue-snapshot-refresh", { ttlMs: REVENUE_REFRESH_DEADLINE_MS, failOpen: true, log: () => {} }, (fn) => fn());
 let sharedRetryAt = 0;
 function sharedSnapshotStore() {
   if (snapDeps.store !== undefined) return snapDeps.store;
@@ -2174,8 +2183,9 @@ export function snapshotCoversLiveRails(snap) {
 }
 // How long past its due time a snapshot may go unrefreshed before the
 // freshness word reads stale: the keep-warm tick runs every 5 minutes, each
-// rail's read is bounded, and the scan lease lasts 10 minutes.
-export const REVENUE_SNAPSHOT_GRACE_MS = 30 * 60_000;
+// rail's read is bounded, and a refresh (and its scan lease) is abandoned after
+// REVENUE_REFRESH_DEADLINE_MS, so three refreshes fit before it.
+export const REVENUE_SNAPSHOT_GRACE_MS = 3 * REVENUE_REFRESH_DEADLINE_MS;
 /**
  * The live snapshot's freshness as one word, never a number: "fresh" (inside
  * its period and covering every rail read now), "due" (past its period, or
@@ -2192,6 +2202,9 @@ export function revenueSnapshotFreshness(snap = cached, now = snapDeps.now()) {
   if (!covers && now - (railsChangedAt || at) >= REVENUE_SNAPSHOT_GRACE_MS) return "stale";
   return "due";
 }
+const refreshCounters = { abandoned: 0 };
+/** Refreshes abandoned at their deadline since boot (tests and the operator view). */
+export function revenueRefreshStatus() { return { ...refreshCounters }; }
 /** The revenueLive word on /api/gateway-status: this process's snapshot. */
 export function revenueLiveStatus() {
   return { status: revenueSnapshotFreshness(cached, snapDeps.now()) };
@@ -2199,7 +2212,14 @@ export function revenueLiveStatus() {
 async function refreshShared(opts) {
   const scan = snapDeps.scan || refreshSnapshot;
   const store = sharedSnapshotStore();
-  const keep = (s) => { if (s && s !== cached) { cached = s; cachedAt = Date.parse(s.asOf) || snapDeps.now(); } return s; };
+  // An abandoned refresh that lands late never replaces a newer snapshot.
+  const keep = (s) => {
+    if (!s || s === cached) return s;
+    const at = Date.parse(s.asOf) || snapDeps.now();
+    if (cached && at < cachedAt) return cached;
+    cached = s; cachedAt = at;
+    return s;
+  };
   if (!store) return keep(await scan(opts));
   const adopt = async () => {
     try { const s = await store.read(); if (sharedSnapshotFresh(s, snapDeps.now())) return keep(s); } catch { /* a read failure falls through to the lease */ }
@@ -2233,8 +2253,8 @@ export function revenueWarmupEnabled(env = process.env) {
 }
 
 export function _setRevenueSnapshotDepsForTest(d = {}) {
-  Object.assign(snapDeps, { scan: null, store: undefined, lease: null, now: () => Date.now() }, d);
-  cached = null; cachedAt = 0; refreshing = null; sharedRetryAt = 0;
+  Object.assign(snapDeps, { scan: null, store: undefined, lease: null, now: () => Date.now(), refreshDeadlineMs: null }, d);
+  cached = null; cachedAt = 0; refreshing = null; sharedRetryAt = 0; refreshCounters.abandoned = 0;
 }
 const SCAN_REQUEST_DEADLINE_MS = parseInt(process.env.REVENUE_SCAN_DEADLINE_MS, 10) || 25_000;
 const RAIL_DEADLINE_MS = parseInt(process.env.REVENUE_RAIL_DEADLINE_MS, 10) || 45_000;
@@ -2245,11 +2265,20 @@ export async function revenueSnapshot(opts) {
   // the scan reads now: a rail offered after it was taken makes it due.
   if (cached && ((now - cachedAt < SNAPSHOT_TTL_MS && snapshotCoversLiveRails(cached)) || now < sharedRetryAt)) return cached;
   if (!refreshing) {
-    refreshing = refreshShared(opts)
+    const run = refreshShared(opts)
       // A failed scan keeps serving the last snapshot and tries again after a
       // short pause, not on every request.
-      .catch(() => { sharedRetryAt = snapDeps.now() + SHARED_RETRY_MS; return cached; })
-      .finally(() => { refreshing = null; });
+      .catch(() => { sharedRetryAt = snapDeps.now() + SHARED_RETRY_MS; return cached; });
+    // Bounded: a refresh past its deadline is abandoned (it may still land,
+    // and keep() takes it only when it is newer) and the next request starts
+    // a new one.
+    let timer = null;
+    const deadline = new Promise((resolve) => {
+      timer = setTimeout(() => { refreshCounters.abandoned++; resolve(cached); }, snapDeps.refreshDeadlineMs ?? REVENUE_REFRESH_DEADLINE_MS);
+      timer.unref?.();
+    });
+    const p = Promise.race([run, deadline]).finally(() => { clearTimeout(timer); if (refreshing === p) refreshing = null; });
+    refreshing = p;
   }
   // Stale-while-revalidate: never block a visitor on the multi-chain scan if we
   // have anything to serve.
@@ -2923,7 +2952,7 @@ export function revenuePage(baseUrl, snap) {
     <p class="rv-prose">Every payment through our rails on both wires, <strong>x402</strong> and <strong>MPP</strong>, is read from the chain. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed.${lnSold ? " Lightning payments, which no chain we read carries, are counted once each from our sale records." : ""}${awsSold ? " AWS Marketplace sales, paid on the buyer's AWS bill, are counted once each from our sale records." : ""} Revenue counts only money from others; throughput counts our own canary and volume runs too.</p>
     ${agents ? `<p class="rv-prose">The wallet count reads on-chain transfers plus Tempo MPP settlements${snap.agents?.scope?.since ? ` from ${esc(snap.agents.scope.since)}` : ""}, one wallet once across rails. It is a floor, not a lifetime total. It cannot see card or prepaid-credits buyers${gwBatched ? ", Circle Gateway batched buyers" : ""}, or a settlement whose payer is not exposed.</p>` : ""}
     <p class="rv-prose">${ledgerAsOf ? `Payments are read from the chains ${revenueLedgerCadence()}, and rail status ${revenueSnapshotCadence()}.` : `Rails are read ${revenueSnapshotCadence()}.`} <a href="/transparency#revenue-figures">How each figure is derived</a> is published, so these rails can be checked against the chain.</p>
-    <p class="rv-items rv-meta" id="rvAsOf">${ledgerAsOf ? `<span>payments read ${esc(ledgerAsOf)}</span><span>rail status ${esc(snap.asOf)}</span>` : `<span>rails read ${esc(snap.asOf)}</span>`}<span><a href="/api/revenue">/api/revenue</a></span><span><a href="/api/revenue/mpp">/api/revenue/mpp</a></span><span><a href="/api/revenue/daily">/api/revenue/daily</a></span></p>
+    <p class="rv-items rv-meta" id="rvAsOf">${ledgerAsOf ? `<span>payments read ${esc(ledgerAsOf)}</span><span>rail status ${esc(snap.asOf)}</span>` : `<span>rails read ${esc(snap.asOf)}</span>`}${revenueSnapshotFreshness(snap) === "stale" ? `<span class="rv-delayed">rail status delayed</span>` : ""}<span><a href="/api/revenue">/api/revenue</a></span><span><a href="/api/revenue/mpp">/api/revenue/mpp</a></span><span><a href="/api/revenue/daily">/api/revenue/daily</a></span></p>
     </section>
     <section>
     ${revenueChartSection(snap.range)}
@@ -2973,6 +3002,7 @@ export function revenuePage(baseUrl, snap) {
 .rv-prose{font-size:var(--fs-md);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2)}
 .rv-items{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);max-width:none;margin:0 0 var(--sp-1)}
 .rv-meta{margin:var(--sp-2) 0 var(--sp-6)}
+.rv-delayed{color:var(--warn)}
 ${sepRowCss(".rv-items", 8, { balance: true })}
 .rv-items>span{white-space:nowrap}
 /* Past sales on retired networks: one row that opens to each network's own row (no script). */
