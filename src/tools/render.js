@@ -312,7 +312,7 @@ function closeOtherWindows(context, page) {
 // `waitUntil` and `navTimeoutMs` let a tool that reads the page itself stop
 // waiting for a network that never goes idle.
 async function withPage(rawUrl, fn, { signal, contextOptions = null, beforeGoto = null, waitUntil = "networkidle", navTimeoutMs = NAV_TIMEOUT_MS } = {}) {
-  const url = await guard.assertPublicUrl(rawUrl);
+  const url = await guard.assertPublicUrl(rawUrl, { via: "render" });
   return inSlot({
     viewport: { width: 1280, height: 800 },
     userAgent: DESKTOP_UA,
@@ -1037,7 +1037,7 @@ export async function rasterizeSvg(svg, size = 512) {
 /** The up-front check of a URL a browser session is asked to load: the same
  *  network guard every pool navigation uses. */
 export function assertBrowserUrl(rawUrl) {
-  return guard.assertPublicUrl(rawUrl);
+  return guard.assertPublicUrl(rawUrl, { via: "render" });
 }
 
 /**
