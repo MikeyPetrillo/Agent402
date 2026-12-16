@@ -22,6 +22,10 @@
 // Pure module: no imports.
 
 export const URL_INPUT_MAX_CHARS = 8192;
+// A list of URLs sent as one string is walked part by part, so its whole
+// length is bounded first, in constant time: a list longer than this is
+// refused before any part is read, so a body of megabytes is never walked.
+export const URL_LIST_MAX_CHARS = 20 * URL_INPUT_MAX_CHARS;
 const URL_FIELD_RE = /^(?:urls?|[A-Za-z0-9_]*[a-z0-9](?:Urls?|URLs?)|[A-Za-z0-9_]*_urls?)$/;
 const PLURAL_URL_FIELD_RE = /(?:urls|URLs)$/;
 const isDataUrl = (s) => /^\s*data:/i.test(s.slice(0, 64));
@@ -63,6 +67,7 @@ export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
     if (typeof v === "string") {
       if (v.length <= max || isDataUrl(v)) continue;
       if (!PLURAL_URL_FIELD_RE.test(key)) return { field: key, length: v.length };
+      if (v.length > URL_LIST_MAX_CHARS) return { field: key, length: v.length, list: true };
       const longest = longestListedUrl(v);
       if (longest > max) return { field: key, length: longest, listed: true };
     } else if (Array.isArray(v)) {
@@ -80,6 +85,7 @@ export function overlongUrlRefusal(input, max = URL_INPUT_MAX_CHARS) {
   const at = overlongUrlAt(input, max);
   if (!at) return null;
   const n = at.length.toLocaleString("en-US");
+  if (at.list) return `"${at.field}" is ${n} characters long; a list of URLs sent as one string may be at most ${URL_LIST_MAX_CHARS.toLocaleString("en-US")} characters`;
   const lead = at.listed ? `"${at.field}" holds a URL ${n} characters long` : `"${at.field}" is ${n} characters long`;
   return `${lead}; a URL may be at most ${max.toLocaleString("en-US")} characters`;
 }

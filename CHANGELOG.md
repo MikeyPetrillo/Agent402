@@ -29,7 +29,7 @@ API:
   naming the field, before any work is done, and /openapi.json states the
   limit as the maxLength of each URL field that takes one URL (a tighter one
   where the tool sets it); in a list of URLs sent as one string,
-  each URL is held to it alone, and a data: URL is held to each tool's own
+  each URL is held to it alone and the list to 163,840 characters, and a data: URL is held to each tool's own
   size limit instead.
 Security:
 - Tools that fetch a URL, the browser tools and the browser's outbound proxy

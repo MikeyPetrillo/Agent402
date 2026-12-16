@@ -369,6 +369,18 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
     const m = shapeRefusal({ urls: v }, PACK);
     ok(typeof m === "string" && m.startsWith('"urls" holds a URL ') && m.includes(MAX.toLocaleString("en-US")), `control: one URL past the cap in a list string is still refused, ${name} (${m?.slice(0, 50)})`);
   }
+  // The list's whole length is bounded first, in constant time: a body of
+  // megabytes in a plural field is refused before any part of it is walked.
+  {
+    const { URL_LIST_MAX_CHARS } = await import("../src/url-input-cap.js");
+    const huge = "https://a.example/ " + "a\u00a0".repeat(2_000_000);
+    const t0 = performance.now();
+    const m = shapeRefusal({ urls: huge }, PACK);
+    const ms = performance.now() - t0;
+    ok(typeof m === "string" && m.includes("a list of URLs sent as one string may be at most") && ms < 20, `a ${huge.length}-character list string is refused whole without a walk (${ms.toFixed(1)} ms: ${m?.slice(0, 60)})`);
+    const atList = Array.from({ length: Math.floor(URL_LIST_MAX_CHARS / 100) }, (_, i) => `https://example.com/${String(i).padStart(78, "p")}`).join("\n").slice(0, URL_LIST_MAX_CHARS);
+    ok(atList.length <= URL_LIST_MAX_CHARS && shapeRefusal({ urls: atList }, PACK) === null, `control: a ${atList.length}-character list at the bound is read part by part and not refused`);
+  }
   ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
   ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");
   // The cap is stated where a caller reads the schema (/openapi.json): on a
