@@ -72,7 +72,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (113 scripts, one process each)
+# @step 2: Offline suites (114 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -161,6 +161,8 @@ t node scripts/test-chain-block-time.js
 t node scripts/test-facilitator-credit-watch.js
 # Heartbeat security advisory triage check: script vs a stub GitHub API, and the step's shell with gh stubbed (offline)
 t node scripts/test-advisory-triage.js
+# Heartbeat dependency alert age check: open critical/high alerts past the limit page, acked ids and numbers do not, cursor pages and the shared Link reader, unreadable never a pass, the step's shell with gh stubbed (offline)
+t node scripts/test-dependabot-alert-check.js
 # The heartbeat's holiday source sponsorship read: active, not active and unreadable, the token never echoed, the workflow step wired (offline)
 t node scripts/test-holiday-sponsorship-check.js
 # Heartbeat 7-day MPP reconciliation window step, run with curl/gh stubbed (offline)

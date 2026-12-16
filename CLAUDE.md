@@ -559,9 +559,14 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
 - The heartbeat also pages (one issue) on a security advisory in triage longer than the repo
   variable `ADVISORY_TRIAGE_MAX_HOURS` (default 24), and on a read it cannot make
   (`scripts/advisory-triage-check.js`): it reads with the Actions secret `ADVISORY_READ_TOKEN`
-  (fine-grained, this repo, Security advisories read); a GHSA id in the repo variable
-  `ADVISORY_TRIAGE_ACK` (comma list) does not page. The issue is the fixed neutral
-  text (no id, age or count), never commented on while open; ids and ages go to the job log.
+  (fine-grained, this repo, Security advisories read and Dependabot alerts read); a GHSA id in
+  the repo variable `ADVISORY_TRIAGE_ACK` (comma list) does not page. The issue is the fixed
+  neutral text (no id, age or count), never commented on while open; ids and ages go to the job log.
+  The same token pages (one issue, and one more on a read it cannot make) on an open Dependabot
+  alert past its patch target (`scripts/dependabot-alert-check.js`): critical past the repo
+  variable `DEPENDABOT_ALERT_MAX_HOURS` (default 48), high past `DEPENDABOT_HIGH_ALERT_MAX_HOURS`
+  (default 168), counted from the alert's creation; a GHSA id or alert number in
+  `DEPENDABOT_ALERT_ACK` (comma list) does not page; same fixed text, numbers and ids in the log.
 - `model-drift.yml` runs the live-catalog guard (`scripts/test-gateway-model-ids.js`) every 6 hours,
   never on a push, and keeps one issue open while it fails (a cost row under its dearest live
   endpoint, or more than 15% above it for every servable model the row owns); a run whose only

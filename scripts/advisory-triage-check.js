@@ -6,7 +6,8 @@
 // Reads GET /repos/{owner}/{repo}/security-advisories?state=triage with the
 // fine-grained ADVISORY_READ_TOKEN (Security advisories: read, this repository
 // only); the built-in GITHUB_TOKEN cannot read advisories. Follows Link
-// rel="next" pages on the same origin only, so the token never leaves it.
+// rel="next" pages on the same origin only, so the token never leaves it
+// (scripts/lib/github-list-read.js, shared with dependabot-alert-check.js).
 //
 // The issue body is public (the heartbeat posts it in a public repo), so it is
 // fixed text that points to the Security tab: no GHSA id, age, count, time or
@@ -22,59 +23,20 @@
 //   ADVISORY_BODY_FILE        where to write the fixed issue body (markdown), optional
 //
 // Exit: 0 none stale, 1 at least one stale (page), 2 unreadable (page).
-import { pushAll } from "./lib/spread-safe.js";
+import { readList } from "./lib/github-list-read.js";
 import { writeFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const MAX_PAGES = 20;
 const GHSA_RE = /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/i;
 
 export function parseAck(raw) {
   return new Set(String(raw || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
 }
 
-function nextLink(header) {
-  for (const part of String(header || "").split(",")) {
-    const m = part.match(/<([^>]+)>\s*;\s*rel="?next"?/);
-    if (m) return m[1];
-  }
-  return null;
-}
-
-// Every advisory in triage, across pages. Throws an Error whose .reason is a
-// short public word (never a response body or a header value).
-export async function readTriage({ token, repo, apiBase = "https://api.github.com", fetchImpl = fetch, timeoutMs = 15000 }) {
-  const fail = (reason) => Object.assign(new Error(reason), { reason });
-  if (!token) throw fail("token missing");
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo || ""))) throw fail("repository unknown");
-  const base = new URL(apiBase.replace(/\/+$/, "") + "/");
-  let url = new URL(`repos/${repo}/security-advisories?state=triage&per_page=100`, base).href;
-  const out = [];
-  for (let page = 0; url; page++) {
-    if (page >= MAX_PAGES) throw fail("too many pages");
-    if (new URL(url).origin !== base.origin) throw fail("next page on another origin");
-    let res;
-    try {
-      res = await fetchImpl(url, {
-        headers: {
-          accept: "application/vnd.github+json",
-          authorization: `Bearer ${token}`,
-          "x-github-api-version": "2022-11-28",
-          "user-agent": "agent402-heartbeat",
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-    } catch {
-      throw fail("network error");
-    }
-    if (res.status !== 200) throw fail(`http ${res.status}`);
-    let body;
-    try { body = await res.json(); } catch { throw fail("unparseable answer"); }
-    if (!Array.isArray(body)) throw fail("unexpected answer shape");
-    pushAll(out, body);
-    url = nextLink(res.headers.get("link"));
-  }
-  return out;
+// Every advisory in triage, across pages (scripts/lib/github-list-read.js:
+// same-origin pages only; a failure throws an Error with a short public .reason).
+export function readTriage({ token, repo, apiBase = "https://api.github.com", fetchImpl = fetch, timeoutMs = 15000 }) {
+  return readList({ token, repo, listPath: "security-advisories?state=triage&per_page=100", apiBase, fetchImpl, timeoutMs });
 }
 
 export function classify(advisories, { ack = new Set(), maxHours = 24, now = Date.now() } = {}) {
