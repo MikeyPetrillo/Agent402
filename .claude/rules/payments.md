@@ -1000,10 +1000,10 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   holds, acceptance records and open channels' holds in flight in id-ordered pages on a time budget
   (half the interval), resuming where it stopped; a record's hold is read per record, never from a
   list snapshot, and the open and settlement lists are read in full, a page at a time (Redis keeps
-  each list's ids in a sorted index beside its hash, so a page is bounded by the page; a page drops an
-  indexed id whose field another writer removed and reads on, so it is short only at the list's end, and
-  rebuilds the index when the counts differ, before or after such a drop, telling the walk, which then
-  reads again from the start once). A close request is
+  each list's ids in a sorted index beside its hash, so a page is bounded by the page; a page rebuilds
+  the index from the hash when the counts differ or when it meets an indexed id with no field (another
+  writer's add and removal with equal counts), reads itself again, so it is short only at the list's end,
+  and tells the walk, which then reads again from the start once). A close request is
   answered with a payee close that captures spend and returns the rest, open channels settle at
   `MPP_SESSION_SETTLE_MIN_USD` (0.25) or after `MPP_SESSION_SETTLE_INTERVAL_SECONDS` (600), ended
   channels leave the open list, and a deposit that left before its spend was captured is logged

@@ -77,15 +77,14 @@ return 1
 //
 // The index can drift from the hash when a writer that does not keep it (a
 // build from before the index, still running in a deploy's overlap) adds or
-// removes a field. A page read mends both kinds:
-// - an indexed id whose field is gone is dropped from the index and the read
-//   goes on, so a page is short only at the list's end;
-// - a field the index lacks shows as unequal counts (read first, and again
-//   after any dropped id: one unindexed add and one unindexed removal leave
-//   the counts equal until the removed id is met, which a full walk always
-//   does), and the index is rebuilt from the hash. A rebuild reads this page
-//   again from its start, and tells the caller (the first value, "1"), so a
-//   walk that began before it walks again from the list's start.
+// removes a field. Unequal counts show it, and the index is rebuilt from the
+// hash before the page is read. Equal counts can hide it (one unindexed add
+// and one unindexed removal): the page then meets an indexed id with no
+// field, which no exact index holds, so it rebuilds the index and reads
+// itself again. Either way the page is short only at the list's end, and a
+// full walk meets every indexed id, so no drift outlives one. A rebuild tells
+// the caller (the first value, "1"): a walk that began before it may have
+// passed an added id, so it walks again from the list's start.
 const LIST_ADD_SCRIPT = `
 if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 1 then redis.call('ZADD', KEYS[2], 0, ARGV[1]) end
 return 1
@@ -96,36 +95,29 @@ redis.call('ZREM', KEYS[2], ARGV[1])
 return 1
 `;
 const LIST_PAGE_SCRIPT = `
-local limit = tonumber(ARGV[2])
 local function rebuild()
   redis.call('DEL', KEYS[2])
   local ks = redis.call('HKEYS', KEYS[1])
   for i = 1, #ks do redis.call('ZADD', KEYS[2], 0, ks[i]) end
 end
 local function page()
-  local out, n, dropped, from = {}, 0, 0, ARGV[1]
-  while n < limit do
-    local ids = redis.call('ZRANGEBYLEX', KEYS[2], from, '+', 'LIMIT', 0, limit - n)
-    if #ids == 0 then break end
-    for i = 1, #ids do
-      local v = redis.call('HGET', KEYS[1], ids[i])
-      if v then
-        out[#out + 1] = ids[i]
-        out[#out + 1] = v
-        n = n + 1
-      else
-        redis.call('ZREM', KEYS[2], ids[i])
-        dropped = dropped + 1
-      end
+  local ids = redis.call('ZRANGEBYLEX', KEYS[2], ARGV[1], '+', 'LIMIT', 0, tonumber(ARGV[2]))
+  local out, missing = {}, false
+  for i = 1, #ids do
+    local v = redis.call('HGET', KEYS[1], ids[i])
+    if v then
+      out[#out + 1] = ids[i]
+      out[#out + 1] = v
+    else
+      missing = true
     end
-    from = '(' .. ids[#ids]
   end
-  return out, dropped
+  return out, missing
 end
 local rebuilt = '0'
 if redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then rebuild(); rebuilt = '1' end
-local out, dropped = page()
-if dropped > 0 and redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then
+local out, missing = page()
+if missing then
   rebuild()
   rebuilt = '1'
   out = page()
@@ -303,8 +295,8 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
       const from = String(after || "");
       const flat = await (await redis()).eval(LIST_PAGE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [from ? `(${from}` : "-", String(Math.max(1, Math.floor(Number(limit) || 1)))] });
       const rows = Array.isArray(flat) ? flat : [];
-      // Every id the script answers has its field (an id without one left
-      // the index there), so the page is short only at the list's end.
+      // Every id the script answers has its field (meeting one without it
+      // rebuilt the index there), so the page is short only at the list's end.
       const out = [];
       for (let i = 1; i + 1 < rows.length; i += 2) {
         const id = String(rows[i]);
