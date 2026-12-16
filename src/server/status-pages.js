@@ -57,8 +57,7 @@ app.get("/api/status", async (_req, res) => {
 // credential that also reaches /__operator/refunds/update and friends.
 // The credential is read from a header, so it is checked before the body is
 // parsed: an unauthenticated caller's body is never read.
-const statusProbeGate = (req, res, next) => (statusProbeAuthed(req) ? next() : res.status(404).json({ error: "Not found" }));
-app.post("/api/status/probe", statusProbeGate, express.json({ limit: "256kb" }), (req, res) => {
+app.post("/api/status/probe", (req, res, next) => (statusProbeAuthed(req) ? next() : res.status(404).json({ error: "Not found" })), express.json({ limit: "256kb" }), (req, res) => {
   dropSurface("status:");
   const body = req.body || {};
   const rows = [];
