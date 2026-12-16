@@ -30,7 +30,7 @@ const { SKILL_PACKS } = await import("../src/skills.js");
 const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { routeQuery, _cacheForTests } = await import("../src/x402-index.js");
 const { findTools } = await import("../src/find.js");
-const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits, BOUNDED_PHRASE_ALIASES, PHRASE_BOUNDS, READ_PAGE_PHRASES } = await import("../src/phrase-aliases.js");
+const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits, BOUNDED_PHRASE_ALIASES, PHRASE_BOUNDS, READ_PAGE_PHRASES, boundedPhraseNames } = await import("../src/phrase-aliases.js");
 const { arithmeticAsk } = await import("../src/query-terms.js");
 const { KIT: KIT1 } = await import("../src/tools/kit.js");
 const { KIT2 } = await import("../src/tools/kit2.js");
@@ -196,6 +196,21 @@ for (const [slug, phrases] of Object.entries(BOUNDED_PHRASE_ALIASES)) {
   }
 }
 
+// A bounded phrase that is the whole ask names its tool; any other word leaves the ask to its words.
+for (const q of ["fetch a page", "grab a page", "load a page", "get a page", "open a page", "read the page", "download a page", "retrieve a page", "fetch page", "how to fetch a page",
+  "how can i get a page", "please fetch the page https://example.com/a", "fetch the page, then read it as clean text", "page text", "article text", "text of a web page", "get a web page"]) {
+  ok(boundedPhraseNames(q) === "extract", `"${q}" asks for extract whole`);
+}
+for (const q of ["get page speed", "page speed", "load time of a page", "page change", "watch a page for changes", "page images", "get images from a page", "pdf page", "fetch json",
+  "fetch json from an api", "next page of results", "get the next page of results", "landing page", "build a landing page", "fetch an a2a agent card", "load a page in a browser",
+  "open a page in a headless browser", "render a page", "get page title", "fetch a page and summarize it", "", "page", "fetch", null, undefined, { toString: 1 }]) {
+  ok(boundedPhraseNames(q) === null, `${JSON.stringify(q) ?? String(q)} asks for no tool whole`);
+}
+{
+  const t0 = oursMs();
+  for (const s of ["fetch page ".repeat(300), "fetch ".repeat(600) + "page", "page text ".repeat(200) + "favicon"]) boundedPhraseNames(s);
+  ok(oursMs() - t0 < 50, "a whole ask is read in bounded time on hostile repeats");
+}
 // ---- /api/route ----
 for (const [q, want] of [["current bitcoin price", "crypto-price"], ["what is the current price of bitcoin", "crypto-price"], ["current eth price", "crypto-price"],
   ["bitcoin volatility last 90 days", "crypto-history"], ["bitcoin volatility", "crypto-history"], ["volatility of ethereum", "crypto-history"],

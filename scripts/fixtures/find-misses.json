@@ -794,6 +794,22 @@
     {
       "q": "get text from website",
       "top": "extract"
+    },
+    {
+      "q": "fetch a page",
+      "top": "extract"
+    },
+    {
+      "q": "grab a page",
+      "top": "extract"
+    },
+    {
+      "q": "load a page",
+      "top": "extract"
+    },
+    {
+      "q": "open a page",
+      "top": "extract"
     }
   ]
 }

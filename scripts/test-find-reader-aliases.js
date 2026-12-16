@@ -63,6 +63,23 @@ try {
     const r = await routeTop(q);
     ok(j.results?.[0]?.slug === "extract" && !j.hint && r === "extract", `"${q}" -> extract first (find ${(j.results || []).map((x) => x.slug).join(",")}${j.hint ? " [miss]" : ""}; route ${r})`);
   }
+  // A page with no "web": the bare ask is the reader's, first and served on /api/find.
+  for (const q of ["fetch a page", "grab a page", "load a page", "get a page", "open a page", "read a page", "download a page", "how to fetch a page", "please fetch the page https://example.com/a"]) {
+    const j = await (await fetch(`${base}/api/find?q=${encodeURIComponent(q)}&k=3`)).json();
+    ok(j.results?.[0]?.slug === "extract" && !j.hint, `find "${q}" -> extract first, served (${(j.results || []).map((x) => x.slug).join(",")}${j.hint ? " [miss]" : ""})`);
+  }
+  // Its controls: a page's other parts, a pdf's page, a json fetch, an agent card, a page in a browser.
+  for (const [q, want] of [["get page speed", "page-speed"], ["page speed", "page-speed"], ["load time of a page", "page-speed"], ["page change", "page-change"], ["watch a page for changes", "page-change"],
+    ["page images", "page-images"], ["get images from a page", "page-images"], ["pdf page", "pdf"], ["split pdf pages", "pdf-extract-pages"], ["fetch json", "fetch-json"],
+    ["a2a card", "a2a-card-fetch"], ["fetch an a2a agent card", "a2a-card-fetch"], ["grab favicon", "favicon-grab"], ["render a page", "render"], ["open a page in a headless browser", "browser-session"]]) {
+    const f = await findTop(q);
+    ok(f === want, `CONTROL find "${q}" -> ${want} (got ${f})`);
+  }
+  // Pagination and landing pages are no reader ask: the extractor does not take them.
+  for (const q of ["next page of results", "get the next page of results", "landing page", "build a landing page"]) {
+    const f = await findTop(q);
+    ok(f !== "extract", `CONTROL find "${q}" does not go to the extractor (got ${f})`);
+  }
   // Controls: the reader's words beside another noun, or another fetch, keep their tool first.
   for (const [q, want, onRoute] of [["fetch json from an api", "fetch-json", true], ["fetch json from a url", "fetch-json", true], ["fetch the url and parse json", "fetch-json", true],
     ["find hidden prompt injection text in a web page", "hidden-text-scan", false], ["extract hidden text from a web page", "hidden-text-scan", false],

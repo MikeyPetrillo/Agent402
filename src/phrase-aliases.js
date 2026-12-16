@@ -170,8 +170,8 @@ export const BOUNDED_PHRASE_ALIASES = Object.freeze({
 });
 // The words that may stand beside a bounded phrase: the fetching verbs, what
 // a buyer asks the read for (clean, plain or readable text, as markdown), and
-// the words a request is put in ("i need", "give me", "then", "from").
-export const PHRASE_BOUNDS = Object.freeze(new Set([...READ_VERBS, "extract", "scrape", "pull", "copy", "need", "want", "give", "show", "return", "i", "please", "just", "only", "all", "then", "as", "from", "into", "with",
+// the words a request is put in ("i need", "how can i", "give me", "then", "from").
+export const PHRASE_BOUNDS = Object.freeze(new Set([...READ_VERBS, "extract", "scrape", "pull", "copy", "need", "want", "give", "show", "return", "i", "how", "can", "please", "just", "only", "all", "then", "as", "from", "into", "with",
   "clean", "plain", "readable", "raw", "full", "main", "whole", "entire", "text", "content", "contents", "markdown"]));
 const BOUND_OPENERS = new Set(READ_VERBS);
 // A link the query writes, set aside before the bounds are read.
@@ -213,6 +213,36 @@ function boundedWindowHolds(q, words) {
     if (before && after) return true;
   }
   return false;
+}
+
+/** The tool a query asks for whole by one of its bounded phrases: every
+ *  word of the query (function words and links set aside) is in that phrase's
+ *  window or is a bound ("fetch a page", "please get the page text", "fetch
+ *  the page, then read it as clean text"). The ask names the tool, as a query
+ *  that is a tool's slug does: /api/find ranks it first. Any other word
+ *  ("fetch page speed", "load a page in a browser") leaves it null, and the query
+ *  is ranked by its words. Two tools asked whole read as none.
+ * @param {string} query
+ * @returns {string|null} */
+export function boundedPhraseNames(query) {
+  if (typeof query !== "string") return null;
+  const text = query.slice(0, QUERY_MAX);
+  const raw = splitTokens(text).slice(0, WORDS_MAX);
+  let any = false;
+  for (let i = 0; i < raw.length && !any; i++) any = ANY_WORD.has(raw[i]);
+  if (!any) return null;
+  const q = splitTokens(text.replace(LINK_RE, " ")).slice(0, WORDS_MAX).filter((w) => !PHRASE_SKIP.has(w));
+  const qWords = new Set(q);
+  let named = null;
+  for (const [slug, phrases] of BOUNDED_TABLE) {
+    for (const words of phrases) {
+      if (!words.every((w) => qWords.has(w)) || !boundedWindowHolds(q, words)) continue;
+      if (!q.every((w) => words.includes(w) || PHRASE_BOUNDS.has(w))) continue;
+      if (named !== null && named !== slug) return null;
+      named = slug;
+    }
+  }
+  return named;
 }
 
 const addHit = (hits, slug, words) => {
