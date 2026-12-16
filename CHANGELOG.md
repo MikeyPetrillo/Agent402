@@ -606,6 +606,10 @@ API:
   forecast", and each listing's tags lead with the same phrase. The current
   weather listing also carries a description that says what it returns and
   when to call it. Every other surface keeps each tool's catalog name.
+- The discovery listings of the current, daily and hourly weather tools state
+  their answer's units in the output schema (local time, the temperature and
+  wind unit fields, mm, %, hPa), and the `extract` listing says what its
+  markdown and hidden-content fields hold.
 
 ### 2026-12-15 (A starting body for every speech tier)
 API:
