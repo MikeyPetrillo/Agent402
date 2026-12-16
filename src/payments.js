@@ -1776,6 +1776,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // the words a buyer types. The search copy keeps its "one call returns" lead
   // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
   "search": "Web search: one call returns up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an agent that needs current pages on a topic. Results are marked untrusted external content.",
+  "weather-current": `Current weather API for AI agents: the weather right now for any place on Earth by coordinates or place name: temperature in Celsius or Fahrenheit, feels-like, humidity, wind speed, direction and gusts, precipitation, cloud cover, pressure and a condition label. Use it when an agent needs the current conditions in a place. ${ATTRIBUTIONS["open-meteo"]}`,
   "weather-daily": `Weather forecast API for AI agents: the daily weather forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
   // The Bazaar search reads the query's words in the listing text: these two
   // forecast routes lead with "weather forecast" as a buyer types it.
@@ -1832,17 +1833,26 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
  *  names what the tool does in the words a buyer searches with, where the
  *  catalog name does not. Every other surface keeps the catalog name. Each
  *  stays printable ASCII within SERVICE_NAME_MAX and distinct from every
- *  other listing's serviceName (scripts/test-bazaar-descriptions.js). */
+ *  other listing's serviceName (scripts/test-bazaar-descriptions.js).
+ *  Read 2026-12-16 on the discovery search: a listing whose serviceName is
+ *  the query's own words comes back first, ahead of listings with far more
+ *  paid calls ("daily weather forecast" returned weather-daily first), while
+ *  the same listing was absent for "weather forecast", where shorter names
+ *  matched closer. So a title here is the searched phrase with no qualifier;
+ *  the description keeps the detail. */
 export const BAZAAR_SERVICE_NAMES = Object.freeze({
   "extract": "Scrape URL to markdown",
   "v1-chat-metered": "LLM chat completion: metered",
-  "weather-current": "Weather API: current conditions",
+  "weather-current": "Current weather",
+  "weather-daily": "Weather forecast",
 });
 /** Bazaar-only tags, by slug, placed after the category ahead of the tool's
  *  own tags (bazaarTagsFor): the phrase a buyer searches with for the tool. */
 export const BAZAAR_TAG_LEADS = Object.freeze({
-  "extract": Object.freeze(["scrape url to markdown"]),
+  "extract": Object.freeze(["scrape url to markdown", "url to markdown"]),
   "v1-chat-metered": Object.freeze(["llm chat completion"]),
+  "weather-current": Object.freeze(["current weather"]),
+  "weather-daily": Object.freeze(["weather forecast"]),
 });
 
 // Each catalog route's discovery block as its own 402 declares it (route ->

@@ -257,8 +257,8 @@ try {
       const lead = BAZAAR_TAG_LEADS[endpoint.slug] || [];
       if (lead.length && !lead.every((t, i) => listing.tags?.[i + 1] === t)) fail(route, `listing tags ${JSON.stringify(listing.tags)} do not lead with ${JSON.stringify(lead)} after the category`);
     }
-    if (endpoint.slug === "weather-daily") {
-      if (listing.serviceName === "Daily weather forecast (global)") titleControlSeen = true;
+    if (endpoint.slug === "weather-hourly") {
+      if (listing.serviceName === "Hourly weather forecast (global)") titleControlSeen = true;
       else fail(route, `control: listing serviceName ${JSON.stringify(listing.serviceName)} is not the catalog name`);
     }
     if (Array.isArray(listing.tags) && listing.tags.length >= 1 && listing.tags.length <= 5 && (!endpoint.category || listing.tags[0] === endpoint.category)) has.tags++;
@@ -473,7 +473,7 @@ try {
   console.log(`binary listings: ${[...binaryListings].map(([p, t]) => `${p} ${t}`).join(", ")}`);
   if (!extractTagSeen) fail("POST /api/extract", "the route-specific tag never survived sanitization");
   for (const slug of Object.keys(BAZAAR_SERVICE_NAMES)) if (!bazaarTitlesSeen.has(slug)) fail(slug, "no 402 on this boot listed its Bazaar title");
-  if (!titleControlSeen) fail("weather-daily", "control: no 402 on this boot listed the daily forecast under its catalog name");
+  if (!titleControlSeen) fail("weather-hourly", "control: no 402 on this boot listed the hourly forecast under its catalog name");
   for (const f of FLAGSHIPS) if (!flagshipsSeen.has(f.slug)) fail(f.slug, `flagship query "${f.query}" names a slug this boot does not list`);
   console.log(`catalog routes: ${endpoints.length}`);
   console.log(`402 examples shortened by the byte budget (replayed from /openapi.json): ${shortenedExamples}`);
