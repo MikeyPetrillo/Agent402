@@ -106,7 +106,7 @@ const ENTRIES = [
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [
-      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search, /api/route and the connector's `catalog.find`; the same words beside another tool's subject, as in \"website favicon\" or \"pdf page text\", keep that tool first.",
+      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search and the connector's `catalog.find`, and first among this server's tools on /api/route.",
     ],
   },
   {
