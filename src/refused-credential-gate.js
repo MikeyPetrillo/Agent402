@@ -15,11 +15,9 @@
 //              (with the reason as the hint) and no facilitator is asked. It
 //              is counted against the client address, and past that address's
 //              budget such a header reads 429. The signature is never a reason
-//              to refuse: one that does not recover to `authorization.from` may
-//              be a contract wallet's (EIP-1271, such as a one-owner Safe whose
-//              owner signs), which a facilitator verifies against the wallet's
-//              code. Nor is an expired window: a settle-first payment sent
-//              again is answered from its held credit for a day.
+//              to refuse: one that does not recover to `authorization.from` is
+//              `foreign` (below). Nor is an expired window: a settle-first
+//              payment sent again is answered from its held credit for a day.
 //   valid      an authorization that passes every local check and whose
 //              signature recovers to `authorization.from`. The address count
 //              never refuses it. When the facilitator then refuses it at
@@ -32,12 +30,22 @@
 //              else's. A settle that failed, a facilitator that did not answer
 //              or answered an error, our own hooks, the settle-first answers
 //              and any reason not named there are never counted.
+//   foreign    an authorization that passes every local check but whose
+//              signature does not recover to `authorization.from`. It may be a
+//              contract wallet's (EIP-1271, such as a one-owner Safe whose
+//              owner signs), which a facilitator verifies against the wallet's
+//              code, so it goes on to verify. Anyone can name any `from`, so
+//              it is never counted against that wallet: when the facilitator
+//              refuses it for a reason the buyer caused (buyerCausedRefusal)
+//              it is counted against the CLIENT ADDRESS, and past that
+//              address's budget such a header reads 429. A contract wallet
+//              that verifies and settles is never counted, and neither is an
+//              outage. On the metered tier it keeps that tier's address count.
 //   unchecked  every other credential: rails with no local signature check
 //              here (Solana, Algorand, Stellar and Lightning payments, MPP
 //              `Payment` credentials, credits keys), EVM payments outside the
 //              shape above (permit2, `upto`, the Circle Gateway batched accept,
-//              a compact signature, an accept with no token domain), a
-//              signature that does not recover to `from`, an expired
+//              a compact signature, an accept with no token domain), an expired
 //              authorization, and an x402 version 1 payload. They keep the
 //              behavior from before this gate: on the metered tier
 //              (`legacyAddressCount`) the address count as it was; elsewhere
@@ -85,7 +93,8 @@ const HINTS = {
 /**
  * Read one x402 header value. `payToFor(network)` is the route's payee on a
  * network (null when unknown). Returns { kind: "unchecked" } |
- * { kind: "invalid", reason, payload } | { kind: "valid", payer }. Never throws.
+ * { kind: "invalid", reason, payload } | { kind: "valid", payer } |
+ * { kind: "foreign" }. Never throws.
  */
 export async function classifyX402Payment(value, opts = {}) {
   const c = readX402Payment(value, opts);
@@ -94,7 +103,7 @@ export async function classifyX402Payment(value, opts = {}) {
     // A signature that does not recover to `from` may be a contract
     // wallet's (EIP-1271): the facilitator reads it, never this gate.
     const signer = await provenX402Signer(value, { payTo: c.ours, anyTime: true });
-    return signer ? { kind: "valid", payer: signer } : { kind: "unchecked" };
+    return signer ? { kind: "valid", payer: signer } : { kind: "foreign" };
   } catch {
     return { kind: "unchecked" };
   }
@@ -241,6 +250,14 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           if (payerLimiter.peek(c.payer).limited) return busy(res, PAYER_BUSY);
           req.__a402RefusedCredentialWatched = true;
           countOnRefusal(res, () => { if (buyerCausedRefusal(req, res)) payerLimiter.check(c.payer); });
+          return next();
+        }
+        if (c.kind === "foreign" && !legacyAddressCount(req)) {
+          // Counted against the sender's address, never `from`, and only on a
+          // refusal the buyer caused: a wallet that settles is never counted.
+          if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
+          req.__a402RefusedCredentialWatched = true;
+          countOnRefusal(res, () => { if (buyerCausedRefusal(req, res)) addressLimiter.check(ip); });
           return next();
         }
         if (legacyAddressCount(req)) {

@@ -499,6 +499,11 @@ const chatBody = { model: "mistralai/ministral-8b-2512", messages: [{ role: "use
     ["invalid_exact_stellar_payload_simulation_failed", "fee payer balance is not sufficient for the fee", XLM, "unknown: the settler's fee payer, not the buyer", "unknown"],
     ["settlement_failed", null, BASE, "unknown: no words at all", "unknown"],
     ["settlement_pending", null, BASE, "unknown: still settling", "unknown"],
+    // A facilitator answer our client could not read: never the buyer's verdict.
+    ["invalid_settle_response", null, BASE, "unknown: a settle answer our client could not read (it may have sent)", "unknown"],
+    ["invalid_verify_response", null, BASE, "unknown: a verify answer our client could not read", "unknown"],
+    ["invalid_json", null, BASE, "unknown: an answer that is not JSON", "unknown"],
+    ["invalid_balances_response", null, BASE, "unknown: a balances answer our client could not read", "unknown"],
     ["wallet_blocked", null, BASE, "buyer: our blocklist's verdict on the paying wallet", "buyer"],
     // Ours or a third party's, proven: never counted.
     ["settlement_failed", "fetch failed [ECONNRESET syscall=read]", BASE, "ours: connection reset", "not-buyer"],

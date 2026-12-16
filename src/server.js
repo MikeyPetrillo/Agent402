@@ -4864,7 +4864,10 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // past its budget reads 429 for such headers only; one that passes every
 // local check is never refused by the address count, and a verify refusal
 // the buyer caused is counted against its payer wallet instead (never a
-// settle failure, an outage or a reason the buyer did not cause). Credentials with no local check here keep the
+// settle failure, an outage or a reason the buyer did not cause); one whose
+// signature does not recover to the wallet it names (a contract wallet's, or
+// junk) goes to verify, and a verify refusal the buyer caused is counted
+// against the client address, never that wallet. Credentials with no local check here keep the
 // behavior they had (the metered tier's address count, below). The metered
 // tier mounts the same gate; the /ref copies keep their own checks (src/
 // referral-gate.js). Not mounted under FREE_MODE.

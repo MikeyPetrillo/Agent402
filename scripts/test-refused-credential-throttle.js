@@ -29,21 +29,28 @@
 //      (never counted on a catalog route);
 //   5. the metered tier reads payments by the same rule;
 //   6. a 65-byte signature that does not recover to `from` (a contract
-//      wallet's) is never refused or counted here: it reaches the facilitator
-//      and is served and settled when the facilitator accepts it, past the
-//      address budget; one by another key for a plain wallet reaches the
-//      facilitator too, which refuses it;
+//      wallet's) is never refused here: it reaches the facilitator and is
+//      served and settled when the facilitator accepts it, past the address
+//      budget, and its address is never counted; one by another key for a
+//      plain wallet reaches the facilitator too, which refuses it, and that
+//      refusal is counted against the sender's ADDRESS (never `from`): 429
+//      past the address budget, with no further verify; a verify outage for
+//      such a signature never counts the address;
 //   7. a facilitator outage at verify, and a settle that fails, repeated past
 //      the budget never read 429 for the wallet, which is served once the
 //      facilitator answers again (control: section 3's unfunded wallet);
-//   8. amounts compare as numbers ("010000" is 10000).
+//   8. amounts compare as numbers ("010000" is 10000);
+//   9. in process: a facilitator answer our client could not read
+//      (invalid_verify_response, invalid_json, invalid_settle_response, ...)
+//      past the budget never counts the payer or the address (control:
+//      insufficient_funds does).
 // The figures are read from the source (METERED_UNPAID_QUOTES_*), never typed.
 import "./lib/offline-stores.js";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
-import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode } from "../src/refused-credential-gate.js";
+import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode, createRefusedCredentialGate } from "../src/refused-credential-gate.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -243,6 +250,21 @@ try {
     const v2b = verifies;
     const forged = await send("203.0.113.92", { "payment-signature": await payment(OTHER, { as: BUYER2.address }) });
     ok(forged.status === 402 && verifies === v2b + 1, `control: another key's signature for a plain wallet is left to the facilitator, which refuses it (${forged.status} ${forged.json_?.reason || ""}; verifies +${verifies - v2b})`);
+    const after = await send(C, { "payment-signature": await payment(OTHER, { as: BUYER2.address }) });
+    ok(after.status === 402, `the contract wallet's ${N + 2} settled calls counted nothing against its address: a forged header from it is still verified and refused, not 429 (${after.status})`);
+    // Signature junk by another key, from one address: counted on the address.
+    const vj = verifies;
+    const rj = await until429("203.0.113.95", () => payment(OTHER, { as: BUYER2.address }).then((h) => ({ "payment-signature": h })), N + 5);
+    ok(rj.at === N + 1 && rj.codes.slice(0, -1).every((c) => c === 402) && verifies - vj === N, `signature junk by another key from one address: ${N} verified and refused, then 429 at ${rj.at} (verifies +${verifies - vj})`);
+    ok(/refused payment credentials from this address/.test(rj.res?.json_?.error || ""), "that 429 names the address, never the wallet named in from");
+    const named = await send("203.0.113.96", { "payment-signature": await payment(BUYER2) });
+    ok(named.status === 200, `the wallet the junk named in from is served from its own address (${named.status})`);
+    const cw = await send("203.0.113.91", { "payment-signature": await payment(OTHER, { as: CONTRACT }) });
+    ok(cw.status === 200, `the contract wallet is still served on its own address (${cw.status})`);
+    outage.verify = true;
+    const ro = await until429("203.0.113.97", () => payment(OTHER, { as: FLAKY.address }).then((h) => ({ "payment-signature": h })), N + 5);
+    outage.verify = false;
+    ok(ro.at === null && ro.codes.every((c) => c !== 200), `a verify outage for such a signature, ${N + 5} times from one address, never counts the address (${[...new Set(ro.codes)].join(",")})`);
   }
 
   // 7. Refusals the buyer did not cause are never counted against the payer.
@@ -260,7 +282,7 @@ try {
     const back2 = await send("203.0.113.94", { "payment-signature": await payment(SETTLE_DOWN) });
     ok(back2.status === 200, `that wallet is served once settlement works again (${back2.status})`);
     ok(["insufficient_funds", "invalid_exact_evm_payload_signature", "invalid_exact_evm_payload_authorization_valid_before", "invalid_exact_evm_payload_recipient_mismatch"].every(buyerCausedRefusalCode)
-      && !["settlement_unconfirmed", "settle_mark_failed", "resend_limit_reached", "timeout", "network_error", "unexpected_verify_error", "duplicate_authorization", "invalid_network", ""].some(buyerCausedRefusalCode),
+      && !["settlement_unconfirmed", "settle_mark_failed", "resend_limit_reached", "timeout", "network_error", "unexpected_verify_error", "duplicate_authorization", "invalid_network", "invalid_verify_response", "invalid_settle_response", "invalid_balances_response", "invalid_json", "invalid_supported_shape", "invalid_supported_kind", ""].some(buyerCausedRefusalCode),
       "the payer count reads buyer verdicts only (funds, signature, window, payee) and never a settle, outage, hook, resend or in-flight code");
   }
 
@@ -270,6 +292,46 @@ try {
     const read = (value, amount) => readX402Payment(p(value, amount), { payToFor: () => accept.payTo, checkSignature: false }).kind;
     ok(read(String(accept.amount), `0${accept.amount}`) === "unchecked" && read(`00${accept.amount}`, String(accept.amount)) === "unchecked", `an amount with leading zeros is the same amount (${read(String(accept.amount), `0${accept.amount}`)})`);
     ok(read(String(BigInt(accept.amount) + 1n), String(accept.amount)) === "invalid", "control: a different amount is invalid locally");
+  }
+
+  // 9. In process: the paywall's 402 names a code, and the gate counts it or not.
+  {
+    const limiter = () => { const n = new Map(); return { n, peek: (k) => ({ limited: (n.get(k) || 0) >= N }), check: (k) => { n.set(k, (n.get(k) || 0) + 1); } }; };
+    const addr = limiter(), payer = limiter();
+    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+    const mw = gate.middleware({ isPriced: () => true });
+    const app = createServer((req, res) => {
+      res.set = (k, v) => res.setHeader(k, v);
+      res.status = (c) => { res.statusCode = c; return res; };
+      res.json = (b) => res.end(JSON.stringify(b));
+      mw(req, res, () => {
+        const error = String(req.headers["x-test-error"]);
+        res.setHeader("payment-required", Buffer.from(JSON.stringify({ x402Version: 2, error, accepts: [] })).toString("base64"));
+        res.statusCode = 402; res.end("{}");
+      });
+    });
+    await new Promise((r) => app.listen(0, "127.0.0.1", r));
+    const U = `http://127.0.0.1:${app.address().port}/`;
+    const run = async (ip, make, error, max) => {
+      const codes = [];
+      for (let i = 0; i < max; i++) codes.push((await fetch(U, { headers: { "payment-signature": await make(), "x-test-ip": ip, "x-test-error": error } })).status);
+      return codes;
+    };
+    const FAULTS = ["invalid_verify_response: Circle facilitator answered HTTP 200", "invalid_json: Circle facilitator answered HTTP 200", "invalid_settle_response", "invalid_balances_response", "invalid_supported_shape"];
+    try {
+      for (const [i, error] of FAULTS.entries()) {
+        const signer = wallet();
+        const codes = await run(`198.51.100.${i + 1}`, () => payment(signer), error, N + 5);
+        ok(codes.every((c) => c === 402) && !payer.n.get(signer.address.toLowerCase()), `${error.split(":")[0]} ${N + 5} times for one payer never reads 429 or counts the payer`);
+        const fcodes = await run(`198.51.100.${i + 11}`, () => payment(OTHER, { as: BUYER2.address }), error, N + 5);
+        ok(fcodes.every((c) => c === 402) && !addr.n.get(`198.51.100.${i + 11}`), `${error.split(":")[0]} for a signature by another key never counts the address`);
+      }
+      const ctl = wallet();
+      const ccodes = await run("198.51.100.50", () => payment(ctl), "insufficient_funds", N + 1);
+      ok(ccodes[N] === 429 && ccodes.slice(0, N).every((c) => c === 402), `control: insufficient_funds counts the payer, 429 at ${ccodes.indexOf(429) + 1}`);
+      const fctl = await run("198.51.100.51", () => payment(OTHER, { as: BUYER2.address }), "invalid_exact_evm_payload_signature: bad", N + 1);
+      ok(fctl[N] === 429 && addr.n.get("198.51.100.51") === N && !payer.n.get(BUYER2.address.toLowerCase()), `control: a signature refusal for another key's header counts the address, never from (429 at ${fctl.indexOf(429) + 1})`);
+    } finally { app.closeAllConnections?.(); app.close(); }
   }
 } catch (e) {
   ok(false, `unexpected error: ${e?.stack || e}`);
