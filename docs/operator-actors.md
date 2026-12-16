@@ -29,7 +29,9 @@ credential by the guessing budget and the operator access record
   facilitator on a paid call (`X-Agent402-Settle-Via`) and opens no route.
 - `"session": true` marks a person's token: it may open a browser session at
   the sign-in form while no passkey is registered, held to the same rules.
-  Every other actor is header-only automation.
+  Every other actor is header-only automation. A person whose rules hold
+  `GET,POST,PUT,PATCH,DELETE /__operator/*` is the owner.
+- Rotating an actor's token (a new digest) ends that actor's browser sessions.
 - One bad entry refuses the whole configuration (no actor is honored); the
   boot log names the reason, never a digest.
 
@@ -71,5 +73,8 @@ WebAuthn bound to the configured base URL's origin, user verification
 required). Once a passkey is registered, a token no longer opens a browser
 session; header-token automation is unchanged. A passkey is added at
 `/__operator/passkeys` while `OPERATOR_PASSKEY_ENROLL=on`, from a browser
-session, and removed only from a passkey session. Every enrollment, removal,
+session that already holds the whole console (the shared token's, the
+owner's or a passkey's; a scoped person's session is refused, so enrolling
+never widens a scope), and removed only from a passkey session. A correct
+passkey sign-in spends none of the sign-in failure budget; a refused one does. Every enrollment, removal,
 sign-in and refused sign-in is kept in the operator access record for 90 days.

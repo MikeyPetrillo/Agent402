@@ -7,9 +7,11 @@
 // right or wrong, so the form is no oracle), and a session a token opened
 // earlier no longer opens anything. Header-token automation is unchanged.
 //
-// ENROLLMENT needs OPERATOR_PASSKEY_ENROLL=on and a browser session opened by
-// the shared token, by a person's actor token (session: true,
-// src/operator-actors.js) or by a passkey. REMOVAL needs a passkey session.
+// ENROLLMENT needs OPERATOR_PASSKEY_ENROLL=on and a browser session that holds
+// the whole operator console, as a passkey session does: one opened by the
+// shared token, by the owner actor's token (src/operator-actors.js
+// actorHasFullOperatorScope) or by a passkey. A scoped person's session is
+// refused (403), so enrolling never opens more than the enroller held. REMOVAL needs a passkey session.
 // Neither is open to a header token. Each enrollment, removal, sign-in and
 // refused sign-in goes to the operator access record (90 days).
 //
@@ -23,21 +25,24 @@
 //
 // CHALLENGES are 32 random bytes, single use, CHALLENGE_TTL_MS long: kept in
 // this process and, with the shared store (Redis), as a flag every container
-// reads and clears, so an options call and its verify may land on different
-// containers. A registration challenge is bound to the session that asked.
+// takes with one atomic read-and-delete, so an options call and its verify may
+// land on different containers and two uses of one challenge never both pass. A registration challenge is bound to the session that asked.
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
-import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite } from "./shared-limits.js";
+import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { noteOperatorAccess } from "./operator-access-record.js";
 import { COSE_EDDSA, COSE_ES256, b64u, challengeOf, verifyAssertion, verifyRegistration } from "./webauthn.js";
-import { actorLabel, legacyOperatorTokenAccepted, operatorActors, sessionBindingOf } from "./operator-actors.js";
+import { actorHasFullOperatorScope, actorLabel, legacyOperatorTokenAccepted, operatorActors, sessionBindingOf } from "./operator-actors.js";
 import { operatorPasskeysPage } from "./operator.js";
+import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "./rate-limit.js";
 
 export const OPERATOR_PASSKEYS_DOC = "operator-passkeys";
 export const MAX_PASSKEYS = 10;
 export const CHALLENGE_TTL_MS = 120_000;
+/** Sign-in options (each one a challenge) per address. */
+export const OPTIONS_PER_MIN = 20, OPTIONS_PER_HOUR = 200;
 const CHALLENGE_CAP = 1_000;
 const REFRESH_MS = 30_000;
 const LABEL_RE = /^[A-Za-z0-9 .,'_-]{1,40}$/;
@@ -101,25 +106,30 @@ export async function issueChallenge(purpose, bind = "", { now = Date.now() } = 
   while (challenges.size >= CHALLENGE_CAP) challenges.delete(challenges.keys().next().value);
   const c = b64u(randomBytes(32));
   const exp = now + CHALLENGE_TTL_MS;
-  challenges.set(c, { purpose, bind, exp });
-  if (sharedLimitsEnabled()) await sharedLimitsWrite("operator-passkey", sharedLimits.flagSet("opwa-chal", challengeKey(purpose, bind, c), exp, { now }));
+  const entry = { purpose, bind, exp, shared: false };
+  challenges.set(c, entry);
+  if (sharedLimitsEnabled()) entry.shared = Boolean((await sharedLimitsWrite("operator-passkey", sharedLimits.flagSet("opwa-chal", challengeKey(purpose, bind, c), exp, { now })))?.ok);
   return c;
 }
-/** Take a challenge: true once, for its purpose and binding, before it expires. */
+/**
+ * Take a challenge: true once, for its purpose and binding, before it
+ * expires. With the shared store the take is one atomic read-and-delete
+ * there (flagTake), so of two uses on any containers only one is accepted; a
+ * challenge this process issued and kept in the store is accepted only when
+ * this take found it there (no other container took it first). A store that
+ * does not answer leaves this process's own copy to decide.
+ */
 export async function takeChallenge(c, purpose, bind = "", { now = Date.now() } = {}) {
   if (typeof c !== "string" || !c) return false;
   const local = challenges.get(c);
-  const key = challengeKey(purpose, bind, c);
-  if (local) {
-    challenges.delete(c);
-    if (sharedLimitsEnabled()) await sharedLimitsWrite("operator-passkey", sharedLimits.flagSet("opwa-chal", key, 0, { now }));
-    return local.purpose === purpose && local.bind === bind && local.exp > now;
-  }
-  if (!sharedLimitsEnabled()) return false;
-  const r = await sharedLimits.flagGet("opwa-chal", key, { now });
-  if (!r?.ok || !(r.until > now)) return false;
-  const cleared = await sharedLimits.flagSet("opwa-chal", key, 0, { now });
-  return Boolean(cleared?.ok);
+  if (local) challenges.delete(c);
+  const localOk = Boolean(local) && local.purpose === purpose && local.bind === bind && local.exp > now;
+  if (!sharedLimitsEnabled()) return localOk;
+  if (local && !localOk) return false;
+  const r = await sharedLimits.flagTake("opwa-chal", challengeKey(purpose, bind, c), { now });
+  if (!r?.ok) { noteSharedLimitsDegraded("operator-passkey", r); return localOk; }
+  if (local && !local.shared) return localOk;
+  return r.until > now;
 }
 
 // ---- operations on the store ---------------------------------------------------------
@@ -206,17 +216,23 @@ const PUBKEY_PARAMS = [{ type: "public-key", alg: COSE_ES256 }, { type: "public-
  * "options" answers the assertion options; an object is the assertion.
  */
 export function createPasskeyLogin(ctx) {
-  const { BASE_URL, setSessionCookie, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter } = ctx;
+  const { BASE_URL, setSessionCookie, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorLoginLimiter } = ctx;
   const { origin, rpId } = relyingParty(BASE_URL);
+  // The options issue a challenge, so they are paced per address; they never
+  // spend the sign-in failure budget (the caller peeked it before this).
+  const optionsLimiter = createRateLimiter("operator-passkey-options", { perMin: OPTIONS_PER_MIN, perHour: OPTIONS_PER_HOUR });
   return async function passkeyLogin(req, res, ip) {
     const p = req.body?.passkey;
     if (p === "options") {
+      if (limitedWithRetryAfter(res, optionsLimiter.check(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
       const challenge = await issueChallenge("auth");
       // No allowCredentials: the passkey is discoverable, so the options name
       // no credential and say nothing of how many are registered.
       return res.json({ ok: true, publicKey: { challenge, rpId, timeout: CHALLENGE_TTL_MS, userVerification: "required", allowCredentials: [] } });
     }
+    // Only a refused assertion spends the sign-in budget.
     const fail = (reason) => {
+      operatorLoginLimiter?.check(ip);
       noteOperatorAuthFailure(req, reason === "counter" ? "passkey-clone" : "fail-passkey", "passkey");
       return res.status(401).json({ ok: false, error: "passkey not accepted" });
     };
@@ -246,14 +262,21 @@ export function registerOperatorPasskeys(app, ctx) {
     const b = sessionBindingOf(sid);
     return b ? { sid, binding: b } : null;
   }
-  function mayEnroll(s) {
-    if (!s || !passkeyEnrollOn()) return false;
-    const b = s.binding;
+  // A passkey session opens every operator route, so only a session that
+  // already holds every one may enroll: the shared token's, a passkey's, or
+  // the owner actor's (src/operator-actors.js actorHasFullOperatorScope). A
+  // scoped person's session is refused, so enrolling never widens a scope.
+  function fullScope(s) {
+    const b = s?.binding;
+    if (!b) return false;
     if (b.kind === "passkey") return passkeySessionLive(b.credential);
     if (b.kind === "legacy") return legacyOperatorTokenAccepted();
-    if (b.kind === "actor") return Boolean(operatorActors().get(b.actor)?.session);
+    if (b.kind === "actor") return actorHasFullOperatorScope(operatorActors().get(b.actor));
     return false;
   }
+  const mayEnroll = (s) => Boolean(s) && passkeyEnrollOn() && fullScope(s);
+  // The refusal names no setting: a scoped session is told what it lacks.
+  const enrollRefused = (res, s) => res.status(403).json({ ok: false, error: s && !fullScope(s) ? "enrolling a passkey needs a session that holds the whole operator console" : "enrollment is switched off, or this is not a browser session" });
   const bindOf = (s) => createHash("sha256").update(s.sid).digest("hex");
 
   app.get(["/__operator/passkeys", "/__operator/passkeys.json"], async (req, res) => {
@@ -267,7 +290,7 @@ export function registerOperatorPasskeys(app, ctx) {
   app.post("/__operator/passkeys/options", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = sessionOf(req);
-    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment is switched off, or this is not a browser session" });
+    if (!mayEnroll(s)) return enrollRefused(res, s);
     const list = await listPasskeys();
     if (list === null) return res.status(503).json({ ok: false, error: "the passkey store did not answer" });
     if (list.length >= MAX_PASSKEYS) return res.status(409).json({ ok: false, error: `at most ${MAX_PASSKEYS} passkeys` });
@@ -284,7 +307,7 @@ export function registerOperatorPasskeys(app, ctx) {
   app.post("/__operator/passkeys/register", async (req, res) => {
     if (!operatorAuthed(req)) return operatorNotFound(req, res);
     const s = sessionOf(req);
-    if (!mayEnroll(s)) return res.status(403).json({ ok: false, error: "enrollment is switched off, or this is not a browser session" });
+    if (!mayEnroll(s)) return enrollRefused(res, s);
     const credential = req.body?.credential;
     const challenge = challengeOf(credential?.response);
     const refused = (reason) => { noteOperatorAccess("fail-passkey", { ip: ipOf(req), actor: actorLabel(s.binding) }); return res.status(400).json({ ok: false, error: "passkey not accepted", reason }); };

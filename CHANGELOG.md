@@ -64,8 +64,9 @@ Security:
 - The operator console signs in with a passkey, bound to this server's origin
   with user verification required. Once a passkey is registered, a token no
   longer opens a browser session; header-token automation is unchanged. A
-  passkey is added while `OPERATOR_PASSKEY_ENROLL=on` and removed only from a
-  passkey session.
+  passkey is added while `OPERATOR_PASSKEY_ENROLL=on`, only from a session
+  that already holds the whole console, and removed only from a passkey
+  session.
 - The shared operator token is refused once `OPERATOR_LEGACY_TOKEN=off`; the
   operator view of /api/gateway-status reads `operatorLegacyToken`.
 Operations:
