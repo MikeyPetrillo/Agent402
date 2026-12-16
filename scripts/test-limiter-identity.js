@@ -98,6 +98,8 @@ const LIMITERS = {
   "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
   // a signed payment the facilitator refused, keyed on its payer wallet (src/refused-credential-gate.js)
   "refused-payment-payer": { identity: "buyer", driven: "test-refused-credential-throttle.js" },
+  // the settled-payer exemption's budget, keyed on a `from` counted only once a settlement here proved that wallet (src/refused-credential-gate.js)
+  "refused-payment-settled-payer": { identity: "buyer", driven: "test-refused-credential-throttle.js" },
   // wrong probe-shaped values compared from an address whose operator budget is spent (server.js probeTokenMatches)
   "status-probe-guess": { identity: "network", driven: "test-status-probe-pow.js" },
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
