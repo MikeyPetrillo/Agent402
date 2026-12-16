@@ -58,6 +58,15 @@ MCP:
   table set, revoking a credits key ends every connector sign-in made from it:
   its access and refresh tokens stop at once.
 
+### 2026-12-15 (Certificate log reads)
+Tools:
+- Cert-transparency asks its certificate log again after a failure or an empty
+  list, a few times with growing pauses inside the call's 18-second window;
+  those repeat reads share one pace across every call, and a log that says it
+  is busy (a rate limit, a 503 or Retry-After) ends the call's reads at once
+  and pauses repeat reads for the wait the log names, or a minute when it
+  names none.
+
 ### 2026-12-15 (Indexer outages and the shared spend lock)
 Tools:
 - eas-attestations marks its indexer's outage: when the indexer answers a

@@ -614,8 +614,16 @@ Loaded when an index, discovery, router or buyer file is read.
   `ROUTER_QUERY_DEADLINE_MS` (default 10000), which times a query's own run, never its wait in the
   queue. The worker reads every row's verdicts while it builds, before it is marked loaded, so its
   first queries cost what warm ones do; the main thread still defers them. After a deploy, the
-  production log line "worker loaded in N ms" should read well under 30 s. Status on
-  `/__operator/perf.json`.
+  production log line `[router-pool] worker <id> loaded: <n> tools indexed in <ms> ms` should read
+  well under 30 s. Status on `/__operator/perf.json`.
+- **Backlog turns:** in-thread, queries that would scan the index's unindexed backlog take turns in
+  arrival order (`backlogTurn`, `src/x402-index.js`). The holder reports its turn through `onTurn`,
+  and `serveCachedDiscovery`'s busy limit (`DISCOVERY_COMPUTE_DEADLINE_MS`) counts only the wait
+  for a turn, with at least 5 s after it; a turn held past `DISCOVERY_TURN_MAX_MS` (default 60000,
+  under the edge's origin timeout) answers the busy 503 with Retry-After. Either way the caller's
+  `signal` aborts: a queued query scans nothing and a running one ends at its next slice, so the
+  turn passes on. /api/route passes `onTurn` and `signal`; /api/find's miss hint passes `signal`
+  only. The worker path gets neither (its own `ROUTER_QUERY_DEADLINE_MS`).
 - **Seller fields:** every entry the index cache stores (crawl, Bazaar fallback, pull, warm start, the
   router worker's replica) is cleaned once in `IndexCache.set` (`cleanSellerEntry`): a seller field
   read as text holds a string (a number or boolean becomes its text, anything else is dropped) and a
