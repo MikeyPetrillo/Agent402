@@ -1919,12 +1919,18 @@ let walkPage = 500;
 export function __setMppSessionSweepPageForTests(n) { walkPage = n == null ? 500 : Math.max(1, Number(n)); }
 /** Every entry of a list, read a page at a time in id order (a list is
  *  never cut at one read's limit). */
+// A page that rebuilt its list's index (a field another writer added without
+// it: src/mpp-session-store.js) may have held ids before this walk's place,
+// so a walk past its start reads again from the start, once per walk.
+const restartsWalk = (page, after, restarted) => Boolean(page?.reindexed) && after !== "" && !restarted;
 async function listAll(list) {
-  const all = [];
+  let all = [];
   let after = "";
+  let restarted = false;
   for (;;) {
     const size = walkPage;
     const page = await list.list({ limit: size, after });
+    if (restartsWalk(page, after, restarted)) { restarted = true; all = []; after = ""; continue; }
     for (const item of page) { all.push(item); after = item.id; }
     if (page.length < size) return all;
   }
@@ -1959,10 +1965,12 @@ async function reconcileHeld(channelId, now, cfg) {
  *  reached the end. */
 async function walkList(list, name, outOfTime, visit) {
   let after = walkFrom[name] || "";
-  const startedAt = after;
+  let startedAt = after;
+  let restarted = false;
   for (;;) {
     const size = walkPage;
     const page = await list.list({ limit: size, after });
+    if (restartsWalk(page, after, restarted)) { restarted = true; after = ""; startedAt = ""; continue; }
     for (const item of page) {
       if (outOfTime()) { walkFrom[name] = after; return false; }
       await visit(item);

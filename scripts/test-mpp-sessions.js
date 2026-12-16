@@ -2019,6 +2019,17 @@ async function fillMarkers(st, id, n) {
     return { op: "set", value: { ...cur, idempotencyMarkers: m }, result: true };
   });
 }
+// A kept 200 gives its room back after its hold leaves: keepHold takes the
+// hold, then removes the record, then the channel's entry, all after the
+// answer. A check of the room waits for that last step, not for the hold
+// list alone: until every entry left is one a hold still accounts for.
+async function keepsReleased(s, id) {
+  const done = await waitUntil(async () => {
+    const holds = new Set((await s.store.holds.list()).map((h) => h.id));
+    return Object.keys((await channelOf(s, id))?.a402Held || {}).every((k) => holds.has(k));
+  }, { deadlineMs: 15_000 });
+  assert.ok(done, "every kept call gave its room back");
+}
 // A store that counts the channel writes a credit makes and can refuse the
 // first write that newly sets a decline mark (`faults.failMark`: "booking"
 // or "booked"), as a store write may fail.
@@ -2047,12 +2058,14 @@ await test("a channel with no room to give a call back refuses the next call bef
   assert.equal(a.res.status, 200);
   const id = a.payload.channelId.toLowerCase();
   await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
   // CONTROL: one marker under the room, a call is accepted and served.
   await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 1);
   const c = await s.buyer.pay(`${s.app.base}/api/ok`);
   assert.equal(c.res.status, 200, "under the room: served");
   assert.equal((await channelOf(s, id)).spent, U(0.02));
   await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
   await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT);
   const runs = s.app.served.length;
   const r = await s.buyer.pay(`${s.app.base}/api/ok`);
@@ -2261,6 +2274,7 @@ await test("holds in flight count against the channel's give-back room in the ac
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId.toLowerCase();
   await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
   assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [], "a kept 200 gave its room back");
   await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 4);
   // Ten vouchers in order, each sent once the one before was decided at the gate.
@@ -2292,6 +2306,7 @@ await test("a hold-in-flight entry a stopped process left is recounted by the sw
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId.toLowerCase();
   await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
   await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 2);
   const ghost = `ghost-${randomUUID()}`, live = `live-${randomUUID()}`;
   const old = Date.now() - 5_000;
@@ -2304,7 +2319,8 @@ await test("a hold-in-flight entry a stopped process left is recounted by the sw
   const after = await s.buyer.pay(`${s.app.base}/api/ok`);
   assert.equal(after.res.status, 200, "room again");
   await waitUntil(async () => (await s.store.holds.list()).length === 1, { deadlineMs: 15_000 });
-  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live]);
+  await keepsReleased(s, id);
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live], "the kept call gave its room back; the running call's entry stays");
   await s.store.holds.remove(live);
   await s.app.close();
 });
@@ -2400,6 +2416,79 @@ await test(`the store (${SUITE_STORE}): a list is read in id order a page at a t
   }
   for (const id of ids) await st.holds.remove(id);
 });
+
+if (SUITE_STORE === "redis") {
+  // A build from before the index, still running in a deploy's overlap,
+  // writes the hash alone: these are its writes, made on the hash directly.
+  await test("the store (redis): a page reads past an id another writer removed, stays full, and rebuilds the index for an id it added even when the counts are equal", async () => {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const prefix = `a402-mpps-suite-${process.pid}-drift-${++seq}:`;
+    const st = freshStore(prefix);
+    const H = `${prefix}holds`, IX = `${prefix}holds:ix`;
+    const ids = Array.from({ length: 10 }, () => `pg-${randomUUID()}`).sort();
+    for (const id of ids) await st.holds.add(id, { at: 1 });
+    const walk = async () => { const pages = []; let after = ""; for (;;) { const page = await st.holds.list({ limit: 3, after }); pages.push(page); for (const r of page) after = r.id; if (page.length < 3) return pages; } };
+    // CONTROL: no drift, no rebuild.
+    assert.ok(!(await walk()).some((p) => p.reindexed));
+    // A removed id at the last place of the first page, and an added id inside
+    // that page: equal counts, so only the page's own read can see them.
+    const V = `${ids[0]}~`;
+    await real.hDel(H, ids[2]);
+    await real.hSet(H, V, JSON.stringify({ at: 1 }));
+    assert.equal(await real.zCard(IX), await real.hLen(H), "counts equal");
+    let pages = await walk();
+    assert.deepEqual(pages[0].map((r) => r.id), [ids[0], V, ids[1]], "the page met the removed id, rebuilt, and read itself again: full, the added id in its place");
+    assert.equal(pages[0].reindexed, true, "and says so");
+    assert.deepEqual(pages.flat().map((r) => r.id), [ids[0], V, ...ids.slice(1).filter((x) => x !== ids[2])], "the walk is not cut short");
+    assert.equal(await real.zCard(IX), await real.hLen(H), "the removed id left the index");
+    // One add before the walk's place and one removal past it: equal counts.
+    const Z = `aa-${randomUUID()}`;
+    await real.hSet(H, Z, JSON.stringify({ at: 1 }));
+    await real.hDel(H, ids[4]);
+    assert.equal(await real.zCard(IX), await real.hLen(H), "counts equal: a count alone cannot see it");
+    pages = await walk();
+    assert.equal(pages[0].reindexed, undefined);
+    assert.equal(pages[1].reindexed, true, "the page that met the removed id rebuilt the index and says so");
+    assert.deepEqual(pages[1].map((r) => r.id), [ids[3], ids[5], ids[6]], "and stays full");
+    const left = [Z, V, ...ids.filter((_, i) => i !== 2 && i !== 4)].sort();
+    assert.deepEqual((await walk()).flat().map((r) => r.id), left, "the added id is listed from then on");
+    assert.equal(await real.zCard(IX), await real.hLen(H));
+    for (const id of left) await st.holds.remove(id);
+  });
+
+  await test("the sweep (redis): a walk whose page rebuilt the index walks again from the start, so an id another writer added before its place is reached in the same pass", async () => {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const prefix = `a402-mpps-suite-${process.pid}-redrift-${++seq}:`;
+    const st = freshStore(prefix);
+    const s = await scene({ store: st });
+    for (let i = 0; i < 5; i++) { const b = makeBuyer(s.chain); const r = await b.pay(`${s.app.base}/api/ok`); assert.equal(r.res.status, 200); }
+    await waitUntil(async () => (await st.holds.list()).length === 0, { deadlineMs: 15_000 });
+    const now = Date.now();
+    const stale = Array.from({ length: 6 }, () => randomUUID()).sort();
+    for (const h of stale) await st.holds.add(h, { channel: "0x" + "ab".repeat(32), amount: "10000", at: now - 3_600_000, acceptedAt: now - 3_600_000, owner: "gone", leaseUntil: now - 3_000_000 });
+    // Each list: its first id as another writer added it (no index entry), and
+    // an index entry past the first page whose id that writer removed.
+    const drift = async (list) => {
+      const ix = `${prefix}${list}:ix`;
+      const all = await real.zRange(ix, 0, -1);
+      await real.zRem(ix, all[0]);
+      await real.zAdd(ix, { score: 0, value: `${all[2]}~` });
+      assert.equal(await real.zCard(ix), await real.hLen(`${prefix}${list}`), `${list}: counts equal`);
+      return all[0];
+    };
+    await drift("open");
+    const firstHold = await drift("holds");
+    sessions.__setMppSessionSweepPageForTests(2);
+    const pass = await sessions.runMppSessionSweep({ log: () => {} });
+    sessions.__setMppSessionSweepPageForTests(null);
+    assert.equal(pass.supervised, 5, "every open channel, the one added before the walk's place included");
+    for (const h of stale) { const rec = await st.holds.get(h); assert.ok(!rec || rec.reclaimed, `hold ${h === firstHold ? "added before the walk's place" : h} reached`); }
+    assert.equal(pass.booksComplete, true);
+    await s.app.close();
+  });
+}
 
 await test("source guard: a hold leaves the books only through decideHold (or a 200's own atomic take)", async () => {
   const { readFileSync } = await import("node:fs");

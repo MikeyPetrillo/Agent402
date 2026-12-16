@@ -73,8 +73,19 @@ return 1
 // A list's ids are also kept in a sorted set beside its hash (`<list>:ix`,
 // every member at score 0, so in byte order), written in the same script as
 // the hash, so a page is read by its id range: bounded by the page, never by
-// the list. An index that does not count the hash's fields (one written
-// before the index existed) is rebuilt from the hash once, in the read.
+// the list.
+//
+// The index can drift from the hash when a writer that does not keep it (a
+// build from before the index, still running in a deploy's overlap) adds or
+// removes a field. A page read mends both kinds:
+// - an indexed id whose field is gone is dropped from the index and the read
+//   goes on, so a page is short only at the list's end;
+// - a field the index lacks shows as unequal counts (read first, and again
+//   after any dropped id: one unindexed add and one unindexed removal leave
+//   the counts equal until the removed id is met, which a full walk always
+//   does), and the index is rebuilt from the hash. A rebuild reads this page
+//   again from its start, and tells the caller (the first value, "1"), so a
+//   walk that began before it walks again from the list's start.
 const LIST_ADD_SCRIPT = `
 if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 1 then redis.call('ZADD', KEYS[2], 0, ARGV[1]) end
 return 1
@@ -85,17 +96,41 @@ redis.call('ZREM', KEYS[2], ARGV[1])
 return 1
 `;
 const LIST_PAGE_SCRIPT = `
-if redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then
+local limit = tonumber(ARGV[2])
+local function rebuild()
   redis.call('DEL', KEYS[2])
   local ks = redis.call('HKEYS', KEYS[1])
   for i = 1, #ks do redis.call('ZADD', KEYS[2], 0, ks[i]) end
 end
-local ids = redis.call('ZRANGEBYLEX', KEYS[2], ARGV[1], '+', 'LIMIT', 0, tonumber(ARGV[2]))
-local out = {}
-for i = 1, #ids do
-  out[#out + 1] = ids[i]
-  out[#out + 1] = redis.call('HGET', KEYS[1], ids[i]) or ''
+local function page()
+  local out, n, dropped, from = {}, 0, 0, ARGV[1]
+  while n < limit do
+    local ids = redis.call('ZRANGEBYLEX', KEYS[2], from, '+', 'LIMIT', 0, limit - n)
+    if #ids == 0 then break end
+    for i = 1, #ids do
+      local v = redis.call('HGET', KEYS[1], ids[i])
+      if v then
+        out[#out + 1] = ids[i]
+        out[#out + 1] = v
+        n = n + 1
+      else
+        redis.call('ZREM', KEYS[2], ids[i])
+        dropped = dropped + 1
+      end
+    end
+    from = '(' .. ids[#ids]
+  end
+  return out, dropped
 end
+local rebuilt = '0'
+if redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then rebuild(); rebuilt = '1' end
+local out, dropped = page()
+if dropped > 0 and redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then
+  rebuild()
+  rebuilt = '1'
+  out = page()
+end
+table.insert(out, 1, rebuilt)
 return out
 `;
 
@@ -267,14 +302,17 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
     async list({ limit = 5000, after = "" } = {}) {
       const from = String(after || "");
       const flat = await (await redis()).eval(LIST_PAGE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [from ? `(${from}` : "-", String(Math.max(1, Math.floor(Number(limit) || 1)))] });
+      const rows = Array.isArray(flat) ? flat : [];
+      // Every id the script answers has its field (an id without one left
+      // the index there), so the page is short only at the list's end.
       const out = [];
-      for (let i = 0; i + 1 < (flat || []).length; i += 2) {
-        const id = String(flat[i]);
-        if (flat[i + 1] === "" || flat[i + 1] == null) continue;
+      for (let i = 1; i + 1 < rows.length; i += 2) {
+        const id = String(rows[i]);
         let meta = {};
-        try { meta = JSON.parse(flat[i + 1]) || {}; } catch { meta = {}; }
+        try { meta = JSON.parse(rows[i + 1]) || {}; } catch { meta = {}; }
         out.push({ ...meta, channelId: id, id });
       }
+      if (String(rows[0]) === "1") Object.defineProperty(out, "reindexed", { value: true });
       return out;
     },
     // One row's note read and changed by compare-and-set on the field.
