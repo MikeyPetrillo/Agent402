@@ -1034,6 +1034,7 @@ import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budget
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
 import { flushOperatorAccess, noteOperatorAccess, operatorAccessView, pruneOperatorAccess, KINDS as OPERATOR_ACCESS_KINDS } from "./operator-access-record.js";
+import { flushSignInRecord, noteSignInEvent, pruneSignInRecord, signInRecordView, SIGN_IN_KINDS, SIGN_IN_OUTCOMES } from "./sign-in-record.js";
 import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
 import { flushCreditsOps } from "./credits-ops-counts.js";
 import { hardCapStatus, startHardCapSync } from "./upstream-hard-caps.js";
@@ -1270,7 +1271,8 @@ import { withPaidAnswerContract, paidAnswerContractField } from "./paid-answer-c
 import { isChargeableAnswer, isBookedAnswer, SUCCESS_ANSWER } from "./chargeable-answer.js";
 import { catalogFingerprintsDocument, CATALOG_FINGERPRINTS_PATH } from "./mcp-fingerprints.js";
 import { buildCatalogChanges, catalogChangesAnswer, parseCatalogChangesQuery, CATALOG_CHANGES_PATH } from "./catalog-changes.js";
-import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER } from "./spend-statement.js";
+import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, STATEMENT_PROOF_HEADER, SPEND_STATEMENT_ACCOUNT_PER_MIN, SPEND_STATEMENT_ACCOUNT_PER_HOUR } from "./spend-statement.js";
+import { createIdentityReadLimit } from "./identity-read-limit.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { pageToolsFor, PAGE_TOOLS_PATH } from "./webmcp-tools.js";
 import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
@@ -4147,6 +4149,23 @@ setTimeout(contained("operator-access-prune-start", () => {
   pruneOperatorAccess().catch(() => {});
   setInterval(contained("operator-access-prune", () => { pruneOperatorAccess().catch(() => {}); }), 86_400_000).unref();
 }), 11 * 60_000).unref();
+// The sign-in record (src/sign-in-record.js): buyer sign-ins on the balance
+// page, the connector and wallet sign-in, and the grants and credits keys
+// revoked, by day, kind, outcome, a digest of the client and of the account,
+// kept SIGN_IN_RECORD_KEEP_DAYS days. Read here; ?kind=, ?outcome=,
+// ?since=<YYYY-MM-DD>, ?limit=. A daily pass deletes rows past the period even
+// on a day with no new event.
+app.get("/__operator/sign-in-record.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  const kind = typeof req.query.kind === "string" && SIGN_IN_KINDS.includes(req.query.kind) ? req.query.kind : null;
+  const outcome = typeof req.query.outcome === "string" && SIGN_IN_OUTCOMES.includes(req.query.outcome) ? req.query.outcome : null;
+  const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.since) ? req.query.since : null;
+  res.set("Cache-Control", "private, no-store").json(await signInRecordView({ kind, outcome, since, limit: req.query.limit }));
+});
+setTimeout(contained("sign-in-record-prune-start", () => {
+  pruneSignInRecord().catch(() => {});
+  setInterval(contained("sign-in-record-prune", () => { pruneSignInRecord().catch(() => {}); }), 86_400_000).unref();
+}), 12 * 60_000).unref();
 // The seller's-eye check's per-seller mismatch counts (src/seller-eye.js):
 // operator only, never cached.
 app.get("/__operator/seller-eye.json", (req, res) => {
@@ -4486,8 +4505,9 @@ try {
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
     onNewKey: (n) => { void _creditsAccount?.sendNewKeyNotice(n); },
-    // A key its holder revokes ends the connector grants made from it (src/mcp-oauth.js).
-    onRevoked: ({ keyId }) => _mcpOAuth?.revokeForKey(keyId),
+    // A key its holder revokes ends the connector grants made from it
+    // (src/mcp-oauth.js), and the sign-in record keeps the revocation.
+    onRevoked: ({ keyId }) => { noteSignInEvent("credits-key-revoked", { subject: `key:${keyId}` }); return _mcpOAuth?.revokeForKey(keyId); },
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
     // Stripe-facing tags are keyed digests (never an email or an address).
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
@@ -6144,9 +6164,15 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
 });
 // A buyer's own signed spend statement (src/spend-statement.js): free, read
 // only, for the account the request proves (a credits key, a wallet session or
-// a one-time wallet proof), never a parameter. Rate limited per address.
+// a one-time wallet proof), never a parameter. Rate limited per address, and
+// per proven account across replicas (src/identity-read-limit.js), sized as the
+// seller owner read below is (a few a minute, tens an hour); a spent wallet
+// proof is refused on every replica (the shared store).
 {
+  const statementAccountLimit = createIdentityReadLimit("spend-statement-account", { perMin: SPEND_STATEMENT_ACCOUNT_PER_MIN, perHour: SPEND_STATEMENT_ACCOUNT_PER_HOUR });
   const statements = createSpendStatement({
+    limit: (subject) => statementAccountLimit.check(subject),
+    proofStore: sharedLimits,
     credits: () => (_credits && creditsHoldersServed() ? _credits : null),
     host: (() => { try { return new URL(BASE_URL).hostname; } catch { return null; } })(),
     iss: BASE_URL,
@@ -6165,6 +6191,7 @@ app.get(`${RECEIPT_FETCH_PATH}/:key`, async (req, res) => {
       if (busy) { res.set("Retry-After", String(_credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); }
     }
     if (out.binary) { for (const [k, v] of Object.entries(out.headers || {})) res.set(k, v); return res.status(200).type(out.contentType).send(out.binary); }
+    for (const [k, v] of Object.entries(out.headers || {})) res.set(k, v);
     return res.status(out.status).json(out.body);
   });
 }
@@ -15377,7 +15404,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushSignInRecord(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

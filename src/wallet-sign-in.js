@@ -60,6 +60,7 @@ import { parseSiweMessage } from "viem/siwe";
 import { recoverMessageAddress } from "viem";
 import { isIPv4 } from "node:net";
 import { limiterKey } from "./rate-limit.js";
+import { noteSignInEvent } from "./sign-in-record.js";
 
 export const SESSION_HEADER = "x-wallet-session";
 // A session is read-only: it names the wallet for reads of the wallet's own
@@ -319,11 +320,11 @@ export function createWalletSignIn({ env = process.env, baseUrl, now = () => Dat
     if (!r.session) return { signedOut: false, shared: null };
     const expMs = r.session.exp * 1000;
     markRevoked(r.session.jti, expMs);
-    if (!store) return { signedOut: true, shared: null };
+    if (!store) return { signedOut: true, shared: null, address: r.session.address };
     let put;
     try { put = await store.put(r.session.jti, expMs); } catch (e) { put = { ok: false, error: String(e?.message || e) }; }
     if (!put?.ok) storeMiss("write", put);
-    return { signedOut: true, shared: !!put?.ok };
+    return { signedOut: true, shared: !!put?.ok, address: r.session.address };
   }
 
   return { issueNonce, verify, sessionOf, syncRevocation, revoke, host, origin, chainIds, _nonceCount: () => nonces.size, _nonceIndexSizes: () => ({ callers: byCaller.size, networks: byNet.size }) };
@@ -395,12 +396,23 @@ export function mountWalletSignIn(app, { express, limiter, clientIp }) {
   app.post("/api/wallet-session", express.json({ limit: "8kb" }), async (req, res) => {
     res.set("Cache-Control", "no-store");
     if (limited(req, res)) return;
-    try { res.json(await svc.verify(req.body || {})); } catch (e) { res.status(e.statusCode || 500).json({ error: e.statusCode ? e.message : "sign-in failed", code: e.code || "error" }); }
+    // Each outcome goes in the sign-in record (src/sign-in-record.js): the
+    // wallet a sign-in proved, as a keyed digest; a refusal names no wallet,
+    // since the message's address was never proven.
+    try {
+      const out = await svc.verify(req.body || {});
+      noteSignInEvent("wallet-sign-in", { ip: clientIp(req), subject: `wallet:${out.address}` });
+      res.json(out);
+    } catch (e) {
+      noteSignInEvent("wallet-sign-in", { outcome: "fail", ip: clientIp(req), reason: typeof e?.code === "string" ? e.code : "error" });
+      res.status(e.statusCode || 500).json({ error: e.statusCode ? e.message : "sign-in failed", code: e.code || "error" });
+    }
   });
   app.delete("/api/wallet-session", async (req, res) => {
     res.set("Cache-Control", "no-store");
     const token = headerOf(req, SESSION_HEADER);
     const out = token ? await svc.revoke(token.trim()) : { signedOut: false, shared: null };
+    if (out.signedOut) noteSignInEvent("wallet-sign-out", { outcome: out.shared === false ? "fail" : "ok", ip: clientIp(req), subject: `wallet:${out.address}`, reason: out.shared === false ? "store-miss" : null });
     // The shared store did not take the record: this container refuses the
     // token already, another may not yet, so the caller is asked to repeat it.
     if (out.signedOut && out.shared === false) return res.status(503).set("Retry-After", "5").json({ signedOut: false, signedOutHere: true, error: "The sign-out is recorded on this server and could not be confirmed on every server. Send the same request again.", retryable: true });

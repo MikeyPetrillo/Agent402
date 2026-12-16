@@ -1140,6 +1140,8 @@
     "SHED_LAG_MS": "Event-loop lag at which load shedding starts, in milliseconds.",
     "SHED_LAG_WARMUP_MS": "Shed lag warmup, in milliseconds.",
     "SHED_WARMUP_LAG_INFLIGHT": "Shed warmup lag inflight.",
+    "SIGN_IN_RECORD_FILE": "Sign-in record file path (buyer sign-ins and revoked grants and keys, kept 90 days) when the server runs without a state database.",
+    "SIGN_IN_RECORD_FLUSH_MS": "How often, in milliseconds, the sign-in record's counted rows are folded into its document.",
     "SIGNING_HALTED": "Any value other than empty, 0, false, no or off halts every outbound signing path (an emergency lever; read at call time).",
     "SIWE_CHAIN_IDS": "Chain ids a wallet sign-in message may name (comma list).",
     "SIWE_SESSION_SECONDS": "Wallet sign-in session lifetime, in seconds (at most 3600).",
