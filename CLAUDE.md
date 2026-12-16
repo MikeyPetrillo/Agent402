@@ -155,7 +155,10 @@ LLC: credit the entity, never a personal name.
 - `src/operator-access-record.js` (operator sign-ins, live sessions' sign-outs, wrong credentials and writes, by a
   keyed client digest, kept 90 days, read on `/__operator/access-record.json`; `.claude/rules/ops.md`),
   `src/operator-attempt-limits.js` (the wrong-credential budgets per address, tighter while guessing is elevated),
-  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL).
+  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL),
+  `src/url-input-cap.js` (a URL past 8,192 characters in a URL-named field is the caller's 400, field named,
+  before any work, read by `src/input-aliases.js` shapeRefusal; each URL of a plural field's list string is held
+  to it alone; a data: URL is left to the tool's own size rule).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus

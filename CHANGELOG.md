@@ -23,8 +23,8 @@ API:
   never says whether a monitor exists.
 - A server error a tool did not plan for, whose message would show this
   server's file paths, stack frames, internal hosts, database statements or
-  setting names, answers the fixed text "The tool failed on our side."; the
-  full message stays in our own log.
+  setting names, or one that runs past 4,096 characters, answers the fixed
+  text "The tool failed on our side."; the full message stays in our own log.
 - A URL longer than 8,192 characters sent to a tool or skill pack answers 400
   naming the field, before any work is done; a data: URL is held to each
   tool's own size limit instead.
