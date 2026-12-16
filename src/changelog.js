@@ -192,7 +192,7 @@ const ENTRIES = [
     title: "MCP listings pass",
     items: [
       "Operations: The scheduled purchase that keeps the hosted connector's MCP tool listings in the discovery listing runs twice a day, so a listing that leaves it is bought back at the next pass, within half a day.",
-      "Operations: The Bazaar keep-alive now refreshes the memory write tools, feedback and the plus and mid router tiers: each buy undoes its own effect in the same run, and verdicts from our own wallets count in no feedback tally.",
+      "Operations: The Bazaar keep-alive now refreshes the memory write tools, feedback and the plus, mid, max and pro router tiers: each buy undoes its own effect in the same run, and verdicts from our own wallets count in no feedback tally.",
     ],
   },
   {

@@ -306,9 +306,9 @@ try {
   const { CLEANUP_BUYS } = await import("./lib/keepalive-plan.js");
   const r = (slug, extra = {}) => ({ slug, method: "POST", path: `/api/${slug}`, priceUsd: 0.01, ...extra });
   const screened = LASTING_EFFECT_SLUG_LIST.filter((x) => !Object.hasOwn(CLEANUP_BUYS, x));
-  const named = ["memory-write", "attest", "route-execute", "route-execute-max", "route-execute-pro", "seller-payability", "flight-search", "flight-status", "form-inbox"];
+  const named = ["memory-write", "attest", "route-execute", "seller-payability", "flight-search", "flight-status", "form-inbox"];
   ok(named.every((x) => screened.includes(x)) && screened.every((x) => sweepExemption(r(x)) !== null), `every lasting-effect route with no cleanup rule is left out of the sweep (${screened.length}, among them memory-write: ${sweepExemption(r("memory-write"))})`);
-  ok(sweepExemption(r("route-execute-pro")) === "route-execute", "a route-execute tier is left out");
+  ok(sweepExemption(r("route-execute")) === "route-execute", "a route-execute tier with no cleanup rule (the base one) is left out");
   ok(sweepExemption(r("own-tool", { spendsOwnWallet: true })) === "lasting-effect" && sweepExemption(r("own-tool", { paysThirdPartySeller: true })) === "lasting-effect" && sweepExemption(r("own-tool", { lastingEffect: true })) === "lasting-effect", "a row the server flags as spending our wallet, paying an outside seller or lasting is left out");
   ok(Object.keys(CLEANUP_BUYS).every((x) => sweepExemption(r(x)) === null), `a lasting-effect route with a cleanup rule stays in, held to its rule by buyMissingRoute (${Object.keys(CLEANUP_BUYS).join(", ")})`);
   ok(sweepExemption(r("hash")) === null && sweepExemption(r("brief", { quoted: true, fromInput: null })) === null, "control: an ordinary route, and a quoted one (its own handling), are swept as before");

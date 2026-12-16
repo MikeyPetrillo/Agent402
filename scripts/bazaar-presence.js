@@ -23,8 +23,9 @@
 //                         more than MAX_ROUTES routes or its list prices
 //                         together are over MAX_SPEND_USD. A route above it
 //                         (aboveCeilingRoutes: report products and premium
-//                         tiers, which the twice-monthly pass also buys) is
-//                         bought apart, under its own pair: refused whole over
+//                         tiers, which the twice-monthly pass also buys, and
+//                         a route-execute tier with its cleanup rule, which
+//                         it does not) is bought apart, under its own pair: refused whole over
 //                         ABOVE_MAX_ROUTES routes or over ABOVE_MAX_SPEND_USD.
 //                         HOLD_BUY=1 (a keep-alive
 //                         pass is running or queued) buys nothing and
@@ -48,9 +49,10 @@
 //                         host, for which nothing is stored or sent; the
 //                         memory writers and feedback, bought through a
 //                         cleanup sequence that ends with nothing kept or
-//                         counted; route-execute-plus and -mid, whose body
-//                         runs one of our own pure-CPU tools in process) is
-//                         bought like any route, and
+//                         counted; route-execute-plus, -mid, -max and -pro,
+//                         whose body runs one of our own pure-CPU tools in
+//                         process) is bought like any route, by the buy its
+//                         list price puts it in, and
 //                         once more when a check before left it unbought as
 //                         lasting-effect or route-execute. And when
 //                         the listing or our catalog has been unreadable on
@@ -406,7 +408,10 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   }
   const mcpRows = mcpCatalogRows(reading.pricing);
   const catalog = catalogRows(reading.pricing);
-  const tailSlugs = new Set(aboveCeilingRoutes(reading.pricing).map((r) => r.slug));
+  // Which of the two buys a route goes to: above the ceiling by its list
+  // price, a route with a cleanup rule included (route-execute-max and -pro),
+  // so a dear tier is held to the caps above the ceiling, never the route buy's.
+  const tailSlugs = new Set(aboveCeilingRoutes(reading.pricing, { withCleanup: true }).map((r) => r.slug));
   // State lost with an issue open: what the issue lists was missing before.
   const inherited = lost && openIssue && issueListed instanceof Set ? issueListed : new Set();
   const wasMissing = (m) => Object.hasOwn(prevMissing, m.key) || inherited.has(m.key);

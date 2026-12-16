@@ -263,6 +263,16 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(presenceCheckMicros(withMcp, { routeCapUsd: "1", aboveCapUsd: "4" }) === 1_000_000 + 4_000_000 + pool, "each cap counts as given");
 }
 
+// --- the presence check's split: a tier with its cleanup rule goes above the ceiling ---
+{
+  const split = aboveCeilingRoutes({ endpoints: CATALOG }, { withCleanup: true }).map((r) => r.slug);
+  ok(JSON.stringify(split) === JSON.stringify(["just-over", "decide-execute", "route-execute-max", "report", "pack", "route-execute-pro"]), `the presence check buys max and pro (and decide-execute, its rule) in the buy above the ceiling (${split.join(", ")})`);
+  ok(!["seller-payability", "flight-search", "attest", "memory-write", "flagged-buyer", "flagged-spender", "quoted-one", "model-one"].some((x) => split.includes(x)), "control: no exempt route without a cleanup rule joins it");
+  ok(!aboveCeilingRoutes({ endpoints: CATALOG }).some((r) => /^route-execute/.test(r.slug)), "the tail pass and the low-water mark still read the list without the tiers (the tail pass never buys them)");
+  ok(presenceCheckMicros(CATALOG, {}) === usdMicros(PRESENCE_MAX_SPEND_USD) + usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) && usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) === 3_300_000, "the low-water mark counts one presence check at the raised cap above the ceiling");
+  ok(spendCapVerdict([{ micros: usdMicros("$3.30") }], PRESENCE_ABOVE_CEILING_MAX_SPEND_USD).ok && !spendCapVerdict([{ micros: usdMicros("$3.30") }], 3).ok, "route-execute-pro alone fits the default cap; the old one refused it");
+}
+
 // --- the caller path: refresh-bazaar buys exactly the plan, under the cap ----
 {
   const spec = { paths: Object.fromEntries(CATALOG.map((r) => [r.path, { post: { requestBody: { content: { "application/json": { example: { q: "x" } } } } } }])) };
@@ -533,9 +543,10 @@ echo "$1 $2 $3" >> "$GH_LOG"
     KEEPALIVE_MEMORY_KEY, KEEPALIVE_MEMORY_TEXT, KEEPALIVE_GRANTEE, KEEPALIVE_GRANT_TTL_SECONDS } = await import("./lib/keepalive-plan.js");
   const { collapseSequences, explicitSelection, sweepExemption } = await import("./refresh-bazaar.js");
   const NINE = [...MEMORY_CLEANUP_SLUGS, "feedback", ...ROUTE_EXECUTE_CLEANUP_TIERS];
-  ok(NINE.length === 9 && NINE.every((s) => LASTING_EFFECT_SLUG_LIST.includes(s) && CLEANUP_BUYS[s]), `the nine routes are lasting-effect routes with a cleanup rule (${NINE.join(", ")})`);
+  ok(NINE.length === 11 && NINE.every((s) => LASTING_EFFECT_SLUG_LIST.includes(s) && CLEANUP_BUYS[s]), `the eleven routes are lasting-effect routes with a cleanup rule (${NINE.join(", ")})`);
+  ok(ROUTE_EXECUTE_CLEANUP_TIERS.join() === "route-execute-plus,route-execute-mid,route-execute-max,route-execute-pro", "every route-execute tier but the base one (the paid canary buys it) has the cleanup rule");
   ok(NINE.every((s) => sweepExemption(row(s, "$0.001")) === null), "MODE sweep keeps every one of them, held to its rule");
-  ok(["route-execute", "route-execute-max", "route-execute-pro", "memory-write", "attest"].every((s) => !CLEANUP_BUYS[s] && sweepExemption(row(s, "$0.001")) !== null), "the other route-execute tiers, memory-write and attest stay exempt");
+  ok(["route-execute", "memory-write", "attest"].every((s) => !CLEANUP_BUYS[s] && sweepExemption(row(s, "$0.001")) !== null), "the base route-execute tier, memory-write and attest stay exempt");
   ok(MEMORY_CLEANUP_SLUGS.every((s) => cleanupSequenceOf(s)?.name === "memory") && cleanupSequenceOf("feedback")?.name === "feedback" && !cleanupSequenceOf("route-execute-plus"), "the memory writers and feedback are bought through a sequence, the tiers alone");
   ok(Object.values(CLEANUP_BUYS).filter((r) => r.sequence).every((r) => r.requestClean({}) === false && r.requestClean(null) === false), "a sequence route is never sent alone: its own request rule passes nothing");
 
@@ -571,7 +582,7 @@ echo "$1 $2 $3" >> "$GH_LOG"
     ok(!rc("feedback", { body }, cf), `refused before signing: feedback with ${why}`);
   }
   const reRule = CLEANUP_BUYS["route-execute-plus"];
-  ok(reRule === CLEANUP_BUYS["route-execute-mid"] && reRule.requestClean(JSON.parse(JSON.stringify(ROUTE_EXECUTE_KEEPALIVE_BODY))) && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(ROUTE_EXECUTE_KEEPALIVE_BODY.slug), "the tiers' body names one of our own pure-CPU tools by slug");
+  ok(ROUTE_EXECUTE_CLEANUP_TIERS.every((s) => CLEANUP_BUYS[s] === reRule) && reRule.requestClean(JSON.parse(JSON.stringify(ROUTE_EXECUTE_KEEPALIVE_BODY))) && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(ROUTE_EXECUTE_KEEPALIVE_BODY.slug), "the tiers' body names one of our own pure-CPU tools by slug");
   for (const [body, why] of [
     [{ ...ROUTE_EXECUTE_KEEPALIVE_BODY, include: "external" }, "include external"],
     [{ task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }, "the published external example"],
@@ -590,7 +601,7 @@ echo "$1 $2 $3" >> "$GH_LOG"
   ok(CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: P }, cx) && !CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: "0x" + "cd".repeat(20) }, cx), "a write that answers for another namespace fails its step");
 
   // Sizing: the planned spend of a sequence, the collapse, the explicit list.
-  const prices = { "memory-incr": "$0.001", "memory-cas": "$0.001", "memory-remember": "$0.003", "memory-forget": "$0.001", "memory-grant": "$0.002", "memory-revoke": "$0.001", "memory-read": "$0.001", "memory-grants": "$0.001", "memory-recall": "$0.002", feedback: "$0.001", "route-execute-plus": "$0.05", "route-execute-mid": "$0.12" };
+  const prices = { "memory-incr": "$0.001", "memory-cas": "$0.001", "memory-remember": "$0.003", "memory-forget": "$0.001", "memory-grant": "$0.002", "memory-revoke": "$0.001", "memory-read": "$0.001", "memory-grants": "$0.001", "memory-recall": "$0.002", feedback: "$0.001", "route-execute-plus": "$0.05", "route-execute-mid": "$0.12", "route-execute-max": "$0.55", "route-execute-pro": "$3.30" };
   const cat = Object.entries(prices).map(([s, p]) => ({ ...row(s, p), priceUsd: Number(p.slice(1)) }));
   const micros = (s) => usdMicros(prices[s]);
   const memMicros = sequenceMicros(CLEANUP_SEQUENCES.memory, micros);
@@ -599,12 +610,12 @@ echo "$1 $2 $3" >> "$GH_LOG"
   ok(planMicros(cat[0], cat) === memMicros && planMicros(cat.find((r) => r.slug === "feedback"), cat) === micros("memory-read") + micros("feedback") && planMicros(cat.find((r) => r.slug === "route-execute-mid"), cat) === micros("route-execute-mid"), "the presence check sizes a sequence route by its sequence, a tier by its price");
   const col = collapseSequences(cat.filter((r) => NINE.includes(r.slug)), cat);
   const lead = col.find((r) => r.sequence === "memory");
-  ok(col.length === 4 && lead.slug === "memory-incr" && lead.covers.length === 5 && Math.round(lead.priceUsd * 1e6) === memMicros && col.filter((r) => r.sequence).length === 2, `the nine collapse to four buys: one memory run covering six routes, one feedback run, two tiers (${col.map((r) => r.slug).join(", ")})`);
+  ok(col.length === 6 && lead.slug === "memory-incr" && lead.covers.length === 5 && Math.round(lead.priceUsd * 1e6) === memMicros && col.filter((r) => r.sequence).length === 2, `the eleven collapse to six buys: one memory run covering six routes, one feedback run, four tiers (${col.map((r) => r.slug).join(", ")})`);
   ok(collapseSequences([cat[0]], cat.filter((r) => r.slug !== "memory-recall"))[0].priceUsd === Infinity, "a sequence whose step is unpriced is sized at Infinity, which no cap admits");
   const ex = explicitSelection(cat, [...NINE, "memory-incr"]);
-  ok(ex.refused.length === 0 && ex.routes.length === 9, "MODE=slugs takes the nine, each once");
-  const bad = explicitSelection([...cat, row("route-execute-max", "$0.55"), row("attest", "$0.01")], ["memory-incr", "route-execute-max", "attest", "no-such"]);
-  ok(bad.refused.length === 3 && /route-execute-max: route-execute/.test(bad.refused.join()) && /attest: lasting-effect/.test(bad.refused.join()) && /no-such: not in the catalog/.test(bad.refused.join()), `MODE=slugs refuses a slug with no cleanup rule or not in the catalog (${bad.refused.join(" | ")})`);
+  ok(ex.refused.length === 0 && ex.routes.length === 11, "MODE=slugs takes the eleven, each once");
+  const bad = explicitSelection([...cat, row("route-execute", "$0.01"), row("attest", "$0.01")], ["memory-incr", "route-execute", "attest", "no-such"]);
+  ok(bad.refused.length === 3 && /route-execute: route-execute/.test(bad.refused.join()) && /attest: lasting-effect/.test(bad.refused.join()) && /no-such: not in the catalog/.test(bad.refused.join()), `MODE=slugs refuses a slug with no cleanup rule or not in the catalog (${bad.refused.join(" | ")})`);
   const rb = read("scripts/refresh-bazaar.js");
   ok(/if \(MODE === "slugs"\) \{\s*process\.exit\(await runMissingMode\(\{ explicit: true \}\)\);/.test(rb) && /refusing the whole list; nothing is bought/.test(rb), "MODE=slugs runs the explicit selection and refuses the whole list on one bad entry");
 }
@@ -621,6 +632,7 @@ echo "$1 $2 $3" >> "$GH_LOG"
   const { x402Client } = await import("@x402/core/client");
   const { ExactEvmScheme } = await import("@x402/evm/exact/client");
   const { wrapFetchWithPayment } = await import("@x402/fetch");
+  const { disableVendorSpendControls } = await import("../src/x402-spend-controls.js");
   const Database = (await import("better-sqlite3")).default;
   const BASE = "eip155:8453";
   const settled = [];
@@ -661,7 +673,10 @@ echo "$1 $2 $3" >> "$GH_LOG"
     });
     const URL_ = srv.url;
     const payFetchOf = (account) => {
-      const client = new x402Client((_v, accepts) => accepts.find((a) => a.scheme === "exact" && a.network === BASE) || accepts[0]);
+      // The vendor's own per-payment default is lifted as refresh-bazaar.js's
+      // buyer lifts it (its own caps hold each signature), so a tier priced
+      // over that default is bought as the presence buy would buy it.
+      const client = disableVendorSpendControls(new x402Client((_v, accepts) => accepts.find((a) => a.scheme === "exact" && a.network === BASE) || accepts[0]));
       client.register(BASE, new ExactEvmScheme(account));
       return wrapFetchWithPayment(fetch, client);
     };
@@ -733,13 +748,17 @@ echo "$1 $2 $3" >> "$GH_LOG"
 
     // 6. The route-execute tiers: one paid call each, its own body (never the
     // published external example), run on our own tool, nothing paid to anyone else.
-    for (const slug of ["route-execute-plus", "route-execute-mid"]) {
+    // Each is bought under the most the presence buy above the ceiling may sign.
+    const { ROUTE_EXECUTE_CLEANUP_TIERS: TIERS, KEEPALIVE_CEILING_USD: CEIL } = await import("./lib/keepalive-plan.js");
+    const dearest = rows.filter((r) => Object.hasOwn(CB, r.slug) && usdMicros(r.price) > usdMicros(CEIL)).reduce((m, r) => (usdMicros(r.price) > usdMicros(m?.price) ? r : m), null);
+    ok(dearest?.slug === "route-execute-pro" && usdMicros(dearest.price) <= usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD), `the served catalog's dearest route with a cleanup rule fits the default cap above the ceiling alone (${dearest?.slug} ${dearest?.price})`);
+    for (const slug of TIERS) {
       const t = { ...bySlug.get(slug), slug };
       const results = { ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] };
       const s6 = settled.length;
       const sent = [];
       const examples = new Map([[`POST ${t.path}`, { task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }]]);
-      await buyMissingRoute(t, { payFetch, examples, budget: signedSpendBudget(1), results, bySlug, payer: BURNER, target: URL_, buy: (pf, url, init, o) => { sent.push(init.body); return buyOnce(pf, url, init, o); }, ...quiet });
+      await buyMissingRoute(t, { payFetch, examples, budget: signedSpendBudget(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD), results, bySlug, payer: BURNER, target: URL_, buy: (pf, url, init, o) => { sent.push(init.body); return buyOnce(pf, url, init, o); }, ...quiet });
       ok(sent.length === 1 && sent[0] === JSON.stringify(CB[slug].body), `${slug}: sends its cleanup body, never the published external example (${sent.join(" | ")})`);
       ok(results.ok === 1 && results.fail === 0 && settled.length - s6 === 1 && settled.at(-1).payTo === PAY_TO, `${slug}: bought once, its answer confirmed an internal run, one settlement, to this server (${results.errors.join("; ")})`);
     }

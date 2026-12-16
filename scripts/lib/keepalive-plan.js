@@ -61,8 +61,8 @@ export const buyPriceUsd = (row) => microsToUsd(buyMicros(row));
  *  answer (the server's list, src/lasting-effect-slugs.js: it spends our own
  *  wallet, buys from an outside seller, or writes something lasting, such as
  *  the route-execute tiers, seller-payability, the flight tools, attest and
- *  the memory writers) is never bought by a scheduled pass (the route-execute
- *  tiers have their own request, scripts/mint-bazaar-rows.js --expensive).
+ *  the memory writers) is never bought by a scheduled pass, unless it has a
+ *  cleanup rule (CLEANUP_BUYS below), which the buy holds it to.
  *  A row that carries the server's flags is read by them too. */
 export function exemptKind(row) {
   if (!row || typeof row !== "object") return "unreadable";
@@ -79,7 +79,7 @@ export function exemptKind(row) {
  *  The buy (scripts/refresh-bazaar.js MODE=missing) sends a body only when
  *  requestClean passes it, before anything is signed, and holds the 200's
  *  body to answerClean; a rule with a `body` sends that body, never the
- *  published example (route-execute-plus and -mid, above); a `sequence`
+ *  published example (the route-execute tiers above the base one, below); a `sequence`
  *  route is bought only through its sequence. Every other lasting-effect
  *  route stays exempt.
  *    browser-session: the published example is a goto with "close": true and
@@ -380,14 +380,18 @@ export function planMicros(row, pricing) {
   return sequenceMicros(seq, (s) => by.get(s)) ?? 0;
 }
 
-// The route-execute tiers plus and mid, bought with a slug on our own catalog:
+// The route-execute tiers plus, mid, max and pro, bought with a slug on our own catalog:
 // the router runs that tool in process (seller "internal"), so no outside
 // seller is paid and our spending wallet signs nothing. The body is refused
 // unless it names only "slug" (a pure-CPU tool on DECIDE_EXECUTE_CLEANUP_SLUGS)
 // and "params": no task, include, target or maxUsd, the fields that reach the
 // external leg. The answer must say the internal seller ran that tool, with no
-// external flag, settlement, purchase receipt or seller URL.
-export const ROUTE_EXECUTE_CLEANUP_TIERS = Object.freeze(["route-execute-plus", "route-execute-mid"]);
+// external flag, settlement, purchase receipt or seller URL. Every tier the
+// Bazaar lists is here but the base one, which the daily paid canary buys.
+// Max and pro are priced above the ceiling, so the presence check buys them
+// in its buy above the ceiling (aboveCeilingRoutes withCleanup), whose
+// default cap (PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) admits the dearest one.
+export const ROUTE_EXECUTE_CLEANUP_TIERS = Object.freeze(["route-execute-plus", "route-execute-mid", "route-execute-max", "route-execute-pro"]);
 export const ROUTE_EXECUTE_KEEPALIVE_BODY = Object.freeze({ slug: "markdown-to-html", params: Object.freeze({ markdown: "# Agent402 keep-alive" }) });
 function routeExecuteRequestClean(body) {
   return keysExactly(body, ["slug", "params"]) && onDecideList(body.slug) && isPlainObject(body.params);
@@ -429,13 +433,18 @@ const rowsOf = (pricing) => (Array.isArray(pricing) ? pricing : pricing?.endpoin
   .filter((r) => r && typeof r === "object" && SLUG_RE.test(String(r.slug)));
 
 /** The scheduled tail pass: every fixed-price route priced above the ceiling,
- *  exempt kinds left out, cheapest first. */
-export function aboveCeilingRoutes(pricing, { ceilingUsd = KEEPALIVE_CEILING_USD } = {}) {
+ *  exempt kinds left out, cheapest first. With `withCleanup` (the presence
+ *  check's split of its two buys), a lasting-effect route or route-execute
+ *  tier that has a cleanup rule (CLEANUP_BUYS) is kept too, so one priced
+ *  above the ceiling is bought by the buy above the ceiling, under its caps;
+ *  the tail pass and the low-water mark read the list without it. */
+export function aboveCeilingRoutes(pricing, { ceilingUsd = KEEPALIVE_CEILING_USD, withCleanup = false } = {}) {
   const ceiling = usdMicros(ceilingUsd);
+  const kept = (r) => !r.exempt || (withCleanup && (r.exempt === "lasting-effect" || r.exempt === "route-execute") && Boolean(cleanupBuyOf(r.slug)));
   return rowsOf(pricing)
     .filter((r) => typeof r.path === "string")
     .map((r) => ({ slug: r.slug, path: r.path, method: String(r.method || "GET").toUpperCase(), micros: buyMicros(r), exempt: exemptKind(r) }))
-    .filter((r) => r.micros > ceiling && !r.exempt)
+    .filter((r) => r.micros > ceiling && kept(r))
     .sort((a, b) => a.micros - b.micros || a.slug.localeCompare(b.slug));
 }
 
@@ -528,10 +537,13 @@ export function changedPriceRoutes(before, after) {
  *                                         at most PRESENCE_ABOVE_CEILING_MAX_ROUTES a check;
  *  the MCP tool listings' cap (BAZAAR_PRESENCE_MCP_MAX_USD) has no figure of
  *  its own: unset, it is the live listings' list prices together, one buy of
- *  each. */
+ *  each. The cap above the ceiling admits the dearest route that buy is
+ *  handed alone, route-execute-pro at its list price: under it, that tier
+ *  would be refused on every check and leave the listing for good
+ *  (scripts/test-keepalive-plan.js holds the cap to the served catalog). */
 export const PRESENCE_MAX_SPEND_USD = 2;
 export const PRESENCE_MAX_ROUTES = 10;
-export const PRESENCE_ABOVE_CEILING_MAX_SPEND_USD = 3;
+export const PRESENCE_ABOVE_CEILING_MAX_SPEND_USD = 3.3;
 export const PRESENCE_ABOVE_CEILING_MAX_ROUTES = 3;
 
 /** The daily repeat-use check's run cap (scripts/repeat-use-check.js reads
