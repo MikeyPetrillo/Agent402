@@ -382,11 +382,36 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
     const atList = Array.from({ length: Math.floor(URL_LIST_MAX_CHARS / 100) }, (_, i) => `https://example.com/${String(i).padStart(78, "p")}`).join("\n").slice(0, URL_LIST_MAX_CHARS);
     ok(atList.length <= URL_LIST_MAX_CHARS && shapeRefusal({ urls: atList }, PACK) === null, `control: a ${atList.length}-character list at the bound is read part by part and not refused`);
   }
-  // A list inside the list is read as the packs read it, joined with commas.
+  // An entry of a URL list is a string: any other kind (a list inside the
+  // list, an object, a number, null) is the caller's 400 naming the entry, at
+  // the first one and in constant time, never turned to text or walked.
   {
     const nested = shapeRefusal({ urls: [[nineK]] }, PACK);
-    ok(typeof nested === "string" && nested.startsWith('"urls[0]" holds a URL ') , `a URL past the cap inside a nested list is refused (${nested?.slice(0, 50)})`);
-    ok(shapeRefusal({ urls: [["https://a.example/", "https://b.example/"]] }, PACK) === null, "control: a nested list of short URLs is not refused");
+    ok(nested === '"urls[0]" must be a URL string', `a URL past the cap inside a nested list is refused (${nested?.slice(0, 50)})`);
+    ok(shapeRefusal({ urls: [["https://a.example/", "https://b.example/"]] }, PACK) === '"urls[0]" must be a URL string', "a nested list of short URLs is refused, naming the entry");
+    for (const [v, name] of [[5, "a number"], [null, "null"], [{ href: "https://a.example/" }, "an object"], [true, "a boolean"]]) {
+      ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/", "https://c.example/", v, 7] }, PACK) === '"urls[3]" must be a URL string', `an entry that is ${name} is refused at the first one, naming it`);
+    }
+    ok(shapeRefusal({ imageUrls: ["https://a.example/x.png", {}] }, { slug: "image-describe" }) === '"imageUrls[1]" must be a URL string', "any URL list field is read the same way (imageUrls)");
+    // 12 MB of nested empty lists (60 deep, as a body inside the depth bound
+    // parses) is refused at its first entry, with no join and no walk.
+    const deep = "[".repeat(60) + "]".repeat(60);
+    const body = `{"urls":[${Array.from({ length: Math.floor(12 * 1048576 / (deep.length + 1)) }, () => deep).join(",")}]}`;
+    const input = JSON.parse(body);
+    const { oursMs } = await import("./lib/ours-clock.js");
+    const t0 = oursMs();
+    const m = shapeRefusal(input, PACK);
+    const ms = oursMs() - t0;
+    ok(body.length > 12_000_000 && m === '"urls[0]" must be a URL string' && ms < 5, `a ${(body.length / 1048576).toFixed(1)} MB body of nested empty lists is refused at its first entry (${ms.toFixed(2)} ms)`);
+    // Controls: a list of URL strings, a long list of short URL strings and a
+    // URL string list with a data: URL are answered as before.
+    ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/"] }, PACK) === null, "control: a list of URL strings is not refused");
+    const many = Array.from({ length: 20_000 }, (_, i) => `https://example.com/p/${i}`);
+    const t1 = oursMs();
+    const manyAnswer = shapeRefusal({ urls: many }, PACK);
+    ok(manyAnswer === null && oursMs() - t1 < 20, "control: a list of 20,000 short URL strings is not refused");
+    ok(shapeRefusal({ urls: ["https://a.example/x.png", "data:image/png;base64," + "A".repeat(20_000)] }, { slug: "images-to-pdf" }) === null, "control: a data: URL string in a URL list is left to the tool's own size rule");
+    ok(shapeRefusal({ urls: list.join("\n") }, PACK) === null && shapeRefusal({ url: { href: "x" } }, PARSE) === null, "control: a list string, and a URL field that is not a list or a string, are left to the tool");
   }
   ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
   ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");

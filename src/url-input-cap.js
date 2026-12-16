@@ -12,7 +12,8 @@
 // screenshot routes read it directly).
 //
 // Read: every top-level field whose name says it holds URLs (`url`, `urls`,
-// `imageUrl`, `callback_url`...), a string or a list of strings. A string in
+// `imageUrl`, `callback_url`...), a string or a list of strings (an entry of
+// the list that is not a string is the caller's 400 too). A string in
 // a plural field (`urls`, `pageUrls`, `image_urls`) may be a newline- or
 // comma-separated list (skill-content-extraction documents that form), so
 // each URL in it is held to the cap, never the list's whole length. A data:
@@ -58,13 +59,7 @@ function longestListedUrl(v) {
   return longest;
 }
 
-// A value as String() reads it; one that String() cannot read fails the
-// consumer's own read the same way, so it is not read here.
-function stringOf(v) {
-  try { return String(v); } catch { return ""; }
-}
-
-/** { field, length, listed? } for the first URL field value over the cap, or null. */
+/** { field, length, listed? } for the first URL field value over the cap, { field, notString } for the first entry of a URL list that is not a string, or null. */
 export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   for (const key of Object.keys(input)) {
@@ -81,14 +76,13 @@ export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
         const e = v[i];
         if (typeof e === "string") {
           if (e.length > max && !isDataUrl(e)) return { field: `${key}[${i}]`, length: e.length };
-        } else if (e && typeof e === "object") {
-          // A list inside the list: the packs read the field as String(value)
-          // (skill-runner.js firstUrl), which joins it with commas, so it is
-          // read here the same way, as a list string.
-          const s = stringOf(e);
-          if (s.length > URL_LIST_MAX_CHARS) return { field: `${key}[${i}]`, length: s.length, list: true };
-          const longest = longestListedUrl(s);
-          if (longest > max) return { field: `${key}[${i}]`, length: longest, listed: true };
+        } else {
+          // An entry of a URL list is a string: no tool's schema takes any
+          // other kind there. One that is not (a list inside the list, an
+          // object, a number) is refused here, in constant time and at the
+          // first one, never turned to text or walked: a body of nested
+          // lists held the loop for seconds when each was joined and read.
+          return { field: `${key}[${i}]`, notString: true };
         }
       }
     }
@@ -100,6 +94,7 @@ export function overlongUrlAt(input, max = URL_INPUT_MAX_CHARS) {
 export function overlongUrlRefusal(input, max = URL_INPUT_MAX_CHARS) {
   const at = overlongUrlAt(input, max);
   if (!at) return null;
+  if (at.notString) return `"${at.field}" must be a URL string`;
   const n = at.length.toLocaleString("en-US");
   if (at.list) return `"${at.field}" is ${n} characters long; a list of URLs sent as one string may be at most ${URL_LIST_MAX_CHARS.toLocaleString("en-US")} characters`;
   const lead = at.listed ? `"${at.field}" holds a URL ${n} characters long` : `"${at.field}" is ${n} characters long`;
