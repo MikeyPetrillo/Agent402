@@ -17,6 +17,11 @@
 //     job status stale, newest night old, status object missing, the vault
 //     unreachable past the grace, a server credential that can write; off
 //     without a vault, and no page inside the first reading's grace
+//   - a night dated after today is never copied, drilled or read as the
+//     newest (the server's word reads unproven on one), and with a key set a
+//     plain manifest or object is refused (controls: today's night, a keyless
+//     backup)
+//   - the vault's oldest night past the retention period reads not-expiring
 //   - the vault image copies what the job imports
 //
 //   node scripts/test-backup-vault.js
@@ -143,6 +148,26 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
   ok(j6.status.copied.join() === dayAgo(2) && vj.COPY_WINDOW_DAYS === 2, `the rest on the next run (${j6.status.copied.join(", ")})`);
   ok(!store.vault.has(bk.manifestKey(dayAgo(3), true)) && !store.vault.has(bk.manifestKey(dayAgo(20), true)), "a night older than the copy window is never copied, so no vault copy outlives the published period");
 }
+// A night dated after today is never copied, and never read as the newest
+// night: whoever can write the backup bucket cannot plant one that the drill
+// and the server's word would take for the latest backup.
+{
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  for (const d of [tomorrow, "2099-12-31"]) plantNight(d);
+  store.vault.delete(bk.manifestKey(day, true)); // the control: today's night, due again
+  const logs = [];
+  const j7 = await vj.runVaultJob({ env: jobEnv, drill: "skip", log: (m) => logs.push(m) });
+  ok(j7.status.copied.join() === day && !store.vault.has(bk.manifestKey(tomorrow, true)) && !store.vault.has(bk.manifestKey("2099-12-31", true)), `a night dated after today is not copied; today's night is (copied ${j7.status.copied.join(", ")})`);
+  ok(j7.status.newestDay === day, `the newest night reported is today's (${j7.status.newestDay})`);
+  // Planted straight into the vault (a vault written before this rule): still not the newest.
+  store.vault.set(bk.manifestKey("2099-12-31", true), store.src.get(bk.manifestKey("2099-12-31", true)));
+  const j8 = await vj.runVaultJob({ env: jobEnv, drill: "skip", log: (m) => logs.push(m) });
+  ok(j8.status.newestDay === day && logs.some((l) => /1 night\(s\) in the vault dated after today are ignored/.test(l)), `a future night the vault holds is ignored as the newest, and logged (${j8.status.newestDay})`);
+  ok(vj.newestNightUpTo(new Map([[day, "m"], ["2099-12-31", "m"]])) === day && vj.newestNightUpTo(new Map([["2099-12-31", "m"]])) === null, "newestNightUpTo takes the newest night up to today, and none when every night is later");
+  ok(j8.status.oldestDay === dayAgo(2), `the status names the oldest night the vault holds (${j8.status.oldestDay})`);
+  store.vault.delete(bk.manifestKey("2099-12-31", true));
+  for (const d of [tomorrow, "2099-12-31"]) { store.src.delete(bk.manifestKey(d, true)); store.src.delete(`backups/${d}/notes.json.gz.enc`); }
+}
 
 // --- manifests and schema objects the job refuses ---------------------------
 {
@@ -155,6 +180,14 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
   ok(refused([{ ...good, key: "status/latest.json" }]) && refused([{ ...good, key: "backups/2026-12-01/../x" }]), "a key outside backups/ or with a parent step is refused");
   ok(refused([good], "2026-12-02"), "a manifest naming another day is refused");
   ok(refused([{ ...good, sha256: "nope" }]) && refused([{ ...good, rows: -1 }]), "an entry without a digest, or with a bad row count, is refused");
+  // With a key set, a plain night is refused: a writer of the backup bucket
+  // without the key cannot stand one in for the encrypted night.
+  const plainMk = (objects) => gzipSync(Buffer.from(JSON.stringify({ format: bk.MANIFEST_FORMAT, day: "2026-12-01", objects })));
+  const read = (buf, mkey, k) => { try { vj.checkedManifest(buf, mkey, k); return true; } catch { return false; } };
+  const plainGood = { ...good, key: "backups/2026-12-01/state/sales.ndjson.gz" };
+  ok(!read(plainMk([plainGood]), "backups/2026-12-01/_manifest.json.gz", key) && !read(plainMk([]), "backups/2026-12-01/_manifest.json.gz", key), "with a key set, an unencrypted manifest is refused, an empty one too");
+  ok(read(plainMk([plainGood]), "backups/2026-12-01/_manifest.json.gz", null), "...the same manifest is read on a backup that has no key (control)");
+  ok(!read(mk([plainGood]), "backups/2026-12-01/_manifest.json.gz.enc", key) && read(mk([good]), "backups/2026-12-01/_manifest.json.gz.enc", key), "with a key set, an encrypted manifest listing an unencrypted object is refused; one listing only encrypted objects is read (control)");
   const table = { name: "sales", create: "CREATE TABLE IF NOT EXISTS {{schema}}.sales (\n  \"id\" BIGSERIAL NOT NULL,\n  \"tx\" text NOT NULL DEFAULT ''::text,\n  CONSTRAINT \"sales_pkey\" PRIMARY KEY (id)\n)", indexes: ["CREATE INDEX IF NOT EXISTS sales_at_idx ON {{schema}}.sales USING btree (at)", "CREATE UNIQUE INDEX IF NOT EXISTS sales_tx ON ONLY {{schema}}.sales USING btree (tx)"] };
   const screened = (t) => { try { vj.screenSchemaDoc({ format: "a402-state-schema-v1", tables: [t] }); return true; } catch { return false; } };
   ok(screened(table), "a schema object of CREATE TABLE and CREATE INDEX statements on the drill schema passes (control)");
@@ -186,6 +219,14 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
   ok(await word({ lastDrillPassAt: new Date(now - 30 * 86_400_000).toISOString() }) === "ok", "...30 days since the last pass is still ok");
   ok(await word({ at: new Date(now - 60 * 3600_000).toISOString() }) === "unproven" && bk.vaultWords(now).copy === "stale", "the job has not written in 50 h: unproven (copy stale)");
   ok(await word({ newestDay: dayAgo(3) }) === "unproven" && bk.vaultWords(now).copy === "stale", "the newest night held is three days old: unproven (copy stale)");
+  const tomorrow = new Date(now + 86_400_000).toISOString().slice(0, 10);
+  ok(await word({ newestDay: tomorrow }) === "unproven" && bk.vaultWords(now).copy === "stale", "a newest night dated after today: unproven (copy stale)");
+  ok(await word({ newestDay: "2099-12-31" }) === "unproven" && bk.vaultWords(now).copy === "stale", "...a night planted far ahead too");
+  ok(await word({ newestDay: today }) === "ok", "...and today's night reads ok (control)");
+  // The vault's own lifecycle rule: its oldest night held past the period pages.
+  ok(await word({ oldestDay: dayAgo(20) }) === "not-expiring" && bk.vaultWords(now).retention === "not-expiring", "the vault still holds a night 20 days old: not-expiring (its lifecycle rule is missing)");
+  ok(await word({ oldestDay: dayAgo(bk.backupKeepDays()) }) === "ok" && bk.vaultWords(now).retention === "expiring", `a vault whose oldest night is ${bk.backupKeepDays()} days old reads ok (control: inside the rule's slack)`);
+  ok(await word({}) === "ok" && !("retention" in bk.vaultWords(now)), "a status naming no oldest night reads no vault retention and pages nothing (an earlier job's status)");
   ok(await word(null) === "unproven" && bk.vaultWords(now).copy === "missing", "no status object: unproven (missing)");
   ok(await word({}) === "ok", "...and ok again once it is written");
   // The credential on the server can write: the vault is not protected from it.

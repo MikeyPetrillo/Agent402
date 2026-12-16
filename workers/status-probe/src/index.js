@@ -1086,7 +1086,8 @@ While either lasts the money journals stay on each container's local disk (LEDGE
   {
     // The nightly offsite backup (backup on /api/gateway-status,
     // src/backup.js). held, failed, stale, unencrypted, unconfigured (no
-    // bucket in production with a state database) and unproven (the
+    // bucket in production with a state database), not-expiring (a lifecycle
+    // rule that keeps the published retention is missing) and unproven (the
     // protected copy or its monthly restore drill is not current) page; ok clears; off (no
     // bucket on a boot that is not production or has no state database) and
     // unknown do neither. Title matches heartbeat.yml's.
@@ -1105,6 +1106,7 @@ While either lasts the money journals stay on each container's local disk (LEDGE
 - stale: no successful run in 26 h while configured.
 - unencrypted: BACKUP_ENCRYPTION_KEY is unset in production, so objects go up as plain gzip.
 - unconfigured: the BACKUP_S3_* bucket variables are unset in production with a state database, so no backup runs at all. Set them on the service again.
+- not-expiring: a night older than the retention period plus two days is still stored in the backup bucket or in the vault, so the lifecycle rule on that bucket's backups/ folder is missing (backup bucket: BACKUP_KEEP_DAYS; vault: BACKUP_KEEP_DAYS minus the two-day copy window). The operator read of /api/gateway-status names which (backup.retention, backup.vault.retention).
 - unproven: the vault job (scripts/backup-vault.js, its own service) has not written its status object in time, the newest night in the vault is more than two days old, its last restore drill failed, no drill passed in 35 days, the vault could not be read, or the server's vault credential can write. The operator read of /api/gateway-status names which (backup.vault).
 
 Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backup] log line; POST /__operator/backup/run retries. Auto-closes when the word is ok.`;
@@ -1521,7 +1523,7 @@ This observer cannot dispatch the canary itself (it holds an issues-only credent
 ];
 
 const TWEET_QUEUE_BAD = new Set(["halted", "no_credentials", "refused", "held", "lost", "in_doubt"]);
-const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured", "unproven"]);
+const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured", "not-expiring", "unproven"]);
 const REDIS_PERSISTENCE_BAD = new Set(["off", "degraded"]);
 const DB_WORDS = new Set(["ok", "unreachable", "unconfigured", "unknown"]);
 // src/mpp-reconcile.js CATEGORIES: an issue body names only these.

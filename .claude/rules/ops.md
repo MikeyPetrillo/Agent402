@@ -295,8 +295,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 - **Backup retention and the vault:** the server never deletes a backup (its only DELETE is the probe's
   sentinel `backup-probe/delete-check.txt`). Retention is the bucket's lifecycle rule on the `backups/`
   folder at `BACKUP_KEEP_DAYS` (14), set by the operator in the bucket's settings; the run reads
-  `retention` (expiring, or not-expiring while a day past the rule is still stored) and `deleteRefused`
-  (the server's credential refused a DELETE) onto the operator view of `/api/gateway-status`. The storage
+  `retention` (expiring, or not-expiring while a day past the rule plus two days is still stored) and
+  `deleteRefused` (the server's credential refused a DELETE) onto the operator view of `/api/gateway-status`;
+  a `not-expiring` reading, here or for the vault's oldest night (`backup.vault.retention`), turns the public
+  `backup` word to `not-expiring`, which the heartbeat and the status probe page on, so a missing lifecycle
+  rule pages the same day (the published period depends on it). The storage
   offers a read and write credential and an optional read-only one per bucket, no write-only or
   no-delete one, no object lock and no versioning, so the server's credential can still delete: the
   vault is what keeps history out of its reach. Each complete night ends with its manifest
@@ -306,13 +309,15 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   no domain): `BACKUP_SOURCE_S3_*` is the backup bucket's READ-ONLY credential, `BACKUP_VAULT_S3_*`
   a second bucket's read and write one, plus `BACKUP_ENCRYPTION_KEY`. It copies each complete night the
   vault lacks from the last two days only (`COPY_WINDOW_DAYS`; each object held to its digest, the
-  manifest last; never deletes, never rewrites a night it holds), and every `BACKUP_DRILL_EVERY_DAYS` (30), or the night after a failed drill, restores the
-  newest vault night into a throwaway cluster it starts (initdb; a role without superuser rights; a
+  manifest last; never deletes, never rewrites a night it holds; never a night dated after today (UTC)), and every `BACKUP_DRILL_EVERY_DAYS` (30), or the night after a failed drill, restores the
+  newest vault night up to today into a throwaway cluster it starts (initdb; a role without superuser rights; a
   schema statement other than one CREATE TABLE or CREATE INDEX on the drill schema is refused) and
-  holds each table to the manifest's rows; it writes `status/latest.json` in the vault. The server
+  holds each table to the manifest's rows (a drill that restores no table fails). With `BACKUP_ENCRYPTION_KEY`
+  set, a manifest or a listed object without `.enc` is refused. It writes `status/latest.json` in the vault
+  (the newest night up to today and the oldest night held). The server
   holds only the vault's READ-ONLY credential (`BACKUP_VAULT_S3_*` on the agent402 service), reads that
   object hourly, probes once that its credential cannot write, and the backup word reads `unproven`
-  when the copy or the drill is not current (operator detail in `backup.vault`: copy, drill,
+  when the copy or the drill is not current, or the newest night is dated after today (operator detail in `backup.vault`: copy, drill,
   credential). The vault's own lifecycle rule on `backups/` is `BACKUP_KEEP_DAYS` minus the copy
   window (12): a copy's age counts from when it is written, so no vault copy outlives the period
   /privacy and /dpa publish for its night; a lifecycle rule deletes by age, so a backup outage longer than it

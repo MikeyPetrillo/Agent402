@@ -126,6 +126,9 @@ const ENTRIES = [
       "Operations: The server no longer deletes its own nightly backups: the stated retention period is kept by the storage's own expiry rule, so the server's storage credential has no reason to delete, and the only delete it sends is to a test object of its own that tells the operator whether its credential could delete at all.",
       "Operations: Each complete night's backup ends with a manifest of every part it stored, with its size, its SHA-256 digest and each database table's row count; a night that did not back up every table gets no manifest.",
       "Operations: On a server with a backup vault configured, a separate scheduled job, which can only read the backup storage, copies each complete night into a second store the server can only read, never deleting and never rewriting a night it holds; every month it restores the newest night into a throwaway database and checks every table against the manifest's row count. `backup` on /api/gateway-status reads `unproven` while that copy or its restore check is not current.",
+      "Operations: `backup` on /api/gateway-status reads `not-expiring` while a night older than the retention period is still stored in the backup storage or in the vault, so a missing expiry rule pages the same day.",
+      "Security: With an encryption key set, the vault job refuses a night whose manifest or any object it lists is not encrypted. It never copies or restores a night dated after today, a restore check that restores no table fails, and `backup` reads `unproven` while the vault's newest night is dated after today.",
+      "Privacy: /privacy, /dpa, /trust and /security say each backup copy is deleted by the storage's retention rule after the stated period. /dpa is dated 2026-12-16.",
     ],
   },
   {

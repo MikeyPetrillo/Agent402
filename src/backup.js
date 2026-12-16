@@ -462,6 +462,7 @@ export function parseVaultStatus(raw) {
   return {
     at: time(doc.at),
     newestDay: day(doc.newestDay),
+    oldestDay: day(doc.oldestDay),
     copyErrors: Number.isFinite(doc.copyErrors) ? Math.max(0, Math.floor(doc.copyErrors)) : 0,
     drill: drill ? { at: time(drill.at), day: day(drill.day), result: drill.result === "ok" ? "ok" : drill.result === "failed" ? "failed" : null } : null,
     lastDrillPassAt: time(doc.lastDrillPassAt),
@@ -497,7 +498,11 @@ export async function readVaultStatus({ now = Date.now(), force = false } = {}) 
  *  vault credential here), unread (not read yet, inside the grace), ok, or a
  *  fault: unreachable, missing (no status object), stale (the job has not
  *  written within BACKUP_VAULT_STALE_HOURS, or the newest night it holds is
- *  more than two days old), writable (the credential here can write).
+ *  more than two days old or dated after today), writable (the credential
+ *  here can write). retention: expiring, or not-expiring while the oldest
+ *  night the vault holds is past the same period the backup bucket is read
+ *  against (the vault's own lifecycle rule is missing); absent while the
+ *  job's status names no oldest night.
  *  drill: ok, failed (the last drill failed), overdue (no passing drill within
  *  BACKUP_DRILL_STALE_DAYS), none. */
 export function vaultWords(now = Date.now()) {
@@ -510,6 +515,10 @@ export function vaultWords(now = Date.now()) {
     : "ok";
   out.drill = drillWord;
   if (d) Object.assign(out, { at: d.at, newestDay: d.newestDay, lastDrillPassAt: d.lastDrillPassAt });
+  // The vault's copies are written at most COPY_WINDOW_DAYS after their night
+  // and expire BACKUP_KEEP_DAYS minus that window after they are written, so
+  // a vault night is held to the backup bucket's own period.
+  if (d?.oldestDay) out.retention = retentionWord([{ key: `backups/${d.oldestDay}/` }], { keepDays: cfg().keepDays, now });
   if (!vault.lastOkAt) {
     out.copy = now - vault.since > VAULT_UNREAD_GRACE_MS ? "unreachable" : "unread";
     return out;
@@ -519,8 +528,10 @@ export function vaultWords(now = Date.now()) {
   else if (vault.credential === false) out.copy = "writable";
   else {
     const twoDaysAgo = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+    const today = new Date(now).toISOString().slice(0, 10);
     const jobStale = !d.at || now - Date.parse(d.at) > vaultStaleHours() * 3600_000;
-    out.copy = jobStale || !d.newestDay || d.newestDay < twoDaysAgo ? "stale" : "ok";
+    // A newest night dated after today is no night the backup made: stale.
+    out.copy = jobStale || !d.newestDay || d.newestDay < twoDaysAgo || d.newestDay > today ? "stale" : "ok";
   }
   return out;
 }
@@ -615,7 +626,8 @@ function saveStatus() {
 export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...status, configured: backupConfigured(), encryptionKey: encKeyState(), vault: vaultWords() }; };
 
 // The backup alarm as one word, never a number (/api/gateway-status; the
-// heartbeat pages on held / failed / stale / unencrypted / unconfigured):
+// heartbeat pages on held / failed / stale / unencrypted / unconfigured /
+// not-expiring / unproven):
 //   off     BACKUP_S3_* not configured (a FREE_MODE boot, a self-host, any
 //           boot with no state database): nothing to page about
 //   unconfigured  BACKUP_S3_* not configured in production with a state
@@ -626,6 +638,10 @@ export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...s
 //           window plus slack), including none at all since configured
 //   unencrypted  BACKUP_ENCRYPTION_KEY unset in production (backupProduction):
 //           the runs succeed but every object goes up as plain gzip
+//   not-expiring  a night older than BACKUP_KEEP_DAYS plus two days is still
+//           stored in the backup bucket (the last run's retention reading)
+//           or in the vault (its oldest night): the storage's lifecycle rule
+//           that keeps the published retention period is missing
 //   unproven a vault is configured (BACKUP_VAULT_S3_*) and its copy or its
 //           monthly restore drill is not current: the job's status object is
 //           missing, older than BACKUP_VAULT_STALE_HOURS or holds no night
@@ -661,6 +677,7 @@ export function backupAlarmStatus(now = Date.now()) {
   const last = Date.parse(status.lastSuccess || "");
   if (!Number.isFinite(last) || now - last > staleMs) return "stale";
   if (keyState === "unset" && backupProduction()) return "unencrypted";
+  if (status.retention === "not-expiring" || (vaultConfigured() && vaultWords(now).retention === "not-expiring")) return "not-expiring";
   if (vaultUnproven(now)) return "unproven";
   return "ok";
 }

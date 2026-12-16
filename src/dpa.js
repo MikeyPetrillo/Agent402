@@ -22,7 +22,7 @@ import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-se
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
 
-export const DPA_DATE = "2026-11-30";
+export const DPA_DATE = "2026-12-16";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
 
@@ -94,7 +94,7 @@ records, logs, rate limits, analytics), we are an independent controller, as the
   none. Do not send special category data unless the tool needs it and you have a lawful basis.${formInboxDpaSubjects()}</li>
   <li><b>Duration:</b> in memory for the call, then deleted, except: short caches of identical calls (up to
   one day), memory data until you delete it or its time to live ends, and job and task results
-  for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted after ${backupKeepDays()} days.</li>
+  for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted by the storage's retention rule after ${backupKeepDays()} days.</li>
   <li><b>Instructions:</b> your calls and this addendum are your complete instructions. We process your data
   for no other purpose, never sell it, and never use it to train a model.</li>
 </ul>
@@ -160,7 +160,7 @@ the competent authority.</p>
 <ul>
   <li>Every connection is encrypted in transit (TLS, HSTS on every answer).</li>
   <li>The stores require credentials held only by the service; nightly backups are encrypted before upload and
-  deleted after ${backupKeepDays()} days.</li>
+  deleted by the storage's retention rule after ${backupKeepDays()} days.</li>
   <li>Operator access needs a token; a browser session ends after ${durationWords(opSessionIdleMs())} without use and ${durationWords(OP_SESSION_TTL_MS)} at most.</li>
   <li>Payments carry no card data to us; card details stay on the card processor's hosted page.</li>
   <li>Tool inputs are not written to logs (the one exception, the text of an <code>onchain-sql</code> query the

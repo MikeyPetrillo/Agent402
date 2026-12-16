@@ -101,8 +101,10 @@ on-chain proof of the payment (`src/payment-verify.js`).
 ## Backups and restore
 
 - `src/backup.js` writes an encrypted offsite backup nightly. The `backup` status word reads
-  `unencrypted` without the encryption key and `unconfigured` without the bucket settings in
-  production, and both page.
+  `unencrypted` without the encryption key, `unconfigured` without the bucket settings in
+  production, and `not-expiring` while a night past the retention period is still stored (the
+  storage's lifecycle rule on `backups/` is missing, on the backup bucket or the vault), and each
+  pages. The retention period is kept by those lifecycle rules, never by a delete from the server.
 - Restore with the app stopped: download the objects, then
   `node scripts/backup-restore.js --state-dir <day>/state` (the state database: schema first, then
   each table); a build that still keeps files on a volume also restores those with

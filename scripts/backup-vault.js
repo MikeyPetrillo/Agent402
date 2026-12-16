@@ -18,22 +18,29 @@
 //      last COPY_WINDOW_DAYS (2): a copy's age counts from when it is
 //      written, so with the vault's lifecycle rule at BACKUP_KEEP_DAYS minus
 //      that window no vault copy outlives the published period of the night
-//      it copies. Every object the manifest lists is read, held
+//      it copies, and never a night dated after today (UTC): a night named
+//      for a later day is no night the backup has made yet. Every object the
+//      manifest lists is read, held
 //      to its recorded size and SHA-256, and written under the same key; the
 //      manifest goes last. A night the vault already holds (its manifest is
 //      there) is never written again, and this job never deletes anything.
 //   2. Drill, when due (no passing drill within BACKUP_DRILL_EVERY_DAYS (30),
-//      the last drill failed, or --drill): the newest night in the vault is
-//      read back, every object held to its digest, decrypted and gunzipped,
+//      the last drill failed, or --drill): the newest night in the vault up
+//      to today (UTC) is read back, every object held to its digest, decrypted and gunzipped,
 //      and its state tables restored into a throwaway Postgres cluster this
 //      job starts in a temp directory (initdb, a loopback port, removed
 //      after). The restore runs as a role without superuser rights, and every
 //      schema statement must be one CREATE TABLE or CREATE INDEX on the drill
 //      schema, so a tampered backup cannot run a program or reach this job's
-//      credentials. Each table must hold the row count the manifest records.
+//      credentials. Each table must hold the row count the manifest records,
+//      and a drill that restored no table at all fails.
+//   With an encryption key set, a night whose manifest or any listed object
+//   is not encrypted (.enc) is refused: whoever can write the backup bucket
+//   cannot stand a plain night in for the encrypted one.
 //   3. Status: status/latest.json in the vault (no counts, no names beyond
-//      table names that failed): the time, the newest night held, the nights
-//      copied, the copy errors, the last drill and the last passing drill.
+//      table names that failed): the time, the newest night held up to
+//      today, the oldest night held, the nights copied, the copy errors,
+//      the last drill and the last passing drill.
 //      The server reads it with the vault's read-only credential and its
 //      backup word reads unproven when it is not current.
 // Exit code 0 when every step passed, 1 otherwise (the platform shows the run
@@ -102,10 +109,21 @@ export function completeNights(objects) {
   return out;
 }
 
-/** Read and check a night's manifest: its day, and every key it lists inside that night. */
+/** The newest night a listing holds that is dated today (UTC) or earlier,
+ *  or null: a night named for a later day is never copied, drilled or
+ *  reported as the newest. */
+export function newestNightUpTo(nights, now = Date.now()) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  return [...nights.keys()].filter((d) => DAY_RE.test(d) && d <= today).sort().pop() || null;
+}
+
+/** Read and check a night's manifest: its day, and every key it lists inside
+ *  that night. With an encryption key set, the manifest and every object it
+ *  lists must be encrypted (.enc). */
 export function checkedManifest(buf, manifestKey, encKey) {
   if (buf.length > MANIFEST_MAX_BYTES) throw new Error("manifest too large");
   const day = MANIFEST_RE.exec(manifestKey)?.[1];
+  if (encKey && !manifestKey.endsWith(".enc")) throw new Error("an unencrypted manifest is refused while the backup is encrypted");
   const doc = readManifest(buf, encKey, { encrypted: manifestKey.endsWith(".enc") });
   if (doc.day !== day) throw new Error(`manifest names ${doc.day}, not ${day}`);
   if (doc.objects.length > MANIFEST_MAX_OBJECTS) throw new Error("manifest lists too many objects");
@@ -114,6 +132,7 @@ export function checkedManifest(buf, manifestKey, encKey) {
     if (!OBJECT_KEY_RE.test(key) || !key.startsWith(`backups/${day}/`) || key.includes("..") || MANIFEST_RE.test(key)) throw new Error(`manifest lists a key outside its night: ${key.slice(0, 80)}`);
     if (!Number.isSafeInteger(o.bytes) || o.bytes < 0 || !/^[0-9a-f]{64}$/.test(String(o.sha256))) throw new Error(`manifest entry ${key} has no size or digest`);
     if (o.rows !== undefined && (!Number.isSafeInteger(o.rows) || o.rows < 0)) throw new Error(`manifest entry ${key} has a bad row count`);
+    if (encKey && !key.endsWith(".enc")) throw new Error(`manifest lists an unencrypted object while the backup is encrypted: ${key.slice(0, 80)}`);
   }
   return doc;
 }
@@ -235,10 +254,10 @@ export async function drillRestore({ dir, doc, encKey, url }) {
   }
 }
 
-/** Run the drill on the newest night in the vault. */
-export async function runDrill({ vault, encKey, pgBin = "", log = console.log }) {
+/** Run the drill on the newest night in the vault dated today (UTC) or earlier. */
+export async function runDrill({ vault, encKey, pgBin = "", now = Date.now(), log = console.log }) {
   const nights = completeNights(await listAll("backups/", { bucket: vault }));
-  const day = [...nights.keys()].sort().pop();
+  const day = newestNightUpTo(nights, now);
   if (!day) throw new Error("the vault holds no complete night");
   const manifestKey = nights.get(day);
   const raw = await getObject(manifestKey, { bucket: vault });
@@ -260,7 +279,8 @@ export async function runDrill({ vault, encKey, pgBin = "", log = console.log })
     cluster = await startDrillCluster({ pgBin });
     const r = await drillRestore({ dir, doc, encKey, url: cluster.url });
     log(`[backup-vault] drill ${day}: ${r.tables} state table(s), ${r.mismatches.length} mismatch(es)${r.mismatches.length ? `: ${r.mismatches.join(", ")}` : ""}`);
-    return { day, ...r, ok: r.mismatches.length === 0 };
+    // A drill that restored no table proves nothing about the night.
+    return { day, ...r, ok: r.tables > 0 && r.mismatches.length === 0 };
   } finally {
     cluster?.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -280,16 +300,22 @@ export async function runVaultJob({ env = process.env, now = Date.now(), drill: 
   const copied = [];
   if (copy) {
     const cutoff = new Date(now - COPY_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const today = new Date(now).toISOString().slice(0, 10);
     const inSource = completeNights(await listAll("backups/", { bucket: c.source }));
     const inVault = completeNights(await listAll("backups/", { bucket: c.vault }));
-    const due = [...inSource.keys()].filter((d) => DAY_RE.test(d) && d >= cutoff && !inVault.has(d)).sort().reverse().slice(0, c.maxDaysPerRun);
+    const due = [...inSource.keys()].filter((d) => DAY_RE.test(d) && d >= cutoff && d <= today && !inVault.has(d)).sort().reverse().slice(0, c.maxDaysPerRun);
     for (const day of due) {
       try { const r = await copyNight({ source: c.source, vault: c.vault, encKey: c.encKey, manifestKey: inSource.get(day) }); copied.push(day); log(`[backup-vault] copied ${day}: ${r.objects} object(s)`); }
       catch (e) { copyErrors++; log(`[backup-vault] copy ${day} failed: ${String(e?.message || e).slice(0, 200)}`); }
     }
   }
   const vaultNights = completeNights(await listAll("backups/", { bucket: c.vault }));
-  const newestDay = [...vaultNights.keys()].sort().pop() || null;
+  const newestDay = newestNightUpTo(vaultNights, now);
+  // The oldest night still held: the server reads from it whether the
+  // vault's own lifecycle rule is in place (src/backup.js vaultWords).
+  const oldestDay = [...vaultNights.keys()].filter((d) => DAY_RE.test(d)).sort()[0] || null;
+  const ahead = [...vaultNights.keys()].filter((d) => newestDay === null || d > newestDay).length;
+  if (ahead) log(`[backup-vault] ${ahead} night(s) in the vault dated after today are ignored`);
 
   const lastPass = Date.parse(prev?.lastDrillPassAt || "");
   const drillDue = drillMode === "force" || drillMode !== "skip" && (!Number.isFinite(lastPass) || now - lastPass >= c.drillEveryDays * 86_400_000 || prev?.drill?.result === "failed");
@@ -298,7 +324,7 @@ export async function runVaultJob({ env = process.env, now = Date.now(), drill: 
   if (drillDue) {
     const at = new Date(now).toISOString();
     try {
-      const r = await runDrill({ vault: c.vault, encKey: c.encKey, pgBin: c.pgBin, log });
+      const r = await runDrill({ vault: c.vault, encKey: c.encKey, pgBin: c.pgBin, now, log });
       drill = { at, day: r.day, result: r.ok ? "ok" : "failed", tables: r.tables, mismatches: r.mismatches.slice(0, 50) };
       if (r.ok) { lastDrillPassAt = at; lastDrillPassDay = r.day; }
     } catch (e) {
@@ -306,7 +332,7 @@ export async function runVaultJob({ env = process.env, now = Date.now(), drill: 
       log(`[backup-vault] drill failed: ${drill.error}`);
     }
   }
-  const status = { format: VAULT_STATUS_FORMAT, at: new Date(now).toISOString(), newestDay, copied, copyErrors, drill, lastDrillPassAt, lastDrillPassDay };
+  const status = { format: VAULT_STATUS_FORMAT, at: new Date(now).toISOString(), newestDay, oldestDay, copied, copyErrors, drill, lastDrillPassAt, lastDrillPassDay };
   await putObject(VAULT_STATUS_KEY, Buffer.from(JSON.stringify(status)), { bucket: c.vault });
   const ok = copyErrors === 0 && (!drillDue || drill?.result === "ok");
   log(`[backup-vault] ${ok ? "OK" : "ATTENTION"} newest=${newestDay || "none"} copied=${copied.length} copyErrors=${copyErrors} drill=${drillDue ? drill?.result : "not due"}`);

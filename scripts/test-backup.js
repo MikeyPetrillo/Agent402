@@ -163,6 +163,7 @@ ok(objects.has("unrelated/keep.txt"), "foreign keys outside backups/ untouched")
   const deletes = requests.filter((r) => r.method === "DELETE");
   ok(deletes.length === 1 && deletes.every((r) => r.key === DELETE_PROBE_KEY) && DELETE_PROBE_KEY.startsWith("backup-probe/"), `the only DELETE the run sends is the probe's sentinel key, outside backups/ (${deletes.map((r) => r.key).join(", ")})`);
   ok(run1.retention === "not-expiring" && backupStatus().retention === "not-expiring", `a day past keepDays still stored reads retention not-expiring (${run1.retention})`);
+  ok(backupAlarmStatus() === "not-expiring" && backupGatewayStatus().status === "not-expiring", `...and the public backup word reads not-expiring, which both observers page on (${backupAlarmStatus()})`);
   ok(backupStatus().deleteRefused === false && backupGatewayStatus({ full: true }).deleteRefused === false, "a credential the bucket lets delete reads deleteRefused false on the operator view");
   ok(!("deleteRefused" in backupGatewayStatus()) && !("retention" in backupGatewayStatus()) && Object.keys(backupGatewayStatus()).join() === "status", "the public entry is the one word");
   ok(!objects.has(DELETE_PROBE_KEY), "the sentinel is gone after an allowed delete");
@@ -194,7 +195,7 @@ ok(objects.has("unrelated/keep.txt"), "foreign keys outside backups/ untouched")
   const r2 = await runBackup({ log: () => {} });
   ok(r2.ok === true && r2.retention === "expiring", `with nothing past keepDays stored, retention reads expiring (${r2.retention})`);
 }
-ok(backupAlarmStatus() === "ok", "after a clean run the alarm word is ok");
+ok(backupAlarmStatus() === "ok", "after a clean run the alarm word is ok (the control: once the lifecycle rule removed the old day, retention reads expiring and the word is ok)");
 ok(backupAlarmStatus(Date.now() + 27 * 3600_000) === "stale", "27 h after the last success the alarm word is stale");
 ok(backupAlarmStatus(Date.now() + 25 * 3600_000) === "ok", "25 h after it, still ok");
 
@@ -420,9 +421,9 @@ ok(stateAfterRun1.every((k) => run2Puts.includes(k)) && new Set(run2Puts).size =
   const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
   const leg = hb.slice(hb.indexOf("Offsite backup check"), hb.indexOf("Offsite backup check") + 3000);
   ok(/\.backup\.status/.test(leg), "the heartbeat reads backup.status");
-  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|unproven\) sleep 30; WORD=\$\(read_bk\)/.test(leg), "...re-reads once before paging");
+  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|not-expiring\|unproven\) sleep 30; WORD=\$\(read_bk\)/.test(leg), "...re-reads once before paging");
   ok(/TITLE="Scheduled check needs review: offsite-backup"/.test(leg) && !/BACKUP_S3_/.test(leg), "...the issue is the neutral title and names no bucket variable");
-  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|unproven\)\n\s+if \[ -z "\$OPEN" \]; then\n\s+node scripts\/check-issue\.js --title "\$TITLE"/.test(leg) && /ok\)\n\s+if \[ -n "\$OPEN" \]; then\n\s+gh issue close/.test(leg), "...opens an issue on held/failed/stale/unencrypted/unconfigured/unproven and closes it on ok");
+  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|not-expiring\|unproven\)\n\s+if \[ -z "\$OPEN" \]; then\n\s+node scripts\/check-issue\.js --title "\$TITLE"/.test(leg) && /ok\)\n\s+if \[ -n "\$OPEN" \]; then\n\s+gh issue close/.test(leg), "...opens an issue on held/failed/stale/unencrypted/unconfigured/not-expiring/unproven and closes it on ok");
 }
 
 db.close();

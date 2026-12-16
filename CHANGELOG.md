@@ -54,6 +54,18 @@ Operations:
   throwaway database and checks every table against the manifest's row
   count. `backup` on /api/gateway-status reads `unproven` while that copy or
   its restore check is not current.
+- `backup` on /api/gateway-status reads `not-expiring` while a night older
+  than the retention period is still stored in the backup storage or in the
+  vault, so a missing expiry rule pages the same day.
+Security:
+- With an encryption key set, the vault job refuses a night whose manifest or
+  any object it lists is not encrypted. It never copies or restores a night
+  dated after today, a restore check that restores no table fails, and
+  `backup` reads `unproven` while the vault's newest night is dated after
+  today.
+Privacy:
+- /privacy, /dpa, /trust and /security say each backup copy is deleted by the
+  storage's retention rule after the stated period. /dpa is dated 2026-12-16.
 
 ### 2026-12-16 (Operator sign-in)
 Security:
