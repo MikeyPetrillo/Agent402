@@ -116,7 +116,9 @@ const plantNight = (d, { tamper = false } = {}) => {
   const obj = bk.encryptBackupBuffer(gzipSync(Buffer.from(`night ${d}`)), key);
   const okey = `backups/${d}/notes.json.gz.enc`;
   const sha = createHash("sha256").update(obj).digest("hex");
-  store.src.set(okey, tamper ? Buffer.concat([obj, Buffer.from("x")]) : obj);
+  // Tampered: one byte changed, the size kept, so only the digest can tell.
+  const changed = Buffer.from(obj); changed[changed.length - 1] ^= 1;
+  store.src.set(okey, tamper ? changed : obj);
   const man = { format: bk.MANIFEST_FORMAT, day: d, at: new Date().toISOString(), encrypted: true, objects: [{ key: okey, bytes: obj.length, sha256: sha }] };
   store.src.set(bk.manifestKey(d, true), bk.encryptBackupBuffer(gzipSync(Buffer.from(JSON.stringify(man))), key));
   return okey;
