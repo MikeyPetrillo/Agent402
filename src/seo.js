@@ -1108,7 +1108,7 @@ export function llmsTxt(baseUrl, catalog) {
     // (platform pages too) are paths on the Base URL.
     // The Start here line names Grok Build alone: the platform link below it
     // carries the former name, and /llms-full.txt keeps both on this line.
-    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Start here\]\([^)]*\): [^\n]*Grok Build) \(formerly Cursor\)/m, "$1").split("\n").filter((l) => !/^\s+- Grok Build \(formerly Cursor\): /.test(l)).map(onBase).join("\n");
+    if (name === "Connect via MCP") return shortPlatforms(shortHosts(full.slice(start, end).join("\n").trimEnd())).replace(/^(- \[Start here\]\([^)\n]*\): [^\n]*Grok Build) \(formerly Cursor\)/m, "$1").split("\n").filter((l) => !/^\s+- Grok Build \(formerly Cursor\): /.test(l)).map(onBase).join("\n");
     if (name !== "Key machine surfaces") return full.slice(start, end).join("\n").trimEnd();
     // The seller pages close the section as one line after the list (the list
     // itself mirrors /llms-full.txt's); its "Sell to agents" section says what
