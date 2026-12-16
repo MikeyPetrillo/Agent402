@@ -4,10 +4,13 @@
 //   node scripts/test-refused-credential-throttle.js
 //
 // One REAL server in paid mode (TRUST_PROXY_HOPS=1, so X-Forwarded-For names
-// the client) against a stub facilitator that verifies the funded wallets and
-// refuses every other signer as unfunded, counting each /verify. Payments are
-// real EIP-3009 signatures (viem) over the 402's own accept.
-//   1. junk on one address (a signature by another key than `from`): each is
+// the client) against a stub facilitator that checks each signature (a
+// contract wallet's against nothing, as EIP-1271 code would accept it),
+// refuses an expired window, verifies the funded wallets and refuses every
+// other signer as unfunded, counting each /verify; one wallet's verify and
+// another's settle can be made to fail as an outage. Payments are real
+// EIP-3009 signatures (viem) over the 402's own accept.
+//   1. junk on one address (an authorization to another payee): each is
 //      answered the route's 402 with its reason as the hint and no verify,
 //      until the address's budget is spent, then 429; the verify count stays
 //      flat throughout;
@@ -19,17 +22,28 @@
 //      the same wallet from another address is still 429 (keyed on the
 //      wallet), and another wallet on the same address is served;
 //   4. controls: X-PAYMENT junk counts on the address like PAYMENT-SIGNATURE
-//      junk, an expired or misaddressed authorization is invalid locally, the
-//      refused address's unpaid price check still reads its quote, and an MPP
-//      credential (no local check here) keeps its behavior from before (never
-//      counted on a catalog route).
+//      junk, a validAfter ahead of now is invalid locally, an expired
+//      authorization is not (it reaches the facilitator, which refuses it),
+//      the refused address's unpaid price check still reads its quote, and an
+//      MPP credential (no local check here) keeps its behavior from before
+//      (never counted on a catalog route);
+//   5. the metered tier reads payments by the same rule;
+//   6. a 65-byte signature that does not recover to `from` (a contract
+//      wallet's) is never refused or counted here: it reaches the facilitator
+//      and is served and settled when the facilitator accepts it, past the
+//      address budget; one by another key for a plain wallet reaches the
+//      facilitator too, which refuses it;
+//   7. a facilitator outage at verify, and a settle that fails, repeated past
+//      the budget never read 429 for the wallet, which is served once the
+//      facilitator answers again (control: section 3's unfunded wallet);
+//   8. amounts compare as numbers ("010000" is 10000).
 // The figures are read from the source (METERED_UNPAID_QUOTES_*), never typed.
 import "./lib/offline-stores.js";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
-import { localSignatureCheckOn, EXPIRED_GRACE_SEC } from "../src/refused-credential-gate.js";
+import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode } from "../src/refused-credential-gate.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -39,18 +53,44 @@ console.log(`# cap: refused payment credentials per address = ${N}/min (src/unpa
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const wallet = () => privateKeyToAccount(generatePrivateKey());
-const BUYER = wallet(), BUYER2 = wallet(), UNFUNDED = wallet(), OTHER = wallet();
-const FUNDED = new Set([BUYER.address, BUYER2.address].map((a) => a.toLowerCase()));
+const { verifyTypedData } = await import("viem");
+const BUYER = wallet(), BUYER2 = wallet(), UNFUNDED = wallet(), OTHER = wallet(), FLAKY = wallet(), SETTLE_DOWN = wallet();
+// A contract wallet (EIP-1271): an address with no key, whose owner OTHER signs.
+const CONTRACT = `0x${randomBytes(20).toString("hex")}`;
+const FUNDED = new Set([BUYER.address, BUYER2.address, FLAKY.address, SETTLE_DOWN.address, CONTRACT].map((a) => a.toLowerCase()));
+const CONTRACTS = new Set([CONTRACT.toLowerCase()]);
+const outage = { verify: false, settle: false };
+const SIG_TYPES = { TransferWithAuthorization: [
+  { name: "from", type: "address" }, { name: "to", type: "address" }, { name: "value", type: "uint256" },
+  { name: "validAfter", type: "uint256" }, { name: "validBefore", type: "uint256" }, { name: "nonce", type: "bytes32" },
+] };
+/** The facilitator's own signature check: a contract wallet's code accepts its owner's signature. */
+const signatureHolds = async (p) => {
+  const auth = p?.payload?.authorization, acc = p?.accepted;
+  if (CONTRACTS.has(String(auth?.from || "").toLowerCase())) return true;
+  try {
+    return await verifyTypedData({ address: auth.from, domain: { name: acc.extra.name, version: acc.extra.version, chainId: 8453, verifyingContract: acc.asset }, types: SIG_TYPES, primaryType: "TransferWithAuthorization", message: { ...auth, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore) }, signature: p.payload.signature });
+  } catch { return false; }
+};
 let verifies = 0, settles = 0;
 const fac = createServer((req, res) => {
-  let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
+  let body = ""; req.on("data", (c) => (body += c)); req.on("end", async () => {
     const reply = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
-    let auth = null; try { auth = JSON.parse(body)?.paymentPayload?.payload?.authorization || null; } catch { /* */ }
-    const good = FUNDED.has(String(auth?.from || "").toLowerCase());
+    let pp = null; try { pp = JSON.parse(body)?.paymentPayload || null; } catch { /* */ }
+    const auth = pp?.payload?.authorization || null;
+    const from = String(auth?.from || "").toLowerCase();
+    const good = FUNDED.has(from);
     if (req.url === "/supported") return reply(200, { kinds: [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }], extensions: [], signers: {} });
-    if (req.url === "/verify") { verifies++; return reply(200, good ? { isValid: true, payer: auth.from } : { isValid: false, invalidReason: "insufficient_funds", payer: auth?.from }); }
+    if (req.url === "/verify") {
+      verifies++;
+      if (outage.verify && from === FLAKY.address.toLowerCase()) { res.writeHead(503, { "content-type": "text/plain" }); return res.end("service unavailable"); }
+      if (!(await signatureHolds(pp))) return reply(200, { isValid: false, invalidReason: "invalid_exact_evm_payload_signature", payer: auth?.from });
+      if (Number(auth?.validBefore) <= Math.floor(Date.now() / 1000)) return reply(200, { isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_valid_before", payer: auth?.from });
+      return reply(200, good ? { isValid: true, payer: auth.from } : { isValid: false, invalidReason: "insufficient_funds", payer: auth?.from });
+    }
     if (req.url === "/settle") {
       settles++;
+      if (outage.settle && from === SETTLE_DOWN.address.toLowerCase()) { res.writeHead(500, { "content-type": "text/plain" }); return res.end("internal error"); }
       if (!good) return reply(200, { success: false, errorReason: "invalid", transaction: "", network: "eip155:8453", payer: auth?.from });
       return reply(200, { success: true, transaction: "0x" + createHash("sha256").update(String(auth.nonce)).digest("hex"), network: "eip155:8453", payer: auth.from });
     }
@@ -97,17 +137,18 @@ try {
   const accept = (req402.accepts || []).find((a) => a.network === "eip155:8453" && a.extra?.name && !a.extra?.verifyingContract);
   ok(Boolean(accept), `the quote offers exact on Base under the token's own domain (${accept?.extra?.name} ${accept?.extra?.version})`);
   /** A payment for the accept, signed by `signer` on behalf of `as` (another key than `from` is junk). */
-  const payment = async (signer, { as = signer.address, to = accept.payTo, validBefore = nowSec() + 300 } = {}) => {
-    const authorization = { from: as, to, value: String(accept.amount), validAfter: "0", validBefore: String(validBefore), nonce: `0x${randomBytes(32).toString("hex")}` };
+  const payment = async (signer, { as = signer.address, to = accept.payTo, validBefore = nowSec() + 300, validAfter = 0 } = {}) => {
+    const authorization = { from: as, to, value: String(accept.amount), validAfter: String(validAfter), validBefore: String(validBefore), nonce: `0x${randomBytes(32).toString("hex")}` };
     const signature = await signer.signTypedData({
       domain: { name: accept.extra.name, version: accept.extra.version, chainId: 8453, verifyingContract: accept.asset },
       types: TYPES, primaryType: "TransferWithAuthorization",
-      message: { ...authorization, value: BigInt(authorization.value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) },
+      message: { ...authorization, value: BigInt(authorization.value), validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
     });
     return Buffer.from(JSON.stringify({ x402Version: 2, resource: accept.resource, accepted: accept, payload: { signature, authorization } })).toString("base64");
   };
   const send = async (ip, headers) => readBody(await fetch(`${B}${TOOL}`, { headers: { ...xff(ip), ...headers } }));
-  const junk = () => payment(OTHER, { as: BUYER.address });
+  // Junk no facilitator could settle: an authorization to another payee.
+  const junk = () => payment(BUYER, { to: OTHER.address });
   /** Send `make()` from `ip` until a 429 or `max` tries. */
   const until429 = async (ip, make, max) => {
     const codes = [];
@@ -123,7 +164,7 @@ try {
   const J = "203.0.113.71";
   const v0 = verifies;
   const first = await send(J, { "payment-signature": await junk() });
-  ok(first.status === 402 && first.json_?.reason === "invalid_exact_evm_payload_signature" && /recover/.test(first.json_?.hint || "") && first.headers.get("payment-required"), `a signature by another key than from: the route's 402 with its reason and hint (${first.status} ${first.json_?.reason})`);
+  ok(first.status === 402 && first.json_?.reason === "invalid_exact_evm_payload_recipient_mismatch" && /payTo/.test(first.json_?.hint || "") && first.headers.get("payment-required"), `an authorization to another payee: the route's 402 with its reason and hint (${first.status} ${first.json_?.reason})`);
   const r1 = await until429(J, () => junk().then((h) => ({ "payment-signature": h })), N + 5);
   ok(r1.at === N && r1.codes.slice(0, -1).every((c) => c === 402), `junk PAYMENT-SIGNATURE: ${N} answered 402 in all, then 429 (at ${r1.at} after the first)`);
   ok(Number(r1.res?.headers.get("retry-after")) >= 1 && /refused payment credentials from this address/.test(r1.res?.json_?.error || ""), "the 429 names its wait and the address");
@@ -155,11 +196,10 @@ try {
   const r4 = await until429("203.0.113.74", () => junk().then((h) => ({ "x-payment": h })), N + 5);
   ok(r4.at === N + 1, `junk X-PAYMENT: 429 at ${r4.at} (${N} refused first)`);
   const v3 = verifies;
-  const expired = await send("203.0.113.75", { "payment-signature": await payment(BUYER, { validBefore: nowSec() - EXPIRED_GRACE_SEC - 10 }) });
-  ok(expired.status === 402 && expired.json_?.reason === "invalid_exact_evm_payload_authorization_valid_before", `an authorization expired longer than the re-send grace is invalid locally (${expired.json_?.reason})`);
-  const misaddressed = await send("203.0.113.75", { "payment-signature": await payment(BUYER, { to: OTHER.address }) });
-  ok(misaddressed.status === 402 && misaddressed.json_?.reason === "invalid_exact_evm_payload_recipient_mismatch", `an authorization to another payee is invalid locally (${misaddressed.json_?.reason})`);
-  ok(verifies === v3, `neither reached the facilitator (verifies ${v3} -> ${verifies})`);
+  const early = await send("203.0.113.75", { "payment-signature": await payment(BUYER, { validAfter: nowSec() + 3600 }) });
+  ok(early.status === 402 && early.json_?.reason === "invalid_exact_evm_payload_authorization_valid_after" && verifies === v3, `control: an authorization valid only from an hour ahead is invalid locally, with no verify (${early.json_?.reason}; verifies ${v3} -> ${verifies})`);
+  const expired = await send("203.0.113.75", { "payment-signature": await payment(BUYER, { validBefore: nowSec() - 3600 }) });
+  ok(expired.status === 402 && verifies === v3 + 1, `an authorization that expired an hour ago is not refused here: it reaches the facilitator, which refuses it (${expired.status}; verifies ${v3} -> ${verifies})`);
   const v1Alias = (h) => { const d = JSON.parse(Buffer.from(h, "base64").toString("utf8")); d.accepted = { ...d.accepted, maxAmountRequired: d.accepted.amount }; delete d.accepted.amount; return Buffer.from(JSON.stringify(d), "utf8").toString("base64"); };
   const s2 = settles;
   const aliased = await send("203.0.113.77", { "payment-signature": v1Alias(await payment(BUYER)) });
@@ -178,19 +218,58 @@ try {
     const macc = (mreq?.accepts || []).find((a) => a.network === "eip155:8453" && a.extra?.name && !a.extra?.verifyingContract);
     ok(q.status === 402 && Boolean(macc), `the metered tier quotes its price (${q.status})`);
     if (macc) {
-      const mpay = async (signer, as = signer.address) => {
-        const authorization = { from: as, to: macc.payTo, value: String(macc.amount), validAfter: "0", validBefore: String(nowSec() + 300), nonce: `0x${randomBytes(32).toString("hex")}` };
+      const mpay = async (signer, as = signer.address, to = macc.payTo) => {
+        const authorization = { from: as, to, value: String(macc.amount), validAfter: "0", validBefore: String(nowSec() + 300), nonce: `0x${randomBytes(32).toString("hex")}` };
         const signature = await signer.signTypedData({ domain: { name: macc.extra.name, version: macc.extra.version, chainId: 8453, verifyingContract: macc.asset }, types: TYPES, primaryType: "TransferWithAuthorization", message: { ...authorization, value: BigInt(authorization.value), validAfter: 0n, validBefore: BigInt(authorization.validBefore) } });
         return Buffer.from(JSON.stringify({ x402Version: 2, resource: macc.resource, accepted: macc, payload: { signature, authorization } })).toString("base64");
       };
       const M = "203.0.113.81";
       const vm = verifies;
       const codes = [];
-      for (let i = 0; i < N + 1; i++) codes.push((await post(M, { "payment-signature": await mpay(OTHER, BUYER.address) })).status);
+      for (let i = 0; i < N + 1; i++) codes.push((await post(M, { "payment-signature": await mpay(BUYER, BUYER.address, OTHER.address) })).status);
       ok(codes[N] === 429 && codes.slice(0, N).every((c) => c !== 429) && verifies === vm, `metered junk: ${N} refused with no verify, then 429 (${[...new Set(codes)].join(",")}; verifies ${vm} -> ${verifies})`);
       const valid = await post(M, { "payment-signature": await mpay(BUYER2) });
       ok(valid.status !== 429 && verifies === vm + 1, `a valid payment from that address on the metered tier is not refused by the address count: it reaches the facilitator (${valid.status}; verifies ${vm} -> ${verifies})`);
     }
+  }
+
+  // 6. A contract wallet's signature (65 bytes, not recovering to `from`).
+  {
+    const C = "203.0.113.91";
+    const v = verifies, st = settles;
+    const codes = [];
+    for (let i = 0; i < N + 2; i++) codes.push((await send(C, { "payment-signature": await payment(OTHER, { as: CONTRACT }) })).status);
+    ok(codes.every((c) => c === 200) && verifies === v + N + 2 && settles === st + N + 2, `a contract wallet's 65-byte signature that does not recover to from reaches the facilitator and is served and settled each time, past the address budget (${[...new Set(codes)].join(",")}; verifies +${verifies - v}, settles +${settles - st})`);
+    const v2b = verifies;
+    const forged = await send("203.0.113.92", { "payment-signature": await payment(OTHER, { as: BUYER2.address }) });
+    ok(forged.status === 402 && verifies === v2b + 1, `control: another key's signature for a plain wallet is left to the facilitator, which refuses it (${forged.status} ${forged.json_?.reason || ""}; verifies +${verifies - v2b})`);
+  }
+
+  // 7. Refusals the buyer did not cause are never counted against the payer.
+  {
+    outage.verify = true;
+    const r = await until429("203.0.113.93", () => payment(FLAKY).then((h) => ({ "payment-signature": h })), N + 5);
+    outage.verify = false;
+    ok(r.at === null && r.codes.every((c) => c !== 200), `a facilitator outage at verify, ${N + 5} times for one wallet, never reads 429 (${[...new Set(r.codes)].join(",")})`);
+    const back = await send("203.0.113.93", { "payment-signature": await payment(FLAKY) });
+    ok(back.status === 200, `the funded wallet is served once the facilitator answers again (${back.status})`);
+    outage.settle = true;
+    const s = await until429("203.0.113.94", () => payment(SETTLE_DOWN).then((h) => ({ "payment-signature": h })), N + 5);
+    outage.settle = false;
+    ok(s.at === null && s.codes.every((c) => c !== 200), `a settle that fails, ${N + 5} times for one wallet, never reads 429 (${[...new Set(s.codes)].join(",")})`);
+    const back2 = await send("203.0.113.94", { "payment-signature": await payment(SETTLE_DOWN) });
+    ok(back2.status === 200, `that wallet is served once settlement works again (${back2.status})`);
+    ok(["insufficient_funds", "invalid_exact_evm_payload_signature", "invalid_exact_evm_payload_authorization_valid_before", "invalid_exact_evm_payload_recipient_mismatch"].every(buyerCausedRefusalCode)
+      && !["settlement_unconfirmed", "settle_mark_failed", "resend_limit_reached", "timeout", "network_error", "unexpected_verify_error", "duplicate_authorization", "invalid_network", ""].some(buyerCausedRefusalCode),
+      "the payer count reads buyer verdicts only (funds, signature, window, payee) and never a settle, outage, hook, resend or in-flight code");
+  }
+
+  // 8. Amounts compare as numbers.
+  {
+    const p = (value, amount) => Buffer.from(JSON.stringify({ x402Version: 2, accepted: { ...accept, amount }, payload: { signature: `0x${"11".repeat(65)}`, authorization: { from: BUYER.address, to: accept.payTo, value, validAfter: "0", validBefore: String(nowSec() + 300), nonce: `0x${"22".repeat(32)}` } } })).toString("base64");
+    const read = (value, amount) => readX402Payment(p(value, amount), { payToFor: () => accept.payTo, checkSignature: false }).kind;
+    ok(read(String(accept.amount), `0${accept.amount}`) === "unchecked" && read(`00${accept.amount}`, String(accept.amount)) === "unchecked", `an amount with leading zeros is the same amount (${read(String(accept.amount), `0${accept.amount}`)})`);
+    ok(read(String(BigInt(accept.amount) + 1n), String(accept.amount)) === "invalid", "control: a different amount is invalid locally");
   }
 } catch (e) {
   ok(false, `unexpected error: ${e?.stack || e}`);

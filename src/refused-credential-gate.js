@@ -6,30 +6,42 @@
 // no network call, and sorts it three ways:
 //
 //   invalid    an EVM `exact` authorization (EIP-3009 TransferWithAuthorization
-//              under the token's own domain, a 65-byte signature) that fails a
-//              local check: its fields, the payee (the accept's payTo and the
-//              route's own, payToForRoute), the amount against its accept, the
-//              validity window, or the signature, which must recover to
-//              `authorization.from`. It could not be a real payment: its
-//              headers are removed before any gate reads them, so the paywall
-//              answers its ordinary 402 (with the reason as the hint) and no
-//              facilitator is asked. It is counted against the client address,
-//              and past that address's budget such a header reads 429.
-//   valid      an authorization that passes every local check. The address
-//              count never refuses it. When the payment is then refused (a
-//              final 401 or 402: the facilitator would not verify or settle
-//              it) it is counted against the PAYER (`authorization.from`, which
-//              only its key can sign for), and past that wallet's budget its
-//              next payment reads 429: one wallet's unfunded retries are slowed
-//              and nobody else's.
+//              under the token's own domain, a 65-byte signature) that no
+//              facilitator could settle, for a reason the buyer caused: its
+//              fields, the payee (the accept's payTo and the route's own,
+//              payToForRoute), the amount against its accept (as numbers), or
+//              a validAfter still ahead of now. Its headers are removed before
+//              any gate reads them, so the paywall answers its ordinary 402
+//              (with the reason as the hint) and no facilitator is asked. It
+//              is counted against the client address, and past that address's
+//              budget such a header reads 429. The signature is never a reason
+//              to refuse: one that does not recover to `authorization.from` may
+//              be a contract wallet's (EIP-1271, such as a one-owner Safe whose
+//              owner signs), which a facilitator verifies against the wallet's
+//              code. Nor is an expired window: a settle-first payment sent
+//              again is answered from its held credit for a day.
+//   valid      an authorization that passes every local check and whose
+//              signature recovers to `authorization.from`. The address count
+//              never refuses it. When the facilitator then refuses it at
+//              verify for a reason the buyer caused (buyerCausedRefusal: a bad
+//              signature, too little balance, a nonce already used, a window
+//              that closed, a payee or amount that differs) it is counted
+//              against the PAYER (`authorization.from`, which only its key can
+//              sign for), and past that wallet's budget its next payment reads
+//              429: one wallet's unfunded retries are slowed and nobody
+//              else's. A settle that failed, a facilitator that did not answer
+//              or answered an error, our own hooks, the settle-first answers
+//              and any reason not named there are never counted.
 //   unchecked  every other credential: rails with no local signature check
 //              here (Solana, Algorand, Stellar and Lightning payments, MPP
 //              `Payment` credentials, credits keys), EVM payments outside the
 //              shape above (permit2, `upto`, the Circle Gateway batched accept,
-//              a compact or contract-wallet signature, an accept with no token
-//              domain), and an x402 version 1 payload. They keep the behavior
-//              from before this gate: on the metered tier (`legacyAddressCount`)
-//              the address count as it was; elsewhere nothing.
+//              a compact signature, an accept with no token domain), a
+//              signature that does not recover to `from`, an expired
+//              authorization, and an x402 version 1 payload. They keep the
+//              behavior from before this gate: on the metered tier
+//              (`legacyAddressCount`) the address count as it was; elsewhere
+//              nothing.
 //
 // PAYMENT_LOCAL_SIGNATURE_CHECK (on unless `off`): with `off` the signature
 // is not recovered here, and a payment that passes the other checks reads
@@ -43,9 +55,11 @@
 import { decodeB64Json } from "./payment-reject.js";
 import { x402PaymentNetwork } from "./payment-attempt.js";
 import { provenX402Signer } from "./gateway-cache-scope.js";
-import { markPaymentRefusal } from "./refusal-mark.js";
+import { markPaymentRefusal, paymentRefusalMarkOf } from "./refusal-mark.js";
 import { rememberHint } from "./verify-hint.js";
 import { responseOnce } from "./response-events.js";
+import { isBuyerSettleVerdict } from "./settle-verdict.js";
+import { settleFirstRefusalOf, exactRequiredOf, settledFirstResendOf } from "./settle-first.js";
 
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const HEX32 = /^0x[0-9a-fA-F]{64}$/;
@@ -55,11 +69,6 @@ const CANONICAL_EVM_NETWORK = /^eip155:[1-9]\d{0,11}$/;
 const GATEWAY_BATCHED = "GatewayWalletBatched";
 // A validAfter this far ahead of our clock is still read as valid (clock skew).
 export const VALID_AFTER_SLACK_SEC = 60;
-// An authorization is read as expired only this long after its validBefore:
-// a payment sent again shortly after it expired may still be answered from a
-// kept answer (src/idempotency.js keeps one at most 15 minutes past it), so
-// such a re-send reaches the gates that serve it.
-export const EXPIRED_GRACE_SEC = 20 * 60;
 const X402_HEADERS = ["payment-signature", "x-payment"];
 /** Whether a payment's signature is recovered here (PAYMENT_LOCAL_SIGNATURE_CHECK, on unless `off`). */
 export function localSignatureCheckOn(env = process.env) {
@@ -70,9 +79,7 @@ const HINTS = {
   invalid_exact_evm_payload_authorization: "The payment's authorization is malformed: from, to and nonce must be addresses and a 32-byte value, and value, validAfter and validBefore whole numbers. Sign a fresh authorization from this 402's accept.",
   invalid_exact_evm_payload_recipient_mismatch: "The payment pays another address than this route's accept names. Sign a fresh authorization to the payTo in this 402's accept.",
   invalid_exact_evm_payload_authorization_value: "The authorization's value differs from the amount its accept names. Sign a fresh authorization for the amount in this 402's accept.",
-  invalid_exact_evm_payload_authorization_valid_before: "The authorization expired a while ago (its validBefore has long passed). Sign a fresh authorization.",
   invalid_exact_evm_payload_authorization_valid_after: "The authorization is not valid yet (its validAfter is ahead of now). Sign a fresh authorization valid from now.",
-  invalid_exact_evm_payload_signature: "The signature does not recover to authorization.from under the token's EIP-712 domain the accept names. Sign a fresh authorization with the paying wallet's own key.",
 };
 
 /**
@@ -84,9 +91,10 @@ export async function classifyX402Payment(value, opts = {}) {
   const c = readX402Payment(value, opts);
   if (c.kind !== "signature") return c;
   try {
+    // A signature that does not recover to `from` may be a contract
+    // wallet's (EIP-1271): the facilitator reads it, never this gate.
     const signer = await provenX402Signer(value, { payTo: c.ours, anyTime: true });
-    if (!signer) return { kind: "invalid", reason: "invalid_exact_evm_payload_signature", payload: c.payload };
-    return { kind: "valid", payer: signer };
+    return signer ? { kind: "valid", payer: signer } : { kind: "unchecked" };
   } catch {
     return { kind: "unchecked" };
   }
@@ -128,15 +136,55 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     // Only a lone v2 `amount` is judged here: a v1 `maxAmountRequired` (alone or
     // beside it) is read by intake's own alias rule, so it is never refused here.
     if (accepted.amount == null || accepted.maxAmountRequired != null) return unchecked;
-    if (String(amount) !== String(accepted.amount)) return invalid("invalid_exact_evm_payload_authorization_value");
+    // Compared as numbers: "010000" and "10000" are one amount.
+    if (!UINT.test(String(accepted.amount))) return unchecked;
+    if (BigInt(amount) !== BigInt(accepted.amount)) return invalid("invalid_exact_evm_payload_authorization_value");
     const now = BigInt(nowSec);
-    if (BigInt(validBefore) + BigInt(EXPIRED_GRACE_SEC) <= now) return invalid("invalid_exact_evm_payload_authorization_valid_before");
+    // An expired authorization is left to the facilitator: the same payment
+    // sent again after a settle-first run is answered from its held credit
+    // (src/idempotency.js keeps it a day), before any facilitator is asked.
+    if (BigInt(validBefore) <= now) return unchecked;
     if (BigInt(validAfter) > now + BigInt(VALID_AFTER_SLACK_SEC)) return invalid("invalid_exact_evm_payload_authorization_valid_after");
     if (!checkSignature) return unchecked;
     return { kind: "signature", ours, payload: p };
   } catch {
     return unchecked;
   }
+}
+
+// Our own claim store's words for an authorization already in flight on
+// another request (src/settlement-claims.js): not a facilitator's refusal of
+// the payment, so never counted against the payer here.
+const IN_FLIGHT_CLAIM = /^(?:duplicate_authorization|transaction_served_elsewhere)$/;
+const CODE_HEAD = /^([a-z][a-z0-9_]{0,95})(?::|$)/;
+/** True when a verify refusal's reason code is one the buyer caused: the
+ *  settle breaker's buyer verdicts (src/settle-verdict.js isBuyerSettleVerdict:
+ *  a bad signature, too little balance, a nonce already used, a window that
+ *  closed, a payee or amount that differs), less our claim store's in-flight
+ *  words. Pure. */
+export function buyerCausedRefusalCode(code) {
+  const c = String(code ?? "").trim();
+  return Boolean(c) && !IN_FLIGHT_CLAIM.test(c) && isBuyerSettleVerdict(c);
+}
+/**
+ * True when a finished 401 or 402 is a facilitator's verify refusal the buyer
+ * caused, read from the PAYMENT-REQUIRED header the paywall answered with (its
+ * `error` is the verify's invalidReason, or the VerifyError's
+ * "reason: message"). Never for a settle stage (a settle receipt on the
+ * response), a settle-first answer or resend, a gate's own mark, or a reason
+ * that is not a buyer verdict code (a facilitator that did not answer, an HTTP
+ * error, our hooks). Never throws.
+ */
+export function buyerCausedRefusal(req, res) {
+  try {
+    if (paymentRefusalMarkOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req) || settledFirstResendOf(req)) return false;
+    if (res.getHeader("payment-response") || res.getHeader("x-payment-response")) return false;
+    const h = res.getHeader("payment-required");
+    if (typeof h !== "string" || !h || h.length > 65536) return false;
+    const error = JSON.parse(Buffer.from(h, "base64").toString("utf8"))?.error;
+    const m = typeof error === "string" ? CODE_HEAD.exec(error.trim()) : null;
+    return Boolean(m) && buyerCausedRefusalCode(m[1]);
+  } catch { return false; }
 }
 
 /** The 429 bodies. */
@@ -192,7 +240,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         if (c.kind === "valid") {
           if (payerLimiter.peek(c.payer).limited) return busy(res, PAYER_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          countOnRefusal(res, () => payerLimiter.check(c.payer));
+          countOnRefusal(res, () => { if (buyerCausedRefusal(req, res)) payerLimiter.check(c.payer); });
           return next();
         }
         if (legacyAddressCount(req)) {

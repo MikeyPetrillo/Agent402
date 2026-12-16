@@ -4858,12 +4858,13 @@ const UNPAID_BUDGET = UNPAID_QUOTE_BUDGET > 0 ? createUnpaidQuoteBudget({
 if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // Refused payment credentials on every priced route, without limiting a
 // buyer (src/refused-credential-gate.js): an x402 EVM payment that fails a
-// local check (fields, payee, amount, window, signature) is removed before
-// any gate reads it (the paywall answers its 402, no facilitator is asked)
-// and counted against the client address, which past its budget reads 429
-// for such headers only; one that passes every local check is never refused
-// by the address count, and a refusal at the facilitator is counted against
-// its payer wallet instead. Credentials with no local check here keep the
+// local check no facilitator could pass (fields, payee, amount, a validAfter
+// ahead) is removed before any gate reads it (the paywall answers its 402,
+// no facilitator is asked) and counted against the client address, which
+// past its budget reads 429 for such headers only; one that passes every
+// local check is never refused by the address count, and a verify refusal
+// the buyer caused is counted against its payer wallet instead (never a
+// settle failure, an outage or a reason the buyer did not cause). Credentials with no local check here keep the
 // behavior they had (the metered tier's address count, below). The metered
 // tier mounts the same gate; the /ref copies keep their own checks (src/
 // referral-gate.js). Not mounted under FREE_MODE.
