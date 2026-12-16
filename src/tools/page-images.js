@@ -163,7 +163,7 @@ function pageReader(L) {
       if (!deep) continue;
       for (const el of [...root.querySelectorAll("*")].slice(0, L.maxElements)) {
         const bg = getComputedStyle(el).backgroundImage;
-        if (bg && bg !== "none") for (const m of bg.slice(0, 8_000).matchAll(/url\(["']?([^"')]{4,2000})["']?\)/g)) if (!/^data:/i.test(m[1])) add(abs(m[1]), { alt: altOf(el), position: place(el), inGallery: !!el.closest(GALLERY), from: "background", facts: factsOf(el) });
+        if (bg && bg !== "none") for (const m of bg.slice(0, 8_000).matchAll(/url\(["']?([^"'()]{4,2000})["']?\)/g)) if (!/^data:/i.test(m[1])) add(abs(m[1]), { alt: altOf(el), position: place(el), inGallery: !!el.closest(GALLERY), from: "background", facts: factsOf(el) });
         if (el.tagName === "A" && IMG.test(el.getAttribute("href") || "") && !el.querySelector("img")) add(abs(el.href), { alt: (el.getAttribute("title") || el.textContent || "").trim().slice(0, 300) || null, position: place(el), inGallery: true, from: "link", facts: factsOf(el) });
         // A gallery's own list, kept in an attribute as JSON.
         if (el.tagName !== "IMG") for (const { name, value } of [...el.attributes].slice(0, 60)) {
