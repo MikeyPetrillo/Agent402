@@ -297,7 +297,7 @@ for (const [text, kept, why] of [
     report(`paid mode, every catalog route unpaid and with each malformed credential (${jobs.length} requests)`, before);
 
     // A paid model call whose upstream answers a fault of its own.
-    const stack = `Error: pool exhausted\n    at Client.query (/srv/upstream/node_modules/${DEP_NAMES[0]}/lib/client.js:526:17)\n    at file:///Users/builder/upstream/server.js:88:3\n  SELECT key FROM api_keys WHERE id = 7 (${["db", "railway", "internal"].join(".")}:5432 127.0.0.1:${stubPort})`;
+    const stack = `Error: pool exhausted\n    at Client.query (/srv/upstream/node_modules/${DEP_NAMES[0]}/lib/client.js:526:17)\n    at file:///Users/example/upstream/server.js:88:3\n  SELECT key FROM api_keys WHERE id = 7 (${["db", "railway", "internal"].join(".")}:5432 127.0.0.1:${stubPort})`;
     const upstreamFaults = [
       ["a stack trace as text", ({ res }) => { res.writeHead(500, { "Content-Type": "text/plain" }); res.end(stack); return true; }],
       ["an HTML error page", ({ res }) => { res.writeHead(502, { "Content-Type": "text/html" }); res.end(`<html><body><h1>502</h1><pre>${stack}</pre></body></html>`); return true; }],
