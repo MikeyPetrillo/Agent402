@@ -530,6 +530,31 @@ ok(live.length > 0, "catalog descriptions readable");
     ok(JSON.stringify(bazaarTagsFor({ category: "data", tags: ["weather-forecast", "weather", "forecast", "daily", "global"], slug: "weather-daily" })) === JSON.stringify(["data", "weather forecast", "weather-forecast", "weather", "forecast"]), "tags: the daily forecast listing leads with its searched phrase");
     ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract-x" })) === JSON.stringify(["web", "scraping", "markdown", "content-extraction", "extract-x"]), "control: tags of a slug outside the map are unchanged");
   }
+  // Written listing output schemas (BAZAAR_OUTPUT_SCHEMAS): the four named
+  // slugs, each a real slug, within the 402's schema budget, an object schema
+  // whose fields are the published example's (the contract sweep validates
+  // the whole example and holds the required list to the 402 sample).
+  {
+    const { BAZAAR_OUTPUT_SCHEMAS, BAZAAR_SCHEMA_MAX_BYTES } = await import("../src/payments.js");
+    const openapi = await fetch(`${process.env.TARGET_URL || "http://127.0.0.1:3000"}/openapi.json`).then((r) => r.json()).catch(() => null);
+    const keys = Object.keys(BAZAAR_OUTPUT_SCHEMAS);
+    ok(keys.join() === "weather-current,weather-daily,weather-hourly,extract", `the written output schemas are the four named slugs (${keys.join()})`);
+    for (const [slug, schema] of Object.entries(BAZAAR_OUTPUT_SCHEMAS)) {
+      const bytes = JSON.stringify(schema).length;
+      ok(slugs.has(slug), `written schema key "${slug}" is a real catalog slug`);
+      ok(bytes <= BAZAAR_SCHEMA_MAX_BYTES, `${slug}: written schema is ${bytes} bytes, within ${BAZAAR_SCHEMA_MAX_BYTES}`);
+      const ep = (res?.endpoints || []).find((e) => e?.slug === slug);
+      const op = openapi?.paths?.[ep?.path]?.[String(ep?.method || "GET").toLowerCase()];
+      const ex = op?.responses?.["200"]?.content?.["application/json"]?.example;
+      const present = ex && typeof ex === "object" ? Object.keys(ex).filter((k) => ex[k] !== null && ex[k] !== undefined).sort() : null;
+      // The 402 sample leaves out the license and read-time fields every
+      // answer carries, so the exact required list is held to that sample in
+      // the contract sweep; here every listed and required field is one the
+      // published answer holds.
+      ok(schema.type === "object" && present && (schema.required || []).every((k) => present.includes(k)) && Object.keys(schema.properties || {}).every((k) => k in ex), `${slug}: every listed and required field is in the published example (${present && present.join(",")})`);
+      ok(!/[\u2013\u2014]/.test(JSON.stringify(schema)), `${slug}: no dash in the written schema`);
+    }
+  }
 }
 // The catalog differs with RUGCHECK_TOOLS (the token brief, a slow route with
 // a source credit, is listed only when it is on), and this run read one state.

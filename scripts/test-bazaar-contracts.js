@@ -16,7 +16,8 @@ import { CAIP2_PATTERN } from "../src/avm-network.js";
 import { hasShortenedExample, replayableInput, openapiOperation } from "./lib/replayable-example.js";
 import { listingInjectionFinding, addressesReader } from "../src/listing-screen.js";
 import { readFileSync } from "node:fs";
-import { BAZAAR_DESCRIPTIONS, BAZAAR_SERVICE_NAMES, BAZAAR_TAG_LEADS, bazaarCapDescription, isExamplePointer, TAG_FILLER, slugRepeatsTag } from "../src/payments.js";
+import Ajv from "ajv";
+import { BAZAAR_DESCRIPTIONS, BAZAAR_OUTPUT_SCHEMAS, BAZAAR_SERVICE_NAMES, BAZAAR_TAG_LEADS, bazaarCapDescription, isExamplePointer, TAG_FILLER, slugRepeatsTag } from "../src/payments.js";
 import { attributionTailOf } from "../src/data-attribution.js";
 import { listingCompletenessGaps } from "../src/own-listing-rules.js";
 import { FLAGSHIPS } from "./bazaar-rank-monitor.js";
@@ -187,6 +188,11 @@ try {
   // control that keeps its catalog name.
   const bazaarTitlesSeen = new Set();
   let titleControlSeen = false;
+  // Slugs whose 402 lists its written output schema (BAZAAR_OUTPUT_SCHEMAS),
+  // and a control that keeps the schema typed from its example.
+  const writtenSchemasSeen = new Set();
+  let writtenControlSeen = false;
+  const ajv = new Ajv({ strict: false, allErrors: true });
   // Fields the Bazaar ranks on (description, output schema, service metadata):
   // routes that carry each one, printed and required of every route.
   const has = { serviceName: 0, tags: 0, icon: 0, description: 0, input: 0, output: 0, outputSchema: 0, screened: 0 };
@@ -419,6 +425,33 @@ try {
       if (outputSchema?.type !== "string" || outputSchema?.contentMediaType !== listing.mimeType) fail(route, `binary listing's output schema is not a ${listing.mimeType} string: ${JSON.stringify(outputSchema)}`);
       if (extension.info?.output?.type !== "binary") fail(route, `binary listing's output.type is ${JSON.stringify(extension.info?.output?.type)}, not "binary"`);
     } else if (extension.info?.output && extension.info.output.type !== "json") fail(route, `JSON listing's output.type is ${JSON.stringify(extension.info.output.type)}`);
+    // A written schema is what the 402 lists, it accepts the tool's full
+    // published answer, it sits beside the real sample (never the pointer),
+    // and it costs the input none of its property descriptions.
+    if (Object.hasOwn(BAZAAR_OUTPUT_SCHEMAS, endpoint.slug ?? "")) {
+      const written = BAZAAR_OUTPUT_SCHEMAS[endpoint.slug];
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(outputSchema ?? null)), JSON.parse(JSON.stringify(written)))) fail(route, `listing output schema is not its written schema: ${JSON.stringify(outputSchema)}`);
+      else writtenSchemasSeen.add(endpoint.slug);
+      const full = openapiOutputExample(openapi, endpoint);
+      if (full === undefined) fail(route, "no /openapi.json example to hold the written schema to");
+      else if (!ajv.validate(written, full)) fail(route, `the written schema rejects the published example: ${ajv.errorsText(ajv.errors)}`);
+      if (pointer) fail(route, "a written schema sits beside the /openapi.json pointer, not the real sample");
+      else if (example && typeof example === "object") {
+        const present = Object.keys(example).filter((k) => example[k] !== null && example[k] !== undefined).sort();
+        if (JSON.stringify([...(written.required || [])].sort()) !== JSON.stringify(present)) fail(route, `the written schema's required list is not the sample's present fields (${present.join(",")})`);
+        const extra = Object.keys(written.properties || {}).filter((k) => !(k in example));
+        if (extra.length) fail(route, `the written schema lists fields the sample lacks: ${extra.join(",")}`);
+      }
+      const inProps = extension.schema?.properties?.input?.properties;
+      const fields = Object.entries(inProps?.queryParams?.properties || inProps?.body?.properties || {});
+      const bare = fields.filter(([, v]) => !v?.description).map(([k]) => k);
+      if (!fields.length || bare.length) fail(route, `the written schema cost the input its descriptions (${bare.join(",") || "no fields"})`);
+    } else if (endpoint.slug === "weather-history") {
+      // Control: a sibling outside the map lists the schema typed from its
+      // example, which carries no description.
+      if (outputSchema && !JSON.stringify(outputSchema).includes('"description"')) writtenControlSeen = true;
+      else fail(route, `control: a slug outside the written schemas lists ${JSON.stringify(outputSchema)}`);
+    }
     if (example === undefined || !outputSchema) continue;
     if (JSON.stringify(outputSchema).length > 500) fail(route, `output schema is ${JSON.stringify(outputSchema).length} chars, over 500`);
     if (TRIM_ROUTES.has(endpoint.path)) {
@@ -474,6 +507,8 @@ try {
   if (!extractTagSeen) fail("POST /api/extract", "the route-specific tag never survived sanitization");
   for (const slug of Object.keys(BAZAAR_SERVICE_NAMES)) if (!bazaarTitlesSeen.has(slug)) fail(slug, "no 402 on this boot listed its Bazaar title");
   if (!titleControlSeen) fail("weather-hourly", "control: no 402 on this boot listed the hourly forecast under its catalog name");
+  for (const slug of Object.keys(BAZAAR_OUTPUT_SCHEMAS)) if (!writtenSchemasSeen.has(slug)) fail(slug, "no 402 on this boot listed its written output schema");
+  if (!writtenControlSeen) fail("weather-history", "control: no 402 on this boot listed the history route's typed schema");
   for (const f of FLAGSHIPS) if (!flagshipsSeen.has(f.slug)) fail(f.slug, `flagship query "${f.query}" names a slug this boot does not list`);
   console.log(`catalog routes: ${endpoints.length}`);
   console.log(`402 examples shortened by the byte budget (replayed from /openapi.json): ${shortenedExamples}`);

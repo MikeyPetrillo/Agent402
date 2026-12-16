@@ -1776,11 +1776,11 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // the words a buyer types. The search copy keeps its "one call returns" lead
   // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
   "search": "Web search: one call returns up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an agent that needs current pages on a topic. Results are marked untrusted external content.",
-  "weather-current": `Current weather API for AI agents: the weather right now for any place on Earth by coordinates or place name: temperature in Celsius or Fahrenheit, feels-like, humidity, wind speed, direction and gusts, precipitation, cloud cover, pressure and a condition label. Use it when an agent needs the current conditions in a place. ${ATTRIBUTIONS["open-meteo"]}`,
-  "weather-daily": `Weather forecast API for AI agents: the daily weather forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-current": `Current weather API for AI agents: the weather now anywhere on Earth: temperature, feels-like, humidity, wind, precipitation, cloud cover, pressure and conditions. Use it when an agent needs the weather in a place now. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-daily": `Weather forecast API for AI agents: the daily forecast anywhere on Earth, up to 16 days: high and low, precipitation, wind, UV, sunrise, sunset. Use it to plan a trip, event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
   // The Bazaar search reads the query's words in the listing text: these two
   // forecast routes lead with "weather forecast" as a buyer types it.
-  "weather-hourly": `Hourly weather forecast API for AI agents: the weather forecast hour by hour for any place on Earth by coordinates or place name, 48 hours by default and up to 168: temperature, precipitation chance and amount, wind, cloud cover, humidity. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-hourly": `Hourly weather forecast API for AI agents: the forecast hour by hour anywhere on Earth, up to 168 hours. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
   "weather-forecast": "Weather forecast for a US location from the National Weather Service (api.weather.gov, public domain): give latitude and longitude and get the place plus the upcoming forecast periods with temperature, wind and conditions. Use it when an agent needs a US weather forecast by coordinates; US coverage only.",
   "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
@@ -1853,6 +1853,22 @@ export const BAZAAR_TAG_LEADS = Object.freeze({
   "v1-chat-metered": Object.freeze(["llm chat completion"]),
   "weather-current": Object.freeze(["current weather"]),
   "weather-daily": Object.freeze(["weather forecast"]),
+});
+/** Bazaar-only output schemas, by slug: the answer's fields as the 402
+ *  lists them, with the units and meanings a typed schema read from the
+ *  example cannot carry (local time, mm, %, hPa, the unit fields), in place of
+ *  that schema. The example beside it is unchanged. Each stays inside
+ *  BAZAAR_SCHEMA_MAX_BYTES and validates the tool's published example, and
+ *  its required list is the example's present top-level fields
+ *  (scripts/test-bazaar-descriptions.js); the route's listing still fits
+ *  CHALLENGE_VARIABLE_MAX_BYTES with nothing cut (scripts/test-bazaar-contracts.js). */
+const NUM = Object.freeze({ type: "number" });
+const STR = Object.freeze({ type: "string" });
+export const BAZAAR_OUTPUT_SCHEMAS = Object.freeze({
+  "weather-current": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, current: { type: "object", description: "Local time; temperatures in unit, wind in windUnit, precipitation mm, humidity, cloudCover %, pressure hPa" }, source: STR }, required: ["lat", "lon", "current", "source"] }),
+  "weather-daily": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, days: { type: "array", description: "Per local date; temperatures in unit, wind in windUnit, precipSum mm, precipProbability %", items: { type: "object" } }, source: STR }, required: ["lat", "lon", "days", "source"] }),
+  "weather-hourly": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, hours: { type: "array", description: "One per local hour; temperature in unit, wind in windUnit, precipitation mm, humidity, precipProbability, cloudCover %", items: { type: "object" } }, source: STR }, required: ["lat", "lon", "hours", "source"] }),
+  "extract": Object.freeze({ type: "object", properties: { url: STR, title: STR, byline: { type: ["string", "null"] }, excerpt: STR, wordCount: NUM, markdown: { type: "string", description: "Article text as markdown" }, hiddenContent: { type: "object", description: "Hidden text counts, instruction-like quotes" }, untrustedContent: { type: "boolean" } }, required: ["url", "title", "excerpt", "wordCount", "markdown", "hiddenContent", "untrustedContent"] }),
 });
 
 // Each catalog route's discovery block as its own 402 declares it (route ->
@@ -3565,7 +3581,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
       // The read-time fields every live answer carries (src/read-time.js) are
       // listed in /openapi.json and left out here, like the license fields.
-      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional));
+      // A route with a written listing schema (BAZAAR_OUTPUT_SCHEMAS) lists it
+      // in place of the one typed from its example, beside the same example.
+      const written = item?.slug && Object.hasOwn(BAZAAR_OUTPUT_SCHEMAS, item.slug) ? BAZAAR_OUTPUT_SCHEMAS[item.slug] : null;
+      const schema = oversized ? null : (written ?? boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional)));
       slim.output = {
         type: slim.output.type || "json",
         ...(example !== undefined
