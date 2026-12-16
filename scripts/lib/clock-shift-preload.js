@@ -4,19 +4,23 @@
 //   CLOCK_SHIFT_DAYS=40 node --import ./scripts/lib/clock-shift-preload.js scripts/test-x.js
 //   CLOCK_SHIFT_DAYS=40 NODE_OPTIONS="--require /abs/scripts/lib/clock-shift-preload.js" node scripts/test-x.js
 //
-// The second form carries the shift into every node process the suite starts
-// (a booted server, a child script) and every worker thread (node runs a
-// --require preload in a worker, never an --import one), so a server, its
+// Only the second form carries the shift into every node process the suite
+// starts (a booted server, a child script) and every worker thread (node runs
+// a --require preload in a worker, never an --import one), so a server, its
 // workers and its test read one clock; scripts/lib/date-rot.js builds it.
+// Under the first, a child that inherits the env runs unshifted beside a
+// shifted parent, a mix no real run has: use it for a single process only.
 //
 // What moves: Date.now(), `new Date()` with no argument, `Date()` called as
 // a function (its string) and performance.timeOrigin (the instant
 // performance.now() counts from). What does not: a Date built from a value (a
 // fixture stays the instant it names), Date.parse, Date.UTC,
-// performance.now(), process.hrtime and every timer, so a span, a deadline or a timeout is as
-// long as it was (scripts/test-wall-clock-timing.js: spans are timed on the
-// ours clock, scripts/lib/ours-clock.js, which this preload does not touch).
-// A process outside node (git, a shell's `date`) keeps the real clock.
+// performance.now(), process.hrtime and every timer, so a span, a deadline or
+// a timeout is as long as it was (scripts/test-wall-clock-timing.js: spans are
+// timed on the ours clock, scripts/lib/ours-clock.js, which this preload does
+// not touch). A process outside node (git, a shell's `date`) and a file's
+// mtime keep the real clock (UNSHIFTABLE in scripts/lib/date-rot.js names the
+// suites that compare one with Date.now()).
 //
 // A child given an env of its own (a suite that spawns a script with only
 // PATH and HOME) is given CLOCK_SHIFT_DAYS and the preload too, so the shift

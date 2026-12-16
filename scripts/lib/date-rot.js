@@ -44,6 +44,8 @@ export const UNSHIFTABLE = {
   "scripts/test-status-word-pagers.js": "writes a saved streak stamped from Date.now() and runs the heartbeat's shell steps, which read `date +%s`",
   "scripts/test-tweet-queue.js": "judges a lock file fresh by Date.now() less the file's mtime, which the filesystem stamps on the real clock",
   "scripts/test-job-result-ceiling.js": "sets a state file's mtime a minute before Date.now() and compares it with a record file the filesystem stamped on the real clock",
+  "scripts/test-credits-claim-race.js": "processes race on one private-file lock (src/private-file.js lockStale): a lock read in the instant between its create and its write is aged by the file's mtime, which the shift does not move, so shifted a live lock reads days old and is taken over",
+  "scripts/test-external-spend-guard-file-procs.js": "processes race on one private-file lock (src/private-file.js lockStale): a lock read in the instant between its create and its write is aged by the file's mtime, which the shift does not move, so shifted a live lock reads days old and is taken over",
   "scripts/test-image.js": "checks that the image decoder child sees only an allowlisted environment, which the shift extends with CLOCK_SHIFT_DAYS and NODE_OPTIONS",
 };
 
