@@ -4827,6 +4827,32 @@ const UNPAID_BUDGET = UNPAID_QUOTE_BUDGET > 0 ? createUnpaidQuoteBudget({
   sharedSettled: redisSharedSettled(),
 }) : null;
 if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
+// Refused payment credentials on every priced route. A header that only
+// decodes as a payment (PAYMENT-SIGNATURE, X-PAYMENT, an MPP `Payment`
+// credential, a credits key) is not a price check, so the budget above never
+// counts it, and each one costs a facilitator verify. Such a request is
+// counted once its credential is refused (a final 401 or 402), on the same
+// per-address count as the metered tier's own hook below
+// (meteredUnverifiedLimiter), and past it the address's next credential reads
+// 429 before any gate verifies it. A credential that verifies never spends
+// it. The metered tier and the /ref copies keep their own mounts of the same
+// count, so no request is counted twice. Not mounted under FREE_MODE.
+const refusedCredentialPriced = (req) => {
+  const p = String(req.path || "");
+  if (p === "/v1/metered" || p.startsWith("/v1/metered/") || referralDefOfPath(p)) return false;
+  return Boolean(catalogDefForRefusal(req)) || Boolean(awsDefOfPath(p));
+};
+if (!FREE_MODE) app.use((req, res, next) => {
+  if (!looksLikePayment(req.headers) || !refusedCredentialPriced(req)) return next();
+  const ip = clientIp(req);
+  if (meteredUnverifiedLimiter.peek(ip).limited) {
+    res.set("Retry-After", "60");
+    return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 });
+  }
+  req.__a402RefusedCredentialWatched = true;
+  responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) meteredUnverifiedLimiter.check(ip); });
+  next();
+});
 // Every route below that takes more than the global 100 KB first passes the
 // large-body gate (src/large-body-gate.js): no Content-Encoding, no body over
 // 100 KB read for an unpaid call whose price does not depend on it, a
