@@ -173,9 +173,13 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
 
 // ------------------------------------------------------------- (d) deadline
 {
-  hooks.setDeadlineMs(300);
+  // A second for the worker to take the query up: a worker that shows nothing
+  // for a whole deadline is replaced before its query starts (onDeadline's
+  // no-progress path), which a 300 ms deadline met on a starved CPU (seven
+  // busy cores of eight), so the query fell back and no deadline was read.
+  hooks.setDeadlineMs(1000);
   const before = routerPoolStatus();
-  const hung = hooks.hangQuery(2000, { query: "ip", top: 5, include: "external", ...ctx });
+  const hung = hooks.hangQuery(3000, { query: "ip", top: 5, include: "external", ...ctx });
   const behind = routeQueryAsync({ query: "json to csv", top: 5, include: "external", ...ctx });
   let err = null;
   try { await hung; } catch (e) { err = e; }
