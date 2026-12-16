@@ -66,7 +66,7 @@ import { toolFailureMonitor, setIdenticalAnswerReader } from "./tool-failure-mon
 import { salePathOf, saleRunKeyOf } from "./sale-path.js";
 import { requestIdMiddleware } from "./request-id.js";
 import { answerContractOf, classifyAnswer, observeJsonAnswer } from "./answer-shape.js";
-import { createComputeBudget, createTokenBudget, shouldShedFree, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict } from "./load-shed.js";
+import { createComputeBudget, createTokenBudget, shouldShedFree, noteShed, shedStatus, shedResponse, resetShedCounters, shedVerdict, setShedPage, SHED_ERROR } from "./load-shed.js";
 import { createDiscoverySnapshots } from "./discovery-snapshots.js";
 import { createBoundedMemo, SHED } from "./bounded-memo.js";
 import { createInFlightGauge, raceDeadline } from "./inflight-gauge.js";
@@ -14989,6 +14989,28 @@ function errorPageHtml(status) {
     </div>${ledgerFooterCompact()}`;
     return ledgerShell({ title: `${t} - Agent402`, description: t, canonical: `${BASE_URL}/`, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body: errBody });
 }
+// The page a browser's page load is shed with (src/load-shed.js shedResponse):
+// the site's error page with the shed sentence word for word and a link that
+// loads the same address again (an empty href is the page's own address, so
+// nothing the caller sent is written into it). The shell is built at most once
+// a minute: a shed answer is sent while the loop is saturated.
+let shedPageCache = { html: "", at: 0 };
+function shedPageHtml() {
+  const now = Date.now();
+  if (shedPageCache.html && now - shedPageCache.at < 60_000) return shedPageCache.html;
+  const body = `${errorTrail("Busy")}<div class="ml-gone"${ERROR_HEAD_STYLE}>
+      <h1 class="ml-gone-h1"><span class="ml-gone-code">503</span> Busy for a moment</h1>
+      <p class="ml-gone-p">${escHtml(SHED_ERROR)}</p>
+      <div class="ml-gone-acts">
+        <a class="btn btn-primary" href="">Try again</a>
+        <a class="btn btn-secondary" href="/">Home</a>
+      </div>
+    </div>${ledgerFooterCompact()}`;
+  const html = ledgerShell({ title: "Busy for a moment - Agent402", description: "Busy for a moment", canonical: null, baseUrl: BASE_URL, activePath: "__none__", robots: "noindex, nofollow", body });
+  shedPageCache = { html, at: now };
+  return html;
+}
+setShedPage(shedPageHtml);
 /** A page route that fails answers the site's error page, never a bare line. */
 function sendErrorPage(res, status = 500) {
   res.status(status).set("Cache-Control", "no-store").type("html").send(errorPageHtml(status));

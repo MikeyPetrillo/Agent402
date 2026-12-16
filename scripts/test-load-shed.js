@@ -97,6 +97,39 @@ try {
   ok(ready.status === 200 && readyQ.status === 200, `the readiness check (/health/ready, /health?ready=1) is never shed (${ready.status}, ${readyQ.status})`);
   const free = await fetch(`${base}/api/find?q=hash`, from("203.0.113.5"));
   ok(free.status === 503 && free.headers.get("retry-after") === "2" && /paid calls keep flowing/.test((await free.json()).error), `a free request past the ceiling is shed with 503 + Retry-After (${free.status})`);
+  // A browser's page load is shed with the site's error page, not a JSON file:
+  // the same 503, Retry-After and no-store, the sentence word for word and a
+  // way to try again. Every other request keeps the JSON body byte for byte.
+  const { SHED_ERROR } = await import("../src/load-shed.js");
+  const shedJson = JSON.stringify({ error: SHED_ERROR, retryAfterSeconds: 2 });
+  // fetch writes its own Sec-Fetch-Mode (cors), so a browser's navigation is sent with node:http.
+  const { request: httpRequest } = await import("node:http");
+  const raw = (method, path, headers) => new Promise((resolve, reject) => {
+    const u = new URL(`${base}${path}`);
+    const rq = httpRequest({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers: { "x-forwarded-for": "203.0.113.5", ...headers } }, (rs) => {
+      const chunks = []; rs.on("data", (c) => chunks.push(c)); rs.on("end", () => resolve({ status: rs.statusCode, headers: { get: (k) => rs.headers[k.toLowerCase()] ?? null }, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    rq.on("error", reject); rq.end();
+  });
+  const navHeaders = { "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", accept: "*/*" };
+  const nav = await raw("GET", "/revenue", navHeaders);
+  const navText = nav.body;
+  ok(nav.status === 503 && /^text\/html/.test(nav.headers.get("content-type") || "") && nav.headers.get("retry-after") === "2" && nav.headers.get("cache-control") === "no-store" && navText.includes(SHED_ERROR) && /<a [^>]*href=""[^>]*>Try again<\/a>/.test(navText) && /^<!DOCTYPE html>/i.test(navText),
+    `a navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest document) is shed with an HTML page: 503, Retry-After, no-store, the sentence and a Try again link (${nav.status} ${nav.headers.get("content-type")})`);
+  const csp = nav.headers.get("content-security-policy") || "";
+  ok(/style-src 'self'/.test(csp) && !/unsafe-inline/.test(csp), `the shed page carries the site's strict CSP (${csp.slice(0, 60)})`);
+  const browserAccept = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+  const acc = await fetch(`${base}/revenue`, from("203.0.113.5", { accept: browserAccept }));
+  ok(acc.status === 503 && /^text\/html/.test(acc.headers.get("content-type") || "") && (await acc.text()).includes(SHED_ERROR), `an Accept that ranks text/html first gets the HTML page too (${acc.status})`);
+  const head = await raw("HEAD", "/revenue", navHeaders);
+  ok(head.status === 503 && /^text\/html/.test(head.headers.get("content-type") || "") && head.headers.get("retry-after") === "2" && head.headers.get("cache-control") === "no-store" && head.body === "", `HEAD of a navigation is the same 503 with no body (${head.status})`);
+  const notDoc = await raw("GET", "/revenue", { "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe", accept: "application/json" });
+  ok(notDoc.status === 503 && /^application\/json/.test(notDoc.headers.get("content-type") || "") && notDoc.body === shedJson, `a navigation into a frame that asks for JSON keeps the JSON shed body (${notDoc.status})`);
+  for (const [label, headers] of [["Accept: application/json", { accept: "application/json" }], ["Accept: */*", { accept: "*/*" }], ["no Accept and fetch's own cors mode (the sweeps)", {}], ["a browser Accept on a POST", { accept: browserAccept }]]) {
+    const r = await fetch(`${base}/revenue`, { ...(label.includes("POST") ? { method: "POST" } : {}), ...from("203.0.113.5", headers) });
+    const text = await r.text();
+    ok(r.status === 503 && /^application\/json/.test(r.headers.get("content-type") || "") && text === shedJson && r.headers.get("retry-after") === "2" && r.headers.get("cache-control") === "no-store", `${label} keeps the JSON shed body byte for byte (${r.status} ${text.slice(0, 40)})`);
+  }
   // A payment header counts only when it decodes to a payload naming an offered network.
   const PAID_HEADER = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: {} })).toString("base64");
   const paid = await fetch(`${base}/api/hash`, { method: "POST", ...from("203.0.113.5", { "content-type": "application/json", "payment-signature": PAID_HEADER }), body: JSON.stringify({ text: "a" }) });

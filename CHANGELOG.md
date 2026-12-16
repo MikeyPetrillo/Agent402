@@ -157,6 +157,12 @@ Tools:
   caller knows to ask again shortly. Every other refused search is answered
   as before.
 
+### 2026-12-16 (A busy server's page)
+Site:
+- A page opened in a browser while the server is busy answers a short page
+  with the busy sentence and a Try again link, with the same 503 and
+  Retry-After. Agents and API clients get the same JSON answer as before.
+
 ### 2026-12-15 (Search for reading a web page)
 Search:
 - Everyday asks to read a web page's content, such as "fetch a web page",

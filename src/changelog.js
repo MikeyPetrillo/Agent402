@@ -175,6 +175,13 @@ const ENTRIES = [
     ],
   },
   {
+    date: "2026-12-16",
+    title: "A busy server's page",
+    items: [
+      "Site: A page opened in a browser while the server is busy answers a short page with the busy sentence and a Try again link, with the same 503 and Retry-After. Agents and API clients get the same JSON answer as before.",
+    ],
+  },
+  {
     date: "2026-12-15",
     title: "Search for reading a web page",
     items: [

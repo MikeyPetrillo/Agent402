@@ -151,11 +151,37 @@ export function shedVerdict(status, threshold, now = Date.now()) {
 /** The shed answer's sentence: a sweep tells this server's shed answer from an upstream 503 by it (scripts/lib/shed-answer.js). */
 export const SHED_ERROR = "The server is busy; free and discovery requests are paused briefly so paid calls keep flowing.";
 
+// The page a browser's page load is shed with (server.js registers it: the
+// site's error page with SHED_ERROR and a way to try again). Unset, every
+// shed answer is the JSON body.
+let shedPage = null;
+export function setShedPage(fn) { shedPage = typeof fn === "function" ? fn : null; }
+
+/** True when a shed request is a browser loading a page: a GET or HEAD that
+ *  is a top-level navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
+ *  document), or whose Accept ranks text/html above application/json. An
+ *  agent, an API client, Accept: application/json, Accept: * / * and a request
+ *  with no Accept read false and keep the JSON body. */
+export function wantsShedPage(req) {
+  if (!req || (req.method !== "GET" && req.method !== "HEAD")) return false;
+  const h = req.headers || {};
+  if (String(h["sec-fetch-mode"] || "").toLowerCase() === "navigate" && String(h["sec-fetch-dest"] || "").toLowerCase() === "document") return true;
+  if (!h.accept || typeof req.accepts !== "function") return false;
+  try { return req.accepts(["application/json", "text/html"]) === "text/html"; } catch { return false; }
+}
+
 export function shedResponse(res, retryAfter = 2, extra = null) {
   // Marked so the 5xx-rate counts leave it out: shedding is deliberate and has its own alarm reason.
   if (res.locals) res.locals.shed = true;
   res.set("Retry-After", String(retryAfter));
   res.set("Cache-Control", "no-store");
+  // The answer is chosen by these request headers, so it varies on them.
+  if (typeof res.vary === "function") { res.vary("Accept"); res.vary("Sec-Fetch-Mode"); res.vary("Sec-Fetch-Dest"); }
+  if (shedPage && wantsShedPage(res.req)) {
+    let html = null;
+    try { html = shedPage(); } catch { html = null; }
+    if (typeof html === "string" && html) return res.status(503).type("html").send(html);
+  }
   return res.status(503).json({
     error: SHED_ERROR,
     retryAfterSeconds: retryAfter,
