@@ -21,8 +21,9 @@
 // BOUNDED. Rows are counted in memory and folded into the document on a timer
 // (FLUSH_MS) and at the drain; at most PENDING_MAX distinct rows wait at once
 // (any more fold into the day's overflow row for that kind), and the document
-// keeps at most MAX_ROWS rows: past it, the oldest failure rows go first, so
-// a guessing flood cannot push a sign-in or a write out of the record. Every
+// keeps at most MAX_ROWS rows: past it, the oldest failure and sign-out rows
+// go first, so a guessing or sign-out flood cannot push a sign-in or a write
+// out of the record. A sign-out is noted only for a live session. Every
 // fold deletes rows older than KEEP_DAYS days, and so does the daily prune
 // (pruneOperatorAccess).
 import { createHmac, randomBytes } from "node:crypto";
@@ -38,7 +39,10 @@ export const OPERATOR_ACCESS_MAX_ROWS = 5_000;
 export const OPERATOR_ACCESS_PENDING_MAX = 500;
 const FLUSH_MS = () => Math.max(1_000, Number(process.env.OPERATOR_ACCESS_FLUSH_MS) || 15_000);
 export const KINDS = Object.freeze(["fail-token", "fail-session", "fail-login", "fail-write", "sign-in", "sign-out", "write"]);
-const FAIL = new Set(KINDS.filter((k) => k.startsWith("fail-")));
+// Shed first past MAX_ROWS: the failure kinds and sign-outs (a sign-out row
+// is kept only for a live session, but costs nothing to send), never a
+// sign-in or a write before them.
+const SHED_FIRST = new Set([...KINDS.filter((k) => k.startsWith("fail-")), "sign-out"]);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const CLIENT_RE = /^[0-9a-f]{16}$|^overflow$/;
 const ROUTE_RE = /^(POST|PUT|PATCH|DELETE) \/[A-Za-z0-9._~\-/]{0,120}$/;
@@ -99,15 +103,15 @@ export function noteOperatorAccess(kind, { ip = null, method = null, path = null
   } catch { failures++; return false; }
 }
 
-/** The rows kept: those KEEP_DAYS days old or newer, at most MAX_ROWS, failures shed first. */
+/** The rows kept: those KEEP_DAYS days old or newer, at most MAX_ROWS, failures and sign-outs shed first. */
 export function pruneRows(rows, now = Date.now()) {
   const cutoff = utcDay(now - (OPERATOR_ACCESS_KEEP_DAYS - 1) * 86_400_000);
   const out = {};
   for (const [k, r] of Object.entries(rows || {})) if (validRow(r) && r.day >= cutoff && keyOf(r) === k) out[k] = r;
   const keys = Object.keys(out);
   if (keys.length > OPERATOR_ACCESS_MAX_ROWS) {
-    // Oldest failure rows first, then the oldest of the rest.
-    keys.sort((a, b) => (FAIL.has(out[b].kind) - FAIL.has(out[a].kind)) || (out[a].last - out[b].last));
+    // Oldest failure and sign-out rows first, then the oldest of the rest.
+    keys.sort((a, b) => (SHED_FIRST.has(out[b].kind) - SHED_FIRST.has(out[a].kind)) || (out[a].last - out[b].last));
     for (const k of keys.slice(0, keys.length - OPERATOR_ACCESS_MAX_ROWS)) delete out[k];
   }
   return out;

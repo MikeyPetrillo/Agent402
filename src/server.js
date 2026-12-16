@@ -4112,12 +4112,11 @@ app.use("/__operator", (req, res, next) => {
     const at = `${req.method === "HEAD" ? "GET" : req.method} ${String(req.path || "/").toLowerCase().replace(/(?<!\/)\/+$/, "") || "/"}`;
     if (OPERATOR_OPEN_ROUTES.has(at)) return next();
     // A credential from an address whose wrong-credential budget is spent is
-    // not evaluated: it is answered 429 with the budget's own Retry-After.
-    const spent = operatorAttemptSpent(req);
-    if (spent) {
-      res.set("Retry-After", String(Math.max(1, Math.ceil(Number(spent.retryAfterSeconds) || 60))));
-      return res.status(429).json({ ok: false, error: "too many wrong operator credentials from this address; retry after Retry-After" });
-    }
+    // not evaluated: it is answered exactly as an unknown path is (the 404,
+    // no Retry-After), so the answer never tells an outsider which operator
+    // routes exist or that its address is being slowed. Guessing from there
+    // gains nothing; the sign-in form (a public page) keeps its own 429.
+    if (operatorAttemptSpent(req)) return operatorNotFound(req, res);
     if (operatorAuthed(req)) {
       // Every operator write is kept in the operator access record (the route, never the query or body).
       if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") noteOperatorAccess("write", { ip: operatorAttemptIp(req), method: req.method, path: req.path });
@@ -7167,13 +7166,13 @@ function gatewayProbeRead(req) {
 }
 // @inline src/server/operator-auth.js
 const operatorAuth = createOperatorAuth({ BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie });
-const { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
+const { operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorElevated, operatorCookieSecure, operatorLoginLimiter } = operatorAuth;
 // Declarations, so they hoist: routes registered above this line call them.
 export function operatorAuthStatus(full = false) { return operatorAuth.operatorAuthStatus(full); }
 function operatorAuthed(req, opts) { return operatorAuth.operatorAuthed(req, opts); }
 function operatorView(req, res) { return operatorAuth.operatorView(req, res); }
 // @inline src/server/operator-console.js
-const operatorConsole = registerOperatorConsole(app, { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorTokenOk, readCookie, revokeOperatorSession });
+const operatorConsole = registerOperatorConsole(app, { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorSessionValid, operatorTokenOk, readCookie, revokeOperatorSession });
 const { operatorHeavyLimited, operatorLedgerLimited } = operatorConsole;
 operatorMonitors.bindLate({ operatorHeavyLimited });
 

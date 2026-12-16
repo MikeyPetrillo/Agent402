@@ -11,11 +11,13 @@
 //     method and path, never the query;
 //   - the prune deletes rows older than the period and keeps rows inside it
 //     (control), also on a day with no new event;
-//   - past the row cap the oldest failure rows go first: a guessing flood
-//     cannot push a sign-in or a write out of the record;
+//   - past the row cap the oldest failure and sign-out rows go first: a
+//     guessing or sign-out flood cannot push a sign-in or a write out of the
+//     record;
 //   - past the pending bound new clients fold into the day's overflow row.
 // Booted (FREE_MODE, TRUST_PROXY_HOPS=1): a wrong header token, a wrong and a
-// right sign-in, an operator write and a sign-out each land in the record, read
+// right sign-in, an operator write and a sign-out each land in the record (a
+// sign-out with a made-up cookie does not), read
 // on /__operator/access-record.json (404 without the token) and in the
 // document on disk, which holds no token, session id or address.
 import "./lib/offline-stores.js";
@@ -86,6 +88,26 @@ const now = Date.parse("2026-12-15T12:00:00Z");
   ok(kept.some((r) => r.kind === "sign-in") && kept.some((r) => r.kind === "write"), "a guessing flood does not push the older sign-in and write out: failure rows go first");
 }
 {
+  // A sign-out flood (5,500 distinct /64s, folded the way the timer folds
+  // them) sheds with the failures: the earlier real sign-in and write stay.
+  // A document of its own, so the cases after it read theirs.
+  process.env.OPERATOR_ACCESS_FILE = join(DIR, "flood.json");
+  R._resetOperatorAccessForTests();
+  const early = now - 5 * DAY;
+  R.noteOperatorAccess("sign-in", { ip: "203.0.113.5", now: early });
+  R.noteOperatorAccess("write", { ip: "203.0.113.5", method: "POST", path: "/sales/mark-own", now: early + 1000 });
+  await R.flushOperatorAccess({ now: early + 2000 });
+  for (let b = 0; b < 11; b++) {
+    for (let i = 0; i < R.OPERATOR_ACCESS_PENDING_MAX; i++) R.noteOperatorAccess("sign-out", { ip: `2001:db8:${b}:${i.toString(16)}::1`, now: now + b * 20_000 + i });
+    await R.flushOperatorAccess({ now: now + b * 20_000 + 600 });
+  }
+  const v = await R.operatorAccessView({ now: now + 300_000, limit: R.OPERATOR_ACCESS_MAX_ROWS });
+  ok(v.total === R.OPERATOR_ACCESS_MAX_ROWS, `a 5,500-client sign-out flood fills the record to its cap (${v.total})`);
+  ok(v.rows.some((r) => r.kind === "sign-in") && v.rows.some((r) => r.kind === "write"), "a sign-out flood does not push the older sign-in and write out: sign-out rows go with the failures");
+  R._resetOperatorAccessForTests();
+  process.env.OPERATOR_ACCESS_FILE = FILE;
+}
+{
   R._resetOperatorAccessForTests();
   for (let i = 0; i < R.OPERATOR_ACCESS_PENDING_MAX + 40; i++) R.noteOperatorAccess("fail-login", { ip: `10.${i >> 8}.${i & 255}.1`, now });
   const v = await R.operatorAccessView({ now, limit: R.OPERATOR_ACCESS_MAX_ROWS });
@@ -110,10 +132,15 @@ try {
   const cookie = (login.headers.get("set-cookie") || "").split(";")[0];
   ok(login.status === 200 && /^a402_op=[0-9a-f]{64}$/.test(cookie), "a right sign-in answers 200 with a session cookie");
   await st("/__operator/no-such-write?token=leak-me", { method: "POST", headers: { ...xff("198.51.100.71"), "x-operator-token": TOKEN, "content-type": "application/json" }, body: "{}" });
+  // A made-up cookie on the open sign-out route adds no row; the real sign-out does.
+  const madeUp = await st("/__operator/logout", { method: "POST", headers: { ...xff("192.0.2.80"), cookie: `a402_op=${"ab".repeat(32)}`, "sec-fetch-site": "same-origin" } });
+  ok(madeUp.status === 303, `a sign-out with a made-up cookie is still answered (${madeUp.status})`);
   await st("/__operator/logout", { method: "POST", headers: { ...xff("198.51.100.70"), cookie, "sec-fetch-site": "same-origin" } });
   const v = await (await fetch(`${B}/__operator/access-record.json`, { headers: { "x-operator-token": TOKEN } })).json();
   const kinds = new Set((v.rows || []).map((r) => r.kind));
   for (const k of ["fail-token", "fail-login", "sign-in", "write", "sign-out"]) ok(kinds.has(k), `a ${k} event is in the record (${[...kinds].join(", ")})`);
+  const signOuts = (v.rows || []).filter((r) => r.kind === "sign-out");
+  ok(signOuts.length === 1 && signOuts[0].n === 1, `only the live session's sign-out is kept, not the made-up cookie's (${signOuts.length} rows)`);
   ok((v.rows || []).find((r) => r.kind === "write")?.route === "POST /no-such-write", "the write is kept with its route and no query");
   ok(v.keepDays === 90, `the route states the period (${v.keepDays} days)`);
   ok(await waitUntil(() => { try { return Object.keys(JSON.parse(readFileSync(BOOT_FILE, "utf8"))?.rows || JSON.parse(readFileSync(BOOT_FILE, "utf8"))?.body?.rows || {}).length >= 5; } catch { return false; } }, { deadlineMs: 8_000, stepMs: 100 }), "the rows reach the durable document on the server's timer");
