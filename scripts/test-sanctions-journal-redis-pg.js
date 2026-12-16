@@ -27,6 +27,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { maxOf } from "./lib/spread-safe.js";
 requireTestPg({ label: "test-sanctions-journal-redis-pg" });
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-sanctions-journal-redis-pg: no REDIS_URL; start a local Redis (redis-server --port 26379 --save '' --appendonly yes) and export REDIS_URL=redis://127.0.0.1:26379";
@@ -124,13 +125,13 @@ process.exit(0);
     const address = "0x" + (0xc0 + run).toString(16).repeat(20);
     const w = runWriter("exit", address);
     const copies = await heldFor(address);
-    ok(w.status === 0 && Math.max(0, ...copies) === 20 && copies.length <= 2, `a graceful exit during the outage leaves the journal holding all 20 attempts (run ${run}: copies ${JSON.stringify(copies)}, exit ${w.status})`);
+    ok(w.status === 0 && Math.max(0, maxOf(copies)) === 20 && copies.length <= 2, `a graceful exit during the outage leaves the journal holding all 20 attempts (run ${run}: copies ${JSON.stringify(copies)}, exit ${w.status})`);
   }
   {
     const address = "0x" + "d7".repeat(20);
     const w = runWriter("kill", address);
     const copies = await heldFor(address);
-    ok(w.signal === "SIGKILL" && copies.length >= 1 && Math.max(0, ...copies) >= 1, `a kill between copies leaves the copy already durable in the journal (copies ${JSON.stringify(copies)}, ${w.signal})`);
+    ok(w.signal === "SIGKILL" && copies.length >= 1 && Math.max(0, maxOf(copies)) >= 1, `a kill between copies leaves the copy already durable in the journal (copies ${JSON.stringify(copies)}, ${w.signal})`);
   }
   // The older copy must be in Redis for this one (its local path refuses).
   if (gate.open) {

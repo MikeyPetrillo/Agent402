@@ -18,6 +18,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pushAll } from "./lib/spread-safe.js";
 import { spawnSync } from "node:child_process";
 import { load } from "js-yaml";
 import { isAllowedImage, imageName, mirrorDockerfile, workflowImages, dockerCommands, isShellVariable, MIRROR } from "./lib/ci-images.js";
@@ -39,7 +40,7 @@ function workflowFindings(name, text) {
   }
   for (const [jobName, job] of Object.entries(wf?.jobs || {})) {
     for (const [i, step] of (job?.steps || []).entries()) {
-      if (typeof step?.run === "string") out.push(...shellFindings(`${name} jobs.${jobName}.steps[${i}]`, step.run));
+      if (typeof step?.run === "string") pushAll(out, shellFindings(`${name} jobs.${jobName}.steps[${i}]`, step.run));
     }
   }
   return out;
