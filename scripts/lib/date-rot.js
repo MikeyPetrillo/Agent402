@@ -25,6 +25,7 @@ export const RUNS = [
   { file: "scripts/test-decide-execute.js", why: "found a product bug: the feedback handler read its token's age at the real clock, not its own; the suite's clock (2027-01-15) left the 7-day window on 2027-01-22" },
   { file: "scripts/test-llm-wire-parity.js", why: "priced its wires on openai/gpt-4o-mini, which shuts down 2027-01-14 and is served by gpt-6-luna (a 200,000-char cap) from that day" },
   { file: "scripts/test-summarize-kit.js", why: "expected the call on SUMMARY_MODEL (openai/gpt-4o-mini) by name; from its 2027-01-14 shutdown the gateway serves its successor" },
+  { file: "scripts/test-model-catalog.js", why: "listed openai/gpt-4o-mini in its stub catalog and sized the metered cap on it; from its 2027-01-14 shutdown the gateway serves gpt-6-luna" },
   { file: "scripts/test-openai-upstream.js", why: "its temperature control named a model that refuses temperature from its 2027-01-14 shutdown; the control now runs a day before it" },
   { file: "scripts/test-fred-series-sources.js", why: "expected the default 10-year window to start in 2017 and dated the 2-year window's rows 2026: wrong from 2027-01-01 and 2028-01-01" },
   { file: "scripts/test-contractor-report.js", why: "drove the handler at the real clock against a FY2027 fixture: wrong from 2027-10-01, when FY2028 is in progress" },

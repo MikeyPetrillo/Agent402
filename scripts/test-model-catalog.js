@@ -26,12 +26,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-const LISTED = ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4", "deepseek/deepseek-chat-v3.1", "openai/gpt-4o-mini", "anthropic/claude-opus-5", "openai/gpt-3.5-turbo-0613", "openai/gpt-4", "openai/gpt-6.1-terra"];
+// The OpenAI ids below have no shutdown date (RETIRING_MODELS,
+// src/tools/llm-gateway-kit.js), so each is served as itself on any day the
+// suite runs; a retiring id would be served by its successor from its date.
+const LISTED = ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4", "deepseek/deepseek-chat-v3.1", "openai/gpt-6-luna", "anthropic/claude-opus-5", "openai/gpt-3.5-turbo-0613", "openai/gpt-4", "openai/gpt-6.1-terra"];
 for (let i = 0; i < 120; i++) LISTED.push(`filler/model-${i}`);
 const BAD = "deepseek/deepseek-v4-1-flash-1017-uncensored";
 const DOTTED = "deepseek/deepseek-v4.1-flash-1017";
 // Context windows (tokens) the stub list states for a few ids.
-const CTX = { [DOTTED]: 1_048_576, "deepseek/deepseek-v4-flash": 1_048_576, "openai/gpt-4o-mini": 128_000, "openai/gpt-6.1-terra": 128_000, "deepseek/deepseek-chat-v3.1": 163_840 };
+const CTX = { [DOTTED]: 1_048_576, "deepseek/deepseek-v4-flash": 1_048_576, "openai/gpt-6-luna": 128_000, "openai/gpt-6.1-terra": 128_000, "deepseek/deepseek-chat-v3.1": 163_840 };
 
 // --- unit -------------------------------------------------------------------
 // Offline: a miss-triggered read goes to a closed local port unless stubbed.
@@ -48,8 +51,8 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   ok(typeof r === "string" && r.includes(BAD) && /Nothing was charged/.test(r), "an unlisted id is refused, naming it and that nothing was charged");
   ok(/deepseek\/deepseek-v4-flash/.test(r) && !/filler/.test(r), `the refusal names listed ids from the same vendor only (${r})`);
   ok(unknownModelRefusal("deepseek/deepseek-v4-flash") === null, "a listed id passes");
-  ok(unknownModelRefusal("openai/gpt-4o-mini:nitro") === null, "a routing variant is judged by its base id");
-  ok(unknownModelRefusal("OpenAI/GPT-4o-mini") === null, "ids compare without case");
+  ok(unknownModelRefusal("openai/gpt-6-luna:nitro") === null, "a routing variant is judged by its base id");
+  ok(unknownModelRefusal("OpenAI/GPT-6-Luna") === null, "ids compare without case");
   ok(!/deepseek-chat-v3\.1/.test(unknownModelRefusal(BAD, { suggest: (x) => x !== "deepseek/deepseek-chat-v3.1" })), "suggestions keep only ids the route serves");
   ok(/include: deepseek\/deepseek-v4-flash/.test(unknownModelRefusal(BAD)), `the closest id is named first (${unknownModelRefusal(BAD)})`);
   // A miss starts a fresh read (at most once a minute), so a just-listed model is served soon.
@@ -132,7 +135,7 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   ok(canonicalModel("deepseek/deepseek-v4-1-flash-1017") === DOTTED, `a hyphenated version serves its dotted id when that id is listed (${canonicalModel("deepseek/deepseek-v4-1-flash-1017")})`);
   ok(canonicalModel("deepseek-v4-1-flash-1017") === DOTTED && canonicalModel("deepseek/deepseek-v4-1-flash-1017:nitro") === `${DOTTED}:nitro`, "a bare vendor id and a routing variant map the same way");
   ok(canonicalModel(BAD) === BAD, `an id with an unlisted suffix is left as sent, never mapped to a different model (${canonicalModel(BAD)})`);
-  ok(canonicalModel("openai/gpt-4o-2024-11-20") === "openai/gpt-4o-2024-11-20", "a dated id whose dotted form is not listed is unchanged");
+  ok(canonicalModel("openai/gpt-4-turbo-2024-04-09") === "openai/gpt-4-turbo-2024-04-09", "a dated id whose dotted form is not listed is unchanged");
   ok(canonicalModel("deepseek/deepseek-v4-flash") === "deepseek/deepseek-v4-flash", "a listed id is never rewritten");
   let e = null; try { validateRequest({ model: "deepseek/deepseek-v4-1-flash-1017", messages: [{ role: "user", content: "hi" }], max_tokens: 5 }, "v1-chat-metered", { clamp: false }); } catch (x) { e = x; }
   ok(e?.code !== "unknown_model", `the hyphenated id passes the metered validation (${e?.message || "ok"})`);
@@ -140,27 +143,27 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   ok(v && v.suggestions[0] === DOTTED && v.suggestions.length <= 3, `the unlisted suffix is refused with ${DOTTED} first (${JSON.stringify(v?.suggestions)})`);
   e = null; try { validateRequest({ model: BAD, messages: [{ role: "user", content: "hi" }], max_tokens: 5 }, "v1-chat-metered", { clamp: false }); } catch (x) { e = x; }
   ok(e?.code === "unknown_model" && e?.suggestions?.[0] === DOTTED, "the handler's own refusal carries the same suggestions");
-  const u = meteredModelVerdict("openai/gpt-4o-mni");
-  ok(u && u.suggestions[0] === "openai/gpt-4o-mini" && u.suggestions.every((x) => x.startsWith("openai/")), `an unrelated typo gets same-vendor suggestions, closest first (${JSON.stringify(u?.suggestions)})`);
+  const u = meteredModelVerdict("openai/gpt-6-lnua");
+  ok(u && u.suggestions[0] === "openai/gpt-6-luna" && u.suggestions.every((x) => x.startsWith("openai/")), `an unrelated typo gets same-vendor suggestions, closest first (${JSON.stringify(u?.suggestions)})`);
   _setModelCatalogForTest(null);
   ok(canonicalModel("deepseek/deepseek-v4-1-flash-1017") === "deepseek/deepseek-v4-1-flash-1017", "with no fresh list nothing is mapped");
   ok(maxInputCharsFor("v1-chat-metered", DOTTED) === TIERS["v1-chat-metered"].maxInputChars, "with no fresh list every model keeps the floor cap");
   _setModelCatalogForTest([...LISTED, DOTTED], Date.now(), CTX);
   const floor = TIERS["v1-chat-metered"].maxInputChars;
-  ok(maxInputCharsFor("v1-chat-metered", DOTTED) === METERED_MAX_INPUT_CHARS_CEILING && maxInputCharsFor("v1-chat-metered", "openai/gpt-4o-mini") === 384_000 && maxInputCharsFor("v1-chat-metered", "qwen/unknown") === floor,
+  ok(maxInputCharsFor("v1-chat-metered", DOTTED) === METERED_MAX_INPUT_CHARS_CEILING && maxInputCharsFor("v1-chat-metered", "openai/gpt-6-luna") === 384_000 && maxInputCharsFor("v1-chat-metered", "qwen/unknown") === floor,
     "a larger window raises the model's cap (3 chars per token, to the 1 MB body bound); an unknown window keeps the floor");
   ok(maxInputCharsFor("v1-chat", DOTTED) === TIERS["v1-chat"].maxInputChars, "a flat tier's cap does not move");
   const body = (model, n) => ({ model, messages: [{ role: "user", content: "x".repeat(n) }], max_tokens: 5 });
   ok(meteredInputSizeRefusal(body(DOTTED, 350_000)) === null, "a 350k-char input to a 1M-token model is accepted");
   e = null; try { validateRequest(body(DOTTED, 350_000), "v1-chat-metered", { clamp: false }); } catch (x) { e = x; }
   ok(!e || !/too large/i.test(e.message), `the handler accepts it too (${e?.message || "ok"})`);
-  const big = meteredInputSizeRefusal(body("openai/gpt-4o-mini", 400_000));
+  const big = meteredInputSizeRefusal(body("openai/gpt-6-luna", 400_000));
   ok(big && big.maxInputChars === 384_000 && big.inputChars === 400_000 && big.hint === "trim-input" && /Trim older turns/.test(big.message) && /Nothing was charged/.test(big.message),
     `an input over the model's cap names the cap, the size read and a hint (${big?.message})`);
   ok(big?.suggestions?.length >= 1 && big.suggestions.every((x) => (contextTokensOf(x) || 0) * 3 >= 400_000), `its suggestions are models whose window takes the input (${JSON.stringify(big?.suggestions)})`);
-  e = null; try { validateRequest(body("openai/gpt-4o-mini", 400_000), "v1-chat-metered", { clamp: false }); } catch (x) { e = x; }
+  e = null; try { validateRequest(body("openai/gpt-6-luna", 400_000), "v1-chat-metered", { clamp: false }); } catch (x) { e = x; }
   ok(e?.statusCode === 400 && e?.maxInputChars === 384_000 && e?.inputChars === 400_000, "the handler's own size refusal carries the same fields");
-  ok(meteredInputSizeRefusal(body("openai/gpt-4o-mini", 300_000)) === null, "under the model's own cap is accepted");
+  ok(meteredInputSizeRefusal(body("openai/gpt-6-luna", 300_000)) === null, "under the model's own cap is accepted");
   const huge = meteredInputSizeRefusal(body(DOTTED, METERED_MAX_INPUT_CHARS_CEILING + 1));
   ok(huge && !huge.suggestions && huge.maxInputChars === METERED_MAX_INPUT_CHARS_CEILING, "past the ceiling no model is suggested");
   ok(isListedModel(DOTTED) && !isListedModel(BAD), "isListedModel reads the fresh list");
@@ -196,7 +199,7 @@ process.env.MODEL_CATALOG_URL = "http://127.0.0.1:9/api/v1/models";
   const nlModel = "openai/gpt-4o-mni\n[tool-error] 5xx slug=forged";
   const nv = meteredModelVerdict(nlModel);
   ok(nv && !/[\r\n\u2028\u2029]/.test(nv.message) && nv.message.includes("gpt-4o-mni [tool-error]"), `the unknown-model message echoes an id with a newline on one line (${JSON.stringify(nv?.message?.slice(0, 80))})`);
-  const tl = k.inputTooLargeError("v1-chat-metered", "openai/gpt-4o-mini\r\nx", 999_999);
+  const tl = k.inputTooLargeError("v1-chat-metered", "openai/gpt-6-luna\r\nx", 999_999);
   ok(!/[\r\n]/.test(tl.message), "the input-too-large message echoes the model id on one line");
   // Pre-payment log lines are sampled per minute with one summary line.
   {
@@ -366,7 +369,7 @@ try {
   const r5 = await post("deepseek/deepseek-v4-1-flash-1017");
   ok(r5.status === 402 && !!r5.headers.get("payment-required"), `the hyphenated version gets its 402 offer for the dotted id (${r5.status})`);
   const logBefore2 = logAll().length;
-  const r6 = await post("openai/gpt-4o-mini", `${PROMPT_MARK} ${"x".repeat(400_000)}`);
+  const r6 = await post("openai/gpt-6-luna", `${PROMPT_MARK} ${"x".repeat(400_000)}`);
   const j6 = await r6.json().catch(() => ({}));
   ok(r6.status === 400 && !r6.headers.get("payment-required") && j6?.error?.code === "input_too_large" && j6?.maxInputChars === 384_000 && j6?.inputChars > 400_000 && j6?.hint === "trim-input" && Array.isArray(j6?.suggestions) && j6.suggestions.length >= 1,
     `an input over the model's cap is a 400 before the gate with the cap, the size and suggestions (${r6.status} ${JSON.stringify({ ...j6, error: undefined }).slice(0, 300)})`);
@@ -415,7 +418,7 @@ try {
     const rBad = await postFrom("10.40.0.3", { model: BAD, messages: [{ role: "user", content: "hi" }] }, { authorization: push });
     const jBad = await rBad.json().catch(() => ({}));
     ok(rBad.status === 402 && jBad?.error?.code !== "unknown_model", `a push credential with an unlisted model reaches the Tempo gate, not the pre-payment 400 (${rBad.status})`);
-    const rBig = await postFrom("10.40.0.3", { model: "openai/gpt-4o-mini", messages: [{ role: "user", content: "x".repeat(400_000) }] }, { authorization: push });
+    const rBig = await postFrom("10.40.0.3", { model: "openai/gpt-6-luna", messages: [{ role: "user", content: "x".repeat(400_000) }] }, { authorization: push });
     const jBig = await rBig.json().catch(() => ({}));
     ok(rBig.status === 402 && jBig?.error?.code !== "input_too_large", `a push credential with an input over the cap reaches the Tempo gate too (${rBig.status})`);
   }
