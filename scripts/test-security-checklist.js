@@ -122,10 +122,11 @@ const CHECKLIST = [
   { area: "launch", item: "no repository, build, state or backup file is served", guards: [
     ["scripts/test-exposed-files.js", "/.git/config", "/.env", "the body holds no file content"],
   ] },
-  { area: "launch", item: "dependencies: Dependabot, code scanning and the advisory-triage pager", guards: [
+  { area: "launch", item: "dependencies: Dependabot, code scanning, the advisory-triage pager and the aging-alert pager", guards: [
     [".github/dependabot.yml"],
     [".github/workflows/codeql.yml"],
     ["scripts/test-advisory-triage.js"],
+    ["scripts/test-dependabot-alert-check.js", "an open critical alert older than 48 h pages", "control: an open critical alert younger than 48 h"],
   ], ci: false },
   { area: "launch", item: "debug and test switches are off on a production boot (no debug field in an answer, no crash or hang hook)", guards: [
     ["scripts/test-debug-off-in-production.js", "a production process with every seam set reads none of them", "control: a planted ungated debug read is caught"],

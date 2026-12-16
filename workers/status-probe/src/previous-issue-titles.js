@@ -42,6 +42,8 @@ export const PREVIOUS_TITLES = Object.freeze({
   "credits-guards": [],
   "credits-refund": ["A refused credits purchase was not refunded"],
   "dataset": ["Dataset record UNHEALTHY"],
+  "dependency-alert": [],
+  "dependency-alert-read": [],
   "direct-upstream": ["directUpstream: the direct upstream is degraded"],
   "direct-upstream-balance": ["directUpstreamBalance: the direct upstream's prepaid balance is exhausted"],
   "direct-upstream-spend": ["directUpstreamSpend: the direct upstream's daily spend is high"],

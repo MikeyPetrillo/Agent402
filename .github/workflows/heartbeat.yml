@@ -429,6 +429,53 @@ jobs:
             [ -n "$OPEN2" ] || node scripts/check-issue.js --title "$TITLE2"
           fi
 
+      # Open critical and high Dependabot alerts past the patch target: a
+      # known-vulnerable dependency waits on a maintainer, and nothing else
+      # pages on one that ages. The built-in token cannot read Dependabot
+      # alerts, so the read uses ADVISORY_READ_TOKEN (fine-grained, this
+      # repository, Dependabot alerts read), passed to the script only. The
+      # issue is public: the fixed text (no alert number, GHSA id, package,
+      # severity, age or count; those go to the job log), opened once and never
+      # commented on while it stays open, closed when clear. A GHSA id or alert
+      # number listed in repo var DEPENDABOT_ALERT_ACK (comma list) does not
+      # page; the limits are repo vars DEPENDABOT_ALERT_MAX_HOURS (critical,
+      # default 48) and DEPENDABOT_HIGH_ALERT_MAX_HOURS (high, default 168). A
+      # read that fails (no token, a token without the permission, 401/403/5xx)
+      # opens its own fixed-text issue, never a pass, and leaves the alert
+      # issue as it was.
+      - name: Dependency alert age check (alarm on an open critical or high alert past the limit)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDABOT_READ_TOKEN: ${{ secrets.ADVISORY_READ_TOKEN }}
+          DEPENDABOT_ALERT_ACK: ${{ vars.DEPENDABOT_ALERT_ACK }}
+          DEPENDABOT_ALERT_MAX_HOURS: ${{ vars.DEPENDABOT_ALERT_MAX_HOURS }}
+          DEPENDABOT_HIGH_ALERT_MAX_HOURS: ${{ vars.DEPENDABOT_HIGH_ALERT_MAX_HOURS }}
+        run: |
+          TITLE="Scheduled check needs review: dependency-alert"
+          TITLE2="Scheduled check needs review: dependency-alert-read"
+          CODE=0
+          node scripts/dependabot-alert-check.js || CODE=$?
+          # Only an open issue with exactly this title, opened by the workflow
+          # bot, is the alarm.
+          find_open() {
+            ALARM_NAME="$1" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ALARM_NAME) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty' 2>/dev/null || echo ""
+          }
+          OPEN=$(find_open "$TITLE")
+          OPEN2=$(find_open "$TITLE2")
+          if [ "$CODE" = "0" ]; then
+            [ -z "$OPEN" ] || gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            [ -z "$OPEN2" ] || gh issue close "$OPEN2" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          elif [ "$CODE" = "1" ]; then
+            [ -z "$OPEN2" ] || gh issue close "$OPEN2" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            # Open once; a repeat run posts nothing while the issue stays open.
+            [ -n "$OPEN" ] || node scripts/check-issue.js --title "$TITLE"
+          else
+            echo "::warning::dependency alert age check UNREADABLE (exit $CODE) - not silently passing"
+            [ -n "$OPEN2" ] || node scripts/check-issue.js --title "$TITLE2"
+          fi
+
       # Holiday source sponsorship: the holiday tools' source allows commercial
       # use only while the sponsorship is active (src/tools/holiday-source.js).
       # Reads it with SPONSORSHIP_READ_TOKEN (the sponsoring account, read:user;
