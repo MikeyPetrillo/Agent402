@@ -1,0 +1,130 @@
+# Date rot, weekly: every offline suite of the CI lanes run as if today were
+# 40 days later, and again 400 days later (scripts/date-rot-sweep.js, through
+# scripts/lib/clock-shift-preload.js). A suite that passes today and fails
+# shifted compares a fixed date with the real clock, and would turn the push
+# run red on its own some day with no change; this finds it first. A suite
+# that fails unshifted too is listed in the log and not judged here (the push
+# run owns it). The push run itself shifts a named set and every suite a
+# change adds a literal date to (scripts/test-date-rot.js).
+#
+# Schedule and dispatch only, never on a push. No secrets at any scope: the
+# suites run keyless and offline, so a suite that needs a key fails both ways
+# and is not judged. Spends nothing. A finding opens (or updates) ONE issue
+# with the fixed text; the next clean run closes it.
+name: Date rot (weekly)
+
+on:
+  schedule:
+    - cron: "23 6 * * 1" # Mondays ~06:23 UTC
+  workflow_dispatch:
+    inputs:
+      force_fail:
+        # Proves the alarm path by hand (on main): the sweep reads as failed
+        # without running, so the page job files the fixed-text issue; the
+        # next clean run closes it.
+        description: "Read the check as failed without running it (proves the issue path)"
+        type: boolean
+        default: false
+
+# The sweep jobs install packages and run their code, so they hold no GitHub
+# token; the page job, which installs nothing, holds issues: write.
+permissions:
+  contents: read
+
+concurrency:
+  group: date-rot
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shift: [40, 400]
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          # Full history: the git-reading suites date modules from their commits.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: ffmpeg (the media suites)
+        timeout-minutes: 10
+        run: bash scripts/ci-apt-install.sh ffmpeg
+      - name: Install dependencies (secretless)
+        # No secret is set at any scope of this workflow; the blank is the
+        # repo's rule for every install step.
+        env:
+          UPSTREAM_COSTS_JSON: ""
+        run: npm ci
+      - name: Sweep (shifted ${{ matrix.shift }} days, shard ${{ matrix.shard }} of 2)
+        # The cell fails on date rot (exit 1); the page job reads the matrix's
+        # one result, so any cell's finding, or a cell that could not run, pages.
+        env:
+          FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}
+          SHIFT: ${{ matrix.shift }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ "$FORCE_FAIL" = "true" ]; then
+            echo "::notice::forced failure (manual dispatch with force_fail): the page job files the check's issue"
+            exit 1
+          fi
+          node scripts/date-rot-sweep.js --shift "$SHIFT" --shard "$SHARD/2" --concurrency 3 --json date-rot.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: date-rot-${{ matrix.shift }}-${{ matrix.shard }}
+          path: date-rot.json
+          if-no-files-found: ignore
+
+  # Files the issue. No install and no package code: a fresh checkout without
+  # stored credentials, the runner's own node and gh, and the sweep's exits
+  # from the matrix's one result (success, or anything else).
+  page:
+    needs: sweep
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      # An open issue this check filed under a previous title gets the current
+      # one, so the lookups below find it (scripts/adopt-issue-titles.js).
+      - name: Adopt an open issue filed under a previous title
+        continue-on-error: true
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/adopt-issue-titles.js
+
+      - name: Page (open / update / close the issue)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWEEP_RESULT: ${{ needs.sweep.result }}
+        run: |
+          case "$SWEEP_RESULT" in success) RESULT=0 ;; *) RESULT=1 ;; esac
+          TITLE="Scheduled check needs review: date-rot"
+          find_issue() { ISSUE_TITLE="$1" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty'; }
+          OPEN=$(find_issue "$TITLE")
+          if [ "$RESULT" != "0" ]; then
+            if [ -n "$OPEN" ]; then
+              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            else
+              node scripts/check-issue.js --title "$TITLE" --trust-owner
+            fi
+          elif [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
