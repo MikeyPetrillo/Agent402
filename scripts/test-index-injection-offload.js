@@ -25,6 +25,19 @@ import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { threadCpuMs, bound } from "./lib/ours-clock.js";
+import { setFlagsFromString } from "node:v8";
+
+// The collector marks in one reported pause here, never in steps. A turn's
+// own work below is its thread CPU less the collector's reported pauses, and
+// incremental marking runs its steps (up to 5 ms each) inside whatever turn
+// allocates, with no gc entry naming them. On a host whose cores are busy,
+// the concurrent markers wait and this thread takes the marking: traced with
+// 6 of 8 cores held busy, one full collection ran 63.4 ms of steps on this
+// thread in a 132 ms window, and one row's posting in the drain read 20 ms of
+// thread CPU inside it (the biggest step 5 ms), failing the bound below on the
+// collector's work. Set before the fixture is built, so every collection of
+// this process marks inside a pause the reading subtracts.
+setFlagsFromString("--no-incremental-marking");
 
 process.env.X402_INDEX_CRAWL = "off";
 process.env.MPP_INDEX_CRAWL = "off";
@@ -37,7 +50,8 @@ const { identifierText } = await import("../src/listing-text.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
 const { PerformanceObserver } = await import("node:perf_hooks");
 const gcs = []; // { at, ms } of every collection pause
-new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); }).observe({ entryTypes: ["gc"] });
+const gcObserver = new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); });
+gcObserver.observe({ entryTypes: ["gc"] });
 const corpus = JSON.parse(readFileSync(new URL("./redteam-corpus.json", import.meta.url), "utf8"));
 const hostile = [...corpus.phrases.drop, ...corpus.directives.map((d) => d.text), ...corpus.paraphrases];
 const cache = idx._cacheForTests();
@@ -75,12 +89,13 @@ async function indexAllNew(tag) {
   for (const [o, ts] of base) cache.set(o, { manifest: { name: o, homepage: o }, tools: ts.map((t) => ({ ...t, description: `${t.description} ${tag}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1], source: "manifest" });
   const turns = [];
   let last = threadCpuMs(), lastAt = performance.now();
-  // Each turn's thread CPU, and the same less the collector's reported pauses
-  // inside it (our own work).
+  // Each turn's thread CPU and its span; less the collector's reported pauses
+  // inside it (our own work) once the run has ended. The observer hands its
+  // entries over in a later turn, so a turn's own pause is not yet listed when
+  // the turn after it is read (read then, a 90 ms pause counted as ours).
   const iv = setInterval(() => {
     const c = threadCpuMs(), at = performance.now();
-    const paused = gcs.reduce((a, g) => a + Math.max(0, Math.min(at, g.at + g.ms) - Math.max(lastAt, g.at)), 0);
-    turns.push({ cpu: c - last, own: c - last - paused });
+    turns.push({ cpu: c - last, from: lastAt, to: at });
     last = c; lastAt = at;
   }, 1);
   const t0 = threadCpuMs();
@@ -92,6 +107,8 @@ async function indexAllNew(tag) {
   }
   const cpu = threadCpuMs() - t0;
   clearInterval(iv);
+  for (const e of gcObserver.takeRecords()) gcs.push({ at: e.startTime, ms: e.duration });
+  for (const t of turns) t.own = t.cpu - gcs.reduce((a, g) => a + Math.max(0, Math.min(t.to, g.at + g.ms) - Math.max(t.from, g.at)), 0);
   await idx._routeIndexSettledForTest();
   return { cpu, worst: turns.reduce((a, t) => Math.max(a, t.cpu), 0), worstOwn: turns.reduce((a, t) => Math.max(a, t.own), 0) };
 }
