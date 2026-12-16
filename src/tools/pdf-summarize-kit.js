@@ -15,7 +15,7 @@
 // happens - the inner call is pure code reuse, not a nested paywall; only
 // this tool's own catalog price is ever charged to the buyer.
 import { pdfToText } from "./pdf.js";
-import { LLM_GATEWAY_TOOLS, TIERS } from "./llm-gateway-kit.js";
+import { LLM_GATEWAY_TOOLS, TIERS, reasoningProfile } from "./llm-gateway-kit.js";
 import { modelHere } from "../provider-regions.js";
 import { quotedMaterial, sanitizeReportProse } from "../report-grounding.js";
 
@@ -58,12 +58,21 @@ export function __setPdfSummarizeStepsForTest(over = {}) {
 export const MAX_SUMMARY_INPUT_BYTES = 28_000;
 /** The model both summarize tools name to the v1-chat tier: gpt-6-luna,
  *  OpenAI's named successor to gpt-4o-mini (shut down 2027-01-14). It reasons
- *  by default; the tier's per-link default (reasoningDefault "lowest") sends
- *  its lowest effort inside max_tokens, as for any base-tier call, so the
- *  bodies here carry no reasoning or sampling field of their own. */
+ *  by default, and reasoning tokens count inside max_tokens: left to the
+ *  tier's per-link default (reasoningDefault "lowest", its lowest effort that
+ *  still reasons: "low") a short part summary could spend its whole cap
+ *  thinking and come back empty. So every summary body asks for no reasoning,
+ *  effort "none" (as gpt-4o-mini answered), on a model whose row lists it
+ *  (summaryReasoning); a fallback link whose model does not list "none" is
+ *  sent the nearest effort it lists by the gateway (reasoningForLink). The
+ *  bodies carry no sampling field. */
 export const SUMMARY_MODEL = "openai/gpt-6-luna";
 /** SUMMARY_MODEL, or the chat tier's stand-in where its company does not serve. */
 export const summaryModel = () => modelHere(SUMMARY_MODEL, ...TIERS["v1-chat"].defaultsElsewhere);
+/** The reasoning field of a summary body for `model`: `{ reasoning: { effort:
+ *  "none" } }` where its row lists "none", else nothing (a stand-in that does
+ *  not take it, such as a model where reasoning is mandatory, is sent none). */
+export const summaryReasoning = (model) => (reasoningProfile(model)?.efforts?.includes("none") ? { reasoning: { effort: "none" } } : {});
 
 /** The caller's maxWords, clamped to 50-500 (default 200). */
 export function summaryMaxWords(value) {
@@ -134,8 +143,10 @@ export const PDF_SUMMARIZE_TOOLS = [
       // The PDF's text is a third party's words: it goes to the model inside
       // a quoted block, and the served summary keeps no image or raw HTML and
       // a link only to the PDF's own host.
+      const model = summaryModel();
       const completion = await steps.chat({
-        model: summaryModel(),
+        model,
+        ...summaryReasoning(model),
         messages: [
           { role: "system", content: SUMMARY_FRAMING },
           {

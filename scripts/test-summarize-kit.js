@@ -23,8 +23,9 @@
 //     instruction and a markdown image gets neither through).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { SUMMARIZE_TOOLS, SUMMARIZE_SLUG, TEXT_MAX_CHARS, FRAMING, DOCUMENT_LABEL, summarizeInput, __setStepsForTest, planSummary, fitReduce, splitParts, summaryCostBudgetUsd, partBody, PART_MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, MAP_REDUCE_MAX_PARTS } from "../src/tools/summarize-kit.js";
-import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, MAX_SUMMARY_INPUT_BYTES, PDF_DOCUMENT_LABEL, __setPdfSummarizeStepsForTest } from "../src/tools/pdf-summarize-kit.js";
-import { canonicalModel } from "../src/tools/llm-gateway-kit.js";
+import { PDF_SUMMARIZE_TOOLS, SUMMARY_MODEL, MAX_SUMMARY_INPUT_BYTES, PDF_DOCUMENT_LABEL, __setPdfSummarizeStepsForTest, summaryModel } from "../src/tools/pdf-summarize-kit.js";
+import { canonicalModel, reasoningForLink, reasoningProfile, failoverChain } from "../src/tools/llm-gateway-kit.js";
+import { __asPlaceForTest, modelBlockedHere } from "../src/provider-regions.js";
 // The model the gateway serves for SUMMARY_MODEL today: itself until a
 // scheduled shutdown, its named successor from that day (RETIRING in
 // llm-gateway-kit.js), so the checks hold on any day the suite runs.
@@ -276,6 +277,46 @@ ok(JSON.stringify(summarizeInput({ url: " https://news.example/a " })) === '{"ur
   reply = SUMMARY;
   const plain = await pdfDef.handler({ url: PDF_URL, maxWords: 120 });
   ok(plain.summary === SUMMARY && /about 120 words/.test(sent.messages[1].content), "pdf-summarize control: plain prose is served unchanged, with the word target");
+  __setPdfSummarizeStepsForTest({});
+}
+
+// --- no reasoning on the summary model; never a value a stand-in or fallback refuses ---
+// gpt-6-luna reasons by default and its reasoning counts inside max_tokens: a
+// 256-token part summary at the tier's default effort could come back empty.
+// Every summary body asks for effort "none" where its model lists it, and the
+// gateway sends a fallback link the nearest effort that link's model lists.
+{
+  const takes = (model, r) => { const p = reasoningProfile(model); return !r || r.effort === undefined || !p || p.efforts.includes(r.effort); };
+  const pb = partBody("part text", 1, 2);
+  ok(pb.model === SUMMARY_MODEL && pb.reasoning?.effort === "none" && pb.max_tokens === 256 && PART_MAX_OUTPUT_TOKENS === 256, `a part body on ${SUMMARY_MODEL} carries reasoning effort "none" and the 256-token part cap (${JSON.stringify(pb.reasoning)}, ${pb.max_tokens})`);
+  let seenBody = null, pdfBody = null;
+  __setStepsForTest({ read: stubRead, worst: () => null, chat: async (b) => { seenBody = b; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
+  await tool.handler({ url: "https://news.example/a" });
+  __setPdfSummarizeStepsForTest({ text: async () => ({ text: "A short report.", pages: 1, wordCount: 3, truncated: false }), chat: async (b) => { pdfBody = b; return { model: SUMMARY_MODEL, choices: [{ message: { content: SUMMARY } }] }; } });
+  await pdfDef.handler({ url: "https://docs.example/r.pdf" });
+  ok(seenBody?.reasoning?.effort === "none" && pdfBody?.reasoning?.effort === "none" && pdfBody.model === SUMMARY_MODEL, "the summarize and pdf-summarize bodies on gpt-6-luna carry reasoning effort \"none\"");
+  // Where OpenAI does not serve, the stand-in is named; its body carries no
+  // effort its model does not list.
+  const away = await __asPlaceForTest("HK", async () => {
+    let s1 = null, s2 = null;
+    __setStepsForTest({ read: stubRead, worst: () => null, chat: async (b) => { s1 = b; return { model: b.model, choices: [{ message: { content: SUMMARY } }] }; } });
+    await tool.handler({ url: "https://news.example/a" });
+    __setPdfSummarizeStepsForTest({ text: async () => ({ text: "A short report.", pages: 1, wordCount: 3, truncated: false }), chat: async (b) => { s2 = b; return { model: b.model, choices: [{ message: { content: SUMMARY } }] }; } });
+    await pdfDef.handler({ url: "https://docs.example/r.pdf" });
+    return { model: summaryModel(), blocked: modelBlockedHere(SUMMARY_MODEL), part: partBody("p", 1, 2), s1, s2 };
+  });
+  ok(away.blocked && away.model !== SUMMARY_MODEL && [away.part, away.s1, away.s2].every((b) => b && b.model === away.model && takes(b.model, b.reasoning)), `a stand-in body (${away.model}) carries no reasoning effort its model refuses (${JSON.stringify(away.part.reasoning ?? null)})`);
+  // Each fallback link of the chain is sent an effort its model lists.
+  const chain = failoverChain(SUMMARY_MODEL, "v1-chat");
+  const links = chain.map((m) => ({ m, ...reasoningForLink(pb.reasoning, m, "v1-chat", 256) }));
+  ok(chain.length > 1 && links.every((l) => takes(l.m, l.reasoning)), `every link of the summary chain is sent an effort its model takes (${links.map((l) => `${l.m}:${l.reasoning?.effort}`).join(", ")})`);
+  ok(links[0].reasoning.effort === "none" && links[0].note === null, "control: the requested gpt-6-luna link is sent \"none\" as asked, with no disclosure");
+  const opus = reasoningForLink({ effort: "none" }, "anthropic/claude-opus-5.5", "v1-chat", 256);
+  const opusOff = reasoningForLink({ enabled: false }, "anthropic/claude-opus-5.5", "v1-chat", 256);
+  ok(opus.reasoning.effort === "low" && opus.note?.reason === "model_efforts" && opusOff.reasoning.effort === "low" && opusOff.reasoning.enabled === undefined && opusOff.note?.field === "reasoning.enabled", `a link where reasoning is mandatory (claude-opus-5.5) is sent its lowest effort for "none" or enabled:false, disclosed (${JSON.stringify(opus.reasoning)}, ${JSON.stringify(opusOff.reasoning)})`);
+  const flash = reasoningForLink({ effort: "none" }, "google/gemini-3.1-flash-lite", "v1-chat", 256);
+  ok(flash.reasoning.effort === "minimal" && flash.note?.requested === "none" && flash.note?.used === "minimal", "a fallback whose row lists no \"none\" is sent its nearest effort, disclosed");
+  __setStepsForTest({});
   __setPdfSummarizeStepsForTest({});
 }
 

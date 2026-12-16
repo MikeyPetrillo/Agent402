@@ -219,7 +219,7 @@ export function validateResponsesRequest(input, tierSlug) {
       defaultedModel = model;
     }
     if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.reasoning?.effort });
-    if (!model) throw bad(`"model" is required (e.g. openai/gpt-4o-mini). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
+    if (!model) throw bad(`"model" is required (e.g. openai/gpt-6-luna). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
     if (!tierAllows(tierSlug, model, input.model)) {
       // Metered: an id the live list does not carry gets the unknown-model
       // answer (with suggestions) before the allowlist's, as on the chat wire.
@@ -632,7 +632,7 @@ const INPUT_SCHEMA = {
     max_output_tokens: { type: "integer", description: "Optional output cap (clamped to the tier cap)" },
     tools: { type: "array", description: "Optional function tools ({type:\"function\", name, parameters}); server-side tools are not served" },
     text: { type: "object", description: 'Optional {format: {type: "text"|"json_schema"|"json_object", ...}}' },
-    reasoning: { type: "object", description: 'Optional {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max"} - reasoning tokens count against max_output_tokens. An effort above low, or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_output_tokens is lowered before the call, and an answer that still comes back empty is retried once on the same model at its lowest supported effort when the call\'s price and time allow; either change is named in agent402_reasoning_adjusted {field, requested, used, reason} (the X-Agent402-Reasoning-Adjusted header on a stream)' },
+    reasoning: { type: "object", description: 'Optional {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max"} - reasoning tokens count against max_output_tokens. An effort above low, or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_output_tokens is lowered before the call, and an answer that still comes back empty is retried once on the same model at its lowest supported effort when the call\'s price and time allow, and a fallback model that does not take the effort asked is sent the nearest one it takes; each change is named in agent402_reasoning_adjusted {field, requested, used, reason} (the X-Agent402-Reasoning-Adjusted header on a stream)' },
     stream: { type: "boolean", description: "Responses SSE events (response.created … response.completed)" },
     zdr: { type: "boolean", description: "Optional - zero-data-retention providers only" },
   },
