@@ -67,6 +67,11 @@ const fb = makeFeedbackHandler({ ledger, send });
 const flush = () => new Promise((r) => setTimeout(r, 10));
 
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: "wrong", step: 1, outcome: "success" }), 403, "do not match", "a wrong token is refused");
+// The token's age is read on the handler's own clock, the one its saved
+// feedback carries: eight days on, that clock refuses the token, and a clock
+// at the decision's day accepts it whatever day the suite runs.
+throwsWith(() => makeFeedbackHandler({ ledger, send, now: () => Date.now() + 8 * 86_400_000 })({ decisionId: "d1", feedbackToken: tok, step: 1, outcome: "success" }), 403, "do not match", "the handler's own clock, eight days on, refuses the token");
+ok(sent.length === 0, "control: a refused late report reaches no service");
 throwsWith(() => fb({ decisionId: "nope", feedbackToken: tok, step: 1, outcome: "success" }), 403, "do not match", "an unknown decision gets the SAME refusal (nothing to enumerate)");
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: tok, step: 9, outcome: "success" }), 400, "step", "an unknown step is refused");
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: tok, step: 1, outcome: "meh" }), 400, "outcome", "an unknown outcome is refused");

@@ -75,6 +75,13 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
     [Y - 1]: [header, line("12/31", Y - 1, "4.90"), line("12/30", Y - 1, "4.80"), line("12/29", Y - 1, "4.70")].join("\n"),
   };
   const reads = [];
+  // These checks count the year files a window reads. In the first weeks of
+  // January the current year's file is expected to hold too few rows, so the
+  // earlier years are read too (rowsSoFar, src/tools/macro-kit.js): the
+  // checks read a clock in mid-June of the fixture's year, moving as the real
+  // one does, so they hold on any day the suite runs.
+  const realNow = Date.now, toMidYear = Date.UTC(Y, 5, 15, 12) - realNow();
+  Date.now = () => realNow() + toMidYear;
   try {
     _resetTreasuryYieldCacheForTest();
     globalThis.fetch = async (url) => {
@@ -237,6 +244,7 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
       if (realBudget === undefined) delete process.env.TREASURY_YIELD_BUDGET_MS; else process.env.TREASURY_YIELD_BUDGET_MS = realBudget;
     }
   } finally {
+    Date.now = realNow;
     globalThis.fetch = realFetch;
     undoDns();
     _resetTreasuryYieldCacheForTest();

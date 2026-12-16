@@ -1100,6 +1100,7 @@ export async function decideFeedbackAnswer(feedback, body) {
 /** Free: a buyer's verdict on one step of a decision they bought. */
 export function makeFeedbackHandler({ ledger, send = callService, now = () => Date.now() }) {
   const refusal = () => bad("decisionId and feedbackToken do not match a decision", 403);
+  // The token's age is read on the handler's clock, as the feedback it saves is.
   // One answer for "unknown decision" and "wrong token": a stranger learns
   // nothing about which decisions exist. The ledger on the state database
   // answers in promises, so the handler is async there and sync on the file.
@@ -1107,7 +1108,7 @@ export function makeFeedbackHandler({ ledger, send = callService, now = () => Da
     return async function feedback(body) {
       const b = body && typeof body === "object" ? body : {};
       const decisionId = String(b.decisionId || "");
-      if (!(await ledger.feedbackTokenOk(decisionId, b.feedbackToken))) throw refusal();
+      if (!(await ledger.feedbackTokenOk(decisionId, b.feedbackToken, { now: now() }))) throw refusal();
       const d = await ledger.getDecision(decisionId);
       const v = validate(b, d);
       const replaced = await ledger.saveFeedback({ decisionId, ...v, now: now() });
@@ -1117,7 +1118,7 @@ export function makeFeedbackHandler({ ledger, send = callService, now = () => Da
   return function feedback(body) {
     const b = body && typeof body === "object" ? body : {};
     const decisionId = String(b.decisionId || "");
-    if (!ledger.feedbackTokenOk(decisionId, b.feedbackToken)) throw refusal();
+    if (!ledger.feedbackTokenOk(decisionId, b.feedbackToken, { now: now() })) throw refusal();
     const d = ledger.getDecision(decisionId);
     const v = validate(b, d);
     const replaced = ledger.saveFeedback({ decisionId, ...v, now: now() });

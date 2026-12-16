@@ -42,19 +42,21 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
 // ---- fixtures ---------------------------------------------------------------
-const MODEL = "openai/gpt-4o-mini";            // listed, on the base and metered tiers, 128k window
-const UNLISTED = "openai/gpt-4o-mnii";         // one transposition away from a listed id
+// No shutdown date (RETIRING, src/tools/llm-kit.js), so it serves as itself
+// on any day the suite runs; its window is the stub's (CTX below).
+const MODEL = "google/gemini-3.1-flash-lite";  // listed, on the base and metered tiers, 128k window
+const UNLISTED = "google/gemini-3.1-flahs-lite"; // one transposition away from a listed id
 const RETIRED = "google/gemini-2.5-flash";     // retired upstream; its successor serves the call
 // Gone from the upstream catalog with no date announced (2026-11-11); the
 // stub's live list does not carry it, and its named successor serves the call.
 const RETIRED_GONE = "qwen/qwen-2.5-7b-instruct";
 const SUCCESSOR_OF = { [RETIRED]: "google/gemini-3.5-flash-lite", [RETIRED_GONE]: "mistralai/ministral-8b-2512" };
 const NO_SAMPLING = "anthropic/claude-haiku-5.5"; // takes no temperature on any wire
-const LISTED = [MODEL, "openai/gpt-4o", "openai/gpt-6-luna", "openai/gpt-4.1", "anthropic/claude-haiku-4.5", NO_SAMPLING, "google/gemini-3.1-flash-lite", "google/gemini-3.5-flash-lite", "deepseek/deepseek-v4-flash", SUCCESSOR_OF[RETIRED_GONE]];
+const LISTED = [MODEL, "openai/gpt-4o", "openai/gpt-6-luna", "openai/gpt-4.1", "anthropic/claude-haiku-4.5", NO_SAMPLING, "google/gemini-3.5-flash-lite", "deepseek/deepseek-v4-flash", SUCCESSOR_OF[RETIRED_GONE]];
 for (let i = 0; i < 120; i++) LISTED.push(`filler/model-${i}`); // the live list is read only at a plausible size
 const CTX = { [MODEL]: 128_000, "deepseek/deepseek-v4-flash": 1_048_576 };
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
-const OVER_CAP_CHARS = 400_000;                // above gpt-4o-mini's 384,000-char metered cap
+const OVER_CAP_CHARS = 400_000;                // above MODEL's 384,000-char metered cap
 
 // ---- the stub upstream ------------------------------------------------------
 // The scenario rides in the prompt text as "SCN=<name>"; the path names the wire.

@@ -23,12 +23,12 @@ const msg = [{ role: "user", content: "hi" }];
 U.setUpstreamCostsForTest(null);
 ok(!U.upstreamCostsLoaded() && U.upstreamCosts().models.length === 0, "no env, no file: not loaded, empty table");
 ok(G.costFor("openai/gpt-4o") === null, "costFor answers null (flat tiers price at their max_price bound)");
-ok(status(() => G.validateRequest({ model: "openai/gpt-4o-mini", messages: msg }, "v1-chat-metered")) === 503, "metered tier refuses 503 before any charge");
+ok(status(() => G.validateRequest({ model: "openai/gpt-6-luna", messages: msg }, "v1-chat-metered")) === 503, "metered tier refuses 503 before any charge");
 ok(status(() => G.assertMeteredAvailable(G.TIERS["v1-chat-metered"])) === 503 && status(() => G.assertMeteredAvailable(G.TIERS["v1-chat"])) === 0, "assertMeteredAvailable gates the metered tier only");
-const flat = G.validateRequest({ model: "openai/gpt-4o-mini", messages: msg }, "v1-chat");
+const flat = G.validateRequest({ model: "openai/gpt-6-luna", messages: msg }, "v1-chat");
 ok(flat && flat.max_tokens > 0, "a flat tier still serves, clamped against its own bound");
 ok(G.TIERS["v1-chat-grounded"].fixedUpstreamUsd === null, "the grounded fee reads null, and reading it never throws");
-ok(status(() => G.worstCaseUpstreamCost({ model: "openai/gpt-4o-mini", messages: msg, max_tokens: 64 }, G.TIERS["v1-chat-grounded"])) === 503, "grounded pricing refuses 503 without its fee");
+ok(status(() => G.worstCaseUpstreamCost({ model: "openai/gpt-6-luna", messages: msg, max_tokens: 64 }, G.TIERS["v1-chat-grounded"])) === 503, "grounded pricing refuses 503 without its fee");
 ok(status(() => G.validateEmbeddingsRequest({ input: "hello" })) === 503, "embeddings refuse 503 without a rate");
 ok(I.linkBounds(I.IMAGE_TIERS["v1-images-fast"].chain[0]) === null && I.videosWorstCaseUsd() === null, "image links and video read no bounds");
 ok(I.linkRepriced(I.IMAGE_TIERS["v1-images-fast"].chain[0], [{ provider_tag: "black-forest-labs", pricing: [{ billable: "output_image", unit: "megapixel", cost_usd: 1 }] }]), "a link without bounds counts as repriced (skipped)");
@@ -157,7 +157,7 @@ const T = (aboveTokens, prompt, completion) => ({ aboveTokens, prompt, completio
 
 // ---- long-context tiers: quote, bound and clamp at the boundary ----
 {
-  const model = "openai/gpt-4o-mini";
+  const model = "openai/gpt-6-luna";
   const metered = G.TIERS["v1-chat-metered"], flatSlug = "v1-chat", flatTier = G.TIERS[flatSlug];
   const long = [{ role: "user", content: "word ".repeat(3000) }];
   const body = (max_tokens = 64) => ({ model, messages: long, max_tokens });
@@ -345,7 +345,7 @@ U.setUpstreamCostsForTest(null);
   const G4 = ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "gemini-4-neon", "google/gemini-4-neon:nitro", "google/gemini-4-argon"];
   ok(G4.every((m) => G.cacheWriteFactor(m, before) === 1), "before 2027-01-12 a Gemini 4 call is priced as before (no write multiple)");
   ok(G4.every((m) => G.cacheWriteFactor(m, on) === f && G.cacheWriteFactor(m, later) === f), "from 2027-01-12 every Gemini 4 id (bare, variant, retired argon) takes the table's multiple");
-  const others = ["google/gemini-3.8-flash", "google/gemini-3.1-pro", "google/gemini-40-x", "openai/gpt-4o-mini", "deepseek/deepseek-chat", "anthropic/claude-sonnet-5"];
+  const others = ["google/gemini-3.8-flash", "google/gemini-3.1-pro", "google/gemini-40-x", "openai/gpt-6-luna", "deepseek/deepseek-chat", "anthropic/claude-sonnet-5"];
   ok(others.every((m) => G.cacheWriteFactor(m, on) === G.cacheWriteFactor(m, before)), "control: every other model's factor is the same either side of the date");
   ok(others.slice(0, 5).every((m) => G.cacheWriteFactor(m, on) === 1), "control: other Google and non-Anthropic models stay at 1");
   // A loaded table without the key refuses a Gemini 4 call from the date (503,
@@ -383,7 +383,7 @@ U.setUpstreamCostsForTest(null);
     ok(G.meteredQuoteUsd(body()).usd > qBefore, "and the metered quote rises with it");
     const capOn = G.validateRequest(body(100000), "v1-chat-pro").max_tokens;
     ok(capOn < capBefore, `and the pro tier's clamp leaves less output room (${capOn} < ${capBefore})`);
-    const ctl = { ...body(), model: "openai/gpt-4o-mini" };
+    const ctl = { ...body(), model: "openai/gpt-6-luna" };
     G.setCacheWriteClockForTest(() => before);
     const ctlBefore = G.worstCaseUpstreamCost(ctl, metered).inUsd;
     G.setCacheWriteClockForTest(() => on);
