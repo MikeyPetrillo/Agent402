@@ -131,9 +131,10 @@ export function actorOfToken(actors, token) {
   return found;
 }
 
-/** The request's own path (the full path, also from a middleware mounted below a prefix). */
+/** The path the router dispatches this request on (after any rewrite of
+ *  req.url), whole also inside a middleware mounted below a prefix. */
 export function requestPath(req) {
-  const raw = typeof req?.originalUrl === "string" ? req.originalUrl : `${req?.baseUrl || ""}${req?.path || "/"}`;
+  const raw = typeof req?.path === "string" ? `${req.baseUrl || ""}${req.path}` : String(req?.originalUrl || "/");
   return normalizeOperatorPath(raw);
 }
 

@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import {
-  actorAllows, actorOfToken, normalizeOperatorPath, operatorLegacyTokenStatus, parseActorConfig, parseRule,
+  actorAllows, actorOfToken, normalizeOperatorPath, operatorLegacyTokenStatus, parseActorConfig, parseRule, requestPath,
   sessionBindingOf, sessionIdFor, _resetOperatorActorsForTests,
 } from "../src/operator-actors.js";
 import { serverSource } from "./lib/server-source.js";
@@ -69,6 +69,8 @@ const digest = (t) => createHash("sha256").update(t).digest("hex");
   }
   ok(parseActorConfig("").state === "unset", "no configuration reads unset");
   ok(normalizeOperatorPath("/A/b/") === "/a/b" && normalizeOperatorPath("/") === "/", "paths normalize as the router matches them");
+  ok(requestPath({ baseUrl: "/__operator", path: "/stats", originalUrl: "/__operator/stats?x=1" }) === "/__operator/stats", "inside the middleware mounted at /__operator the whole path is read");
+  ok(requestPath({ baseUrl: "", path: "/api/real", originalUrl: "/api/alias" }) === "/api/real", "a request whose URL a middleware rewrote is judged on the path the router dispatches");
   const s = sessionIdFor("a".repeat(64), { kind: "actor", actor: "owner" });
   ok(sessionBindingOf(s)?.actor === "owner" && sessionBindingOf("a".repeat(64))?.kind === "legacy" && sessionBindingOf(sessionIdFor("b".repeat(64), { kind: "passkey", credential: "0123456789abcdef" }))?.kind === "passkey", "a session id names what opened it");
   ok(sessionBindingOf(`${"a".repeat(64)}.a.Owner`) === null && sessionBindingOf(`${"a".repeat(64)}.x.owner`) === null && sessionBindingOf("a".repeat(63)) === null, "a malformed session id names nothing");
