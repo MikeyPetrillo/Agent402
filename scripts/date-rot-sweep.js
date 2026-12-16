@@ -23,10 +23,9 @@
 // scripts/test-date-rot.js runs a named set the same way on every push; this
 // is the weekly whole (.github/workflows/date-rot.yml).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { load } from "js-yaml";
-import { TODAY, UNSHIFTABLE, laneCommands, runSuite, daysToYearStart } from "./lib/date-rot.js";
+import { TODAY, UNSHIFTABLE, STORE_ENV, laneCommands, laneSteps, runSuite, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -44,24 +43,6 @@ if (!(shardN >= 1 && shardK >= 1 && shardK <= shardN)) { console.error("--shard 
 const SKIP_LANES = new Set(["test-paid", "test-paid2"]);
 // The harness itself: it sets each run's clock, so it is never run shifted.
 const HARNESS = new Set(["scripts/test-date-rot.js"]);
-const STORE_KEY = /^(REDIS_URL|STATE_DATABASE_URL|ANALYTICS_DATABASE_URL)/;
-const literal = (env) => Object.fromEntries(Object.entries(env || {}).filter(([, v]) => !/\$\{\{/.test(String(v))).map(([k, v]) => [k, String(v)]));
-
-/** The lane steps of deploy.yml: "lane step" -> { env, store }. */
-function laneSteps() {
-  const wf = load(readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8"));
-  const out = new Map();
-  for (const job of Object.values(wf.jobs || {})) {
-    for (const st of job.steps || []) {
-      const m = /run-step\.sh (\S+) (\S+)/.exec(String(st.run || ""));
-      if (!m) continue;
-      const names = Object.keys({ ...(job.env || {}), ...(st.env || {}) });
-      out.set(`${m[1]} ${m[2]}`, { env: { ...literal(job.env), ...literal(st.env) }, store: names.some((k) => STORE_KEY.test(k)) });
-    }
-  }
-  return out;
-}
-
 const steps = laneSteps();
 const items = [];
 const seen = new Set();
@@ -83,7 +64,7 @@ const mine = items.filter((_, i) => i % shardN === shardK - 1);
 console.log(`# ${mine.length} of ${items.length} suites (shard ${shardK}/${shardN}), ${SHIFT} days ahead, ${CONCURRENCY} at a time`);
 
 const baseEnv = { ...process.env };
-for (const k of ["REDIS_URL", "STATE_DATABASE_URL", "STATE_DATABASE_URL_FOR_TEST", "ANALYTICS_DATABASE_URL", "LEDGER_JOURNAL_REDIS"]) delete baseEnv[k];
+for (const k of STORE_ENV) delete baseEnv[k];
 const results = [];
 const queue = [...mine];
 await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
