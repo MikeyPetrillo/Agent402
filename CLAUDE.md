@@ -99,6 +99,11 @@ LLC: credit the entity, never a personal name.
   point, the budget meter, the per-request state, the owed class, the failure body and the copy).
 - `src/state-db.js`, `src/json-document.js`: the state database (Postgres) and the whole-file JSON
   store API; leases, store readiness and large rows in `.claude/rules/ops.md`.
+- `src/backup.js` (the nightly offsite backup: uploads only, never deletes; retention is the bucket's
+  lifecycle rule; each complete night ends with its manifest), `scripts/backup-vault.js` +
+  `services/backup-vault/` (its own Railway cron service: copies each complete night into a vault bucket
+  the server can only read, restores the newest into a throwaway Postgres monthly; the backup word
+  reads `unproven` when either is not current; `.claude/rules/ops.md`).
 - `src/price-webhooks.js` (a signed POST when a watched list price changes: a registrant holds at
   most `PRICE_WEBHOOK_MAX_PER_PAYER`, a subscription lasts `PRICE_WEBHOOK_LIFETIME_DAYS` and is
   kept only when its call settles; `.claude/rules/cdn.md`),
@@ -785,7 +790,10 @@ default) ranks research-pro's and research-max's sources per sub-question and ta
 off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
-variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
+variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`). The same holds for the
+vault's: the agent402 service holds the vault bucket's READ-ONLY credential as `BACKUP_VAULT_S3_*`; the
+backup-vault service holds the backup bucket's READ-ONLY credential as `BACKUP_SOURCE_S3_*`, the vault's
+read and write one as `BACKUP_VAULT_S3_*`, and `BACKUP_ENCRYPTION_KEY`.
 `PRIVACY_EU_REPRESENTATIVE` and `PRIVACY_UK_REPRESENTATIVE` (JSON: name, address, email, optional
 since) name our data protection representatives on `/privacy` and `/dpa` (`src/privacy-representatives.js`):
 unset prints nothing (never a placeholder) and the operator view of `/api/gateway-status` reads
