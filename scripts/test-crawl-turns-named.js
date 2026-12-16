@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownStoreEnv } from "./lib/own-stores.js";
+import { oursMs } from "./lib/ours-clock.js";
 
 Object.assign(process.env, ownStoreEnv("crawl-turns-named"));
 process.env.X402_INDEX_CRAWL = "off";
@@ -62,15 +63,16 @@ idx.__setProbeFetchForTest(async () => new Response("{}", { status: 402, headers
 // ---- the recorder: every turn of TURN_NOTE_MS or more, with the spans in it --
 const turns = [];
 let recording = false;
+// Each gap read as the lesser of its wall length and the ours-clock advance
+// inside it (scripts/lib/ours-clock.js): a gap the scheduler stretched is not
+// a turn of ours. The spans are looked up over the gap's wall window.
 {
-  let last = performance.now();
+  let last = performance.now(), lastOurs = oursMs();
   const iv = setInterval(() => {
-    const now = performance.now();
-    if (recording && now - last >= TURN_NOTE_MS) {
-      const from = performance.timeOrigin + last, to = performance.timeOrigin + now;
-      turns.push({ ms: now - last, end: now, named: turnsDuring(from, to, 8) });
-    }
-    last = now;
+    const now = performance.now(), c = oursMs();
+    const ms = Math.min(now - last, c - lastOurs);
+    if (recording && ms >= TURN_NOTE_MS) turns.push({ ms, end: now, named: turnsDuring(performance.timeOrigin + last, performance.timeOrigin + now, 8) });
+    last = now; lastOurs = c;
   }, 1);
   iv.unref();
 }
