@@ -508,7 +508,7 @@ export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThr
  *  parser takes, a domain, a mailbox, an address)? Text with a web scheme that
  *  does not parse is read as naming one. */
 export function namesHost(v, depth = 0) {
-  if (typeof v === "string") return v.slice(0, 4096).split(/[\s,;|"'<>()]+/).some(hostWord);
+  if (typeof v === "string") return v.replace(/^[\s\x00-\x1f]+/, "").slice(0, 4096).split(/[\s,;|"'<>()]+/).some(hostWord);
   return Boolean(v) && typeof v === "object" && depth < 4 && Object.values(v).slice(0, 100).some((x) => namesHost(x, depth + 1));
 }
 function hostWord(word) {
