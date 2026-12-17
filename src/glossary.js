@@ -133,7 +133,7 @@ export function glossaryPage(baseUrl) {
     const seeList = [...(learn ? [[`/learn/${learn.slug}`, `${learn.term}, explained`]] : []), ...(t.see || [])];
     const see = seeList.length ? `<div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:var(--sp-3h);">${seeList.map(([href, label]) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(label)}&nbsp;→</a>`).join("")}</div>` : "";
     return `<article id="${esc(t.id)}" class="gl-term gl-row" style="display:grid;grid-template-columns:300px 1fr;gap:var(--sp-6);padding:var(--sp-5) var(--sp-5);border-bottom:1px solid var(--hairline);">
-      <div><h2 style="font-weight:700;font-size:var(--fs-xl);line-height:1.15;margin:0 0 var(--sp-2);color:var(--ink);"><dfn style="font-style:normal;">${esc(t.name)}</dfn></h2>${alt}<a href="#${esc(t.id)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-decoration:none;">#${esc(t.id)}</a></div>
+      <div><h2 style="font-weight:700;font-size:var(--fs-xl);line-height:1.15;margin:0 0 var(--sp-2);color:var(--ink);text-wrap:balance;"><dfn style="font-style:normal;">${esc(t.name)}</dfn></h2>${alt}<a href="#${esc(t.id)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-decoration:none;">#${esc(t.id)}</a></div>
       <div><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(resolveRailCountTokens(t.def))}</p>${see}</div>
     </article>`;
   }).join("");
