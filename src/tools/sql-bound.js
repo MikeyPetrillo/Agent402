@@ -47,7 +47,7 @@ const ZONE = "(?: ?(?:z|utc|gmt|[+-]\\d{1,2}(?::?\\d{2})?))?";
 const DATED = new RegExp(`^${DATE}(?:(?: |t)([\\d:.]+)${ZONE})?$`, "i");
 const TIMED = new RegExp(`^([\\d:.]+)( ?[ap]m)?${ZONE}$`, "i");
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,6})?))?$/;
-const INTERVAL = /^[+-]?\d{1,4}(?:\.\d+)? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?(?:(?:,? | and )\d{1,4}(?:\.\d+)? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?)*(?: ago)?$/i;
+const INTERVAL = /^[+-]?\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?(?:(?:,? | and )\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?)*(?: ago)?$/i;
 // A short number and one letter that is no unit, zone or marker of a date or time: a text code (100-A).
 const LETTER_CODE = /^\d{1,4}[-_ ]?[abefgiklnopqruvx]$/i;
 // Text a date or time type may read though no digit leads it: a clock, a run of five
@@ -178,7 +178,7 @@ function intervalDays(node) {
     if (c.arg.ParamRef) return 0;
     const text = (c.arg.A_Const?.sval?.sval ?? "").trim().replace(/\s+/g, " ");
     if (!INTERVAL.test(text)) return Infinity;
-    return [...text.matchAll(/(\d+(?:\.\d+)?) ?([a-z]+)/gi)].reduce((n, [, k, u]) => n + Number(k) * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0);
+    return [...text.matchAll(/(\d{1,4}(?:\.\d{1,6})?) ?([a-z]{1,12})/gi)].reduce((n, [, k, u]) => n + Number(k) * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0);
   }
   const e = node?.A_Expr; // an interval times a whole number or a parameter
   if (e?.kind !== "AEXPR_OP" || ownName(e.name) !== "*") return Infinity;
