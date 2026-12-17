@@ -159,6 +159,12 @@ try {
   const trusted = await call(echoApp("loopback"), { ...humanUA, ...FORGED });
   if (GATE.some((h) => trusted.headers[h] !== undefined)) fail("the gate's own signals are stripped even from a trusted proxy");
   if (trusted.headers["x-forwarded-for"] !== "1.2.3.4" || trusted.ip !== "1.2.3.4" || trusted.protocol !== "https") fail(`a trusted proxy's forwarding headers stay (ip ${trusted.ip}, protocol ${trusted.protocol})`);
+  // A hop count or true names no proxy: what Express reads stays, the other headers a client can write go.
+  for (const t of [1, true]) {
+    const hop = await call(echoApp(t), { ...humanUA, ...FORGED });
+    const stay = Object.keys(FORGED).filter((h) => hop.headers[h] !== undefined).sort().join(",");
+    if (stay !== "x-forwarded-for,x-forwarded-host,x-forwarded-proto" || hop.ip !== "1.2.3.4" || hop.protocol !== "https") fail(`trust proxy ${t}: kept ${stay} (ip ${hop.ip}, protocol ${hop.protocol})`);
+  }
   // Control: trust set for another address only: the loopback peer is not trusted, so they go.
   const other = await call(echoApp("10.0.0.1"), { ...humanUA, ...FORGED });
   if (Object.keys(FORGED).some((h) => other.headers[h] !== undefined)) fail("a peer the trust setting does not name is not trusted");

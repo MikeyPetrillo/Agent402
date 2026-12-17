@@ -162,6 +162,18 @@ export async function copyNight({ source, vault, encKey, manifestKey }) {
 // The throwaway database.
 const CREATE_TABLE_RE = /^CREATE TABLE IF NOT EXISTS \{\{schema\}\}\.[a-z_][a-z0-9_]* \(/;
 const CREATE_INDEX_RE = /^CREATE (UNIQUE )?INDEX IF NOT EXISTS [A-Za-z0-9_"]+ ON (ONLY )?\{\{schema\}\}\.[a-z_][a-z0-9_]* /;
+/** Whether a CREATE TABLE is its name and one column list, with nothing after it (no AS query). */
+function endsAtColumnList(s) {
+  let depth = 0, quote = null;
+  for (let i = s.indexOf("("); i < s.length; i++) {
+    const c = s[i];
+    if (quote) { if (c === quote) quote = null; continue; }
+    if (c === "'" || c === '"') quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return s.slice(i + 1).trim() === "";
+  }
+  return false;
+}
 /** A schema object the drill will run: one statement each, on the drill schema only. */
 export function screenSchemaDoc(doc) {
   if (doc?.format !== "a402-state-schema-v1" || !Array.isArray(doc.tables)) throw new Error("not an a402 state schema object");
@@ -169,7 +181,7 @@ export function screenSchemaDoc(doc) {
     const stmts = [[t.create, CREATE_TABLE_RE], ...(Array.isArray(t.indexes) ? t.indexes : []).map((s) => [s, CREATE_INDEX_RE])];
     for (const [sql, re] of stmts) {
       const s = String(sql || "");
-      if (!re.test(s) || s.includes(";") || /\$\$|\\\\/.test(s)) throw new Error(`schema object holds a statement the drill will not run (table ${String(t.name).slice(0, 40)})`);
+      if (!re.test(s) || (re === CREATE_TABLE_RE && !endsAtColumnList(s)) || /--|\/\*/.test(s) || s.includes(";") || /\$\$|\\\\/.test(s)) throw new Error(`schema object holds a statement the drill will not run (table ${String(t.name).slice(0, 40)})`);
     }
   }
   return doc;
@@ -266,8 +278,9 @@ export async function runDrill({ vault, encKey, pgBin = "", now = Date.now(), lo
   const raw = await getObject(manifestKey, { bucket: vault });
   if (!raw) throw new Error(`${manifestKey} is missing`);
   const doc = checkedManifest(raw, manifestKey, encKey);
+  const { isSchemaFile } = await import("./state-restore.js");
   const dir = mkdtempSync(join(tmpdir(), "a402-drill-"));
-  let cluster = null;
+  let cluster = null, schemas = 0;
   try {
     for (const entry of doc.objects) {
       const buf = await fetchChecked(vault, entry);
@@ -276,7 +289,11 @@ export async function runDrill({ vault, encKey, pgBin = "", now = Date.now(), lo
       if (/\.gz(\.enc)?$/.test(entry.key)) plain = gunzipSync(plain);
       const m = /^backups\/[^/]+\/state\/([^/]+)$/.exec(entry.key);
       if (!m) continue;
-      if (/^_schema\.json/.test(m[1])) screenSchemaDoc(JSON.parse(plain.toString("utf8")));
+      // The restorer's own rule names the schema object, so the one screened is the one run.
+      if (isSchemaFile(m[1])) {
+        if (schemas++) throw new Error("the night holds more than one schema object");
+        screenSchemaDoc(JSON.parse(plain.toString("utf8")));
+      }
       writeFileSync(join(dir, m[1]), buf);
     }
     cluster = await startDrillCluster({ pgBin });

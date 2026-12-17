@@ -128,6 +128,20 @@ export async function withPdfInputs(fn, { waitMs = PDF_INPUTS_WAIT_MS } = {}) {
   };
   try { return await fn(read); } finally { move(-mine); }
 }
+// pdf-lib holds a PNG page decoded (four bytes a pixel) outside the worker's
+// heap limit until the PDF is written, so the decoded pixels of every call
+// running or waiting to run are held to PDF_PIXELS_HELD_MAX together: one call at
+// the per-call bound (pdf-ops.js IMAGES_TO_PDF_MAX_PNG_PIXELS), or several
+// smaller ones. A call that finds no room waits for it, then answers 503.
+export const PDF_PIXELS_HELD_MAX = 320_000_000;
+let pixelsHeld = 0;
+export const pdfPixelsHeld = () => pixelsHeld;
+export async function withPdfPixels(pixels, fn, { waitMs = PDF_JOB_TIMEOUT_MS } = {}) {
+  const n = Math.max(0, Number(pixels) || 0);
+  let took = false;
+  if (!(await roomFor(() => { if (took) return true; if (pixelsHeld > 0 && pixelsHeld + n > PDF_PIXELS_HELD_MAX) return false; took = true; pixelsHeld += n; return true; }, waitMs))) throw busy();
+  try { return await fn(); } finally { pixelsHeld -= n; inputsMoved(); }
+}
 let workerPath = PDF_WORKER;
 /** Tests: run jobs on another worker script (null restores the PDF worker). */
 export function __setPdfWorkerForTest(path) { workerPath = path || PDF_WORKER; }

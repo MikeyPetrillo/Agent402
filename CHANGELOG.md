@@ -632,7 +632,8 @@ Packages:
 - agent402-tollbooth 0.14.5: the Express middleware removes the same
   client-forgeable trust headers the reverse proxy removes, and
   `X-Forwarded-For`, before it hands a request on, unless the request came from
-  a proxy the app trusts.
+  a proxy the app trusts. With `trust proxy` set to a hop count or `true`, only
+  `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` are kept.
 - agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
   an offer moved to another token after the quote is refused.
 

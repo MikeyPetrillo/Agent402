@@ -26,7 +26,7 @@ export const AVG_ROUND_SECONDS = 2.8;
 // TYPICAL duration exceeds the default window get a per-slug entry — for those
 // the burn is deterministic, not occasional, so rejecting upfront is strictly
 // better for both sides.
-const DEFAULT_REQUIRED_SECONDS = 20;
+export const DEFAULT_REQUIRED_SECONDS = 20;
 export const SLOW_TOOL_SECONDS = {
   "image-gen-premium": 90, // medium quality at 1536: ~35-50s typical, 75s upstream cap
   // A decision is answered within its depth budget (at most 26s) plus the

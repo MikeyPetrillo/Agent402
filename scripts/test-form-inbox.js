@@ -1309,6 +1309,14 @@ let tsId = null;
   // a character past U+FFFF before, inside the cue of, or after a secret moves no mask
   const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" + ["-----END", "PRIVATE KEY-----"].join(" ");
   const secrets = [["4111 1111 1111 1111", "4111 1111"], ["my ssn is 123-45-6789", "123-45-6789"], [pem, "MIIEvQIB"]];
+  for (const mark of ["\u0301", "\u034f", "\ufe0f", "\u20dd"]) {
+    const inside = (s) => [...s].join(mark);
+    for (const [cue, v, left] of [["", "4111 1111 1111 1111", /4\W*1\W*1\W*1/], ["my ssn is ", "123-45-6789", /1\W*2\W*3\W*4/], ["", pem, /M\W*I\W*I\W*E/]]) {
+      const got = fi.maskValue(cue + inside(v));
+      ok(/\[removed: looked like/.test(got) && !left.test(got.replace(/\p{M}/gu, "")), `a combining mark (${mark.codePointAt(0).toString(16)}) between the characters of ${JSON.stringify(v.slice(0, 11))} hides nothing`);
+    }
+  }
+  ok(fi.maskValue("Cafe\u0301 re\u0301sume\u0301, \u0928\u092e\u0938\u094d\u0924\u0947") === "Cafe\u0301 re\u0301sume\u0301, \u0928\u092e\u0938\u094d\u0924\u0947", "control: ordinary text with marks is kept as sent");
   for (const [value, piece] of secrets) for (const pad of ["\u{1F600}", "\u{1F600}\u{1F680} hi ", "\u{1D400}\u{20000} "]) {
     const alone = fi.maskValue(value), before = fi.maskValue(pad + value), both = fi.maskValue(`${pad}${value} ${pad}`);
     ok(!alone.includes(piece) && !before.includes(piece) && !both.includes(piece) && before.startsWith(pad.trimEnd()) && both.trimEnd().endsWith(pad.trimEnd()), `${JSON.stringify(piece)} after ${JSON.stringify(pad)} is masked and the rest is kept`);

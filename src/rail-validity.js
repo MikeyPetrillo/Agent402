@@ -49,7 +49,7 @@
 import { paymentHeaderOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { presentRunWindow, evmRunSecondsFor } from "./evm-validity.js";
-import { lastValidFromPayload, currentRoundEstimate, requiredSecondsFor as avmRequiredSecondsFor, AVG_ROUND_SECONDS } from "./avm-validity.js";
+import { lastValidFromPayload, currentRoundEstimate, requiredSecondsFor as avmRequiredSecondsFor, DEFAULT_REQUIRED_SECONDS as AVM_DEFAULT_REQUIRED_SECONDS, AVG_ROUND_SECONDS } from "./avm-validity.js";
 
 /** Seconds a Solana payment's transaction can still land, counted from the
  *  request's arrival: a blockhash lasts 150 blocks (about 60 s), and the one a
@@ -101,7 +101,11 @@ export async function railPaymentLife(req, slug, { nowMs = Date.now(), roundNow 
   try { round = await roundNow(); } catch { round = null; }
   if (round == null || !Number.isFinite(Number(round))) return null;
   const remainingSeconds = (Number(lastValid) - Number(round)) * AVG_ROUND_SECONDS;
-  return { rail, expiresAtMs: nowMs + remainingSeconds * 1000, remainingSeconds, requiredSeconds: avmRequiredSecondsFor(slug) };
+  // A fixed run needs its settlement's time after it. The 20 s default already
+  // holds it (such a run ends by the window), and algokit's default window,
+  // about 28 s when signed, must still pass.
+  const run = avmRequiredSecondsFor(slug);
+  return { rail, expiresAtMs: nowMs + remainingSeconds * 1000, remainingSeconds, requiredSeconds: run > AVM_DEFAULT_REQUIRED_SECONDS ? run + RAIL_SETTLE_ALLOWANCE_SECONDS : run };
 }
 
 /** The 402 body: both figures, what to do, and that nothing was charged. */

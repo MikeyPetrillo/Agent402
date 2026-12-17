@@ -192,6 +192,10 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
   const screened = (t) => { try { vj.screenSchemaDoc({ format: "a402-state-schema-v1", tables: [t] }); return true; } catch { return false; } };
   ok(screened(table), "a schema object of CREATE TABLE and CREATE INDEX statements on the drill schema passes (control)");
   ok(!screened({ ...table, create: `${table.create}; COPY x TO PROGRAM 'sh'` }), "a second statement after a semicolon is refused");
+  ok(!screened({ ...table, create: "CREATE TABLE IF NOT EXISTS {{schema}}.sales (a) AS SELECT pg_sleep(9)" }) && !screened({ ...table, create: "CREATE TABLE IF NOT EXISTS {{schema}}.sales (\"a)\") AS SELECT (1)" }), "a CREATE TABLE that runs a query is refused");
+  ok(screened({ ...table, create: "CREATE TABLE IF NOT EXISTS {{schema}}.sales (\n  \"a\" text DEFAULT ')('::text\n)" }), "control: a parenthesis inside a default's text is read as text");
+  const { isSchemaFile } = await import("./state-restore.js");
+  ok(["_schema.json.gz.enc", "_schema.ndjson.gz.enc", "state-_schema.json.gz", "_schema"].every(isSchemaFile) && !isSchemaFile("sales.ndjson.gz") && /isSchemaFile\(m\[1\]\)/.test(readFileSync(join(ROOT, "scripts/backup-vault.js"), "utf8")), "the drill screens the object the restore reads as the schema, whatever its name");
   ok(!screened({ ...table, create: "CREATE FUNCTION f() RETURNS int AS 'select 1' LANGUAGE sql" }), "a statement other than CREATE TABLE is refused");
   ok(!screened({ ...table, create: table.create.replace("{{schema}}", "public") }), "a table outside the drill schema is refused");
   ok(!screened({ ...table, indexes: ["CREATE INDEX IF NOT EXISTS i ON public.sales (x)"] }), "an index outside the drill schema is refused");

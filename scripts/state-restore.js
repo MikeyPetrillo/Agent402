@@ -48,6 +48,8 @@ export function readStateObject(file, key = parseEncKey(process.env.BACKUP_ENCRY
   return { name, buf };
 }
 /** "state-refunds.ndjson" or "refunds.ndjson" -> "refunds"; the schema object -> "_schema". */
+/** Whether a directory's file is the schema object, under any name the restore reads as it. */
+export const isSchemaFile = (f) => tableOfObject(f.replace(/\.enc$/, "").replace(/\.gz$/, "")) === "_schema";
 export const tableOfObject = (name) => name.replace(/\.(ndjson|json)$/, "").replace(/^state-/, "");
 
 const schemaOf = (schema) => {
@@ -143,7 +145,7 @@ export async function restoreStateTable(tableName, text, { replace = false, sche
 /** Restore a day's state objects from one directory: schema first, then every table. */
 export async function restoreStateDir(dir, { replace = false, schema, key = parseEncKey(process.env.BACKUP_ENCRYPTION_KEY), log = () => {} } = {}) {
   const files = readdirSync(dir).filter((f) => /\.(ndjson|json)\.gz(\.enc)?$/.test(f) || /\.(ndjson|json)$/.test(f));
-  const isSchema = (f) => tableOfObject(readName(f)) === "_schema";
+  const isSchema = isSchemaFile;
   const schemaFile = files.find(isSchema);
   let created = 0;
   if (schemaFile) {

@@ -7,7 +7,7 @@
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { bad, parsePages, assertImagesToPdfPixels } from "./pdf-ops.js";
-import { runPdfOp, withPdfInputs } from "./pdf-offthread.js";
+import { runPdfOp, withPdfInputs, withPdfPixels } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { heicCallBudget } from "./image-heif.js";
@@ -46,7 +46,7 @@ export const pdfInfo = (buffer) => runPdfOp("info", [buffer]);
 export const mergePdfs = (buffers) => runPdfOp("merge", buffers);
 export const extractPages = (buffer, spec) => runPdfOp("extract", [buffer], [spec]);
 export const rotatePdf = (buffer, deg, spec) => runPdfOp("rotate", [buffer], [deg, spec]);
-export const imagesToPdf = (buffers) => runPdfOp("imagesToPdf", buffers);
+export const imagesToPdf = async (buffers) => withPdfPixels(assertImagesToPdfPixels(buffers), () => runPdfOp("imagesToPdf", buffers));
 
 // ---- catalog tools (fetch + delegate) -------------------------------------
 export const PDF_TOOLS = [

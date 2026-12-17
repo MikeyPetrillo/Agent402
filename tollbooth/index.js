@@ -113,6 +113,11 @@ const STRIP_INBOUND = new Set([...HOP_BY_HOP_HEADERS, ...CLIENT_TRUST_HEADERS]);
 // client's are its own words and are removed.
 const GATE_SIGNAL_HEADERS = new Set(["x-tollbooth-paid", "x-tollbooth-error", "x-pow-error"]);
 const FORWARDING_HEADERS = new Set([...CLIENT_TRUST_HEADERS, "x-forwarded-for"].filter((h) => !GATE_SIGNAL_HEADERS.has(h)));
+// The three Express itself reads (req.ip, req.hostname, req.protocol). A hop
+// count or `true` trusts whatever peer connects, by position and not by
+// address, so it keeps these and no other header a client can write.
+const EXPRESS_READS = new Set(["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]);
+const trustNamesNoAddress = (req) => { try { const t = req.app?.get?.("trust proxy"); return t === true || typeof t === "number"; } catch { return true; } };
 function peerIsTrustedProxy(req) {
   try {
     const trust = req.app?.get?.("trust proxy fn");
@@ -123,7 +128,9 @@ function peerIsTrustedProxy(req) {
 export function stripInboundTrustHeaders(req) {
   const headers = req?.headers;
   if (!headers || typeof headers !== "object") return;
-  const drop = peerIsTrustedProxy(req) ? GATE_SIGNAL_HEADERS : new Set([...GATE_SIGNAL_HEADERS, ...FORWARDING_HEADERS]);
+  const drop = !peerIsTrustedProxy(req) ? new Set([...GATE_SIGNAL_HEADERS, ...FORWARDING_HEADERS])
+    : trustNamesNoAddress(req) ? new Set([...GATE_SIGNAL_HEADERS, ...[...FORWARDING_HEADERS].filter((h) => !EXPRESS_READS.has(h))])
+      : GATE_SIGNAL_HEADERS;
   let removed = false;
   for (const k of Object.keys(headers)) {
     if (drop.has(k.toLowerCase())) { delete headers[k]; removed = true; }

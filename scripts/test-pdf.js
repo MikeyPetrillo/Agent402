@@ -197,6 +197,13 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const third = await refusal(as(`0x${"a3".repeat(20)}`, () => withPdfInputs((read) => read(async () => doc(1), 20 * MB), { waitMs: 50 })));
   if (third?.statusCode !== 503) fail(`a third wallet on one address finds its address's share taken (${third?.statusCode})`);
   free(); await Promise.all(two);
+  const { withPdfPixels, pdfPixelsHeld, PDF_PIXELS_HELD_MAX } = await import("../src/tools/pdf-offthread.js");
+  let go; const goes = new Promise((r) => { go = r; });
+  const big = withPdfPixels(300e6, () => goes), tiny = withPdfPixels(10e6, async () => "ok");
+  const second = await refusal(withPdfPixels(300e6, async () => "ok", { waitMs: 50 })), queued = withPdfPixels(300e6, async () => "ok");
+  if (second?.statusCode !== 503 || (await tiny) !== "ok" || pdfPixelsHeld() > PDF_PIXELS_HELD_MAX) fail("two calls at the pixel bound never decode together, and a small one still runs");
+  go(); await big;
+  if ((await queued) !== "ok" || pdfPixelsHeld() !== 0) fail("a call waiting for pixel room runs once there is some");
   const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
   if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");
   console.log("multi-document inputs ✓ (413 over the call's bound, 503 over the caller's share, given back)");

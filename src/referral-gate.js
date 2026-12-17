@@ -950,6 +950,8 @@ export function referralCallDigestOf(req) {
 }
 
 /** Reason codes of this gate's own, with the sentence each answer carries. */
+/** The 429 of an address past its count of refused payments. */
+const ADDRESS_REFUSED = { error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 };
 export const REFERRAL_REASONS = Object.freeze({
   invalid_request: "The payment header does not decode to a payment. Nothing was charged.",
   invalid_payload: "The payment carries no usable authorization and signature. Nothing was charged.",
@@ -2773,7 +2775,7 @@ export function createReferralGate({
     const refuseCredential = (reason) => {
       if (credentialLimiter?.limited(req)) {
         res.setHeader("Retry-After", "60");
-        return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
+        return res.status(429).json(ADDRESS_REFUSED);
       }
       counters.refused++; credentialLimiter?.note(req); return refusePayment(res, reason);
     };
@@ -2798,7 +2800,7 @@ export function createReferralGate({
     if (admitted === "busy") return refusePayment(res, "busy", { status: 503, retryable: true, retryAfter: 5 });
     if (admitted === "over") {
       res.setHeader("Retry-After", "60");
-      return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
+      return res.status(429).json(ADDRESS_REFUSED);
     }
 
     const key = referralReplayKey(auth);

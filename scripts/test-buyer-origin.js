@@ -145,7 +145,7 @@ const SETTING = JSON.stringify(SOURCES);
   ok(o("marketplace")?.sales === 3 && o("marketplace").revenueUsd === 0.03 && o("marketplace").payers === 3, `referral and marketplace rails count as marketplace at the buyer's price, before a stored label or the connector path (${JSON.stringify(o("marketplace"))})`);
   ok(o("aws")?.sales === 1 && o("aws").revenueUsd === 0.05 && o("aws").salesWithoutPayer === 1, `the AWS rail counts as aws (${JSON.stringify(o("aws"))})`);
   ok(o("dir-two")?.sales === 1 && o("dir-two").revenueUsd === 0.02, "a credits sale keeps its label");
-  ok(v.sales === 15 && !v.origins.some((x) => x.revenueUsd >= 5) && !JSON.stringify(v).includes("9.0") && !/card/.test(JSON.stringify(v.origins.map((x) => x.origin))), `our own sale and the card sale are left out (${v.sales} sales)`);
+  ok(v.sales === 15 && !v.origins.some((x) => x.revenueUsd >= 5) && v.origins.reduce((n, x) => n + x.revenueUsd, 0) < 5 && !/card/.test(JSON.stringify(v.origins.map((x) => x.origin))), `our own sale and the card sale are left out (${v.sales} sales)`);
   ok(!JSON.stringify(v).includes(A) && !JSON.stringify(v).includes("0x2222") && !JSON.stringify(v).includes("aws-payment-1"), "no address and no payment id in the answer");
   const all = await ledger.operatorSalesByOriginAsync({ days: "all" });
   ok(all.origins.find((x) => x.origin === "dir-one")?.sales === 5 && all.origins.find((x) => x.origin === "dir-one").newPayers === 3, "days=all reads the older sale and every payer is new");

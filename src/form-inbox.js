@@ -183,7 +183,8 @@ function asciiDigit(ch) {
 }
 /** A value as the value rules read it: NFKC (full-width digits and letters to
  *  their plain forms, a no-break space to a space), every format character
- *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) removed,
+ *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) and every
+ *  combining mark left on its own (M) removed,
  *  every space form to one space, every dash form to "-", every decimal
  *  digit of any script to its ASCII digit and every Cyrillic or Greek letter
  *  that reads as a Latin one to that letter (CONFUSABLE). Linear; the stored value is never changed. */
@@ -191,7 +192,7 @@ export function valueForRules(value) {
   return foldText(String(value ?? ""));
 }
 function foldText(s) {
-  return unconfuse(s.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
+  return unconfuse(s.normalize("NFKC").replace(/[\p{Cf}\p{M}]/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
     .replace(/(?![0-9])\p{Nd}/gu, asciiDigit));
 }
 // A separator between digit groups: a run of one to three characters that are

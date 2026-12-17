@@ -74,7 +74,11 @@ try {
   }
   const tooBig = plain.filter(({ exampleBytes }) => exampleBytes > TASK_MAX_RESULT_DEFAULT_BYTES / 16);
   ok(!tooBig.length, `every other job route's published example is far under the default record size (${tooBig.map(({ e, exampleBytes }) => `${e.slug}:${exampleBytes}`).join(", ") || "all"})`);
-  ok(Object.keys(C.JOB_ANSWER_MAX_BYTES).every((s) => jobRoutes.some((e) => e.slug === s)), "every slug the ceiling table names is a listed job route (no stale row)");
+  const { EXPENSIVE_COMPOSITE_SLUGS } = await import("../src/composite-spend-guard.js");
+  // A connector task takes any slug of that list, media routes with no HTTP job among them.
+  const taskMedia = [...EXPENSIVE_COMPOSITE_SLUGS].filter((s) => /^(?:v1-)?(?:images?|videos?)-|^v1-videos$/.test(s));
+  ok(taskMedia.includes("v1-images-edit") && taskMedia.every((s) => C.jobResultReserveBytes(s, { upscale: 4 }) > 0), `every media route that runs as a task reserves its answer (${taskMedia.join(", ")})`);
+  ok(Object.keys(C.JOB_ANSWER_MAX_BYTES).every((s) => jobRoutes.some((e) => e.slug === s) || EXPENSIVE_COMPOSITE_SLUGS.has(s)), "every slug the ceiling table names is a listed job route (no stale row)");
   // The documented maxima: each media route's published input schema.
   const openapi = await (await fetch(`${srv.url}/openapi.json`)).json();
   const propsOf = (e) => {

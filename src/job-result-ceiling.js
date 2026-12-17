@@ -70,7 +70,8 @@ export const base64Bytes = (n) => 4 * Math.ceil(Number(n) / 3);
 const VIDEO_SLUGS = Object.freeze(["v1-videos", "v1-videos-clip", "image-animate", "image-animate-clip"]);
 // Image tiers that take `upscale` (src/tools/image-output-options.js), and one
 // that draws at its model's size only (image-gen-premium: 1536 px at most).
-const UPSCALING_IMAGE_SLUGS = Object.freeze(["v1-images-fast", "v1-images-pro"]);
+// (The two edit tiers run as connector tasks only: src/mcp-http.js.)
+const UPSCALING_IMAGE_SLUGS = Object.freeze(["v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro"]);
 const IMAGE_SLUGS = Object.freeze([...UPSCALING_IMAGE_SLUGS, "image-gen-premium"]);
 const answerOf = (mediaBytes) => base64Bytes(mediaBytes) + ANSWER_FIELDS_BYTES;
 
