@@ -177,6 +177,14 @@ export function dollarRange(ps) {
   return d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0] || "";
 }
 
+// The card's text takes the card's width, from its left edge (the shared card
+// centers a short notice at 460px).
+const THANKS_CSS = `
+  .status.status-left{text-align:left}
+  .status.status-left p,.status p{max-width:none}
+  .status .ml-code{margin:var(--sp-4) 0}
+  @media (min-width:600px){.status .report-actions>*{flex:0 1 auto}}
+`;
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn(), start = [] } = {}) {
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
@@ -191,6 +199,6 @@ ${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src
   return ledgerShell({
     title: "Your credits key - Agent402",
     description: "Your Agent402 prepaid credits key.",
-    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + START_CSS, body, robots: "noindex, nofollow",
+    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS, body, robots: "noindex, nofollow",
   });
 }

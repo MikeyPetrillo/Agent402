@@ -13,7 +13,8 @@
 //   - no key in an address, a log line, the page's requests or the run's answer;
 //   - the count: one per button per day, sent with no cookie, nothing else kept;
 //   - the purchase email links the six, and a link runs nothing;
-//   - in Chromium at 360 to 1440 px, light and dark: no overflow, every control
+//   - in Chromium at 360 to 1440 px, light and dark: no overflow, no finding under the
+//     wrap rules, no jump when a choice opens, every control
 //     named, the whole path by keyboard, results announced.
 // SHOTS=<dir> also saves screenshots.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -40,7 +41,7 @@ const { createCredits, CREDIT_PACKS } = await import("../src/credits.js");
 const { createCreditsAccount, mountCreditsAccount, accountSecretFrom, ACCOUNT_COOKIE } = await import("../src/credits-account.js");
 const { creditsAccountPage } = await import("../src/credits-account-page.js");
 const { creditsThanksPage } = await import("../src/credits-page.js");
-const { createCreditsStart, startChoices, startLinks, START_IDS, START_FEW_CALLS } = await import("../src/credits-start.js");
+const { createCreditsStart, startTemplate, startChoices, startLinks, START_IDS, START_FEW_CALLS } = await import("../src/credits-start.js");
 const { setCoverageReadiness } = await import("../src/credits-coverage.js");
 const { creditsOpsSummary, flushCreditsOps, CREDITS_OPS_EVENTS, pressedEvent } = await import("../src/credits-ops-counts.js");
 const { createMcpMppLoopback } = await import("../src/mcp-mpp.js");
@@ -63,7 +64,7 @@ const def = (route, slug, price, input, out, extra = {}) => [route, { route, slu
 const CATALOG = Object.fromEntries([
   def("POST /api/transcribe", "transcribe", "$0.020", { url: "https://agent402.tools/fixtures/sample-speech.wav" }, { text: "Hi, this is the sample recording." }, { modelBacked: true }),
   def("POST /api/pdf-to-markdown", "pdf-to-markdown", "$0.003", { url: "https://agent402.tools/fixtures/sample-invoice.pdf" }, { markdown: "Sample invoice. Total 12.34 USD." }),
-  def("GET /api/weather-current", "weather-current", "$0.002", { lat: 1, lon: 1 }, { current: { condition: "Partly cloudy", temperature: 22.4, feelsLike: 21.8, unit: "°C", windSpeed: 12.5, windUnit: "km/h", humidity: 55 }, attributionText: "Weather data by Open-Meteo.com (CC BY 4.0)." }),
+  def("GET /api/weather-current", "weather-current", "$0.002", { lat: 1, lon: 1 }, { current: { condition: "Partly cloudy", temperature: 22.4, feelsLike: 21.8, unit: "°C", windSpeed: 12.5, windUnit: "km/h", humidity: 55 }, attributionText: "Weather data by Open-Meteo.com (CC BY 4.0).", place: { name: "Paris", region: "Île-de-France", country: "France", credit: "Place data from GeoNames (CC BY 4.0)." } }),
   def("POST /api/extract", "extract", "$0.001", { url: "https://agent402.tools/guides/x402-in-5-minutes" }, { title: "x402 in 5 minutes", markdown: "<img src=x onerror=alert(1)> Body text." }),
   def("POST /api/image-gen", "image-gen", "$0.030", { prompt: "x" }, { image: PNG, aiGenerated: true }, { modelBacked: true }),
   def("GET /api/answer", "answer", "$0.08", { q: "x" }, { answer: "Panels are taken apart and the glass is reused.", citations: [{ url: "https://www.example.org/a" }, { url: "javascript:alert(1)" }], aiGenerated: true }, { modelBacked: true }),
@@ -75,7 +76,9 @@ const BASE = "https://agent402.tools";
   const c = startChoices(CATALOG, BASE);
   ok(c.map((x) => x.id).join() === START_IDS.join() && c.length === 6, `six choices (${c.map((x) => x.label).join(", ")})`);
   ok(c.find((x) => x.id === "speech").price === "$0.02" && c.find((x) => x.id === "pages").price === "$0.001", "each at its catalog price");
-  ok(c.every((x) => x.call.includes("Bearer YOUR_CREDITS_KEY") && x.call.includes(x.def.route.split(" ")[1]) && !/a402_/.test(x.call)), "the call to copy names the route and a key placeholder");
+  const { pageText } = await import("./lib/html-text.js");
+  const copied = [...startTemplate(c).matchAll(/data-name="the call">[\s\S]*?<pre>([\s\S]*?)<\/pre>/g)].map((m) => pageText(m[1].replace(/<wbr>/g, "")).replace(/\s+/g, " ").trim());
+  ok(copied.length === 6 && copied.every((x, i) => x.includes("Bearer YOUR_CREDITS_KEY") && x.includes(c[i].def.route.split(" ")[1]) && !/a402_/.test(x)), "the call to copy names the route and a key placeholder");
   const without = (patch) => startChoices({ ...CATALOG, ...patch }, BASE).map((x) => x.id);
   ok(!without({ "POST /api/image-gen": undefined }).includes("images"), "a tool its switch has off is dropped");
   ok(!without({ "POST /api/image-gen": { ...CATALOG["POST /api/image-gen"], identityBound: true } }).includes("images") && !without({ "GET /api/answer": { ...CATALOG["GET /api/answer"], quote: () => 1 } }).includes("research"), "one credits do not pay, or with no fixed price, is dropped");
@@ -86,6 +89,8 @@ const BASE = "https://agent402.tools";
   ok(startChoices(CATALOG, BASE).find((x) => x.id === "weather").price === "$0.004" && creditsAccountPage(BASE, { start: startChoices(CATALOG, BASE) }).includes("Run it for $0.004"), "a repriced tool reprices its button");
   CATALOG["GET /api/weather-current"].price = "$0.002";
   ok(!/credits-start/.test(creditsAccountPage(BASE, { start: [] })) && !/credits-start/.test(creditsThanksPage("cs_x", BASE, { start: [] })), "nothing offered: neither page carries the section");
+  const longer = (cat) => /Up to 4 minutes\.( Up to 10 minutes costs (\$[\d.]+))?/.exec(pageText(startTemplate(startChoices(cat, BASE)))) || [];
+  ok(longer({ ...CATALOG, "POST /api/transcribe-pro": { slug: "transcribe-pro", price: "$0.10", route: "POST /api/transcribe-pro" } })[2] === "$0.10" && longer(CATALOG)[0] === "Up to 4 minutes.", "what a longer recording costs is said beside the field, at its live price");
   ok(/In your connected AI app/.test(creditsThanksPage("cs_x", BASE, { start: c, connector: true })) && !/In your connected AI app/.test(creditsThanksPage("cs_x", BASE, { start: c, connector: false })), "the line for an AI app shows only while the connector is on");
   ok(START_IDS.every((i) => CREDITS_OPS_EVENTS.includes(pressedEvent(i))), "every choice has its counter");
 }
@@ -114,6 +119,7 @@ app.use("/js", express.static(join(ROOT, "assets", "js")));
 let shownStart = () => start.choices();
 mountCreditsAccount(app, { express, account, credits, baseUrl: U, salesOn: () => true, clientIp: () => "203.0.113.5", writeLimiter: null, packs: () => [{ id: "credits-5", usd: 5 }], capUsd: () => 100, start, startLimiter: createLimiter("credits-start-test", { perMin: 1000, perHour: 10000 }), log: () => {},
   page: { account: () => creditsAccountPage(U, { packs: [{ id: "credits-5", usd: 5 }], start: shownStart() }), verify: () => "", notice: () => "", noticeOff: () => "" } });
+app.get("/", (_q, res) => res.type("html").send(creditsThanksPage("", U, { start: [] })));
 app.get("/credits/thanks", (_q, res) => res.type("html").send(creditsThanksPage("cs_a", U, { start: shownStart(), connector: true })));
 app.get("/credits/thanks/claim", (_q, res) => res.json({ status: "minted", key: A.key, keyId: A.keyId, balanceUsd: 5 }));
 app.get("/api/find", (req, res) => res.json(/nothing/.test(req.query.q) ? { results: [] } : { results: [{ slug: "fx-rate", name: "Exchange rate", price: "$0.001" }, { slug: "fx-timeseries", name: "Exchange rate history", price: "$0.002" }] }));
@@ -145,7 +151,7 @@ const bal = (k = A) => credits.balance(k.key).balanceUsd;
   const at = bal();
   const r = await run({ choice: "weather", priceUsd: 0.002 });
   ok(r.status === 200 && near(at - bal(), 0.002) && near(r.j.chargedUsd, 0.002) && near(r.j.balanceUsd, bal()), `a press runs the example and takes the price on the button (${JSON.stringify(r.j).slice(0, 160)})`);
-  ok(/^Paris: Partly cloudy, 22\.4 °C/.test(r.j.shown.text) && /Open-Meteo/.test(r.j.shown.text) && runs.at(-1).input.lat === "48.8566", "the answer is worded, with its source credited");
+  ok(/^Paris, Île-de-France, France: Partly cloudy, 22\.4 °C/.test(r.j.shown.text) && /Open-Meteo/.test(r.j.shown.text) && /GeoNames/.test(r.j.shown.text) && runs.at(-1).input.place === "Paris", "the answer is worded, with its source credited");
   ok(vias.at(-1) === "http", "the sale is not booked as the connector's");
   const id = press(), before = runs.length, b1 = bal();
   const [x, y] = [await run({ choice: "pdfs", priceUsd: 0.003, press: id }), await run({ choice: "pdfs", priceUsd: 0.003, press: id })];
@@ -153,7 +159,15 @@ const bal = (k = A) => credits.balance(k.key).balanceUsd;
   const b2 = bal(), up = await run({ choice: "speech", priceUsd: 0.01 });
   ok(up.status === 409 && up.j.price === "$0.02" && near(b2, bal()), `a price above the button's is not taken ("${up.j.error}")`);
   const custom = await run({ choice: "pages", priceUsd: 0.001, input: { url: "https://evil.example/" }, params: { url: "https://evil.example/" } });
-  ok(custom.status === 200 && runs.at(-1).input.url === CATALOG["POST /api/extract"].discovery.input.url, "only the example shown runs, whatever the request names");
+  ok(custom.status === 200 && runs.at(-1).input.url === CATALOG["POST /api/extract"].discovery.input.url, "a run takes the one field and nothing else the request names");
+  const own = await run({ choice: "weather", priceUsd: 0.002, value: "  Austin, TX " });
+  ok(own.status === 200 && runs.at(-1).input.place === "Austin, TX" && near(own.j.chargedUsd, 0.002), "the person's own place runs, at the same price");
+  const ranAt = runs.length, b4 = bal();
+  const badValues = [["weather", ""], ["weather", "x".repeat(101)], ["weather", { a: 1 }], ["pages", "javascript:alert(1)"], ["pages", "example.org"], ["pages", "https://u:p@example.org/"], ["research", "y".repeat(401)], ["images", "z".repeat(1001)]];
+  const refusals = [];
+  for (const [choice, value] of badValues) refusals.push(await run({ choice, value, priceUsd: 1 }));
+  ok(refusals.every((x) => x.status === 400 && x.j.field === true && x.j.why) && runs.length === ranAt && near(b4, bal()), `an empty, too long or malformed value is refused before anything runs (${[...new Set(refusals.map((x) => x.j.why))].join(" ")})`);
+  ok((await run({ choice: "images", value: "z".repeat(1000), priceUsd: 0.03 })).j.chargedUsd === 0.03, "the longest value costs what the button says");
   ok((await run({ choice: "research", priceUsd: 0.08 })).j.shown.text.endsWith("https://www.example.org/a") && (await run({ choice: "images", priceUsd: 0.03 })).j.shown.src.startsWith("data:image/png;base64,"), "sources are web addresses only; a picture comes as a picture");
 }
 {
@@ -222,9 +236,24 @@ try {
     await page.waitForSelector(".st", { timeout: 8_000 }).catch(async (e) => { console.error("PAGE", path, errors, (await page.content()).replace(/<style[\s\S]*?<\/style>/g, "").slice(0, 200), await page.textContent("main").catch(() => "")); throw e; });
     return { ctx, page, errors };
   };
-  const overflow = (page) => page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll(".st button, .st h2, .st h3, .st p, .st input, .st pre, .st .ml-code-head")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 30)) }));
+  const overflow = (page) => page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll(".st button, .st h2, .st h3, .st p, .st pre, .st .ml-code-head")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 30)) }));
   for (const path of ["/credits/thanks", "/credits/account"]) for (const theme of ["light", "dark"]) for (const width of [360, 390, 768, 1024, 1440]) {
     const { ctx, page, errors } = await openPage(path, width, theme);
+    ok(await page.locator(".st-panel:not([hidden])").count() === 0, `${path} ${width} px ${theme}: no choice is open until one is pressed`);
+    if (SHOTS && [360, 768, 1440].includes(width)) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
+    const topOf = (id) => page.evaluate((x) => document.querySelector(`[data-choice="${x}"]`).getBoundingClientRect().top, id);
+    const jumps = [];
+    for (const at of ["top", "end"]) {
+      for (const id of ["images", "weather", "speech", "speech", "research", "pdfs", "pdfs"]) {
+        await page.evaluate((e) => { const b = document.querySelector(".st-choices").getBoundingClientRect(); window.scrollTo(0, e === "end" ? Math.min(document.body.scrollHeight, scrollY + b.top - 80) : 0); }, at);
+        const was = await topOf(id);
+        await page.evaluate((x) => document.querySelector(`[data-choice="${x}"]`).click(), id);
+        const now = await topOf(id);
+        if (Math.abs(now - was) > 1) jumps.push(`${id} ${Math.round(now - was)}px at the ${at}`);
+      }
+    }
+    ok(jumps.length === 0, `${path} ${width} px ${theme}: opening, switching and closing keep the pressed button where it was${jumps.length ? ` (${jumps.join(", ")})` : ""}`);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.click('[data-choice="research"]');
     const o = await overflow(page);
     const rows = await page.evaluate(() => { const by = {}; document.querySelectorAll(".st-choices .btn").forEach((b) => { const t = Math.round(b.getBoundingClientRect().top); by[t] = (by[t] || 0) + 1; }); return Object.values(by); });
@@ -234,7 +263,7 @@ try {
       const bad = await page.evaluate(async () => (await window.axe.run(".st", { runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] })).violations.map((v) => `${v.id}: ${v.nodes[0].target}`));
       ok(bad.length === 0, `${path} ${width} px ${theme}: no accessibility violation (axe, WCAG 2.2 AA)${bad.length ? `: ${bad.join("; ")}` : ""}`);
     }
-    if (SHOTS && [360, 768, 1440].includes(width)) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
+    if (SHOTS && [360, 768, 1440].includes(width)) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-open-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
     await ctx.close();
   }
   {
@@ -246,14 +275,32 @@ try {
     await page.keyboard.press("Enter");
     ok(await page.getAttribute('[data-choice="pages"]', "aria-expanded") === "true" && await page.getAttribute('[data-choice="weather"]', "aria-expanded") === "false" && runs.length === before, "Enter opens a choice, says so, closes the other, and spends nothing");
     for (let i = 0; i < 12 && await page.evaluate(() => document.activeElement?.getAttribute("data-run")) !== "pages"; i++) await page.keyboard.press("Tab");
+    await page.focus("#st-in-pages"); await page.keyboard.press("Enter");
+    ok(runs.length === before && await page.evaluate(() => document.activeElement?.getAttribute("data-run")) === "pages", "Enter in the field spends nothing and goes on to the button");
     ok(await page.evaluate(() => document.activeElement?.textContent) === "Run it for $0.001" && await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle) === "solid", "Tab reaches the button, which carries its price and a focus ring");
+    CATALOG["POST /api/extract"].waitMs = 400;
     await page.keyboard.press("Enter"); await page.keyboard.press("Enter");
     await page.waitForSelector("#st-pages .st-out:not([hidden])");
     const said = await page.textContent("#st-pages .st-said");
+    CATALOG["POST /api/extract"].waitMs = 0;
     ok(/^Done\. \$0\.001 charged\. \$4\.\d+ left\.$/.test(said) && runs.length === before + 1 && near(at - bal(), 0.001), `the press runs once and the charge is said ("${said}")`);
     ok(await page.getAttribute("#st-pages .st-said", "aria-live") === "polite" && await page.evaluate(() => document.activeElement?.getAttribute("data-run")) === "pages", "it is announced and the focus stays on the button");
     ok(await page.locator("#st-pages .st-out img").count() === 0 && /onerror/.test(await page.textContent("#st-pages .st-out")), "a page's markup is shown as text, never run");
     ok(Math.abs(Number((await page.textContent(".acct-amt")).slice(1)) - bal()) < 0.01, "the balance on the page follows");
+    // The person's own value: in the run, in both lines to copy, with a shell-safe quote.
+    const count = runs.length;
+    await page.fill("#st-in-pages", "not a link"); await page.click('[data-run="pages"]');
+    ok(/starts with https/.test(await page.textContent("#st-err-pages")) && await page.getAttribute("#st-in-pages", "aria-invalid") === "true" && await page.evaluate(() => document.activeElement.id) === "st-in-pages" && runs.length === count, "a malformed link is said at its field, which keeps focus; nothing runs");
+    await page.fill("#st-in-pages", "https://example.org/it's?a=1&b=2");
+    await page.click('[data-run="pages"]'); await page.waitForSelector("#st-pages .st-out:not([hidden])");
+    ok(runs.at(-1).input.url === "https://example.org/it's?a=1&b=2" && await page.textContent('[data-run="pages"]') === "Run it for $0.001", "the changed link is what runs; the price on the button is the same");
+    const { execFileSync } = await import("node:child_process");
+    const shell = (line) => execFileSync("sh", ["-c", line.replace(/^curl/, "printf '%s\\n'")], { encoding: "utf8" });
+    ok(shell(await page.textContent("#st-pages .st-copy pre")).includes(JSON.stringify({ url: "https://example.org/it's?a=1&b=2" })) && (await page.locator("#st-pages .st-copy pre").nth(1).textContent()).endsWith("https://example.org/it's?a=1&b=2"), "the lines to copy follow the field, quoted for a shell");
+    await page.click('[data-choice="research"]');
+    await page.fill("#st-in-research", 'Why "$HOME" & `id`?');
+    ok(new URL(shell(await page.locator("#st-research .st-copy pre").first().textContent()).trim().split("\n").at(-1)).searchParams.get("q") === 'Why "$HOME" & `id`?', "a question with shell characters copies as one safe address");
+    await page.click('[data-choice="pages"]');
     failWith = { status: 502, error: "The source did not answer." };
     await page.click('[data-run="pages"]');
     await page.waitForSelector("#st-pages .st-said.bad");
@@ -293,6 +340,16 @@ try {
     ok(!seen.some((r) => key.test(r.url) || key.test(r.body) || key.test(r.auth) || key.test(r.cookie)) && !logs.some((l) => key.test(l)), "no key in any address, request or log line");
   }
   {
+    // The wrap suite's own rules (its sitemap never reaches these pages), with
+    // each example closed and open: no finding at any width.
+    const pages = ["/credits/thanks", "/credits/account", ...START_IDS.map((i) => `/credits/account?do=${i}`)];
+    const { spawn } = await import("node:child_process");
+    for (const scheme of ["light", "dark"]) {
+      let out = "";
+      const code = await new Promise((r) => { const c = spawn(process.execPath, [join(ROOT, "scripts/test-wrap-quality.js")], { env: { ...process.env, TARGET_URL: U, WRAP_PAGES: pages.join(","), WRAP_WIDTHS: "1440,1024,768,390,375,360", WRAP_DATA: "0", WRAP_COLOR_SCHEME: scheme, WRAP_COOKIE: `${ACCOUNT_COOKIE}=${sidA};/credits/account`, CREDITS_DIR: "" } }); c.stdout.on("data", (d) => { out += d; }); c.stderr.on("data", (d) => { out += d; }); c.on("close", r); });
+      if (code !== 0) console.error(out.split("\n").filter((l) => !/^ok/.test(l)).slice(-60).join("\n"));
+      ok(code === 0, `the wrap rules hold on ${pages.length} layouts of both pages at six widths, ${scheme}`);
+    }
     // Past a few calls the section goes; a link still opens it.
     for (let i = credits.balance(A.key).calls; i < START_FEW_CALLS; i++) await run({ choice: "pages", priceUsd: 0.001 });
     const ctx = await browser.newContext(); await ctx.addCookies([{ name: ACCOUNT_COOKIE, value: sidA, domain: "127.0.0.1", path: "/credits/account" }]);

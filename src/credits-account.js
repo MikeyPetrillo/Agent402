@@ -642,7 +642,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const left = new AbortController();
     responseOnce(res, "close", () => { if (res.headersSent) noteDelivered(left.signal); left.abort(); });
     try {
-      const r = await start.run({ choice: String(req.body?.choice || ""), keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
+      const r = await start.run({ choice: String(req.body?.choice || ""), value: req.body?.value, keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
       if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
     } catch (e) {
       log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
