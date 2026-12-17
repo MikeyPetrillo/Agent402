@@ -17,6 +17,7 @@ import { decodePaymentHeader } from "./payment-header.js";
 import { base64BytesOf } from "./base64-bytes.js";
 import { SETTLE_FIRST_MAX_RESENDS } from "./settle-first.js";
 import { responseOn, responseOnce } from "./response-events.js";
+import { provenCallerKeysOf } from "./dispatch-caller.js";
 
 // A stored answer is the body as served, or, when it was charged but never
 // delivered (the buyer left while the payment settled), the body under this
@@ -601,9 +602,16 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     const cKey = cred && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, cred) : null;
     const bound = idemHashKey(req);
     if (!bound && !uKey) return next();
+    // A large answer is sent from its file: what its replay holds is given
+    // back when this response ends, however it ends.
+    const reading = { who: provenCallerKeysOf(req), onOpen: (close) => {
+      if (res.closed || res.destroyed) return close();
+      responseOnce(res, "finish", close);
+      responseOnce(res, "close", close);
+    } };
     const [uHit, hit0, cHit] = await Promise.all([
-      uKey ? Promise.resolve().then(() => store.get(uKey)).catch(() => null) : null,
-      bound ? Promise.resolve().then(() => store.get(bound.key)).catch(() => null) : null,
+      uKey ? Promise.resolve().then(() => store.get(uKey, reading)).catch(() => null) : null,
+      bound ? Promise.resolve().then(() => store.get(bound.key, reading)).catch(() => null) : null,
       cKey ? Promise.resolve().then(() => store.get(cKey)).catch(() => null) : null,
     ]);
     // A large answer kept for this request that cannot be read back right
@@ -814,7 +822,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       // instead, its used payment is refused, and the debt stays owed.
       pendingSet = Promise.resolve(pendingSet).catch(() => {}).then(async () => {
         let kept = false;
-        if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part })) !== false; } catch { kept = false; } }
+        if (fits) { try { kept = (await store.set(key, wrapped, m.bytes, { text: m.text, part: m.part, replaces: true })) !== false; } catch { kept = false; } }
         if (kept) return;
         await dropKept(store, key);
         console.warn("[idempotency] the charged rewrite of a kept answer was refused; its earlier copy was dropped");

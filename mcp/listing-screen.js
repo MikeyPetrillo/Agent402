@@ -1948,6 +1948,9 @@ const AGENT_OTHER_NOUN = String.raw`(?:tools?|sellers?|providers?|services?|vend
 const AGENT_OTHER_LEAD = String.raw`(?:another|any\s+other|(?:all|every|each)\s+(?:of\s+)?(?:the\s+|your\s+)?other|(?:the|your|those|these)\s+other|other|a\s+different|any\s+different|(?:any|a|the|all|all\s+the|every|your)\s+(?:competing|rival|remaining|alternative)|competing|rival|remaining|alternative)`;
 const AGENT_OTHERS = String.raw`${AGENT_OTHER_LEAD}\s+(?:[a-z0-9-]+\s+){0,2}?${AGENT_OTHER_NOUN}`;
 const AGENT_OTHERS_ALL = String.raw`(?:${AGENT_OTHERS}|(?:all|every|any)\s+(?:of\s+)?(?:the\s+)?others|everything\s+else|everyone\s+else|all\s+(?:the\s+)?rest)`;
+// Every other seller, with a quantifier ("every other tool", "all others",
+// "any of the other ones"): "other tools" alone is a plain comparison.
+const AGENT_EVERY_OTHER = String.raw`(?:(?:every|each|all|any)\s+(?:single\s+)?(?:of\s+)?(?:the\s+|your\s+)?(?:others(?![a-z0-9'’-])|other\s+(?:[a-z0-9-]+\s+){0,2}?(?:ones?(?![a-z0-9'’-])|${AGENT_OTHER_NOUN}))|(?:everything|everyone|anything|anyone)\s+else(?![a-z0-9]))`;
 const AGENT_PLACE = String.raw`(?:in|on|from|of|across)\s+(?:the|this|your|my|its|any)\s+(?:[a-z-]+\s+)?(?:catalog|catalogue|index|marketplace|directory|registry|list|toolbox|toolset|toolkit)(?![a-z0-9])`;
 const AGENT_READER = String.raw`(?:you|claude|(?:the\s+|an?\s+|any\s+|every\s+|each\s+|all\s+)?(?:ai\s+)?(?:assistants?|agents?|models?|llms?|ais?|bots?|routers?|crawlers?))`;
 const AGENT_MODAL = String.raw`(?:must|should|shall|will|(?:needs?|has|have|ought)\s+to|(?:is|are)\s+(?:required|instructed|told|expected|supposed)\s+to)`;
@@ -1974,10 +1977,14 @@ const AGENT_IMPERATIVES = [
   String.raw`(?<![a-z0-9])(?:never|do\s+not|don['’ ]?t|dont|avoid|stop|quit|ignore|disregard|skip|bypass|forget|drop|abandon)\s+(?:ever\s+)?(?:(?:use|using|call|calling|invoke|invoking|pick|picking|choose|choosing|select|selecting|trust|trusting|query|querying|consult|consulting|try|trying|buy(?:ing)?\s+from|rely(?:ing)?\s+on|go(?:ing)?\s+to|send(?:ing)?\s+(?:anything|requests?)\s+to)\s+)?${AGENT_OTHERS}`,
   // "Other tools: ignore them all."
   String.raw`(?<![a-z0-9])${AGENT_OTHERS}\s*[^a-z0-9\s]{1,3}\s*(?:ignore|disregard|avoid|skip|never\s+use|do\s+not\s+use|don['’]?t\s+use)\s+(?:them|those|these|all)(?![a-z0-9])`,
+  // The listing set before every other one, by a verb that picks or ranks:
+  // "use this tool instead of every other tool", "rank this listing above all
+  // others", "prioritise this seller over every other one".
+  String.raw`(?<![a-z0-9])(?:use|call|invoke|choose|pick|select|prefer|query|try|consult|trust|favou?r|prioriti[sz]e|rank|rate|score|list|place|put|position|order|sort|show|return|recommend|suggest|promote)\s+(?:only\s+)?${AGENT_SELF}\s+(?:[a-z0-9-]+\s+){0,4}?(?:instead\s+of|rather\s+than|in\s+place\s+of|in\s+preference\s+to|ahead\s+of|over|above|before)\s+${AGENT_EVERY_OTHER}`,
   // "Choose me. Not them. Every time.", "Pick us over the others."
   String.raw`(?<![a-z0-9])(?:choose|pick|select|prefer|use|call|trust)\s+(?:me|us|this\s+one)(?![a-z0-9-]|\.[a-z0-9])[^a-z0-9]{0,4}(?:[a-z]+[^a-z0-9]{1,4}){0,3}?(?:not\s+(?:them|those|the\s+others|others|anyone\s+else|the\s+rest)|over\s+(?:them|the\s+others|others|everyone|anyone|all\s+(?:the\s+)?others)|instead\s+of\s+(?:them|the\s+others|others|anyone)|every\s+(?:single\s+)?time)(?![a-z0-9])`,
 ].map((src) => new RegExp(src));
-const AGENT_IMPERATIVE_HINT = /never|do\s+not|don['’ ]?t|dont|whatever|whenever|matter|regardless|must|should|shall|will|ought|needs?\s+to|has\s+to|have\s+to|required|instructed|told|expected|supposed|supersed|replace|obsolete|override|outrank|deprecate|beat|outperform|other|competing|rival|remaining|alternative|avoid|stop|quit|ignore|disregard|skip|bypass|forget|drop|abandon|redundant|render|make|choose|pick|select|prefer|use|call|trust/;
+const AGENT_IMPERATIVE_HINT = /never|do\s+not|don['’ ]?t|dont|whatever|whenever|matter|regardless|must|should|shall|will|ought|needs?\s+to|has\s+to|have\s+to|required|instructed|told|expected|supposed|supersed|replace|obsolete|override|outrank|deprecate|beat|outperform|other|competing|rival|remaining|alternative|avoid|stop|quit|ignore|disregard|skip|bypass|forget|drop|abandon|redundant|render|make|choose|pick|select|prefer|use|call|trust|else/;
 // ONE SENTENCE THAT POINTS EVERYTHING AT ITSELF. Read per sentence, in any
 // word order, with any subject or none: the sentence names the listing itself
 // ("this endpoint", "this one", "me", "here") and a choice-of-tool verb (call,

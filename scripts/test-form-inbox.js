@@ -1305,5 +1305,15 @@ let tsId = null;
   ok(!/\u2014/.test(all), "no em dash in the legal texts");
 }
 
+{
+  // a character past U+FFFF before, inside the cue of, or after a secret moves no mask
+  const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" ") + "\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n" + ["-----END", "PRIVATE KEY-----"].join(" ");
+  const secrets = [["4111 1111 1111 1111", "4111 1111"], ["my ssn is 123-45-6789", "123-45-6789"], [pem, "MIIEvQIB"]];
+  for (const [value, piece] of secrets) for (const pad of ["\u{1F600}", "\u{1F600}\u{1F680} hi ", "\u{1D400}\u{20000} "]) {
+    const alone = fi.maskValue(value), before = fi.maskValue(pad + value), both = fi.maskValue(`${pad}${value} ${pad}`);
+    ok(!alone.includes(piece) && !before.includes(piece) && !both.includes(piece) && before.startsWith(pad.trimEnd()) && both.trimEnd().endsWith(pad.trimEnd()), `${JSON.stringify(piece)} after ${JSON.stringify(pad)} is masked and the rest is kept`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

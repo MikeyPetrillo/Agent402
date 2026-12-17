@@ -601,6 +601,11 @@ try {
       const r = await post(path, nestedOf(bytes), forged);
       ok(r.status === 413 && r.json?.error === "payload-too-large" && /JSON elements/.test(r.json?.hint || ""), `${path}: a forged-header body of nested empty lists is refused 413 before the parse (${r.status} ${String(r.json?.hint).slice(0, 50)})`);
     }
+    const gz = gzipSync(Buffer.from(JSON.stringify({ model: "x", messages: [{ role: "user", content: " ".repeat(900 * 1024) }] })));
+    const packed = await post("/v1/metered/chat/completions", gz, { ...forged, "content-encoding": "gzip" });
+    ok(packed.status === 415, `a compressed body to the metered tier is refused unread (${packed.status})`);
+    const put = await fetch(`${B}/v1/metered/chat/completions`, { method: "PUT", headers: { "content-type": "application/json", "content-encoding": "gzip" }, body: gz });
+    ok(put.status === 413, `a method the tier does not serve gets no large-body parse (${put.status})`);
     const okEdit = await post("/v1/images/edits", big, forged);
     ok(okEdit.status !== 413, `control: the same forged header on a picture body is not refused by the count (${okEdit.status})`);
   }

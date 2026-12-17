@@ -330,7 +330,31 @@ const RECALL_STOPWORDS = new Set(("a an and are as at be but by can did do does 
 const recallWords = (t) => String(t).toLowerCase().match(/[a-z0-9]+/g) || [];
 // Two forms of one word ("deploy", "deployment"): the shorter, at least four
 // letters, opens the longer.
-const sharesStem = (w, words) => { for (const q of words) { const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
+// The query's words are indexed once (every opening of each, to STEM_MAX
+// letters), so a doc's word costs its own length, never the query's size.
+const STEM_MIN = 4, STEM_MAX = 64;
+function stemIndex(words) {
+  const openings = new Set(), lengths = new Set();
+  for (const q of words) {
+    const s = q.slice(0, STEM_MAX);
+    if (s.length >= STEM_MIN) lengths.add(s.length);
+    for (let n = STEM_MIN; n <= s.length; n++) openings.add(s.slice(0, n));
+  }
+  const heads = new Set([...words].map((q) => q.slice(0, STEM_MAX)));
+  return (word) => {
+    const w = word.slice(0, STEM_MAX);
+    if (w.length < STEM_MIN) return false;
+    if (openings.has(w)) return true; // the doc's word opens a query word
+    for (const n of lengths) if (n < w.length && heads.has(w.slice(0, n))) return true; // a query word opens it
+    return false;
+  };
+}
+/** The doc text read in one event-loop turn while a recall looks for shared words. */
+const RECALL_TURN_CHARS = 256 * 1024;
+function checkRecallQuery(query) {
+  if (typeof query !== "string" || !query.trim()) throw bad('"query" is required');
+  if (query.length > MAX_DOC_TEXT) throw bad(`"query" exceeds ${MAX_DOC_TEXT} chars`);
+}
 
 /**
  * The local embedder's score: cosine over the hashed buckets, each weighted
@@ -360,7 +384,7 @@ function weightedCosine(a, b, w) {
  *  (idfWeights), and a doc that shares no topic word with the query is not a
  *  result, whatever its score (a hashed bucket two unrelated words share
  *  scores like a real match). A provider embedder keeps plain cosine. */
-function rankDocs(docs, qv, model, topK, owner, query) {
+async function rankDocs(docs, qv, model, topK, owner, query) {
   const comparable = docs.filter((d) => (d.model ?? "local-v1") === model);
   const lexical = model === "local-v1";
   const vecs = comparable.map((d) => JSON.parse(d.vec));
@@ -378,10 +402,14 @@ function rankDocs(docs, qv, model, topK, owner, query) {
     const qWords = new Set(recallWords(query));
     const topical = new Set([...qWords].filter((x) => !RECALL_STOPWORDS.has(x)));
     const need = topical.size ? topical : qWords;
+    const sharesStem = stemIndex(need);
     results = [];
+    let read = 0;
     for (const r of scored) {
       if (results.length >= topK || !(r.score > 0)) break;
-      if (recallWords(r.text).some((x) => need.has(x) || sharesStem(x, need))) results.push(r);
+      read += String(r.text).length;
+      if (read >= RECALL_TURN_CHARS) { read = 0; await new Promise((next) => setImmediate(next)); }
+      if (recallWords(r.text).some((x) => need.has(x) || sharesStem(x))) results.push(r);
     }
   } else results = scored.slice(0, topK).filter((r) => r.score > 0);
   const out = { owner, query, embedder: model, results };
@@ -728,7 +756,7 @@ function sqliteBackend() {
 
   async function recall(owner, query, k, { actor = owner } = {}) {
     requireAccess(owner, actor, "read");
-    if (typeof query !== "string" || !query.trim()) throw bad('"query" is required');
+    checkRecallQuery(query);
     const topK = topKOf(k);
     const { vec: qv, model } = await embedText(query);
     // Only compare against docs embedded by the SAME embedder (a provider switch
@@ -1231,7 +1259,7 @@ function pgBackend() {
 
   async function recall(owner, query, k, { actor = owner } = {}) {
     await read((q) => requireAccess(q, owner, actor, "read"));
-    if (typeof query !== "string" || !query.trim()) throw bad('"query" is required');
+    checkRecallQuery(query);
     const topK = topKOf(k);
     const { vec: qv, model } = await embedText(query);
     const docs = (await stateQuery(`SELECT id, text, meta, vec, model, updated FROM ${T("memory_docs")} WHERE ns = $1`, [owner])).rows

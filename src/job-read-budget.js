@@ -678,6 +678,25 @@ export async function sendBase64Span(res, b64, from, to, pace = {}) {
   } finally { w.end(); }
 }
 
+/** Write the first `bytes` of `file` (a FileHandle) on `res` in slices, as
+ *  sendBase64Span: one slice is in memory at a time. A file that ends early
+ *  destroys the response, so a short answer never reads as a whole one. */
+export async function sendFileBytes(res, file, bytes, pace = {}) {
+  const w = sliceWriter(res, pace);
+  let at = 0;
+  try {
+    while (at < bytes && !w.gone) {
+      const buf = Buffer.allocUnsafe(Math.min(SLICE_CHARS, bytes - at));
+      const { bytesRead } = await file.read(buf, 0, buf.length, at);
+      if (!bytesRead) break;
+      at += bytesRead;
+      await w.write(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+    }
+  } catch { /* read below */ }
+  if (at < bytes && !w.gone) { res.destroy(); return; }
+  w.end();
+}
+
 /** Write `bytes` (a Buffer) from `from` to `to` (inclusive) on `res` in slices, as sendBase64Span. */
 export async function sendBytesSpan(res, bytes, from, to, pace = {}) {
   const w = sliceWriter(res, pace);

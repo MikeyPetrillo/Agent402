@@ -117,7 +117,7 @@ import { allowanceOf } from "./allowance-state.js";
 import { newStripeClient } from "./stripe-api-version.js";
 import { REPORT_TIERS } from "./report-tiers.js";
 import { verifyHintMiddleware } from "./verify-hint.js";
-import { createRefusedCredentialGate } from "./refused-credential-gate.js";
+import { createRefusedCredentialGate, createSettledPayers } from "./refused-credential-gate.js";
 import { meteredTwinSlug, meteredQuoteSentence, isMeteredChatSlug, meteredClientTimeoutField } from "./metered-lead.js";
 import { paymentRequiredBodyMiddleware, decodePaymentRequired } from "./payment-required-body.js";
 import { paymentRequiredCompactEnabled, paymentRequiredCompactMiddleware } from "./payment-required-compact.js";
@@ -4875,7 +4875,14 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // tier mounts the same gate; the /ref copies keep their own checks (src/
 // referral-gate.js). Not mounted under FREE_MODE.
 const refusedPaymentPayerLimiter = createRateLimiter("refused-payment-payer", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR });
+// A key costs nothing to make, so payments signed by the wallet they name and
+// refused at verify are also counted per client address, at twice the plain
+// figure; a payer that settled here within the hour is never held by it.
+const refusedSignedAddressLimiter = createRateLimiter("refused-payment-signed-address", { perMin: 2 * METERED_UNPAID_QUOTES_PER_MIN, perHour: 2 * METERED_UNPAID_QUOTES_PER_HOUR });
+const settledPaymentPayers = createSettledPayers();
 const REFUSED_CREDENTIALS = createRefusedCredentialGate({
+  signedAddressLimiter: refusedSignedAddressLimiter,
+  settledPayers: settledPaymentPayers,
   // The metered tier's count (meteredUnverifiedLimiter, below): one per-address budget for every priced route.
   addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
   payerLimiter: refusedPaymentPayerLimiter,
@@ -5004,8 +5011,12 @@ const largeJson = (path, limit) => unlessBodyUnread(boundedJson({ limit, inflate
 // multipart envelope; anything larger is refused by the parser, not by us
 // reading it into memory twice.
 app.use(["/v1/audio/transcriptions", "/v1/pro/audio/transcriptions"], unlessBodyUnread(express.raw({ type: "multipart/form-data", limit: "26mb", inflate: false })));
-app.use("/v1/metered", boundedJson({ limit: "1mb", maxTokens: METERED_JSON_MAX_TOKENS }));
-if (REFERRAL_METERED_PATHS.length) app.use(REFERRAL_METERED_PATHS, boundedJson({ limit: "1mb", maxTokens: METERED_JSON_MAX_TOKENS }));
+// No compressed body (415, as on the large-body routes), and only a POST, the
+// one method a metered route reads a body on and the quote limiter counts.
+const meteredJson = boundedJson({ limit: "1mb", inflate: false, maxTokens: METERED_JSON_MAX_TOKENS });
+const meteredJsonOnPost = (req, res, next) => (req.method === "POST" ? meteredJson(req, res, next) : next());
+app.use("/v1/metered", meteredJsonOnPost);
+if (REFERRAL_METERED_PATHS.length) app.use(REFERRAL_METERED_PATHS, meteredJsonOnPost);
 for (const [twin, limit] of REFERRAL_LARGE_BODY_ROUTES) app.use(twin, largeJson(REFERRAL_LARGE_BODY_SOURCE.get(twin), limit));
 // html-frames carries a whole HTML document (512 KB cap, checked by the
 // handler) and, for a frame check, up to 8 MB of baseline PNG as base64
@@ -11578,7 +11589,10 @@ if (REFERRAL_ROUTES) {
         note: (req) => { if (req.__a402RefusedCredentialWatched !== true) meteredUnverifiedLimiter.check(clientIp(req)); },
         // A payment whose signature checked and the facilitator refused: its payer's count, as on the direct routes.
         payerLimited: (payer) => refusedPaymentPayerLimiter.peek(String(payer || "").toLowerCase()).limited,
-        notePayer: (payer) => { refusedPaymentPayerLimiter.check(String(payer || "").toLowerCase()); },
+        // Its address's count too, unless the payer settled here within the hour.
+        signedLimited: (req, payer) => !settledPaymentPayers.has(payer) && refusedSignedAddressLimiter.peek(clientIp(req)).limited,
+        notePayer: (payer, req) => { refusedPaymentPayerLimiter.check(String(payer || "").toLowerCase()); refusedSignedAddressLimiter.check(clientIp(req)); },
+        noteSettled: (payer) => { settledPaymentPayers.add(payer); },
       },
       // The client address, an IPv6 /64 as one (as every per-address guard reads it).
       clientKey: (req) => limiterKey(clientIp(req)),

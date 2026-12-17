@@ -25,7 +25,7 @@ delete process.env.CREDITS_STARTER_BALANCE;
 const ROOT = mkdtempSync(join(tmpdir(), "test-credits-starter-"));
 
 const starterMod = await import("../src/credits-starter.js");
-const { starterMailboxKey, starterDomainKey, createStarterGrants, starterSwitchOn, starterOffered, STARTER_CENTS, STARTER_DAY_MAX_CENTS, STARTER_DOMAIN_DAY_GRANTS, STARTER_BLOCK_DAY_GRANTS, STARTER_NO_CASH_SENTENCE, STARTER_READY_TEXT } = starterMod;
+const { starterMailboxKey, starterDomainKey, createStarterGrants, starterSwitchOn, starterOffered, STARTER_CENTS, STARTER_DAY_MAX_CENTS, STARTER_DOMAIN_DAY_GRANTS, STARTER_BLOCK_DAY_GRANTS, STARTER_OWN_DOMAIN_DAY_GRANTS, STARTER_NO_CASH_SENTENCE, STARTER_READY_TEXT } = starterMod;
 const { SKIP_UPDATE } = await import("../src/json-document.js");
 const { createCredits, isStarterRec } = await import("../src/credits.js");
 const { paidShareOf, cashValueMicroOf } = await import("../src/credits-paid-share.js");
@@ -67,6 +67,8 @@ const same = [
   ["ann@me.com", "ann@icloud.com"],
   ["ann+news@mac.com", "ann@icloud.com"],
   ["Bob+tag@Example.COM", "bob@example.com"],
+  ["bob-1@yahoo.co.uk", "bob@yahoo.co.uk"], ["bob-1@yahoo.co.jp", "bob@yahoo.co.jp"], ["bob-1@yahoo.fr", "bob@yahoo.fr"], ["bob-1@yahoo.de", "bob@yahoo.de"],
+  ["jo.hndoe@gmail.com.", "johndoe@gmail.com"], ["johndoe@googlemail.com..", "johndoe@gmail.com"], ["ann@me.com.", "ann@icloud.com"],
 ];
 for (const [a, b] of same) ok(starterMailboxKey(a) && starterMailboxKey(a) === starterMailboxKey(b), `one inbox, two spellings: ${a} = ${b}`);
 const apart = [
@@ -128,14 +130,14 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   const n = STARTER_DAY_MAX_CENTS / STARTER_CENTS;
   ok(STARTER_DAY_MAX_CENTS === 200 && n === 8, "the day total is $2, eight grants");
   const got = [];
-  for (let i = 0; i < n + 2; i++) got.push(await g.claim({ email: `d${i}@example${i}.org`, ip: `10.${i}.0.1` }));
+  for (let i = 0; i < n + 2; i++) got.push(await g.claim({ email: `dperson${i}@gmail.com`, ip: `10.${i}.0.1` }));
   ok(got.slice(0, n).every((x) => x.ok) && got.slice(n).every((x) => !x.ok && x.reason === "daily"), `the first ${n} claims of a day are granted and the next are refused (${got.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
   const t = await g.today();
   ok(t.grants === n && t.givenUsd === 2 && t.dayMaxUsd === 2, `the operator's day figures read the grants (${JSON.stringify(t)})`);
   clock.t = T0 + DAY;
   ok((await g.claim({ email: "d-next@example99.org", ip: "10.99.0.1" })).ok === true, "control: the next UTC day starts a new total");
   // a refused day claim leaves nothing behind: the refused mailbox can claim tomorrow
-  ok((await g.claim({ email: `d${n}@example${n}.org`, ip: "10.98.0.1" })).ok === true, "a claim refused for the day total took no mailbox: it is granted the next day");
+  ok((await g.claim({ email: `dperson${n}@gmail.com`, ip: "10.98.0.1" })).ok === true, "a claim refused for the day total took no mailbox: it is granted the next day");
 }
 {
   // two a day per email domain (free mail counted per mailbox) and per provider-sized block
@@ -147,9 +149,11 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   const own = [];
   for (let i = 0; i < 8; i++) own.push(await g.claim({ email: `box${i}@mail.attacker-domain.example`, ip: `198.${18 + i}.${100 + i}.7` }));
   ok(own.slice(0, 2).every((x) => x.ok) && own.slice(2).every((x) => !x.ok && x.reason === "domain"), `eight mailboxes of one domain from eight networks take two grants, then "domain" (${own.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+  clock.t += DAY;
   const blk = [];
   for (let i = 0; i < 4; i++) blk.push(await g.claim({ email: `b@blk${i}.example`, ip: `203.0.${100 + i}.7` }));
   ok(blk.slice(0, 2).every((x) => x.ok) && blk.slice(2).every((x) => !x.ok && x.reason === "block"), `four domains from four /24s of one /16 take two grants, then "block" (${blk.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+  clock.t += DAY;
   const v6 = [];
   for (let i = 0; i < 3; i++) v6.push(await g.claim({ email: `v@v6-${i}.example`, ip: `2001:db8:${i + 1}::1` }));
   ok(v6[0].ok && v6[1].ok && v6[2].reason === "block", `three /48s of one IPv6 /32 take two grants (${v6.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
@@ -170,18 +174,30 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
     ok((await g3.claim({ email: "first.time.user@example.org", ip: "93.184.216.34" })).ok, "control: a newcomer is still granted after the alias run");
   }
   const t = await g.today();
-  ok(t.grants === 8, `control: the day's eight grants went to eight separate senders (${t.grants})`);
-  clock.t = T0 + DAY;
+  ok(t.grants === 4, `control: the last day's grants are the two blocks' and the two free mail senders' (${t.grants})`);
+  clock.t += DAY;
   const next = await g.claim({ email: "box9@attacker-domain.example", ip: "198.40.1.7" });
   ok(next.ok === true, "control: the domain's count ends with the UTC day");
+  {
+    // one party with several domains and networks takes a share of the day, never all of it
+    const g4 = createStarterGrants({ store: memStore(), secret: "s".repeat(32), now: () => T0, sweepEveryMs: 0 });
+    const party = [];
+    for (let i = 0; i < 8; i++) party.push(await g4.claim({ email: `u${i}@party${i >> 1}.example`, ip: `198.${10 + (i >> 1)}.${i}.7` }));
+    ok(party.filter((x) => x.ok).length === STARTER_OWN_DOMAIN_DAY_GRANTS && party.slice(4).every((x) => x.reason === "daily"), `four domains on four blocks take ${STARTER_OWN_DOMAIN_DAY_GRANTS} of the day's eight grants (${party.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+    const mail = [];
+    for (let i = 0; i < 4; i++) mail.push(await g4.claim({ email: `extra${i}@gmail.com`, ip: `198.${10 + (i >> 1)}.${50 + i}.7` }));
+    ok(mail.every((x) => !x.ok && x.reason === "block"), `its free mail addresses on the same blocks are given none (${mail.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+    ok((await g4.claim({ email: "alice@gmail.com", ip: "192.0.2.80" })).ok && (await g4.claim({ email: "carol@outlook.com", ip: "203.0.113.80" })).ok, "newcomers at free mail providers on other networks still get the day's last two");
+  }
   const s2 = memStore();
   const g2 = createStarterGrants({ store: s2, secret: "s".repeat(32), now: () => T0, sweepEveryMs: 0 });
   for (let i = 0; i < 12; i++) await g2.claim({ email: `box${i}@attacker-domain.example`, ip: `203.0.${100 + i}.7` });
   const newcomer = await g2.claim({ email: "first.time.user@example.org", ip: "198.51.100.23" });
   ok(newcomer.ok === true, "a newcomer from a fresh domain and network is granted after one party's twelve tries");
-  const held = await g2.claim({ email: "c1@co.example", ip: "192.0.2.9" });
-  ok(held.ok && (await g2.release(held.claim)) && !JSON.stringify(s2.body.domains).includes('"n":0') && (await g2.claim({ email: "c2@co.example", ip: "192.0.3.9" })).ok
-    && (await g2.claim({ email: "c3@co.example", ip: "192.1.4.9" })).ok && (await g2.claim({ email: "c4@co.example", ip: "192.2.5.9" })).reason === "domain",
+  const s5 = memStore(), g5 = createStarterGrants({ store: s5, secret: "s".repeat(32), now: () => T0, sweepEveryMs: 0 });
+  const held = await g5.claim({ email: "c1@co.example", ip: "192.0.2.9" });
+  ok(held.ok && (await g5.release(held.claim)) && !JSON.stringify(s5.body.domains).includes('"n":0') && (await g5.claim({ email: "c2@co.example", ip: "192.0.3.9" })).ok
+    && (await g5.claim({ email: "c3@co.example", ip: "192.1.4.9" })).ok && (await g5.claim({ email: "c4@co.example", ip: "192.2.5.9" })).reason === "domain",
     "a released grant gives back its domain and block count");
   ok(!JSON.stringify(s2.body).includes("attacker-domain") && !JSON.stringify(s2.body).includes("203.0."), "the domain and block are kept as keyed digests");
 }
@@ -249,6 +265,7 @@ const made = await cr.issueStarter({ email: "promo@example.com", cents: STARTER_
 ok(made.status === "issued" && made.balanceUsd === 0.25 && !("key" in made), "issueStarter writes a $0.25 balance and never returns a key string");
 ok((await cr.issueStarter({ email: "promo@example.com", cents: 0 })).status === "invalid" && (await cr.issueStarter({ email: "nope", cents: 25 })).status === "invalid", "no amount or no email writes nothing");
 const listed = await cr.balancesForEmail("promo@example.com");
+ok(await cr.inboxHoldsKey("Promo+again@example.com", starterMailboxKey) === true && await cr.inboxHoldsKey("promotion@example.com", starterMailboxKey) === false, "a key held under one spelling of an inbox is found from another (control: another inbox holds none)");
 ok(listed.length === 1 && listed[0].starter === true && listed[0].roomUsd === 0 && listed[0].loadedUsd === 0 && listed[0].starterNote === STARTER_NO_CASH_SENTENCE, "the balance page lists it as a starter balance with no room to top up and the no-cash sentence");
 const KEY = (await cr.issueNewKey(made.keyId, "promo@example.com")).key;
 ok(typeof KEY === "string" && KEY.startsWith("a402_"), "its holder can issue a key for it from the balance page");

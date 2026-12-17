@@ -888,5 +888,27 @@ rmSync(TMP, { recursive: true, force: true });
   ok(/ORPHAN_MESSAGE = `[^`]*No charge for it is on our books[^`]*\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_ERROR[^\n]*no charge on our books\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_UNREAD_MESSAGE = `[^`]*\$\{PUSH_EXCEPTION\}/.test(src), "the restart-orphan messages carry the Tempo push exception");
 }
 
+// The file store's live count is kept in memory, records go when their life ends
+// with no restart, and a full store gives up its oldest failed record first.
+{
+  let t = Date.now();
+  const dir = join(TMP, "known"), st = createTaskStore({ dir, now: () => t, limits: { maxRecords: 4, maxActive: 2 } });
+  const made = st.create({ slug: "a" }), other = st.create({ slug: "b" });
+  ok(st.activeCount() === 2 && st.atCapacity(), "two working records fill a store of two");
+  const reads = st.metaStats();
+  for (let i = 0; i < 50; i++) st.atCapacity();
+  ok(JSON.stringify(st.metaStats()) === JSON.stringify(reads), "the count reads no file");
+  st.fail(made.taskId, { code: 1, message: "x" }); st.complete(other.taskId, { httpStatus: 200 });
+  ok(st.activeCount() === 0 && !st.atCapacity(), "finished records leave the count");
+  const c = st.create({ slug: "c" }), d = st.create({ slug: "d" });
+  const e = st.create({ slug: "e" });
+  ok(e && st.records() === 4 && st.get(made.taskId) === null && st.get(other.taskId)?.status === "completed" && st.get(c.taskId) && st.get(d.taskId), "past the record bound the oldest failed record gives way, never a finished answer or a running one");
+  ok(st.create({ slug: "f" }) === null, "a store of records that may not go refuses another");
+  t += st.TTL_MS + 1000;
+  ok(st.pruneExpired() === 4 && st.records() === 0 && readdirSync(dir).length === 0, `expired records are removed with no restart (${readdirSync(dir).length} files left)`);
+  ok(st.create({ slug: "g" }) !== null, "and a new one is taken");
+  st.close();
+}
+
 console.log(`\ntest-mcp-tasks: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

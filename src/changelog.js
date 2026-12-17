@@ -106,6 +106,13 @@ const ENTRIES = [
     date: "2026-12-16",
     title: "Final review fixes",
     items: [
+      "API: A compressed request body to `/v1/metered` is refused with 415, as on the other routes that take a large body.",
+      "API: Refused payments signed by the wallet they name are also counted per client address, with twice the budget of other refused credentials. A wallet whose payment settled here within the hour is never held by that count, and neither is a run whose payment verified.",
+      "API: A large answer sent again for the same payment is read from disk as it is sent. One client address holds at most eight of these replays at once, and a reader that takes less than 64 KiB a second on average after its first 30 seconds is cut off.",
+      "API: An idempotency key made only of white space counts as no key on the MCP connector, as it does on the HTTP routes.",
+      "API: The starter balance: spellings of one inbox at Yahoo's regional domains, or with a trailing dot, count as one inbox; an inbox that holds a balance under another spelling is not given one; and each day keeps its last two for free mail addresses on networks with none yet.",
+      "Tools: `pdf-merge` and `images-to-pdf` refuse a call whose documents together pass 100 MB (413) before reading more of them.",
+      "Tools: `memory-recall` refuses a query longer than a stored document may be (8,192 characters).",
       "Tools: `sql-guard` proves a range only from the forms it lists: plain numbers, dates with a year up to 9999, times inside the day, and intervals. An UPDATE or DELETE whose range ends in any other text that starts with a digit (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads as an end of the day, now gets a warning that its bound is not proven, where some of these passed before. Use a bound parameter or an unquoted number for such a range.",
       "Tools: `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of the ones that describe objects, this session or server-wide counters, and blocks the rest, such as the progress views, `pg_blocking_pids` and `pg_current_logfile`. It also blocks `PREPARE TRANSACTION` and reads of large objects (`lo_get`).",
     ],

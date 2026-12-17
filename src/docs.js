@@ -401,12 +401,12 @@ function renderMarkdown(md) {
       const parts = inner.split(" · ");
       if (parts.some((x) => /<[^>]*$/.test(x))) return all; // a dot inside a tag's attribute
       // A longer phrase is held as one box that starts its own line and breaks inside only when wider than the line.
-      const hold = (x) => `<span class="ml-item${x.replace(/<[^>]+>/g, "").trim().length <= 40 ? "" : " ml-item-long"}">${x}</span>`;
+      const hold = (x) => `<span class="ml-item${x.split(/<[^>]+>/).join("").trim().length <= 40 ? "" : " ml-item-long"}">${x}</span>`;
       // The first phrase may open with the row's own label ("Related: "), which stays outside the held item.
       const first = parts[0].match(/^([^<:]{1,24}:\s)([\s\S]*)$/);
       // A sentence that ends in a short list ("Spec and tooling: a · b") is prose: a phrase of more than eight words
       // means no item is held, so the sentence fills its lines like any other.
-      const words = (x) => x.replace(/<[^>]+>/g, " ").trim().split(/\s+/).length;
+      const words = (x) => x.split(/<[^>]+>/).join(" ").trim().split(/\s+/).length;
       if ([first ? first[2] : parts[0], ...parts.slice(1)].some((x) => words(x) > 8)) return all;
       if (first) parts[0] = first[1] + hold(first[2]); else parts[0] = hold(parts[0]);
       return `<${tag}${attrs}>${[parts[0], ...parts.slice(1).map(hold)].join(" · ")}</${tag}>`;

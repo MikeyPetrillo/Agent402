@@ -592,7 +592,12 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       catch { try { unlinkSync(p); } catch { /* a stale state file is not read: its size or age differs */ } }
       return meta;
     }
+    // Every record's state as this process last wrote or swept it, without its
+    // result: the live count and the timed prune read this, never the directory.
+    const known = new Map(); // id -> state
+    const FILE_RECORDS_MAX = num(limits.maxRecords, 5000);
     const unlinkRecord = (id) => {
+      known.delete(id);
       for (const p of [recPath(id), metaPath(id)]) {
         if (resolve(p).startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
       }
@@ -619,7 +624,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       let text;
       try { text = JSON.stringify(rec); } catch { return false; }
       try { privateWriteAtomic(recPath(rec.taskId), text); } catch { return false; } // private to this user, never through a link (src/private-file.js)
-      writeMeta(rec, Buffer.byteLength(text));
+      known.set(rec.taskId, { ...writeMeta(rec, Buffer.byteLength(text)), error: undefined });
       return true;
     }
 
@@ -680,7 +685,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
           Object.assign(rec, orphanWords(undefined));
           if (write(rec)) orphans.push(rec.taskId);
           orphaned++;
-        }
+        } else known.set(id, { ...meta, error: undefined });
       }
       if (orphaned || pruned) log(`[${label}] boot sweep: ${orphaned} interrupted run(s) resolved as failed, ${pruned} expired task(s) pruned`);
       if (orphans.length) orphansChecked = checkOrphans(orphans);
@@ -690,17 +695,31 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Live (non-terminal, unexpired) task count - the disk/abuse bound. */
     function activeCount() {
       let n = 0;
-      let files = [];
-      try { files = readdirSync(root); } catch { return n; }
-      for (const f of files) {
-        if (!f.endsWith(".json")) continue;
-        const rec = readMeta(f.slice(0, -5));
-        if (rec && rec.status === "working" && !expired(rec)) n++;
-      }
+      for (const rec of known.values()) if (rec.status === "working" && !expired(rec)) n++;
       return n;
     }
-
     const atCapacity = () => activeCount() >= MAX_ACTIVE;
+
+    // Records past their life go on a timer, as the state database's do.
+    function pruneExpired() {
+      let n = 0;
+      for (const [id, rec] of known) if (expired(rec) && !runs.has(id)) { forgetResultSize(id); unlinkRecord(id); n++; }
+      return n;
+    }
+    const pruneTimer = setInterval(pruneExpired, 60_000);
+    pruneTimer.unref?.();
+    /** Room for one more record: past FILE_RECORDS_MAX the oldest failed ones
+     *  with no payment booked go first. A completed, working or owed record
+     *  never goes before its life ends, so a store full of those refuses. */
+    function makeRoom() {
+      if (known.size < FILE_RECORDS_MAX) return true;
+      pruneExpired();
+      for (const [id, rec] of known) {
+        if (known.size < FILE_RECORDS_MAX) return true;
+        if ((rec.status === "failed" || rec.status === "cancelled") && !rec.payment) { forgetResultSize(id); unlinkRecord(id); }
+      }
+      return known.size < FILE_RECORDS_MAX;
+    }
 
     /**
      * Durably create a task. The spec forbids returning a CreateTaskResult before
@@ -708,6 +727,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      * reports failure rather than handing out a handle that does not exist.
      */
     function create({ slug, controller = null, runKey = null, extra = null } = {}) {
+      if (!makeRoom()) return null;
       const rec = newRecord(slug, runKey, extra);
       if (!write(rec)) return null;             // fail closed: no handle without durability
       if (controller) runs.set(rec.taskId, controller);
@@ -836,9 +856,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       orphansChecked: () => orphansChecked,
       /** How many state reads came from a state file, and how many read the record and wrote one. */
       metaStats: () => ({ reads: metaReads, rebuilds: metaRebuilds }),
-      backend: "file", ready: () => Promise.resolve(), close: () => {},
+      backend: "file", ready: () => Promise.resolve(), close: () => clearInterval(pruneTimer), pruneExpired, records: () => known.size,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
-      _reset() { runs.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json") || f.endsWith(META_SUFFIX)) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
+      _reset() { runs.clear(); known.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json") || f.endsWith(META_SUFFIX)) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
     };
   }
 

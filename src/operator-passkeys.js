@@ -194,7 +194,7 @@ export async function assertPasskey(credential, { challenge, origin, rpId, now =
   let raced = false;
   const r = await docOf().update((b) => {
     const cur = bodyOf(b);
-    const c = cur.credentials[id];
+    const c = new Map(Object.entries(cur.credentials)).get(id); // an own record only, whatever the id spells
     if (!c || c.cloneSuspectedAt) { raced = true; return SKIP_UPDATE; }
     const prev = Number(c.signCount) || 0;
     if ((v.signCount !== 0 || prev !== 0) && v.signCount <= prev) { raced = true; return SKIP_UPDATE; }

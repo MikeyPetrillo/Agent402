@@ -791,7 +791,10 @@ function foldedWithPlaces(value) {
       if (typed) { t.push(" "); st.push(i); en.push(i + typed[1].length); mk.push(typed[0]); i += typed[1].length; continue; }
     }
     const cp = src.codePointAt(i), ch = String.fromCodePoint(cp), n = ch.length;
-    for (const f of foldChar(ch)) { t.push(f); st.push(i); en.push(i + n); mk.push(null); }
+    // One cell per UTF-16 unit of the folded text, the unit every finder's
+    // place is counted in (a character past U+FFFF is two).
+    const folded = foldChar(ch);
+    for (let k = 0; k < folded.length; k++) { t.push(folded[k]); st.push(i); en.push(i + n); mk.push(null); }
     i += n;
   }
   return { src, text: t.join(""), t, st, en, mk, kinds: new Set() };

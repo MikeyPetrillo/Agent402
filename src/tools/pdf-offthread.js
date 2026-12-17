@@ -72,6 +72,42 @@ function release(who) {
 }
 /** Workers running and calls waiting, for tests and status. */
 export function pdfPoolState() { return { running, waiting: waiting.length, callers: admission.callers() }; }
+// The inputs of a call that reads several documents (a merge, images to one
+// PDF) are held on this thread from its first read to its answer, before and
+// while its worker runs, so they are counted from the first read: one call
+// holds at most PDF_INPUTS_MAX_BYTES (413), one caller's calls at most half of
+// PDF_INPUTS_HELD_MAX_BYTES and every call together at most all of it (503,
+// nothing charged). Each read counts its largest size until it is in.
+export const PDF_INPUTS_MAX_BYTES = 100 * 1024 * 1024;
+export const PDF_INPUTS_HELD_MAX_BYTES = 400 * 1024 * 1024;
+let inputsHeld = 0;
+const inputsByCaller = new Map();
+/** Bytes of multi-document inputs held now, for tests and status. */
+export const pdfInputsHeld = () => inputsHeld;
+/** Run `fn(read)`, `read(load, maxBytes)` reading one input under the bounds above; what it held is given back when `fn` ends. */
+export async function withPdfInputs(fn) {
+  const who = poolCaller()[0]; // the caller's own key
+  let mine = 0;
+  const move = (d) => {
+    mine += d; inputsHeld += d;
+    const n = (inputsByCaller.get(who) || 0) + d;
+    if (n > 0) inputsByCaller.set(who, n); else inputsByCaller.delete(who);
+  };
+  const tooLarge = () => Object.assign(new Error(`The documents together are over ${PDF_INPUTS_MAX_BYTES / 1048576} MB, the most one call reads; send fewer or smaller ones`), { statusCode: 413 });
+  const read = async (load, maxBytes) => {
+    const room = PDF_INPUTS_MAX_BYTES - mine;
+    if (room <= 0) throw tooLarge();
+    const most = Math.min(maxBytes, room);
+    if (inputsHeld + most > PDF_INPUTS_HELD_MAX_BYTES) throw busy();
+    if ((inputsByCaller.get(who) || 0) + most > PDF_INPUTS_HELD_MAX_BYTES / 2) throw busyOwn();
+    move(most);
+    let buffer = null;
+    try { buffer = await load(); } finally { move((buffer?.length || 0) - most); }
+    if (mine > PDF_INPUTS_MAX_BYTES) throw tooLarge();
+    return buffer;
+  };
+  try { return await fn(read); } finally { move(-mine); }
+}
 let workerPath = PDF_WORKER;
 /** Tests: run jobs on another worker script (null restores the PDF worker). */
 export function __setPdfWorkerForTest(path) { workerPath = path || PDF_WORKER; }

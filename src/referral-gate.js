@@ -1042,7 +1042,8 @@ export function createLineSampler({ perMinute = 20, now = Date.now, print = () =
  * @param {(ms, fn) => any} [o.withCeiling]    run fn with handler budgets capped at ms
  * @param {{limited, note, payerLimited?, notePayer?}} [o.credentialLimiter]  the refused-credential limiter:
  *   limited/note on the client address for credentials that fail a local check,
- *   payerLimited/notePayer on the payer wallet for signed payments refused at the facilitator
+ *   payerLimited/notePayer on the payer wallet for signed payments refused at the facilitator,
+ *   signedLimited(req, payer) on the client address for those, and noteSettled(payer) once one settled
  * @param {() => ({active: boolean, leftMs: number})} [o.draining]
  * @param {(tx, payer, slug) => number} [o.saleBooked]  how many sales stand for this payer and slug under this transaction
  * @param {(req) => void} [o.onSettledSale]    a settled sale by this client (paid-client allowance)
@@ -2392,6 +2393,7 @@ export function createReferralGate({
     laneClear(entry.laneKeys || [], entry.key);
     laneOk(entry.laneKeys || []);
     try { if (req) onSettledSale(req); } catch { /* a convenience, never a reason to fail */ }
+    try { credentialLimiter?.noteSettled?.(entry.payer); } catch { /* as above */ }
   }
 
   /** What a request through the CDN proxy has left before its answer must
@@ -2789,6 +2791,11 @@ export function createReferralGate({
       res.setHeader("Retry-After", "60");
       return res.status(429).json({ error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 });
     }
+    // A key costs nothing to make, so refusals of signed payments are bounded per client address too.
+    if (credentialLimiter?.signedLimited?.(req, payer)) {
+      res.setHeader("Retry-After", "60");
+      return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
+    }
 
     const key = referralReplayKey(auth);
     const digest = createHash("sha256").update(`${signature.toLowerCase()}\n${lc(auth.to)}\n${auth.value}\n${auth.validAfter}\n${auth.validBefore}`).digest("hex");
@@ -3039,10 +3046,10 @@ export function createReferralGate({
         // Signed by this payer and refused at the facilitator for a reason the
         // buyer caused (a documented verdict, not retryable, on a code the
         // direct routes count too: buyerCausedRefusalCode): its wallet's count,
-        // never the address's. A payer the facilitator named otherwise, a
+        // and the address's count of signed payments. A payer the facilitator named otherwise, a
         // retryable refusal or any other reason is not counted.
         if (!v.ok && v.side === "buyer" && !v.retryable && !v.inDoubt && buyerCausedRefusalCode(v.reason)) {
-          if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer); else credentialLimiter?.note(req);
+          if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer, req); else credentialLimiter?.note(req);
         }
         return refusePayment(res, v.ok ? "invalid_payment" : (v.reason || "invalid_payment"), { retryable: v.retryable });
       }

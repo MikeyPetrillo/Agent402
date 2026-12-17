@@ -118,7 +118,7 @@
       if (inList) { out.push("</ul>"); inList = false; }
       if (l.trim() === "") continue;
       // A line of short phrases joined by " · " is a row of items: each phrase of 40 characters or less stays whole.
-      if (/ · /.test(l) && !/<[^>]* · /.test(l) && !l.split(" · ").some(function (x) { return x.replace(/<[^>]+>/g, " ").trim().split(/\s+/).length > 8; })) l = l.split(" · ").map(function (x) { return '<span class="ml-item' + (x.replace(/<[^>]+>/g, "").trim().length <= 40 ? "" : " ml-item-long") + '">' + x + "</span>"; }).join(" · ");
+      if (/ · /.test(l) && !/<[^>]* · /.test(l) && !l.split(" · ").some(function (x) { return x.split(/<[^>]+>/).join(" ").trim().split(/\s+/).length > 8; })) l = l.split(" · ").map(function (x) { return '<span class="ml-item' + (x.split(/<[^>]+>/).join("").trim().length <= 40 ? "" : " ml-item-long") + '">' + x + "</span>"; }).join(" · ");
       out.push("<p>" + l + "</p>");
     }
     if (inList) out.push("</ul>");

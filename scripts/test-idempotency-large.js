@@ -96,6 +96,21 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     ok((await stuck.set("k-stuck", both, sizeOf(both))) === false && stuck.largeAnswers().files === 0, "a large answer whose key's inline copy cannot be expired is not kept, and its file is gone");
     restarted.stop(); stuck.stop(); s2.stop();
   }
+  // On a shared store whose removal was not taken: a charged rewrite is not
+  // kept; a first answer is, and where its file is missing the key is a miss,
+  // never what the key may still hold inline.
+  {
+    const base = createLocalIdempotencyStore();
+    const shared = { ...base, kind: "shared", async set(k, v, size, o) { return v === null ? false : base.set(k, v, size, o); } };
+    const s3 = withLargeAnswers(shared, { dir: join(tmp("uncleared"), "b") });
+    const big3 = answerOf(2, "u");
+    await s3.set("k-first", small, sizeOf(small));
+    ok((await s3.set("k-first", big3, sizeOf(big3), { replaces: true })) === false && s3.largeAnswers().files === 0, "a charged rewrite is not kept while the earlier copy may still be there");
+    ok((await s3.set("k-first", big3, sizeOf(big3))) === true && (await R(s3, "k-first"))?.tag === "u", "control: a first answer is kept, and read here");
+    const other = withLargeAnswers(shared, { dir: join(tmp("uncleared-2"), "b") });
+    ok((await other.get("k-first")) === null, "a process without its file reads a miss, never the inline copy that may be the uncharged one");
+    s3.stop(); other.stop();
+  }
 
   // Kept again under the same key (the charged form): one file per key.
   const big2 = answerOf(3, "c");
@@ -443,6 +458,41 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   if (Number.isFinite(sdkMax)) maxima.push(["agent402-client default ceiling", sdkMax]);
   for (const [what, bytes] of maxima) ok(bytes <= IDEM_MAX_BODY_BYTES, `${what}: ${(bytes / MiB).toFixed(1)} MiB fits the ${IDEM_MAX_BODY_LABEL} replay bound`);
   ok(IDEM_INLINE_MAX_BYTES < IDEM_MAX_BODY_BYTES, "the inline bound is under the replay bound");
+}
+
+// A replay is sent from its file: clients that do not read hold a slice each,
+// one caller's a share of the places, and each place is given back.
+{
+  const { createRequire } = await import("node:module");
+  const express = createRequire(import.meta.url)("express"), net = await import("node:net");
+  const { createIdempotency } = await import("../src/idempotency.js");
+  const st = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("stalled"), "b") });
+  const app = express(); app.set("trust proxy", true); app.use(express.json());
+  let runs = 0;
+  app.use(createIdempotency({ isCatalogRoute: () => true, freeMode: true, store: st }));
+  app.post("/api/big", (_req, res) => { runs++; res.json({ tag: "v", data: "V".repeat(24 * 1024 * 1024) }); });
+  const server = app.listen(0, "127.0.0.1"); await new Promise((r) => server.once("listening", r));
+  const port = server.address().port, hdr = { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": "stall" };
+  const call = (ip) => fetch(`http://127.0.0.1:${port}/api/big`, { method: "POST", headers: { ...hdr, "x-forwarded-for": ip }, body: '{"q":1}' });
+  const socks = [];
+  const until = async (f) => { for (let k = 0; k < 400 && !f(); k++) await new Promise((r) => setTimeout(r, 25)); return f(); };
+  try {
+    await (await call("198.51.100.1")).arrayBuffer();
+    await until(() => st.largeAnswers().kept > 0);
+    const base = process.memoryUsage().arrayBuffers;
+    let busy = 0;
+    const raw = `POST /api/big HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 203.0.113.7\r\nContent-Type: application/json\r\nAuthorization: ${hdr.authorization}\r\nIdempotency-Key: stall\r\nContent-Length: 7\r\n\r\n{"q":1}`;
+    let answered = 0;
+    for (let k = 0; k < 12; k++) { const s = net.connect(port, "127.0.0.1"); s.on("error", () => {}); s.once("connect", () => s.write(raw)); s.once("data", (d) => { answered++; if (/^HTTP\/1\.1 503/.test(d.toString("latin1"))) busy++; s.pause(); }); socks.push(s); }
+    await until(() => answered === 12);
+    const held = st.largeAnswers().replays.heldBytes, grew = (process.memoryUsage().arrayBuffers - base) / (1024 * 1024);
+    ok(busy === 4 && held === 8 * 1024 * 1024, `one caller's twelve stalled replays take eight places, the rest are told to retry (${busy} busy, ${held / 1048576} MB held)`);
+    ok(grew < 100, `eight stalled replays of a 24 MB answer hold slices, not the answer (${grew.toFixed(0)} MB)`);
+    const r = await call("198.51.100.2"), j = await r.json();
+    ok(r.status === 200 && r.headers.get("x-idempotent-replay") === "true" && j.data.length === 24 * 1024 * 1024 && runs === 1, "another caller's replay is sent whole meanwhile");
+    for (const s of socks) s.destroy();
+    ok(await until(() => st.largeAnswers().replays.heldBytes === 0), "a closed replay gives its place back");
+  } finally { for (const s of socks) s.destroy(); server.closeAllConnections?.(); server.close(); st.stop(); }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

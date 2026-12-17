@@ -82,7 +82,9 @@ export function lastValidFromPaymentHeader(headerValue) {
 /** lastValid (bigint) of the buyer's payment txn in a decoded x402 payload, or null. */
 export function lastValidFromPayload(payload) {
   try {
-    const network = String(payload?.network || "");
+    // The network the paywall verifies: `accepted.network` (v2), and a
+    // top-level one only when the payment names no other (v1).
+    const network = String(payload?.accepted?.network || payload?.network || "");
     if (network && !network.startsWith("algorand:")) return null;
     const group = payload?.payload?.paymentGroup;
     if (!Array.isArray(group) || group.length === 0) return null;

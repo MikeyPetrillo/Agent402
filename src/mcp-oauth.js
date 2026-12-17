@@ -60,7 +60,7 @@ import { noteSignInEvent } from "./sign-in-record.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, creditsBalanceMaxCents, mcpOAuthSwitch, mcpOAuthGuards, CONNECTED_APP_KEEP_DAYS, CREDITS_CONNECTOR_PATH, sanctionedCountry } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
-import { starterOffered, STARTER_READY_TEXT, STARTER_CENTS, STARTER_USD, STARTER_NO_CASH_SENTENCE } from "./credits-starter.js";
+import { starterOffered, STARTER_READY_TEXT, STARTER_CENTS, STARTER_USD, STARTER_NO_CASH_SENTENCE, starterMailboxKey } from "./credits-starter.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { sellablePacks } from "./credits.js";
 import { normEmail, validEmail, sameOriginWrite, readCookie, ACCOUNT_PATH, ACCOUNT_COOKIE } from "./credits-account.js";
@@ -648,6 +648,8 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     if (sanctionedCountry(saleLocationOf(req).buyerCountry)) return false;
     const held = await credits.balancesForEmail(email);
     if (!Array.isArray(held) || held.length) return false;
+    // Nor one held under another spelling of the same inbox (a tag, a dot, an alias domain).
+    if (typeof credits.inboxHoldsKey === "function" && await credits.inboxHoldsKey(email, starterMailboxKey)) return false;
     const c = await starter.claim({ email, ip });
     if (!c?.ok) return false;
     let made = null;

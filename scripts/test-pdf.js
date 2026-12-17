@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { oursMs } from "./lib/ours-clock.js";
 import zlib from "node:zlib";
 import { pdfInfo, mergePdfs, extractPages, rotatePdf, imagesToPdf, parsePages } from "../src/tools/pdf-kit.js";
-import { runPdfOp, pdfPoolState, PDF_WORKERS_MAX, PDF_QUEUE_MAX } from "../src/tools/pdf-offthread.js";
+import { withPdfInputs, pdfInputsHeld, PDF_INPUTS_MAX_BYTES, PDF_INPUTS_HELD_MAX_BYTES, runPdfOp, pdfPoolState, PDF_WORKERS_MAX, PDF_QUEUE_MAX } from "../src/tools/pdf-offthread.js";
 import { serverSource } from "./lib/server-source.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
@@ -164,6 +164,25 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const after = pdfPoolState();
   if (after.running !== 0 || after.waiting !== 0) fail(`slots not returned: ${JSON.stringify(after)}`);
   console.log(`pool ✓ (${PDF_WORKERS_MAX} running, ${PDF_QUEUE_MAX} queued, the rest 503; slots returned)`);
+}
+// The inputs of a call that reads several documents are counted from the first read.
+{
+  const MB = 1024 * 1024, doc = (mb) => ({ length: mb * MB }); // the count reads a length only
+  const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
+  let loads = 0;
+  const over = await refusal(withPdfInputs(async (read) => { for (let i = 0; i < 20; i++) await read(async () => { loads++; return doc(20); }, 20 * MB); }));
+  if (over?.statusCode !== 413 || loads !== PDF_INPUTS_MAX_BYTES / (20 * MB) || pdfInputsHeld() !== 0) fail(`twenty 20 MB inputs are refused 413 before the sixth read (${over?.statusCode}, ${loads} reads, ${pdfInputsHeld()} held)`);
+  let open; const gate = new Promise((r) => { open = r; });
+  const calls = Array.from({ length: 2 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 5; i++) await read(async () => doc(20), 20 * MB); await gate; return "ok"; }));
+  await new Promise((r) => setTimeout(r, 50));
+  if (pdfInputsHeld() !== PDF_INPUTS_HELD_MAX_BYTES / 2) fail(`two full calls hold their inputs while they run (${pdfInputsHeld() / MB} MB)`);
+  const own = await refusal(withPdfInputs((read) => read(async () => doc(1), 20 * MB)));
+  if (own?.statusCode !== 503 || own.shed !== true) fail(`a caller holding its share is answered busy (${own?.statusCode})`);
+  open();
+  if ((await Promise.all(calls)).some((x) => x !== "ok") || pdfInputsHeld() !== 0) fail("the bytes are given back when the calls end");
+  const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
+  if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");
+  console.log("multi-document inputs ✓ (413 over the call's bound, 503 over the caller's share, given back)");
 }
 console.log("\nPDF toolkit: all assertions passed");
 process.exit(0);

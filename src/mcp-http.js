@@ -252,6 +252,9 @@ import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, 
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
 import { CATALOG_CHANGES_PATH } from "./catalog-changes.js";
+
+/** A caller's idempotency key as a header carries it (trimmed), or undefined when nothing is left. */
+export const keyAsHeader = (v) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") || undefined : undefined);
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -1623,7 +1626,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // A person's chat app gets the provider's default content filter ("auto") unless it asked for another.
       const params = def.discovery?.inputSchema?.properties?.moderation && asked?.moderation === undefined ? { ...asked, moderation: "auto" } : asked;
       const startedAt = Date.now();
-      const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
+      // As the route reads it from the header: surrounding white space is not
+      // part of a header's value, and an empty one is no key.
+      const idempotencyKey = keyAsHeader(reqParams?._meta?.["org.agent402/idempotency-key"]);
       if (isLongCall(def)) {
         // Outlasts this connector's wait: a job with a link (src/credits-jobs.js),
         // and a task for a client that takes one.

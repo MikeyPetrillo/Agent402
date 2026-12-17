@@ -337,6 +337,59 @@ try {
     } finally { app.closeAllConnections?.(); app.close(); }
   }
 
+  // 9b. In process, the gate alone: an expired window, keys made for the call,
+  // a burst and a payment that verified.
+  {
+    const limiter = (max) => { const n = new Map(); return { n, peek: (k) => { const c = n.get(k) || 0; return { limited: c >= max, remaining: Math.max(0, max - c) }; }, check: (k) => { n.set(k, (n.get(k) || 0) + 1); } }; };
+    const { stashVerifiedPayment } = await import("../src/verified-payment.js");
+    const addr = limiter(5), payer = limiter(5), signed = limiter(10), settled = createSettledPayers();
+    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: signed, settledPayers: settled, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+    const mw = gate.middleware({ isPriced: () => true });
+    let atVerify = 0, release = null, held = Promise.resolve();
+    const app = createServer((req, res) => {
+      res.set = (k, v) => res.setHeader(k, v);
+      res.status = (c) => { res.statusCode = c; return res; };
+      res.json = (b) => res.end(JSON.stringify(b));
+      mw(req, res, async () => {
+        atVerify++;
+        const mode = String(req.headers["x-test-mode"] || "refuse");
+        if (mode === "run") { stashVerifiedPayment(req, { paymentPayload: {} }); }
+        if (mode !== "refuse") await held;
+        if (mode === "settle" || mode === "run") { res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
+        res.setHeader("payment-required", Buffer.from(JSON.stringify({ x402Version: 2, error: "insufficient_funds", accepts: [] })).toString("base64"));
+        res.statusCode = 402; return res.end("{}");
+      });
+    });
+    await new Promise((r) => app.listen(0, "127.0.0.1", r));
+    const U = `http://127.0.0.1:${app.address().port}/`;
+    const hit = async (ip, h, mode = "refuse") => { const r = await fetch(U, { headers: { "payment-signature": h, "x-test-ip": ip, "x-test-mode": mode } }); await r.text(); return r.status; };
+    const hold = () => { held = new Promise((r) => { release = r; }); };
+    const settleTurns = () => new Promise((r) => setTimeout(r, 300));
+    try {
+      const forged = (o = {}) => payment(OTHER, { as: BUYER2.address, ...o });
+      const ex = []; for (let i = 0; i < 8; i++) ex.push(await hit("192.0.2.101", await forged({ validBefore: nowSec() - 5 })));
+      ok(ex.slice(0, 5).every((c) => c === 402) && ex.slice(5).every((c) => c === 429), `an expired payment another key signed counts the address like a live one (${ex.join(",")})`);
+      const keys = []; for (let i = 0; i < 13; i++) keys.push(await hit("192.0.2.102", await payment(wallet())));
+      ok(keys.slice(0, 10).every((c) => c === 402) && keys.slice(10).every((c) => c === 429) && !addr.n.get("192.0.2.102"), `payments each signed by a key of its own and refused count the address under the signed budget, 429 past it (${keys.join(",")})`);
+      const paying = wallet(); settled.add(paying.address);
+      ok((await hit("192.0.2.102", await payment(paying), "settle")) === 200, "a payer that settled here is served from that address");
+      ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 429, "control: one that never settled is held by it");
+      hold(); atVerify = 0;
+      const burst = Promise.all((await Promise.all(Array.from({ length: 20 }, () => forged()))).map((h) => hit("192.0.2.103", h, "slow")));
+      await settleTurns(); const during = atVerify; release();
+      const codes = await burst;
+      ok(during === 5 && codes.filter((c) => c === 429).length === 15, `twenty forged payments at once: as many reach verify as the budget has room for (${during}), the rest read 429`);
+      const runner = wallet();
+      hold(); atVerify = 0;
+      const runs = Promise.all((await Promise.all(Array.from({ length: 10 }, () => payment(runner)))).map((h) => hit("192.0.2.104", h, "run")));
+      await settleTurns();
+      const more = Promise.all((await Promise.all(Array.from({ length: 10 }, () => payment(runner)))).map((h) => hit("192.0.2.104", h, "run")));
+      await settleTurns(); const running = atVerify; release();
+      ok(running === 20 && [...await runs, ...await more].every((c) => c === 200), `a payment that verified holds no place while its run goes on: twenty long runs of one buyer at once (${running})`);
+      ok((await hit("192.0.2.104", await payment(wallet()))) === 402, "control: places are given back when the answers end");
+    } finally { app.closeAllConnections?.(); app.close(); }
+  }
+
   // 10. A contract wallet that settled is not held up by others' junk on a
   // shared address; an unsettled one is; a forged header naming the settled
   // wallet spends only that wallet's own exemption budget.

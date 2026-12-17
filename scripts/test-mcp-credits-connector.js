@@ -414,8 +414,9 @@ async function leave(slug, params, afterMs, headers = {}) {
   // The model-edge row's bare body is within the inline bound and its stored
   // record (the body with the model header it keeps) is not: the connector
   // reads it with the store's own measure (keptAnswerBytes), so it is owed.
-  for (const [slug, params, usd, kept, leaveMs = 200] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5], ["paid-model-edge", { q: "keyed" }, 0.03, false]]) {
-    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
+  // A key of white space alone is no key to the route, so nothing is kept under it.
+  for (const [slug, params, usd, kept, leaveMs = 200, blank = null] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5], ["paid-model-edge", { q: "keyed" }, 0.03, false], ["paid-json", { q: "blank-key" }, 0.03, false, 200, " \t "]]) {
+    const k = { meta: { "org.agent402/idempotency-key": blank ?? `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
     await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(leaveMs) }).catch(() => null);
     await sleep(1300);
     const again = await call(slug, params, k);

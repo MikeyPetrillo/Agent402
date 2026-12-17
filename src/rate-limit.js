@@ -136,10 +136,11 @@ export function createLimiter(name = "default", { perMin = MAX_CALLS_PER_BURST, 
     const ip = limiterKey(rawKey);
     const now = Date.now();
     const hits = buckets.get(ip);
-    if (!hits) return { limited: false, name };
+    if (!hits) return { limited: false, name, remaining: Math.min(perMin, perHour) };
     prune(hits, now);
     const limited = over(hits, now);
-    return { limited, name, ...(limited ? { retryAfterSeconds: retryAfter(hits, now) } : {}) };
+    const remaining = Math.max(0, Math.min(perHour - hits.length, perMin - hits.filter((t) => t > now - BURST_WINDOW_MS).length));
+    return { limited, name, remaining, ...(limited ? { retryAfterSeconds: retryAfter(hits, now) } : {}) };
   }
   // Forget a key's history. For flows where a stronger proof of identity
   // supersedes the failures counted so far (e.g. a successful login), so a

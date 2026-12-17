@@ -34,9 +34,13 @@
 //     FREE_MAIL_DOMAINS, is counted per mailbox only, as above), and at most
 //     STARTER_BLOCK_DAY_GRANTS per UTC day to one provider-sized block (an
 //     IPv6 /32, an IPv4 /16), each a keyed digest with that day's count,
-//     dropped when the day ends; so one party with its own domain and a run
-//     of networks takes a share of the day's total, never all of it, and a
-//     newcomer from another domain and network is still granted;
+//     dropped when the day ends;
+//   - at most STARTER_OWN_DOMAIN_DAY_GRANTS of the day's grants to mailboxes
+//     outside the free mail providers' own domains, all such domains
+//     together, and the day's last STARTER_RESERVED_GRANTS only to a mailbox
+//     at a free mail provider from a block with no grant that day; so a party
+//     with several domains and networks takes a share of the day's total, and
+//     a newcomer at a free mail provider on another network is still granted;
 //   - at most STARTER_DAY_MAX_CENTS given across the service per UTC day.
 // The caller adds the rest (src/mcp-oauth.js): an email that already holds a
 // credits key of any kind gets none, nor does a sign-in from a country under
@@ -61,6 +65,10 @@ export const STARTER_DAY_MAX_CENTS = 200;
 export const STARTER_DOMAIN_DAY_GRANTS = 2;
 /** The most grants in one UTC day to one provider-sized block (an IPv6 /32, an IPv4 /16). */
 export const STARTER_BLOCK_DAY_GRANTS = 2;
+/** The most grants in one UTC day to mailboxes outside the free mail domains, every such domain together. */
+export const STARTER_OWN_DOMAIN_DAY_GRANTS = 4;
+/** The day's last grants, kept for free mail mailboxes from a block with none that day. */
+export const STARTER_RESERVED_GRANTS = 2;
 /** How long a client address that received a grant waits for another. */
 export const ADDRESS_DAYS = 30;
 const DAY_MS = 86_400_000;
@@ -99,7 +107,8 @@ export function starterPrivacyText() {
 // dot, a Yahoo "-keyword" or a Proton separator never makes a second grant.
 // Folding two people into one only withholds a gift, never a purchase.
 const PROTON = new Set(["proton.me", "protonmail.com", "protonmail.ch", "pm.me"]);
-const YAHOO = new Set(["yahoo.com", "ymail.com", "rocketmail.com"]);
+// One list for the alias fold and the free mail domains below.
+const YAHOO = new Set(["yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.fr", "yahoo.de"]);
 const APPLE = new Set(["icloud.com", "me.com", "mac.com"]);
 /** The mailbox a starter grant is counted under ("" for no address). */
 export function starterMailboxKey(email) {
@@ -125,8 +134,7 @@ export function starterMailboxKey(email) {
 // it (<user>.fastmail.com, however many labels sit above that), as one sender's.
 export const FREE_MAIL_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.uk", "outlook.fr", "hotmail.fr", "live.co.uk",
-  "yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.fr", "yahoo.de", "icloud.com", "me.com", "mac.com",
-  "proton.me", "protonmail.com", "protonmail.ch", "pm.me", "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
+  ...YAHOO, ...APPLE, ...PROTON, "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
   "yandex.com", "yandex.ru", "mail.ru", "fastmail.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com", "naver.com", "hey.com",
 ]);
 /** The domain a starter grant's mailbox is counted under for the day's domain bound, or null for a mailbox at a free mail domain itself. */
@@ -205,6 +213,8 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
       if (count(b.blocks, bk) >= STARTER_BLOCK_DAY_GRANTS) return refuse("block");
       const given = Math.max(0, Number(b.days[day]) || 0);
       if (given + STARTER_CENTS > STARTER_DAY_MAX_CENTS) return refuse("daily");
+      if (dk && Object.keys(b.domains).reduce((n, k) => n + count(b.domains, k), 0) >= STARTER_OWN_DOMAIN_DAY_GRANTS) return refuse("daily");
+      if (given + STARTER_CENTS > STARTER_DAY_MAX_CENTS - STARTER_RESERVED_GRANTS * STARTER_CENTS && (dk || count(b.blocks, bk) > 0)) return refuse("daily");
       b.mailboxes[m] = day; b.addresses[a] = t; b.networks[w] = t; b.days[day] = given + STARTER_CENTS;
       if (dk) b.domains[dk] = { d: day, n: count(b.domains, dk) + 1 };
       b.blocks[bk] = { d: day, n: count(b.blocks, bk) + 1 };

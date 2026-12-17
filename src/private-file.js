@@ -122,6 +122,12 @@ export async function privateReadTextAsync(file, { encoding = "utf8" } = {}) {
     return await fh.readFile(encoding ? { encoding } : undefined);
   } finally { await fh.close().catch(() => {}); }
 }
+/** A FileHandle for reading a private file, checked as privateOpen checks it; the caller closes it. */
+export async function privateOpenAsync(file) {
+  let fh;
+  try { fh = await openAsync(file, C.O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, file); }
+  try { await checkHandle(fh, file); return fh; } catch (e) { await fh.close().catch(() => {}); throw e; }
+}
 /** A drop-in for readFileSync(file, "utf8") on a private file: throws ENOENT when absent, EPRIVATEFILE when refused. */
 export function privateReadFile(file, opts) {
   const text = privateReadText(file, opts);

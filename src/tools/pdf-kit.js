@@ -7,7 +7,7 @@
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { bad, parsePages, assertImagesToPdfPixels } from "./pdf-ops.js";
-import { runPdfOp } from "./pdf-offthread.js";
+import { runPdfOp, withPdfInputs } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { heicCallBudget } from "./image-heif.js";
@@ -78,9 +78,11 @@ export const PDF_TOOLS = [
       const urls = i.urls;
       if (!Array.isArray(urls) || urls.length < 2) throw bad('"urls" must be an array of at least 2 PDF URLs');
       if (urls.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} PDFs per merge`);
-      const buffers = [];
-      for (const [idx, u] of urls.entries()) buffers.push(await fetchBuf(u, `urls[${idx}]`));
-      return mergePdfs(buffers);
+      return withPdfInputs(async (read) => {
+        const buffers = [];
+        for (const [idx, u] of urls.entries()) buffers.push(await read(() => fetchBuf(u, `urls[${idx}]`), MAX_PDF_BYTES));
+        return mergePdfs(buffers);
+      });
     },
   },
   {
@@ -158,12 +160,15 @@ export const PDF_TOOLS = [
       // read, so a call past the bound is refused before the next fetch and
       // before any decode (pdf-ops.js, which counts them again first).
       assertImagesToPdfPixels(plan.filter((p) => p.buf).map((p) => p.buf));
-      const buffers = [];
-      for (const p of plan) {
-        buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label, callBudget));
-        assertImagesToPdfPixels(buffers);
-      }
-      return imagesToPdf(buffers);
+      return withPdfInputs(async (read) => {
+        const buffers = [];
+        for (const p of plan) {
+          const raw = await read(() => p.buf || fetchBuf(p.url, p.label), p.buf ? p.buf.length : MAX_PDF_BYTES);
+          buffers.push(await pageImage(raw, p.label, callBudget));
+          assertImagesToPdfPixels(buffers);
+        }
+        return imagesToPdf(buffers);
+      });
     },
   },
 ];

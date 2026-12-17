@@ -749,7 +749,7 @@ const responses = [];
 const trusted = [];
 const skew = { ms: 0 };
 const SCREENED = newAccount();
-const limiter = { limitedFor: new Set(), notes: 0, payersLimited: new Set(), payerNotes: 0 };
+const limiter = { limitedFor: new Set(), notes: 0, payersLimited: new Set(), payerNotes: 0, signedLimited: new Set(), settled: [] };
 const warmed = [];
 const owed = [];
 const paidPayers = new Set();
@@ -793,7 +793,7 @@ function mount(envOverride = {}, depOverride = {}) {
     isolate: settleBreakerOtherLane,
     presentWindow: (req, at) => presentRunWindow(req, at),
     withCeiling: withBudgetCeiling,
-    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: () => { limiter.payerNotes++; } },
+    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: (_payer, req) => { limiter.payerNotes++; if (!req?.headers) throw new Error("notePayer needs the request"); }, signedLimited: (req) => limiter.signedLimited.has(req.headers["x-test-ip"] || "local"), noteSettled: (payer) => { limiter.settled.push(String(payer).toLowerCase()); } },
     clientKey: (req) => String(req.headers["x-test-ip"] || "local"),
     onSettledSale: (req) => trusted.push(req.headers["x-test-ip"] || "local"),
     warmQuote: async (def) => { warmed.push(def.slug); },
@@ -999,6 +999,12 @@ try {
     const b2 = fac.calls.length;
     const w = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: slow })).header } });
     limiter.payersLimited.clear();
+    // Signed payments are also counted per address: past that count a fresh wallet reads 429, and a settled sale names its payer.
+    limiter.signedLimited.add("9.9.9.8");
+    const s1 = await send(R("echo"), { body: { text: "y" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": "9.9.9.8" } });
+    limiter.signedLimited.clear();
+    ok(s1.status === 429 && /from this address/.test(s1.json?.error || "") && fac.calls.length === b2, `an address past its count of refused signed payments reads 429 with no facilitator call (${s1.status})`);
+    ok(limiter.settled.length > 0 && limiter.settled.every((p) => /^0x[0-9a-f]{40}$/.test(p)), "a settled sale names its payer to the limiter");
     ok(w.status === 429 && w.json?.reason === "payer_refused_payments" && /from this wallet/.test(w.json?.error || "") && fac.calls.length === b2, `a wallet past its refused-payment count reads 429 with no facilitator call (${w.status} ${w.json?.reason})`);
   }
   {

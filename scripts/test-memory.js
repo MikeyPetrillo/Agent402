@@ -353,6 +353,30 @@ ok("EVM normalized to lowercase", normalizePayerAddress("0x" + "AB".repeat(20)) 
   ok("retention: MEMORY_AUDIT_RETENTION_DAYS sets the window; junk reads as the default", auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "30" }) === 30 && auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "0" }) === 90 && auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "x" }) === 90 && auditRetentionDays({}) === 90);
 }
 
+// A recall's word matching costs the docs' text, never the query's size times it.
+{
+  const R = rnd();
+  for (const t of ["the deployment finished on friday", "grapes and cheese", "she deploys nothing"]) await remember(R, t, undefined, { actor: R });
+  const hits = (await recall(R, "deploy", 5, { actor: R })).results.map((r) => r.text);
+  ok("a doc that shares no word with the query is not a result", hits.every((t) => !/grapes/.test(t)));
+  ok("a doc's word that opens a query word matches", (await recall(R, "deployments finished", 5, { actor: R })).results.some((r) => /deployment/.test(r.text)));
+  let e = null; try { await recall(R, "x".repeat(8193), 5, { actor: R }); } catch (x) { e = x; }
+  ok("a query longer than a doc may be is refused", e?.statusCode === 400 && /"query" exceeds/.test(e.message));
+  const src = (await import("node:fs")).readFileSync(new URL("../src/tools/memory.js", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("const STEM_MIN"), src.indexOf("/** The doc text read in one"));
+  const stemIndex = new Function(`${body}; return stemIndex;`)();
+  const old = (w, words) => { for (const q of words) { const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
+  const word = () => { let s = ""; const n = 1 + Math.floor(Math.random() * 9); for (let i = 0; i < n; i++) s += "ab"[Math.floor(Math.random() * 2)]; return s; };
+  let differ = 0;
+  for (let i = 0; i < 400; i++) { const q = new Set(Array.from({ length: 6 }, word)), f = stemIndex(q); for (let j = 0; j < 40; j++) { const w = word(); if (!q.has(w) && f(w) !== old(w, q)) differ++; } }
+  ok(`the index answers as the pairwise rule did on 16,000 pairs (${differ} differ)`, differ === 0);
+  const big = new Set(Array.from({ length: 1300 }, (_, i) => `q${i.toString(36).padStart(5, "z")}`)), f = stemIndex(big);
+  const words = Array.from({ length: 300000 }, (_, i) => `w${i.toString(36)}`), t0 = process.cpuUsage().user;
+  for (const w of words) f(w);
+  const ms = (process.cpuUsage().user - t0) / 1000;
+  ok(`300,000 doc words against 1,300 query words take ${ms.toFixed(0)} ms, under 1,500`, ms < 1500);
+}
+
 const failed = checks.filter(([, c]) => !c);
 console.log(`\n${pass}/${checks.length} checks passed`);
 if (failed.length) {

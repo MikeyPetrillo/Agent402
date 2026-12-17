@@ -271,6 +271,13 @@ const dayAgo = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(
   ok(!/BACKUP_S3_|SECRET|KEY_ID/.test(dockerfile), "the image names no credential");
 }
 
+{
+  // a key that is set and is not one stops the job before it copies or drills
+  let e = null; try { vj.vaultJobConfig({ BACKUP_ENCRYPTION_KEY: "not-a-key" }); } catch (x) { e = x; }
+  ok(/BACKUP_ENCRYPTION_KEY is set but/.test(e?.message || ""), "a malformed encryption key refuses the run");
+  ok(vj.vaultJobConfig({}).encKey === null && vj.vaultJobConfig({ BACKUP_ENCRYPTION_KEY: KEY_HEX }).encKey?.length === 32, "control: no key and a real key are read as they were");
+}
+
 stub.close();
 rmSync(dataDir, { recursive: true, force: true });
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

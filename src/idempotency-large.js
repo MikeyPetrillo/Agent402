@@ -50,7 +50,9 @@ import { createHash } from "node:crypto";
 import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
-import { ensurePrivateDirAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
+import { readSync } from "node:fs";
+import { createReadBudget, readHold, sendFileBytes } from "./job-read-budget.js";
+import { ensurePrivateDirAsync, privateOpenAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 
@@ -82,6 +84,21 @@ async function digestInTurns(data) {
   }
   return h.digest("hex");
 }
+/** The sha256 of a file's first `bytes`, one slice in memory at a time, or null when it is shorter. */
+async function digestOfFile(fh, bytes) {
+  const h = createHash("sha256"), buf = Buffer.allocUnsafe(Math.min(bytes, REPLAY_HOLD_BYTES));
+  for (let at = 0; at < bytes;) {
+    const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, bytes - at), at);
+    if (!bytesRead) return null;
+    h.update(buf.subarray(0, bytesRead));
+    at += bytesRead;
+  }
+  return h.digest("hex");
+}
+/** What one replay holds in memory while it is checked and sent: a slice, never the answer. */
+export const REPLAY_HOLD_BYTES = MB;
+/** The most all replays hold together (one caller's a quarter of it: src/job-read-budget.js). */
+export const REPLAYS_HELD_MAX_BYTES = 32 * MB;
 const pathOf = (p) => (Array.isArray(p) && p.length <= 4 && p.every((k) => typeof k === "string" && k && k !== "__proto__") ? p : null);
 const valueAt = (v, path) => { let at = v; for (const k of path) { if (!at || typeof at !== "object" || !Object.hasOwn(at, k)) return undefined; at = at[k]; } return at; };
 /** `v` with the value at `path` replaced (copies along the path only). */
@@ -122,7 +139,21 @@ const largeBodyOf = (data, fields) => Object.defineProperties({}, {
   fields: { value: fields && typeof fields === "object" ? fields : null, enumerable: false },
   toJSON: { value() { return JSON.parse(data.toString("utf8")); }, enumerable: false },
 });
-export const isLargeBody = (v) => Boolean(v && typeof v === "object" && v[LARGE_BODY] === 1 && Buffer.isBuffer(v.data));
+/** The same for an answer left in its file: `file` (an open FileHandle) is
+ *  read a slice at a time as it is sent, under `pace` (sendFileBytes). */
+const largeFileOf = (file, bytes, fields, pace) => Object.defineProperties({}, {
+  [LARGE_BODY]: { value: 1, enumerable: false },
+  file: { value: file, enumerable: false },
+  bytes: { value: bytes, enumerable: false },
+  pace: { value: pace, enumerable: false },
+  fields: { value: fields && typeof fields === "object" ? fields : null, enumerable: false },
+  toJSON: { value() {
+    const data = Buffer.alloc(bytes);
+    for (let at = 0; at < bytes;) { const n = readSync(file.fd, data, at, bytes - at, at); if (!n) break; at += n; }
+    return JSON.parse(data.toString("utf8"));
+  }, enumerable: false },
+});
+export const isLargeBody = (v) => Boolean(v && typeof v === "object" && v[LARGE_BODY] === 1 && (Buffer.isBuffer(v.data) || v.file));
 /** What a replay reads of an answer before sending it: its short fields when
  *  it is a large answer read back, else the answer. */
 export const answerFieldsOf = (v) => (isLargeBody(v) ? v.fields : v);
@@ -135,7 +166,7 @@ export function sendAnswer(res, body) {
   if (!isLargeBody(body)) return res.json(body);
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Content-Length", String(body.bytes));
-  return res.end(body.data);
+  return body.file ? sendFileBytes(res, body.file, body.bytes, body.pace) : res.end(body.data);
 }
 const refOf = (v) => {
   const ref = v && typeof v === "object" && !Array.isArray(v) ? v[LARGE_REF] : null;
@@ -195,6 +226,7 @@ export function withLargeAnswers(store, {
   const timer = setInterval(() => { sweep().catch(() => {}); }, sweepEveryMs);
   timer.unref?.();
 
+  const replays = createReadBudget({ maxBytes: REPLAYS_HELD_MAX_BYTES });
   const take = (n) => { if (held + n > memoryMaxBytes && held > 0) return false; held += n; return true; };
   const give = (n) => { held = Math.max(0, held - n); };
 
@@ -202,7 +234,15 @@ export function withLargeAnswers(store, {
     ...store,
     kind: store.kind,
     local: store.local,
-    async get(key) {
+    /**
+     * `opts.onOpen`: the caller sends the answer from its file. It is handed
+     * the function that closes the file and gives the replay's place back,
+     * which it calls when the response ends; `opts.who` are the caller's keys
+     * (src/dispatch-caller.js provenCallerKeysOf), which bound its share, and
+     * a reader that does not take the answer at a pace is cut off. Without
+     * `onOpen` the answer's bytes are read whole, under the memory bound.
+     */
+    async get(key, { onOpen = null, who = null } = {}) {
       // Both reads at once: a lookup takes no longer than it did.
       const [v, r] = await Promise.all([store.get(key), store.get(`${key}${LARGE_KEY_SUFFIX}`).catch(() => null)]);
       // A reference is never an answer, wherever it is found.
@@ -214,19 +254,36 @@ export function withLargeAnswers(store, {
       if (!(exp > now()) || !(bytes > 0) || typeof ref.sha256 !== "string" || !path) return plain;
       if (path.length > 0 && !(ref.shell && typeof ref.shell === "object")) return plain;
       const name = `${idOf(key)}-${exp}.json`;
-      // Another container's file: what this key holds inline, if anything
-      // (a build without large answers would serve the same), else a miss.
-      if (!files.has(name)) { counts.missing++; return plain; }
+      // Another container's file: what this key holds inline, if anything (an
+      // answer kept after this one), but only when the inline copy this answer
+      // replaced is known to be gone: otherwise it may be that one, without
+      // its charge, and the key reads as a miss.
+      const other = ref.cleared === true ? plain : null;
+      if (!files.has(name)) { counts.missing++; return other; }
+      if (typeof onOpen === "function") {
+        const hold = readHold(replays, { who });
+        if (!hold.grow(REPLAY_HOLD_BYTES)) { counts.busy++; return { [LARGE_BUSY]: 1 }; }
+        let file = null, open = true;
+        const close = () => { if (!open) return; open = false; hold.release(); file?.close().catch(() => {}); };
+        try {
+          file = await privateOpenAsync(join(dir, name));
+          if ((await file.stat()).size !== bytes || (await digestOfFile(file, bytes)) !== ref.sha256) { close(); counts.missing++; return other; }
+          counts.read++;
+          const handle = largeFileOf(file, bytes, ref.fields, hold.pace());
+          onOpen(close);
+          return path.length ? placeAt(ref.shell, path, handle) : handle;
+        } catch { close(); counts.missing++; return other; }
+      }
       if (!take(bytes)) { counts.busy++; return { [LARGE_BUSY]: 1 }; }
       try {
         // The bytes as written, never decoded or parsed here: the digest is
         // taken a slice per turn, and the answer is sent as these bytes.
         const data = await privateReadFileAsync(join(dir, name), { encoding: null });
-        if (data.length !== bytes || (await digestInTurns(data)) !== ref.sha256) { counts.missing++; return plain; }
+        if (data.length !== bytes || (await digestInTurns(data)) !== ref.sha256) { counts.missing++; return other; }
         counts.read++;
         const handle = largeBodyOf(data, ref.fields);
         return path.length ? placeAt(ref.shell, path, handle) : handle;
-      } catch { counts.missing++; return plain; } finally { give(bytes); }
+      } catch { counts.missing++; return other; } finally { give(bytes); }
     },
     /**
      * `opts.part`: where in `value` the large part sits (a list of keys; none:
@@ -234,10 +291,12 @@ export function withLargeAnswers(store, {
      * (JSON.stringify), so it is serialized once. The file holds the part's
      * bytes; the reference holds the rest of the value (small) and the part's
      * short fields (largeFieldsOf), which a replay reads without the bytes.
-     * Neither option is passed to the inner store.
+     * `opts.replaces`: an earlier copy of this answer, kept without its
+     * charge, must be gone before this one is kept. None of the three is
+     * passed to the inner store.
      */
     async set(key, value, size, opts = {}) {
-      const { text: given, part, ...rest } = opts && typeof opts === "object" ? opts : {};
+      const { text: given, part, replaces = false, ...rest } = opts && typeof opts === "object" ? opts : {};
       if (!(size > inlineMaxBytes)) return store.set(key, value, size, rest);
       if (size > maxBytes) { counts.refusedSize++; return false; }
       if (size > diskMaxBytes) { counts.refusedDisk++; return false; }
@@ -269,12 +328,13 @@ export function withLargeAnswers(store, {
         // answer now kept again as charged) expires before the reference is
         // written: once this process's file is gone (a restart, another
         // container) a read falls back to the inline copy, which would be
-        // replayed without its charge. Not expired, nothing is kept (the
-        // caller then drops the key: src/idempotency.js).
+        // replayed without its charge. Not expired, a charged rewrite is not
+        // kept (the caller then drops the key: src/idempotency.js); a first
+        // answer is, its reference saying so (`cleared`).
         let cleared = false;
         try { cleared = (await store.set(key, null, 4, { ttlMs: 1 })) !== false; } catch { cleared = false; }
-        if (!cleared) { await remove(name); return false; }
-        const ref = { [LARGE_REF]: { exp, bytes, sha256, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}) } };
+        if (!cleared && (replaces || store.kind !== "shared")) { await remove(name); return false; }
+        const ref = { [LARGE_REF]: { exp, bytes, sha256, cleared, part: path, fields: largeFieldsOf(partValue), ...(path.length ? { shell: placeAt(value, path, null) } : {}) } };
         const ok = await store.set(`${key}${LARGE_KEY_SUFFIX}`, ref, Buffer.byteLength(JSON.stringify(ref), "utf8"), { ...rest, ttlMs: life });
         if (ok === false) { await remove(name); return false; }
         counts.kept++;
@@ -291,14 +351,14 @@ export function withLargeAnswers(store, {
     async drop(key) {
       const id = idOf(key);
       for (const [n, f] of [...files]) if (f.id === id) await remove(n);
-      await Promise.all([
+      const gone = await Promise.all([
         store.set(`${key}${LARGE_KEY_SUFFIX}`, null, 4, { ttlMs: 1 }).catch(() => false),
         store.set(key, null, 4, { ttlMs: 1 }).catch(() => false),
       ]);
-      return true;
+      return gone.every((x) => x !== false);
     },
     /** Counts and bytes (operator view and tests). */
-    largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes }; },
+    largeAnswers() { return { ...counts, files: files.size, diskBytes, heldBytes: held, replays: replays.view(), diskMaxBytes, memoryMaxBytes, maxBytes, inlineMaxBytes }; },
     stop() { clearInterval(timer); LIVE.delete(wrapped); store.stop?.(); },
   };
   LIVE.add(wrapped);

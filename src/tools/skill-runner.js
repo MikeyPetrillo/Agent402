@@ -40,7 +40,8 @@ import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
-import { redactSecrets, faultAnswerText, FAULT_TEXT_SCAN_MAX } from "./redact.js";
+import { redactSecrets, FAULT_TEXT_SCAN_MAX } from "./redact.js";
+import { stepErrorText } from "./step-error-text.js";
 import { PACK_STEP_ERROR_CHARS } from "../tool-error-fields.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
@@ -2255,10 +2256,8 @@ function getStepConfig(packSlug, { stock = stockDataEnabled() } = {}) {
 // route would answer it (src/tools/redact.js faultAnswerText over the scrubbed
 // text), so a dependency's paths, frames, hosts or statements reach no buyer
 // through a pack; a 4xx is the caller's to fix and stays as the tool said it.
-export function stepErrorText(message, statusCode) {
-  const text = withoutChargeClaim(message);
-  return Number(statusCode) >= 500 ? faultAnswerText(redactSecrets(text)) : text;
-}
+// The rule is shared with a decide run's attempts (./step-error-text.js).
+export { stepErrorText };
 
 // A failed pack's message: its lead (what failed, and the shared sentence that
 // nothing was charged) and then each failed step's reason, cut to the step

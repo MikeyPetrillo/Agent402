@@ -66,7 +66,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
-  bucketConfigured, decryptBackupBuffer, getObject, listAll, parseEncKey, putObject,
+  bucketConfigured, decryptBackupBuffer, encKeyState, getObject, listAll, parseEncKey, putObject,
   readManifest, VAULT_STATUS_FORMAT, VAULT_STATUS_KEY,
 } from "../src/backup.js";
 
@@ -87,8 +87,11 @@ export function bucketConfigFrom(prefix, env = process.env) {
   return { endpoint: v("ENDPOINT").replace(/\/+$/, ""), bucket: v("BUCKET"), keyId: v("KEY_ID"), secret: v("SECRET"), region: v("REGION") || "auto" };
 }
 
-/** The job's settings from the environment. */
+/** The job's settings from the environment. A key that is set and is not a
+ *  key throws: read as no key, it would switch off the rule that every copied
+ *  and drilled night is encrypted. */
 export function vaultJobConfig(env = process.env) {
+  if (encKeyState(env.BACKUP_ENCRYPTION_KEY ?? "") === "invalid") throw new Error("BACKUP_ENCRYPTION_KEY is set but is not a 32-byte key (64 hex chars or base64): refusing to copy or drill");
   return {
     source: bucketConfigFrom("BACKUP_SOURCE_S3", env),
     vault: bucketConfigFrom("BACKUP_VAULT_S3", env),
