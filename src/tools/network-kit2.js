@@ -18,7 +18,7 @@ import { isIP } from "node:net";
 import { assertPublicUrl, ssrfDispatcher, safeFetch, httpUrlOf } from "./fetch-guard.js";
 import { assertQueryableName } from "./dns-name-filter.js";
 import { normalizeHost } from "./network-kit.js";
-import { readBytesCapped, decodeUtf8 } from "../capped-body.js";
+import { readChunksCapped, decodeUtf8 } from "../capped-body.js";
 import { jsonWork, JSON_WORK_MIN_BYTES } from "../json-work.js";
 import { FETCH_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
@@ -241,20 +241,22 @@ async function certTransparencyHandler(body) {
       }
       // A list past the cap is the log failing this call, never a short list:
       // the second log answers, or the call is a 502, not charged.
-      const { bytes, truncated } = await readBytesCapped(res, CERT_LOG_MAX_BYTES);
+      const { chunks, length, truncated } = await readChunksCapped(res, CERT_LOG_MAX_BYTES);
       if (truncated) throw Object.assign(bad(`${label} returned a list over ${CERT_LOG_MAX_BYTES / 1048576} MB, too large to read; search a narrower subdomain`, 502), { tooLarge: true });
       const notJson = () => bad(`${label} returned non-JSON - try again later`, 502);
       // A long list is parsed in a worker (src/json-work.js), which answers its
       // length and the rows one answer can use: 30 MB held the loop 150 ms.
-      if (listLimit && bytes.length >= JSON_WORK_MIN_BYTES) {
-        const own = bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
+      if (listLimit && length >= JSON_WORK_MIN_BYTES) {
+        // Each piece is handed over, not copied, and the thread joins them (one
+        // that shares its memory with others is copied first: it is small).
+        const own = chunks.map((c) => (c.byteLength === c.buffer.byteLength ? c : new Uint8Array(c)));
         let read;
-        try { read = await jsonWork("certs", { bytes: own, limit: listLimit }, [own.buffer]); }
+        try { read = await jsonWork("certs", { chunks: own, limit: listLimit }, own.map((c) => c.buffer)); }
         catch { throw bad(`${label}'s list could not be read - try again later`, 502); }
         if (read.notJson) throw notJson();
         return read.notList ? null : Object.assign(read.rows, { listTotal: read.total });
       }
-      try { return JSON.parse(decodeUtf8(bytes)); } catch { throw notJson(); }
+      try { return JSON.parse(decodeUtf8(Buffer.concat(chunks, length))); } catch { throw notJson(); }
     } finally {
       clearTimeout(timer);
     }

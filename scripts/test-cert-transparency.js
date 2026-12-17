@@ -533,8 +533,11 @@ try {
   const row = (i) => ({ id: i, issuer_ca_id: 1, common_name: `host${i}.example.com`, name_value: `host${i}.example.com\nwww.host${i}.example.com`, not_before: "2026-01-01T00:00:00", not_after: "2026-12-31T00:00:00", issuer_name: "C=US, O=Example, CN=R3", serial_number: (1e6 + (i >> 1)).toString(16) });
   const bodyOf = (n) => Buffer.from(JSON.stringify(Array.from({ length: n }, (_, i) => row(i))));
   const long = bodyOf(200_000), maxMs = bound(40, 2.5).ms, short = bodyOf(400);
-  await jsonWork("certs", { bytes: new Uint8Array(Buffer.from("[]")), limit: 1 }); // the thread is up before the timing
-  const ask = async (bytes) => { stub((url) => (isHost(url, "crt.sh") ? Promise.resolve(new Response(bytes, { status: 200 })) : Promise.reject(new Error("unexpected host")))); try { return await tool.handler({ domain: "example.com", limit: 60 }); } finally { restore(); } };
+  await jsonWork("certs", { chunks: [new Uint8Array(Buffer.from("[]"))], limit: 1 }); // the thread is up before the timing
+  // Sent in 64 KB pieces, as a connection delivers it: a Response made from one
+  // buffer copies all of it in one turn, which is this test's work and not the read's.
+  const streamed = (bytes) => { let at = 0; return new Response(new ReadableStream({ pull(c) { if (at >= bytes.length) return c.close(); c.enqueue(new Uint8Array(bytes.subarray(at, at += 65_536))); } }), { status: 200 }); };
+  const ask = async (bytes) => { stub((url) => (isHost(url, "crt.sh") ? Promise.resolve(streamed(bytes)) : Promise.reject(new Error("unexpected host")))); try { return await tool.handler({ domain: "example.com", limit: 60 }); } finally { restore(); } };
   const keyWas = process.env.CERTSPOTTER_API_KEY;
   delete process.env.CERTSPOTTER_API_KEY;
   try {

@@ -76,5 +76,27 @@ ok(r.result === '{"a":1}\n{"a":2}' && r.count === 2, `jsonl to-jsonl (got ${JSON
 r = run("jsonl", { data: '{"a":1}\n{"a":2}\n', mode: "from-jsonl" });
 ok(JSON.stringify(r.result) === '[{"a":1},{"a":2}]' && r.count === 2, `jsonl from-jsonl (got ${JSON.stringify(r.result)})`);
 
+// A long text is tokenized in a worker: 90 KB of punctuation held the event loop
+// 130 ms. The count and the chunks are the encoder's own.
+{
+  const { gapMeter } = await import("./lib/ours-clock.js");
+  const { encode, decode } = await import("gpt-tokenizer/model/gpt-4o");
+  const { jsonWork } = await import("../src/json-work.js");
+  await jsonWork("tokens", { text: "up", o200k: true, split: null }); // the thread and its tables are loaded before the timing
+  for (const text of ["..".repeat(45_000), "The quick <|endoftext|> brown fox h\u00e9 \u{1f600}. ".repeat(400)]) {
+    const want = encode(text, { disallowedSpecial: new Set() });
+    const g = gapMeter(2, { lessCollector: true });
+    await new Promise((res) => setTimeout(res, 10));
+    const counted = await run("token-count", { text });
+    await new Promise((res) => setTimeout(res, 10));
+    const { worstLessCollector: worst } = g.stop();
+    ok(counted.tokens === want.length && worst < 60, `token-count of ${text.length} characters is the encoder's (${counted.tokens}) and holds the loop ${worst.toFixed(0)} ms at most (bound 60)`);
+    const split = await run("text-chunk", { text, unit: "tokens", size: 500, overlap: 100 });
+    ok(split.chunks[0] === decode(want.slice(0, 500)) && split.chunks[1] === decode(want.slice(400, 900)) && split.count === Math.ceil((want.length - 500) / 400) + 1, `text-chunk by tokens splits it as before (${split.count} chunks)`);
+  }
+  let e = null; try { await run("text-chunk", { text: "a b ".repeat(5000), unit: "tokens", size: 2, overlap: 1 }); } catch (x) { e = x; }
+  ok(e?.statusCode === 400 && /a call returns at most/.test(e.message), `a split past the bound is still refused (${e?.message.slice(0, 60)})`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -39,6 +39,14 @@ export function discardBody(res) {
  * or reset mid-body) rejects, as `text()` would.
  */
 export async function readBytesCapped(res, maxBytes) {
+  const { chunks, length, truncated } = await readChunksCapped(res, maxBytes);
+  return { bytes: Buffer.concat(chunks, length), truncated };
+}
+
+/** The same read, its pieces as they came: `{ chunks: Buffer[], length,
+ *  truncated }`. For a long body another thread puts together: joining tens of
+ *  megabytes here is one copy in one turn of the event loop. */
+export async function readChunksCapped(res, maxBytes) {
   const cap = Math.max(0, Math.floor(Number(maxBytes) || 0));
   const body = res?.body;
   const chunks = [];
@@ -68,21 +76,21 @@ export async function readBytesCapped(res, maxBytes) {
       if (truncated) reader.cancel().catch(() => {});
       try { reader.releaseLock(); } catch { /* a pending read after cancel: the lock goes with the stream */ }
     }
-    return { bytes: Buffer.concat(chunks, got), truncated };
+    return { chunks, length: got, truncated };
   }
   if (body && typeof body[Symbol.asyncIterator] === "function") {
     for await (const value of body) {
       if (value && !take(typeof value === "string" ? Buffer.from(value, "utf8") : value)) break;
     }
     if (truncated) { try { body.destroy?.(); } catch { /* gone */ } }
-    return { bytes: Buffer.concat(chunks, got), truncated };
+    return { chunks, length: got, truncated };
   }
-  if (body === null) return { bytes: Buffer.alloc(0), truncated: false };
+  if (body === null) return { chunks: [], length: 0, truncated: false };
   if (res && typeof res.text === "function") {
     const all = Buffer.from(String(await res.text()), "utf8");
-    return all.length > cap ? { bytes: all.subarray(0, cap), truncated: true } : { bytes: all, truncated: false };
+    return all.length > cap ? { chunks: [all.subarray(0, cap)], length: cap, truncated: true } : { chunks: [all], length: all.length, truncated: false };
   }
-  return { bytes: Buffer.alloc(0), truncated: false };
+  return { chunks: [], length: 0, truncated: false };
 }
 
 // Bytes become text the way Response.text() makes them: UTF-8, a leading
