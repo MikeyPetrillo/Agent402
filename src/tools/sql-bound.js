@@ -36,7 +36,8 @@ const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 // Infinity, NaN and allballs as a word anywhere in the text: a date's reading skips the punctuation around one.
 const NO_END = /(?:^|[^a-z])(?:inf(?:inity)?|nan|allballs)(?:[^a-z]|$)/i;
 // Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
-const DAY_END_DIGITS = /^\s*(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?\s*$/;
+// (hhmmss with more than six decimals rounds, 235959.9999999 to the day's end.)
+const DAY_END_DIGITS = /^\s*(?:(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?|\d{6}\.\d{7,})\s*$/;
 // Digits alone that a date column reads as a year past 9999: the year, then mmdd or .ddd.
 const LATE_YEAR_DIGITS = /^\s*\+?0*[1-9]\d{4,}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|\.(?:[0-2]\d\d|3[0-5]\d|36[0-6]))\s*$|^\s*\+?9999\.366\s*$/;
 
@@ -163,7 +164,8 @@ const isNumber = (c) => Boolean(c && (c.ival || c.fval));
 /** A number, quoted text or a parameter, under one plain cast at most; a fraction is never cast to an integer (it rounds). */
 function simpleEnd(node) {
   const cast = castOf(node), inner = cast ? cast.arg : node;
-  if (cast && (cast.array || !PLAIN_TYPE.test(cast.type ?? ""))) return false;
+  // (An interval is a step, not an end: a time column reads '1 day' as its whole day.)
+  if (cast && (cast.array || cast.type === "interval" || !PLAIN_TYPE.test(cast.type ?? ""))) return false;
   if (inner?.ParamRef) return true;
   if (inner?.A_Expr) { // -5, and -5::int as the parser reads it
     const e = inner.A_Expr;
