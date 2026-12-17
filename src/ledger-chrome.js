@@ -550,6 +550,8 @@ body { overflow-wrap: break-word; }
    default is a different face on each system, so a line holding a code name would break differently on each. */
 :where(code, kbd, samp) { font-family: var(--font-mono); }
 .ml-measure { max-width: var(--measure); }
+/* Long-form pages (terms, privacy, blog posts) sit in the same column as every other page. */
+.tm-wrap.tm-wrap, .pv-wrap.pv-wrap, .bp-wrap.bp-wrap { max-width: var(--container); }
 /* One reading measure for prose (DESIGN.md "Wrap"): a paragraph or list that flows in a section, a lede and a
    FAQ answer end at --measure, the same x for every type size. A paragraph that is a cell of a row or a card
    (its parent lays it out) keeps its cell's width. */
