@@ -140,6 +140,9 @@
   "src/lightning-wallet-remote.js": [
    "/\\/+$/"
   ],
+  "src/listing-screen.js": [
+   "/\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|\\)(?:\\?(?!\\?)|\\{0,\\d\\}\\??)/g"
+  ],
   "src/loop-lag.js": [
    "/\\s+\\d+ms( done)?$/",
    "/\\s+\\d+ms$/"

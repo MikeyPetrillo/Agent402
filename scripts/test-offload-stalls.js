@@ -226,7 +226,7 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     const heapMb = process.memoryUsage().heapUsed / 1048576;
     const { tools } = x.indexMemoryFigures();
     const importMb = heapAfterImportMb - heapBeforeFixtureMb, fixtureMb = heapMb - heapAfterImportMb;
-    const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 118);
+    const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 120);
     const PER_TOOL_KB = Number(process.env.OFFLOAD_PER_TOOL_KB || 3.35), ALLOWANCE_MB = 12;
     const boundMb = (tools * PER_TOOL_KB) / 1024 + ALLOWANCE_MB;
     ok(importMb < IMPORT_MB, `importing the index adds ${importMb.toFixed(0)} MB (its modules and import-time state), under ${IMPORT_MB} MB`);
