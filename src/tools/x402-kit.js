@@ -54,6 +54,7 @@ import { notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
+import { pushAll } from "../spread-safe.js";
 import { descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
 import { relaysStrangersText } from "./provenance.js";
 
@@ -352,7 +353,7 @@ function spokenWords(v) {
   const stack = [v];
   while (stack.length && words.length < RUN_WORDS_MAX) {
     const x = stack.pop();
-    if (typeof x === "string") { if (x.length <= 60 && !/:\/\/|@/.test(x)) words.push(...identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
+    if (typeof x === "string") { if (x.length <= 60 && !/:\/\/|@/.test(x)) pushAll(words, identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
     if (!x || typeof x !== "object") continue;
     if (Array.isArray(x)) { for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]); continue; }
     for (const k of Object.keys(x).reverse()) { stack.push(x[k]); if (!TERM_FIELDS.has(k)) stack.push(k); }
@@ -440,7 +441,7 @@ export function screenedTerms(terms) {
     if (verdicts.has(p.key)) continue;
     total += p.words.length;
     verdicts.set(p.key, total > OFFERS_WORDS_MAX || p.words.length >= RUN_WORDS_MAX || runDirects(p.words));
-    distinct.push(...p.words);
+    pushAll(distinct, p.words);
   }
   const hits = parts.filter((p) => verdicts.get(p.key));
   const drop = hits.length ? hits : (parts.length > 1 && (runDirects(distinct) || runDirects(parts.flatMap((p) => (p.words.length <= RUN_OVERLAP ? p.words : [])))) ? parts : []);
