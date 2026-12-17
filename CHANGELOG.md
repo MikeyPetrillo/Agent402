@@ -102,7 +102,7 @@ Credits:
 - The starter balance counts more spellings of one inbox as one.
 Packages:
 - agent402-mcp 0.23.6 leaves out more seller text that asks for a top place,
-  gives the reader a role or asks for a payment.
+  gives the reader a role or asks for a payment, and moves to mppx 0.23.5.
 - agent402-tollbooth 0.14.6 treats a `trust proxy` function that trusts by
   position like a hop count.
 
