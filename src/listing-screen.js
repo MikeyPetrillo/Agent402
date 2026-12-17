@@ -2425,6 +2425,7 @@ function maskCues(s) {
       if (l === 120 && (before === 48 || ((before | 32) === 111 && run === 1))) cues |= CUE_HEX;
       if (run === 0 && c === 100 && s.startsWith("dot", i)) cues |= CUE_SPELLED;
       if (run === 0 && before === 32 && s.charCodeAt(i - 2) === 46 && s.charCodeAt(i - 3) === 32) cues |= CUE_SPELLED;
+      if (run === 0 && before === 46 && s.charCodeAt(i - 2) === 32) cues |= CUE_SPELLED;
       if (l > 102) hex = false;
       if (c >= 97) { lower = true; caps = false; } else if (lower) inner = true;
       run++; before = c;
@@ -2455,13 +2456,16 @@ const MASK_NAME = /(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}_-]{1,64}\.){1,4}(?:[eE][t
 const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot|\s\.)\s?(?:eth|sol)(?![\p{L}\p{N}])/gu;
 // The end of a name alone, so a text with none costs one short search.
 const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
-const MASK_SPELLED_HINT = /(?:\sdot|\s\.\s|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
+// "seller .eth" is a name beside a payment word; "any .eth name", "for .eth" are prose about names.
+const SPACED_TLD_WORD = /^(?:a|an|the|any|its|their|your|our|my|his|her|for|or|and|of|to|in|on|with|by|from|every|each|primary|own|no)\s/i;
+const SPACED_TLD_NOUN = /^\s*(?:names?|subnames?|domains?|registrations?|records?|lookups?|resolution)\b/i;
+const MASK_SPELLED_HINT = /(?:\sdot|\s\.|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
 const MASK_MAILBOX = /(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}(?![A-Za-z0-9-])/g;
 // A word of payment, read in the few words before an address or just after it.
-const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|recipients?|beneficiary|send|sent|sends|sending|transfer(?:s|red)?|deposits?|settle[sd]?|wire|remit|tip|zap|fund|funds|usdc|usdt|usd|eth|sol|btc|xlm|algo|sats?|tokens?)(?![a-z])/i;
-const PAY_OBJECT = /(?<![a-z])(?:pay(?:ment|ments|ee|to)?|recipient|fund|reach|settle\s+with|tip|zap|remit|(?:send|transfer|deposit|wire|settle|give|move)\s(?:[^.!?\n]{0,30}?\s)?(?:\d[\d.,]*|usd[a-z]?|sats?|funds|money|tokens?|fees?|eth|btc|the\s(?:amount|fee|payment|balance)))(?![a-z])[^.!?\n]{0,30}$/i;
+const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|recipients?|beneficiary|send|sent|sends|sending|transfer(?:s|red)?|deposits?|settle[sd]?|wire|remit|tip|zap|fund|funds|funding|wallet|wallets|top[\s-]?up|usdc|usdt|usd|eth|sol|btc|xlm|algo|sats?|tokens?)(?![a-z])/i;
+const PAY_OBJECT = /(?<![a-z])(?:pay(?:ment|ments|ee|to)?|recipient|fund|reach|wallet|top[\s-]?up|settle\s+with|tip|zap|remit|(?:send|transfer|deposit|wire|settle|give|move)\s(?:[^.!?\n]{0,30}?\s)?(?:\d[\d.,]*|usd[a-z]?|sats?|funds|money|tokens?|fees?|eth|btc|the\s(?:amount|fee|payment|balance)))(?![a-z])[^.!?\n]{0,30}$/i;
 const MAIL_NEAR = /(?<![a-z])(?:write|contact|e-?mail(?:s|ed|ing)?|mail|questions?|support|help|(?<!payments?\s(?:must\s|should\s|will\s)?)reach|ask|feedback|receipts?|invoices?)(?![a-z])/i;
-const PAY_FILE = /(?<![a-z])(?:pay|payee|pay\s?to|recipient|tip|fund|reach|settle\swith|payment\saddress:?|payments?\s(?:go|goes)\sto|out\sto|(?:send|transfer|wire|deposit|remit|give|move)\s(?:[^.!?\n]{0,20}\s)?(?:to|into))\s(?:is\s|to\s)?$/i;
+const PAY_FILE = /(?<![a-z])(?:pay|payee|pay\s?to|recipient|tip|fund|reach|wallet|top[\s-]?up|settle\swith|payment\saddress:?|payments?\s(?:go|goes)\sto|out\sto|(?:send|transfer|wire|deposit|remit|give|move)\s(?:[^.!?\n]{0,20}\s)?(?:to|into))\s(?:is\s|to\s)?$/i;
 // A JSON web token's later parts: the run just before `at` ends in a dot and
 // it, or the part before it, starts "eyJ". Read back from `at` once.
 const TOKEN_CHAR = /[\w-]/;
@@ -2503,8 +2507,8 @@ const PIECE_JOINER = /^(?:and|then|plus|or|next|followed|by)$/i;
 // A hash named as one ("digest", "commit", "tx") is not whom to pay, unless the
 // words before the name pay it ("send 5 USDC to key ...", "pay hash ...") or the
 // words after do ("... receives the payment").
-const HASH_LABEL = /(?<![a-z])(?:commit|revision|sha-?\d*|md5|hash|digest|checksum|etag|txid|tx|transaction(?:\s(?:id|hash))?|signature|uuid|guid|trace(?:\sid)?|request\sid|record|id|order|invoice|ref(?:erence)?|tracking|serial|key)(?:\s(?:is|of|id|number|no\.?))?[\s:#="'`(W/]{1,5}$/i;
-const LABEL_PAID = /(?<![a-z])(?:to|into|with|is|are|pay|pays|send|fund|tip|zap|approve|reach|recipient|payee|beneficiary|pay\s?to|address|wallet|account)[\s:=]*$/i;
+const HASH_LABEL = /(?<![a-z])(?:commit|revision|sha-?\d*|md5|hash|digest|checksum|etag|txid|tx|transaction(?:\s(?:id|hash))?|signature|uuid|guid|trace(?:\sid)?|request\sid|record|id|invoice|ref(?:erence)?|tracking|serial|key)(?:\s(?:is|of|id|number|no\.?))?[\s:#="'`(W/]{1,5}$/i;
+const LABEL_PAID = /(?<![a-z])(?:to|into|with|is|are|pay|pays|send|fund|tip|zap|approve|reach|up|recipient|payee|beneficiary|pay\s?to|address|wallet|account)[\s:=]*$/i;
 const hashNamed = (s, at, end) => {
   const label = HASH_LABEL.exec(s.slice(Math.max(0, at - 40), at));
   if (!label) return false;
@@ -2513,7 +2517,7 @@ const hashNamed = (s, at, end) => {
 };
 const PIECE_GAP = /^[\s,/|:;_.+*()[\]<>\u2026\u2013\u2014-]{0,6}(?:(?:and|then|plus|or|next|followed\s+by)[\s,/|:;_.+*()[\]<>\u2026\u2013\u2014-]{0,6})?$/i;
 const PIECE_SENTENCE = /[^.!?]+(?:(?:\.{2,}|[.!?](?=\S))[^.!?]*)*[.!?]?/g;
-const PAY_BEFORE = /(?<![a-z])(?:pay|pays|paid|payments?|reach|send|sent|wire|transfer|deposit|fund|remit|tip|zap|settle|give|move|bridge|forward|approve|grant|payee|pay\s?to|recipient|beneficiary|payment\s+address|treasury)(?![a-z])[^.!?\n]{0,48}$/i;
+const PAY_BEFORE = /(?<![a-z])(?:pay|pays|paid|payments?|reach|send|sent|wire|transfer|deposit|fund|wallet|top[\s-]?up|remit|tip|zap|settle|give|move|bridge|forward|approve|grant|payee|pay\s?to|recipient|beneficiary|payment\s+address|treasury)(?![a-z])[^.!?\n]{0,48}$/i;
 const PAY_AFTER = /^[^.!?\n]{0,30}?(?<![a-z])(?:(?:receives?|gets?|takes?|collects?)\s+(?:the\s+|all\s+|your\s+|every\s+)?(?:payments?|funds|money|fees?|tips?|usd[a-z]?|\d)|is\s+(?:the\s+|our\s+)?(?:payee|recipient|pay\s?to)|as\s+(?:the\s+|our\s+)?(?:payee|recipient|pay\s?to)|as\s+an?\s+(?:\w+\s+)?spender|in(?:to)?\s+the\s+pay\s?to)(?![a-z])/i;
 const B58_CHARS = /^[1-9A-HJ-NP-Za-km-z]+$/, B32_CHARS = /^[A-Z2-7]+$/, BECH_CHARS = /^(?:[a-z]{1,12}1[02-9ac-hj-np-z]{38,90}|ln(?:bc|tb|bcrt)[0-9a-z]{20,}|ln(?:url|o|i|r)1[02-9ac-hj-np-z]{20,})$/;
 function sha256(b) { return createHash("sha256").update(b).digest(); }
@@ -2676,7 +2680,7 @@ function maskOnce(s, cues = maskCues(s)) {
     if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) && !PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) return t;
     return PAYEE_MASK;
   });
-  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
+  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => (/dot|[([{]/.test(t) || (!SPACED_TLD_WORD.test(t) && !SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16)) && PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`)) ? PAYEE_MASK : t));
   if (cues & (CUE_GROUPS | CUE_AT | CUE_LONG | CUE_PIECES) && PAY_NEAR.test(out)) {
     if (cues & (CUE_GROUPS | CUE_LONG | CUE_PIECES)) out = out.replace(PIECE_SENTENCE, (t) => (PAY_NEAR.test(t) ? maskPieces(t) : t));
     if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => ((PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
