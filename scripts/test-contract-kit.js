@@ -71,6 +71,47 @@ await throws(h("solidity-scan")({}), 400, "solidity-scan: missing source");
 await throws(h("solidity-scan")({ source: "   " }), 400, "solidity-scan: blank source");
 await throws(h("solidity-scan")({ source: "x".repeat(513 * 1024) }), 413, "solidity-scan: 512KB cap");
 
+// calldata-decode: offsets that point many arrays at the same words multiply; 3 KB
+// of them held the event loop 10 s, before payment too (validateInput). One budget
+// now bounds a call, and the largest honest calldata at the 100 KB cap decodes as
+// another decoder reads it.
+{
+  const { encodeFunctionData, decodeFunctionData, parseAbi, toFunctionSelector } = await import("viem");
+  const tool = CONTRACT_TOOLS.find((t) => t.slug === "calldata-decode");
+  const w = (n) => BigInt(n).toString(16).padStart(64, "0");
+  const nested = (depth, n) => w(32) + Array.from({ length: depth }, (_, k) => w(n) + w(k === depth - 1 ? 7 : 32 * n).repeat(n)).join("");
+  const cpu = (fn) => { const u = process.threadCpuUsage(); let e = null; try { fn(); } catch (x) { e = x; } const x = process.threadCpuUsage(u); return { e, ms: (x.user + x.system) / 1000 }; };
+  const word = (s) => "0x" + selectorOf(s).slice(2);
+  const hostile = [[7, 12], [5, 30], [6, 16], [2, 1500]].map(([d, n]) => { const signature = `f(uint256${"[]".repeat(d)})`; return { signature, data: word(signature) + nested(d, n) }; });
+  hostile.push({ signature: "f(bytes[])", data: word("f(bytes[])") + w(32) + w(1500) + w(32 * 1500).repeat(1500) + w(48_000) + "ab".repeat(48_000) });
+  for (const signature of ["f(uint256[0][1000000000])", "f(()[1000000000])", `f(uint256${"[][1]".repeat(30)})`]) hostile.push({ signature, data: word(signature) + w(32).repeat(3000) });
+  for (const signature of [`f(${"(".repeat(9000)}${")".repeat(9000)})`, `f(uint256${"[1]".repeat(6000)})`]) hostile.push({ signature, data: word(signature) + w(1).repeat(3000) });
+  for (const input of hostile) {
+    const { e, ms } = cpu(() => tool.validateInput(input));
+    ok(e?.statusCode === 400 && ms < 100, `calldata-decode: ${input.signature.slice(0, 40)} over ${input.data.length >> 1} bytes is refused in ${ms.toFixed(1)} ms of CPU (${e?.message.slice(0, 60)})`);
+  }
+  const abi = parseAbi(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls)", "function multicall(bytes[] data)", "function batch(address[] a,uint256[] b,bytes[] c)", "function safeBatchTransferFrom(address a,address b,uint256[] c,uint256[] d,bytes e)", "function deep((uint256 a,(address b,uint8[] c,(bytes32 d,string e)[] f)[] g)[] x)", "function fixedn((uint256[4][4] m,(int24 a,int24 b) t)[] z)"]);
+  const N = (n, f) => Array.from({ length: n }, (_, i) => f(i)), max = (1n << 256n) - 1n;
+  const honest = {
+    aggregate3: (n) => [N(n, () => ({ target: ADDR, allowFailure: true, callData: "0xa9059cbb" }))], multicall: (n) => [N(n, () => "0x")], batch: (n) => [N(n, () => ADDR), N(n, () => max), N(n, () => "0x12")],
+    safeBatchTransferFrom: (n) => [ADDR, ADDR, N(n, (i) => BigInt(i)), N(n, () => max), "0x"], deep: (n) => [N(n, () => ({ a: 1n, g: N(2, () => ({ b: ADDR, c: [1, 2], f: N(1, () => ({ d: "0x" + "11".repeat(32), e: "h\u00e9" })) })) }))],
+    fixedn: (n) => [N(n, () => ({ m: N(4, () => N(4, () => max)), t: { a: -1, b: 2 } }))],
+  };
+  const plain = (v) => (typeof v === "bigint" || typeof v === "number" ? String(v) : Array.isArray(v) ? v.map(plain) : v && typeof v === "object" ? Object.values(v).map(plain) : typeof v === "string" && /^0x/.test(v) ? v.toLowerCase() : v);
+  const text = (i) => (i.type.startsWith("tuple") ? `(${i.components.map(text).join(",")})${i.type.slice(5)}` : i.type);
+  for (const [functionName, args] of Object.entries(honest)) {
+    let lo = 1, hi = 5000;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (encodeFunctionData({ abi, functionName, args: args(m) }).length <= 200_010) lo = m; else hi = m - 1; }
+    const data = encodeFunctionData({ abi, functionName, args: args(lo) }), item = abi.find((x) => x.name === functionName);
+    const signature = `${functionName}(${item.inputs.map(text).join(",")})`;
+    const want = JSON.stringify(plain(decodeFunctionData({ abi, data }).args));
+    for (const given of [{ signature }, { abi: [item] }]) {
+      const r = await tool.handler({ data, ...given }).catch((e) => ({ error: e.message }));
+      ok(toFunctionSelector(item) === r.selector && JSON.stringify(r.params?.map((p) => p.value)) === want, `calldata-decode: ${functionName} with ${lo} entries (${data.length >> 1} bytes) decodes whole from its ${Object.keys(given)[0]} (${r.error || r.source})`);
+    }
+  }
+}
+
 // calldata-decode
 await throws(h("calldata-decode")({}), 400, "calldata-decode: missing data");
 await throws(h("calldata-decode")({ data: "0xa9" }), 400, "calldata-decode: shorter than a selector");

@@ -218,47 +218,70 @@ async function getJson(url, upstream, step = "lookup") {
 // fixed + dynamic arrays, and (nested) tuples.
 // ============================================================================
 
-// Split "address,uint256,(uint8,bytes)[]" on top-level commas.
-function splitTypes(inner) {
-  const out = [];
-  let depth = 0, cur = "";
-  for (const ch of inner) {
-    if (ch === "(") depth++;
-    else if (ch === ")") depth--;
-    if (ch === "," && depth === 0) { out.push(cur); cur = ""; continue; }
-    cur += ch;
-  }
-  if (depth !== 0) throw bad("Unbalanced parentheses in signature");
-  if (cur.trim()) out.push(cur);
-  return out.map((s) => s.trim()).filter(Boolean);
-}
+// What one call's decoding may do, shared by every signature it tries. An encoder
+// writes each element once, so honest calldata at the 100 KB cap visits under
+// 10,000 elements (an element takes a word, its arrays and tuples a few more) and
+// answers no more text than it holds. Offsets that point many arrays at the same
+// words multiply instead: 6 KB of them in uint256[][][][][][][] held the event
+// loop 10 s.
+const DECODE_MAX_VISITS = 20_000;
+const DECODE_MAX_TEXT = 1_000_000;
+/** A signature's types: longer or deeper than any contract's. */
+const SIGNATURE_MAX_CHARS = 20_000;
+const TYPE_MAX_DEPTH = 64;
+const decodeBudget = () => ({ visits: DECODE_MAX_VISITS, text: DECODE_MAX_TEXT });
+const spent = () => bad("This calldata decodes to far more than it holds (array entries that point at the same bytes, or that take none), so it is not decoded");
+function visit(budget) { if (--budget.visits < 0) throw spent(); }
+function spendText(budget, chars) { budget.text -= chars; if (budget.text < 0) throw spent(); }
 
-function arrayInfo(t) {
-  const m = t.match(/^(.*)\[(\d*)\]$/);
-  if (!m) return null;
-  return { base: m[1], len: m[2] === "" ? null : parseInt(m[2], 10) };
-}
-
-function tupleComponents(t) {
-  return t.startsWith("(") && t.endsWith(")") ? splitTypes(t.slice(1, -1)) : null;
-}
-
-function isDynamicType(t) {
-  const a = arrayInfo(t);
-  if (a) return a.len === null || isDynamicType(a.base);
-  const c = tupleComponents(t);
-  if (c) return c.some(isDynamicType);
-  return t === "bytes" || t === "string";
-}
-
-// Bytes a type's head occupies inside a tuple encoding.
-function headBytes(t) {
-  if (isDynamicType(t)) return 32;
-  const a = arrayInfo(t);
-  if (a) return a.len * headBytes(a.base);
-  const c = tupleComponents(t);
-  if (c) return c.reduce((s, x) => s + headBytes(x), 0);
-  return 32;
+/** "address,(uint8,bytes)[2][]" as type nodes, read once, left to right:
+ *  { kind: "word" | "bytes" | "string" | "array" | "tuple", text, dynamic, head
+ *  (bytes in an enclosing encoding), item and len (array; null: any), items (tuple) }. */
+function readTypes(list) {
+  if (list.length > SIGNATURE_MAX_CHARS) throw bad(`"signature" is capped at ${SIGNATURE_MAX_CHARS} characters`);
+  let at = 0;
+  const unbalanced = () => bad("Unbalanced parentheses in signature");
+  const types = (depth) => { // to the end, or the ")" of the tuple it is in
+    if (depth > TYPE_MAX_DEPTH) throw bad(`"signature" nests types more than ${TYPE_MAX_DEPTH} levels deep`);
+    const out = [];
+    for (;;) {
+      while (/\s/.test(list[at] ?? "")) at++;
+      if (at >= list.length || list[at] === ")") return out;
+      if (list[at] === ",") { at++; continue; }
+      out.push(type(depth));
+    }
+  };
+  const type = (depth) => {
+    const from = at;
+    let t;
+    if (list[at] === "(") {
+      at++;
+      const items = types(depth + 1);
+      if (list[at++] !== ")") throw unbalanced();
+      const dynamic = items.some((x) => x.dynamic);
+      t = { kind: "tuple", items, dynamic, head: dynamic ? 32 : items.reduce((n, x) => n + x.head, 0) };
+    } else {
+      while (at < list.length && !"[,()".includes(list[at])) at++;
+      const name = list.slice(from, at).trim();
+      const dynamic = name === "bytes" || name === "string";
+      t = { kind: dynamic ? name : "word", name, dynamic, head: 32 };
+    }
+    for (let levels = depth; list[at] === "["; levels++) {
+      if (levels > TYPE_MAX_DEPTH) throw bad(`"signature" nests types more than ${TYPE_MAX_DEPTH} levels deep`);
+      const end = list.indexOf("]", at), size = list.slice(at + 1, end < 0 ? list.length : end);
+      if (end < 0 || !/^\d*$/.test(size)) throw bad(`Unsupported ABI type "${list.slice(from, at + 40)}"`);
+      const len = size === "" ? null : parseInt(size, 10), dynamic = len === null || t.dynamic;
+      t = { kind: "array", item: t, len, dynamic, head: dynamic ? 32 : len * t.head };
+      at = end + 1;
+    }
+    while (/\s/.test(list[at] ?? "")) at++;
+    if (at < list.length && list[at] !== "," && list[at] !== ")") throw bad(`Unsupported ABI type "${list.slice(from, at + 40).slice(0, 80)}"`);
+    t.text = list.slice(from, at).trim();
+    return t;
+  };
+  const out = types(0);
+  if (at < list.length) throw unbalanced(); // a ")" that closes nothing
+  return out;
 }
 
 // data: lowercase hex string WITHOUT 0x. Offsets/lengths in bytes.
@@ -269,18 +292,14 @@ function sliceHex(data, byteOff, byteLen) {
   return data.slice(byteOff * 2, (byteOff + byteLen) * 2);
 }
 
-const wordUint = (data, off) => BigInt("0x" + (sliceHex(data, off, 32) || "0"));
+/** An offset or a length: a number, or Infinity past 2^48 (no calldata is that long). */
+const BIG_WORD = /[1-9a-f]/;
+function wordUint(data, off) {
+  const w = sliceHex(data, off, 32);
+  return BIG_WORD.test(w.slice(0, 52)) ? Infinity : parseInt(w.slice(52), 16);
+}
 
-function decodeStatic(t, data, pos) {
-  const a = arrayInfo(t);
-  if (a) {
-    const vals = [];
-    const step = headBytes(a.base);
-    for (let i = 0; i < a.len; i++) vals.push(decodeStatic(a.base, data, pos + i * step));
-    return vals;
-  }
-  const c = tupleComponents(t);
-  if (c) return decodeTuple(c, data, pos);
+function decodeWord(t, data, pos) {
   const w = sliceHex(data, pos, 32);
   if (t === "address") return "0x" + w.slice(24);
   if (t === "bool") return BigInt("0x" + w) !== 0n;
@@ -300,38 +319,36 @@ function decodeStatic(t, data, pos) {
   throw bad(`Unsupported ABI type "${t}"`);
 }
 
-function decodeDynamic(t, data, loc) {
-  if (t === "bytes" || t === "string") {
-    const len = Number(wordUint(data, loc));
-    if (!Number.isSafeInteger(len) || len > 1_000_000) throw bad("Declared dynamic length is implausibly large");
-    const raw = sliceHex(data, loc + 32, len);
-    return t === "bytes" ? "0x" + raw : Buffer.from(raw, "hex").toString("utf8");
-  }
-  const a = arrayInfo(t);
-  if (a && a.len === null) {
-    const len = Number(wordUint(data, loc));
+/** The value of type `t` whose encoding starts at `loc`. */
+function decodeAt(t, data, loc, budget) {
+  visit(budget);
+  if (t.kind === "word") return decodeWord(t.name, data, loc);
+  if (t.kind === "tuple") return decodeRun(t.items.length, (k) => t.items[k], data, loc, budget);
+  if (t.kind === "array") {
+    if (t.len !== null) return decodeRun(t.len, () => t.item, data, loc, budget);
+    const len = wordUint(data, loc);
     if (!Number.isSafeInteger(len) || len > 10_000) throw bad("Declared array length is implausibly large");
-    return decodeTuple(Array(len).fill(a.base), data, loc + 32);
+    return decodeRun(len, () => t.item, data, loc + 32, budget);
   }
-  if (a) return decodeTuple(Array(a.len).fill(a.base), data, loc); // fixed array, dynamic base
-  const c = tupleComponents(t);
-  if (c) return decodeTuple(c, data, loc);
-  throw bad(`Unsupported ABI type "${t}"`);
+  const len = wordUint(data, loc);
+  if (!Number.isSafeInteger(len) || len > 1_000_000) throw bad("Declared dynamic length is implausibly large");
+  const raw = sliceHex(data, loc + 32, len);
+  spendText(budget, raw.length);
+  return t.kind === "bytes" ? "0x" + raw : Buffer.from(raw, "hex").toString("utf8");
 }
 
-function decodeTuple(types, data, base) {
+/** `n` values encoded side by side from `base` (a tuple's, an array's or the call's own). */
+function decodeRun(n, typeAt, data, base, budget) {
   const out = [];
   let pos = base;
-  for (const t of types) {
-    if (isDynamicType(t)) {
-      const rel = Number(wordUint(data, pos));
+  for (let k = 0; k < n; k++) {
+    const t = typeAt(k);
+    if (t.dynamic) {
+      const rel = wordUint(data, pos);
       if (!Number.isSafeInteger(rel) || rel > data.length / 2) throw bad("Invalid dynamic-offset pointer in calldata");
-      out.push(decodeDynamic(t, data, base + rel));
-      pos += 32;
-    } else {
-      out.push(decodeStatic(t, data, pos));
-      pos += headBytes(t);
-    }
+      out.push(decodeAt(t, data, base + rel, budget));
+    } else out.push(decodeAt(t, data, pos, budget));
+    pos += t.head;
   }
   return out;
 }
@@ -370,7 +387,7 @@ function parseSignature(sig) {
   const s = String(sig).trim();
   const open = s.indexOf("(");
   if (open <= 0 || !s.endsWith(")")) throw bad(`"signature" must look like name(type1,type2,…) - got "${s.slice(0, 80)}"`);
-  return { name: s.slice(0, open), types: splitTypes(s.slice(open + 1, -1)) };
+  return { name: s.slice(0, open), types: readTypes(s.slice(open + 1, -1)) };
 }
 
 // ============================================================================
@@ -604,13 +621,14 @@ function readCalldataDecodeInput(i) {
   const words = [];
   for (let p = 0; p + 64 <= body.length && words.length < 64; p += 64) words.push("0x" + body.slice(p, p + 64));
 
+  const budget = decodeBudget(); // one for the call, whatever it tries
   const tryDecode = (sig, names = null) => {
     const { name, types } = parseSignature(sig);
-    const values = decodeTuple(types, body, 0);
+    const values = decodeRun(types.length, (k) => types[k], body, 0, budget);
     return {
       selector, decoded: true, name,
-      signature: `${name}(${types.join(",")})`,
-      params: types.map((t, idx) => ({ type: t, name: names?.[idx] ?? null, value: values[idx] })),
+      signature: `${name}(${types.map((t) => t.text).join(",")})`,
+      params: types.map((t, idx) => ({ type: t.text, name: names?.[idx] ?? null, value: values[idx] })),
     };
   };
 
@@ -628,7 +646,8 @@ function readCalldataDecodeInput(i) {
   // 2) Signature supplied → offline decode.
   if (typeof i.signature === "string" && i.signature.trim()) {
     const sig = i.signature.trim();
-    if (selectorOf(`${parseSignature(sig).name}(${parseSignature(sig).types.join(",")})`) !== selector) {
+    const read = parseSignature(sig);
+    if (selectorOf(`${read.name}(${read.types.map((t) => t.text).join(",")})`) !== selector) {
       throw bad(`Supplied signature hashes to a different selector than the calldata's ${selector}`);
     }
     return { given: { ...tryDecode(sig), source: "provided-signature" } };
@@ -951,8 +970,8 @@ export const CONTRACT_TOOLS = [
         try {
           const res = { ...tryDecode(sig), source, ...(credit ? { credit } : {}) };
           const { types } = parseSignature(sig);
-          if (types.every((t) => !isDynamicType(t)) &&
-              types.reduce((s, t) => s + headBytes(t), 0) * 2 !== body.length) {
+          if (types.every((t) => !t.dynamic) &&
+              types.reduce((s, t) => s + t.head, 0) * 2 !== body.length) {
             if (!partial) partial = res; // decodes, but ignores trailing calldata
             continue;
           }
