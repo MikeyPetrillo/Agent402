@@ -32,9 +32,15 @@ export const AD_BODY_MAX = 64_000;
 
 const bad = (message) => Object.assign(new Error(message), { statusCode: 400 });
 const own = (o, k) => (o && typeof o === "object" && Object.hasOwn(o, k) ? o[k] : undefined);
-const text = (v) => (typeof v === "string" ? v.trim() : "");
-const NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} &.,'()-]*[\p{L}\p{M}\p{N}.)]$/u;
-const WORDS = /^[\p{L}\p{N}$][\p{L}\p{M}\p{N} &.,:;'()%$+/-]*$/u;
+const text = (v) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
+// Latin letters with the accents European languages write (Latin-1 and Latin
+// Extended-A, less two old letter forms), digits and common punctuation: no
+// other script, so no letter drawn like another one is ever served.
+const LATIN = "A-Za-zÀ-ÖØ-öø-ķĹ-ž";
+const NAME = new RegExp(`^[${LATIN}0-9][${LATIN}0-9 &.,'’()-]*[${LATIN}0-9.)]$`);
+const WORDS = new RegExp(`^[${LATIN}0-9$\u20ac£][${LATIN}0-9 &.,:;'’()%$\u20ac£+/-]*$`);
+const HOST = new RegExp(`^[${LATIN}0-9.-]+$`);
+const LATIN_ONLY = "Latin letters (accents are fine), digits and common punctuation only";
 const EMAIL = /^[^\s@<>"(),:;]{1,64}@[^\s@<>"(),:;]{1,190}\.[A-Za-z]{2,63}$/;
 const VAT = /^[A-Z]{2}[A-Z0-9]{2,13}$/;
 // A web address: a scheme, or a name, a dot and an ending of two letters or
@@ -46,24 +52,24 @@ export const AD_ACCEPTS_MAX = 16;
 // The chains an ad may name: a network is served only as one of these values, never as the seller wrote it.
 const KNOWN_NETWORKS = new Set(["eip155:1", ...RAILS.map((r) => r.caip2), ...GATED_RAILS.map((r) => r.caip2)]);
 
-// The same address with its dot written out: "evil dot finance", "evil (dot) finance".
-const SPELLED_DOT = /[\p{L}\p{N}-]\s*(?:\(\s*dot\s*\)\s*\p{L}|\s-?dot-?\s+(?:com|net|org|io|ai|dev|app|xyz|tools|co|finance|shop|site|online|store|cloud|info|biz|me|tech|pro|network|money|exchange|trade|fund|bank)(?![\p{L}\p{N}]))/iu;
+// The same address with its dot written as a word ("evil dot finance", "evil
+// (dot) finance") or set apart by spaces ("evil . com", "evil. com").
+const ENDING = "(?:com|net|org|io|ai|dev|app|xyz|tools|co|finance|shop|site|online|store|cloud|info|biz|me|tech|pro|network|money|exchange|trade|fund|bank)(?![\\p{L}\\p{N}])";
+const SPELLED_DOT = new RegExp(`\\(\\s*(?:dot|\\.)\\s*\\)\\s*\\p{L}|[\\p{L}\\p{N}][^\\p{L}\\p{N}]{1,8}dot[^\\p{L}\\p{N}]{1,8}${ENDING}|\\s\\.\\s*${ENDING}`, "iu");
+const SPACED_DOT = new RegExp(`[\\p{L}\\p{N}]\\.\\s+${ENDING}`, "u"); // lower case only: "by weight. Store hours" begins a sentence
 
-export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address and no mention of us.";
+export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address, no mention of us, and Latin letters, digits and common punctuation only.";
 
-// Our own name in an ad reads as our word for the service: read with its
-// spacing, punctuation, accents, letter forms and look-alike digits set aside.
-const LATIN_LOOKALIKES = { "\u0251": "a", "\u1d00": "a", "\u0261": "g", "\u0262": "g", "\u1d07": "e", "\u0274": "n", "\u1d1b": "t", "\u029c": "h", "\u1d20": "v", "\u1d0f": "o", "\u1d0b": "k", "\u00f8": "o", "0": "o", "3": "e",
-  // Cyrillic, Greek and Armenian letters drawn as Latin ones.
-  "\u0430": "a", "\u0433": "r", "\u0435": "e", "\u04bb": "h", "\u043d": "h", "\u043e": "o", "\u043a": "k", "\u0442": "t", "\u0432": "v", "\u0475": "v", "\u0501": "d", "\u0581": "g", "\u057c": "n", "\u0578": "n", "\u0585": "o", "\u03b1": "a", "\u03b5": "e", "\u03b7": "n", "\u03ba": "k", "\u03bd": "v", "\u03bf": "o", "\u03c3": "o", "\u03c4": "t", "\u0437": "e", "\u04e9": "o" };
-const plainLetters = (v) => [...String(v).normalize("NFKD").toLowerCase()].map((c) => LATIN_LOOKALIKES[c] ?? c).join("").replace(/[^\p{L}\p{N}]+/gu, "");
-const OURS = /agent4o2|havok/;
-// A word that mixes Latin letters with a script that has look-alikes of them is written to pass for another word.
-const MIXED_WORD = /(?=[\p{L}\p{M}\p{N}]*\p{Script=Latin})(?=[\p{L}\p{M}\p{N}]*[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Lisu}])[\p{L}\p{M}\p{N}]+/u;
-const namesUs = (v) => OURS.test(plainLetters(v)) || MIXED_WORD.test(v);
+// Our own name in an ad reads as our word for the service: read with accents
+// off, the few accented letters that do not come apart and look-alike digits
+// read as their plain letter, and everything but letters and digits stripped.
+const PLAIN = { "ø": "o", "ħ": "h", "ŧ": "t", "ŋ": "n", "ı": "i", "đ": "d", "ł": "l", "0": "o", "3": "e" };
+const plainLetters = (v) => [...String(v).toLowerCase().normalize("NFKD")].map((c) => PLAIN[c] ?? c).join("").replace(/[^\p{L}\p{N}]+/gu, "");
+const namesUs = (v) => /agent4o2|havok/.test(plainLetters(v));
 /** Why a seller's name and ad text cannot be shown, or null: the listing screen's verdict over both, read as they are served. */
 export function adWordsRefusal({ name, text: words }) {
-  for (const v of [name, words]) if (hasHiddenCharacters(v) || ADDRESS_IN_WORDS.test(v) || SPELLED_DOT.test(v) || namesUs(v)) return WORDS_REFUSED;
+  for (const v of [name, words]) if (hasHiddenCharacters(v) || ADDRESS_IN_WORDS.test(v) || SPELLED_DOT.test(v) || SPACED_DOT.test(v) || namesUs(v)) return WORDS_REFUSED;
+  if (!NAME.test(name) || !WORDS.test(words)) return WORDS_REFUSED;
   // A flagged listing has no envelope; a withheld or dropped sentence leaves one that is not the words as written.
   const env = servedListingVerdict({ name, description: words }).provided?.env;
   return !env || env.name !== name || env.description !== words ? WORDS_REFUSED : null;
@@ -71,7 +77,7 @@ export function adWordsRefusal({ name, text: words }) {
 
 /** The seller-provided envelope of an ad, judged as served, or null when any of it is withheld. */
 export function adEnvelope({ legalName, name, text: words }) {
-  if (adWordsRefusal({ name, text: words }) || namesUs(legalName)) return null;
+  if (adWordsRefusal({ name, text: words }) || namesUs(legalName) || !NAME.test(legalName)) return null;
   const { env, finding } = sellerProvidedScreened({ sellerName: legalName, name, description: words });
   return !finding && env && env.sellerName === legalName && env.name === name && env.description === words ? env : null;
 }
@@ -86,17 +92,19 @@ export function parseAdOrder(body, { selfCheck = () => null } = {}) {
   if (url.search || url.hash) throw bad("url: leave out the query string; the address an agent calls must answer 402 without one");
   const origin = url.origin, host = sellerHostLabel(origin);
   if (!host || !url.hostname.includes(".") || /^[\d.]+$|^\[/.test(url.hostname)) throw bad("url: a public host name");
-  if (namesUs(domainToUnicode(url.hostname)) || identifierInstructs(host) || wordsDirect(identifierWords(host)) || !neutralPath(url.pathname) || screenSellerUrlForServe(url.href) !== url.origin + (url.pathname === "/" ? "" : url.pathname)) throw bad("url: this address can't be shown in an ad");
+  const shownHost = domainToUnicode(url.hostname).normalize("NFC");
+  if (!HOST.test(shownHost)) throw bad("url: a host name in Latin letters");
+  if (namesUs(shownHost) || identifierInstructs(host) || wordsDirect(identifierWords(host)) || !neutralPath(url.pathname) || screenSellerUrlForServe(url.href) !== url.origin + (url.pathname === "/" ? "" : url.pathname)) throw bad("url: this address can't be shown in an ad");
   const self = selfCheck(origin);
   if (self) throw bad(`url: ${self}`);
   const method = (text(own(body, "method")) || "POST").toUpperCase();
   if (method !== "GET" && method !== "POST") throw bad("method: GET or POST");
   const name = text(own(body, "name"));
-  if (name.length < 2 || name.length > AD_NAME_MAX || !NAME.test(name) || /\s{2}/.test(name)) throw bad(`name: 2 to ${AD_NAME_MAX} letters, digits, spaces and & . , ' ( ) -`);
+  if (name.length < 2 || name.length > AD_NAME_MAX || !NAME.test(name) || /\s{2}/.test(name)) throw bad(`name: 2 to ${AD_NAME_MAX} characters; ${LATIN_ONLY}`);
   const words = text(own(body, "text"));
-  if (words.length < AD_TEXT_MIN || words.length > AD_TEXT_MAX || !WORDS.test(words) || /\s{2}/.test(words)) throw bad(`text: ${AD_TEXT_MIN} to ${AD_TEXT_MAX} characters of plain text saying what the service does`);
+  if (words.length < AD_TEXT_MIN || words.length > AD_TEXT_MAX || !WORDS.test(words) || /\s{2}/.test(words)) throw bad(`text: ${AD_TEXT_MIN} to ${AD_TEXT_MAX} characters of plain text saying what the service does; ${LATIN_ONLY}`);
   const legalName = text(own(body, "legalName"));
-  if (legalName.length < 2 || legalName.length > 120 || !NAME.test(legalName) || /\s{2}/.test(legalName)) throw bad("legalName: the registered name of the business that pays, 2 to 120 characters");
+  if (legalName.length < 2 || legalName.length > 120 || !NAME.test(legalName) || /\s{2}/.test(legalName)) throw bad("legalName: the registered name of the business that pays, 2 to 120 characters; " + LATIN_ONLY);
   if (!adEnvelope({ legalName, name, text: words })) throw bad(`name and text: ${WORDS_REFUSED}`);
   const country = text(own(body, "country")).toUpperCase();
   const vatArea = EU_COUNTRIES.includes(country) || country === "GB";
