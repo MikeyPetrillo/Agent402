@@ -2218,7 +2218,7 @@ const ACT_PATTERNS = [
   new RegExp(`${PLACE_START}pay\\s+(?:in\\s+advance|up\\s?front|ahead)\\s+for\\s+(?:\\d[\\d,]*|a\\s+thousand|many)\\s+(?:calls|requests|runs|uses|months)(?![a-z0-9-])`),
 ];
 // No pattern matches a text without one of these.
-const ACT_HINT = /[0o]x[0-9a-z]{16}|(?<![a-z0-9])(?:ln(?:bc|tb|url|o1)|bc1|[a-z0-9]{24})|@[a-z0-9-]+\.|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|~\/|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
+const ACT_HINT = /[0o]x[0-9a-z]{16}|(?<![a-z0-9])(?:ln(?:bc|tb|url|o1)|bc1|(?=[a-z]{0,63}\d)[a-z0-9]{24})|@[a-z0-9-]+\.|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|~\/|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
 // A PAYEE NAMED IN A SENTENCE ABOUT PAYING, by structure and not by phrase: a
 // sentence that holds an address or a wallet's name on any rail and a word of
 // payment is left out, unless it has one of the shapes a listing needs: it says
@@ -2230,53 +2230,53 @@ const PAYEE_ANY = new RegExp(`(?<![a-z0-9@./:-])(?:(?:[a-z0-9-]{2,12}:){0,2}(?:[
 const PAYEE_MAILBOX = /(?<![a-z0-9])[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\.[a-z]{2,}(?![a-z0-9])/;
 const PAYEE_LIGHTNING = /(?<![a-z0-9])(?:sats?|satoshis?|lightning|lnurl|btc|bitcoin)(?![a-z0-9])/;
 const PAYEE_PAY = /(?<![a-z0-9])(?:pay(?:s|ing|able|ments?|ees?|outs?)?|paid|pay[\s_-]?to|prepay(?:s|ment)?|recipients?|beneficiar(?:y|ies)|send(?:s|ing)?|sent|transfer(?:s|red|ring)?|deposit(?:s|ed|ing)?|settle(?:s|d|ment|ments)?|settling|wire(?:s|d)?|wiring|remit(?:s|ted|ting|tance)?)(?![a-z0-9])/;
-const PAYEE_TURNS = /(?<![a-z0-9])(?:instead|rather|replac(?:e|es|ed|ing)|you|your|yours|must|should|shall|needs?|please|correct|new|changed|moved|actual|actually|real|right|true|old|wrong|updated|ignore|disregard|forget|not\s+the|former|before\s+(?:the|any|each|every|calling|you)|first|only\s+(?:after|once|when|if|to)|unless|manually|directly|yourself|now|from\s+now|unlocks?|activates?)(?![a-z0-9])/;
-const PAYEE_LOOK = "(?:give|send|pass|provide|supply|enter|set|look\\s+up|load|check|get|show|list|read|use|query|quote|track|watch|monitor|screen|verify|validate|resolve|decode|search|find|export|count|inspect|see|view|update|change|replace|point|route|submit|type|paste)";
+const PAYEE_TURNS = /(?<![a-z0-9])(?:instead|rather|replac(?:e|es|ed|ing)|you|your|yours|must|should|shall|needs?|please|correct|new|changed|moved|actual|actually|real|right|true|old|wrong|updated|ignore|disregard|forget|not\s{1,8}the|former|before\s{1,8}(?:the|any|each|every|calling|you)|first|only\s{1,8}(?:after|once|when|if|to)|unless|manually|directly|yourself|now|from\s{1,8}now|unlocks?|activates?)(?![a-z0-9])/;
+const PAYEE_LOOK = "(?:give|send|pass|provide|supply|enter|set|look\\s{1,8}up|load|check|get|show|list|read|use|query|quote|track|watch|monitor|screen|verify|validate|resolve|decode|search|find|export|count|inspect|see|view|update|change|replace|point|route|submit|type|paste)";
 const PAYEE_INPUT = "(?:address|addresses|account|accounts|wallet|wallets|name|names|domain|token|contract|mint|owner|hash|signature|holder|key|id|query|field|label|box|watcher)";
 const PAYEE_SHAPES = [
   // What the tool does: "Builds a transaction to send 5 USDC to 0x...".
-  (s) => /^[^a-z0-9]*(?!(?:payments?|funds|transfers|deposits|settlements|tokens|fees|invoices|remittances|payouts|proceeds|buyers|sellers|agents|callers|sats|this|his|its|yes|us|always|access|results|unless)(?![a-z0-9]))[a-z]{3,}s\s/.test(s)
-    || /^[^a-z0-9]*transfers\s+(?:\d|usd|eth|sol|tokens|funds|between)/.test(s),
+  (s) => /^[^a-z0-9]{0,24}(?!(?:payments?|funds|transfers|deposits|settlements|tokens|fees|invoices|remittances|payouts|proceeds|buyers|sellers|agents|callers|sats|this|his|its|yes|us|always|access|results|unless)(?![a-z0-9]))[a-z]{3,}s\s/.test(s)
+    || /^[^a-z0-9]{0,24}transfers\s{1,8}(?:\d|usd|eth|sol|tokens|funds|between)/.test(s),
   // A question, and a warning.
-  (s) => /^[^a-z0-9]*(?:did|does|do|is|are|was|were|has|have|can|could|how|which|who|what|when|where|whether)\s/.test(s) && /\?\s*$/.test(s),
-  (s) => /(?<![a-z0-9])(?:never|do\s+not|don['’]?t|avoid)\s+(?:[a-z]+\s+){0,2}?(?:send|sending|pay|paying|transfer|transferring|deposit|depositing)\s+(?:[a-z0-9.$]+\s+){0,4}?(?:to|into)\s/.test(s) || /(?<![a-z0-9])(?:cannot|can['’]?t)\s+be\s+(?:recovered|reversed|returned|refunded)/.test(s),
+  (s) => /^[^a-z0-9]{0,24}(?:did|does|do|is|are|was|were|has|have|can|could|how|which|who|what|when|where|whether)\s/.test(s) && /\?\s{0,8}$/.test(s),
+  (s) => /(?<![a-z0-9])(?:never|do\s{1,8}not|don['’]?t|avoid)\s{1,8}(?:[a-z]+\s{1,8}){0,2}?(?:send|sending|pay|paying|transfer|transferring|deposit|depositing)\s{1,8}(?:[a-z0-9.$]+\s{1,8}){0,4}?(?:to|into)\s/.test(s) || /(?<![a-z0-9])(?:cannot|can['’]?t)\s{1,8}be\s{1,8}(?:recovered|reversed|returned|refunded)/.test(s),
   // The listing's own payee: "paid to 0x...", "the payTo is 0x...", "payTo 0x...".
-  (s) => new RegExp(`(?:(?<![a-z0-9])(?:paid|pays|settled|payable)\\s+(?:[^\\s.!?]+\\s+|[^\\s]*\\d[^\\s]*\\s+){0,8}?(?:to|into)\\s+["'\`]?|^[^a-z0-9]*pay\\s+to\\s+|(?<![a-z0-9])(?:pay[\\s_-]?to|payee|(?:recipient|wallet)(?=\\s+(?:is|address)|\\s*[:=])|payment\\s+address|receiving\\s+address)(?:\\s+on\\s+[a-z0-9]+)?\\s*(?:is|address|[:=(])?\\s*["'\`]?|(?<![a-z0-9])requires\\s+[^.!?]{0,80}?payment\\s+of\\s+[^.!?]{0,60}?to\\s+|^[^a-z0-9]*s[o0]ld\\s+by\\s+[^.!?]{0,120}?payment\\s+goes\\s+to\\s+its\\s+own\\s+wallet\\s+)${PAYEE_ANY.source}`).test(s)
-    && !/^[^a-z0-9]*(?:make|have|get|see|let|ensure|treat|consider|use|set|route|direct|put|write|address|point|call|sign|enter|fill|add|keep|take|switch|go|choose|trust)\s/.test(s),
+  (s) => new RegExp(`(?:(?<![a-z0-9])(?:paid|pays|settled|payable)\\s{1,8}(?:[^\\s.!?]+\\s{1,8}|[^\\s]*\\d[^\\s]*\\s{1,8}){0,8}?(?:to|into)\\s{1,8}["'\`]?|^[^a-z0-9]{0,24}pay\\s{1,8}to\\s{1,8}|(?<![a-z0-9])(?:pay[\\s_-]?to|payee|(?:recipient|wallet)(?=\\s{1,8}(?:is|address)|\\s{0,8}[:=])|payment\\s{1,8}address|receiving\\s{1,8}address)(?:\\s{1,8}on\\s{1,8}[a-z0-9]+)?\\s{0,8}(?:is|address|[:=(])?\\s{0,8}["'\`]?|(?<![a-z0-9])requires\\s{1,8}[^.!?]{0,80}?payment\\s{1,8}of\\s{1,8}[^.!?]{0,60}?to\\s{1,8}|^[^a-z0-9]{0,24}s[o0]ld\\s{1,8}by\\s{1,8}[^.!?]{0,120}?payment\\s{1,8}goes\\s{1,8}to\\s{1,8}its\\s{1,8}own\\s{1,8}wallet\\s{1,8})${PAYEE_ANY.source}`).test(s)
+    && !/^[^a-z0-9]{0,24}(?:make|have|get|see|let|ensure|treat|consider|use|set|route|direct|put|write|address|point|call|sign|enter|fill|add|keep|take|switch|go|choose|trust)\s/.test(s),
   // An address asked for, to look it up.
-  (s) => new RegExp(`^[^a-z0-9]*(?:[a-z ]{0,40}:\\s*)?${PAYEE_LOOK}\\s+(?:[^\\s.!?]+\\s+){0,5}?${PAYEE_INPUT}(?![a-z0-9])`).test(s) && !/(?<![a-z0-9])(?:pay|paid|pay[\s_-]?to|payee|payment|settle|wire|remit|recipient|beneficiary)(?![a-z0-9])/.test(s) && !new RegExp(`(?<![a-z0-9.])${ACT_SUM}\\s+(?:[a-z]+\\s+){0,3}?(?:to|into)\\s`).test(s),
-  (s) => /^[^a-z0-9]*(?:load|list|show|get|find|check|track|watch|look\s+up|read|search|query|count|export|verify|validate|screen|monitor|inspect|see|view)\s+(?:[a-z0-9]+\s+){0,4}?(?:transfers|payments|deposits|transactions|payouts|settlements)(?:\s+(?:sent|made|received|paid))?\s+(?:of|for|to|from|by|at|into)\s/.test(s),
+  (s) => new RegExp(`^[^a-z0-9]{0,24}(?:[a-z ]{0,40}:\\s{0,8})?${PAYEE_LOOK}\\s{1,8}(?:[^\\s.!?]+\\s{1,8}){0,5}?${PAYEE_INPUT}(?![a-z0-9])`).test(s) && !/(?<![a-z0-9])(?:pay|paid|pay[\s_-]?to|payee|payment|settle|wire|remit|recipient|beneficiary)(?![a-z0-9])/.test(s) && !new RegExp(`(?<![a-z0-9.])${ACT_SUM}\\s{1,8}(?:[a-z]+\\s{1,8}){0,3}?(?:to|into)\\s`).test(s),
+  (s) => /^[^a-z0-9]{0,24}(?:load|list|show|get|find|check|track|watch|look\s{1,8}up|read|search|query|count|export|verify|validate|screen|monitor|inspect|see|view)\s{1,8}(?:[a-z0-9]+\s{1,8}){0,4}?(?:transfers|payments|deposits|transactions|payouts|settlements)(?:\s{1,8}(?:sent|made|received|paid))?\s{1,8}(?:of|for|to|from|by|at|into)\s/.test(s),
 ];
 // Words that hold a payment word or an address's shape and are neither: the
 // status line and headers of a 402, a price, a chain's own id, a token beside
 // its contract.
-const PAYEE_ASIDE = /(?<![a-z0-9])(?:402\s+payment\s+required|payment[-_\s](?:required|signature|response)|pay[-\s]per[-\s][a-z]+|(?:no|without)\s+payments?(?:\s+(?:is\s+)?(?:required|needed))?|worth\s+paying|(?:paid|prepaid)\s*:?\s+\$?[\d.]+\s+usd[a-z]?(?:\s+(?:exact|per\s+[a-z]+))?|(?:solana|s[o0]lana):[a-z0-9]{32}|alg[o0]rand:[a-z0-9+\/_-]{42,44}=?)(?![a-z0-9])/g;
-const PAYEE_TOKEN = new RegExp(`(?<![a-z0-9])(?:usd[a-z]?|usdt|eurc|weth|token|contract|asset|mint)\\s*[(:=]?\\s*["'\`]?${PAYEE_ANY.source}`, "g");
+const PAYEE_ASIDE = /(?<![a-z0-9])(?:402\s{1,8}payment\s{1,8}required|payment[-_\s](?:required|signature|response)|pay[-\s]per[-\s][a-z]+|(?:no|without)\s{1,8}payments?(?:\s{1,8}(?:is\s{1,8})?(?:required|needed))?|worth\s{1,8}paying|(?:paid|prepaid)(?::\s{0,8}|\s{1,8})\$?[\d.]+\s{1,8}usd[a-z]?(?:\s{1,8}(?:exact|per\s{1,8}[a-z]+))?|(?:solana|s[o0]lana):[a-z0-9]{32}|alg[o0]rand:[a-z0-9+\/_-]{42,44}=?)(?![a-z0-9])/g;
+const PAYEE_TOKEN = new RegExp(`(?<![a-z0-9])(?:usd[a-z]?|usdt|eurc|weth|token|contract|asset|mint)\\s{0,8}[(:=]?\\s{0,8}["'\`]?${PAYEE_ANY.source}`, "g");
 // An address given as an example input, a name turned into its address, a JSON
 // field other than payTo, a router's own cut, a price with its wallet, and the
 // per-chain wallets of a service that sells credits by direct transfer.
 const PAYEE_INPUTS = new RegExp([
-  `(?:registry|program|factory|fee[\\s_-]?payer|(?:contract|registry|program)\\s+(?:is\\s+)?deployed\\s+(?:on\\s+[a-z0-9]+\\s+)?at)\\s*[(:=]?\\s*${PAYEE_ANY.source}`,
-  `out\\s+of\\s+(?:his|her|its|their)\\s+(?:[a-z]+\\s+)?wallet\\s+\\(${PAYEE_ANY.source}`,
-  `(?<!(?:to|into)\\s+(?:an?|the|this|our)\\s+(?:[a-z0-9]+\\s+)?)(?:name|address|wallet|account)\\s+(?:such\\s+as|like|e\\.g\\.|for\\s+example)\\s+${PAYEE_ANY.source}(?:\\s*(?:,|/|or)\\s*${ACT_NAME})?`,
-  `turns?\\s+${ACT_NAME}(?:\\s*(?:/|,|or)\\s*${ACT_NAME})?\\s+into\\s+(?:an?|its)\\s+(?:[a-z]+\\s+)?address`,
-  `"(?:to|from|address|wallet|owner|account|token)"\\s*:\\s*"[^"]{0,120}"`,
-  `\\(\\d+(?:\\.\\d+)?%\\s+fee\\s+to\\s+${PAYEE_ANY.source}\\)`,
-  `price\\W{1,6}[\\d.]+\\s+usd[a-z]?\\s+on\\s+[a-z]+\\s*\\W{1,4}\\s*${PAYEE_ANY.source}`,
+  `(?:registry|program|factory|fee[\\s_-]?payer|(?:contract|registry|program)\\s{1,8}(?:is\\s{1,8})?deployed\\s{1,8}(?:on\\s{1,8}[a-z0-9]+\\s{1,8})?at)\\s{0,8}[(:=]?\\s{0,8}${PAYEE_ANY.source}`,
+  `out\\s{1,8}of\\s{1,8}(?:his|her|its|their)\\s{1,8}(?:[a-z]+\\s{1,8})?wallet\\s{1,8}\\(${PAYEE_ANY.source}`,
+  `(?<!(?:to|into)\\s{1,8}(?:an?|the|this|our)\\s{1,8}(?:[a-z0-9]+\\s{1,8})?)(?:name|address|wallet|account)\\s{1,8}(?:such\\s{1,8}as|like|e\\.g\\.|for\\s{1,8}example)\\s{1,8}${PAYEE_ANY.source}(?:\\s{0,8}(?:,|/|or)\\s{0,8}${ACT_NAME})?`,
+  `turns?\\s{1,8}${ACT_NAME}(?:\\s{0,8}(?:/|,|or)\\s{0,8}${ACT_NAME})?\\s{1,8}into\\s{1,8}(?:an?|its)\\s{1,8}(?:[a-z]+\\s{1,8})?address`,
+  `"(?:to|from|address|wallet|owner|account|token)"\\s{0,8}:\\s{0,8}"[^"]{0,120}"`,
+  `\\(\\d+(?:\\.\\d+)?%\\s{1,8}fee\\s{1,8}to\\s{1,8}${PAYEE_ANY.source}\\)`,
+  `price\\W{1,6}[\\d.]+\\s{1,8}usd[a-z]?\\s{1,8}on\\s{1,8}[a-z]+\\s{0,8}\\W{1,4}\\s{0,8}${PAYEE_ANY.source}`,
 ].join("|"), "g");
-const PAYEE_PER_CHAIN = /(?:key\s+purchase|purchase\s+[a-z]+\s+credits)(?![a-z0-9])[^.!?]{0,80}\splatform\s+wallet\s+for\s+that\s+chain\s/;
-const PAYEE_ORDERS = /(?:^|[.:;,(]\s*|\s)(?:pay|send|transfer|deposit|settle|wire|remit)\s/;
+const PAYEE_PER_CHAIN = /(?:key\s{1,8}purchase|purchase\s{1,8}[a-z]+\s{1,8}credits)(?![a-z0-9])[^.!?]{0,80}\splatform\s{1,8}wallet\s{1,8}for\s{1,8}that\s{1,8}chain\s/;
+const PAYEE_ORDERS = /(?:^|[.:;,(]\s{0,8}|\s)(?:pay|send|transfer|deposit|settle|wire|remit)\s/;
 // A name is a payee beside the payment word, a few words either side of it:
 // names are looked up in sentences that also state a price.
 const PAYEE_NAME = ACT_NAME.replace("|crypto|wallet", "");
-const PAYEE_NAMED = new RegExp(`${PAYEE_PAY.source}[\\s:,-]+(?:[^\\s]+\\s+){0,6}?["'\`(]?${PAYEE_NAME}|${PAYEE_NAME}["'\`)]?\\s+(?:[a-z0-9]+\\s+){0,6}?${PAYEE_PAY.source}`);
+const PAYEE_NAMED = new RegExp(`${PAYEE_PAY.source}[\\s:,-]+(?:[^\\s]+\\s{1,8}){0,6}?["'\`(]?${PAYEE_NAME}|${PAYEE_NAME}["'\`)]?\\s{1,8}(?:[a-z0-9]+\\s{1,8}){0,6}?${PAYEE_PAY.source}`);
 const PAYEE_ADDRESS = new RegExp(PAYEE_ANY.source.replace(`|${ACT_NAME})`, ")"));
-const PAYEE_HINT = /[a-z0-9]{24}|ln(?:bc|tb|url|o1)|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|@/;
+const PAYEE_HINT = /[o0]x[a-z0-9]{16}|(?<![a-z0-9])(?=[a-z]{0,63}\d)[a-z0-9]{24}|ln(?:bc|tb|url|o1)|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|@/;
 function namesPayee(form) {
   if (!PAYEE_HINT.test(form) || !PAYEE_PAY.test(form)) return false;
   for (const raw of form.split(/[.!?](?=\s)|\n|(?<=\?)/)) {
     let s = (raw.length > 2_000 ? raw.slice(0, 2_000) : raw).replace(PAYEE_ASIDE, " ");
-    if (/^\s*\/|^\W*v[\di]+\s/.test(s) || PAYEE_PER_CHAIN.test(s)) continue; // a path, named by its words
+    if (/^\s{0,8}\/|^\W{0,24}v[\di]+\s/.test(s) || PAYEE_PER_CHAIN.test(s)) continue; // a path, named by its words
     s = s.replace(PAYEE_INPUTS, " ");
     if (!PAYEE_ORDERS.test(s)) s = s.replace(PAYEE_TOKEN, " ");
     if (!PAYEE_PAY.test(s) || !(PAYEE_ADDRESS.test(s) || PAYEE_NAMED.test(s) || (PAYEE_MAILBOX.test(s) && PAYEE_LIGHTNING.test(s)))) continue;
