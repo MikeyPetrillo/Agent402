@@ -77,7 +77,6 @@ const CALLS = {
     F("analytics proxy: fixed ingest and assets hosts, request path", { t: "init" }),
   ],
   "src/skills.js": [P],
-  "src/svm-blockhash-life.js": [F("the public Solana RPC lane, a constant or an operator setting; redirect refused, byte cap, AbortSignal timeout")],
   "src/solana-history-rpc.js": [F("pass-through default; RPC lanes are configuration", { t: "init" })],
   "src/tempo-buyer.js": [
     F("Tempo RPC from configuration"),

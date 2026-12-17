@@ -460,7 +460,6 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
     ["src/response-observation.js", "field names as data: scripts/test-response-contract.js"],
     ["src/payee-proof.js", "payees as data: scripts/test-solana-payee-serve.js"],
     ["src/solana-leaderboard.js", "payees as data: scripts/test-solana-payee-serve.js"],
-    ["src/seller-ads-rules.js", "a seller ad's words at the order: scripts/test-seller-ads.js"],
     ["services/decide/base-planner.js", "the decide plan row: section 4 shape and scripts/test-decide-planner.js"],
   ]);
   const call = /(?<![\w$.])(?:sellerProvided|addSellerProvided|sellerProvidedScreened|listingEnvelope)\(/;
