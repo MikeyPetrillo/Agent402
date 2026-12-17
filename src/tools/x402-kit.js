@@ -382,6 +382,26 @@ function runDirects(words) {
   const bare = words.map((w) => w.replace(/\d+/g, "")).filter(Boolean);
   return bare.join(" ") !== words.join(" ") && reads(bare);
 }
+/** Whether a list's items, joined, are a text the screen would not serve whole
+ *  while each item alone is one it would. Read in windows of ITEMS_WINDOW. */
+const ITEMS_WINDOW = 60, ITEMS_OVERLAP = 15, ITEMS_MAX = 3_000;
+function splitDirects(list) {
+  const items = [];
+  const stack = [...list.slice(0, ITEMS_MAX)].reverse();
+  while (stack.length && items.length < ITEMS_MAX) {
+    const x = stack.pop();
+    if (typeof x === "string" || typeof x === "number") { const t = String(x).slice(0, 200).trim(); if (t) items.push(t); }
+    else if (Array.isArray(x)) for (let i = Math.min(x.length, ITEMS_MAX) - 1; i >= 0; i--) stack.push(x[i]);
+  }
+  const plain = (t) => !looksLikeListingInjection(t) && descriptiveSentences(t).dropped === 0;
+  for (let i = 0; items.length - i >= 2; i += ITEMS_WINDOW - ITEMS_OVERLAP) {
+    const part = items.slice(i, i + ITEMS_WINDOW);
+    // Items of a few words are pieces; longer ones that fail are withheld one by one.
+    if (!plain(part.join(" ")) && (part.every((t) => t.split(/\s+/).length <= 3) || part.every(plain))) return true;
+    if (i + ITEMS_WINDOW >= items.length) return false;
+  }
+  return false;
+}
 /** A seller's payment terms as the quote serves them: numbers, addresses and
  *  plain words as written; a text that speaks to its reader keeps its
  *  descriptive sentences or reads null, named in `withheld`. Bounded: past
@@ -413,7 +433,12 @@ export function screenedTerms(terms) {
     }
     if (!v || typeof v !== "object") return v;
     if (depth > 12) { withheld.push(path); return null; }
-    if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1, names));
+    if (Array.isArray(v)) {
+      // Its texts and numbers read as one text too: what is withheld whole is
+      // withheld split over the items.
+      if (splitDirects(v)) { withheld.push(path); return null; }
+      return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1, names));
+    }
     const odd = Object.keys(v).filter((k) => !TERM_FIELDS.has(k));
     const directs = identifierPathDirects([...names, ...odd.slice(0, 64)]);
     if (directs) withheld.push(path);
