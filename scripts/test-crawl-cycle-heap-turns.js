@@ -62,7 +62,7 @@ import { fileURLToPath } from "node:url";
 import v8 from "node:v8";
 import { PerformanceObserver } from "node:perf_hooks";
 import { ownStoreEnv } from "./lib/own-stores.js";
-import { bound, collectorMeter, freshBound, oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { bound, collectorMeter, freshBound, oursMs, OURS_READING, threadCpuMs } from "./lib/ours-clock.js";
 import { buildRoutePerfFixture } from "./lib/route-perf-fixture.js";
 
 const MB = 1024 * 1024;
@@ -281,15 +281,18 @@ const epochOf = (t) => performance.timeOrigin + t + shift;
 const gcs = []; // { at, ms, kind }
 const gcObserver = new PerformanceObserver((list) => { for (const e of list.getEntries()) gcs.push({ at: e.startTime, ms: e.duration, kind: e.detail?.kind }); });
 gcObserver.observe({ entryTypes: ["gc"] });
-const turns = []; // { phase, from, to, ms, wall, named, jobs }
+const turns = []; // { phase, from, to, ms, wall, cpu, named, jobs }
 let phase = "setup", recording = false;
 {
-  let last = performance.now(), lastOurs = oursMs();
+  // Each turn's thread CPU is printed beside its reading: a turn whose CPU and
+  // sample count are both far under its length is the host stopping the process
+  // or a blocking wait, not work of ours to slice (a CI runner read an 81 ms turn of 37 samples).
+  let last = performance.now(), lastOurs = oursMs(), lastCpu = threadCpuMs();
   const iv = setInterval(() => {
-    const now = performance.now(), c = oursMs();
+    const now = performance.now(), c = oursMs(), cpu = threadCpuMs();
     const wall = now - last, ms = Math.min(wall, c - lastOurs);
-    if (recording && ms >= TURN_NOTE_MS) turns.push({ phase, from: last, to: now, ms, wall, named: turnsDuring(epochOf(last), epochOf(now), 4), jobs: jobsDuring(epochOf(last), epochOf(now)) });
-    last = now; lastOurs = c;
+    if (recording && ms >= TURN_NOTE_MS) turns.push({ phase, from: last, to: now, ms, wall, cpu: cpu - lastCpu, named: turnsDuring(epochOf(last), epochOf(now), 4), jobs: jobsDuring(epochOf(last), epochOf(now)) });
+    last = now; lastOurs = c; lastCpu = cpu;
   }, 1);
   iv.unref();
 }
@@ -546,7 +549,7 @@ const ranked = [...turns].sort((a, b) => b.ms - a.ms);
 log(`# turns of ${TURN_NOTE_MS} ms or more: ${turns.length}; the longest ${Math.min(ranked.length, Number(process.env.CRAWL_HEAP_RANK || 25))}:`);
 for (const t of ranked.slice(0, Number(process.env.CRAWL_HEAP_RANK || 25))) {
   const f = frames ? frames(t) : null;
-  log(`#   ${t.ms.toFixed(0)} ms (collector ${t.gc.toFixed(0)} ms: ${t.sampled.toFixed(0)} ms sampled of ${t.samples} samples, ${t.paused.toFixed(0)} ms reported${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
+  log(`#   ${t.ms.toFixed(0)} ms (CPU ${t.cpu.toFixed(0)} ms; collector ${t.gc.toFixed(0)} ms: ${t.sampled.toFixed(0)} ms sampled of ${t.samples} samples, ${t.paused.toFixed(0)} ms reported${t.marking ? ", while marking" : ""}) | ${t.phase} | named: ${t.named.join(", ") || "nothing"}${f ? ` | in: ${f.own} | leaf: ${f.leaf}` : ""}`);
 }
 // Grouped: which stretch, how often, how long at most.
 {
@@ -590,7 +593,7 @@ for (const label of phaseHeap.map((p) => p.label)) {
 log(`# naming bars: ${namedBars.map((b) => `${b.label} ${b.ms} ms (baseline ${b.baselineMs.toFixed(1)} ms)`).join("; ")}`);
 ok(namedBars.length > 0 && namedBars.every((b) => b.ms >= NAMED_FLOOR_MS), `every phase's naming bar is at least the ${NAMED_FLOOR_MS} ms floor`);
 const unnamed = ours.filter((t) => t.ms - t.gc >= t.namedMs && !t.named.length && !/^readers/.test(t.phase) && (/^(crawl cycle|discovery)/.test(t.phase) || !t.jobs.length));
-ok(unnamed.length === 0, `every turn past its phase's naming bar (${minOf(namedBars.map((b) => b.ms))} to ${maxOf(namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the collector (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
+ok(unnamed.length === 0, `every turn past its phase's naming bar (${minOf(namedBars.map((b) => b.ms))} to ${maxOf(namedBars.map((b) => b.ms))} ms) of our own work names a span or its job (${unnamed.length} did not${unnamed[0] ? `; first: ${(unnamed[0].ms - unnamed[0].gc).toFixed(0)} ms less the collector, ${unnamed[0].cpu.toFixed(0)} ms of thread CPU, ${unnamed[0].samples} samples (read ${unnamed[0].ms.toFixed(0)} ms${unnamed[0].marking ? ", while marking" : ""}) in ${unnamed[0].phase}, bar ${unnamed[0].namedMs} ms` : ""})`);
 // The walk and parse spans name no seller: a count or a kind only (the
 // manifest passes' span is named with the host, as scripts/test-loop-lag.js pins).
 const names = turns.flatMap((t) => t.named).filter((x) => !x.startsWith("crawl-manifest-passes ")).join(" ");
