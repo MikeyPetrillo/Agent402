@@ -539,6 +539,8 @@ h1 { text-wrap: balance; }
 h1, h2, h3, h4 { line-height: 1.25; }
 body { text-wrap-style: auto; }
 h1, th, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
+/* On a phone a section heading balances too, so its last word is not left alone. */
+@media (max-width: 600px) { h2, h3 { text-wrap-style: balance; } }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
    reading measure instead of a narrow pixel cap beside empty space; a short
    label, chip or link never breaks inside itself; a row of links or tags wraps
