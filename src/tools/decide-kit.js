@@ -518,7 +518,7 @@ function hostWord(word) {
     if (scheme && new URL(word).hostname) return true;
   } catch { if (web) return true; }
   if (web) return true;
-  if (/^\[?[0-9a-f:.]*::?[0-9a-f:.]*\]?$/i.test(word) && word.split(":").length > 3) return true; // an IPv6 literal
+  if (/^\[?[0-9a-f:.]*\]?$/i.test(word) && word.split(":").length > 3) return true; // an IPv6 literal (three colons or more)
   if (/^[\d.,:%+-]*$/.test(word) && !/^\d+(?:\.\d+){3}(?::\d+)?$/.test(word)) return false; // a number, a time
   try { return /\.[^.\d][^.]+\.?$|^\d+(?:\.\d+){3}$/.test(new URL(`https://${word.replace(/^[a-z]+:|^[\\/]+/i, "")}`).hostname); } catch { return false; }
 }
