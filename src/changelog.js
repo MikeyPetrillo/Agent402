@@ -104,6 +104,14 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-17",
+    title: "Fewer pauses, one page width",
+    items: [
+      "Operations: Memory held outside the JavaScript heap (fetched bodies, typed arrays) counts toward the heap's growth limit instead of starting a full collection each 64 MB, so background reads cause fewer pauses. `GC_EXTERNAL_LIMIT=off` keeps the engine's default.",
+      "Site: The memory, contribute, quickstart, accessibility, how-to-pay, speech, learn, workflows, transparency and integration pages use the same column width as the rest of the site.",
+    ],
+  },
+  {
+    date: "2026-12-17",
     title: "Bounded answers in the model provider",
     items: [
       "Packages: agent402-model-provider 0.9.5 bounds two reads of the local proxy on the Responses wire with custom tools: a JSON answer past 96 MB is refused as it arrives, and a stream whose one event passes 16 million characters is stopped. Every stream now waits for a slow client instead of holding the answer in memory.",

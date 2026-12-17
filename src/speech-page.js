@@ -185,7 +185,7 @@ ${section("voices", `
   ${eyebrow("02 / VOICES AND FORMATS")}
   ${h2("Ten standard names, and a longer list.")}
   ${p(`The ${VOICES.size} standard voice names work on every tier. On ${listAnd(ttsRows.filter((r) => r.tier.provider === "elevenlabs").map((r) => code(r.def.route.split(" ")[1])))} each name is its own voice, listed here; on the lite tier each maps to the nearest voice of its model and the answer names it.`)}
-  <div class="sp-2col" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start;max-width:820px;">
+  <div class="sp-2col" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start;max-width:var(--measure);">
     <div>
       ${table(["standard name", "speaks as"], voiceRows, "sp-scroll sp-fit")}
     </div>
@@ -265,7 +265,7 @@ ${section("pay", `
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Hear it, then read it back.", true)}
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:540px;">One wallet pays the speech tools and the other 500+ tools in the catalog on the same 402.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:var(--measure);">One wallet pays the speech tools and the other 500+ tools in the catalog on the same 402.</p>
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/how-to-pay">How to pay →</a>
         <a class="btn btn-secondary on-panel" href="/tools/category/ai">Every speech tool</a>

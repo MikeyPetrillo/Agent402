@@ -832,7 +832,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   @media (max-width:600px){ .tp-links { grid-template-columns:minmax(0,1fr); } }
   .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; text-wrap:balance; }
   .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:var(--sp-0h) var(--sp-2); font-family:var(--font-mono); vertical-align:middle; }
-  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:var(--sp-4h); }
+  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:var(--measure); padding-left:var(--sp-4h); }
   .tp-facts li { margin-bottom:var(--sp-1); }
   .tp-meta { display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4h); color:var(--faint); font-size:var(--fs-sm); font-family:var(--font-mono); margin-top:var(--sp-2); }
   .tp-meta > span { white-space:nowrap; }
@@ -1145,14 +1145,14 @@ export function faqPage(baseUrl) {
 
   const FAQ_CSS = `
   .fq-item { border-bottom:1px solid var(--hairline); }
-  .fq-group { max-width:900px; margin:0 0 var(--sp-7); }
+  .fq-group { max-width:var(--measure); margin:0 0 var(--sp-7); }
   .fq-group h2 { padding-bottom:var(--sp-1); border-bottom:1px solid var(--hairline); }
   .fq-item > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:var(--sp-4); padding:var(--sp-4h) 0; font-family:var(--font-body); font-weight:800; font-size:var(--fs-lg); line-height:1.3; color:var(--ink); }
   .fq-item > summary::-webkit-details-marker { display:none; }
   .fq-mark { font-family:var(--font-mono); font-weight:400; font-size:var(--fs-xl); line-height:1; color:var(--accent); flex:none; transition:transform var(--dur-fast) ease; display:inline-block; }
   .fq-item[open] .fq-mark { transform:rotate(45deg); }
   @media (prefers-reduced-motion:reduce){ .fq-mark { transition:none; } }
-  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 var(--sp-5); max-width:760px; }
+  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 var(--sp-5); max-width:var(--measure); }
   .fq-item a { color:var(--accent); }
   .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-sm); }
   .fq-item code a { color:var(--accent-lit); }

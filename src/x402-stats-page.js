@@ -118,7 +118,7 @@ const STATS_CSS = `
 .xs-tiles div{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-4) var(--sp-4h);min-width:0;}
 .xs-tiles dt{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-1);}
 .xs-tiles dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--ink);font-variant-numeric:tabular-nums;}
-.xs-tw{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);max-width:900px;}
+.xs-tw{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);max-width:var(--measure);}
 .xs-table{border-collapse:collapse;width:100%;font-size:var(--fs-md);}
 .xs-table th{font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);text-align:left;padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--hairline);white-space:nowrap;}
 .xs-table td{padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--hairline);color:var(--ink);}

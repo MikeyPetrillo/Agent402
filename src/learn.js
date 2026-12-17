@@ -363,7 +363,7 @@ export const learnBySlug = (slug) => LEARN.find((l) => l.slug === slug) || null;
 export const LEARN_BY_GLOSSARY_ID = Object.fromEntries(LEARN.map((l) => [l.glossary, l.slug]));
 
 const LEARN_CSS = `
-.lp-body{max-width:780px}
+.lp-body{max-width:var(--measure)}
 .lp-body p,.lp-body li{font-size:var(--fs-lg);line-height:1.7;color:var(--muted)}
 .lp-body p{margin:0 0 var(--sp-4)}
 .lp-body ul,.lp-body ol{padding-left:var(--sp-5);margin:0 0 var(--sp-4h)}
@@ -411,7 +411,7 @@ export function learnPage(baseUrl, slug) {
   const body = `
   <article class="ml-col ml-col-1000">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:860px;">${esc(l.term)}</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">${esc(l.term)}</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(l.summary)}</p>
     ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure);">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
     <div class="lp-body">

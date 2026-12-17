@@ -9,6 +9,17 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-16
 
+### 2026-12-17 (Fewer pauses, one page width)
+Operations:
+- Memory held outside the JavaScript heap (fetched bodies, typed arrays)
+  counts toward the heap's growth limit instead of starting a full collection
+  each 64 MB, so background reads cause fewer pauses. `GC_EXTERNAL_LIMIT=off`
+  keeps the engine's default.
+Site:
+- The memory, contribute, quickstart, accessibility, how-to-pay, speech,
+  learn, workflows, transparency and integration pages use the same column
+  width as the rest of the site.
+
 ### 2026-12-17 (Bounded answers in the model provider)
 Packages:
 - agent402-model-provider 0.9.5 bounds two reads of the local proxy on the

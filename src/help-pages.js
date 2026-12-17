@@ -24,7 +24,7 @@ const header = (crumbNav, h1, lede) => `
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbNav}
-    <h1 class="ml-h1-display" style="max-width:900px;">${esc(h1)}</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">${esc(h1)}</h1>
     <p style="${P}margin:0;">${lede}</p>
   </div>
 </header>`;

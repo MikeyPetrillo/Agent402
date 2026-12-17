@@ -28,7 +28,7 @@ const PROBE_PRICE = "$0.001";
 const X402_TEST_CSS = `
 .xt-head{border-bottom:1px solid var(--hairline);}
 .xt-head-in{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);}
-.xt-h1{color:var(--ink);max-width:900px}
+.xt-h1{color:var(--ink);max-width:var(--measure)}
 .xt-lede{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;}
 .xt-sec{max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;}
 .xt-sec.xt-sec-first{padding-top:var(--sp-7);}
@@ -37,14 +37,14 @@ const X402_TEST_CSS = `
 .xt-p{font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-4h);}
 .xt-sec .ml-code{margin:0 0 var(--sp-4h);}
 .xt-tw{overflow-x:auto;}
-.xt-table{border-collapse:collapse;width:100%;max-width:960px;}
+.xt-table{border-collapse:collapse;width:100%;max-width:var(--measure);}
 .xt-reason{padding:var(--sp-2) var(--sp-3h) var(--sp-2) 0;vertical-align:top;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);white-space:nowrap;}
 .xt-means{padding:var(--sp-2) 0;vertical-align:top;font-size:var(--fs-base);line-height:1.6;color:var(--muted);}
 .xt-links{display:flex;gap:var(--sp-4h);flex-wrap:wrap;margin-bottom:var(--sp-2);}
 .xt-link{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);}
 .xt-cta{background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);border-radius:var(--radius);}
 .xt-cta-h2{font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);}
-.xt-cta-p{font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:640px;}
+.xt-cta-p{font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);}
 .xt-cta-acts{display:flex;gap:var(--sp-3);flex-wrap:wrap;}
 @media (max-width:600px){.xt-head-in,.xt-sec,.xt-sec.xt-sec-last{padding-left:var(--sp-4);padding-right:var(--sp-4);}}
 `;

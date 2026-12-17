@@ -68,7 +68,7 @@ export function companyPage(baseUrl) {
 <section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
   <div class="co-2col" style="display:grid;grid-template-columns:220px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);">
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">Contact</h2>
-    <div><table class="co-contacts" style="border-collapse:collapse;max-width:820px;margin:0 0 var(--sp-3h);"><tbody>${contacts.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>
+    <div><table class="co-contacts" style="border-collapse:collapse;max-width:var(--measure);margin:0 0 var(--sp-3h);"><tbody>${contacts.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>
     <p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">Updates and quick questions: <a href="https://x.com/Agent402Tools" rel="noopener" style="color:var(--ink);">@Agent402Tools</a>; bugs and contributions: <a href="${REPO_URL}" rel="noopener" style="color:var(--ink);">the repository</a>.</p>
     <div class="co-links" style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;">${[["/support", "Support"], ["/refunds", "Refunds"], ["/trust", "Trust"], ["/press", "Press kit"], ["https://havok.holdings", "havok.holdings"], [REPO_URL, "Source"], ["https://x.com/Agent402Tools", "X"]].map(([href, label]) => `<a href="${esc(href)}" style="display:inline-flex;align-items:flex-end;min-height:24px;min-width:24px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);">${esc(label)} →</a>`).join("")}</div></div>
   </div>
@@ -80,7 +80,7 @@ export function companyPage(baseUrl) {
   <div class="co-2col" style="display:grid;grid-template-columns:220px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);">
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">Official packages</h2>
     <div><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${esc(OFFICIAL_SENTENCE)}</p>
-    <table class="co-contacts co-official" style="border-collapse:collapse;max-width:820px;margin:0 0 var(--sp-3h);"><tbody>${officialSurfacesRows().map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>
+    <table class="co-contacts co-official" style="border-collapse:collapse;max-width:var(--measure);margin:0 0 var(--sp-3h);"><tbody>${officialSurfacesRows().map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody></table>
     <p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${OFFICIAL_EARLIER_NOTE_HTML}</p>
     <div class="co-links" style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;"><a href="${OFFICIAL_DATA_PATH}" style="display:inline-flex;align-items:flex-end;min-height:24px;min-width:24px;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);">The list as data →</a></div></div>
   </div>
@@ -90,9 +90,9 @@ export function companyPage(baseUrl) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Havok Holdings LLC, the company behind Agent402.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Havok Holdings LLC, the company behind Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3);">Agent402.Tools, the payment and trust layer for agentic commerce, is built and operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">${LEGAL_ENTITY_NAME}</a> (formerly ${FORMER_LEGAL_NAME}), a North Carolina company.</p>
-<p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
+<p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">We run the hosted service at agent402.tools, publish the server under AGPL-3.0 and the client packages under MIT, and settle paid calls on public blockchains, or by card through Stripe.</p>
   </div>
 </header>
 ${row("What we sell", `Per-call tools and metered models to AI agents, paid in USDC over ${mppOffered() ? "x402 and MPP" : "x402"}. Finished, cited reports (${esc(usd0(lo))} to ${esc(usd0(hi))}) and monitors (${esc(monUsd)} a month) to people, by card. An open-source pay-per-crawl gate, the tollbooth, for site owners who want to charge crawlers and agents for their content.`, [["/reports", "Reports"], ["/pricing", "Pricing"], ["/wholesale", "Wholesale"], ["/tollbooth", "Tollbooth"]])}

@@ -50,7 +50,7 @@ export function withSponsoredDate(html, { env = process.env, today = new Date().
 }
 
 const CSS = `
-.sl-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.sl-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .sl-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 var(--sp-3h);color:var(--ink)}
 .sl-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .sl-body p,.sl-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}

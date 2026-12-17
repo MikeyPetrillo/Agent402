@@ -122,7 +122,7 @@ const SEARCH_CSS = `
 .sp-form{display:flex;gap:var(--sp-2);flex-wrap:wrap;align-items:flex-end;max-width:820px;margin:0;}
 .sp-form label{flex:1 0 100%;font-size:var(--fs-sm);font-weight:500;color:var(--ink);}
 .sp-form input{flex:1 1 280px;min-width:0;font-family:var(--font-body);font-size:var(--fs-md);padding:var(--sp-3) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--card);color:var(--ink);}
-.sp-group{margin:var(--sp-7) 0 0;max-width:900px;}
+.sp-group{margin:var(--sp-7) 0 0;max-width:var(--measure);}
 .sp-group h2{font-size:var(--fs-xl);font-weight:700;margin:0 0 var(--sp-1);padding-bottom:var(--sp-2);border-bottom:1px solid var(--hairline);color:var(--ink);}
 .sp-list{list-style:none;margin:0;padding:0;}
 .sp-list li{padding:var(--sp-4) 0;border-bottom:1px solid var(--hairline);}

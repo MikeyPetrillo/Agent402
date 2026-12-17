@@ -14,6 +14,19 @@ const on = (v) => /^(1|true|yes|on)$/i.test((v || "").trim());
 if (on(process.env.DECIDE_MODE)) {
   const { boot } = await import("./services/decide/server.js");
   await boot().catch((e) => { console.error("[decide] boot failed:", e); process.exit(1); });
+} else if (on(process.env.WORKER_MODE)) {
+  await import("./worker/server.js");
 } else {
-  await import(on(process.env.WORKER_MODE) ? "./worker/server.js" : "./src/server.js");
+  // Memory held outside the JavaScript heap (fetched bodies, typed arrays)
+  // starts a full collection each time it grows 64 MB past the last one, with
+  // gigabytes of heap still free: on a heap of 2 to 3 GB the crawl set off
+  // several a minute, and their marking held the event loop a second at a
+  // time. With this flag that memory counts toward the heap's own growth
+  // limit instead. GC_EXTERNAL_LIMIT=off leaves the engine's default.
+  // Measured by scripts/test-gc-external-limit.js.
+  if ((process.env.GC_EXTERNAL_LIMIT || "").trim().toLowerCase() !== "off") {
+    const { setFlagsFromString } = await import("node:v8");
+    setFlagsFromString("--external-memory-accounted-in-global-limit");
+  }
+  await import("./src/server.js");
 }

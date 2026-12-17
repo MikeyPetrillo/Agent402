@@ -182,7 +182,7 @@ ${startHere}
   </div>
 </section>
 
-<section id="faq" style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+<section id="faq" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">${startHere ? "05" : "04"} / QUESTIONS</div>
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-6);color:var(--ink);">Questions people and agents ask.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>

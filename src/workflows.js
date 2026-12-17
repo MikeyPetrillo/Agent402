@@ -113,7 +113,7 @@ export function workflowsPage(baseUrl, catalog = {}) {
   }).join("\n");
 
   const extraCss = `
-.wf-wrap{max-width:960px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.wf-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .wf-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
 .wf-intro{max-width:var(--measure);font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
 .wf-grid{display:flex;flex-direction:column;gap:var(--sp-4h);margin-bottom:var(--sp-7)}

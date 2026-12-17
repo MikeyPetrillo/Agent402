@@ -3018,7 +3018,7 @@ ${sepRowCss(".sk-flagship-tools", 6, { balance: true })}
 .sk-scroll table { min-width:640px; }
 .sk-h1 { font-size:var(--fs-3xl); }
 @media (max-width:640px){ .sk-h1 { font-size:var(--fs-2xl); line-height:1.1 !important; } }
-.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:var(--sp-4h) var(--sp-4h); margin:var(--sp-5) 0 0; max-width:720px;border-radius:var(--radius); }
+.sk-buy { border:1px solid var(--hairline); background:var(--card); padding:var(--sp-4h) var(--sp-4h); margin:var(--sp-5) 0 0; max-width:var(--measure);border-radius:var(--radius); }
 .sk-buy-head { display:flex; align-items:baseline; gap:var(--sp-2); flex-wrap:wrap; }
 .sk-buy-price { font-family:var(--font-mono); font-size:var(--fs-2xl); font-weight:700; color:var(--accent); }
 .sk-buy-unit { color:var(--muted); font-size:var(--fs-md); }
@@ -3212,7 +3212,7 @@ export function skillsIndex(baseUrl) {
   </div>
 </section>
 
-<section style="max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-5);color:var(--ink);">About skill packs.</h2>
   <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
 </section>
@@ -3221,7 +3221,7 @@ export function skillsIndex(baseUrl) {
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);">Run a pack from your agent</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:520px;">Connect the MCP server or call the route directly: describe the job and the pack runs the sequence.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Connect the MCP server or call the route directly: describe the job and the pack runs the sequence.</p>
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel ml-cta" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel ml-cta" href="/tools">Single tools</a>

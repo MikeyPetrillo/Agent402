@@ -47,7 +47,7 @@ export function pressPage(baseUrl, { mpp = mppOffered() } = {}) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Press kit.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Press kit.</h1>
     <p class="ml-measure" style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;">${esc(leadSentence({ mpp, receipts: receiptsServed() }))} ${esc(SUPPORT_LINE)} It is built and operated by <a href="/company" style="color:var(--ink);">${esc(COMPANY_NAME)}</a>.</p>
   </div>
 </header>

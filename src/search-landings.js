@@ -44,10 +44,10 @@ export const CLAUDE_FILINGS_PATH = "/sec-filings-and-crypto-stats-for-claude";
 export const SEARCH_LANDING_PATHS = ["/pay-per-call-api", "/paid-mcp-tools", "/compare", INSIDER_TRADES_PATH, CRYPTO_HISTORY_STATS_PATH, CLAUDE_FILINGS_PATH];
 
 const CSS = `
-.sl-wrap{max-width:900px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8)}
+.sl-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8)}
 .sl-lead{color:var(--ink);font-size:var(--fs-lg);line-height:1.6;margin:0 0 var(--sp-6);max-width:var(--measure)}
 .sl-wrap h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-3)}
-.sl-wrap p,.sl-wrap li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;max-width:760px}
+.sl-wrap p,.sl-wrap li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;max-width:var(--measure)}
 .sl-wrap p{margin:0 0 var(--sp-3h)}
 .sl-wrap li{margin:0 0 var(--sp-2)}
 .sl-wrap ol,.sl-wrap ul{padding-left:var(--sp-5);margin:0 0 var(--sp-3h)}
