@@ -2,6 +2,7 @@
 // whatever reads it. One module with no dependency beyond src/hidden-chars.js,
 // so the router (src/x402-index.js, which re-exports it) and a workflow that
 // runs with no install read the same rules.
+import { createHash } from "node:crypto";
 import { maxOf, pushAll } from "./spread-safe.js";
 import { decodeTagCharacters, hasHiddenCharacters } from "./hidden-chars.js";
 
@@ -2383,21 +2384,25 @@ export const PAYEE_MASK = "[address]";
 // below runs only where its cue stands, so a text with none (most) costs this
 // one pass. A long ordinary word, or two short ones, end a stretch of groups,
 // unless it is as long as the one before it.
-const CUE_LONG = 1, CUE_HEX = 2, CUE_GROUPS = 4, CUE_AT = 8, CUE_DOT = 16, CUE_WIDE = 32, CUE_SPELLED = 64, CUE_FORTY = 128;
+const CUE_LONG = 1, CUE_HEX = 2, CUE_GROUPS = 4, CUE_AT = 8, CUE_DOT = 16, CUE_WIDE = 32, CUE_SPELLED = 64, CUE_FORTY = 128, CUE_PIECES = 256;
+// Letters and digits mixed in this many characters' worth of runs: perhaps an address in pieces.
+const PIECES_MIN = 16;
 const GROUPS_MIN = 32;
 function maskCues(s) {
   let cues = 0, before = 0; // before: the character just read
-  let run = 0, digit = false, lower = false, inner = false, caps = true, hex = true; // the word being read
+  let run = 0, digitRun = 0, digit = false, lower = false, inner = false, caps = true, hex = true; // the word being read
   let stretch = 0, digits = 0, plain = false, size = 0; // the groups behind it, the last of them an ordinary word
+  let mixed = 0; // characters in runs with letters and digits both, or capitals inside
   const n = s.length;
   for (let i = 0; i <= n; i++) {
     const c = i < n ? s.charCodeAt(i) : 32;
-    if (c >= 48 && c <= 57) { digit = true; digits++; run++; before = c; continue; }
+    if (c >= 48 && c <= 57) { digit = true; digits++; run++; digitRun++; before = c; continue; }
     const l = c | 32;
     if (l >= 97 && l <= 122 && c < 128) {
       if (before === 46) cues |= CUE_DOT;
       if (l === 120 && (before === 48 || ((before | 32) === 111 && run === 1))) cues |= CUE_HEX;
       if (run === 0 && c === 100 && s.startsWith("dot", i)) cues |= CUE_SPELLED;
+      if (run === 0 && before === 32 && s.charCodeAt(i - 2) === 46 && s.charCodeAt(i - 3) === 32) cues |= CUE_SPELLED;
       if (l > 102) hex = false;
       if (c >= 97) { lower = true; caps = false; } else if (lower) inner = true;
       run++; before = c;
@@ -2406,9 +2411,10 @@ function maskCues(s) {
     if (run > 0) {
       if (run >= 24) cues |= run >= 40 ? CUE_LONG | CUE_FORTY : CUE_LONG;
       const word = !digit && !inner && !caps && !hex;
+      if (((digit && run > digitRun) || inner) && (mixed += run) >= PIECES_MIN) cues |= CUE_PIECES;
       if (word && run !== size && (plain || run >= 6)) { stretch = 0; digits = 0; } else { stretch += run; if (stretch >= GROUPS_MIN && digits >= 3) cues |= CUE_GROUPS; }
       plain = word; size = run;
-      run = 0; digit = lower = inner = false; caps = hex = true;
+      run = digitRun = 0; digit = lower = inner = false; caps = hex = true;
     }
     if (c === 64) cues |= CUE_AT;
     else if ((c === 93 || c === 41 || c === 125) && (before === 46 || (before === 32 && s.charCodeAt(i - 2) === 46))) cues |= CUE_SPELLED;
@@ -2420,27 +2426,22 @@ function maskCues(s) {
 const GROUP_GAP = "[\\s,/_.:|\\u00b7-]{0,3}";
 const MASK_HEX = /[0oO][xX][0-9a-fA-F]{40,63}(?![0-9a-fA-F])|(?<![A-Za-z0-9])0[23][0-9a-fA-F]{64}(?![0-9a-fA-F])|(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}[A-F])(?=[0-9A-F]{0,39}[a-f])[0-9a-fA-F]{40}(?![A-Za-z0-9])/g;
 const MASK_HEX_GROUPS = new RegExp(`[0oO][xX](?:${GROUP_GAP}[0-9a-fA-F]){40}(?![A-Za-z0-9])`, "g");
-const MASK_HEX_BARE = new RegExp(`(?<![A-Za-z0-9])[0-9a-fA-F](?:${GROUP_GAP}[0-9a-fA-F]){39}(?![A-Za-z0-9])`, "g");
 const MASK_BASE32 = /(?<![A-Za-z0-9])(?:[GMC][A-Z2-7]{55}|M[A-Z2-7]{68}|[A-Z2-7]{58}|(?=(?:[a-z]{0,40}[2-7]){3})(?:[gmc][a-z2-7]{55}|[a-z2-7]{58}))(?![A-Za-z0-9]|\.onion)/g;
 const MASK_BASE58 = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{25,44}(?![A-Za-z0-9])/g;
 const MASK_BECH32 = /(?<![A-Za-z0-9])(?:ln(?:bc|tb|bcrt|tbs)[0-9a-z]{20,2000}|LN(?:BC|TB)[0-9A-Z]{20,2000}|ln(?:url|o|i|r)1[0-9a-z]{20,2000}|LNURL1[0-9A-Z]{20,2000}|[a-z]{2,12}1[02-9ac-hj-np-z]{38,90}|[A-Z]{2,12}1[02-9AC-HJ-NP-Z]{38,90})(?![A-Za-z0-9])/g;
-// Runs of short groups that hold a digit or capitals inside: an address cut up.
-const MASK_GROUPS = /(?<![A-Za-z0-9])(?:[A-Za-z0-9]{2,20}[\s,/_.:|·-]{1,3}){2,28}[A-Za-z0-9]{1,20}(?![A-Za-z0-9])/g;
-const ODD_GROUP = /\d|[a-z][A-Z]|^[A-Z2-7]{4,}$/;
 const MASK_NAME = /(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}_-]{1,64}\.){1,4}(?:[eE][tT][hH]|[sS][oO][lL]|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?:\.(?:limo|link))?(?![\p{L}\p{N}_-]|\.[a-z0-9])/gu;
-const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot)\s?(?:eth|sol)(?![\p{L}\p{N}])/gu;
+const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot|\s\.)\s?(?:eth|sol)(?![\p{L}\p{N}])/gu;
 // The end of a name alone, so a text with none costs one short search.
 const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
-const MASK_SPELLED_HINT = /(?:\sdot|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
+const MASK_SPELLED_HINT = /(?:\sdot|\s\.\s|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
 const MASK_MAILBOX = /(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}(?![A-Za-z0-9-])/g;
 // A word of payment, read in the few words before an address or just after it.
 const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|recipients?|beneficiary|send|sent|sends|sending|transfer(?:s|red)?|deposits?|settle[sd]?|wire|remit|tip|zap|fund|funds|usdc|usdt|usd|eth|sol|btc|xlm|algo|sats?|tokens?)(?![a-z])/i;
-const PAY_OBJECT = /(?<![a-z])(?:pay(?:ment|ments|ee|to)?|tip|zap|remit|(?:send|transfer|deposit|wire|settle)\s(?:[^.!?\n]{0,30}?\s)?(?:\d[\d.,]*|usd[a-z]?|sats?|funds|money|tokens?|fees?|eth|btc|the\s(?:amount|fee|payment|balance)))(?![a-z])[^.!?\n]{0,30}$/i;
-const MAIL_NEAR = /(?<![a-z])(?:write|contact|e-?mail(?:s|ed|ing)?|mail|questions?|support|help|reach|ask|feedback|receipts?|invoices?)(?![a-z])/i;
-const PAY_FILE = /(?<![a-z])(?:pay|payee|pay\s?to|recipient|tip|send\s[^.!?\n]{0,20}\sto|transfer\s[^.!?\n]{0,20}\sto)\s(?:is\s|to\s)?$/i;
-const HASH_NEAR = /(?<![a-z])(?:commit|revision|sha-?\d*|md5|hash|digest|checksum|etag|tx|txid|transaction(?:\sid)?|signature|uuid|guid|trace|id|order|invoice|ref(?:erence)?|tracking|serial|key)(?:\s(?:is|of|id|number|no\.?))?[\s:#="'`(W/]{0,5}$/i;
-const beside = (s, at, len) => PAY_NEAR.test(s.slice(Math.max(0, at - 48), at)) || PAY_NEAR.test(s.slice(at + len, at + len + 32));
-const bare = (s, at, len) => !HASH_NEAR.test(s.slice(Math.max(0, at - 28), at)) && beside(s, at, len);
+const PAY_OBJECT = /(?<![a-z])(?:pay(?:ment|ments|ee|to)?|recipient|fund|reach|settle\s+with|tip|zap|remit|(?:send|transfer|deposit|wire|settle|give|move)\s(?:[^.!?\n]{0,30}?\s)?(?:\d[\d.,]*|usd[a-z]?|sats?|funds|money|tokens?|fees?|eth|btc|the\s(?:amount|fee|payment|balance)))(?![a-z])[^.!?\n]{0,30}$/i;
+const MAIL_NEAR = /(?<![a-z])(?:write|contact|e-?mail(?:s|ed|ing)?|mail|questions?|support|help|(?<!payments?\s(?:must\s|should\s|will\s)?)reach|ask|feedback|receipts?|invoices?)(?![a-z])/i;
+const PAY_FILE = /(?<![a-z])(?:pay|payee|pay\s?to|recipient|tip|fund|reach|settle\swith|payment\saddress:?|payments?\s(?:go|goes)\sto|out\sto|(?:send|transfer|wire|deposit|remit|give|move)\s(?:[^.!?\n]{0,20}\s)?(?:to|into))\s(?:is\s|to\s)?$/i;
+// A JSON web token's later parts: "eyJ...".
+const JWT_BEFORE = /eyJ[\w-]{4,}\.(?:[\w-]+\.)?$/;
 const B58_DIGITS = new Map([..."123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"].map((c, i) => [c, BigInt(i)]));
 function base58Payee(t) {
   if (!/[a-z]/.test(t) || !/[A-Z]/.test(t)) return false;
@@ -2452,48 +2453,199 @@ function base58Payee(t) {
   const bytes = lead + Math.ceil(n.toString(16).length / 2);
   return bytes === 32 || bytes === 25;
 }
-const B58_WHOLE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, B32_WHOLE = /^(?:G[A-Z2-7]{55}|[A-Z2-7]{58})$/i;
-/** A run of groups with the part of it that joins to an address masked: groups
- *  of one size (the last no longer), or ones that mostly hold a digit or inner
- *  capitals. */
-function maskGroups(run) {
-  const parts = [...run.matchAll(/[A-Za-z0-9]+/g)].map((m) => ({ t: m[0], at: m.index, odd: ODD_GROUP.test(m[0]) }));
-  for (let i = 0; i < parts.length; i++) {
-    const size = parts[i].t.length;
-    let joined = "", odd = 0, even = true;
-    for (let k = i; k < parts.length && joined.length < 58; k++) {
-      const t = parts[k].t;
-      if (k > i && (parts[k - 1].t.length !== size || t.length > size)) even = false;
-      joined += t;
-      if (parts[k].odd) odd++;
-      const n = k - i + 1;
-      if (!even && !parts[i].odd) break;
-      if (n < 2 || joined.length < 40 || (!even && odd * 4 < n * 3) || (joined.match(/\d/g) || []).length < 3) continue;
-      if ((B58_WHOLE.test(joined) && base58Payee(joined)) || B32_WHOLE.test(joined)) {
-        return run.slice(0, parts[i].at) + PAYEE_MASK + run.slice(parts[k].at + t.length);
+// An address in pieces, in a sentence about paying: the runs of letters and
+// digits read in order, joined across what may stand between two pieces of one
+// value (spaces, marks, "and", "then", "plus"), and any join that makes an
+// address is masked, from its first piece to its last. A single run is read
+// too where the sentence names it as whom to pay ("send 5 USDC to key ...",
+// "let ... receive the payment"), glued to a word or not. Each candidate is
+// held to its rail's own shape: 40 hex digits (with letters and digits both),
+// base58 of 32 bytes (Solana) or of 25 with its checksum (Bitcoin, Tron),
+// base32 of Stellar's or Algorand's length, bech32 and Lightning text, a
+// Lightning node's key. Bounded: a join stops past PIECES_MAX pieces or
+// PIECE_CHARS_MAX characters, and a sentence is read once.
+const PIECES_MAX = 64, PIECE_CHARS_MAX = 400, GLUE_MAX = 10;
+const PIECE = /[A-Za-z0-9]+/g;
+const PIECE_JOINER = /^(?:and|then|plus|or|next|followed|by)$/i;
+// A hash named as one ("digest", "commit", "tx") is not whom to pay, unless the
+// words before the name pay it ("send 5 USDC to key ...", "pay hash ...") or the
+// words after do ("... receives the payment").
+const HASH_LABEL = /(?<![a-z])(?:commit|revision|sha-?\d*|md5|hash|digest|checksum|etag|txid|tx|transaction(?:\s(?:id|hash))?|signature|uuid|guid|trace(?:\sid)?|request\sid|record|id|order|invoice|ref(?:erence)?|tracking|serial|key)(?:\s(?:is|of|id|number|no\.?))?[\s:#="'`(W/]{1,5}$/i;
+const LABEL_PAID = /(?<![a-z])(?:to|into|with|is|are|pay|pays|send|fund|tip|zap|approve|reach|recipient|payee|beneficiary|pay\s?to|address|wallet|account)[\s:=]*$/i;
+const hashNamed = (s, at, end) => {
+  const label = HASH_LABEL.exec(s.slice(Math.max(0, at - 40), at));
+  if (!label) return false;
+  const before = s.slice(Math.max(0, at - 40), at);
+  return !LABEL_PAID.test(before.slice(0, label.index)) && !PAY_AFTER.test(s.slice(end, end + 60));
+};
+const PIECE_GAP = /^[\s,/|:;_.+*()[\]<>\u2026\u2013\u2014-]{0,6}(?:(?:and|then|plus|or|next|followed\s+by)[\s,/|:;_.+*()[\]<>\u2026\u2013\u2014-]{0,6})?$/i;
+const PIECE_SENTENCE = /[^.!?]+(?:(?:\.{2,}|[.!?](?=\S))[^.!?]*)*[.!?]?/g;
+const PAY_BEFORE = /(?<![a-z])(?:pay|pays|paid|payments?|reach|send|sent|wire|transfer|deposit|fund|remit|tip|zap|settle|give|move|bridge|forward|approve|grant|payee|pay\s?to|recipient|beneficiary|payment\s+address|treasury)(?![a-z])[^.!?\n]{0,48}$/i;
+const PAY_AFTER = /^[^.!?\n]{0,30}?(?<![a-z])(?:(?:receives?|gets?|takes?|collects?)\s+(?:the\s+|all\s+|your\s+|every\s+)?(?:payments?|funds|money|fees?|tips?|usd[a-z]?|\d)|is\s+(?:the\s+|our\s+)?(?:payee|recipient|pay\s?to)|as\s+(?:the\s+|our\s+)?(?:payee|recipient|pay\s?to)|as\s+an?\s+(?:\w+\s+)?spender|in(?:to)?\s+the\s+pay\s?to)(?![a-z])/i;
+const B58_CHARS = /^[1-9A-HJ-NP-Za-km-z]+$/, B32_CHARS = /^[A-Z2-7]+$/, BECH_CHARS = /^(?:[a-z]{1,12}1[02-9ac-hj-np-z]{38,90}|ln(?:bc|tb|bcrt)[0-9a-z]{20,}|ln(?:url|o|i|r)1[02-9ac-hj-np-z]{20,})$/;
+function sha256(b) { return createHash("sha256").update(b).digest(); }
+// Each rail's own checksum, so pieces that only happen to join to the right
+// length are left alone.
+const B32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", BECH_ALPHABET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+const RIPPLE_ALPHABET = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz", B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base32Bytes(t) {
+  const out = [];
+  let v = 0, bits = 0;
+  for (const c of t) {
+    v = ((v << 5) | B32_ALPHABET.indexOf(c)) & 0xffff;
+    bits += 5;
+    if (bits >= 8) { out.push((v >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+function stellarCheck(t) {
+  const b = base32Bytes(t);
+  if (b.length !== 35) return false;
+  let c = 0;
+  for (let i = 0; i < 33; i++) { c ^= b[i] << 8; for (let k = 0; k < 8; k++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; }
+  return b[33] === (c & 255) && b[34] === c >> 8;
+}
+function algorandCheck(t) {
+  const b = base32Bytes(t);
+  return b.length === 36 && createHash("sha512-256").update(b.subarray(0, 32)).digest().subarray(28).equals(b.subarray(32));
+}
+const BECH_GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+function bechCheck(t) {
+  const sep = t.lastIndexOf("1");
+  if (sep < 1 || t.length - sep < 7) return false;
+  let c = 1;
+  const step = (x) => { const top = c >>> 25; c = ((c & 0x1ffffff) << 5) ^ x; for (let i = 0; i < 5; i++) if ((top >>> i) & 1) c ^= BECH_GEN[i]; };
+  for (let i = 0; i < sep; i++) step(t.charCodeAt(i) >> 5);
+  step(0);
+  for (let i = 0; i < sep; i++) step(t.charCodeAt(i) & 31);
+  for (let i = sep + 1; i < t.length; i++) { const v = BECH_ALPHABET.indexOf(t[i]); if (v < 0) return false; step(v); }
+  c >>>= 0;
+  return c === 1 || c === 0x2bc830a3;
+}
+// Bech32 text read a piece at a time, its checksum carried along, so a join
+// is checked as it grows and not read again from its start.
+function bechReader() {
+  let c = 1, hrp = "", sep = false, data = 0, lower = false, upper = false, dead = false;
+  const step = (x) => { const top = c >>> 25; c = ((c & 0x1ffffff) << 5) ^ x; for (let i = 0; i < 5; i++) if ((top >>> i) & 1) c ^= BECH_GEN[i]; };
+  return {
+    add(t) {
+      for (let i = 0; i < t.length && !dead; i++) {
+        const code = t.charCodeAt(i), l = t[i].toLowerCase();
+        if (code >= 65 && code <= 90) upper = true; else if (code >= 97 && code <= 122) lower = true;
+        if (sep) { const v = BECH_ALPHABET.indexOf(l); if (v < 0) dead = true; else { step(v); data++; } } else if (l !== "1") { hrp += l; dead = hrp.length > 12 && !hrp.startsWith("ln"); } else if (!hrp) dead = true; else {
+          for (let k = 0; k < hrp.length; k++) step(hrp.charCodeAt(k) >> 5);
+          step(0);
+          for (let k = 0; k < hrp.length; k++) step(hrp.charCodeAt(k) & 31);
+          sep = true;
+        }
       }
+      return !dead;
+    },
+    valid: () => !dead && sep && !(lower && upper) && data >= 6 && hrp.length + 1 + data >= 42 && ((c >>> 0) === 1 || (c >>> 0) === 0x2bc830a3),
+  };
+}
+function base58Check(t) {
+  let n = 0n;
+  for (const c of t) { const d = B58_DIGITS.get(c); if (d === undefined) return false; n = n * 58n + d; }
+  let hex = n.toString(16);
+  if (hex.length % 2) hex = `0${hex}`;
+  let lead = 0;
+  while (t[lead] === "1") lead++;
+  const b = Buffer.concat([Buffer.alloc(lead), Buffer.from(hex, "hex")]);
+  return b.length === 25 && sha256(sha256(b.subarray(0, 21))).subarray(0, 4).equals(b.subarray(21));
+}
+const digitsIn = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); if (c >= 48 && c <= 57) n++; } return n; };
+/** Whether `t` (pieces joined) is an address on some rail. */
+function payeeShaped(t, loose = false, bechRead = false) {
+  const n = t.length;
+  if (n < 25) return false;
+  const bare = /^0[xX]/.test(t) ? t.slice(2) : t;
+  if ((bare.length === 40 || (bare.length === 66 && /^0[23]/.test(bare))) && /^[0-9a-fA-F]+$/.test(bare)) return digitsIn(bare) >= 4 && bare.length - digitsIn(bare) >= 4;
+  if (n <= 44 && B58_CHARS.test(t)) {
+    if (n >= 32 && !loose && digitsIn(t) >= 2 && base58Payee(t)) return true;
+    if (n <= 35 && (t[0] === "1" || t[0] === "3" || t[0] === "T") && base58Check(t)) return true;
+    if (t[0] === "r" && n >= 25 && n <= 35 && base58Check([...t].map((c) => B58_ALPHABET[RIPPLE_ALPHABET.indexOf(c)] || "0").join(""))) return true;
+  }
+  const up = t.toUpperCase(), low = t.toLowerCase();
+  if (t !== up && t !== low) return false;
+  if (n === 56 && B32_CHARS.test(up)) return stellarCheck(up);
+  if (n === 58 && B32_CHARS.test(up)) return algorandCheck(up);
+  return !bechRead && n >= 42 && BECH_CHARS.test(low) && bechCheck(low);
+}
+/** The sentence with every address in it, whole, in pieces or glued, masked. */
+// The lengths an address has on some rail (bech32 and Lightning text are longer).
+const SHAPED_LENGTH = (n) => (n >= 25 && n <= 44) || n === 56 || n === 58 || n === 66 || n === 68;
+const BECH_START = /^(?:[a-z]{1,12}1|ln)/i, PIECE_ODD = /\d|[a-z][A-Z]|[A-Z]{2}/;
+function maskPieces(sentence) {
+  const parts = [];
+  for (const m of sentence.matchAll(PIECE)) parts.push({ t: m[0], at: m.index, end: m.index + m[0].length, joiner: PIECE_JOINER.test(m[0]), odd: PIECE_ODD.test(m[0]) });
+  const spans = [];
+  // A span found, unless a hash is named there and nothing pays it.
+  const found = (i, a, b) => !hashNamed(sentence, parts[i].at, parts[i].end) && spans.push([a, b]);
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].joiner) continue;
+    // One run where the sentence says it is whom to pay, whole or with a word against it.
+    const one = parts[i].t;
+    if (one.length >= 25 && one.length <= PIECE_CHARS_MAX && (PAY_BEFORE.test(sentence.slice(Math.max(0, parts[i].at - 60), parts[i].at)) || PAY_AFTER.test(sentence.slice(parts[i].end, parts[i].end + 60)))) {
+      if (payeeShaped(one)) { found(i, parts[i].at, parts[i].end); continue; }
+      // Glued to letters before or after it ("payTo...", "...now"): the longest
+      // address left once up to GLUE_MAX letters are taken off either end.
+      let hit = null;
+      const lead = Math.min(GLUE_MAX, one.search(/[^A-Za-z]|$/)), tail = Math.min(GLUE_MAX, one.length - one.search(/[A-Za-z]*$/));
+      for (let a = 0; a <= lead; a++) for (let z = one.length - Math.min(tail, one.length - a - 25); z <= one.length; z++) {
+        if ((a > 0 || z < one.length) && (!hit || z - a > hit[1] - hit[0]) && payeeShaped(one.slice(a, z))) hit = [a, z];
+      }
+      if (hit) { found(i, parts[i].at + hit[0], parts[i].at + hit[1]); continue; }
+    }
+    // Pieces joined, from this one on, where it or the next holds a digit or
+    // capitals (a plain word twice over starts no address). Solana's 32 bytes carry no checksum:
+    // pieces of them must be cut evenly (the same size and the same mark
+    // between, the last no longer).
+    let next = i + 1;
+    while (parts[next]?.joiner) next++;
+    if (!parts[i].odd && !parts[next]?.odd) continue;
+    const reader = BECH_START.test(one) ? bechReader() : null;
+    let bech = reader?.add(one);
+    let joined = one, last = parts[i].end, even = true, gap = null;
+    for (let k = i + 1; k < parts.length && k - i < PIECES_MAX && joined.length < (bech ? PIECE_CHARS_MAX : 68); k++) {
+      const between = sentence.slice(last, parts[k].at), cut = even && (gap === null || between === gap) && parts[k].t.length <= one.length;
+      if (!PIECE_GAP.test(between)) break;
+      const n = joined.length + parts[k].t.length, shaped = SHAPED_LENGTH(n);
+      // "and", "then": a word between pieces, unless it is the last piece itself ("...By").
+      if (parts[k].joiner) {
+        if (shaped && payeeShaped(joined + parts[k].t, !cut, true)) { found(i, parts[i].at, parts[k].end); i = k; break; }
+        continue;
+      }
+      if (parts[k].t.startsWith("eyJ")) break;
+      joined += parts[k].t;
+      last = parts[k].end;
+      if (bech) bech = reader.add(parts[k].t);
+      if ((shaped && payeeShaped(joined, !cut, true)) || (bech && reader.valid())) { found(i, parts[i].at, parts[k].end); i = k; break; }
+      even = cut && parts[k].t.length === one.length;
+      gap ??= between;
     }
   }
-  return run;
+  if (!spans.length) return sentence;
+  let out = "", from = 0;
+  for (const [a, b] of spans) { out += sentence.slice(from, a) + PAYEE_MASK; from = b; }
+  return out + sentence.slice(from);
 }
 function maskOnce(s, cues = maskCues(s)) {
   let out = cues & (CUE_FORTY | CUE_HEX) ? s.replace(MASK_HEX, PAYEE_MASK) : s;
   if (cues & CUE_HEX) out = out.replace(MASK_HEX_GROUPS, PAYEE_MASK);
   if (cues & CUE_LONG) {
     out = out.replace(MASK_BASE32, PAYEE_MASK).replace(MASK_BECH32, PAYEE_MASK)
-      .replace(MASK_BASE58, (t) => (base58Payee(t) ? PAYEE_MASK : t));
+      .replace(MASK_BASE58, (t, at, all) => (base58Payee(t) && !JWT_BEFORE.test(all.slice(Math.max(0, at - 400), at)) ? PAYEE_MASK : t));
   }
   if (cues & CUE_DOT && MASK_NAME_HINT.test(out)) out = out.replace(MASK_NAME, (t, at, all) => {
     // "ERC20.sol", "contracts/Vault.sol": a source file, unless it is whom a sentence pays.
-    if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at))) return t;
+    if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) && !PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) return t;
     return PAYEE_MASK;
   });
   if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
-  const grouped = cues & CUE_GROUPS;
-  if (cues & (CUE_GROUPS | CUE_AT) && PAY_NEAR.test(out)) {
-    if (grouped) out = out.replace(MASK_HEX_BARE, (t, at, all) => ((t.match(/[a-f]/gi) || []).length >= 4 && (t.match(/\d/g) || []).length >= 4 && bare(all, at, t.length) ? PAYEE_MASK : t));
-    if (grouped) out = out.replace(MASK_GROUPS, (t, at, all) => (t.length >= 34 && PAY_NEAR.test(all.slice(Math.max(0, at - 48), at + t.length + 32)) ? maskGroups(t) : t));
-    if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => (PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
+  if (cues & (CUE_GROUPS | CUE_AT | CUE_LONG | CUE_PIECES) && PAY_NEAR.test(out)) {
+    if (cues & (CUE_GROUPS | CUE_LONG | CUE_PIECES)) out = out.replace(PIECE_SENTENCE, (t) => (PAY_NEAR.test(t) ? maskPieces(t) : t));
+    if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => ((PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
   }
   return out;
 }
