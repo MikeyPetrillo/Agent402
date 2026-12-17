@@ -329,7 +329,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
 import { keyMemo, keySet } from "./key-memo.js";
-import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
+import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingIdent, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -10412,7 +10412,7 @@ export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, 
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
 export { LISTING_SLUG_MAX };
-export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
+export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingIdent(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
  *  listing's method and path ("POST /v1/convert", neutralToolName), rebuilt

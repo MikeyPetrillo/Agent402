@@ -55,7 +55,7 @@ import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
 import { pushAll } from "../spread-safe.js";
-import { descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
+import { maskPayees, descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
 import { relaysStrangersText } from "./provenance.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
@@ -346,6 +346,16 @@ function readX402QuoteInput(i) {
 
 // The fields a payment offer has: kept when a name beside them is not.
 const TERM_FIELDS = new Set(["accepts", "x402Version", "raw", "scheme", "network", "asset", "amount", "maxAmountRequired", "payTo", "maxTimeoutSeconds", "resource", "description", "mimeType", "outputSchema", "extra"]);
+// Where an offer's own payment data holds an address: on the offer, and in the
+// `extra` a scheme signs or pays through. An address anywhere else in the terms
+// is the seller's word, and is served masked (maskPayees).
+const OFFER_ADDRESSES = new Set(["payTo", "asset", "network", "resource"]);
+const EXTRA_ADDRESSES = new Set(["feePayer", "verifyingContract", "facilitatorAddress", "receiverAuthorizer", "refundToken", "recentBlockhash", "invoice", "requestHash", "spender", "permit2", "facilitatorUrl"]);
+const paymentData = (path) => {
+  if (path === ".raw.payTo" || path === ".raw.asset") return true;
+  const m = /^\.accepts\[\d+\]\.(?:(extra)\.)?([A-Za-z0-9]+)$/.exec(path);
+  return m !== null && (m[1] ? EXTRA_ADDRESSES : OFFER_ADDRESSES).has(m[2]);
+};
 /** The words a part of the terms spells, in order: its field names (the offer's
  *  own left out) and its short texts. A longer text was read by itself. */
 function spokenWords(v) {
@@ -404,7 +414,8 @@ function splitDirects(list) {
 }
 /** A seller's payment terms as the quote serves them: numbers, addresses and
  *  plain words as written; a text that speaks to its reader keeps its
- *  descriptive sentences or reads null, named in `withheld`. Bounded: past
+ *  descriptive sentences or reads null, named in `withheld`; an address outside
+ *  the payment fields is masked. Bounded: past
  *  SERVED_LEAVES_MAX values or SERVED_CHARS_MAX characters, text with a space
  *  in it is withheld unread. Field names are read alone, with the names above
  *  them and with the names beside them, so a directive spelled one word a level
@@ -416,10 +427,10 @@ export function screenedTerms(terms) {
   const text = (s, path) => {
     const token = !/\s/.test(s) && s.length <= 512;
     if (++leaves > SERVED_LEAVES_MAX || (chars += s.length) > SERVED_CHARS_MAX) {
-      if (token && /^[\w:./@+=-]*$/.test(s) && !identifierInstructs(s.slice(0, 200))) return s;
+      if (token && /^[\w:./@+=-]*$/.test(s) && !identifierInstructs(s.slice(0, 200))) return paymentData(path) ? s : maskPayees(s);
     } else if (!looksLikeListingInjection(s) && !(token && identifierInstructs(s))) {
       const kept = descriptiveSentences(s).text;
-      if (kept === s) return token ? s : cleanListingText(s);
+      if (kept === s) return token ? (paymentData(path) ? s : maskPayees(s)) : cleanListingText(s);
       if (kept) { withheld.push(path); return cleanListingText(kept); }
     }
     withheld.push(path);
@@ -446,7 +457,7 @@ export function screenedTerms(terms) {
     const out = {};
     for (const [k, x] of Object.entries(v)) {
       if (directs && !TERM_FIELDS.has(k)) continue;
-      if (!/^[\w$@.:/-]{1,64}$/.test(k) || k === "__proto__" || identifierInstructs(k)) { withheld.push(`${path}.(field)`); continue; }
+      if (!/^[\w$@.:/-]{1,64}$/.test(k) || k === "__proto__" || identifierInstructs(k) || maskPayees(k) !== k) { withheld.push(`${path}.(field)`); continue; }
       out[k] = walk(x, `${path}.${k}`, depth + 1, TERM_FIELDS.has(k) ? names : [...names, k]);
     }
     return out;

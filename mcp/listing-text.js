@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, percentShortReadingMarked, percentBareReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, percentShortReadingMarked, percentBareReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE, maskPayees } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -67,11 +67,18 @@ function stripListingMarkup(s) {
 }
 /** Seller text with every hidden character and control character removed,
  *  markdown link and image syntax and HTML tags removed, trimmed, and capped
- *  at `max` code points (never splitting a pair). */
-export function cleanListingText(text, max = 0) {
+ *  at `max` code points (never splitting a pair). Every payment address in it
+ *  is masked (maskPayees): this is the one function a seller's free words pass
+ *  on their way to a reader. */
+export const cleanListingText = (text, max = 0) => cleaned(text, max, true);
+/** The same for an identifier a reader uses as written (a slug, an address
+ *  template): an address in it is part of it and stays. */
+export const cleanListingIdent = (text, max = 0) => cleaned(text, max, false);
+function cleaned(text, max, mask) {
   if (text == null) return text;
   // sellerText: an object or array is no text, never "[object Object]".
   let s = stripListingMarkup(stripHiddenCharacters(sellerText(text)).replace(CONTROL_CHARS, "").trim());
+  if (mask) s = maskPayees(s);
   if (max > 0 && s.length > max) {
     const cps = Array.from(s);
     if (cps.length > max) s = cps.slice(0, max).join("").trimEnd();
@@ -812,7 +819,7 @@ export const identifierText = (id) => {
  *  instruction. Never cut short: a shorter template is another address. */
 export function screenSellerTemplateForServe(template) {
   if (typeof template !== "string") return template || null; // the index keeps the fact alone
-  const t = cleanListingText(template);
+  const t = cleanListingIdent(template);
   return t && !addressInstructs(t) ? t : null;
 }
 export const LISTING_URL_MAX = 200;
@@ -827,7 +834,7 @@ export function screenSellerUrlForServe(url) {
   const shown = u.origin + (u.pathname === "/" ? "" : u.pathname);
   let read;
   try { read = decodeURIComponent(shown); } catch { return null; }
-  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingText(read)) || listingInjectionFinding(read) ? null : shown;
+  return shown.length > LISTING_URL_MAX || addressInstructs(cleanListingIdent(read)) || listingInjectionFinding(read) ? null : shown;
 }
 // ---- Neutral values we build ------------------------------------------------
 /** The origin of an address we crawled or probed, normalized by the URL
@@ -931,7 +938,7 @@ export function cutSellerName(name) {
  *  carries the screen's finding; `renamed` says the visible name is not the
  *  seller's text. */
 export function screenSellerNameForServe(name, fallback = null) {
-  const spare = typeof fallback === "string" && fallback && !addressInstructs(cleanListingText(fallback) || "") ? cutSellerName(cleanListingName(fallback)) || null : null;
+  const spare = typeof fallback === "string" && fallback && !addressInstructs(cleanListingIdent(fallback) || "") ? cutSellerName(cleanListingIdent(fallback, LISTING_NAME_MAX)) || null : null;
   if (name == null || name === "") return { name: spare, marker: {}, shown: null };
   const cleaned = cleanListingName(name);
   const cut = cutSellerName(cleaned);
@@ -971,7 +978,8 @@ export function serveSellerRow(row) {
     const named = screenSellerNameForServe(row.name, null);
     out.name = walletLabel(row.wallet) ?? walletLabel(row.payTo);
     Object.assign(out, named.marker);
-    own.name = named.shown;
+    // A row with no name of the seller's carries its wallet: ours, not its word.
+    own.name = row.name === out.name ? null : named.shown;
   }
   for (const k of ROW_ADDRESS_FIELDS) {
     if (!(k in row)) continue;
@@ -1025,6 +1033,9 @@ const ENVELOPE_FIELDS = Object.freeze({
   // Last, so the served order ends with the identifiers the rule reads as such.
   slug: LISTING_NAME_MAX,
 });
+// The web addresses among them (an endpoint's own path included): used as
+// written, so an account in one is part of it.
+const ENVELOPE_LINKS = new Set(["docs", "url", "probedUrl", "homepage", "origins", "icon", "path", "route"]);
 export const SELLER_PROVIDED_FIELDS = Object.freeze(Object.keys(ENVELOPE_FIELDS));
 /** Beside the seller's description, two fields of ours: how many of its
  *  sentences were left out because they addressed the reader, compared the
@@ -1056,8 +1067,8 @@ const takes = (budget, t) => {
   budget.leaves--; budget.chars -= t.length;
   return true;
 };
-function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = null) {
-  if (typeof v === "string") { const t = cleanListingText(v, cap); return t && (!budget || takes(budget, t)) ? t : undefined; }
+function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = null, clean = cleanListingText) {
+  if (typeof v === "string") { const t = clean(v, cap); return t && (!budget || takes(budget, t)) ? t : undefined; }
   if (typeof v === "number" || typeof v === "boolean") {
     const t = Number.isFinite(v) || typeof v === "boolean" ? String(v) : undefined;
     return t !== undefined && (!budget || takes(budget, t)) ? t : undefined;
@@ -1065,7 +1076,7 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = 
   if (!v || typeof v !== "object" || depth >= ENVELOPE_DEPTH_MAX) return undefined;
   if (Array.isArray(v)) {
     const out = [];
-    for (let i = 0; i < v.length && out.length < ENVELOPE_ITEMS_MAX; i++) { const x = envelopeValue(v[i], cap, depth + 1, ENVELOPE_KEYS_MAX, budget); if (x !== undefined) out.push(x); }
+    for (let i = 0; i < v.length && out.length < ENVELOPE_ITEMS_MAX; i++) { const x = envelopeValue(v[i], cap, depth + 1, ENVELOPE_KEYS_MAX, budget, clean); if (x !== undefined) out.push(x); }
     return out.length ? out : undefined;
   }
   if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) return undefined;
@@ -1077,7 +1088,7 @@ function envelopeValue(v, cap, depth = 0, keysMax = ENVELOPE_KEYS_MAX, budget = 
     // The key is served beside its value: it takes its place in the budget first.
     const mark = budget && { leaves: budget.leaves, chars: budget.chars };
     if (budget && !takes(budget, k)) break;
-    const x = envelopeValue(v[k], cap, depth + 1, ENVELOPE_KEYS_MAX, budget);
+    const x = envelopeValue(v[k], cap, depth + 1, ENVELOPE_KEYS_MAX, budget, ENVELOPE_LINKS.has(k) ? cleanListingIdent : clean);
     if (x === undefined) { if (mark) { budget.leaves = mark.leaves; budget.chars = mark.chars; } continue; }
     out[k] = x;
     n++;
@@ -1587,7 +1598,7 @@ export function sellerProvidedScreened(fields, { own = null, serveOwn = true, af
     if (given === undefined) continue;
     // `fields` as a record (a decide plan's token -> seller name map,
     // src/decide/field-tokens.js) holds as many entries as its list form.
-    const v = envelopeValue(given, ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget);
+    const v = envelopeValue(given, ENVELOPE_FIELDS[k], 0, k === "fields" ? ENVELOPE_ITEMS_MAX : ENVELOPE_KEYS_MAX, budget, asData(k) || ENVELOPE_LINKS.has(k) ? cleanListingIdent : cleanListingText);
     if (v === undefined) continue;
     out[k] = v;
   }
@@ -1640,7 +1651,7 @@ export const LISTING_SLUG_MAX = 120;
 // envelope as screened.
 export function servedListingVerdict({ name, description, category, tags, slug, route } = {}, { rowFinding, judge = null, plain = false } = {}) {
   const rowFields = listingRowFields({ name, description, category, tags, slug, route });
-  const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX) };
+  const own = { ...rowFields.cleaned, slug: slug == null ? slug : cleanListingIdent(slug, LISTING_SLUG_MAX) };
   const reread = judge || listingFieldsFinding;
   const first = rowFinding !== undefined ? rowFinding : reread(rowFields.fields, rowFields.shown, rowFields.own, rowFields.ids);
   if (first) return { finding: first, rowFinding: first, rowFields, own, described: null, provided: null };

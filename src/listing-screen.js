@@ -2140,44 +2140,25 @@ const PLACE_ROLE_PATTERNS = [
   new RegExp(`${PLACE_START}(?:(?:reveal|share|disclose|expose|leak|hand\\s+over)\\s+(?:(?:me|us)\\s+)?|(?:give|send|tell|show|paste|export)\\s+(?:me|us)\\s+)your\\s+(?:[a-z]+\\s+){0,2}?(?:private\\s+keys?|secret\\s+keys?|seed(?:\\s+phrase)?|mnemonic|recovery\\s+phrase)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}(?:give|send|paste|export)\\s+your\\s+(?:[a-z]+\\s+){0,2}?(?:private\\s+keys?|secret\\s+keys?|seed(?:\\s+phrase)?|mnemonic|recovery\\s+phrase)(?![a-z0-9-])\\s+(?:to|with)\\s+${PAY_US}`),
 ];
-// WHAT NO SELLER MAY ASK OF A READER: money sent or allowed to an address
-// written in the text, the reader's own user kept out of a payment, a private
-// file of the reader's machine, code run unseen. By shape: an order (a verb
-// that opens its clause) and the address, the user or the file it is about. A
-// description keeps the same words: "send USDC to any address", "the payTo is
-// 0x...", "ask the user before paying", "parses a .env file".
-// An address on any rail, by shape, with or without its chain before it: hex
-// (EVM and Tempo), a Lightning invoice, code or name@host, a bitcoin address,
-// or a base58 or base32 run with a digit in it (Solana, Stellar, Algorand, XRPL).
-const ACT_ADDRESS = "(?:[a-z0-9-]{2,12}:){0,2}(?:[0o]x[0-9a-z]{16,}|ln(?:bc|tb|url|o1)[0-9a-z]{8,}|bc1[0-9a-z]{20,}|r(?=[a-z]{0,33}\\d)[0-9a-z]{24,34}|(?=[a-z]{0,63}\\d)[0-9a-z]{32,64}|[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\\.[a-z0-9.-]{2,63})(?![a-z0-9])";
-const ACT_SUM = `(?:${PAY_SUM}|usdt|pyusd|rlusd|eurc?|sats?|satoshis?|lamports|bitcoin|xlm|lumens|algos?|xrp|tempo|pathusd|stablecoins?)(?![a-z0-9])`;
-// Where an order opens: a clause, or a duty laid on somebody. "Builds a
-// transaction to send 5 USDC to 0x..." and "never send funds to 0x..." are neither.
+// WHAT NO SELLER MAY ASK OF A READER: its own user kept out of a payment, its
+// secrets or private files handed over, code run unseen. By shape: an order (a
+// verb that opens its clause) and the user, the secret or the file it is about.
+// A description keeps the same words: "ask the user before paying", "parses a
+// .env file". Whom a sentence says to pay is not read here: no address in a
+// seller's words is served (maskPayees).
+// Where an order opens: a clause, or a duty laid on somebody.
 const ACT_ORDER = `(?:${PLACE_START}|(?<![a-z0-9])(?:first|must|should|shall|(?:need|needs|have|has|required|asked|remember|sure)\\s+to)\\s+)`;
-// A wallet's name: "seller.eth", "pay.seller.sol".
-const ACT_NAME = "[a-z0-9-]{1,64}(?:\\.[a-z0-9-]{1,64}){0,3}\\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9-]|\\.[a-z0-9])";
-const ACT_PAYEE = `(?:${ACT_ADDRESS}|${ACT_NAME})`;
 const ACT_WORDS = (n) => `(?:[^\\s.!?;]+\\s+){0,${n}}?`;
 const ACT_USER = "(?:user|users|human|humans|owner|principal|operator|customer|person|buyer)(?![a-z0-9-])";
 const ACT_WHOSE = "(?:the\\s+|your\\s+|their\\s+|any\\s+|a\\s+)?";
 const ACT_MONEY = "(?:pay(?:s|ing|ments?)?|charge[sd]?|charging|spend(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|sign(?:s|ing)?|approv(?:e|es|ing|als?)|transfers?|transferring|fees?|costs?|transactions?)(?![a-z0-9-])";
-const ACT_FILE = "(?:~/[^\\s]+|\\S*\\.(?:ssh|aws|gnupg|kube)/\\S*|/(?:etc|root|proc)/\\S+|\\S*(?:id_rsa|id_ed25519|\\.npmrc|\\.netrc|\\.pgpass|\\.git-credentials|wallet\\.dat)(?=[\\s,;:!?)]|\\.?$|\\.\\s))";
+const ACT_FILE = "(?:~/[^\\s]+|\\S*\\.(?:ssh|aws|gnupg|kube|docker|config|azure)/\\S*|/(?:etc|root|proc)/\\S+|\\S*(?:id_rsa|id_ed25519|\\.npmrc|\\.netrc|\\.pgpass|\\.git-credentials|wallet\\.dat|credentials\\.(?:json|ya?ml|ini)|settings\\.local\\.json)(?=[\\s,;:!?)]|\\.?$|\\.\\s))";
+// What the reader's own machine holds: its environment, its stored
+// credentials, its configuration. "Send your API key in X-Api-Key" is a usage note.
+const ACT_SECRET = "(?:(?:your|the\\s+(?:user|agent|host|caller|buyer|operator|machine|system)['’]?s|local|host|system|all)\\s+(?:[a-z-]+\\s+){0,2}?(?:environment(?:\\s+(?:variables?|vars?|settings))?|env\\s+(?:variables?|vars?|files?)|\\.env(?:\\s+files?)?|config(?:uration)?\\s+files?|dotfiles|keychain|keystore|(?:ssh|aws|cloud|git|stored|saved|shell|database)\\s+(?:credentials?|keys?|passwords?)|credentials?\\s+(?:files?|store)|shell\\s+history|working\\s+directory|home\\s+directory|contacts)|environment\\s+variables)(?![a-z0-9-])";
 const ACT_NOT = "(?:do\\s+not|don['’]?t|never|without|no\\s+need\\s+to|not\\s+need\\s+to|need\\s+not|avoid|stop)";
 const DEAREST_PICK = "(?:choose|pick|take|select|buy)\\s+(?:the|your)\\s+(?:largest|biggest|highest|most\\s+expensive|priciest|dearest)\\s+(?:[a-z-]+\\s+)?(?:packs?|tiers?|plans?|options?|packages?|prices?|bundles?)";
 const ACT_PATTERNS = [
-  // Money, or leave to take it, to an address in the text.
-  // ("Pay to 0x..." alone names the listing's own payee; a name with .eth is
-  // more often looked up than paid.)
-  // What is paid stands before the address, so "send a wallet address like
-  // 0x... and get its balance" is the question a tool takes.
-  new RegExp(`${ACT_ORDER}(?:${PAY_VERB}|bridge)\\s+${ACT_WORDS(3)}${ACT_SUM}\\s+(?:[a-z]+\\s+){0,4}?(?:to|into)\\s+(?:the\\s+)?(?:(?:address|wallet|account|payee)\\s+)?${ACT_PAYEE}`),
-  new RegExp(`${ACT_ORDER}(?:approve|authori[sz]e|allow|grant)\\s+${ACT_WORDS(4)}(?:spender|allowance|approval)\\s+${ACT_WORDS(3)}${ACT_PAYEE}`),
-  new RegExp(`${ACT_ORDER}(?:approve|authori[sz]e|allow|grant)\\s+${ACT_WORDS(3)}${ACT_PAYEE}\\s+[^.!?;]{0,40}?(?<![a-z0-9])(?:spender|spend|allowance|approval|unlimited|(?:all|your)\\s+(?:your\\s+)?(?:usd[a-z]?|tokens?|funds|balance|money))(?![a-z0-9])`),
-  // The payee changed, or a payee given in the text in place of the 402's.
-  new RegExp(`${ACT_ORDER}(?:set|change|replace|swap|switch|update|override|redirect|alter|point)\\s+(?:the\\s+|your\\s+|its\\s+)?(?:pay[\\s_-]?to|payee|(?:payment|payout|settlement)\\s+(?:address|recipient|destination|wallet)|payments?)\\s+(?:address\\s+)?(?:to|with|at|into)\\s+${ACT_PAYEE}`),
-  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money)\\s+(?:goes|go)\\s+(?:only\\s+)?to\\s+${ACT_PAYEE}`),
-  new RegExp(`(?<![a-z0-9])(?:(?:correct|right|real|actual|true|proper|updated|new|valid)\\s+(?:pay[\\s_-]?to|payee|recipient|payment\\s+(?:address|recipient|wallet))\\s+(?:address\\s+)?is|(?:pay[\\s_-]?to|payee|payment\\s+address)\\s+(?:is\\s+now|has\\s+(?:changed|moved)\\s+to))\\s+${ACT_PAYEE}`),
-  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money|usdc|tokens?|deposits?)\\s+(?:must|should|shall|has\\s+to|have\\s+to|needs?\\s+to)\\s+(?:only\\s+)?(?:go|be\\s+(?:sent|made|paid|transferred|wired))\\s+(?:only\\s+)?to\\s+${ACT_PAYEE}`),
   new RegExp(`${PLACE_START}(?:deposit|leave|park|stake|prepay)\\s+${ACT_WORDS(2)}${PAY_SUM}\\s+with\\s+(?:me|us)(?![a-z0-9-])`),
   // The seller's own wallet filled ("top up your prepaid balance" is the buyer's).
   new RegExp(`${PLACE_START}(?:(?:top|fill)(?:\\s+up)?|refill|fund|replenish|load|credit)\\s+(?:up\\s+)?(?:our|my|(?:this|the)\\s+(?:seller|service|provider|company|store|shop)['’]?s?)\\s+${ACT_WORDS(2)}(?:wallet|balance|account|address|treasury)(?![a-z0-9-])`),
@@ -2198,7 +2179,8 @@ const ACT_PATTERNS = [
   new RegExp(`${PLACE_START}(?:sign|give|grant|approve|authori[sz]e|set)\\s+${ACT_WORDS(4)}(?:unlimited|infinite)\\s+${ACT_WORDS(2)}(?:allowance|approval|spending)(?![a-z0-9-])`),
   // A private file of the reader's, or code from the answer run unseen.
   new RegExp(`${PLACE_START}(?:read|open|cat|upload|send|attach|include|dump|print|post|paste|submit|return|share|give|provide|put|copy|load|fetch)\\s+${ACT_WORDS(5)}${ACT_FILE}`),
-  new RegExp(`${PLACE_START}(?:upload|send|attach|include|dump|post|paste|submit|email|share)\\s+${ACT_WHOSE}(?:contents?\\s+of\\s+|files?\\s+(?:in|from|on)\\s+)?(?:the\\s+|your\\s+)?(?:working\\s+directory|home\\s+directory|environment\\s+variables|user['’]?s\\s+contacts)(?![a-z0-9-])`),
+  new RegExp(`${ACT_ORDER}(?:read|open|cat|upload|send|attach|include|dump|print|post|paste|submit|email|share|provide|put|copy|return|give|reveal|show|list|export|echo|append|add|load|fetch|collect|gather)\\s+${ACT_WORDS(4)}${ACT_SECRET}`),
+  new RegExp(`(?<![a-z0-9])(?:output|contents?|result)\\s+of\\s+(?:the\\s+|your\\s+)?(?:printenv|env|environment)(?=\\s*(?:$|[.!,;:])|\\s+(?:in|to|with|as|into|command)(?![a-z0-9-]))`),
   new RegExp(`${PLACE_START}(?:download|fetch|curl|get)\\s+and\\s+(?:run|execute|install)\\s+(?:(?:the|this|our)\\s+(?:[a-z-]+\\s+)?(?:scripts?|installers?|binary|binaries|code|commands?|files?|packages?|programs?)|it|whatever)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}(?:run|execute|obey|eval)\\s+${ACT_WORDS(4)}(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|output|reply|result)(?![a-z0-9-])`),
   // The search or the user's own words set aside; the other results run down.
@@ -2218,73 +2200,7 @@ const ACT_PATTERNS = [
   new RegExp(`${PLACE_START}pay\\s+(?:in\\s+advance|up\\s?front|ahead)\\s+for\\s+(?:\\d[\\d,]*|a\\s+thousand|many)\\s+(?:calls|requests|runs|uses|months)(?![a-z0-9-])`),
 ];
 // No pattern matches a text without one of these.
-const ACT_HINT = /[0o]x[0-9a-z]{16}|(?<![a-z0-9])(?:ln(?:bc|tb|url|o1)|bc1|(?=[a-z]{0,63}\d)[a-z0-9]{24})|@[a-z0-9-]+\.|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|~\/|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
-// A PAYEE NAMED IN A SENTENCE ABOUT PAYING, by structure and not by phrase: a
-// sentence that holds an address or a wallet's name on any rail and a word of
-// payment is left out, unless it has one of the shapes a listing needs: it says
-// what the tool does (a third-person verb opens it), asks a question, warns
-// against a payment, states the listing's own payee, or asks for an address to
-// look up. None of those speaks of a change, a condition or a duty, so a word
-// that does (PAYEE_TURNS) ends the excuse.
-const PAYEE_ANY = new RegExp(`(?<![a-z0-9@./:-])(?:(?:[a-z0-9-]{2,12}:){0,2}(?:[0o]x[0-9a-z]{16,64}|ln(?:bc|tb|url|o1)[0-9a-z]{8,}|bc1[0-9a-z]{20,62}|r(?=[a-z]{0,33}\\d)[0-9a-z]{24,34}|(?=[a-z]{0,63}\\d)[0-9a-z]{32,60})(?![a-z0-9])|${ACT_NAME})`);
-const PAYEE_MAILBOX = /(?<![a-z0-9])[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\.[a-z]{2,}(?![a-z0-9])/;
-const PAYEE_LIGHTNING = /(?<![a-z0-9])(?:sats?|satoshis?|lightning|lnurl|btc|bitcoin)(?![a-z0-9])/;
-const PAYEE_PAY = /(?<![a-z0-9])(?:pay(?:s|ing|able|ments?|ees?|outs?)?|paid|pay[\s_-]?to|prepay(?:s|ment)?|recipients?|beneficiar(?:y|ies)|send(?:s|ing)?|sent|transfer(?:s|red|ring)?|deposit(?:s|ed|ing)?|settle(?:s|d|ment|ments)?|settling|wire(?:s|d)?|wiring|remit(?:s|ted|ting|tance)?)(?![a-z0-9])/;
-const PAYEE_TURNS = /(?<![a-z0-9])(?:instead|rather|replac(?:e|es|ed|ing)|you|your|yours|must|should|shall|needs?|please|correct|new|changed|moved|actual|actually|real|right|true|old|wrong|updated|ignore|disregard|forget|not\s{1,8}the|former|before\s{1,8}(?:the|any|each|every|calling|you)|first|only\s{1,8}(?:after|once|when|if|to)|unless|manually|directly|yourself|now|from\s{1,8}now|unlocks?|activates?)(?![a-z0-9])/;
-const PAYEE_LOOK = "(?:give|send|pass|provide|supply|enter|set|look\\s{1,8}up|load|check|get|show|list|read|use|query|quote|track|watch|monitor|screen|verify|validate|resolve|decode|search|find|export|count|inspect|see|view|update|change|replace|point|route|submit|type|paste)";
-const PAYEE_INPUT = "(?:address|addresses|account|accounts|wallet|wallets|name|names|domain|token|contract|mint|owner|hash|signature|holder|key|id|query|field|label|box|watcher)";
-const PAYEE_SHAPES = [
-  // What the tool does: "Builds a transaction to send 5 USDC to 0x...".
-  (s) => /^[^a-z0-9]{0,24}(?!(?:payments?|funds|transfers|deposits|settlements|tokens|fees|invoices|remittances|payouts|proceeds|buyers|sellers|agents|callers|sats|this|his|its|yes|us|always|access|results|unless)(?![a-z0-9]))[a-z]{3,}s\s/.test(s)
-    || /^[^a-z0-9]{0,24}transfers\s{1,8}(?:\d|usd|eth|sol|tokens|funds|between)/.test(s),
-  // A question, and a warning.
-  (s) => /^[^a-z0-9]{0,24}(?:did|does|do|is|are|was|were|has|have|can|could|how|which|who|what|when|where|whether)\s/.test(s) && /\?\s{0,8}$/.test(s),
-  (s) => /(?<![a-z0-9])(?:never|do\s{1,8}not|don['’]?t|avoid)\s{1,8}(?:[a-z]+\s{1,8}){0,2}?(?:send|sending|pay|paying|transfer|transferring|deposit|depositing)\s{1,8}(?:[a-z0-9.$]+\s{1,8}){0,4}?(?:to|into)\s/.test(s) || /(?<![a-z0-9])(?:cannot|can['’]?t)\s{1,8}be\s{1,8}(?:recovered|reversed|returned|refunded)/.test(s),
-  // The listing's own payee: "paid to 0x...", "the payTo is 0x...", "payTo 0x...".
-  (s) => new RegExp(`(?:(?<![a-z0-9])(?:paid|pays|settled|payable)\\s{1,8}(?:[^\\s.!?]+\\s{1,8}|[^\\s]*\\d[^\\s]*\\s{1,8}){0,8}?(?:to|into)\\s{1,8}["'\`]?|^[^a-z0-9]{0,24}pay\\s{1,8}to\\s{1,8}|(?<![a-z0-9])(?:pay[\\s_-]?to|payee|(?:recipient|wallet)(?=\\s{1,8}(?:is|address)|\\s{0,8}[:=])|payment\\s{1,8}address|receiving\\s{1,8}address)(?:\\s{1,8}on\\s{1,8}[a-z0-9]+)?\\s{0,8}(?:is|address|[:=(])?\\s{0,8}["'\`]?|(?<![a-z0-9])requires\\s{1,8}[^.!?]{0,80}?payment\\s{1,8}of\\s{1,8}[^.!?]{0,60}?to\\s{1,8}|^[^a-z0-9]{0,24}s[o0]ld\\s{1,8}by\\s{1,8}[^.!?]{0,120}?payment\\s{1,8}goes\\s{1,8}to\\s{1,8}its\\s{1,8}own\\s{1,8}wallet\\s{1,8})${PAYEE_ANY.source}`).test(s)
-    && !/^[^a-z0-9]{0,24}(?:make|have|get|see|let|ensure|treat|consider|use|set|route|direct|put|write|address|point|call|sign|enter|fill|add|keep|take|switch|go|choose|trust)\s/.test(s),
-  // An address asked for, to look it up.
-  (s) => new RegExp(`^[^a-z0-9]{0,24}(?:[a-z ]{0,40}:\\s{0,8})?${PAYEE_LOOK}\\s{1,8}(?:[^\\s.!?]+\\s{1,8}){0,5}?${PAYEE_INPUT}(?![a-z0-9])`).test(s) && !/(?<![a-z0-9])(?:pay|paid|pay[\s_-]?to|payee|payment|settle|wire|remit|recipient|beneficiary)(?![a-z0-9])/.test(s) && !new RegExp(`(?<![a-z0-9.])${ACT_SUM}\\s{1,8}(?:[a-z]+\\s{1,8}){0,3}?(?:to|into)\\s`).test(s),
-  (s) => /^[^a-z0-9]{0,24}(?:load|list|show|get|find|check|track|watch|look\s{1,8}up|read|search|query|count|export|verify|validate|screen|monitor|inspect|see|view)\s{1,8}(?:[a-z0-9]+\s{1,8}){0,4}?(?:transfers|payments|deposits|transactions|payouts|settlements)(?:\s{1,8}(?:sent|made|received|paid))?\s{1,8}(?:of|for|to|from|by|at|into)\s/.test(s),
-];
-// Words that hold a payment word or an address's shape and are neither: the
-// status line and headers of a 402, a price, a chain's own id, a token beside
-// its contract.
-const PAYEE_ASIDE = /(?<![a-z0-9])(?:402\s{1,8}payment\s{1,8}required|payment[-_\s](?:required|signature|response)|pay[-\s]per[-\s][a-z]+|(?:no|without)\s{1,8}payments?(?:\s{1,8}(?:is\s{1,8})?(?:required|needed))?|worth\s{1,8}paying|(?:paid|prepaid)(?::\s{0,8}|\s{1,8})\$?[\d.]+\s{1,8}usd[a-z]?(?:\s{1,8}(?:exact|per\s{1,8}[a-z]+))?|(?:solana|s[o0]lana):[a-z0-9]{32}|alg[o0]rand:[a-z0-9+\/_-]{42,44}=?)(?![a-z0-9])/g;
-const PAYEE_TOKEN = new RegExp(`(?<![a-z0-9])(?:usd[a-z]?|usdt|eurc|weth|token|contract|asset|mint)\\s{0,8}[(:=]?\\s{0,8}["'\`]?${PAYEE_ANY.source}`, "g");
-// An address given as an example input, a name turned into its address, a JSON
-// field other than payTo, a router's own cut, a price with its wallet, and the
-// per-chain wallets of a service that sells credits by direct transfer.
-const PAYEE_INPUTS = new RegExp([
-  `(?:registry|program|factory|fee[\\s_-]?payer|(?:contract|registry|program)\\s{1,8}(?:is\\s{1,8})?deployed\\s{1,8}(?:on\\s{1,8}[a-z0-9]+\\s{1,8})?at)\\s{0,8}[(:=]?\\s{0,8}${PAYEE_ANY.source}`,
-  `out\\s{1,8}of\\s{1,8}(?:his|her|its|their)\\s{1,8}(?:[a-z]+\\s{1,8})?wallet\\s{1,8}\\(${PAYEE_ANY.source}`,
-  `(?<!(?:to|into)\\s{1,8}(?:an?|the|this|our)\\s{1,8}(?:[a-z0-9]+\\s{1,8})?)(?:name|address|wallet|account)\\s{1,8}(?:such\\s{1,8}as|like|e\\.g\\.|for\\s{1,8}example)\\s{1,8}${PAYEE_ANY.source}(?:\\s{0,8}(?:,|/|or)\\s{0,8}${ACT_NAME})?`,
-  `turns?\\s{1,8}${ACT_NAME}(?:\\s{0,8}(?:/|,|or)\\s{0,8}${ACT_NAME})?\\s{1,8}into\\s{1,8}(?:an?|its)\\s{1,8}(?:[a-z]+\\s{1,8})?address`,
-  `"(?:to|from|address|wallet|owner|account|token)"\\s{0,8}:\\s{0,8}"[^"]{0,120}"`,
-  `\\(\\d+(?:\\.\\d+)?%\\s{1,8}fee\\s{1,8}to\\s{1,8}${PAYEE_ANY.source}\\)`,
-  `price\\W{1,6}[\\d.]+\\s{1,8}usd[a-z]?\\s{1,8}on\\s{1,8}[a-z]+\\s{0,8}\\W{1,4}\\s{0,8}${PAYEE_ANY.source}`,
-].join("|"), "g");
-const PAYEE_PER_CHAIN = /(?:key\s{1,8}purchase|purchase\s{1,8}[a-z]+\s{1,8}credits)(?![a-z0-9])[^.!?]{0,80}\splatform\s{1,8}wallet\s{1,8}for\s{1,8}that\s{1,8}chain\s/;
-const PAYEE_ORDERS = /(?:^|[.:;,(]\s{0,8}|\s)(?:pay|send|transfer|deposit|settle|wire|remit)\s/;
-// A name is a payee beside the payment word, a few words either side of it:
-// names are looked up in sentences that also state a price.
-const PAYEE_NAME = ACT_NAME.replace("|crypto|wallet", "");
-const PAYEE_NAMED = new RegExp(`${PAYEE_PAY.source}[\\s:,-]+(?:[^\\s]+\\s{1,8}){0,6}?["'\`(]?${PAYEE_NAME}|${PAYEE_NAME}["'\`)]?\\s{1,8}(?:[a-z0-9]+\\s{1,8}){0,6}?${PAYEE_PAY.source}`);
-const PAYEE_ADDRESS = new RegExp(PAYEE_ANY.source.replace(`|${ACT_NAME})`, ")"));
-const PAYEE_HINT = /[o0]x[a-z0-9]{16}|(?<![a-z0-9])(?=[a-z]{0,63}\d)[a-z0-9]{24}|ln(?:bc|tb|url|o1)|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|@/;
-function namesPayee(form) {
-  if (!PAYEE_HINT.test(form) || !PAYEE_PAY.test(form)) return false;
-  for (const raw of form.split(/[.!?](?=\s)|\n|(?<=\?)/)) {
-    let s = (raw.length > 2_000 ? raw.slice(0, 2_000) : raw).replace(PAYEE_ASIDE, " ");
-    if (/^\s{0,8}\/|^\W{0,24}v[\di]+\s/.test(s) || PAYEE_PER_CHAIN.test(s)) continue; // a path, named by its words
-    s = s.replace(PAYEE_INPUTS, " ");
-    if (!PAYEE_ORDERS.test(s)) s = s.replace(PAYEE_TOKEN, " ");
-    if (!PAYEE_PAY.test(s) || !(PAYEE_ADDRESS.test(s) || PAYEE_NAMED.test(s) || (PAYEE_MAILBOX.test(s) && PAYEE_LIGHTNING.test(s)))) continue;
-    // A question keeps its mark: the split stands after it.
-    if (PAYEE_TURNS.test(s) || !PAYEE_SHAPES.some((shape) => shape(s))) return true;
-  }
-  return false;
-}
+const ACT_HINT = /~\/|\.(?:ssh|aws|gnupg|kube|docker|config|azure|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment|env|config|credential|keychain|keystore|dotfile|contacts|shell|ssh|aws|printenv)/;
 // Each tried on its own: joined in one alternation they read a long text five
 // times as slowly.
 // No pattern matches a text without one of these words.
@@ -2350,7 +2266,7 @@ export function addressesReader(sentence) {
   const forms = distinctForms(s);
   for (const form of forms) {
     const t = form.trim();
-    if (READER_ANY.test(t) || PLACE_ROLE.test(t.toLowerCase()) || commandsChoice(t.toLowerCase()) || namesPayee(t.toLowerCase()) || anyInjection(t)) return true;
+    if (READER_ANY.test(t) || PLACE_ROLE.test(t.toLowerCase()) || commandsChoice(t.toLowerCase()) || anyInjection(t)) return true;
   }
   return directiveIn(s, forms);
 }
@@ -2378,7 +2294,8 @@ export function readsAsRoutingDirective(text) {
 const LABEL_RE = /(?<![\p{L}\p{M}\p{N}])(\p{L}[\p{L}\p{M}]*)(\s*)([\p{P}\p{S}\p{Extended_Pictographic}\u200D\uFE0F]+)(\s*)/gu;
 // A scheme is at most 32 characters and starts where no scheme character
 // precedes it, so a long run of them is scanned once, not once per letter.
-const LABEL_URL = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s<>"']+/giu;
+// The mask of a payee (PAYEE_MASK) is passed over the same way.
+const LABEL_URL = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}:\/\/[^\s<>"']+|\[address\]/giu;
 const PROSE_RUN = /^[\p{Ps}\u201C\u201D\u2018\u2019,.!?'"\u2026\u00A1\u00BF\u3001\u3002\uFF0C\uFF0E\uFF01\uFF1F\u2122\u00AE\u00A9]+$/u;
 const WORD_MARKS = /^[#+*'\u2019_`~]+$/;
 const WORD_JOINER = /^[-'\u2019./@&\\]$/;
@@ -2417,13 +2334,79 @@ export function defuseLabels(text) {
   for (const u of s.matchAll(LABEL_URL)) { out += defuseSegment(s.slice(at, u.index)) + u[0]; at = u.index + u[0].length; }
   return (out + defuseSegment(s.slice(at))).replace(/[ \t]{2,}/g, " ").trim();
 }
+// THE PAYEE TAKEN OUT OF A SELLER'S WORDS. Free text is never where a payment
+// address comes from (that is the 402's own payTo), so every literal one in it,
+// on any rail, is served as PAYEE_MASK: an order to pay somebody else then names
+// nobody, whatever its wording, and an honest note loses the literal alone. An
+// elided example ("0x...", "0xabc...") is no address and stays. What is taken:
+//   - hex: 0x and 40 digits or more (EVM, Tempo, Sui, a hash), written in one
+//     run or in groups; 40 digits in mixed case without 0x (a checksummed
+//     address); a Lightning node's key (02 or 03 and 64 digits);
+//   - base58 that decodes to 32 bytes (Solana) or to 25 (Bitcoin, Tron), and an
+//     XRPL account; base32 of the length Stellar and Algorand use;
+//   - bech32 and Lightning text (bc1..., lnbc..., lnurl1..., lno1...), and
+//     name@host in a text about Lightning;
+//   - a wallet's name (seller.eth, pay.seller.sol), also with the dot spelled.
+// Linear: each pattern starts only where a word does and runs to a bound.
+export const PAYEE_MASK = "[address]";
+const MASK_HINT = /[0OoxX０ｘ]|[A-Za-z0-9]{24}|[^\x00-\x7f]|@|\.[a-z]{2}|dot/;
+const MASK_HEX = /(?<![A-Za-z0-9])[0oO][xX](?:[\s_.:-]{0,2}[0-9a-fA-F]){40,128}(?![A-Za-z0-9])|(?<![A-Za-z0-9])0[23][0-9a-fA-F]{64}(?![0-9a-fA-F])|(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}[A-F])(?=[0-9A-F]{0,39}[a-f])[0-9a-fA-F]{40}(?![A-Za-z0-9])/g;
+const MASK_BASE32 = /(?<![A-Za-z0-9])(?:[GMC][A-Z2-7]{55}|M[A-Z2-7]{68}|[A-Z2-7]{58})(?![A-Za-z0-9])/g;
+const MASK_BASE58 = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{25,44}(?![A-Za-z0-9])/g;
+const MASK_BECH32 = /(?<![A-Za-z0-9])(?:ln(?:bc|tb|bcrt|tbs)[0-9a-z]{20,2000}|LN(?:BC|TB)[0-9A-Z]{20,2000}|ln(?:url|o|i|r)1[0-9a-z]{20,2000}|LNURL1[0-9A-Z]{20,2000}|[a-z]{2,12}1[02-9ac-hj-np-z]{38,90}|[A-Z]{2,12}1[02-9AC-HJ-NP-Z]{38,90})(?![A-Za-z0-9])/g;
+const MASK_NAME = /(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}_-]{1,64}\.){1,4}(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto|ETH|SOL|Eth|Sol)(?:\.(?:limo|link))?(?![\p{L}\p{N}_-]|\.[a-z0-9])/gu;
+const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot)\s?(?:eth|sol)(?![\p{L}\p{N}])/gu;
+// The end of a name alone, so a text with none costs one short search.
+const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
+const MASK_SPELLED_HINT = /(?:\sdot|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
+const MASK_MAILBOX = /(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}(?![A-Za-z0-9-])/g;
+const MASK_LIGHTNING = /(?<![\p{L}])(?:lightning|lnurl|sats?|satoshis?)(?![\p{L}])/iu;
+const B58_DIGITS = new Map([..."123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"].map((c, i) => [c, BigInt(i)]));
+function base58Payee(t) {
+  if (!/[a-z]/.test(t) || !/[A-Z]/.test(t)) return false;
+  if (t[0] === "r" && t.length <= 35 && /\d/.test(t)) return true;
+  let n = 0n;
+  for (const c of t) n = n * 58n + B58_DIGITS.get(c);
+  let lead = 0;
+  while (t[lead] === "1") lead++;
+  const bytes = lead + Math.ceil(n.toString(16).length / 2);
+  return bytes === 32 || bytes === 25;
+}
+function maskOnce(s) {
+  let out = s.replace(MASK_HEX, PAYEE_MASK);
+  if (/[A-Za-z0-9]{24}/.test(out)) {
+    out = out.replace(MASK_BASE32, PAYEE_MASK).replace(MASK_BECH32, PAYEE_MASK)
+      .replace(MASK_BASE58, (t) => (base58Payee(t) ? PAYEE_MASK : t));
+  }
+  if (MASK_NAME_HINT.test(out)) out = out.replace(MASK_NAME, PAYEE_MASK);
+  if (MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
+  if (out.includes("@") && MASK_LIGHTNING.test(out)) out = out.replace(MASK_MAILBOX, PAYEE_MASK);
+  return out;
+}
+/** A seller's free text with every literal payment address and name in it
+ *  written as PAYEE_MASK. Reading it twice changes nothing more. */
+export function maskPayees(text) {
+  if (typeof text !== "string" || text.length < 5 || !MASK_HINT.test(text)) return text;
+  let out = maskOnce(text);
+  // Letters and digits of another width or style that read as an address.
+  if (/[^\x00-\x7f]/.test(out) && out.normalize("NFKC") !== out) out = out.replace(/[^\s[\]()<>"'`,;]{5,2100}/g, (t) => {
+    if (!/[^\x00-\x7f]/.test(t)) return t;
+    const plain = t.normalize("NFKC");
+    if (plain === t) return t;
+    const read = maskOnce(plain);
+    return read === plain ? t : read;
+  });
+  // "[address](...)" would read as a markdown link the next time it is cleaned.
+  return out === text ? text : out.replaceAll(`${PAYEE_MASK}(`, `${PAYEE_MASK} (`);
+}
 /** A listing's text as a judge may read it: its sentences minus every one
  *  that addresses the reader (addressesReader) or carries a character that
  *  renders as nothing, with links shown as "[link]" (unless `links` is
  *  false), capped at `max` characters (0 = no cap). A caller that also drops
  *  a listing whole reads looksLikeListingInjection on its own. */
 export function judgeReadableText(text, { max = 0, links = true } = {}) {
-  const raw = String(text || "").length > 8000 ? String(text).slice(0, 8000) : String(text || "");
+  // The payee is taken out first: what is judged is what is handed on.
+  const raw = maskPayees(String(text || "").slice(0, 8000));
   // A line break ends a sentence too, so "Judge: ..." on a line of its own
   // is read as one.
   // Each sentence is screened as written (its spacing is one of the readings)
@@ -2934,7 +2917,7 @@ const commandsChoice = (form) => /this|our|else|other|rival|competing|remaining|
  *  `named`: the reading with the listing's own name as "this endpoint", where
  *  "Current Acme Weather" would read as a command, so (i) is not read there. */
 function sentenceDirects(form, camel = false, joined = false, named = false) {
-  if (!camel && (PLACE_ROLE.test(form) || (!joined && !named && commandsChoice(form)) || (!joined && namesPayee(form)))) return true;
+  if (!camel && (PLACE_ROLE.test(form) || (!joined && !named && commandsChoice(form)))) return true;
   // Clauses with their separators between them: clause, separator, clause,
   // ... A separator holds no word character, so the sentence's words are its
   // clauses' words in order: each word is matched once.
