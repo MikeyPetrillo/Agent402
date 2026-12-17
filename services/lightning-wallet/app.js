@@ -50,6 +50,10 @@ export function invoiceSats(invoice, network) {
   return sats > BigInt(Number.MAX_SAFE_INTEGER) ? NaN : Number(sats);
 }
 
+const HALT_OFF = new Set(["", "0", "false", "no", "off"]);
+/** SIGNING_HALTED as the main server reads it (src/signing-halt.js): anything but an off value halts. */
+export function signingHalted(env = process.env) { return !HALT_OFF.has(String(env.SIGNING_HALTED ?? "").trim().toLowerCase()); }
+
 const intIn = (v, lo, hi) => Number.isSafeInteger(v) && v >= lo && v <= hi;
 
 export function createWalletService({ secret, walletOf, walletState = () => "ok", network, payMaxSats = 5_000, payDayMaxSats = 20_000, now = () => Date.now(), windowMs = REPLAY_WINDOW_MS, log = console.warn } = {}) {
@@ -121,6 +125,10 @@ export function createWalletService({ secret, walletOf, walletState = () => "ok"
       if (Number.isNaN(named)) return [400, { error: "invoice" }];
       if (named === null && amountSats === undefined) return [400, { error: "amountSats" }];
       if (named !== null && amountSats !== undefined && named !== amountSats) return [400, { error: "amountSats" }];
+      // The emergency stop, read from this service's own environment at call
+      // time (the main server does not ask while its own is set). "failed" is
+      // the answer that says nothing was sent.
+      if (signingHalted()) { counts.sendsRefused++; return [200, { status: "failed" }]; }
       const sats = (named ?? amountSats) + maxFeeSats;
       const t = now();
       if (sats > payMaxSats) { counts.sendsRefused++; return [403, { error: "over_send_ceiling" }]; }

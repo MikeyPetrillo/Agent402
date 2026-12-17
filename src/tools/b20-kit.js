@@ -11,6 +11,8 @@
 // Read-only eth_calls against Base mainnet only — B20 is a Base-native
 // primitive. No keys, no writes. The three RPC tools are wallet-only (egress);
 // b20-feature-id is pure CPU and PoW-eligible.
+import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
+import { readBytesCapped, decodeUtf8, RPC_BODY_MAX_BYTES } from "../capped-body.js";
 import { pushAll } from "../spread-safe.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
@@ -58,15 +60,18 @@ async function rpc(method, params, { passes = 2 } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < passes; attempt++) {
     for (const url of b20BaseRpcs()) {
+      assertBeforeCeiling();
       try {
         const r = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(capByCeiling(15000)),
           dispatcher: ssrfDispatcher,
         });
-        const text = await r.text();
+        const { bytes, truncated } = await readBytesCapped(r, RPC_BODY_MAX_BYTES);
+        if (truncated) { lastErr = new Error("the node's answer is too large"); continue; }
+        const text = decodeUtf8(bytes);
         let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); continue; }
         if (j.result !== undefined) return j.result;
         // eth_call reverts land here — surface them as a null result rather
@@ -241,6 +246,34 @@ function windowInput(i, { defBlocks = 50000, maxBlocks = 200000 } = {}) {
   if (!Number.isFinite(blocks) || blocks < 1 || blocks > maxBlocks) throw bad(`blocks must be 1..${maxBlocks}`);
   return blocks;
 }
+/** The input checks of b20-memos, run before payment and before any source is read. */
+function readB20MemosInput(i) {
+  const token = String(i.token || "").trim().toLowerCase();
+  if (!/^0xb200[0-9a-f]{36}$/.test(token)) throw bad("token must be a 0xb200-prefixed B20 token address");
+  const rawLimit = i.limit == null ? 50 : Math.floor(Number(i.limit));
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 50;
+  const filter = i.address ? normAddress(i.address) : null;
+  // One transaction, or a window of blocks.
+  const tx = i.tx ? String(i.tx).trim().toLowerCase() : null;
+  if (tx !== null && !/^0x[0-9a-f]{64}$/.test(tx)) throw bad("tx must be a 0x-prefixed 32-byte transaction hash");
+  const blocks = tx ? null : windowInput(i);
+  return { token, limit, filter, tx, blocks };
+}
+/** The input checks of b20-new-tokens, run before payment and before any source is read. */
+function readB20NewTokensInput(i) {
+  const blocks = windowInput(i);
+  return { blocks };
+}
+/** The input checks of b20-verify, run before payment and before any source is read. */
+function readB20VerifyInput(i) {
+  const addr = normAddress(i.address);
+  return { addr };
+}
+/** The input checks of b20-token-info, run before payment and before any source is read. */
+function readB20TokenInfoInput(i) {
+  const addr = normAddress(i.address);
+  return { addr };
+}
 
 export const B20_TOOLS = [
   {
@@ -253,6 +286,7 @@ export const B20_TOOLS = [
       inputSchema: { properties: { feature: { type: "string", description: "optional: a single feature string to check (default: both known B20 features)" } } },
       output: { example: { registry: REGISTRY, features: [{ feature: "base.b20_asset", featureId: "0xcdcc…", activated: false }] } },
     },
+    validateInput: (i) => { if (i.feature) featureId(String(i.feature)); },
     handler: async (i) => {
       const features = i.feature ? [String(i.feature)] : KNOWN_FEATURES;
       const results = await Promise.all(features.map(checkFeature));
@@ -269,8 +303,9 @@ export const B20_TOOLS = [
       inputSchema: { properties: { address: { type: "string", description: "0x token address on Base" } }, required: ["address"] },
       output: { example: { address: "0x8335…2913", isB20: false, prefixMatch: false, name: "USD Coin", symbol: "USDC", decimals: 6, totalSupply: "…", totalSupplyFormatted: "…" } },
     },
+    validateInput: readB20TokenInfoInput,
     handler: async (i) => {
-      const addr = normAddress(i.address);
+      const { addr } = readB20TokenInfoInput(i);
       const t = await readToken(addr);
       const prefixMatch = addr.startsWith(TOKEN_PREFIX);
       const erc20Readable = t.name != null && t.symbol != null && t.decimals != null;
@@ -295,8 +330,9 @@ export const B20_TOOLS = [
       inputSchema: { properties: { address: { type: "string", description: "0x token address on Base" } }, required: ["address"] },
       output: { example: { address: "0x8335…2913", isB20: false, checks: { prefixMatch: false, erc20Readable: true, registryActivated: false } } },
     },
+    validateInput: readB20VerifyInput,
     handler: async (i) => {
-      const addr = normAddress(i.address);
+      const { addr } = readB20VerifyInput(i);
       const [t, asset] = await Promise.all([readToken(addr), checkFeature(KNOWN_FEATURES[0])]);
       const checks = {
         prefixMatch: addr.startsWith(TOKEN_PREFIX),
@@ -347,8 +383,9 @@ export const B20_TOOLS = [
       } },
       output: { example: { network: "base", factory: FACTORY, fromBlock: 1, toBlock: 2, scannedFromBlock: 1, truncated: false, count: 0, skipped: 0, tokens: [] } },
     },
+    validateInput: readB20NewTokensInput,
     handler: async (i) => {
-      const blocks = windowInput(i);
+      const { blocks } = readB20NewTokensInput(i);
       const rawLimit = i.limit == null ? 25 : Math.floor(Number(i.limit));
       const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 25;
       const toBlock = await latestBlock();
@@ -395,24 +432,18 @@ export const B20_TOOLS = [
       }, required: ["token"] },
       output: { example: { token: "0xb200…0001", mode: "window", fromBlock: 1, toBlock: 2, scannedFromBlock: 1, truncated: false, count: 0, memos: [] } },
     },
+    validateInput: readB20MemosInput,
     handler: async (i) => {
-      const token = String(i.token || "").trim().toLowerCase();
-      if (!/^0xb200[0-9a-f]{36}$/.test(token)) throw bad("token must be a 0xb200-prefixed B20 token address");
-      const rawLimit = i.limit == null ? 50 : Math.floor(Number(i.limit));
-      const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 50;
-      const filter = i.address ? normAddress(i.address) : null;
+      const { token, limit, filter, tx, blocks } = readB20MemosInput(i);
 
       let logs, mode, window = {};
-      if (i.tx) {
+      if (tx) {
         mode = "tx";
-        const tx = String(i.tx).trim().toLowerCase();
-        if (!/^0x[0-9a-f]{64}$/.test(tx)) throw bad("tx must be a 0x-prefixed 32-byte transaction hash");
         const receipt = await rpc("eth_getTransactionReceipt", [tx]);
         if (!receipt) throw bad("transaction not found on Base", 404);
         logs = (receipt.logs || []).filter((l) => String(l.address).toLowerCase() === token);
       } else {
         mode = "window";
-        const blocks = windowInput(i);
         const toBlock = await latestBlock();
         const fromBlock = Math.max(0, toBlock - blocks + 1);
         const r = await getLogsChunked({ address: token, topics: [[TOPIC_TRANSFER, TOPIC_MEMO]], fromBlock, toBlock });

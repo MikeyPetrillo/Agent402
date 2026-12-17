@@ -94,10 +94,12 @@ async function rotatePdf(buffer, deg, spec) {
   const bytes = await doc.save();
   return { pages: doc.getPageCount(), bytes: bytes.length, pdfBase64: b64(bytes) };
 }
-// The PNG pixels one images-to-pdf call may hold. pdf-lib decodes every PNG
-// page to RGBA and keeps it, with its compressed copy, until the PDF is
-// saved, so a call's time and memory grow with its PNG pixels together (a
-// JPEG page is embedded as it is and costs neither). The bound is set where
+// The PNG pixels one images-to-pdf call may convert. pdf-lib decodes every PNG
+// page to RGBA, outside the worker's heap limit, and keeps it until it is
+// embedded; each page is embedded (compressed) before the next is decoded, so
+// a call holds one image's pixels at a time (MAX_SRC_PIXELS at most), while
+// its time still grows with its PNG pixels together (a JPEG page is embedded
+// as it is and costs neither). The bound is set where
 // every call past it misses the 20 s deadline anyway: the fastest content
 // (grayscale PNGs of zeros, 1 or 8 bits) runs about 30 ms per million pixels
 // on a laptop core, linear from 40 to 476 million; on a CI-sized runner core,
@@ -141,6 +143,9 @@ async function imagesToPdf(buffers) {
       if (png) img = await out.embedPng(picture);
       else if (head.startsWith("ffd8")) img = await out.embedJpg(buf); // JPEG magic
       else throw new Error("unsupported");
+      // Written into the document now (compressed), which lets its decoded
+      // pixels go: left to save(), every page's were held until then.
+      await img.embed();
     } catch {
       throw bad(`image ${idx + 1} (urls, then images) is not a PNG or JPEG image`);
     }

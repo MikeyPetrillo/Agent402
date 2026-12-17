@@ -39,7 +39,7 @@ import { withDistrust } from "./tls-distrust.js";
 // Used only while a suite has turned the address guard off
 // (__setBuyerAddressGuardForTest in x402-buyer.js); still refuses a distrusted chain.
 const unguardedDispatcher = fetchAgent({ connect: withDistrust() });
-import { readBytesCapped, readTextCapped, decodeUtf8 } from "./capped-body.js";
+import { readBytesCapped, readTextCapped, decodeUtf8, readJsonCapped } from "./capped-body.js";
 import { markNotSellerBody } from "./response-observation.js";
 import { noteHostRequest } from "./seller-load.js"; // the request log /crawler describes
 import { noteFundingReading } from "./funding-runway.js";
@@ -166,7 +166,7 @@ async function rpc(method, params, { timeoutMs = 15000 } = {}) {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const j = await res.json();
+  const j = await readJsonCapped(res);
   if (j.error) throw new Error(`tempo rpc ${method}: ${j.error.message || JSON.stringify(j.error)}`);
   return j.result;
 }

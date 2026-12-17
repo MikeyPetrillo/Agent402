@@ -16,6 +16,7 @@
 // own cap and the handler's budget (src/upstream-deadline.js); an upstream's
 // own error text is never relayed to the buyer.
 import { upstreamFetch, bodyUnderDeadline } from "../upstream-deadline.js";
+import { readJsonCapped } from "../capped-body.js";
 import { formatUnits } from "./alchemy-data-kit.js";
 import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 
@@ -104,7 +105,7 @@ async function rpcPost(url, body, label, step) {
     const err = bad(`${label} error (HTTP ${res.status})`, 502);
     throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
   }
-  try { return await bodyUnderDeadline(res.json(), ctx); }
+  try { return await bodyUnderDeadline(readJsonCapped(res), ctx); }
   catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad(`${label} returned non-JSON`, 502); }
 }
 

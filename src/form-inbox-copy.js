@@ -2,15 +2,17 @@
 // (src/form-inbox.js), each read from the switch (src/form-inbox-switch.js):
 //   - /privacy, /terms and /dpa describe the processing while inboxes may hold
 //     data (formInboxDataServed: FORM_INBOX on or closing, with its key), and
-//     then print the later of their own date and FORM_INBOX_TERMS_DATE;
+//     then print the latest of their own date, FORM_INBOX_TERMS_DATE and the
+//     day the switch was turned on (src/legal-switch-days.js);
 //   - copy that offers an inbox (the changelog) reads formInboxOffered: the
 //     switch on and credits on sale, since an inbox is paid from credits only.
 // Unset, every function here returns the empty string and no page names it.
-import { formInboxEnabled, formInboxDataServed } from "./form-inbox-switch.js";
+import { formInboxEnabled, formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
+import { legalSwitchDate } from "./legal-switch-days.js";
 import { creditsSalesEnabled } from "./credits-sales.js";
 import { FORM_INBOX_DAYS, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MAX_POSTS_PER_NETWORK, PER_ADDRESS_PER_DAY } from "./form-inbox.js";
 
-export const FORM_INBOX_TERMS_DATE = "2026-12-14";
+export { FORM_INBOX_TERMS_DATE };
 
 /** True while a new inbox is sold: the switch on and credits on sale. */
 export function formInboxOffered(env = process.env) {
@@ -76,8 +78,7 @@ export function formInboxDpaRecipient(env = process.env) {
 }
 
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
-/** A rendered legal page: while inboxes may hold data, its "last updated" date is the later of its own and FORM_INBOX_TERMS_DATE (never a date after today). */
+/** A rendered legal page: its "last updated" date is the latest of its own, FORM_INBOX_TERMS_DATE while inboxes may hold data, and the day that last changed (never a date after today). */
 export function withFormInboxDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
-  if (!formInboxDataServed(env)) return String(html);
-  return String(html).replace(DATE_LINE, (m, own) => `last updated ${FORM_INBOX_TERMS_DATE > own && FORM_INBOX_TERMS_DATE <= today ? FORM_INBOX_TERMS_DATE : own}.`);
+  return String(html).replace(DATE_LINE, (m, own) => `last updated ${legalSwitchDate(own, "FORM_INBOX", { on: formInboxDataServed(env), textDate: FORM_INBOX_TERMS_DATE, today })}.`);
 }

@@ -76,5 +76,12 @@ for (const [name, content] of [
   k._clearQuoteWarm();
 }
 
+// A prompt may spell a tokenizer's control token: it is quoted as text, never an error.
+{
+  let n = null;
+  try { n = k.promptTokensFor(body("what does <|endoftext|> mean"), tier); } catch (e) { n = e.message; }
+  ok(Number.isInteger(n) && n > 10, `a prompt spelling <|endoftext|> is quoted (${n})`);
+}
+
 console.log(`\ntest-quote-token-floor: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

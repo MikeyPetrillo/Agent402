@@ -37,10 +37,10 @@ import { logSafe } from "./log-safe.js";
 import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
 import { askOpenRouterJudge, openRouterJudgeModels } from "./decision-one.js";
+import { internalJevModel } from "./jev-model.js";
 
 const ENDPOINT = (process.env.TYPESAFE_API_URL || "https://api.typesafe.ai/v1/systemone").trim();
-// Pinned to the tested Jev version (see JEV_PINNED in src/tools/judge-kit.js).
-const MODEL = (process.env.TYPESAFE_MODEL || process.env.JEV_MODEL || "jev-1.14.0").trim();
+const MODEL = internalJevModel(); // the tested Jev version (src/jev-model.js)
 const keyOf = () => (process.env.TYPESAFE_API_KEY || "").trim();
 // When TypeSafe fails, the same Jev version is asked over OpenRouter, then
 // Microsoft Decision-1 (src/decision-one.js); with no TypeSafe key those two

@@ -15,10 +15,11 @@
 import { Resolver } from "node:dns";
 import { validateAgentCard, A2A_WELL_KNOWN_PATHS } from "./a2a-card.js";
 import { assertQueryableName, canonicalDnsName } from "./dns-name-filter.js";
-import { dnsLookup, SUPPORTED as DNS_RECORD_TYPES } from "./dns.js";
+import { dnsLookup, readDnsQuestion, SUPPORTED as DNS_RECORD_TYPES } from "./dns.js";
 import { resolveHedged, isResolverFailure, dnsUnavailableError, queryWord } from "./dns-resolve.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { markResaleCleared } from "../resale-terms.js";
+import { relaysStrangersText } from "./provenance.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -257,6 +258,68 @@ export function providerForMx(mxHosts) {
   for (const p of PROVIDER_DKIM_SELECTORS) if (hosts.some((h) => p.mx.some((suf) => h === suf.slice(1) || h.endsWith(suf)))) return p;
   return null;
 }
+/** The input checks of email-deliverability, run before payment and before any source is read. */
+function readEmailDeliverabilityInput(input) {
+  const domain = pickHost(input, "domain");
+  return { domain };
+}
+/** The input checks of dkim-lookup, run before payment and before any source is read. */
+function readDkimLookupInput(input) {
+  const domain = pickHost(input, "domain");
+  const selector = String(input.selector || "").trim();
+  if (!selector) throw bad('Missing "selector". Send {"domain":"example.com","selector":"default"}');
+  if (!/^[a-zA-Z0-9._-]+$/.test(selector)) throw bad("Invalid selector - letters, digits, dot, hyphen, underscore only");
+  // The selector must make a DNS name with the domain: a caller's 400 here,
+  // not a resolver's words for a malformed name after the fact.
+  const labels = selector.split(".");
+  if (labels.some((l) => l.length === 0)) throw bad('Invalid "selector": it has an empty label (a leading, trailing or doubled dot). Send it as the s= tag of a DKIM-Signature header gives it, e.g. "selector1"');
+  if (labels.some((l) => l.length > DNS_LABEL_MAX)) throw bad(`Invalid "selector": a label is longer than ${DNS_LABEL_MAX} characters, the most one label of a DNS name holds`);
+  const fullName = `${selector}._domainkey.${domain}`;
+  if (fullName.length > DNS_NAME_MAX) throw bad(`Invalid "selector": <selector>._domainkey.${domain} would be ${fullName.length} characters, and a DNS name holds at most ${DNS_NAME_MAX}`);
+  return { domain, selector, fullName };
+}
+/** The input checks of dmarc-check, run before payment and before any source is read. */
+function readDmarcCheckInput(input) {
+  const domain = pickHost(input, "domain");
+  return { domain };
+}
+/** The input checks of spf-check, run before payment and before any source is read. */
+function readSpfCheckInput(input) {
+  const domain = pickHost(input, "domain");
+  return { domain };
+}
+/** The input checks of dns-propagation, run before payment and before any source is read. */
+function readDnsPropagationInput(input) {
+  const host = pickHost(input);
+  const type = String(input.type || "A").trim().toUpperCase();
+  if (!["A", "AAAA", "MX", "TXT", "CNAME", "NS"].includes(type)) {
+    throw bad(`Unsupported type "${type}" for propagation. Valid: A, AAAA, MX, TXT, CNAME, NS`);
+  }
+  return { host, type };
+}
+/** The input checks of dns-lookup, run before payment and before any source is read. */
+function readDnsLookupInput(input) {
+  const host = pickHost(input);
+  const type = String(input.type || "A").trim().toUpperCase();
+  if (!["A", "AAAA", "MX", "TXT", "CNAME", "NS", "SOA", "CAA", "SRV", "PTR"].includes(type)) {
+    throw bad(`Unsupported type "${type}". Valid: A, AAAA, MX, TXT, CNAME, NS, SOA, CAA, SRV, PTR`);
+  }
+  return { host, type };
+}
+/** The input checks of dns, run before payment and before any source is read. */
+function readDnsInput(input) {
+  const name = String(input?.name ?? "").trim();
+  if (!name) throw bad('"name" is required: the domain to look up, e.g. example.com');
+  return { name };
+}
+
+/** a2a-card-fetch's target: a site, or a card's own URL (https assumed). */
+function cardBaseOf(input) {
+  let raw = String(input.url || "").trim();
+  if (!raw) throw Object.assign(new Error('Missing "url"'), { statusCode: 400 });
+  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+  try { return new URL(raw); } catch { throw Object.assign(new Error(`Invalid "url": ${raw}`), { statusCode: 400 }); }
+}
 
 export const NETWORK_TOOLS = [
   // ────────── dns ──────────
@@ -289,9 +352,9 @@ export const NETWORK_TOOLS = [
       },
       output: { example: { name: "example.com", type: "A", records: ["93.184.215.14"] } },
     },
+    validateInput: (input) => { const { name } = readDnsInput(input); readDnsQuestion(name, input?.type ?? "A"); },
     handler: async (input) => {
-      const name = String(input?.name ?? "").trim();
-      if (!name) throw bad('"name" is required: the domain to look up, e.g. example.com');
+      const { name } = readDnsInput(input);
       return dnsLookup(name, input?.type ?? "A");
     },
   },
@@ -319,13 +382,10 @@ export const NETWORK_TOOLS = [
       },
       output: { example: { source: "https://agent402.tools/samples/a2a-agent-card.json", valid: true, errors: [], summary: { name: "Sample Weather Agent", skillCount: 1 } } },
     },
+    validateInput: (i) => { cardBaseOf(i); },
     handler: async (input) => {
       const { safeFetch } = await import("./fetch-guard.js");
-      let raw = String(input.url || "").trim();
-      if (!raw) { const e = new Error('Missing "url"'); e.statusCode = 400; throw e; }
-      if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
-      let base;
-      try { base = new URL(raw); } catch { const e = new Error(`Invalid "url": ${raw}`); e.statusCode = 400; throw e; }
+      const base = cardBaseOf(input);
       // A direct .json URL is fetched as-is; anything else resolves the
       // well-known paths against the origin, canonical path first.
       const candidates = /\.json(\?|$)/i.test(base.pathname)
@@ -399,12 +459,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readDnsLookupInput,
     handler: async (input) => {
-      const host = pickHost(input);
-      const type = String(input.type || "A").trim().toUpperCase();
-      if (!["A", "AAAA", "MX", "TXT", "CNAME", "NS", "SOA", "CAA", "SRV", "PTR"].includes(type)) {
-        throw bad(`Unsupported type "${type}". Valid: A, AAAA, MX, TXT, CNAME, NS, SOA, CAA, SRV, PTR`);
-      }
+      const { host, type } = readDnsLookupInput(input);
       const res = await resolveType(host, type);
       // No resolver answered: the shared 503, never a 200 with no records.
       if (res.failure) throw lookupFailed(host, res);
@@ -461,12 +518,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readDnsPropagationInput,
     handler: async (input) => {
-      const host = pickHost(input);
-      const type = String(input.type || "A").trim().toUpperCase();
-      if (!["A", "AAAA", "MX", "TXT", "CNAME", "NS"].includes(type)) {
-        throw bad(`Unsupported type "${type}" for propagation. Valid: A, AAAA, MX, TXT, CNAME, NS`);
-      }
+      const { host, type } = readDnsPropagationInput(input);
       const RESOLVERS = [
         { resolver: "8.8.8.8", name: "Google" },
         { resolver: "1.1.1.1", name: "Cloudflare" },
@@ -540,8 +594,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readSpfCheckInput,
     handler: async (input) => {
-      const domain = pickHost(input, "domain");
+      const { domain } = readSpfCheckInput(input);
       const res = await resolveType(domain, "TXT");
       if (res.error) throw lookupFailed(domain, res);
       const { records } = res;
@@ -622,8 +677,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readDmarcCheckInput,
     handler: async (input) => {
-      const domain = pickHost(input, "domain");
+      const { domain } = readDmarcCheckInput(input);
       const res = await resolveType(`_dmarc.${domain}`, "TXT");
       if (res.error) throw lookupFailed(`_dmarc.${domain}`, res);
       const { records } = res;
@@ -718,18 +774,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readDkimLookupInput,
     handler: async (input) => {
-      const domain = pickHost(input, "domain");
-      const selector = String(input.selector || "").trim();
-      if (!selector) throw bad('Missing "selector". Send {"domain":"example.com","selector":"default"}');
-      if (!/^[a-zA-Z0-9._-]+$/.test(selector)) throw bad("Invalid selector - letters, digits, dot, hyphen, underscore only");
-      // The selector must make a DNS name with the domain: a caller's 400 here,
-      // not a resolver's words for a malformed name after the fact.
-      const labels = selector.split(".");
-      if (labels.some((l) => l.length === 0)) throw bad('Invalid "selector": it has an empty label (a leading, trailing or doubled dot). Send it as the s= tag of a DKIM-Signature header gives it, e.g. "selector1"');
-      if (labels.some((l) => l.length > DNS_LABEL_MAX)) throw bad(`Invalid "selector": a label is longer than ${DNS_LABEL_MAX} characters, the most one label of a DNS name holds`);
-      const fullName = `${selector}._domainkey.${domain}`;
-      if (fullName.length > DNS_NAME_MAX) throw bad(`Invalid "selector": <selector>._domainkey.${domain} would be ${fullName.length} characters, and a DNS name holds at most ${DNS_NAME_MAX}`);
+      const { domain, selector, fullName } = readDkimLookupInput(input);
       const res = await resolveType(fullName, "TXT");
       if (res.error) throw lookupFailed(fullName, res);
       const { records } = res;
@@ -833,8 +880,9 @@ export const NETWORK_TOOLS = [
         },
       },
     },
+    validateInput: readEmailDeliverabilityInput,
     handler: async (input) => {
-      const domain = pickHost(input, "domain");
+      const { domain } = readEmailDeliverabilityInput(input);
       // MX first: the provider it names decides which DKIM selectors to probe
       // (an iCloud+ domain signs with "sig1", Fastmail with fm1-3, and the
       // common list holds neither). Then SPF + DMARC + every selector in parallel.
@@ -945,6 +993,9 @@ export const NETWORK_TOOLS = [
     },
   },
 ];
+
+// What a domain's DNS records say is its owner's text (a TXT record holds any sentence).
+relaysStrangersText(NETWORK_TOOLS, { only: ["dns", "dns-lookup", "dns-propagation", "spf-check", "dmarc-check", "dkim-lookup", "email-deliverability"] });
 
 // dns: its one upstream wait, the lookup, is canceled at a run's ceiling
 // (src/tools/dns.js), and nothing starts after it. A caller that stops

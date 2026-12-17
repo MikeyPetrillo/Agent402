@@ -98,3 +98,19 @@ export function decodeUtf8(bytes) {
 export async function readTextCapped(res, maxBytes) {
   return decodeUtf8((await readBytesCapped(res, maxBytes)).bytes);
 }
+
+/** The most one chain node's answer is read to. The largest honest one is a log
+ *  query at the nodes' own 10,000-row limit, under half of this. */
+export const RPC_BODY_MAX_BYTES = 16_000_000;
+/** The same for this server's own history scans, whose pages run larger. */
+export const RPC_SCAN_MAX_BYTES = 64_000_000;
+
+/** A body as JSON, as Response.json() reads it, never past `maxBytes`: a longer
+ *  one is an error, the rest of it never read. An injected answer that holds
+ *  only json() (a test stub) is asked for it. */
+export async function readJsonCapped(res, maxBytes = RPC_BODY_MAX_BYTES) {
+  if (res && res.body === undefined && typeof res.text !== "function") return res.json();
+  const { bytes, truncated } = await readBytesCapped(res, maxBytes);
+  if (truncated) throw new Error(`the answer is too large (over ${maxBytes / 1_000_000} MB)`);
+  return JSON.parse(decodeUtf8(bytes));
+}

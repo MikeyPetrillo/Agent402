@@ -138,8 +138,8 @@ function wholeNumber(value, name, min, max, fallback) {
   if (!Number.isInteger(n) || n < min || n > max) throw bad(`"${name}" must be a whole number from ${min} to ${max}`);
   return n;
 }
-
-async function licensedMediaSearch(input = {}) {
+/** The input checks of licensed-media-search, run before payment and before any source is read. */
+function readLicensedMediaSearchInput(input) {
   const query = typeof input.q === "string" ? plainWords(input.q) : "";
   if (!query) throw bad(`"q" is required: what the photo or video shows, e.g. "lighthouse sunset"`);
   if (query.length > MAX_QUERY) throw bad(`"q" is capped at ${MAX_QUERY} characters`);
@@ -151,6 +151,11 @@ async function licensedMediaSearch(input = {}) {
   const limit = Math.min(asked, MEDIA_MAX_FILES);
   const offset = wholeNumber(input.offset, "offset", 0, MAX_OFFSET, 0);
   const minWidth = wholeNumber(input.minWidth, "minWidth", 1, 20_000, null);
+  return { query, type, license, asked, limit, offset, minWidth };
+}
+
+async function licensedMediaSearch(input = {}) {
+  const { query, type, license, asked, limit, offset, minWidth } = readLicensedMediaSearchInput(input);
 
   const params = new URLSearchParams({
     action: "query", generator: "search", gsrnamespace: "6",
@@ -268,6 +273,7 @@ export const LICENSED_MEDIA_TOOLS = [
         },
       },
     },
+    validateInput: readLicensedMediaSearchInput,
     handler: async (i) => markUntrusted(await licensedMediaSearch(i)),
   },
 ];

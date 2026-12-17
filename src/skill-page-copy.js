@@ -178,13 +178,14 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "loan-comparison": {
-    use: "Choosing between loan offers or terms (15 vs. 30 years, fixed vs. variable). Compare on present value and opportunity cost, not raw totals. Every step is free over PoW.",
+    lead: "Compare two fixed-rate loan offers, each worked out in full: monthly payment, total interest, balance after the first year, present value at 5% a year and effective yearly rate, with the cheaper one named on each.",
+    use: "Choosing between two fixed-rate loan offers or terms (15 vs. 30 years). Compare on present value and opportunity cost, not raw totals. Every step is free over PoW.",
     steps: [
       "Get each offer's payment, total paid and total interest from loan-payment.",
       "Compare year-one balances with amortization to see equity built.",
-      "Price investing the payment difference with compound-interest.",
+      "See what each principal would grow to at 7% over its term with compound-interest.",
       "Compare each loan's cashflow in present-value terms with npv.",
-      "For points, balloons or fees, get the all-in effective rate with irr.",
+      "For points, balloons or fees, get the all-in rate with irr; it answers per period.",
     ],
   },
   "defi-protocol-scanner": {
@@ -244,8 +245,8 @@ export const PACK_PAGE_COPY = {
     ],
   },
   "trip-planner": {
-    lead: "Plan a multi-stop trip: resolve each stop, sum the distances, estimate arrivals, count business days to each and pull the daily forecast at every stop, anywhere in the world.",
-    use: "When an itinerary needs distance, timing, business days and weather in one place. Stops are city or town names resolved worldwide, and a single step can be re-run alone.",
+    lead: "Plan a multi-stop trip: resolve each stop, sum the distances, estimate arrivals, count business days to each and pull the daily forecast at every stop, anywhere in the world. Up to 6 stops a call.",
+    use: "When an itinerary needs distance, timing, business days and weather in one place. Stops are city or town names resolved worldwide; the answer lists every stop, every leg and the totals.",
     steps: [
       "Resolve each stop to coordinates and timezone with place-lookup; this step is paid.",
       "Sum great-circle distances per leg with geo-distance; label 1.3x as estimated driving distance.",

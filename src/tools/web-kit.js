@@ -21,6 +21,7 @@
 // Covered by scripts/test-web-kit.js (offline validation; live upstream
 // checks opt-in via WEB_LIVE_TEST=1).
 
+import { assertBeforeCeiling, capByCeiling, ceilingCutError, ceilingPassed } from "../run-ceiling.js";
 import { runHtml } from "./html-pool.js";
 import { underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
 import { ssrfDispatcher, safeFetch, assertPublicUrl, isSsrfBlock, retryTransient } from "./fetch-guard.js";
@@ -30,6 +31,7 @@ import { assertRobotsAllow } from "./robots-gate.js";
 // A tool fetching for its caller says so (src/user-agents.js).
 import { FETCH_UA as USER_AGENT } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
+import { relaysStrangersText } from "./provenance.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -83,22 +85,54 @@ const CHAIN_BUDGET_MS = 20_000;
 async function fetchHop(url, timeoutMs) {
   let res;
   try {
+    assertBeforeCeiling();
     noteHostRequest(String(url), "fetch");
     res = await fetch(url, {
       method: "GET",
       redirect: "manual",
       headers: { "User-Agent": USER_AGENT, Accept: "*/*" },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(capByCeiling(timeoutMs)),
       dispatcher: ssrfDispatcher,
     });
   } catch (err) {
     if (isSsrfBlock(err)) throw bad("URL resolves to a private address");
+    if (ceilingPassed()) throw ceilingCutError();
     const timedOut = err.name === "TimeoutError" || err.name === "AbortError";
     throw bad(timedOut ? "A hop in the redirect chain did not respond in time" : `Could not connect to a hop in the redirect chain: ${err.message}`, 504);
   }
   // Headers are all we need — never download the body.
   try { res.body?.cancel()?.catch?.(() => {}); } catch { /* already settled */ }
   return { status: res.status, location: res.headers.get("location") };
+}
+/** The input checks of unshorten-url, run before payment and before any source is read. */
+function readUnshortenUrlInput(i) {
+  const original = takeUrl(i.url);
+  return { original };
+}
+/** The input checks of feed-parse, run before payment and before any source is read. */
+function readFeedParseInput(i) {
+  const url = takeUrl(i.url);
+  return { url };
+}
+/** The input checks of archive-snapshot, run before payment and before any source is read. */
+function readArchiveSnapshotInput(i) {
+  const url = takeUrl(i.url);
+  let timestamp = null;
+  if (i.timestamp !== undefined && i.timestamp !== null && i.timestamp !== "") {
+    timestamp = String(i.timestamp).trim();
+    if (!/^\d{4,14}$/.test(timestamp)) throw bad('"timestamp" must be 4-14 digits (e.g. 2020, 202001, 20200115)');
+  }
+  // The same keys as the lookup this replaced; what only a lookup knows
+  // (whether a capture exists, its time and archived status) reads null.
+  return {
+    url,
+    requestedTimestamp: timestamp,
+    available: null,
+    checked: false,
+    snapshot: { url: waybackLink(url, timestamp), timestamp: null, status: null },
+    source: "web.archive.org",
+    note: ARCHIVE_LINK_NOTE,
+  };
 }
 
 // ============================================================================
@@ -134,24 +168,9 @@ export const WEB_TOOLS = [
         },
       },
     },
+    validateInput: readArchiveSnapshotInput,
     handler: async (i) => {
-      const url = takeUrl(i.url);
-      let timestamp = null;
-      if (i.timestamp !== undefined && i.timestamp !== null && i.timestamp !== "") {
-        timestamp = String(i.timestamp).trim();
-        if (!/^\d{4,14}$/.test(timestamp)) throw bad('"timestamp" must be 4-14 digits (e.g. 2020, 202001, 20200115)');
-      }
-      // The same keys as the lookup this replaced; what only a lookup knows
-      // (whether a capture exists, its time and archived status) reads null.
-      return {
-        url,
-        requestedTimestamp: timestamp,
-        available: null,
-        checked: false,
-        snapshot: { url: waybackLink(url, timestamp), timestamp: null, status: null },
-        source: "web.archive.org",
-        note: ARCHIVE_LINK_NOTE,
-      };
+      return readArchiveSnapshotInput(i);
     },
   },
 
@@ -190,8 +209,9 @@ export const WEB_TOOLS = [
         },
       },
     },
+    validateInput: readFeedParseInput,
     handler: async (i) => {
-      const url = takeUrl(i.url);
+      const { url } = readFeedParseInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || FEED_DEFAULT_ITEMS, 1), FEED_MAX_ITEMS);
       await assertRobotsAllow(url);
       // One retry on a transient 502/503/504 - added 2026-08-12 after
@@ -239,8 +259,9 @@ export const WEB_TOOLS = [
         },
       },
     },
+    validateInput: readUnshortenUrlInput,
     handler: async (i) => {
-      const original = takeUrl(i.url);
+      const { original } = readUnshortenUrlInput(i);
       const deadline = Date.now() + CHAIN_BUDGET_MS;
       const hops = [];
       const seen = new Set();
@@ -302,3 +323,6 @@ export const WEB_TOOLS = [
 
 // Every handler runs under one budget (src/upstream-deadline.js).
 underBudgetAll(WEB_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
+
+// What others wrote (a feed's titles and summaries) is marked as data (provenance.js).
+relaysStrangersText(WEB_TOOLS, { only: ["feed-parse"] });

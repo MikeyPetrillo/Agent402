@@ -613,6 +613,9 @@ _resetFlatCacheForTest(); _resetIndexRowsForTest();
 
   // The table in both copies is the one the generator derives from the names.
   const block = gen.renderBlock();
+  // The package ships its own copy of the whole screen, the hand-written rules
+  // too: the generators write their tables only, so the files are compared.
+  ok(readFileSync(new URL("../src/listing-screen.js", import.meta.url), "utf8") === readFileSync(new URL("../mcp/listing-screen.js", import.meta.url), "utf8"), "mcp/listing-screen.js is src/listing-screen.js, byte for byte (cp src/listing-screen.js mcp/)");
   const srcFile = readFileSync(new URL("../src/listing-screen.js", import.meta.url), "utf8");
   const mcpFile = readFileSync(new URL("../mcp/listing-screen.js", import.meta.url), "utf8");
   ok(gen.blockIn(srcFile) === block && gen.blockIn(mcpFile) === block, "both copies carry the table scripts/gen-latin-fold.js derives from the Unicode names");

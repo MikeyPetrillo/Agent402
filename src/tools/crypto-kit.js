@@ -481,6 +481,42 @@ const GLOBAL_WITHDRAWN = "totalMarketCap, totalVolume24h, marketCapChange24hPct,
 export const PEG_ON_BPS = 50;
 export const PEG_STRESSED_BPS = 200;
 const STABLECOIN_PEG_METHOD = `deviationBps: (price now - 1) x 10000; maxDeviation24hBps: the larger distance from $1 of the 24-hour high and low, in basis points; capRank: place by market cap among the coins listed; marketCapSharePct: market cap over the listed coins' summed market cap x 100; status: on-peg within ${PEG_ON_BPS} bps, stressed within ${PEG_STRESSED_BPS} bps, depegged beyond.`;
+/** The input checks of stablecoin-peg, run before payment and before any source is read. */
+function readStablecoinPegInput(i) {
+  // Default set: the top USD stablecoins by market cap (DEFAULT_STABLECOINS).
+  const asked = i.coins != null && i.coins !== "" ? resolveCoinList(i.coins, 15) : DEFAULT_STABLECOINS;
+  return { asked };
+}
+/** The input checks of crypto-global, run before payment and before any source is read. */
+function readCryptoGlobalInput(i) {
+  const currency = normalizeCurrency(i.currency);
+  return { currency };
+}
+/** The input checks of crypto-history, run before payment and before any source is read. */
+function readCryptoHistoryInput(i) {
+  const id = resolveCoinId(i.coin);
+  const currency = normalizeCurrency(i.currency);
+  const daysRaw = i.days == null || i.days === "" ? "7" : String(i.days).trim();
+  // CoinGecko accepts an integer string or the literal "max". Anything else
+  // is an agent-input bug — reject before burning the round-trip.
+  if (daysRaw !== "max" && !/^\d+$/.test(daysRaw)) throw bad('"days" must be a positive integer or "max"');
+  if (daysRaw !== "max" && (parseInt(daysRaw, 10) < 1 || parseInt(daysRaw, 10) > 3650)) throw bad('"days" out of range (1-3650 or "max")');
+  return { id, currency, daysRaw };
+}
+/** The input checks of crypto-market, run before payment and before any source is read. */
+function readCryptoMarketInput(i) {
+  const limit = Number.isFinite(i.limit) ? Math.floor(i.limit) : (typeof i.limit === "string" ? parseInt(i.limit, 10) : 10);
+  if (!Number.isFinite(limit) || limit < 1 || limit > 100) throw bad('"limit" must be an integer 1-100');
+  const currency = normalizeCurrency(i.currency);
+  const screen = takeScreen(i);
+  return { limit, currency, screen };
+}
+/** The input checks of crypto-price, run before payment and before any source is read. */
+function readCryptoPriceInput(i) {
+  const ids = resolveCoinList(i.coins, 25);
+  const currency = normalizeCurrency(i.currency);
+  return { ids, currency };
+}
 
 export const CRYPTO_TOOLS = [
   {
@@ -517,9 +553,9 @@ export const CRYPTO_TOOLS = [
         },
       },
     },
+    validateInput: readCryptoPriceInput,
     handler: async (i) => {
-      const ids = resolveCoinList(i.coins, 25);
-      const currency = normalizeCurrency(i.currency);
+      const { ids, currency } = readCryptoPriceInput(i);
       // Ids and the currency are checked against their lists first once the
       // share of the day kept for unpaid calls is full (crypto-markets-kit
       // knownIdsGate): nothing known is answered with no read.
@@ -593,11 +629,9 @@ export const CRYPTO_TOOLS = [
         },
       },
     },
+    validateInput: readCryptoMarketInput,
     handler: async (i) => {
-      const limit = Number.isFinite(i.limit) ? Math.floor(i.limit) : (typeof i.limit === "string" ? parseInt(i.limit, 10) : 10);
-      if (!Number.isFinite(limit) || limit < 1 || limit > 100) throw bad('"limit" must be an integer 1-100');
-      const currency = normalizeCurrency(i.currency);
-      const screen = takeScreen(i);
+      const { limit, currency, screen } = readCryptoMarketInput(i);
       await currencyGate(currency);
       // One read of the whole universe, ranked and measured here: a plain
       // call answers its top `limit` rows, a screen the rows that pass.
@@ -678,14 +712,9 @@ export const CRYPTO_TOOLS = [
         },
       },
     },
+    validateInput: readCryptoHistoryInput,
     handler: async (i) => {
-      const id = resolveCoinId(i.coin);
-      const currency = normalizeCurrency(i.currency);
-      const daysRaw = i.days == null || i.days === "" ? "7" : String(i.days).trim();
-      // CoinGecko accepts an integer string or the literal "max". Anything else
-      // is an agent-input bug — reject before burning the round-trip.
-      if (daysRaw !== "max" && !/^\d+$/.test(daysRaw)) throw bad('"days" must be a positive integer or "max"');
-      if (daysRaw !== "max" && (parseInt(daysRaw, 10) < 1 || parseInt(daysRaw, 10) > 3650)) throw bad('"days" out of range (1-3650 or "max")');
+      const { id, currency, daysRaw } = readCryptoHistoryInput(i);
       await coinGate(id);
       await currencyGate(currency);
       const url = `${cgBase()}/coins/${encodeURIComponent(id)}/market_chart?vs_currency=${encodeURIComponent(currency)}&days=${encodeURIComponent(daysRaw)}`;
@@ -804,8 +833,9 @@ export const CRYPTO_TOOLS = [
         },
       },
     },
+    validateInput: readCryptoGlobalInput,
     handler: async (i) => {
-      const currency = normalizeCurrency(i.currency);
+      const { currency } = readCryptoGlobalInput(i);
       const data = await jsonGet(`${cgBase()}/global`);
       const d = data?.data;
       if (!d) throw bad("CoinGecko returned unexpected shape for /global", 502);
@@ -886,9 +916,9 @@ export const CRYPTO_TOOLS = [
         },
       },
     },
+    validateInput: readStablecoinPegInput,
     handler: async (i) => {
-      // Default set: the top USD stablecoins by market cap (DEFAULT_STABLECOINS).
-      const asked = i.coins != null && i.coins !== "" ? resolveCoinList(i.coins, 15) : DEFAULT_STABLECOINS;
+      const { asked } = readStablecoinPegInput(i);
       const { known: ids } = asked === DEFAULT_STABLECOINS ? { known: asked } : await knownIdsGate("coin", asked);
       if (!ids.length) throw bad("No CoinGecko data for the requested coins - check the ids/symbols", 422);
       const url = `${cgBase()}/coins/markets?vs_currency=usd&ids=${encodeURIComponent(ids.join(","))}&order=market_cap_desc`;

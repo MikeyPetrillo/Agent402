@@ -28,6 +28,7 @@
 //     nothing retried. The happy path never gets here.
 
 import { defaultSolanaRpcs } from "./rpc-terms.js";
+import { readJsonCapped } from "./capped-body.js";
 
 // Endpoints whose terms permit commercial use (src/rpc-terms.js).
 const SOLANA_RPCS = defaultSolanaRpcs();
@@ -51,7 +52,7 @@ async function atomicBalanceOf(payer, mint, { rpcs, fetchImpl, timeoutMs }) {
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) continue;
-      const value = (await res.json())?.result?.value;
+      const value = (await readJsonCapped(res))?.result?.value;
       if (!Array.isArray(value)) continue;
       let total = 0n;
       for (const acct of value) {

@@ -7,6 +7,111 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.0 - 2026-12-17
+
+### 2026-12-17 (Focused pages and steadier payments)
+Site:
+- AI chat, images and video, and blockchain data each have one page with
+  live prices, a first call to copy and their own OpenAPI document.
+- The home page description leads with AI chat, images, video and blockchain
+  data.
+- Text on the how-to-pay, speech and integrations pages uses the full page
+  width, code on a phone starts below its Copy button, and the Docs menu
+  lists one x402 and MPP explainer.
+- /privacy states what the operator record keeps and that a count of unpaid
+  price quotes marks uptime and trust checkers.
+Payments:
+- A retry of a payment already taken is not refused or cut short because its
+  authorization has aged.
+- A Solana call settled before its run is no longer ended by the blockhash
+  window.
+- Extract, meta, render, screenshot, pdf and memory check a short-lived
+  payment before the run.
+- Copies of a wallet's old payments no longer count against that wallet, and
+  a payment that is live, unused and covered by the wallet's balance goes on
+  whatever was refused before it.
+- A Tempo account whose runs keep outliving their payments pays before the
+  run, so slow calls finish.
+- A wallet topped up right after paying is no longer refused on an old
+  balance.
+- A payment already taken gets its kept answer, and a wallet that just
+  settled does not queue behind its own calls.
+- A Solana run ends inside what its blockhash has left, read from the chain.
+Gateway:
+- A stream ended by the server's size or time limit is billed on what it
+  produced, pictures and hidden reasoning included, never above the quote.
+- Judgment routes answer with Jev 1.16.0; name `jev-1.14.0` to keep the
+  earlier version.
+- New: `POST /v1/videos/clip-lite` makes a silent 4-second 480p clip from
+  text for $0.12. Model-backed, one model, no failover.
+- A prompt that spells a tokenizer control token, such as `<|endoftext|>`,
+  is quoted and answered as ordinary text.
+
+### 2026-12-17 (Tools, jobs and forms)
+Listings:
+- Seller text that asks for a top place or gives the reader a role is left
+  out of the index.
+- Listings for video, image, chat, scraping, transcription, wallet balance
+  and stablecoin peg tools open with what the tool does, in plain words.
+- Tool search matches what you mean as well as the words you use, and gives
+  the same ranking on every search surface. When no tool does a task, search
+  says so and marks any tool it still lists as a weak match.
+- A free method is no longer listed at another method's price.
+- The Solana board keeps up with very busy sellers.
+API:
+- Memory recall over a full namespace uses less server time; results are
+  unchanged.
+- `linkedin-article` results with large images are kept when run as a job.
+- Closing a result download early no longer slows other callers on the same
+  network.
+- More tools check the form of their input before payment.
+- Memory note metadata is limited to 8 KB.
+Tools:
+- Out-of-range dates and amounts, and unreadable text, answer 400 with the
+  reason.
+- `images-to-pdf` and PDF text extraction use less memory on large or
+  malformed images, and several PDF merges sent at once no longer block each
+  other.
+- `sql-guard` warns on a range that ends in a rounded clock (`LOCALTIME(0)`)
+  or starts at empty text, and on functions of extensions that send, queue
+  or delete (`net`, `pgmq`, `drop_chunks`). It blocks monitoring extensions'
+  views in any schema, SQL sent to other nodes, and settings that name
+  server directories. A long interval text no longer delays an answer.
+- `onchain-sql` refuses, before sending and uncharged, a file, URL or remote
+  table function it recognizes anywhere in a query, and tables it does not
+  hold in more positions.
+- `perp-signal` costs $0.006, less than its five reads apart, and its 402
+  shows a sample answer. The raw perpetuals tools name it as the next call
+  in `next`, on answers and 402s.
+- `trip-planner` forecasts every stop and measures every leg, up to 6 stops.
+  `loan-comparison` works out both offers and discounts at 5% a year.
+- `wallet-balance` names Polygon's native coin POL.
+- `policy-finder` no longer reads the time a refund takes to handle as the
+  time a buyer has to ask for one, and a no-refund rule with an exception
+  carries it in `exceptions`, beside the value.
+- More answers that carry outside text are marked `untrustedContent: true`.
+- A run ends inside its payment's window, so a slow upstream is a 504, not a
+  failed payment.
+Credits:
+- The starter balance counts more spellings of one inbox as one.
+Packages:
+- agent402-mcp 0.23.6 leaves out more seller text that asks for a top place,
+  gives the reader a role or asks for a payment.
+- agent402-tollbooth 0.14.6 treats a `trust proxy` function that trusts by
+  position like a hop count.
+
+### 2026-12-17 (Ads for sellers; on a server that sets `SELLER_ADS=on`)
+Site:
+- On a server that sets `SELLER_ADS=on`, a seller can buy one labeled ad for
+  its own service at /sell/ads. An ad never changes results, their order or
+  what the router buys.
+
+### 2026-12-17 (Masking in form inboxes; on a server that sets `FORM_INBOX=on`)
+Tools:
+- Form inboxes mask a card, SSN, key or recovery phrase split across fields
+  or broken inside one, with words beside the parts, and webhook deliveries
+  are shared between owners.
+
 ## v2.28.6 - 2026-12-17
 
 ### 2026-12-17 (Fewer pauses, one page width)
@@ -43,7 +148,8 @@ API:
 - Refused payments signed by the wallet they name are also counted per client
   address. Past that count, a signed payment from the address goes on when its
   wallet's balance covers it. Payments sent at once wait their turn to be
-  checked, and a run that is paid for takes no turn.
+  checked. A payment that passes gives its place to the next one before its run
+  starts.
 - A large answer sent again for the same payment is read from disk as it is
   sent. One client address holds at most eight of these replays at once, and a
   reader that takes less than 64 KiB a second on average after its first 30
@@ -58,15 +164,17 @@ Tools:
   100 MB (413) before reading more of them.
 - `memory-recall` refuses a query longer than a stored document may be (8,192
   characters).
-- `sql-guard` proves a range only from the forms it lists: plain numbers,
-  dates with a year up to 9999, times inside the day, and intervals. An UPDATE
-  or DELETE whose range ends in any other text that starts with a digit
-  (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads
-  as an end of the day, or in arithmetic other than a date plus or minus an
-  interval, now gets a warning that its bound is not proven, where some of
-  these passed before: ranges of UUIDs, IP addresses, version numbers and bare
-  months (`'2024-01'`) are among them. Use a bound parameter or an unquoted
-  number for such a range.
+- `sql-guard` proves a range from plain numbers, dates with a year up to
+  9999, times inside the day, quoted intervals, and text that cannot be read
+  as a number, date or time. A date plus or minus a number of days
+  (`current_date - 7`) warns; write `current_date - interval '7 days'`. An
+  UPDATE or DELETE whose range ends in any other text that starts with a
+  digit (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time
+  column reads as an end of the day, or in arithmetic other than a date plus
+  or minus an interval, now gets a warning that its bound is not proven,
+  where some of these passed before: ranges of UUIDs, IP addresses, version
+  numbers and bare months (`'2024-01'`) are among them. Use a bound
+  parameter or an unquoted number for such a range.
 - `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of
   the ones that describe objects, this session or server-wide counters, and
   blocks the rest, such as the progress views, `pg_blocking_pids` and
@@ -489,6 +597,11 @@ Packages:
   and agent402-structured-tools in JavaScript and in Python included, read a
   402, a busy server's retry hint and a failed answer under the same 96 MB
   ceiling as an answer, so a larger body is cut or refused, not read whole.
+- agent402-messages-tools 0.6.2, agent402-function-calling 0.6.2,
+  agent402-function-tools 0.6.2, agent402-agent-loop-tools 0.6.2,
+  agent402-actions-plugin 0.6.1, agent402-action-provider 0.5.1 and
+  agent402-worker-functions 0.3.1 (JavaScript) carry that ceiling on every
+  body they read, a busy server's retry hint included.
 - agent402-mcp 0.23.5: pay.fetch marks a seller's answer cut at its 1 MB cap
   as truncated, with the size the seller declared, on every status, a 401
   included.
@@ -963,8 +1076,10 @@ Credits:
 - A credits key is frozen when Stripe reports a disputed payment's funds
   withdrawn before the dispute itself reached the server, as the dispute
   would freeze it.
-- A starter balance goes at most twice a day to one email domain (common free
-  mail providers excepted) and to one provider network.
+- A starter balance goes at most twice a day to one email domain and to one
+  provider network, and at most four times a day to all domains outside the
+  common free mail providers together. The last two of a day are kept for
+  free mail addresses on a provider network with none that day.
 - An address on a subdomain of a free mail provider counts toward the daily
   domain limit as one sender.
 

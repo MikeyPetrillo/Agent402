@@ -277,6 +277,7 @@
     "v1-rerank",
     "v1-videos",
     "v1-videos-clip",
+    "v1-videos-clip-lite",
     "video-join",
     "wallet-balance",
     "wallet-balances",

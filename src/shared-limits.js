@@ -41,7 +41,9 @@
 // configured), degraded (Redis configured and a command failed inside the
 // last minute, or the client has never connected). A second word, alert,
 // reads sustained once degraded has held for ten minutes without a break
-// (the pagers read that one), else ok.
+// (the pagers read that one), or once commands keep failing in spells: at
+// least RECURRING_MIN_SHARE of the last hour's commands, in two spells or more
+// (one restart of the store is one spell), else ok.
 //
 // Keys are `sl:<name>:<key>`, or `sl:<prefix>:<name>:<key>` with
 // SHARED_LIMITS_PREFIX (tests running against one Redis set a prefix per run).
@@ -418,8 +420,41 @@ const state = { ops: 0, failures: 0, lastOkAt: 0, lastFailAt: 0, lastError: null
 const LOADED_AT = Date.now();
 /** How long the word must read degraded without a break before `alert` reads sustained. */
 export const SHARED_LIMITS_ALERT_AFTER_MS = 10 * 60_000;
+// Failures that come and go: a burst every half hour reads `degraded` for a
+// minute each time, so the ten-minute rule never saw 15,586 timeouts in two
+// hours (2026-12-17). Commands and failures are counted per minute for an hour.
+export const RECURRING_WINDOW_MIN = 60;
+export const RECURRING_MIN_SHARE = 0.01;
+export const RECURRING_MIN_FAILURES = 100;
+const SPELL_GAP_MIN = 5;
+/** Per-minute counts of commands and failures over the last hour, and what they say. */
+export function createFailureWindow() {
+  const minutes = new Map(); // minute -> { ops, failures }, oldest first
+  const trim = (m) => { for (const k of minutes.keys()) { if (k > m - RECURRING_WINDOW_MIN) break; minutes.delete(k); } };
+  return {
+    note(ok, now) {
+      const m = Math.floor(now / 60_000);
+      let b = minutes.get(m);
+      if (!b) { trim(m); b = { ops: 0, failures: 0 }; minutes.set(m, b); }
+      b.ops++;
+      if (!ok) b.failures++;
+    },
+    read(now) {
+      trim(Math.floor(now / 60_000));
+      let ops = 0, failures = 0, spells = 0, last = -Infinity;
+      for (const [m, b] of minutes) {
+        ops += b.ops; failures += b.failures;
+        if (b.failures) { if (m - last > SPELL_GAP_MIN) spells++; last = m; }
+      }
+      const share = ops ? failures / ops : 0;
+      return { ops, failures, share: Number(share.toFixed(4)), spells, recurring: spells >= 2 && failures >= RECURRING_MIN_FAILURES && share >= RECURRING_MIN_SHARE };
+    },
+  };
+}
+let failureWindow = createFailureWindow();
 const noteResult = (r, now = Date.now()) => {
   state.ops++;
+  failureWindow.note(Boolean(r?.ok), now);
   if (r?.ok) { state.lastOkAt = now; return; }
   state.failures++;
   // A failure after the hold of the one before it starts a new degraded spell.
@@ -457,11 +492,13 @@ export function sharedLimitsWord(now = Date.now()) {
 }
 /**
  * The second word, for the pagers: sustained once the word has read degraded
- * without a break for SHARED_LIMITS_ALERT_AFTER_MS, else ok. One failed
+ * without a break for SHARED_LIMITS_ALERT_AFTER_MS, or while failures recur
+ * (createFailureWindow), else ok. One failed
  * command reads degraded for the hold and then on again, so the word alone
  * is not a page. A client that never connected counts from module load.
  */
 export function sharedLimitsAlert(now = Date.now()) {
+  if (MODE === "redis" && failureWindow.read(now).recurring) return "sustained";
   if (sharedLimitsWord(now) !== "degraded") return "ok";
   const inHold = state.lastFailAt && now - state.lastFailAt < DEGRADED_HOLD_MS();
   const since = inHold ? state.degradedSince : LOADED_AT;
@@ -477,6 +514,7 @@ export function sharedLimitsStatus({ full = false, now = Date.now() } = {}) {
     lastOkAgoMs: state.lastOkAt ? now - state.lastOkAt : null,
     lastFailAgoMs: state.lastFailAt ? now - state.lastFailAt : null,
     lastError: state.lastError,
+    lastHour: failureWindow.read(now),
   };
 }
 
@@ -575,6 +613,6 @@ export function startSharedLimitsProbe() {
 
 /** Test seam: the counts behind the word. */
 export function _sharedLimitsState() { return { ...state }; }
-export function _resetSharedLimitsState() { state.ops = 0; state.failures = 0; state.lastOkAt = 0; state.lastFailAt = 0; state.lastError = null; state.degradedSince = 0; lastDegradedLog.clear(); }
+export function _resetSharedLimitsState() { state.ops = 0; state.failures = 0; state.lastOkAt = 0; state.lastFailAt = 0; state.lastError = null; state.degradedSince = 0; lastDegradedLog.clear(); failureWindow = createFailureWindow(); }
 /** Test-only: record one command result at a given time. */
 export function _noteSharedLimitsResult(r, now) { noteResult(r, now); }

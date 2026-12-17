@@ -14,6 +14,7 @@
 // Covered by scripts/test-contract-kit.js (offline validation, no network).
 
 import { relaysStrangersText } from "./provenance.js";
+import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "../capped-body.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
 import { ssrfDispatcher } from "./fetch-guard.js";
@@ -56,7 +57,7 @@ const SOURCIFY_CHAINS = {
 
 function pickSourcifyChain(value) {
   const n = typeof value === "string" ? value.toLowerCase().trim() : "base";
-  const chainId = SOURCIFY_CHAINS[n];
+  const chainId = Object.hasOwn(SOURCIFY_CHAINS, n) ? SOURCIFY_CHAINS[n] : null;
   if (!chainId) throw bad(`Unsupported network "${value}" - supported: ${Object.keys(SOURCIFY_CHAINS).join(", ")}`);
   return { name: n, chainId };
 }
@@ -207,7 +208,7 @@ async function getJson(url, upstream, step = "lookup") {
   if (res.status === 429) throw Object.assign(bad(`${upstream} rate limit reached - retry shortly`, 503), { upstreamStatus: 429, attribution: "upstream" });
   if (!res.ok && res.status !== 404) throw Object.assign(bad(`${upstream} error (HTTP ${res.status})`, 502), { upstreamStatus: res.status, attribution: "upstream" });
   let data;
-  try { data = await bodyUnderDeadline(res.json(), ctx); } catch (err) { if (err?.statusCode) throw err; throw bad(`${upstream} returned non-JSON`, 502); }
+  try { data = await bodyUnderDeadline(readJsonCapped(res, RPC_SCAN_MAX_BYTES), ctx); } catch (err) { if (err?.statusCode) throw err; throw bad(`${upstream} returned non-JSON`, 502); }
   return { status: res.status, data };
 }
 
@@ -554,6 +555,98 @@ const ADDRESS_LABELS = {
   "0x0000000000000000000000000000000000000000": [{ label: "Zero address", category: "system", network: null, note: "Mint/burn sentinel" }],
   "0x000000000000000000000000000000000000dead": [{ label: "Burn address", category: "system", network: null }],
 };
+/** The input checks of tx-simulate, run before payment and before any source is read. */
+function readTxSimulateInput(i) {
+  const network = pickNetwork(i.network);
+  // Extract the trimmed node message from a publicJsonRpc "Node error:"
+  // throw, or null when the error isn't a node-level JSON-RPC error.
+  const nodeErrMsg = (e) =>
+    e?.statusCode === 502 && /^Node error:/i.test(e.message || "")
+      ? e.message.replace(/^Node error:\s*/i, "").trim()
+      : null;
+  const to = takeAddress(i.to, "to");
+  const call = { to };
+  if (i.from !== undefined) call.from = takeAddress(i.from, "from");
+  const data = i.data === undefined || i.data === null ? "0x" : String(i.data).trim();
+  if (!HEX_RE.test(data)) throw bad(`"data" must be 0x-prefixed hex calldata`);
+  if (data.length > 200_010) throw bad(`"data" is capped at 100KB of calldata`, 413);
+  if ((data.length - 2) % 2 !== 0) throw bad(`"data" has an odd number of hex digits`);
+  if (data !== "0x") call.data = data.toLowerCase();
+  if (i.value !== undefined && i.value !== null && i.value !== "") {
+    const v = String(i.value).trim();
+    let wei;
+    try { wei = BigInt(v); } catch { throw bad(`"value" must be a wei amount - decimal string or 0x hex`); }
+    if (wei < 0n) throw bad(`"value" must be non-negative`);
+    if (wei > 0n) call.value = "0x" + wei.toString(16);
+  }
+  return { network, nodeErrMsg, call };
+}
+/** The input checks of selector-lookup, run before payment and before any source is read. */
+function readSelectorLookupInput(i) {
+  const raw = typeof i.selector === "string" ? i.selector.trim().toLowerCase() : "";
+  if (!/^0x[a-f0-9]{8}$/.test(raw) && !/^0x[a-f0-9]{64}$/.test(raw)) {
+    throw bad(`"selector" must be a 0x-prefixed 4-byte function selector (e.g. 0xa9059cbb) or 32-byte event topic hash`);
+  }
+  return { raw };
+}
+/** calldata-decode as far as the input alone takes it: its checks, and the whole
+ *  answer (`given`) when the caller sent the ABI or the signature. */
+function readCalldataDecodeInput(i) {
+  const raw = typeof i.data === "string" ? i.data.trim() : "";
+  if (!HEX_RE.test(raw) || raw.length < 10) {
+    throw bad(`"data" must be 0x-prefixed hex calldata of at least 4 bytes (selector)`);
+  }
+  if (raw.length > 200_010) throw bad(`"data" is capped at 100KB of calldata`, 413);
+  if ((raw.length - 2) % 2 !== 0) throw bad(`"data" has an odd number of hex digits`);
+  const hex = raw.slice(2).toLowerCase();
+  const selector = "0x" + hex.slice(0, 8);
+  const body = hex.slice(8);
+  const words = [];
+  for (let p = 0; p + 64 <= body.length && words.length < 64; p += 64) words.push("0x" + body.slice(p, p + 64));
+
+  const tryDecode = (sig, names = null) => {
+    const { name, types } = parseSignature(sig);
+    const values = decodeTuple(types, body, 0);
+    return {
+      selector, decoded: true, name,
+      signature: `${name}(${types.join(",")})`,
+      params: types.map((t, idx) => ({ type: t, name: names?.[idx] ?? null, value: values[idx] })),
+    };
+  };
+
+  // 1) Full ABI supplied → offline decode with parameter names.
+  if (Array.isArray(i.abi) && i.abi.length) {
+    for (const item of i.abi) {
+      if (item?.type !== "function" || !item.name) continue;
+      const sig = signatureOf(item);
+      if (selectorOf(sig) !== selector) continue;
+      const names = (item.inputs || []).map((inp) => inp.name || null);
+      return { given: { ...tryDecode(sig, names), source: "abi" } };
+    }
+    throw bad(`Selector ${selector} not found in the supplied ABI`);
+  }
+  // 2) Signature supplied → offline decode.
+  if (typeof i.signature === "string" && i.signature.trim()) {
+    const sig = i.signature.trim();
+    if (selectorOf(`${parseSignature(sig).name}(${parseSignature(sig).types.join(",")})`) !== selector) {
+      throw bad(`Supplied signature hashes to a different selector than the calldata's ${selector}`);
+    }
+    return { given: { ...tryDecode(sig), source: "provided-signature" } };
+  }
+  return { given: null, selector, body, words, tryDecode };
+}
+/** The input checks of contract-abi, run before payment and before any source is read. */
+function readContractAbiInput(i) {
+  const address = takeAddress(i.address);
+  const chain = pickSourcifyChain(i.network);
+  return { address, chain };
+}
+/** The input checks of contract-source, run before payment and before any source is read. */
+function readContractSourceInput(i) {
+  const address = takeAddress(i.address);
+  const chain = pickSourcifyChain(i.network);
+  return { address, chain };
+}
 
 // ============================================================================
 export const CONTRACT_TOOLS = [
@@ -593,9 +686,9 @@ export const CONTRACT_TOOLS = [
         },
       },
     },
+    validateInput: readContractSourceInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const chain = pickSourcifyChain(i.network);
+      const { address, chain } = readContractSourceInput(i);
       let data;
       try {
         const read = await getJson(
@@ -700,9 +793,9 @@ export const CONTRACT_TOOLS = [
         },
       },
     },
+    validateInput: readContractAbiInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const chain = pickSourcifyChain(i.network);
+      const { address, chain } = readContractAbiInput(i);
       let data;
       try {
         const read = await getJson(
@@ -841,48 +934,10 @@ export const CONTRACT_TOOLS = [
         },
       },
     },
+    validateInput: readCalldataDecodeInput,
     handler: async (i) => {
-      const raw = typeof i.data === "string" ? i.data.trim() : "";
-      if (!HEX_RE.test(raw) || raw.length < 10) {
-        throw bad(`"data" must be 0x-prefixed hex calldata of at least 4 bytes (selector)`);
-      }
-      if (raw.length > 200_010) throw bad(`"data" is capped at 100KB of calldata`, 413);
-      if ((raw.length - 2) % 2 !== 0) throw bad(`"data" has an odd number of hex digits`);
-      const hex = raw.slice(2).toLowerCase();
-      const selector = "0x" + hex.slice(0, 8);
-      const body = hex.slice(8);
-      const words = [];
-      for (let p = 0; p + 64 <= body.length && words.length < 64; p += 64) words.push("0x" + body.slice(p, p + 64));
-
-      const tryDecode = (sig, names = null) => {
-        const { name, types } = parseSignature(sig);
-        const values = decodeTuple(types, body, 0);
-        return {
-          selector, decoded: true, name,
-          signature: `${name}(${types.join(",")})`,
-          params: types.map((t, idx) => ({ type: t, name: names?.[idx] ?? null, value: values[idx] })),
-        };
-      };
-
-      // 1) Full ABI supplied → offline decode with parameter names.
-      if (Array.isArray(i.abi) && i.abi.length) {
-        for (const item of i.abi) {
-          if (item?.type !== "function" || !item.name) continue;
-          const sig = signatureOf(item);
-          if (selectorOf(sig) !== selector) continue;
-          const names = (item.inputs || []).map((inp) => inp.name || null);
-          return { ...tryDecode(sig, names), source: "abi" };
-        }
-        throw bad(`Selector ${selector} not found in the supplied ABI`);
-      }
-      // 2) Signature supplied → offline decode.
-      if (typeof i.signature === "string" && i.signature.trim()) {
-        const sig = i.signature.trim();
-        if (selectorOf(`${parseSignature(sig).name}(${parseSignature(sig).types.join(",")})`) !== selector) {
-          throw bad(`Supplied signature hashes to a different selector than the calldata's ${selector}`);
-        }
-        return { ...tryDecode(sig), source: "provided-signature" };
-      }
+      const { selector, body, words, tryDecode, given } = readCalldataDecodeInput(i);
+      if (given) return given;
       // 3) Selector-DB fallback (egress) — try each candidate until one decodes.
       // Prefer candidates that consume the calldata exactly: for an all-static
       // signature the encoded length is exactly sum(headBytes), so a candidate
@@ -951,11 +1006,9 @@ export const CONTRACT_TOOLS = [
         },
       },
     },
+    validateInput: readSelectorLookupInput,
     handler: async (i) => {
-      const raw = typeof i.selector === "string" ? i.selector.trim().toLowerCase() : "";
-      if (!/^0x[a-f0-9]{8}$/.test(raw) && !/^0x[a-f0-9]{64}$/.test(raw)) {
-        throw bad(`"selector" must be a 0x-prefixed 4-byte function selector (e.g. 0xa9059cbb) or 32-byte event topic hash`);
-      }
+      const { raw } = readSelectorLookupInput(i);
       const kind = raw.length === 10 ? "function" : "event";
       const { signatures, source, credit } = await lookupSignatures(raw, kind);
       return { selector: raw, kind, found: signatures.length > 0, signatures: signatures.slice(0, 25), source, ...(credit ? { credit } : {}) };
@@ -1001,29 +1054,9 @@ export const CONTRACT_TOOLS = [
         },
       },
     },
+    validateInput: readTxSimulateInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      // Extract the trimmed node message from a publicJsonRpc "Node error:"
-      // throw, or null when the error isn't a node-level JSON-RPC error.
-      const nodeErrMsg = (e) =>
-        e?.statusCode === 502 && /^Node error:/i.test(e.message || "")
-          ? e.message.replace(/^Node error:\s*/i, "").trim()
-          : null;
-      const to = takeAddress(i.to, "to");
-      const call = { to };
-      if (i.from !== undefined) call.from = takeAddress(i.from, "from");
-      const data = i.data === undefined || i.data === null ? "0x" : String(i.data).trim();
-      if (!HEX_RE.test(data)) throw bad(`"data" must be 0x-prefixed hex calldata`);
-      if (data.length > 200_010) throw bad(`"data" is capped at 100KB of calldata`, 413);
-      if ((data.length - 2) % 2 !== 0) throw bad(`"data" has an odd number of hex digits`);
-      if (data !== "0x") call.data = data.toLowerCase();
-      if (i.value !== undefined && i.value !== null && i.value !== "") {
-        const v = String(i.value).trim();
-        let wei;
-        try { wei = BigInt(v); } catch { throw bad(`"value" must be a wei amount - decimal string or 0x hex`); }
-        if (wei < 0n) throw bad(`"value" must be non-negative`);
-        if (wei > 0n) call.value = "0x" + wei.toString(16);
-      }
+      const { network, nodeErrMsg, call } = readTxSimulateInput(i);
       // A node-level "execution reverted" is the simulation's verdict, not an
       // upstream failure — surface it as a structured result. Everything else a
       // node reports (rate limit, method not found, connection trouble) is a

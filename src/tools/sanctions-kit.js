@@ -280,6 +280,20 @@ const envelope = (matched) => (noteSourceRead(state.fetchedAt), {
     ? { confirmBeforeActing: SANCTIONS_VERDICTS.match_caveat }
     : { notAClearance: SANCTIONS_VERDICTS.no_match_on_lists_checked }),
 });
+/** The input checks of sanctions-name, run before payment and before any source is read. */
+function readSanctionsNameInput(input) {
+  const q = String(input?.name || "").trim();
+  if (!q) throw bad("name is required", 400);
+  if (q.length > 200) throw bad("name is too long to screen", 400);
+  return { q };
+}
+/** The input checks of sanctions-wallet, run before payment and before any source is read. */
+function readSanctionsWalletInput(input) {
+  const raw = String(input?.address || "").trim();
+  if (!raw) throw bad("address is required", 400);
+  if (raw.length > 120) throw bad("address is too long to be an address", 400);
+  return { raw };
+}
 
 export const SANCTIONS_TOOLS = [
   {
@@ -304,10 +318,9 @@ export const SANCTIONS_TOOLS = [
       // carry teaches an agent to expect a field that never arrives.
       output: { type: "json", example: { address: "0x098b716b8aaf21512996dc57eb0615e2383e2f96", verdict: "match", entity: "LAZARUS GROUP", sdnId: "27307", asset: "ETH", listedAddress: "0x098B716B8Aaf21512996dC57EB0615e2383E2f96", addressesOnList: 1050, listsChecked: [{ list: "OFAC SDN", authority: "US Treasury OFAC" }], listsFetchedAt: "2026-10-14T00:00:00.000Z", confirmBeforeActing: "a match is a string match against a published list, not a confirmed identification..." } },
     },
+    validateInput: readSanctionsWalletInput,
     handler: async (input) => {
-      const raw = String(input?.address || "").trim();
-      if (!raw) throw bad("address is required", 400);
-      if (raw.length > 120) throw bad("address is too long to be an address", 400);
+      const { raw } = readSanctionsWalletInput(input);
       await awaitList();
       if (!state.fetchedAt) throw listsUnavailable();
       const key = normalizeAddress(raw, input?.asset);
@@ -337,10 +350,9 @@ export const SANCTIONS_TOOLS = [
       input: { name: "Gazprom" },
       output: { type: "json", example: { query: "Gazprom", verdict: "match", exactCount: 0, containsCount: 40, allTokensCount: 0, matches: [{ id: "17016", name: "GAZPROMBANK JOINT STOCK COMPANY", type: "-0-", matchType: "contains" }], entriesOnList: 19430, listsChecked: [{ list: "OFAC SDN", authority: "US Treasury OFAC" }], listsFetchedAt: "2026-10-14T00:00:00.000Z", confirmBeforeActing: "a match is a string match against a published list, not a confirmed identification..." } },
     },
+    validateInput: readSanctionsNameInput,
     handler: async (input) => {
-      const q = String(input?.name || "").trim();
-      if (!q) throw bad("name is required", 400);
-      if (q.length > 200) throw bad("name is too long to screen", 400);
+      const { q } = readSanctionsNameInput(input);
       await awaitList();
       if (!state.fetchedAt) throw listsUnavailable();
       const limit = Math.max(1, Math.min(100, Number(input?.limit) || 25));

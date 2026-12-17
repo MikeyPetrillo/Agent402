@@ -30,7 +30,7 @@
 import { limiterKey } from "../rate-limit.js";
 import { maxOf, minOf } from "../spread-safe.js";
 import { markUntrusted } from "./provenance.js";
-import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
+import { evmCredentialBudgetMs, sellerSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
 import { payerFromRequest } from "../payer.js";
 import { notChargedHere } from "../not-charged.js";
@@ -223,7 +223,7 @@ async function buyFirst(sellers, params, { req, pay, kind, spend, now }) {
   let lastErr = null;
   for (const seller of sellers) {
     if (now() - t0 > deadlineMs - 2_000) break;
-    const settleableMs = evmCredentialSettleableMs(req, { nowMs: now() });
+    const settleableMs = sellerSettleableMs(req, { nowMs: now() });
     if (settleableMs != null && settleableMs < EVM_SELLER_ALLOWANCE_MS) {
       throw bad(`Too little of your payment authorization's life is left to buy the flight data and still settle (a stock client signs 300 s ahead).${notChargedHere()}`, 504);
     }

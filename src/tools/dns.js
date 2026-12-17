@@ -6,7 +6,8 @@ import { atCeiling, assertBeforeCeiling, ceilingPassed, ceilingCutError } from "
 export const SUPPORTED = Object.freeze(["A", "AAAA", "MX", "TXT", "NS", "CNAME"]);
 const LOOKUP_MS = 5000;
 
-export async function dnsLookup(name, type = "A") {
+/** A lookup's name and type, checked with nothing asked. */
+export function readDnsQuestion(name, type = "A") {
   const recordType = String(type).toUpperCase();
   if (!SUPPORTED.includes(recordType)) {
     const err = new Error(`Unsupported record type. Use one of: ${SUPPORTED.join(", ")}`);
@@ -20,6 +21,10 @@ export async function dnsLookup(name, type = "A") {
   // is the name the resolver is asked for. Throws the 400.
   name = assertQueryableName(text);
   if (name.length > 253) throw invalid();
+  return { name, recordType };
+}
+export async function dnsLookup(sent, type = "A") {
+  const { name, recordType } = readDnsQuestion(sent, type);
   // Resolvers of its own per lookup, so a run's ceiling (src/run-ceiling.js;
   // none on a direct route) can cancel this query and nothing else's: the
   // lookup is the tool's only upstream wait, and it ends at the ceiling.

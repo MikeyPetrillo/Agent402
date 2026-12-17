@@ -66,6 +66,7 @@ export const RELAYER_PERMIT2_PROXY = "0x402085c248EeA27D92E8b30b2C58ed07f9E20001
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const topicAddr = (t) => `0x${String(t || "").slice(-40)}`.toLowerCase();
 import { privateKeyToAccount } from "viem/accounts";
+import { signingHalted } from "./signing-halt.js";
 import { ExactEvmScheme } from "@x402/evm/exact/facilitator";
 import { positiveNum as num } from "./env-num.js";
 import { robinhoodRelayerMinUnits, inkRelayerMinUnits } from "./network-floors.js";
@@ -147,6 +148,11 @@ export function sendRefusedByNode(e) {
   return false;
 }
 const alreadyKnown = (e) => /already known|known transaction|already imported/i.test(String(e?.details || e?.shortMessage || e?.message || ""));
+
+/** The refusal while SIGNING_HALTED is set: nothing was read, signed or sent,
+ *  so the settle chain may hand the payment to another settler. */
+export const OWN_RELAYER_HALTED = "own_relayer_halted";
+const HALTED_TEXT = "outbound signing is halted on this server, so our own relayer settles nothing";
 
 /**
  * The settle client for our relayer, in the shape the fallback chain calls:
@@ -298,6 +304,8 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
         }
         if (balance < gas * maxFeePerGas + l1Fee) throw Object.assign(new Error("own relayer balance cannot pay this settlement's gas"), { relayerRefusal: true, relayerFunds: true });
         if (!ctx.stillHeld()) throw Object.assign(new Error("relayer lock lost before signing"), { relayerRefusal: true });
+        // Read again after the waits above: a halt set meanwhile signs nothing.
+        if (signingHalted()) throw refusal("outbound signing is halted; nothing sent");
         const raw = await account.signTransaction({ type: "eip1559", chainId, to: target, data, value: 0n, nonce, gas, maxFeePerGas, maxPriorityFeePerGas });
         const hash = keccak256(raw);
         try {
@@ -358,6 +366,9 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
     covers,
     async getSupported() { return { kinds: [{ x402Version: 2, scheme: "exact", network }], extensions: [], signers: { [network]: [account.address] } }; },
     async verify(paymentPayload, requirements) {
+      // The emergency stop (src/signing-halt.js), before the buyer's run: a
+      // sale only this relayer could settle is refused with nothing done.
+      if (signingHalted()) return { isValid: false, invalidReason: OWN_RELAYER_HALTED, invalidMessage: HALTED_TEXT };
       const why = ours(requirements);
       if (why) return { isValid: false, invalidReason: "own_relayer_refused", invalidMessage: why };
       // A Permit2 payment's fields are checked here first, with no read: a
@@ -371,6 +382,7 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
       return scheme.verify(paymentPayload, requirements);
     },
     async settle(paymentPayload, requirements) {
+      if (signingHalted()) return refuse(OWN_RELAYER_HALTED, HALTED_TEXT);
       // Every payer the payload names (EIP-3009 and Permit2, as the x402
       // payer screen reads them); the refusal names the one that settles.
       const payers = (await ownScreen()).evmSettlePayersOf(paymentPayload);

@@ -508,11 +508,16 @@ const SINCE_DATE_MAX_GAP_MS = 36 * 3_600_000;
 // the source gave them, for code in this process only. The public coin-ohlc
 // route answers statistics over them; no route returns them.
 const OHLC_DAYS = [1, 7, 14, 30, 90, 180, 365];
-async function readCandles(i) {
+/** The input checks of a candle read. */
+function readCandlesInput(i) {
   const coin = takeId(i.coin, "coin");
   const currency = takeCurrency(i.currency);
   const days = takeInt(i.days, "days", { min: 1, max: 365, dflt: 7 });
   if (!OHLC_DAYS.includes(days)) throw bad(`"days" must be one of ${OHLC_DAYS.join(", ")}`);
+  return { coin, currency, days };
+}
+async function readCandles(i) {
+  const { coin, currency, days } = readCandlesInput(i);
   await knownIdGate("coin", coin);
   await knownIdGate("currency", currency);
   const { data, fetchedAt, cached } = await cgGet(`/coins/${encodeURIComponent(coin)}/ohlc`, { vs_currency: currency, days }, TTL.price);
@@ -557,9 +562,10 @@ const CONTRACT_PRICE_WITHDRAWN = "marketCap, volume24h and change24hPct are with
 
 // One profile read (validated, gated, cached 5 minutes): the document as the
 // source gave it, for code in this process only.
+/** The input checks of a coin profile read. */
+const readProfileInput = (i) => ({ coin: takeId(i.coin, "coin"), currency: takeCurrency(i.currency) });
 async function readProfile(i) {
-  const coin = takeId(i.coin, "coin");
-  const currency = takeCurrency(i.currency);
+  const { coin, currency } = readProfileInput(i);
   await knownIdGate("coin", coin);
   const { data: d, fetchedAt, cached } = await cgGet(`/coins/${encodeURIComponent(coin)}`, {
     // The community_data and developer_data blocks were removed upstream on
@@ -664,6 +670,88 @@ const RWA_METHOD = `Computed here from each asset's onchain market row. capRank:
 const RWA_WITHDRAWN = "price, marketCap, volume24h, high24h, low24h, change24h, change24hPct, marketCapChange24h, marketCapChange24hPct, image and tracking.referencePrice are withdrawn (the source's own figures); shares, ratios, bands and the premium are computed from them here.";
 const ISSUER_METHOD = `Computed here from the issuer's totals and token list. ${METHOD_TURNOVER} capChange24hPct: the 24h change in tokenized market cap over the cap a day earlier x 100, and capMove24h its band. ${METHOD_MOVE} platformMix: the platforms its tokens are issued on, each with its token count and share of the tokens; multiPlatformSharePct: the share of tokens issued on more than one platform.`;
 const ISSUER_WITHDRAWN = "marketCap, marketCapChange24h and volume24h are withdrawn (the source's own figures); the turnover, the change and the platform mix are computed here.";
+/** The input checks of coin-search, run before payment and before any source is read. */
+function readCoinSearchInput(i) {
+  if (typeof i.query !== "string" || !i.query.trim()) throw bad('"query" is required (1-64 chars)');
+  const query = i.query.trim().replace(/\s+/g, " ");
+  if (query.length > 64) throw bad('"query" must be at most 64 chars');
+  if (/[\u0000-\u001f\u007f]/.test(query)) throw bad('"query" contains control characters');
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 10 });
+  return { query, limit };
+}
+/** The input checks of exchange-rates, run before payment and before any source is read. */
+function readExchangeRatesInput(i) {
+  const want = i.currencies == null || i.currencies === "" ? null : new Set(takeIdList(i.currencies, "currencies", 60));
+  const type = i.type == null || i.type === "" ? null : String(i.type).trim().toLowerCase();
+  if (type === "crypto") throw bad('"type" is fiat or commodity: crypto rows are no longer answered here (crypto-price answers a coin\'s checked price in any currency)');
+  if (type && !["fiat", "commodity"].includes(type)) throw bad('"type" must be fiat or commodity');
+  const base = i.base == null || i.base === "" ? "usd" : takeId(i.base, "base");
+  // The base this route once defaulted to: refused with the fix, before any read.
+  if (base === "btc") throw bad('use base=usd; btc is not offered as a base. Accepted bases are fiat and commodity units (usd, the default, eur, jpy, xau, ...); crypto-price answers a coin\'s checked price in any currency');
+  return { want, type, base };
+}
+/** The input checks of exchange-tickers, run before payment and before any source is read. */
+function readExchangeTickersInput(i) {
+  const exchange = takeId(i.exchange, "exchange");
+  const coins = i.coins == null || i.coins === "" ? null : takeIdList(i.coins, "coins", 10);
+  const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 50 });
+  return { exchange, coins, page, limit };
+}
+/** The input checks of exchanges, run before payment and before any source is read. */
+function readExchangesInput(i) {
+  const exchange = takeId(i.exchange, "exchange", { required: false });
+  if (exchange) return { exchange };
+  return { exchange, limit: takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 }), page: takeInt(i.page, "page", { min: 1, max: 50, dflt: 1 }) };
+}
+/** The input checks of coin-categories, run before payment and before any source is read. */
+function readCoinCategoriesInput(i) {
+  const orders = ["market_cap_desc", "market_cap_asc", "market_cap_change_24h_desc", "market_cap_change_24h_asc", "name_asc", "name_desc"];
+  const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
+  if (!orders.includes(order)) throw bad(`"order" must be one of ${orders.join(", ")}`);
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+  return { order, limit };
+}
+/** The input checks of coin-market-chart-range, run before payment and before any source is read. */
+function readCoinMarketChartRangeInput(i) {
+  const coin = takeId(i.coin, "coin");
+  const currency = takeCurrency(i.currency);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const to = takeTime(i.to, "to") ?? nowSec;
+  const lookbackMs = takeLookback(i.lookback);
+  let from = takeTime(i.from, "from");
+  if (from == null) from = lookbackMs != null ? to - Math.floor(lookbackMs / 1000) : to - 86_400;
+  if (to > nowSec + 60) throw bad('"to" is in the future');
+  if (from >= to) throw bad('"from" must be before "to"');
+  if ((nowSec - from) * 1000 > MAX_HISTORY_DAYS * DAY_MS + DAY_MS) throw bad(`the window must lie within the past ${MAX_HISTORY_DAYS} days on this plan`);
+  return { coin, currency, to, from };
+}
+/** The input checks of coin-history, run before payment and before any source is read. */
+function readCoinHistoryInput(i) {
+  const coin = takeId(i.coin, "coin");
+  const currency = takeCurrency(i.currency);
+  let dateStr;
+  if (i.date != null && i.date !== "") {
+    if (typeof i.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(i.date.trim())) throw bad('"date" must be YYYY-MM-DD');
+    dateStr = i.date.trim();
+    const t = Date.parse(dateStr + "T00:00:00Z");
+    if (!Number.isFinite(t)) throw bad('"date" is not a valid calendar date');
+    const ageDays = (Date.now() - t) / DAY_MS;
+    if (ageDays < 0) throw bad('"date" is in the future');
+    if (ageDays > MAX_HISTORY_DAYS) throw bad(`"date" must be within the past ${MAX_HISTORY_DAYS} days on this plan`);
+  } else {
+    const daysAgo = takeInt(i.daysAgo, "daysAgo", { min: 1, max: MAX_HISTORY_DAYS, dflt: 30 });
+    dateStr = new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10);
+  }
+  return { coin, currency, dateStr };
+}
+/** The input checks of coin-price-by-contract, run before payment and before any source is read. */
+function readCoinPriceByContractInput(i) {
+  const platform = takeId(i.platform, "platform");
+  const contracts = takeContracts(i.contracts, 25);
+  const currency = takeCurrency(i.currency);
+  return { platform, contracts, currency };
+}
 
 // --- tools --------------------------------------------------------------------
 export const CRYPTO_MARKETS_TOOLS = [
@@ -699,10 +787,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCoinPriceByContractInput,
     handler: async (i) => {
-      const platform = takeId(i.platform, "platform");
-      const contracts = takeContracts(i.contracts, 25);
-      const currency = takeCurrency(i.currency);
+      const { platform, contracts, currency } = readCoinPriceByContractInput(i);
       await knownIdGate("platform", platform);
       const { data, fetchedAt, cached } = await cgGet(`/simple/token_price/${encodeURIComponent(platform)}`, {
         contract_addresses: contracts.join(","), vs_currencies: currency,
@@ -773,6 +860,7 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readProfileInput,
     handler: async (i) => {
       const { currency, d, fetchedAt, cached } = await readProfile(i);
       const firstUrl = (arr) => (Array.isArray(arr) ? arr.find((u) => typeof u === "string" && u) || null : null);
@@ -833,22 +921,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCoinHistoryInput,
     handler: async (i) => {
-      const coin = takeId(i.coin, "coin");
-      const currency = takeCurrency(i.currency);
-      let dateStr;
-      if (i.date != null && i.date !== "") {
-        if (typeof i.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(i.date.trim())) throw bad('"date" must be YYYY-MM-DD');
-        dateStr = i.date.trim();
-        const t = Date.parse(dateStr + "T00:00:00Z");
-        if (!Number.isFinite(t)) throw bad('"date" is not a valid calendar date');
-        const ageDays = (Date.now() - t) / DAY_MS;
-        if (ageDays < 0) throw bad('"date" is in the future');
-        if (ageDays > MAX_HISTORY_DAYS) throw bad(`"date" must be within the past ${MAX_HISTORY_DAYS} days on this plan`);
-      } else {
-        const daysAgo = takeInt(i.daysAgo, "daysAgo", { min: 1, max: MAX_HISTORY_DAYS, dflt: 30 });
-        dateStr = new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10);
-      }
+      const { coin, currency, dateStr } = readCoinHistoryInput(i);
       const missKey = `${coin}|${dateStr}`;
       if (historyMissed(missKey)) throw noHistory();
       await knownIdGate("coin", coin);
@@ -910,6 +985,7 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCandlesInput,
     handler: async (i) => {
       const { coin, currency, days, data, fetchedAt, cached } = await readCandles(i);
       const whole = data.filter((r) => Array.isArray(r) && r.length >= 5);
@@ -959,17 +1035,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCoinMarketChartRangeInput,
     handler: async (i) => {
-      const coin = takeId(i.coin, "coin");
-      const currency = takeCurrency(i.currency);
-      const nowSec = Math.floor(Date.now() / 1000);
-      const to = takeTime(i.to, "to") ?? nowSec;
-      const lookbackMs = takeLookback(i.lookback);
-      let from = takeTime(i.from, "from");
-      if (from == null) from = lookbackMs != null ? to - Math.floor(lookbackMs / 1000) : to - 86_400;
-      if (to > nowSec + 60) throw bad('"to" is in the future');
-      if (from >= to) throw bad('"from" must be before "to"');
-      if ((nowSec - from) * 1000 > MAX_HISTORY_DAYS * DAY_MS + DAY_MS) throw bad(`the window must lie within the past ${MAX_HISTORY_DAYS} days on this plan`);
+      const { coin, currency, to, from } = readCoinMarketChartRangeInput(i);
       await knownIdGate("coin", coin);
       await knownIdGate("currency", currency);
       const { data, fetchedAt, cached } = await cgGet(`/coins/${encodeURIComponent(coin)}/market_chart/range`, { vs_currency: currency, from, to }, TTL.price);
@@ -1019,11 +1087,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCoinCategoriesInput,
     handler: async (i) => {
-      const orders = ["market_cap_desc", "market_cap_asc", "market_cap_change_24h_desc", "market_cap_change_24h_asc", "name_asc", "name_desc"];
-      const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
-      if (!orders.includes(order)) throw bad(`"order" must be one of ${orders.join(", ")}`);
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+      const { order, limit } = readCoinCategoriesInput(i);
       const query = i.query == null || i.query === "" ? null : String(i.query).trim().toLowerCase().slice(0, 64);
       const { data, fetchedAt, cached } = await cgGet("/coins/categories", { order }, TTL.list);
       if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
@@ -1137,8 +1203,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readExchangesInput,
     handler: async (i) => {
-      const exchange = takeId(i.exchange, "exchange", { required: false });
+      const { exchange, limit, page } = readExchangesInput(i);
       const board = async () => {
         const { data, fetchedAt, cached } = await cgGet("/exchanges", { per_page: EXCHANGE_UNIVERSE, page: 1 }, TTL.list);
         if (!Array.isArray(data)) throw bad("Market data upstream returned an unexpected shape", 502);
@@ -1172,8 +1239,6 @@ export const CRYPTO_MARKETS_TOOLS = [
           method: EXCHANGE_METHOD, withdrawn: EXCHANGE_WITHDRAWN,
         };
       }
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
-      const page = takeInt(i.page, "page", { min: 1, max: 50, dflt: 1 });
       const b = await board();
       const from = (page - 1) * limit;
       const exchanges = b.figs.slice(from, from + limit).map((f, idx) => ({ rank: from + idx + 1, ...exchangeRow(f, { total: b.total }) }));
@@ -1221,11 +1286,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readExchangeTickersInput,
     handler: async (i) => {
-      const exchange = takeId(i.exchange, "exchange");
-      const coins = i.coins == null || i.coins === "" ? null : takeIdList(i.coins, "coins", 10);
-      const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 50 });
+      const { exchange, coins, page, limit } = readExchangeTickersInput(i);
       await knownIdGate("exchange", exchange);
       const { data: d, fetchedAt, cached } = await cgGet(`/exchanges/${encodeURIComponent(exchange)}/tickers`, { coin_ids: coins ? coins.join(",") : undefined, page, include_exchange_logo: "false" }, TTL.price);
       if (!d || !Array.isArray(d.tickers)) throw bad("Market data upstream returned an unexpected shape", 502);
@@ -1297,14 +1360,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readExchangeRatesInput,
     handler: async (i) => {
-      const want = i.currencies == null || i.currencies === "" ? null : new Set(takeIdList(i.currencies, "currencies", 60));
-      const type = i.type == null || i.type === "" ? null : String(i.type).trim().toLowerCase();
-      if (type === "crypto") throw bad('"type" is fiat or commodity: crypto rows are no longer answered here (crypto-price answers a coin\'s checked price in any currency)');
-      if (type && !["fiat", "commodity"].includes(type)) throw bad('"type" must be fiat or commodity');
-      const base = i.base == null || i.base === "" ? "usd" : takeId(i.base, "base");
-      // The base this route once defaulted to: refused with the fix, before any read.
-      if (base === "btc") throw bad('use base=usd; btc is not offered as a base. Accepted bases are fiat and commodity units (usd, the default, eur, jpy, xau, ...); crypto-price answers a coin\'s checked price in any currency');
+      const { want, type, base } = readExchangeRatesInput(i);
       const { data, fetchedAt, cached } = await cgGet("/exchange_rates", {}, TTL.price);
       const r = data?.rates;
       if (!r || typeof r !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
@@ -1390,12 +1448,9 @@ export const CRYPTO_MARKETS_TOOLS = [
         },
       },
     },
+    validateInput: readCoinSearchInput,
     handler: async (i) => {
-      if (typeof i.query !== "string" || !i.query.trim()) throw bad('"query" is required (1-64 chars)');
-      const query = i.query.trim().replace(/\s+/g, " ");
-      if (query.length > 64) throw bad('"query" must be at most 64 chars');
-      if (/[\u0000-\u001f\u007f]/.test(query)) throw bad('"query" contains control characters');
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 10 });
+      const { query, limit } = readCoinSearchInput(i);
       const { data: d, fetchedAt, cached } = await cgGet("/search", { query }, TTL.list);
       if (!d || typeof d !== "object") throw bad("Market data upstream returned an unexpected shape", 502);
       const arr = (x) => (Array.isArray(x) ? x : []);
@@ -1633,6 +1688,40 @@ export function rwaPerpsBoard(rows, id, limit) {
     venues,
   };
 }
+/** The input checks of rwa-issuer, run before payment and before any source is read. */
+function readRwaIssuerInput(i) {
+  const id = takeId(i.id, "id", { required: false });
+  if (id) return { id };
+  if (typeof i.name !== "string" || !i.name.trim()) throw bad('"id" is required (an issuer id such as "coinbase-ecosystem"), or pass "name"');
+  const want = i.name.trim().toLowerCase();
+  if (want.length > 100) throw bad(`"name" is ${want.length} characters; at most 100`);
+  return { id, want };
+}
+/** The input checks of rwa-perps, run before payment and before any source is read. */
+function readRwaPerpsInput(i) {
+  const id = takeId(i.id, "id");
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+  return { id, limit };
+}
+/** The input checks of rwa-asset, run before payment and before any source is read. */
+function readRwaAssetInput(i) {
+  const id = takeId(i.id, "id");
+  const currency = takeCurrency(i.currency);
+  return { id, currency };
+}
+/** The input checks of rwa-markets, run before payment and before any source is read. */
+function readRwaMarketsInput(i) {
+  const currency = takeCurrency(i.currency);
+  const type = takeRwaType(i.type);
+  let ids = i.ids == null || i.ids === "" ? null : takeIdList(i.ids, "ids", 50);
+  const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase();
+  if (q && q.length > 60) throw bad(`"q" is ${q.length} characters; at most 60`);
+  const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
+  if (!RWA_ORDERS.has(order)) throw bad('"order" must be one of market_cap_desc, market_cap_asc, volume_desc, volume_asc');
+  const perPage = takeInt(i.perPage ?? i.per_page, "perPage", { min: 1, max: 100, dflt: 25 });
+  const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
+  return { currency, type, ids, q, order, perPage, page };
+}
 
 // rwa-list and rwa-issuers were RETIRED 2026-12-01: each served one of the
 // source's id lists with nothing computed here (src/retired-tools.js points
@@ -1670,16 +1759,9 @@ const RWA_TOOLS = [
         },
       },
     },
+    validateInput: readRwaMarketsInput,
     handler: async (i) => {
-      const currency = takeCurrency(i.currency);
-      const type = takeRwaType(i.type);
-      let ids = i.ids == null || i.ids === "" ? null : takeIdList(i.ids, "ids", 50);
-      const q = i.q == null || i.q === "" ? null : String(i.q).trim().toLowerCase();
-      if (q && q.length > 60) throw bad(`"q" is ${q.length} characters; at most 60`);
-      const order = i.order == null || i.order === "" ? "market_cap_desc" : String(i.order).trim().toLowerCase();
-      if (!RWA_ORDERS.has(order)) throw bad('"order" must be one of market_cap_desc, market_cap_asc, volume_desc, volume_asc');
-      const perPage = takeInt(i.perPage ?? i.per_page, "perPage", { min: 1, max: 100, dflt: 25 });
-      const page = takeInt(i.page, "page", { min: 1, max: 100, dflt: 1 });
+      let { currency, type, ids, q, order, perPage, page } = readRwaMarketsInput(i);
       // `q` resolves names and symbols to ids against the asset list (a
       // second read, kept 10 minutes); the list itself is not answered.
       if (q && !ids) {
@@ -1731,9 +1813,9 @@ const RWA_TOOLS = [
         },
       },
     },
+    validateInput: readRwaAssetInput,
     handler: async (i) => {
-      const id = takeId(i.id, "id");
-      const currency = takeCurrency(i.currency);
+      const { id, currency } = readRwaAssetInput(i);
       // One read carries the identity, the market block (USD), the perpetuals
       // and the tokens; the markets read runs only when that block is missing
       // or another currency is asked for.
@@ -1793,9 +1875,9 @@ const RWA_TOOLS = [
         },
       },
     },
+    validateInput: readRwaPerpsInput,
     handler: async (i) => {
-      const id = takeId(i.id, "id");
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+      const { id, limit } = readRwaPerpsInput(i);
       const { data, fetchedAt, cached } = await cgGet("/derivatives", { rwa_ids: id, contract_type: "perpetual", order: "open_interest_desc", per_page: RWA_PERPS_PAGE, page: 1 }, TTL.price);
       const rows = sourceList(data, "The market data source");
       const board = rwaPerpsBoard(rows, id, limit);
@@ -1834,12 +1916,11 @@ const RWA_TOOLS = [
         },
       },
     },
+    validateInput: readRwaIssuerInput,
     handler: async (i) => {
-      let id = takeId(i.id, "id", { required: false });
+      const { want, ...sent } = readRwaIssuerInput(i);
+      let { id } = sent;
       if (!id) {
-        if (typeof i.name !== "string" || !i.name.trim()) throw bad('"id" is required (an issuer id such as "coinbase-ecosystem"), or pass "name"');
-        const want = i.name.trim().toLowerCase();
-        if (want.length > 100) throw bad(`"name" is ${want.length} characters; at most 100`);
         // The issuer list resolves a name to its id; the list is not answered.
         const { data: list } = await cgGet("/rwas/issuers/list", {}, TTL.list);
         const rows = (Array.isArray(list) ? list : []).filter((x) => typeof x?.id === "string");
@@ -1902,6 +1983,7 @@ markResaleCleared(CRYPTO_MARKETS_TOOLS, [...COMPUTED_HISTORY_SLUGS, ...COMPUTED_
 export const COIN_PROFILE_LEG = {
   slug: "coin-profile",
   get price() { return CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "coin-profile").price; },
+  validateInput: readProfileInput,
   handler: async (i) => {
     const { currency, d } = await readProfile(i);
     const homepage = Array.isArray(d.links?.homepage) ? d.links.homepage.find((u) => typeof u === "string" && u) || null : null;
@@ -1922,6 +2004,7 @@ export const COIN_PROFILE_LEG = {
 export const COIN_CANDLES_LEG = {
   slug: "coin-ohlc",
   get price() { return CRYPTO_MARKETS_TOOLS.find((t) => t.slug === "coin-ohlc").price; },
+  validateInput: readCandlesInput,
   handler: async (i) => {
     const { days, data } = await readCandles(i);
     const bars = data.filter((r) => Array.isArray(r) && r.length >= 5).map(([t, o, h, l, c]) => ({ time: iso(t), open: num(o), high: num(h), low: num(l), close: num(c) }));

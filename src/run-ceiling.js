@@ -80,6 +80,18 @@ export function capByCeiling(ms) {
   return left === Infinity ? ms : Math.max(1, Math.floor(Math.min(Number(ms), left)));
 }
 
+/** Run `fn`, an upstream call with its body read, as one the ceiling ends:
+ *  it does not start past the ceiling, and a failure once the ceiling has
+ *  passed is the ceiling's 504 (a 4xx it answered stands). With no ceiling,
+ *  `fn` as it is. */
+export async function endedByCeiling(fn) {
+  assertBeforeCeiling();
+  try { return await fn(); } catch (e) {
+    if (ceilingPassed() && !(e?.statusCode >= 400 && e.statusCode < 500)) throw ceilingCutError();
+    throw e;
+  }
+}
+
 /** Call `end` when the current run's ceiling passes (at once if it has).
  *  Returns a function that cancels the call; a no-op pair with no ceiling. */
 export function atCeiling(end) {

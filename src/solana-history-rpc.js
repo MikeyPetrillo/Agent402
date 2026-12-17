@@ -20,6 +20,13 @@
 //     for its slot skips the lane instead. A rate limit or a timeout cools the
 //     lane with exponential backoff (honoring Retry-After), so a busy public
 //     node is skipped rather than hammered.
+//   * A public node keeps a bounded stretch of history (PublicNode about 34
+//     hours, measured 2026-12-17) and answers null for anything older. When the
+//     keyed lane then serves a transaction the public lane was null for, its
+//     age is kept as that lane's limit, and a read whose caller gives the
+//     transaction's time (`blockTime`) skips the lane past it, with no wait for
+//     a slot. The limit is forgotten after PRUNED_RECHECK_MS, so a lane that
+//     keeps more again is used again.
 //   * A getTransaction read answers a trimmed record (`trimTransaction`: the
 //     block time and the token balance rows every reader uses), the same
 //     shape from a lane and from the cache. Non-null records are cached by
@@ -49,6 +56,7 @@
 //      when it is set to anything other than a public lane,
 //   3. the remaining SOLANA_RPCS entries (fallback only).
 import { PUBLICNODE_RPCS, defaultSolanaRpcs } from "./rpc-terms.js";
+import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { redactSecrets } from "./tools/redact.js";
 import { registerMemoryStore } from "./memory-stores.js";
 import { positiveNum as num } from "./env-num.js";
@@ -127,7 +135,7 @@ const recent = [];             // last outcomes: "public" | "keyed" | "none"
 const RECENT_MAX = 200;
 // Why the keyed lane got a read: the caller asked for it first, or what the
 // first public lane did with the read before the keyed lane served it.
-const KEYED_REASONS = ["keyedFirst", "paced", "cooling", "rateLimited", "timeout", "error", "null", "noPublicLane"];
+const KEYED_REASONS = ["keyedFirst", "paced", "cooling", "rateLimited", "timeout", "error", "null", "pruned", "noPublicLane"];
 
 const stateOf = (url) => { let s = laneState.get(url); if (!s) { s = { nextAt: 0, coolUntil: 0, strikes: 0 }; laneState.set(url, s); } return s; };
 const countOf = (lane) => {
@@ -142,6 +150,15 @@ const tallyOf = (caller) => {
   if (!t) { t = newTally(); callers.set(caller, t); }
   return t;
 };
+// A null for a transaction younger than this says the node has not indexed it
+// yet, never that it was dropped.
+const PRUNED_MIN_AGE_MS = 6 * 3_600_000;
+export const PRUNED_RECHECK_MS = 6 * 3_600_000;
+/** Note that `st`'s lane was null for a transaction of this age that another lane serves. */
+function notePruned(st, ageMs, now) {
+  if (!(ageMs >= PRUNED_MIN_AGE_MS)) return;
+  if (!(st.keepsUntil > now)) { st.keepsMs = ageMs; st.keepsUntil = now + PRUNED_RECHECK_MS; } else if (ageMs < st.keepsMs) st.keepsMs = ageMs;
+}
 const noteOutcome = (o) => { recent.push(o); if (recent.length > RECENT_MAX) recent.shift(); };
 
 function cool(st, baseMs, retryAfterMs = 0) {
@@ -214,7 +231,7 @@ async function postOnce(url, method, params, timeoutMs, fetchImpl, caller = "oth
     return { kind: "rateLimited", retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0 };
   }
   let j = null;
-  try { j = await r.json(); } catch { /* fall through as a failure */ }
+  try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES); } catch { /* fall through as a failure */ }
   if (!r.ok && !j) return { kind: "failed", why: `HTTP ${r.status}` };
   if (j?.error) return isRateLimitError(j.error) ? { kind: "rateLimited", retryAfterMs: 0 } : { kind: "failed", why: String(j.error.message || j.error.code).slice(0, 80) };
   if (!j || j.result === undefined) return { kind: "failed", why: `HTTP ${r.status}` };
@@ -231,6 +248,8 @@ async function postOnce(url, method, params, timeoutMs, fetchImpl, caller = "oth
  *   background       nobody waits on the answer: public first and queued for its slot, the keyed
  *                    lane only under the day's background share (see the header); wins over keyedFirst
  *   caller           label for the per-caller counts (default "other")
+ *   blockTime        the transaction's time in unix seconds, when the caller knows it: a public
+ *                    lane known not to keep history that old is skipped
  *   lanes, fetchImpl test seams
  */
 export async function solanaHistoryRead(method, params, opts = {}) {
@@ -257,10 +276,9 @@ export async function solanaHistoryRead(method, params, opts = {}) {
     tally[outcome]++;
     if (outcome === "keyed") tally.keyedBecause[keyedFirst ? "keyedFirst" : (publicWhy || "noPublicLane")]++;
   };
-  // The public mainnet RPC answered about ten requests per ten seconds from
-  // one IP when measured (the eleventh was rate-limited), under its published
-  // per-method figure, so the default pace leaves headroom below that.
-  const rps = num(env.SOLANA_HISTORY_PUBLIC_RPS, 0.8);
+  // PublicNode answered 60 transaction reads at four a second from one IP with
+  // none refused (2026-12-17); the default is half that. A refusal cools the lane.
+  const rps = num(env.SOLANA_HISTORY_PUBLIC_RPS, 2);
   const cacheMax = cacheMaxOf(env);
 
   const ck = cacheKey(method, params);
@@ -269,6 +287,8 @@ export async function solanaHistoryRead(method, params, opts = {}) {
 
   const hasKeyed = lanes.some((l) => l.keyed);
   let sawNull = false, budgetSpent = false;
+  const nullLanes = [];
+  const ageMs = Number(opts.blockTime) > 0 ? Date.now() - Number(opts.blockTime) * 1000 : 0;
   const failures = [];
   const skip = (lane, c, why) => { c.skipped++; failures.push(`${laneLabel(lane.url)}: ${why}`); publicWhy ??= why; };
   for (const lane of lanes) {
@@ -276,6 +296,7 @@ export async function solanaHistoryRead(method, params, opts = {}) {
     const c = countOf(lane);
     const now = Date.now();
     if (!lane.keyed) {
+      if (st.keepsUntil > now && ageMs >= st.keepsMs) { skip(lane, c, "pruned"); continue; }
       if (st.coolUntil > now) { skip(lane, c, "cooling"); continue; }
       // Pacing: claim the lane's next slot; skip the lane if it is too far off.
       const at = Math.max(now, st.nextAt);
@@ -317,13 +338,14 @@ export async function solanaHistoryRead(method, params, opts = {}) {
       c.served++; st.strikes = 0;
       settle(lane.keyed ? "keyed" : "public");
       const result = method === "getTransaction" ? trimTransaction(out.result) : out.result;
+      if (lane.keyed && Number(result?.blockTime) > 0) for (const s of nullLanes) notePruned(s, Date.now() - Number(result.blockTime) * 1000, Date.now());
       cachePut(ck, result, cacheMax);
       return result;
     }
     if (out.kind === "null") {
       c.nulls++; st.strikes = 0;
       if (lane.keyed) { settle("keyed"); return null; }
-      sawNull = true; publicWhy ??= "null";
+      sawNull = true; publicWhy ??= "null"; nullLanes.push(st);
       continue;
     }
     if (out.kind === "rateLimited") {
@@ -350,9 +372,9 @@ export async function solanaHistoryRead(method, params, opts = {}) {
   throw err;
 }
 
-/** Route getTransaction through the history lanes; every other method to `other`. */
+/** Route getTransaction through the history lanes; every other method to `other`. `per` adds one read's own options (its `blockTime`). */
 export function historyAwareRpc(other, opts = {}) {
-  return (method, params) => (method === "getTransaction" ? solanaHistoryRead(method, params, opts) : other(method, params));
+  return (method, params, per = null) => (method === "getTransaction" ? solanaHistoryRead(method, params, per ? { ...opts, ...per } : opts) : other(method, params));
 }
 
 // The window must hold this many outcomes before the word reads failing.

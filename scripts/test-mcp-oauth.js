@@ -234,6 +234,37 @@ const signedIn = (html) => /name="keyId"|No open balance/.test(html);
   } finally { h.close(); }
 }
 
+// The operator ends an account's access while an approval is between its two
+// writes (the sign-in spent, the grant not yet made): no grant comes of it.
+{
+  const keyId = "0123456789ab";
+  const h = await harness({ balances: [{ keyId, balanceUsd: 5 }] });
+  try {
+    const who = "caught@example.com";
+    const client = await h.client("198.51.100.9");
+    const signIn = async (ip) => {
+      const s = await h.start(ip, client), n = h.sent.length;
+      await h.post(s, { action: "email", email: who });
+      await waitUntil(() => h.sent.length > n, { stepMs: 5 });
+      await h.post(s, { action: "code", code: h.sent.at(-1)?.code });
+      return { ...s, csrf: (/name="csrf" value="([^"]+)"/.exec(await (await h.page(s)).text()) || [])[1] };
+    };
+    const s1 = await signIn("198.51.100.9");
+    const update = h.stores.reqs.update;
+    let endedDuring = null;
+    h.stores.reqs.update = async (fn) => { const r = await update(fn); if (endedDuring === null) { endedDuring = -1; endedDuring = await h.oa.endAllForEmail(who); } return r; };
+    const ap = await h.post(s1, { action: "approve", keyId, capUsd: "1" });
+    h.stores.reqs.update = update;
+    const live = () => Object.values(h.stores.grants.body.grants || {}).filter((g) => !g.revokedAt).length;
+    ok(endedDuring === 0 && live() === 0 && !/[?&]code=/.test(ap.headers.get("location") || ""), `an approval in flight when the operator ends the account makes no grant (${live()} live, HTTP ${ap.status})`);
+    h.clock.t += 1_000;
+    const s2 = await signIn("198.51.100.10");
+    const again = await h.post(s2, { action: "approve", keyId, capUsd: "1" });
+    ok(live() === 1 && /[?&]code=/.test(again.headers.get("location") || ""), "control: a sign-in made after it is granted as before");
+    ok(!JSON.stringify(h.stores.grants.body).includes(who), "the mark holds no email");
+  } finally { h.close(); }
+}
+
 // G1: wrong codes are counted before any is compared, across parallel requests:
 // per requester address over every sign-in it holds, and per emailed code.
 const wrongCode = (s, i) => String((Number(s.code) + 1 + i) % 1_000_000).padStart(6, "0");

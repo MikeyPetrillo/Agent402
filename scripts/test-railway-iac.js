@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The prepared Railway IaC file (.railway/railway.ts) declares every build and
-// deploy setting the facilitator and worker services hold, and cannot reach
-// past those two services: a named partial (so resources it does not declare
-// are left alone), unmanaged variables, the facilitator's repo source kept,
+// deploy setting the web, facilitator and worker services hold, and cannot reach
+// past those three services: a named partial (so resources it does not declare
+// are left alone), unmanaged variables, the web service's and the facilitator's repo source kept,
 // the worker's idle sleep kept. The Config as Code files that once carried
 // those settings are retired: none is in the repository, and the runbook's
 // table records each setting the IaC file declares.
@@ -38,7 +38,7 @@ const byName = Object.fromEntries((proj.resources || []).map((r) => [r.name, r])
 
 ok(typeof mod.partial === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(mod.partial), `the file exports a named partial (${mod.partial}), so an apply only manages what it declares`);
 ok(proj.variables?.managed === false, "variables are unmanaged: no service variable is declared, changed or deleted");
-ok(Object.keys(byName).sort().join(",") === "agent402-facilitator,agent402-worker", `it declares exactly the two services (${Object.keys(byName).join(", ")})`);
+ok(Object.keys(byName).sort().join(",") === "agent402,agent402-facilitator,agent402-worker", `it declares exactly the three services the cutover has to cover (${Object.keys(byName).join(", ")})`);
 ok(!proj.resources.some((r) => r.type !== "service"), "it declares no database, volume or bucket");
 
 // Railway stops reading Config as Code files on 2027-01-01, and a new service
@@ -81,26 +81,40 @@ const isRetiredConfig = (rel, text) => {
 }
 const runbook = readFileSync(join(ROOT, "docs/railway-iac-migration.md"), "utf8");
 const row = (label) => (runbook.split("\n").find((l) => l.startsWith(`| ${label} |`)) || "").split("|").map((c) => c.trim());
-for (const [name, col] of [["agent402-facilitator", 2], ["agent402-worker", 3]]) {
+const replicasOf = (deploy) => Object.values(deploy.multiRegionConfig || {}).reduce((n, r) => n + (r?.numReplicas || 0), 0);
+for (const [name, col] of [["agent402-facilitator", 2], ["agent402-worker", 3], ["agent402", 4]]) {
+  const web = name === "agent402";
   const cfg = byName[name]?.config || {};
   const { build = {}, deploy = {} } = cfg;
-  ok(build.builder === "DOCKERFILE", `${name}: builds with its Dockerfile`);
-  ok(typeof build.dockerfilePath === "string" && existsSync(join(ROOT, build.dockerfilePath)), `${name}: the Dockerfile path exists (${build.dockerfilePath})`);
+  if (web) ok(build.builder === "RAILPACK" && !("dockerfilePath" in build) && existsSync(join(ROOT, "Dockerfile")), `${name}: keeps the builder it holds, and the root Dockerfile Railway builds with exists`);
+  else {
+    ok(build.builder === "DOCKERFILE", `${name}: builds with its Dockerfile`);
+    ok(typeof build.dockerfilePath === "string" && existsSync(join(ROOT, build.dockerfilePath)), `${name}: the Dockerfile path exists (${build.dockerfilePath})`);
+  }
   ok(deploy.restartPolicyType === "ON_FAILURE" && deploy.restartPolicyMaxRetries === 5, `${name}: restart policy ON_FAILURE with 5 retries`);
-  ok(deploy.numReplicas === 1, `${name}: one replica`);
+  ok(replicasOf(deploy) === 1 && !("numReplicas" in deploy), `${name}: one replica, declared by region alone (a second count beside it reads as a change in the plan)`);
   ok(JSON.stringify(deploy.multiRegionConfig) === JSON.stringify({ "us-west2": { numReplicas: 1 } }), `${name}: one replica in us-west2 (${JSON.stringify(deploy.multiRegionConfig)})`);
-  ok(deploy.healthcheckPath === "/health" && Number.isInteger(deploy.healthcheckTimeout) && deploy.healthcheckTimeout > 0, `${name}: healthcheck /health (${deploy.healthcheckTimeout} s)`);
+  ok(deploy.healthcheckPath === (web ? "/health/ready" : "/health") && Number.isInteger(deploy.healthcheckTimeout) && deploy.healthcheckTimeout > 0, `${name}: healthcheck /health (${deploy.healthcheckTimeout} s)`);
   ok(!("env" in cfg) && !("variables" in cfg), `${name}: declares no variables`);
+  ok(!("networking" in cfg) && !("domains" in cfg) && !("volumeMounts" in cfg), `${name}: declares no domain and no volume`);
   // The runbook table is the record of the service's settings: each value the
   // IaC file declares is written there, so the two cannot drift apart.
   ok(row("Builder")[col] === `\`${build.builder}\``, `${name}: the runbook records the builder`);
-  ok(row("Dockerfile")[col] === `\`${build.dockerfilePath}\``, `${name}: the runbook records the Dockerfile path (${row("Dockerfile")[col]})`);
+  ok(web ? /^none set .*root `Dockerfile`/.test(row("Dockerfile")[col]) : row("Dockerfile")[col] === `\`${build.dockerfilePath}\``, `${name}: the runbook records the Dockerfile path (${row("Dockerfile")[col]})`);
   const patterns = build.watchPatterns || [];
   ok(row("Watch patterns")[col] === (patterns.length ? patterns.map((p) => `\`${p}\``).join(", ") : "none"), `${name}: the runbook records the watch patterns (${row("Watch patterns")[col]})`);
   ok(row("Healthcheck")[col] === `\`${deploy.healthcheckPath}\`, ${deploy.healthcheckTimeout} s`, `${name}: the runbook records the healthcheck (${row("Healthcheck")[col]})`);
   ok(row("Restart policy")[col] === `\`${deploy.restartPolicyType}\`, ${deploy.restartPolicyMaxRetries} retries`, `${name}: the runbook records the restart policy`);
-  ok(row("Replicas")[col] === String(deploy.numReplicas), `${name}: the runbook records the replica count`);
+  ok(row("Replicas")[col] === String(replicasOf(deploy)), `${name}: the runbook records the replica count`);
   ok(row("Region")[col] === Object.keys(deploy.multiRegionConfig || {}).map((r) => `\`${r}\``).join(", "), `${name}: the runbook records the region (${row("Region")[col]})`);
+  ok(row("Overlap")[col] === (deploy.overlapSeconds ? `${deploy.overlapSeconds} s` : "none"), `${name}: the runbook records the overlap (${row("Overlap")[col]})`);
+  ok(runbook.includes(`railway config migrate cutover --service ${name}\n`), `${name}: the runbook cuts it over`);
+}
+{
+  const at = (n) => runbook.indexOf(`cutover --service ${n}\n`);
+  ok(at("agent402") > at("agent402-worker") && at("agent402") > at("agent402-facilitator"), "the web service is cut over last");
+  const webCfg = byName.agent402?.config || {};
+  ok(webCfg.source?.type === "github" && webCfg.source?.branch === "main" && /\/Agent402$/.test(webCfg.source?.repo || ""), "agent402: keeps building from this repository's main branch");
 }
 
 const fac = byName["agent402-facilitator"]?.config || {};
@@ -137,7 +151,7 @@ ok(!/as Parameters<typeof project>/.test(readFileSync(join(ROOT, ".railway/railw
 // script the runbook runs.
 const src = readFileSync(join(ROOT, ".railway/railway.ts"), "utf8");
 ok(!/\bas const\b/.test(src), "no config object is declared `as const` (its readonly arrays do not match the SDK's mutable types)");
-ok((src.match(/\}\s*satisfies IntentServiceConfig;/g) || []).length === 2, "both service configs are checked against IntentServiceConfig");
+ok((src.match(/\}\s*satisfies IntentServiceConfig;/g) || []).length === 3, "every service config is checked against IntentServiceConfig");
 ok(/^\d+\.\d+\.\d+$/.test(pkg.devDependencies?.typescript || ""), `the type checker is pinned to an exact version (${pkg.devDependencies?.typescript})`);
 ok(/\btsc --noEmit\b.*\brailway\.ts\b/.test(pkg.scripts?.typecheck || ""), "the folder has a typecheck script for railway.ts");
 ok(lock.packages?.["node_modules/typescript"]?.version === pkg.devDependencies?.typescript, "the lockfile resolves the pinned type checker");

@@ -6653,10 +6653,30 @@ function applyUnfillableExtension(row, observed) {
   if (observed && typeof observed === "object") row.unfillableExtension = { ...observed };
   else if (Object.hasOwn(row, "unfillableExtension")) delete row.unfillableExtension;
 }
+/** A row its seller's documents mark free that carries a quote its own verb
+ *  never answered: another verb's price and chains, lent through the route
+ *  fallback below and then remembered as the row's own. */
+const borrowedOntoFree = (t) => t?.paid === false && t.quoteSource === "live-402" && !isPricedAboveZero(t.originDeclaredPrice) && !stampIsOwn(t);
+/** Takes that quote off again, back to the chains its documents named. */
+function dropBorrowedQuote(t) {
+  t.price = null;
+  if (Array.isArray(t.documentedNetworks) && t.documentedNetworks.length) t.networks = t.documentedNetworks; else delete t.networks;
+  for (const k of ["documentedNetworks", "quoteSource", "quoteObservedAt", "quoteCarriedForward"]) delete t[k];
+}
 /** Carries what `learned` (learnedRowsOf) remembers onto one current row, in place. */
 function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
   {
-    const exact = learnedExact.get(`${String(t.method || "GET").toUpperCase()} ${t.route}`);
+    // A FREE METHOD NEVER TAKES ANOTHER METHOD'S PRICE. A seller's free GET
+    // beside its priced POST was listed at the POST's price: with no read of
+    // its own, the GET took the POST's live quote by route, was remembered
+    // with it, and, marked free, was never probed, so nothing ever took the
+    // price off again (reported 2026-12-08). A row marked free takes only what
+    // its own verb's 402 taught it; a row already holding a borrowed quote (a
+    // document answered unchanged is reused as it was kept) gives it back.
+    if (borrowedOntoFree(t)) dropBorrowedQuote(t);
+    const own = learnedExact.get(`${String(t.method || "GET").toUpperCase()} ${t.route}`);
+    const exact = own && t.paid === false && borrowedOntoFree({ ...own, paid: false }) ? undefined : own;
+    if (t.paid === false && !exact) return;
     const hit = exact || learnedByRoute.get(t.route);
     if (!hit) return;
     const fromQuote = learnedQuote(hit);
@@ -6702,6 +6722,12 @@ function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
         // An observed-free route carries its observation across the rebuild.
         t.paid = false;
         t.quoteSource = "live-200"; t.freeObservedAt = hit.freeObservedAt; t.quoteObservedAt = hit.quoteObservedAt;
+      } else if (exact && !isPricedAboveZero(t.originDeclaredPrice) && !isPricedAboveZero(t.price)) {
+        // Past its window the answer no longer says free, and the row is due a
+        // read; it is still the last this verb said, so it stays on the row
+        // until that read, and no other verb's price takes the gap meanwhile.
+        t.quoteSource = "live-200";
+        for (const k of ["quoteRetiredAt", "freeObservedAt", "quoteObservedAt"]) if (hit[k]) t[k] = hit[k];
       }
       return;
     }

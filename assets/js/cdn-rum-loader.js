@@ -26,7 +26,7 @@
   if (!/^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(token)) return;
   // Belt beside the server's rule (BEARER_PAGE_PATH in src/bearer-paths.js, kept
   // identical by scripts/test-cdn-rum.js).
-  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|sell\/manage|digest|__operator)(\/|$)/i;
   if (BEARER_PATH.test(location.pathname)) return;
   // The pages whose query carries a credential (QUERY_BEARER_PAGE_PATH, kept
   // identical too), and any address with a query string or a fragment: the

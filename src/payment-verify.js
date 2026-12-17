@@ -36,6 +36,7 @@ export const TEMPO_NETWORK = "eip155:4217";
 export const REFERRAL_USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 
 import { defaultSolanaRpcs } from "./rpc-terms.js";
+import { readJsonCapped } from "./capped-body.js";
 import { isGatewayWire } from "./gateway-wire.js";
 import { proveReceipt } from "./referral-proof.js";
 import { STELLAR_USDC_CODE, STELLAR_USDC_ISSUER } from "./stellar-confirm.js";
@@ -78,7 +79,7 @@ export async function rpc(url, method, params, fetchImpl, timeoutMs, delays = RP
     await new Promise((r) => setTimeout(r, delays[attempt]));
   }
   if (!res.ok) throw new Error(`rpc ${method} HTTP ${res.status}`);
-  const j = await res.json();
+  const j = await readJsonCapped(res);
   if (j.error) throw new Error(`rpc ${method}: ${j.error.message || "error"}`);
   return j.result;
 }
@@ -297,7 +298,7 @@ async function verifyAlgorand({ tx, payer, payToSet, amountUsd, asset, indexers,
       });
       if (res.status === 404) notFound++;
       if (!res.ok) { lastErr = `HTTP ${res.status}`; continue; }
-      body = await res.json();
+      body = await readJsonCapped(res);
       if (body) break;
     } catch (e) { lastErr = errText(e); }
   }

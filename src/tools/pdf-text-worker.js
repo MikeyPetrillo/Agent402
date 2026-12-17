@@ -10,8 +10,8 @@
 // Decoded streams are held to the cap the transform pool holds them to
 // (pdf-decode-cap.js): pdf.js grows every decoded stream through its own
 // DecodeStream.prototype.ensureBuffer, a class its worker module does not
-// export. A load hook, in this thread only, adds that one export to the
-// module's source; the module is imported here, its method wrapped, and set
+// export. A load hook, in this thread only, adds that export, and the image
+// decoder streams' (turned off here: skipImageDecoders), to the module's source; the module is imported here, its method wrapped, and set
 // as globalThis.pdfjsWorker, the handler pdf.js runs in-thread, so every
 // stream of every document read here is counted. A pdf.js build without the
 // class fails the import, and every job then answers 500: the cap is never
@@ -19,20 +19,23 @@
 import { parentPort } from "node:worker_threads";
 import { registerHooks } from "node:module";
 import { loadPdfParse } from "./lazy-deps.js";
-import { capDecodeStreams, decodeCapMessage } from "./pdf-decode-cap.js";
+import { capDecodeStreams, decodeCapMessage, skipImageDecoders, PDF_TEXT_IMAGE_MAX_PIXELS } from "./pdf-decode-cap.js";
 
 const PDFJS_WORKER_URL = new URL("./pdf.worker.mjs", import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs")).href;
 const DECODE_STREAM_EXPORT = "__agent402DecodeStream";
+const IMAGE_DECODERS = ["JpegStream", "JpxStream", "Jbig2Stream"];
+const exportOf = (name) => `__agent402${name}`;
 registerHooks({
   load(url, context, nextLoad) {
     const loaded = nextLoad(url, context);
     if (url !== PDFJS_WORKER_URL) return loaded;
     const source = typeof loaded.source === "string" ? loaded.source : Buffer.from(loaded.source).toString("utf8");
-    return { ...loaded, source: `${source}\nexport { DecodeStream as ${DECODE_STREAM_EXPORT} };\n` };
+    return { ...loaded, source: `${source}\nexport { DecodeStream as ${DECODE_STREAM_EXPORT}, ${IMAGE_DECODERS.map((n) => `${n} as ${exportOf(n)}`).join(", ")} };\n` };
   },
 });
 const decodeCap = import(PDFJS_WORKER_URL).then((mod) => {
   const meter = capDecodeStreams(mod[DECODE_STREAM_EXPORT]?.prototype);
+  skipImageDecoders(IMAGE_DECODERS.map((n) => mod[exportOf(n)]?.prototype));
   globalThis.pdfjsWorker = mod;
   return meter;
 }, (e) => { throw new Error(`PDF decode cap: pdf.js's DecodeStream could not be read (${e?.message || e})`); });
@@ -51,7 +54,7 @@ async function extract(data, decodeCapBytes) {
   const decoded = await decodeCap;
   const PDFParse = await loading;
   decoded.reset(decodeCapBytes);
-  const parser = new PDFParse({ data });
+  const parser = new PDFParse({ data, maxImageSize: PDF_TEXT_IMAGE_MAX_PIXELS });
   try {
     // The cap's refusal is the answer whether pdf.js passed its error on,
     // wrapped it, or swallowed it and went on with the next stream.

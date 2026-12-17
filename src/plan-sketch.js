@@ -3,7 +3,7 @@
 //
 // A task that names several steps ("get the bitcoin price, then compute RSI")
 // is split on explicit sequence words and each step is ranked with the same
-// free lexical search find already runs. The sketch costs CPU only: it never
+// free search find already runs. The sketch costs CPU only: it never
 // calls a model, an embedding, a judge or the network, so the free surfaces it
 // rides on stay free to serve. The judged plan with parameters filled in is
 // the paid decide tool, named here as the upgrade.
@@ -154,7 +154,7 @@ const toolRow = (t) => ({
  * Build a sketch, or null when the task is a single step.
  * @param {string} query
  * @param {{ rank: (task: string) => object, weakScore?: number, upgrade?: object|null }} opts
- *   rank: the free lexical ranker (findTools bound to the catalog, k >= 3).
+ *   rank: the free ranker (findTools bound to the catalog, k >= 3).
  *   upgrade: the paid decide pointer, or null when decide is not served here.
  *   executable: true when POST /api/decide/execute is served here, so the
  *     sketch carries a ready execute body.

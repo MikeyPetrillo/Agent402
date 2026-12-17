@@ -11,8 +11,8 @@
 //
 // WHAT WAS DELIVERED. The delivered usage is the usage frame's cost when it
 // arrived, else the relay's estimate of what it delivered (`estimatedUsd`:
-// the prompt plus the answer text that reached the buyer, priced at the
-// private cost table's rate for the model; src/tools/llm-gateway-kit.js
+// the prompt plus the answer text that reached the buyer, counted in tokens
+// and priced at the private cost table's rate for the model; src/tools/llm-gateway-kit.js
 // deliveredUsageEstimateUsd). A cut never charges zero for an answer it
 // delivered: with neither figure (a model with no cost row), the call is
 // charged as signed, the whole price, as a stream that ends normally is
@@ -190,42 +190,95 @@ export function cardCaptureCents(req, amountCents, minCents) {
 // reasoning item's data is the model's reasoning the buyer received, billed
 // as completion tokens, sent as base64: it counts the bytes it encodes
 // (three for every four characters), the nearest figure to the reasoning
-// text it carries that the relay can read.
-const DELTA_TEXT_KEYS = ["content", "reasoning", "reasoning_content", "text", "thinking", "partial_json", "refusal", "summary"];
+// text it carries that the relay can read. The same sealed reasoning is
+// counted where the other two wires carry it: a Messages redacted_thinking
+// block and a finished Responses reasoning item's encrypted_content.
+// Reasoning the buyer asked not to be sent (reasoning.exclude) is read by the
+// relay and taken out of the stream (hideReasoning), so it counts as it was
+// produced. Reasoning a provider bills and never sends in any form is not
+// counted: nothing in the stream says how much there was, so the buyer is not
+// billed a guess for it.
+// One reasoning text sent under more than one name (reasoning, its alias
+// reasoning_content, and again as reasoning_details) counts once.
+const DELTA_TEXT_KEYS = ["content", "text", "thinking", "partial_json", "refusal", "summary"];
 const MAX_PARTS = 256;
-function deltaChars(d, depth = 0) {
-  if (typeof d === "string") return d.length;
-  if (!d || typeof d !== "object" || depth > 2) return 0;
-  let n = 0;
-  for (const k of DELTA_TEXT_KEYS) if (typeof d[k] === "string") n += d[k].length;
-  for (const k of ["content", "summary"]) if (Array.isArray(d[k])) for (const p of d[k].slice(0, MAX_PARTS)) n += deltaChars(p, depth + 1);
+const sealedBytes = (data) => (typeof data === "string" ? Math.floor((data.length * 3) / 4) : 0);
+function readDelta(d, into, depth = 0) {
+  if (typeof d === "string") { into.texts.push(d); return; }
+  if (!d || typeof d !== "object" || depth > 2) return;
+  for (const k of DELTA_TEXT_KEYS) if (typeof d[k] === "string") into.texts.push(d[k]);
+  for (const k of ["content", "summary"]) if (Array.isArray(d[k])) for (const p of d[k].slice(0, MAX_PARTS)) readDelta(p, into, depth + 1);
+  const before = into.texts.length;
   if (Array.isArray(d.reasoning_details)) {
     for (const r of d.reasoning_details.slice(0, MAX_PARTS)) {
-      n += deltaChars(r, depth + 1);
-      if (typeof r?.data === "string") n += Math.floor((r.data.length * 3) / 4);
+      readDelta(r, into, depth + 1);
+      into.sealed += sealedBytes(r?.data);
     }
   }
-  if (Array.isArray(d.tool_calls)) for (const t of d.tool_calls) if (typeof t?.function?.arguments === "string") n += t.function.arguments.length;
-  return n;
+  const reasoning = [d.reasoning, d.reasoning_content].find((r) => typeof r === "string" && r);
+  if (reasoning && into.texts.length === before) into.texts.push(reasoning);
+  if (Array.isArray(d.tool_calls)) for (const t of d.tool_calls) if (typeof t?.function?.arguments === "string") into.texts.push(t.function.arguments);
 }
+/** What a stream delivered so far: `texts` in the order they were written,
+ *  `sealed` the bytes of encrypted reasoning. */
+export const newDelivered = () => ({ texts: [], sealed: 0 });
 /**
- * The characters of answer text the SSE text `out` carries (whole lines, as
- * the relay writes them). A line that is not a parsable data frame counts 0.
- * The relay sums it over what reached the buyer, for the delivered estimate.
+ * Add to `into` the answer text the SSE text `out` carries (whole lines, as
+ * the relay writes them). A line that is not a parsable data frame adds
+ * nothing. The relay collects what reached the buyer, for the delivered
+ * estimate; an answer is bounded by the model's output cap.
  */
-export function deliveredTextChars(out) {
-  if (typeof out !== "string" || !out.includes("data:")) return 0;
-  let n = 0;
+export function collectDelivered(out, into = newDelivered()) {
+  if (typeof out !== "string" || !out.includes("data:")) return into;
   for (const line of out.split("\n")) {
     if (!line.startsWith("data:")) continue;
     const raw = line.slice(5).trim();
     if (!raw || raw === "[DONE]" || raw[0] !== "{") continue;
     let f;
     try { f = JSON.parse(raw); } catch { continue; }
-    if (Array.isArray(f?.choices)) for (const c of f.choices) n += deltaChars(c?.delta) + deltaChars(c?.message);
-    if (f?.delta !== undefined) n += deltaChars(f.delta);
+    if (Array.isArray(f?.choices)) for (const c of f.choices) { readDelta(c?.delta, into); readDelta(c?.message, into); }
+    if (f?.delta !== undefined) readDelta(f.delta, into);
+    if (f?.type === "content_block_start" && f.content_block?.type === "redacted_thinking") into.sealed += sealedBytes(f.content_block.data);
+    if (f?.type === "response.output_item.done" && f.item?.type === "reasoning") into.sealed += sealedBytes(f.item.encrypted_content);
   }
-  return n;
+  return into;
+}
+const REASONING_KEYS = ["reasoning", "reasoning_content", "reasoning_details"];
+/**
+ * The SSE text `out` (whole lines) without the reasoning its chat deltas carry,
+ * which is added to `into`. A frame that held nothing else is dropped, as an
+ * upstream told to exclude reasoning sends none; every other line is unchanged.
+ */
+export function hideReasoning(out, into) {
+  if (typeof out !== "string" || !out.includes('"reasoning')) return out;
+  const kept = [];
+  let dropped = false;
+  for (const line of out.split("\n")) {
+    if (dropped && line.trim() === "") { dropped = false; continue; }
+    dropped = false;
+    let f = null;
+    if (line.startsWith("data:") && line.includes('"reasoning')) { try { f = JSON.parse(line.slice(5)); } catch { f = null; } }
+    if (!Array.isArray(f?.choices)) { kept.push(line); continue; }
+    let said = Boolean(f.usage || f.error), found = false;
+    for (const c of f.choices) {
+      const d = c?.delta;
+      if (d && typeof d === "object") {
+        const hidden = {};
+        for (const k of REASONING_KEYS) if (Object.hasOwn(d, k)) { hidden[k] = d[k]; delete d[k]; found = true; }
+        readDelta(hidden, into);
+      }
+      if (c?.finish_reason || c?.error || Object.entries(d || {}).some(([k, v]) => k !== "role" && v != null && v !== "")) said = true;
+    }
+    if (!found) kept.push(line);
+    else if (said) kept.push(`data: ${JSON.stringify(f)}`);
+    else dropped = true;
+  }
+  return kept.join("\n");
+}
+/** The characters collectDelivered reads in `out`, sealed bytes included. */
+export function deliveredTextChars(out) {
+  const d = collectDelivered(out);
+  return d.texts.reduce((n, t) => n + t.length, d.sealed);
 }
 
 /** The owed row's note. */

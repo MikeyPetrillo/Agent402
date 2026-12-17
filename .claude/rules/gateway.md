@@ -117,6 +117,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `LONG_CONTEXT_TOKENS`, and its JSON parser takes `LONG_CONTEXT_PARSER_BYTES` (2 MiB) for the escaping.
   The published route description and schema read `LONG_LIMITS`, so they follow a changed bound
   (`scripts/test-judge-long-context.js`).
+- **The Jev version** is set in `src/jev-model.js` alone (`JEV_PINNED`; `JEV_NAMED` is what a buyer may
+  name). Compare the new version on the labeled sets and re-measure the three judge thresholds named
+  there before moving it.
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,

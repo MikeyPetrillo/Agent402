@@ -74,3 +74,7 @@ export function tokenMatches(got, expected) {
   const b = createHash("sha256").update(e).digest();
   return timingSafeEqual(a, b) && g.length === e.length;
 }
+
+const HALT_OFF = new Set(["", "0", "false", "no", "off"]);
+/** SIGNING_HALTED as the main server reads it (src/signing-halt.js): anything but an off value halts. */
+export function signingHalted(env = process.env) { return !HALT_OFF.has(String(env.SIGNING_HALTED ?? "").trim().toLowerCase()); }

@@ -108,6 +108,8 @@ const LIMITERS = {
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
   "onramp-challenge": { identity: "network", driven: "here" }, // the Onramp link route's unsigned requests (its challenges), on clientIp like onramp-session
   "reputation-owner": { identity: "network", driven: "here" },
+  // the seller ads (createRateLimiter on clientIp, src/seller-ads-routes.js): an order, the checks that reach a seller, and the private page
+  "seller-ads-order": { identity: "network", driven: "here" }, "seller-ads-check": { identity: "network", driven: "here" }, "seller-ads-read": { identity: "network", driven: "here" },
   "form-inbox-owner": { identity: "network", driven: "here" }, // the form inbox owner routes (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "form-inbox-post": { identity: "network", driven: "test-form-inbox.js" }, // POST and OPTIONS /forms/:id, before any read (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "payer-check": { identity: "network", driven: "test-default-payer.js" }, // the payer_check event count (src/payer-checks.js, on the client address)

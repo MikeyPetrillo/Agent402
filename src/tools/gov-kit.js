@@ -395,6 +395,167 @@ const ISO_DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const FEMA_SUMMARIES_ENDPOINT = "https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries";
 const FEMA_WEB_ENDPOINT = "https://www.fema.gov/api/open/v1/FemaWebDisasterDeclarations";
 const femaCitation = (endpoint, accessed) => ({ disclaimer: FEMA_NOTICE, endpoint, accessed });
+/** The input checks of fema-disasters, run before payment and before any source is read. */
+function readFemaDisastersInput(i) {
+  const raw = String(i.state ?? "").trim();
+  let st = raw.toUpperCase();
+  if (!/^[A-Z]{2}$/.test(st)) {
+    const code = Object.hasOwn(STATE_NAME_TO_CODE, raw.toLowerCase()) ? STATE_NAME_TO_CODE[raw.toLowerCase()] : null;
+    if (code) st = code;
+    else throw bad(`"state" must be a two-letter US state code (e.g. CA) or full state name. Got "${raw}".`);
+  }
+  return { st };
+}
+/** The input checks of geo-lookup, run before payment and before any source is read. */
+function readGeoLookupInput(i) {
+  const lat = Number(i.lat), lon = Number(i.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    throw bad('"lat" and "lon" must be valid coordinates (lat -90..90, lon -180..180)');
+  }
+  return { lat, lon };
+}
+/** The input checks of federal-awards, run before payment and before any source is read. */
+function readFederalAwardsInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" (keyword) is required');
+  return { q };
+}
+/** The input checks of fec-candidates, run before payment and before any source is read. */
+function readFecCandidatesInput(i) {
+  const q = String(i.q ?? i.name ?? "").trim();
+  if (!q) throw bad('"q" (candidate name) is required');
+  return { q };
+}
+/** The input checks of college-lookup, run before payment and before any source is read. */
+function readCollegeLookupInput(i) {
+  const name = String(i.name ?? i.q ?? "").trim();
+  if (!name) throw bad('"name" is required');
+  return { name };
+}
+/** The input checks of drug-orange-book, run before payment and before any source is read. */
+function readDrugOrangeBookInput(i) {
+  const rawApp = String(i.applicationNumber ?? "").trim().toUpperCase().replace(/^(NDA|ANDA)\s*/, (m) => m[0]);
+  if (rawApp && !/^[NA]?\d{6}$/.test(rawApp)) throw bad('"applicationNumber" must be six digits with an optional N or A prefix, e.g. N213051');
+  const app = rawApp.replace(/^[NA]/, "");
+  const name = app ? "" : fdaTerm(i.name ?? i.q, "name");
+  if (!app && !name) throw bad('"name" (brand or active ingredient) or "applicationNumber" is required');
+  return { rawApp, app, name };
+}
+/** The input checks of drug-shortages, run before payment and before any source is read. */
+function readDrugShortagesInput(i) {
+  const name = fdaTerm(i.name ?? i.q, "name");
+  const category = fdaTerm(i.category, "category");
+  const rawStatus = String(i.status ?? "").trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  if (rawStatus && !SHORTAGE_STATUSES[rawStatus]) throw bad('"status" must be current, resolved or to be discontinued');
+  const status = rawStatus ? SHORTAGE_STATUSES[rawStatus] : "";
+  if (!name && !category) throw bad('"name" (generic or brand drug name) or "category" (therapeutic category) is required');
+  return { name, category, status };
+}
+/** The input checks of device-adverse-events, run before payment and before any source is read. */
+function readDeviceAdverseEventsInput(i) {
+  const device = fdaTerm(i.device ?? i.q, "device");
+  const brand = fdaTerm(i.brand, "brand");
+  const manufacturer = fdaTerm(i.manufacturer, "manufacturer");
+  const pc = String(i.productCode ?? "").trim().toUpperCase();
+  if (pc && !/^[A-Z]{3}$/.test(pc)) throw bad('"productCode" must be a three-letter FDA product code, e.g. LZG');
+  const since = String(i.since ?? "").trim();
+  if (since && (!ISO_DAY_RE.test(since) || Number.isNaN(Date.parse(since)))) throw bad('"since" must be a date, YYYY-MM-DD');
+  if (!device && !brand && !manufacturer && !pc) throw bad('one of "device", "brand", "productCode" or "manufacturer" is required');
+  return { device, brand, manufacturer, pc, since };
+}
+/** The input checks of device-510k, run before payment and before any source is read. */
+function readDevice510kInput(i) {
+  const applicant = fdaTerm(i.applicant, "applicant");
+  const deviceName = fdaTerm(i.deviceName ?? i.q, "deviceName");
+  const pc = String(i.productCode ?? "").trim().toUpperCase();
+  if (pc && !/^[A-Z]{3}$/.test(pc)) throw bad('"productCode" must be a three-letter FDA product code, e.g. LZG');
+  const kn = String(i.kNumber ?? "").trim().toUpperCase();
+  if (kn && !/^K\d{6}$/.test(kn)) throw bad('"kNumber" must look like K233210 (K plus six digits)');
+  if (!applicant && !deviceName && !pc && !kn) throw bad('one of "applicant", "productCode", "kNumber" or "deviceName" is required');
+  return { applicant, deviceName, pc, kn };
+}
+/** The input checks of drug-ndc, run before payment and before any source is read. */
+function readDrugNdcInput(i) {
+  const ndc = takeNdc(i.ndc);
+  const name = ndc ? "" : fdaTerm(i.name ?? i.q, "name");
+  if (!ndc && !name) throw bad('"ndc" (hyphenated product or package NDC) or "name" is required');
+  return { ndc, name };
+}
+/** The input checks of drug-label, run before payment and before any source is read. */
+function readDrugLabelInput(i) {
+  const ndc = takeNdc(i.ndc);
+  const name = ndc ? "" : fdaTerm(i.name ?? i.q ?? i.drug, "name");
+  if (!ndc && !name) throw bad('"name" (brand or generic drug name) or "ndc" is required');
+  return { ndc, name };
+}
+/** The input checks of device-recalls, run before payment and before any source is read. */
+function readDeviceRecallsInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" (device name or product term) is required');
+  return { q };
+}
+/** The input checks of vehicle-recalls, run before payment and before any source is read. */
+function readVehicleRecallsInput(i) {
+  const make = String(i.make ?? "").trim();
+  const model = String(i.model ?? "").trim();
+  const year = parseInt(i.year, 10);
+  if (!make || !model || !Number.isFinite(year)) throw bad('"make", "model", and "year" are all required');
+  return { make, model, year };
+}
+/** The input checks of vin-decode, run before payment and before any source is read. */
+function readVinDecodeInput(i) {
+  const vin = String(i.vin ?? "").trim();
+  if (!vin || !/^[A-Za-z0-9*]{6,17}$/.test(vin)) throw bad('"vin" must be a 6-17 character VIN (letters, digits, * wildcards)');
+  return { vin };
+}
+/** The input checks of drug-adverse-events, run before payment and before any source is read. */
+function readDrugAdverseEventsInput(i) {
+  const drug = String(i.drug ?? i.q ?? "").trim();
+  if (!drug) throw bad('"drug" is required');
+  return { drug };
+}
+/** The input checks of food-recalls, run before payment and before any source is read. */
+function readFoodRecallsInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" (product or reason term) is required');
+  return { q };
+}
+/** The input checks of drug-recalls, run before payment and before any source is read. */
+function readDrugRecallsInput(i) {
+  const q = String(i.q ?? i.drug ?? "").trim();
+  if (!q) throw bad('"q" (drug name or product term) is required');
+  return { q };
+}
+/** The input checks of earthquakes, run before payment and before any source is read. */
+function readEarthquakesInput(i) {
+  const mag = i.minMag === undefined || i.minMag === null || i.minMag === "" ? "4.5" : String(i.minMag).trim().toLowerCase();
+  if (!["significant", "4.5", "2.5", "1.0", "all"].includes(mag)) throw bad('"minMag" must be significant, 4.5, 2.5, 1.0, or all');
+  const period = i.period === undefined || i.period === null || i.period === "" ? "day" : String(i.period).trim().toLowerCase();
+  if (!["hour", "day", "week", "month"].includes(period)) throw bad('"period" must be hour, day, week, or month');
+  return { mag, period };
+}
+/** The input checks of weather-alerts, run before payment and before any source is read. */
+function readWeatherAlertsInput(i) {
+  // Accept `area`, `state`, OR `region`, and the full state name in any
+  // of them. Agents almost always send "California" instead of "CA".
+  const raw = String(i.area ?? i.state ?? i.region ?? "").trim();
+  let area = raw.toUpperCase();
+  if (!/^[A-Z]{2}$/.test(area)) {
+    const code = Object.hasOwn(STATE_NAME_TO_CODE, raw.toLowerCase()) ? STATE_NAME_TO_CODE[raw.toLowerCase()] : null;
+    if (code) area = code;
+    else throw bad(`"area" must be a two-letter US state code (e.g. CA) or full state name. Got "${raw}".`);
+  }
+  // NWS answers HTTP 400 for a code it does not know ("ZZ"), which getJson
+  // relays as a 502 the buyer cannot act on (corpus, 2026-09-06).
+  if (!Object.values(STATE_NAME_TO_CODE).includes(area) && !NWS_EXTRA_AREAS.has(area)) throw bad(`"area" ${area} is not a US state, territory or marine area code NWS knows (e.g. CA, TX, PR, GU, GM)`);
+  return { area };
+}
+/** The input checks of gov-data, run before payment and before any source is read. */
+function readGovDataInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" is required');
+  return { q };
+}
 
 export const GOV_TOOLS = [
   {
@@ -418,9 +579,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readGovDataInput,
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" is required');
+      const { q } = readGovDataInput(i);
       const rows = Math.min(Math.max(parseInt(i.rows, 10) || 5, 1), 20);
       // data.gov retired the CKAN Action API (catalog.data.gov/api/3 and the
       // api.gsa.gov/.../datagov/v3 proxy both 404 — the proxy still names
@@ -470,19 +631,9 @@ export const GOV_TOOLS = [
       inputSchema: { properties: { area: { type: "string", description: "Two-letter US state/territory code, e.g. CA, TX, FL" } }, required: ["area"] },
       output: { example: { area: "CA", count: 2, alerts: [{ event: "Red Flag Warning", severity: "Severe", headline: "…", areas: "…", onset: "2026-06-12T12:00:00-07:00", expires: "…" }] } },
     },
+    validateInput: readWeatherAlertsInput,
     handler: async (i) => {
-      // Accept `area`, `state`, OR `region`, and the full state name in any
-      // of them. Agents almost always send "California" instead of "CA".
-      const raw = String(i.area ?? i.state ?? i.region ?? "").trim();
-      let area = raw.toUpperCase();
-      if (!/^[A-Z]{2}$/.test(area)) {
-        const code = STATE_NAME_TO_CODE[raw.toLowerCase()];
-        if (code) area = code;
-        else throw bad(`"area" must be a two-letter US state code (e.g. CA) or full state name. Got "${raw}".`);
-      }
-      // NWS answers HTTP 400 for a code it does not know ("ZZ"), which getJson
-      // relays as a 502 the buyer cannot act on (corpus, 2026-09-06).
-      if (!Object.values(STATE_NAME_TO_CODE).includes(area) && !NWS_EXTRA_AREAS.has(area)) throw bad(`"area" ${area} is not a US state, territory or marine area code NWS knows (e.g. CA, TX, PR, GU, GM)`);
+      const { area } = readWeatherAlertsInput(i);
       const data = await getJson(`https://api.weather.gov/alerts/active?area=${area}`);
       const alerts = sourceField(data, "features", "list", "The National Weather Service").slice(0, 20).map((f) => ({
         event: f.properties?.event ?? null,
@@ -510,11 +661,9 @@ export const GOV_TOOLS = [
       },
       output: { example: { count: 6, quakes: [{ mag: 5.2, place: "120 km SSE of Hihifo, Tonga", time: "2026-06-12T03:14:00.000Z", depthKm: 10, lon: -173.9, lat: -16.9, url: "https://earthquake.usgs.gov/…" }] } },
     },
+    validateInput: readEarthquakesInput,
     handler: async (i) => {
-      const mag = i.minMag === undefined || i.minMag === null || i.minMag === "" ? "4.5" : String(i.minMag).trim().toLowerCase();
-      if (!["significant", "4.5", "2.5", "1.0", "all"].includes(mag)) throw bad('"minMag" must be significant, 4.5, 2.5, 1.0, or all');
-      const period = i.period === undefined || i.period === null || i.period === "" ? "day" : String(i.period).trim().toLowerCase();
-      if (!["hour", "day", "week", "month"].includes(period)) throw bad('"period" must be hour, day, week, or month');
+      const { mag, period } = readEarthquakesInput(i);
       const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${mag}_${period}.geojson`);
       const quakes = sourceField(data, "features", "list", "The USGS earthquake feed").slice(0, 20).map((f) => ({
         mag: f.properties?.mag ?? null,
@@ -553,9 +702,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugRecallsInput,
     handler: async (i) => {
-      const q = String(i.q ?? i.drug ?? "").trim();
-      if (!q) throw bad('"q" (drug name or product term) is required');
+      const { q } = readDrugRecallsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const search = encodeURIComponent(`product_description:"${q}"`);
       const data = await getJsonAllowEmpty(`https://api.fda.gov/drug/enforcement.json?search=${search}&limit=${limit}${FDA_SORT}${openFdaKeyParam()}`);
@@ -592,9 +741,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readFoodRecallsInput,
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" (product or reason term) is required');
+      const { q } = readFoodRecallsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       // Search both the product description and the reason so "peanut" matches an
       // undeclared-allergen recall even when the product name doesn't say peanut.
@@ -632,9 +781,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugAdverseEventsInput,
     handler: async (i) => {
-      const drug = String(i.drug ?? i.q ?? "").trim();
-      if (!drug) throw bad('"drug" is required');
+      const { drug } = readDrugAdverseEventsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 10, 1), 25);
       const search = encodeURIComponent(`patient.drug.medicinalproduct:"${drug}"`);
       const data = await getJsonAllowEmpty(
@@ -673,9 +822,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readVinDecodeInput,
     handler: async (i) => {
-      const vin = String(i.vin ?? "").trim();
-      if (!vin || !/^[A-Za-z0-9*]{6,17}$/.test(vin)) throw bad('"vin" must be a 6-17 character VIN (letters, digits, * wildcards)');
+      const { vin } = readVinDecodeInput(i);
       const my = parseInt(i.modelYear, 10);
       const yr = Number.isFinite(my) ? `&modelyear=${my}` : "";
       const data = await getJson(`https://vpic.nhtsa.dot.gov/api/vehicles/decodevin/${encodeURIComponent(vin)}?format=json${yr}`);
@@ -719,11 +868,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readVehicleRecallsInput,
     handler: async (i) => {
-      const make = String(i.make ?? "").trim();
-      const model = String(i.model ?? "").trim();
-      const year = parseInt(i.year, 10);
-      if (!make || !model || !Number.isFinite(year)) throw bad('"make", "model", and "year" are all required');
+      const { make, model, year } = readVehicleRecallsInput(i);
       let data;
       try {
         data = await getJson(
@@ -780,9 +927,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDeviceRecallsInput,
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" (device name or product term) is required');
+      const { q } = readDeviceRecallsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const search = encodeURIComponent(`product_description:"${q}"`);
       const data = await getJsonAllowEmpty(`https://api.fda.gov/device/enforcement.json?search=${search}&limit=${limit}${FDA_SORT}${openFdaKeyParam()}`);
@@ -825,10 +972,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugLabelInput,
     handler: async (i) => {
-      const ndc = takeNdc(i.ndc);
-      const name = ndc ? "" : fdaTerm(i.name ?? i.q ?? i.drug, "name");
-      if (!ndc && !name) throw bad('"name" (brand or generic drug name) or "ndc" is required');
+      const { ndc, name } = readDrugLabelInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 1, 1), 5);
       const maxChars = Math.min(Math.max(parseInt(i.maxChars, 10) || 1500, 200), 6000);
       const clauses = ndc
@@ -873,10 +1019,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugNdcInput,
     handler: async (i) => {
-      const ndc = takeNdc(i.ndc);
-      const name = ndc ? "" : fdaTerm(i.name ?? i.q, "name");
-      if (!ndc && !name) throw bad('"ndc" (hyphenated product or package NDC) or "name" is required');
+      const { ndc, name } = readDrugNdcInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const clauses = ndc
         ? [`product_ndc:"${ndc}"`, `packaging.package_ndc:"${ndc}"`]
@@ -920,14 +1065,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDevice510kInput,
     handler: async (i) => {
-      const applicant = fdaTerm(i.applicant, "applicant");
-      const deviceName = fdaTerm(i.deviceName ?? i.q, "deviceName");
-      const pc = String(i.productCode ?? "").trim().toUpperCase();
-      if (pc && !/^[A-Z]{3}$/.test(pc)) throw bad('"productCode" must be a three-letter FDA product code, e.g. LZG');
-      const kn = String(i.kNumber ?? "").trim().toUpperCase();
-      if (kn && !/^K\d{6}$/.test(kn)) throw bad('"kNumber" must look like K233210 (K plus six digits)');
-      if (!applicant && !deviceName && !pc && !kn) throw bad('one of "applicant", "productCode", "kNumber" or "deviceName" is required');
+      const { applicant, deviceName, pc, kn } = readDevice510kInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const clauses = [];
       if (kn) clauses.push(`k_number:"${kn}"`);
@@ -978,15 +1118,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDeviceAdverseEventsInput,
     handler: async (i) => {
-      const device = fdaTerm(i.device ?? i.q, "device");
-      const brand = fdaTerm(i.brand, "brand");
-      const manufacturer = fdaTerm(i.manufacturer, "manufacturer");
-      const pc = String(i.productCode ?? "").trim().toUpperCase();
-      if (pc && !/^[A-Z]{3}$/.test(pc)) throw bad('"productCode" must be a three-letter FDA product code, e.g. LZG');
-      const since = String(i.since ?? "").trim();
-      if (since && (!ISO_DAY_RE.test(since) || Number.isNaN(Date.parse(since)))) throw bad('"since" must be a date, YYYY-MM-DD');
-      if (!device && !brand && !manufacturer && !pc) throw bad('one of "device", "brand", "productCode" or "manufacturer" is required');
+      const { device, brand, manufacturer, pc, since } = readDeviceAdverseEventsInput(i);
       const limit = i.limit == null || i.limit === "" ? 5 : Math.min(Math.max(parseInt(i.limit, 10) || 0, 0), 10);
       const nProblems = Math.min(Math.max(parseInt(i.problems, 10) || 10, 1), 25);
       const clauses = [];
@@ -1045,13 +1179,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugShortagesInput,
     handler: async (i) => {
-      const name = fdaTerm(i.name ?? i.q, "name");
-      const category = fdaTerm(i.category, "category");
-      const rawStatus = String(i.status ?? "").trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
-      if (rawStatus && !SHORTAGE_STATUSES[rawStatus]) throw bad('"status" must be current, resolved or to be discontinued');
-      const status = rawStatus ? SHORTAGE_STATUSES[rawStatus] : "";
-      if (!name && !category) throw bad('"name" (generic or brand drug name) or "category" (therapeutic category) is required');
+      const { name, category, status } = readDrugShortagesInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const clauses = [];
       if (name) clauses.push(`(generic_name:"${name}" OR openfda.brand_name:"${name}" OR openfda.generic_name:"${name}")`);
@@ -1096,12 +1226,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readDrugOrangeBookInput,
     handler: async (i) => {
-      const rawApp = String(i.applicationNumber ?? "").trim().toUpperCase().replace(/^(NDA|ANDA)\s*/, (m) => m[0]);
-      if (rawApp && !/^[NA]?\d{6}$/.test(rawApp)) throw bad('"applicationNumber" must be six digits with an optional N or A prefix, e.g. N213051');
-      const app = rawApp.replace(/^[NA]/, "");
-      const name = app ? "" : fdaTerm(i.name ?? i.q, "name");
-      if (!app && !name) throw bad('"name" (brand or active ingredient) or "applicationNumber" is required');
+      const { rawApp, app, name } = readDrugOrangeBookInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const clauses = app ? [`products.application_number:"${app}"`] : [`products.brand_name:"${name}"`, `products.active_ingredients.name:"${name}"`];
       const data = await getJsonAllowEmpty(`https://api.fda.gov/drug/orangebook.json?search=${fdaSearch(clauses, "OR")}&limit=${limit}&sort=approval_date:desc${openFdaKeyParam()}`);
@@ -1142,9 +1269,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readCollegeLookupInput,
     handler: async (i) => {
-      const name = String(i.name ?? i.q ?? "").trim();
-      if (!name) throw bad('"name" is required');
+      const { name } = readCollegeLookupInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const key = process.env.DATA_GOV_API_KEY || "DEMO_KEY";
       const fields = "school.name,school.state,latest.cost.tuition.out_of_state,latest.admissions.admission_rate.overall,latest.student.size";
@@ -1190,9 +1317,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readFecCandidatesInput,
     handler: async (i) => {
-      const q = String(i.q ?? i.name ?? "").trim();
-      if (!q) throw bad('"q" (candidate name) is required');
+      const { q } = readFecCandidatesInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const key = process.env.DATA_GOV_API_KEY || "DEMO_KEY";
       const data = await getJson(
@@ -1238,9 +1365,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readFederalAwardsInput,
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" (keyword) is required');
+      const { q } = readFederalAwardsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       const body = JSON.stringify({
         filters: { award_type_codes: ["A", "B", "C", "D"], keywords: [q] }, // A-D = contract award types
@@ -1288,11 +1415,9 @@ export const GOV_TOOLS = [
         example: { lat: 34.0522, lon: -118.2437, county: "Los Angeles County", state: "CA", stateName: "California", blockFips: "060372074001024", source: "geocoding.geo.census.gov (public domain)" },
       },
     },
+    validateInput: readGeoLookupInput,
     handler: async (i) => {
-      const lat = Number(i.lat), lon = Number(i.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-        throw bad('"lat" and "lon" must be valid coordinates (lat -90..90, lon -180..180)');
-      }
+      const { lat, lon } = readGeoLookupInput(i);
       // The Census Bureau geocoder is the primary source: it is the official
       // origin of these geographies. The FCC Area API wraps the same data and
       // stays as the fallback; on 2026-10-03 it answered every request HTTP 400
@@ -1355,14 +1480,9 @@ export const GOV_TOOLS = [
         },
       },
     },
+    validateInput: readFemaDisastersInput,
     handler: async (i) => {
-      const raw = String(i.state ?? "").trim();
-      let st = raw.toUpperCase();
-      if (!/^[A-Z]{2}$/.test(st)) {
-        const code = STATE_NAME_TO_CODE[raw.toLowerCase()];
-        if (code) st = code;
-        else throw bad(`"state" must be a two-letter US state code (e.g. CA) or full state name. Got "${raw}".`);
-      }
+      const { st } = readFemaDisastersInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 5, 1), 20);
       // openFEMA returns one row PER COUNTY per disaster, so over-fetch the recent
       // window and de-duplicate by disasterNumber to get N distinct disasters.

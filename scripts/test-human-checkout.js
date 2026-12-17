@@ -731,7 +731,7 @@ ok(hc.peek("cs_old") == null && !existsSync(join(DIR, "cs_old.json")) && readFil
     const outcome = { won: false, status: "lost" };
     const r = await hooks.onDisputeClosed("pi_dc", outcome);
     const none = await createCardReversalHooks({ markCardChargeReversed: async () => {}, markCardDisputeClosed: async () => {}, credits: () => null }).onDisputeClosed("pi_dc", outcome);
-    ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits \}\)/.test(serverSrc) && r === "closed" && seen.length === 1 && seen[0][0] === "pi_dc" && seen[0][1] === outcome && none === null,
+    ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits, sellerAds: \(\) => sellerAds \}\)/.test(serverSrc) && r === "closed" && seen.length === 1 && seen[0][0] === "pi_dc" && seen[0][1] === outcome && none === null,
       "server.js wires the webhook's dispute-closed hook to the credits store's dispute close");
   }
   // A leased loop that is never started never runs: the server starts the

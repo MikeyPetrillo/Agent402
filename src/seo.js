@@ -394,7 +394,9 @@ function pageUrls(baseUrl, catalog) {
     { loc: `${baseUrl}/x402-test`, priority: "0.7" },
     // The free tool pages (src/free-tool-pages.js): listed while each tool is on the free tier.
     ...freeToolPaths(catalog).map((p) => ({ loc: `${baseUrl}${p}`, priority: "0.7" })),
-    { loc: `${baseUrl}/markets`, priority: "0.8" },
+    { loc: `${baseUrl}/ai-chat`, priority: "0.9" },
+    { loc: `${baseUrl}/images-and-video`, priority: "0.9" },
+    { loc: `${baseUrl}/markets`, priority: "0.9" },
     ...(catalog && catalog["POST /api/decide"] ? [{ loc: `${baseUrl}/decide`, priority: "0.9" }] : []),
     { loc: `${baseUrl}/security`, priority: "0.7" },
     { loc: `${baseUrl}/accessibility`, priority: "0.4" },
@@ -759,7 +761,7 @@ ${reportsParagraph(baseUrl, tools)}
 
 **Image understanding (vision).** \`POST /api/image-describe\` (${priceOfSlug("image-describe")} an image, model-backed) answers one question about one or several photos, and \`POST /api/page-images\` (${priceOfSlug("page-images")}) lists every photo on a web page, sliders and galleries included, so the two together answer a question from a page's photos. Neither identifies a person.
 
-**Images and video, flat per call.** Text-to-image and text-to-video on the OpenAI wire, priced per picture or per clip rather than per token: \`POST /v1/images/fast\` (${priceOfSlug("v1-images-fast")}, budget), \`POST /v1/images/pro\` (${priceOfSlug("v1-images-pro")}, higher fidelity), \`POST /v1/images/generations\` (${priceOfSlug("v1-images")}, flagship), \`POST /v1/images/edits\` (${priceOfSlug("v1-images-edit")}, edit up to four reference images with a prompt), \`POST /v1/pro/images/edits\` (${priceOfSlug("v1-images-edit-pro")}, the same edit on a higher-fidelity model at its 2K setting, for a series that keeps one character) and \`POST /v1/videos/generations\` (from ${priceOfSlug("v1-videos")}, one 720p clip, MP4 inline base64: 4 silent seconds unless the body sets \`seconds\` from 4 to 10 or \`audio: true\`, priced per second and quoted in the 402). To animate a picture you already have, \`POST /api/image-animate\` (from ${priceOfSlug("image-animate")}, model-backed) takes a PNG or JPEG as base64, a data: URL or an https URL plus a motion prompt and returns the same clip opening on that picture. Point any OpenAI SDK at base_url ${baseUrl}/v1 and call the path you want. A failed or timed-out generation answers 400 or above, which is not settled on x402 (an image or video prompt the provider's content filter stops answers 422 with reason content_filtered).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} An image route can be one of them; a video route never is.` : ""} A wallet payer whose video request timed out can send the same request again unchanged within the window the 504 names to collect the same clip.
+**Images and video, flat per call.** Text-to-image and text-to-video on the OpenAI wire, priced per picture or per clip rather than per token: \`POST /v1/images/fast\` (${priceOfSlug("v1-images-fast")}, budget), \`POST /v1/images/pro\` (${priceOfSlug("v1-images-pro")}, higher fidelity), \`POST /v1/images/generations\` (${priceOfSlug("v1-images")}, flagship), \`POST /v1/images/edits\` (${priceOfSlug("v1-images-edit")}, edit up to four reference images with a prompt), \`POST /v1/pro/images/edits\` (${priceOfSlug("v1-images-edit-pro")}, the same edit on a higher-fidelity model at its 2K setting, for a series that keeps one character) and \`POST /v1/videos/generations\` (from ${priceOfSlug("v1-videos")}, one 720p clip, MP4 inline base64: 4 silent seconds unless the body sets \`seconds\` from 4 to 10 or \`audio: true\`, priced per second and quoted in the 402). The lowest-priced clip is \`POST /v1/videos/clip-lite\` (${priceOfSlug("v1-videos-clip-lite")}, one silent 4-second 480p clip from one model with no failover). To animate a picture you already have, \`POST /api/image-animate\` (from ${priceOfSlug("image-animate")}, model-backed) takes a PNG or JPEG as base64, a data: URL or an https URL plus a motion prompt and returns the same clip opening on that picture. Point any OpenAI SDK at base_url ${baseUrl}/v1 and call the path you want. A failed or timed-out generation answers 400 or above, which is not settled on x402 (an image or video prompt the provider's content filter stops answers 422 with reason content_filtered).${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} An image route can be one of them; a video route never is.` : ""} A wallet payer whose video request timed out can send the same request again unchanged within the window the 504 names to collect the same clip.
 
 **A failed x402 call is not charged, and you can check it per response.** ${SETTLE_FIRST_SENTENCE} Settlement runs AFTER the tool handler and only completes for a successful (under-400) response: an error, a capacity 503, or an upstream 502 cancels settlement inside the payment middleware itself, so no money moves and there is nothing to claim. The exception is a Tempo push payment, sent before the call runs: if the call then fails, it is recorded as a refund owed to the paying wallet.
 
@@ -796,6 +798,9 @@ ${flatTiersLine()}
 - [/guides](${baseUrl}/guides): every guide by task - paying, verifying, selling, crawlers and the model gateway
 - [/guides/pay-for-an-api-without-signing-up](${baseUrl}/guides/pay-for-an-api-without-signing-up): how an agent pays for an API with no account or key - the 402 quote, the wallet signature, the receipt, and proof-of-work for the pure-CPU tools
 - [/guides/verify-signed-receipts](${baseUrl}/guides/verify-signed-receipts): checking a paid call - what a signed receipt names, where it arrives, and how to verify it offline or with one free call.
+- [/ai-chat](${baseUrl}/ai-chat): AI chat in the OpenAI and Anthropic formats, paid per call (model-backed); these routes alone as OpenAPI: ${baseUrl}/ai-chat/openapi.json
+- [/images-and-video](${baseUrl}/images-and-video): an image or a short video from a prompt, and image edits, paid per call (model-backed); these routes alone as OpenAPI: ${baseUrl}/images-and-video/openapi.json
+- [/markets](${baseUrl}/markets): blockchain data, paid per call: perpetual funding rates, stablecoin pegs and SQL over Base and Solana; these routes alone as OpenAPI: ${baseUrl}/markets/openapi.json
 - [/weather](${baseUrl}/weather): many sites ranked by weather risk in one call (weather-risk-brief), three worked jobs, and the other weather tools: forecasts, history, air quality, alerts, flood and climate risk, each tool with its price. Weather data by Open-Meteo.com (CC BY 4.0)
 - [/insider-trades-api](${baseUrl}/insider-trades-api): SEC Form 4 filings against a US ticker by API, and the model-backed insider flow report; public SEC data, information only, not investment advice
 - [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's past year as computed statistics by API (one-year return, largest drawdown, annualized volatility) and a stablecoin's worst distance from its peg over 24 hours and 7 days; computed figures, not a price series; Powered by CoinGecko (https://www.coingecko.com/en/api); information only, not investment advice
@@ -1001,7 +1006,7 @@ export function llmsTxt(baseUrl, catalog) {
     return lines.join("\n");
   };
   // The npm server's own Claude Code line and its init clause are in /llms-full.txt (the hosted one-liner above stays).
-  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, then catalog.find and catalog.call. Install:").replace(/Every host, verified config blocks \((?:[^()]|\([^()]*\))*\): /, "Every host: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
+  const shortHosts = (text) => text.split(payerLlmsTail(baseUrl)).join("").replace(/flagship-first remote MCP \([^)]*\)\. Install one-liners:/, "remote MCP: flagship tools, catalog.find, catalog.call. Install:").replace(/Every host, verified config blocks \((?:[^()]|\([^()]*\))*\): /, "Every host: ").replace(/ Shortlinks: agent402\.sh\/claude(?:, \/\w+)*\./, "").replace(": prompts to copy, each with the tool it runs and its price", "").replace(/(\(https:\/\/www\.npmjs\.com\/package\/agent402-mcp\)[^\n]*\)\.) Claude Code: `[^`\n]*`/, "$1").replace("(https://www.npmjs.com/package/agent402-mcp): npm MCP server with payment underneath (", "(https://www.npmjs.com/package/agent402-mcp): npm MCP server (").replace(/(agent402-mcp@[\d.]+`); `init` sets up [^;]+; /, "$1; ");
   const platformLinks = new Set(listedPlatformIntegrations().map((p) => `- [${p.name}](${baseUrl}/integrations/${p.slug})`));
   const shortPlatforms = (text) => text.split("\n").map((l) => { const head = l.slice(0, l.indexOf("): ") + 1); return platformLinks.has(head) ? head : l; }).join("\n");
   // The optional reading list lives in /llms-full.txt; the short index stays under 15 KB.
@@ -1017,12 +1022,11 @@ export function llmsTxt(baseUrl, catalog) {
   // (surfaceClause), so a surface added later stays short here too.
   const brief = [
     // The short form keeps what the page is (computed figures, not a series) and its source's credit.
-    [`- [/crypto-history-stats-api](`, `- [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's history as computed statistics, not a price series. Powered by CoinGecko (https://www.coingecko.com/en/api)`],
-    [`- [/weather](`, `- [/weather](${baseUrl}/weather): weather tools for agents`],
-    [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any page as markdown (also \`Accept: text/markdown\`)`],
+    [`- [/crypto-history-stats-api](`, `- [/crypto-history-stats-api](${baseUrl}/crypto-history-stats-api): a coin's history as statistics, not a price series. Powered by CoinGecko (https://www.coingecko.com/en/api)`],
+    [`- [/tools/{slug}.md](`, `- [/tools/{slug}.md](${baseUrl}/tools.md): any page as markdown (\`Accept: text/markdown\`)`],
     // The guide keeps what is paid and how.
     [`- [/guides/agent-to-agent-payments](`, `- [/guides/agent-to-agent-payments](${baseUrl}/guides/agent-to-agent-payments): one agent paying another's endpoint over x402`],
-    [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): resolve a task to matching tools, also at \`/.well-known/search\` (GET or QUERY)`],
+    [`- [/api/find](`, `- [/api/find](${baseUrl}/api/find): tools for a task, also at \`/.well-known/search\` (GET or QUERY)`],
     // Each depth's price stays here (from the decide configuration), and so
     // does the execute route's payment sentence: it is paid from a wallet only
     // (scripts/test-third-party-routes.js).
@@ -1034,15 +1038,19 @@ export function llmsTxt(baseUrl, catalog) {
     // The tier prices stay here (each tier's route and price, from the catalog).
     [`- [/api/route/execute](`, (line) => {
       const tiers = (line.match(/ Proportional tiers: .* naming the tier that fits/) || [""])[0];
-      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys from a proven x402 seller and resells with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
+      return `- [/api/route/execute](${baseUrl}/api/route/execute): the SOR that also PAYS: buys from a proven seller, resells with a receipt${tiers ? `.${tiers.replace(" - an over-cap task gets a self-correcting 409 naming the tier that fits", "; a 409 names the tier that fits")}` : ""}`;
     }],
     // The counting method, the filters and the SDK and MCP readers are in /llms-full.txt.
-    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): x402 sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
+    [`- [/api/leaderboard](`, `- [/api/leaderboard](${baseUrl}/api/leaderboard): sellers ranked by Base USDC settled (\`eth_getLogs\`, \`?sort=usd|calls\`); SDK \`topSellers()\`, MCP \`sellers.list\` (${sellersListWhere()})`],
   ];
   // Surfaces the short index names by link alone (their clause is in
   // /llms-full.txt), so it keeps the task table and every npm package link
   // under its 15 KB budget.
   const LINK_ONLY = [
+    "- [/ai-chat](",
+    "- [/markets](",
+    "- [/images-and-video](",
+    "- [/weather](",
     "- [/api/search](",
     "- [/api/answer](",
     "- [/api/x402-stats](",

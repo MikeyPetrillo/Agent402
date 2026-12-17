@@ -11,6 +11,10 @@ const run = (slug, input) => tool(slug).handler(input);
 // token-count: exact BPE
 let r = await run("token-count", { text: "hello world", model: "gpt-4o" });
 ok(r.tokens === 2 && r.encoding === "o200k_base", `token-count gpt-4o "hello world" = 2 (got ${r.tokens}, ${r.encoding})`);
+for (const model of ["gpt-4o", "gpt-4"]) {
+  const spelled = await run("token-count", { text: "what does <|endoftext|> mean", model }).catch((e) => ({ error: e.message }));
+  ok(spelled.tokens > 6, `a control token spelled in the text is counted as text, ${model} (${spelled.tokens ?? spelled.error})`);
+}
 r = await run("token-count", { text: "hello world", model: "gpt-4" });
 ok(r.tokens === 2 && r.encoding === "cl100k_base", `token-count gpt-4 cl100k (got ${r.tokens}, ${r.encoding})`);
 r = await run("token-count", { text: "The quick brown fox jumps over the lazy dog", model: "gpt-4o" });

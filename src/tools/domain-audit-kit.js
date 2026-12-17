@@ -10,6 +10,7 @@
 // remediation plan. The probes are free (only the synthesis touches OpenRouter).
 // Settlement-safe (throws >=400 on failure), WALLET_ONLY, not cached. Gated on
 // OPENROUTER_API_KEY for the synthesis (503 without it).
+import { capByCeiling } from "../run-ceiling.js";
 import { completeSynthesis, proseOf, reportChat, costOf, settleWithin, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { stepProgress } from "../job-progress.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, QUOTED_DATA_RULE } from "../report-grounding.js";
@@ -25,6 +26,7 @@ import { CRTSH_ATTRIBUTION, withCredit } from "../data-attribution.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { relaysStrangersText } from "./provenance.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const DOMAIN_AUDIT_MODELS = [...REPORT_SYNTH_MODELS];
@@ -177,7 +179,7 @@ export async function probeDnsPosture(domain) {
     txtAt(`_mta-sts.${domain}`), txtAt(`_smtp._tls.${domain}`), txtAt(`default._bimi.${domain}`),
     (async () => {
       try {
-        const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=SOA&do=1`, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(DNS_TIMEOUT_MS) });
+        const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=SOA&do=1`, { headers: { accept: "application/dns-json" }, signal: AbortSignal.timeout(capByCeiling(DNS_TIMEOUT_MS)) });
         const j = await res.json();
         return { ok: true, ad: j?.AD === true, status: j?.Status };
       } catch (e) { return { ok: false, error: String(e?.message || e) }; }
@@ -499,3 +501,6 @@ export function makeDomainAuditHandler(tierSlug) {
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(DOMAIN_AUDIT_TIERS[tierSlug]) }); } catch { /* never mask the real error */ } throw e; }
   };
 }
+
+// What others wrote (a site's records and header values) is marked as data (provenance.js).
+relaysStrangersText(DOMAIN_AUDIT_TOOLS);

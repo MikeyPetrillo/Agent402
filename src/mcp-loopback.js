@@ -110,7 +110,7 @@ export function isMcpLoopback(req) {
     if (genuine && typeof dl === "string" && DEADLINE_RE.test(dl.trim())) {
       const at = Number(dl.trim());
       deadlineOf.set(req, at);
-      presentRunWindow(req, at - CONNECTOR_SETTLE_ALLOWANCE_MS);
+      presentRunWindow(req, at - CONNECTOR_SETTLE_ALLOWANCE_MS, { caller: true });
     }
     delete headers[MCP_DEADLINE_HEADER];
   }

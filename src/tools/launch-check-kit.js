@@ -125,12 +125,17 @@ export function launchChecks({ url, head, http, twin, tls, robots, robotsFile = 
   record("dmarc", () => mail.data.dmarc, (r) => r?.hasRecord && r.valid, "Publish a DMARC record, starting at p=none with reports.");
   return checks;
 }
-
-/** The call. `run` (a tool by slug) is the test seam for the single readers. */
-export async function launchCheck(input = {}, run = runTool) {
+/** The input checks of launch-check, run before payment and before any source is read. */
+function readLaunchCheckInput(input) {
   const raw = typeof input.url === "string" ? input.url.trim() : "";
   if (!raw) throw bad(`"url" is required: the page to check, e.g. "https://example.com"`);
   if (raw.length > 2048) throw bad('"url" is at most 2048 characters');
+  return { raw };
+}
+
+/** The call. `run` (a tool by slug) is the test seam for the single readers. */
+export async function launchCheck(input = {}, run = runTool) {
+  const { raw } = readLaunchCheckInput(input);
   const given = await assertPublicUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
   const at = new URL(given);
   if (at.port) throw bad(`"url" must use the standard https port: a launch check reads the public site`);
@@ -204,6 +209,7 @@ export const LAUNCH_CHECK_TOOLS = [
         },
       },
     },
+    validateInput: readLaunchCheckInput,
     handler: (i) => launchCheck(i, handlerRun),
   },
 ];

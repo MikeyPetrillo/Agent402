@@ -4,7 +4,7 @@
 // safeFetch); manipulation tools return the new PDF as base64 so agents can
 // chain them. The transforms are pure functions over Buffers (testable in
 // isolation); the handlers just fetch then delegate.
-import { safeFetch } from "./fetch-guard.js";
+import { safeFetch, httpUrlOf } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { bad, parsePages, assertImagesToPdfPixels } from "./pdf-ops.js";
 import { runPdfOp, withPdfInputs, withPdfPixels } from "./pdf-offthread.js";
@@ -12,6 +12,7 @@ import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } fro
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { heicCallBudget } from "./image-heif.js";
 import { MAX_SRC_PIXELS } from "./image-ops.js";
+import { relaysStrangersText } from "./provenance.js";
 
 export { parsePages };
 
@@ -47,6 +48,30 @@ export const mergePdfs = (buffers) => runPdfOp("merge", buffers);
 export const extractPages = (buffer, spec) => runPdfOp("extract", [buffer], [spec]);
 export const rotatePdf = (buffer, deg, spec) => runPdfOp("rotate", [buffer], [deg, spec]);
 export const imagesToPdf = async (buffers) => withPdfPixels(assertImagesToPdfPixels(buffers), () => runPdfOp("imagesToPdf", buffers));
+/** The input checks of pdf-merge, run before payment and before any source is read. */
+function readPdfMergeInput(i) {
+  const urls = i.urls;
+  if (!Array.isArray(urls) || urls.length < 2) throw bad('"urls" must be an array of at least 2 PDF URLs');
+  if (urls.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} PDFs per merge`);
+  return { urls };
+}
+
+/** The input checks of pdf-rotate. */
+function readRotateInput(i) {
+  const url = need(i, "url"), degrees = parseInt(i.degrees, 10);
+  httpUrlOf(url);
+  if (![90, 180, 270].includes(degrees)) throw bad('"degrees" must be 90, 180, or 270');
+  return { url, degrees };
+}
+/** The input checks of images-to-pdf that decode nothing. */
+function readImageList(i) {
+  const urls = i.urls === undefined ? [] : i.urls;
+  const images = i.images === undefined ? [] : i.images;
+  if (!Array.isArray(urls) || !Array.isArray(images)) throw bad('"urls" and "images" are arrays');
+  if (urls.length + images.length < 1) throw bad('"urls" must be a non-empty array of image URLs (or send "images", inline images)');
+  if (urls.length + images.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} images`);
+  return { urls, images };
+}
 
 // ---- catalog tools (fetch + delegate) -------------------------------------
 export const PDF_TOOLS = [
@@ -61,6 +86,7 @@ export const PDF_TOOLS = [
       inputSchema: { properties: { url: { type: "string", description: "Public URL of the PDF" } }, required: ["url"] },
       output: { example: { pages: 1, title: null, encrypted: false, bytes: 634 } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => pdfInfo(await fetchBuf(need(i, "url"))),
   },
   {
@@ -74,13 +100,13 @@ export const PDF_TOOLS = [
       inputSchema: { properties: { urls: { type: "array", description: "2–20 public PDF URLs, merged in order, up to 100 MB together" } }, required: ["urls"] },
       output: { example: { pages: 2, bytes: 944, pdfBase64: "JVBERi0xLjcK…" } },
     },
+    validateInput: readPdfMergeInput,
     handler: async (i) => {
-      const urls = i.urls;
-      if (!Array.isArray(urls) || urls.length < 2) throw bad('"urls" must be an array of at least 2 PDF URLs');
-      if (urls.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} PDFs per merge`);
+      const { urls } = readPdfMergeInput(i);
       return withPdfInputs(async (read) => {
         const buffers = [];
         for (const [idx, u] of urls.entries()) buffers.push(await read(() => fetchBuf(u, `urls[${idx}]`), MAX_PDF_BYTES));
+        read.done();
         return mergePdfs(buffers);
       });
     },
@@ -102,6 +128,7 @@ export const PDF_TOOLS = [
       },
       output: { example: { pages: 1, bytes: 772, pdfBase64: "JVBERi0xLjcK…" } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); need(i, "pages"); },
     handler: async (i) => extractPages(await fetchBuf(need(i, "url")), need(i, "pages")),
   },
   {
@@ -122,7 +149,8 @@ export const PDF_TOOLS = [
       },
       output: { example: { pages: 1, bytes: 774, pdfBase64: "JVBERi0xLjcK…" } },
     },
-    handler: async (i) => rotatePdf(await fetchBuf(need(i, "url")), parseInt(i.degrees, 10), i.pages),
+    validateInput: readRotateInput,
+    handler: async (i) => { const { url, degrees } = readRotateInput(i); return rotatePdf(await fetchBuf(url), degrees, i.pages); },
   },
   {
     route: "POST /api/images-to-pdf", name: "Images to PDF", slug: "images-to-pdf", category: "web", price: "$0.004",
@@ -134,18 +162,15 @@ export const PDF_TOOLS = [
       input: { urls: ["https://agent402.tools/fixtures/sample-image.png", "https://agent402.tools/fixtures/sample-image.png"] },
       inputSchema: {
         properties: {
-          urls: { type: "array", description: `1–20 public ${HEIC_ON ? "PNG/JPEG/HEIC" : "PNG/JPEG"} image URLs (a data: URL in the list is read inline and never fetched)` },
+          urls: { type: "array", description: `1–20 public ${HEIC_ON ? "PNG/JPEG/HEIC" : "PNG/JPEG"} image URLs, up to 100 MB together (a data: URL in the list is read inline and never fetched)` },
           images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all, 100 MB together; a direct HTTP call takes a 13 MB body.` },
         },
       },
       output: { example: { pages: 2, bytes: 16753, pdfBase64: "JVBERi0xLjcK…" } },
     },
+    validateInput: (i) => { readImageList(i); },
     handler: async (i) => {
-      const urls = i.urls === undefined ? [] : i.urls;
-      const images = i.images === undefined ? [] : i.images;
-      if (!Array.isArray(urls) || !Array.isArray(images)) throw bad('"urls" and "images" are arrays');
-      if (urls.length + images.length < 1) throw bad('"urls" must be a non-empty array of image URLs (or send "images", inline images)');
-      if (urls.length + images.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} images`);
+      const { urls, images } = readImageList(i);
       // Inline images (and data: URLs in "urls") are checked whole before any
       // fetch starts, so a refused one costs no outbound read.
       const inline = (v, label) => readInlineImage(v, { field: label, tool: "images-to-pdf", ...PDF_INLINE }).buffer;
@@ -170,8 +195,12 @@ export const PDF_TOOLS = [
           buffers.push(page);
           assertImagesToPdfPixels(buffers);
         }
+        read.done();
         return imagesToPdf(buffers);
       });
     },
   },
 ];
+
+// What others wrote (a document's own title and author) is marked as data (provenance.js).
+relaysStrangersText(PDF_TOOLS, { only: ["pdf-info"] });

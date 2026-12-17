@@ -33,7 +33,7 @@ const CHAIN_KEYS = RAILS.map((r) => ({ key: railKey(r), name: r.name, asset: r.a
 /** Exact path -> section id. Prefix rules live in ogSectionFor. */
 const EXACT = {
   "/docs": "docs", "/tools": "tools", "/marketplace": "marketplace", "/mpp-marketplace": "mpp-marketplace",
-  "/markets": "markets", "/decide": "decide", "/reports": "reports", "/monitors": "monitors", "/proof": "proof", "/leaderboard": "leaderboard",
+  "/markets": "markets", "/ai-chat": "ai-chat", "/images-and-video": "images-and-video", "/decide": "decide", "/reports": "reports", "/monitors": "monitors", "/proof": "proof", "/leaderboard": "leaderboard",
   "/sell": "sell", "/tollbooth": "tollbooth", "/skills": "skills", "/x402-test": "x402-test",
   "/security": "security", "/revenue": "revenue", "/transparency": "transparency", "/status": "status", "/credits": "credits",
   "/101": "learn", "/what-is-mpp": "learn", "/pricing": "docs", "/quickstart": "docs", "/integrations": "guides",
@@ -90,8 +90,12 @@ function sectionCopy(id, ctx) {
       lines: [["$ curl agent402.tools/api/index?perPage=25", "faint"], ["routable · health · dispatch verdict per row", "muted"], ["read from their own 402, never from a form", "accent"]], badge: ["x402 · MPP", "we rank others"] },
     "mpp-marketplace": { h1: "Every MPP seller", h2: "on Tempo.", sub: "Live Payment challenges, ranked by inbound USDC.e, routable when our router can pay.",
       lines: [["$ curl agent402.tools/api/mpp-index", "faint"], ["WWW-Authenticate: Payment  tempo/charge · USDC.e", "amber"], ["Payment-Receipt on every settled answer", "accent"]], badge: ["MPP · x402", "Tempo mainnet"] },
-    markets: { h1: "Market data,", h2: "priced per call.", sub: `Perps, options, ${kalshiToolsEnabled() ? "prediction markets, " : ""}DeFi, tokenized assets. Keyless upstreams.`,
-      lines: [["$ curl -X POST agent402.tools/api/crypto-market-pulse", "faint"], [`HTTP/2 402  usdc · base · ${price("crypto-market-pulse", "$0.004").replace("$", "")}`, "amber"], ["HTTP/2 200  breadth · open interest · funding", "accent"]], badge: ["x402 · MPP · card", "24 keyless tools"] },
+    markets: { h1: "Blockchain data,", h2: "paid per call.", sub: "Perp funding rates, stablecoin pegs and SQL over Base and Solana.",
+      lines: [["$ curl -X POST agent402.tools/api/perp-funding", "faint"], [`HTTP/2 402  usdc · base · ${price("perp-funding", "$0.001").replace("$", "")}`, "amber"], ["HTTP/2 200  funding now · per 8h · annualized · history", "accent"]], badge: ["x402 · MPP", `${rails} rails`] },
+    "ai-chat": { h1: "AI chat,", h2: "paid per call.", sub: "The OpenAI and Anthropic formats. Metered requests are quoted from their own tokens.",
+      lines: [["$ curl -X POST agent402.tools/v1/metered/chat/completions", "faint"], [`HTTP/2 402  usdc · base · from ${price("v1-chat-metered", "$0.001").replace("$", "")}`, "amber"], ["HTTP/2 200  choices · usage · model-backed", "accent"]], badge: ["x402 · MPP", `${rails} rails`] },
+    "images-and-video": { h1: "Images and video,", h2: "paid per call.", sub: "Send a prompt, get a picture or a short clip back.",
+      lines: [["$ curl -X POST agent402.tools/v1/images/fast", "faint"], [`HTTP/2 402  usdc · base · ${price("v1-images-fast", "$0.02").replace("$", "")}`, "amber"], ["HTTP/2 200  b64_json · servedBy · model-backed", "accent"]], badge: ["x402 · MPP", `${rails} rails`] },
     decide: { h1: "Describe the job.", h2: "Get the plan.", sub: "Which tools, in what order, with fallbacks and valid params, across this catalog and outside x402 sellers.",
       lines: [["$ curl -X POST agent402.tools/api/decide", "faint"], [ctx.decide ? `HTTP/2 402  usdc · base · ${ctx.decide.quick} to ${ctx.decide.full}` : "HTTP/2 402  priced per decision", "amber"], ["HTTP/2 200  plan · fallbacks · gaps · firstParty on every tool", "accent"]], badge: ["x402 · MPP · card", "one formula for every seller"] },
     reports: { h1: "Finished reports,", h2: "by card or by call.", sub: "Research, dossiers, 13F funds, domain audits, recalls, insider flow.",

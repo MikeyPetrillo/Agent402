@@ -1,10 +1,12 @@
 import { pushAll } from "./spread-safe.js";
+import { readJsonCapped } from "./capped-body.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
 import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause, summarizeWithheld, setWithheldReport, withheldReport, withheldLogClause } from "./accepts-cap.js";
 import { installNetworkHintTailor, tagTailorSource } from "./network-hint.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
 import { withoutReadTimeOutput } from "./read-time.js";
+import { withoutNextOutput } from "./next-call.js";
 import { usdToBaseUnits } from "./base-units.js";
 import { stashVerifiedPayment, verifiedPaymentOf } from "./verified-payment.js";
 import { defaultSolanaRpcs } from "./rpc-terms.js";
@@ -57,6 +59,7 @@ import { declarePaymentIdentifierExtension, PAYMENT_IDENTIFIER } from "@x402/ext
 import { normalizePayerAddress, paymentSchemeOf } from "./payer.js";
 import { x402EvmOnly, RAILS, GATED_RAILS, RETIRED_RAILS, railKey } from "./rails.js";
 import { isUnreadShareSlug } from "./tools/crawl-large-price.js";
+import { signingHalted } from "./signing-halt.js";
 import { networkPriceFloors, applyNetworkFloor, networkFloorUsd, robinhoodRelayerMinPriceUsd, inkRelayerMinPriceUsd, ownRelayerMinPriceUsd } from "./network-floors.js";
 import { installFacilitatorDiagnostics, labelFacilitatorErrors } from "./facilitator-diagnostics.js";
 import { isAlreadyOnChainSettleError, recoverAlreadyOnChain } from "./settle-onchain-proof.js";
@@ -204,7 +207,7 @@ async function enableCashcatAccept({ primary, relayer, treasury, rpcUrl, env = p
     const call = rpcUrl ? jsonRpcCaller(rpcUrl) : null;
     const codeOf = rpcUrl ? async (address) => {
       const r = await fetch(rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [address, "latest"] }), signal: AbortSignal.timeout(5000) });
-      const j = await r.json();
+      const j = await readJsonCapped(r);
       if (j?.error) throw new Error(String(j.error.message || "rpc error").slice(0, 80));
       return j?.result;
     } : null;
@@ -1744,12 +1747,12 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "random": "Cryptographically secure randomness: N random bytes as hex, a uniform integer in a range, or a batch of up to 100 values in one call. Use it when an agent needs unpredictable values for nonces, sampling, shuffles or test data and cannot trust its own generator.",
   "block-number": "The latest block number on Ethereum, Base, Polygon, Arbitrum One or OP Mainnet from keyless public nodes with fallback. Use it as the cheapest possible on-chain read: a liveness check for a chain, a timestamp anchor for a query, or the first paid call to prove an x402 client works end to end.",
   "uuid": "UUIDs on demand: version 4 (random) or version 7 (time-ordered, sortable), up to 100 per call. Use it when an agent needs identifiers for records, requests or files, or a sub-cent call to test an x402 client end to end before buying anything larger.",
-  "v1-chat": "OpenAI-compatible chat completions paid per call in USDC: point any OpenAI SDK at this base URL and send a normal chat request, with the model chosen from a curated list and streaming supported. Use it when an agent needs a model answer without an API key or an account, one call at a time, with a receipt for each.",
-  "v1-images-pro": "Higher-fidelity text-to-image on the OpenAI images wire: a prompt in, one 1024x1024 image out as inline base64, served by a pro-grade diffusion model in about ten seconds. Use it when an agent needs a finished picture for a page, a post or a product and quality matters more than the cheapest draft.",
+  "v1-chat": "AI chat completions (LLM inference) in the OpenAI format, paid per call in USDC: point any OpenAI SDK at this base URL and send a normal chat request, with the model chosen from a curated list and streaming supported. Use it when an agent needs a model answer without an API key or an account, one call at a time, with a receipt for each.",
+  "v1-images-pro": "Image from text at higher fidelity, on the OpenAI images wire: a text prompt in, one 1024x1024 image out as inline base64, served by a pro-grade diffusion model in about ten seconds. Use it when an agent needs a finished picture for a page, a post or a product and quality matters more than the cheapest draft.",
   // 2026-09-22: the metered wires. The feed shows the last buyer's quote as
   // if it were a fixed price, so the copy states the rule.
-  "v1-chat-metered": "OpenAI-compatible LLM chat completions priced from the request: the 402 quotes this exact body, from $0.001, and a buyer on the upto scheme settles the tokens it actually used under that quote. Use it when an agent sends large or variable prompts and wants to pay for what it sends, not a flat tier.",
-  "v1-chat-metered-messages": "The Anthropic Messages wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Anthropic SDK, or Claude Code, needs any supported model paid per call with no account.",
+  "v1-chat-metered": "LLM chat completions, OpenAI-compatible, priced from the request: the 402 quotes this exact body, from $0.001, and a buyer on the upto scheme settles the tokens it used under that quote. Use it when an agent sends large or variable prompts and wants to pay for what it sends, rather than a flat tier.",
+  "v1-chat-metered-messages": "AI chat on the Anthropic Messages wire, priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Anthropic SDK, or Claude Code, needs any supported model paid per call with no account.",
   "v1-chat-metered-responses": "The OpenAI Responses wire priced from the request itself: each 402 quotes this exact body, from $0.001, and upto buyers settle actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Responses API or the OpenAI Agents SDK wants per-call payment sized to what it sends.",
   "v1-chat-metered-gemini": "Google's generateContent wire priced from the request itself: the 402 quotes this exact body, from $0.001, with upto buyers settling actual usage plus the per-request fixed part the quote carries. Use it when an agent built on the Gemini SDK needs a supported model paid per call without an API key.",
   "x402-trending": "Momentum across x402 sellers: which sellers are gaining settlements and buyers hour over hour on Base, graded for wash-trade resistance from the on-chain leaderboard. Use it when an agent is routing spend, researching the ecosystem, or deciding which sellers are worth a look this week.",
@@ -1782,27 +1785,27 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // forecast routes lead with "weather forecast" as a buyer types it.
   "weather-hourly": `Hourly weather forecast API for AI agents: the forecast hour by hour anywhere on Earth, up to 168 hours. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
   "weather-forecast": "Weather forecast for a US location from the National Weather Service (api.weather.gov, public domain): give latitude and longitude and get the place plus the upcoming forecast periods with temperature, wind and conditions. Use it when an agent needs a US weather forecast by coordinates; US coverage only.",
-  "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
+  "search-lite": "Web search at a low cost, a quick sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
   "search-news": "One call returns up to 50 recent news articles as clean JSON (title, URL, snippet, age, publish date, publisher, breaking flag). Use it for current events and headlines where a general web index lags.",
   "unit-convert": "Unit convert in one call: a value between units of length, mass, temperature, volume, area, speed, time, data, pressure, energy, power, angle and frequency, metric, US and imperial alike, from miles, kilograms and fahrenheit to psi, kilowatt-hours, btu and horsepower, plus historic Russian units such as versts and poods. Use it when an agent needs an exact conversion it can show rather than an estimate.",
   "extract": "Scrape URL to markdown: the main article content of one known URL with title, byline, excerpt and word count, boilerplate removed. Use it when an agent already has a URL and needs the text; for JavaScript-rendered pages that return an empty shell, use a browser render instead.",
   // The catalog text's first sentences alone are the cut it would get.
   "page-images": "One call lists the photos on a public web page, sliders and lightbox galleries included, each with its largest srcset URL, alt text, size in pixels where known and position, loading the page in headless Chromium and clicking its \"Next\" and \"view photos\" buttons. Use it for a gallery's pictures: tracking pixels, logos, icons and navigation images are left out, each named with its reason, and a lazy loader's real address is read. Addresses only: no image is stored. Deterministic code, no model.",
-  "render": "One call returns a page's main content as clean markdown with the title, a word count and a report of any text the page hides from a reader, loading it in a real headless Chromium browser with JavaScript executed when the page needs it. Use it for single-page apps and JavaScript-heavy sites where a plain fetch returns an empty shell; a page whose served HTML already carries its content is read without the browser.",
+  "render": "Scrape a web page to markdown: one call returns its main content as clean markdown with title, word count and a report of any text the page hides from a reader, loaded in a real headless Chromium browser, JavaScript executed when the page needs it. Use it for single-page apps and JavaScript-heavy sites where a plain fetch returns an empty shell; a page whose served HTML carries its content is read without the browser.",
   "vin-decode": "Decode a vehicle VIN via the US NHTSA vPIC database: make, model, year, trim, body class, engine, fuel type, plant and vehicle type. Accepts full or partial VINs. Use it when an agent holds a VIN and needs the vehicle's official specification - live government data, no key.",
   "geo-lookup": "Resolve a US latitude/longitude to its county, state and census block FIPS codes via the US Census Bureau geocoder. Use it when an agent has coordinates and needs the administrative geography (jurisdiction, county, census block) - live government data, no key.",
   "hash": "Cryptographic hash of a text string - sha256 (default), sha512, sha1 or md5 - returned as hex and base64. Use it for content fingerprints, integrity checks and deterministic ids; pure computation, instant.",
   "sql-guard": "Review a SQL statement before running it against production: a pass / warn / block verdict naming concrete risks (unbounded UPDATE or DELETE, tautological WHERE, DROP, TRUNCATE, statement stacking, privilege changes, catalog writes) and, on pass, an Ed25519 certificate bound to the statement's SHA-256 that a database layer can verify before executing. Use it as the last check between an agent and a destructive query.",
   "route-execute": "Describe a task (or name a tool slug) and the Smart Order Router resolves the best-matching tool across this catalog and the open x402/MPP seller index, then runs it in the same call and returns the result with a receipt. Flat price covers any tool listed at $0.005 or less. Use it when an agent wants one paid request that both finds and executes the right capability.",
-  "v1-chat-auto": "OpenAI-compatible chat completions with the model chosen server-side: omit model and the gateway routes the prompt to the top-ranked model for its task (code, reasoning, long-context, general) from a fixed eval-derived ranking, failing over automatically on provider errors. Flat price per call, 16k chars in, 1024 tokens out, streaming supported. Use it as a drop-in OpenAI base_url when you want good answers without picking a model.",
+  "v1-chat-auto": "LLM inference with the model chosen server-side, as OpenAI-compatible AI chat completions: omit model and the gateway routes the prompt to the top-ranked model for its task (code, reasoning, long-context, general) from a fixed eval-derived ranking, failing over automatically on provider errors. Flat price per call, 16k chars in, 1024 tokens out, streaming supported. Use it as a drop-in OpenAI base_url when you want good answers without picking a model.",
   "v1-embeddings": "OpenAI-compatible text embeddings (text-embedding-3-small by default; 3-large and ada-002 supported), up to 64 inputs or 16k chars per call, returned in the standard OpenAI shape. A repeat of identical inputs within 10 minutes is free from cache to the payer that paid for it, paying again by its own EVM x402 signature, verified Tempo sender or credits key. Use it for semantic search, clustering and retrieval from any OpenAI SDK by changing base_url.",
   "image-ocr": "Extract text from a PNG or JPEG image - full text, overall confidence and per-line bounding boxes - from a URL or base64 payload, Tesseract on-device (no upstream API). Default English; other ISO 639-2 languages on request. Use it when an agent needs the words in a screenshot, scan or photo.",
   "memory-read": "Read persistent key-value memory scoped to the paying wallet: pass a key to get its stored JSON value, or omit it to list the namespace's keys with their update times and expiry. Reads the payer's own namespace by default, or one another wallet has granted it access to. Use it when an agent resumes a task and needs the state an earlier session wrote.",
   // 2026-11-12: the typed-judgment routes. Each listing reads whole beside
   // its input schema (the model enum on judge) and its sample-answer pointer
   // inside the per-route 402 budget (scripts/test-bazaar-descriptions.js).
-  "judge": "Typed judgment on any content: ask typed questions and get answers your code can branch on, not prose. Send state (a string or object) and up to 8 questions keyed by your own ids: choice returns the pick, probabilities and confidence, score a fractional level index with probabilities, noul the probability of yes. Use it for routing, triage, classification and gating. Served by jev-latest with fallbacks; name one first with model. Model-backed, not deterministic.",
+  "judge": "Typed judgment on any content: ask typed questions and get answers your code can branch on. Send state and up to 8 questions keyed by your own ids: choice returns the pick, probabilities and confidence, score a fractional level index with probabilities, noul the probability of yes. Use it for routing, triage, classification and gating. Served by jev-latest with fallbacks; name one first with model. Model-backed, not deterministic.",
   "loop-gate": "Should an agent loop run another iteration? Send the goal, the last output and its iteration, plus optional maxIterations, budget, history and constraints; get back decision (continue, stop or escalate), reason, confidence (0 to 1), the checks behind it and a next step. Budget and iteration limits are checked in code first, with no model call; otherwise a judgment model answers. Use it between iterations.",
   // Under the 402 budget's description cut: the word cut of the catalog text
   // would leave a fragment.
@@ -1823,8 +1826,24 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // Its input bounds (the prompt's length, the aspect ratios, the seconds)
   // and this text fill the per-route 402 budget together, so the text stays
   // near 300 characters (scripts/test-bazaar-listing-parity.js).
-  "v1-videos": "Generate a short video clip from a text prompt, priced per second: a 720p clip of 4 to 10 seconds, silent or with sound, returned inline as base64 MP4, with the price for the length and sound asked quoted in the 402 before you pay. Use it when an agent needs motion, not a still, at a known cost.",
-  "v1-videos-clip": "Generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
+  "v1-videos": "Text-to-video: a short clip from a text prompt, priced per second: a 720p clip of 4 to 10 seconds, silent or with sound, returned inline as base64 MP4, with the price for the length and sound asked quoted in the 402 before you pay. Use it when an agent needs motion, not a still, at a known cost.",
+  "v1-videos-clip": "Text-to-video: generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
+  "v1-videos-clip-lite": "Text to video at the lowest price here (model-backed): generate a four-second silent 480p clip from a text prompt, returned inline as base64 MP4. One model makes it, Grok Imagine Video 1.5 Lite, with no failover: if it fails, the call answers an error and no other model is tried. Use it for drafts, previews and many clips at a fixed price.",
+  // 2026-12-17: the searched words first (a directory search matches the query
+  // against a listing's name and opening words), then what comes back and when
+  // to pick it. Each stays at least as long as the catalog text the 402 listed
+  // before it, and inside the budget that keeps its sample output and input
+  // bounds (scripts/test-bazaar-listing-parity.js). Prices and tier caps that
+  // the catalog derives are left to the 402 and the catalog text.
+  "v1-chat-messages": "AI chat completions (LLM inference), compatible with the Anthropic Messages wire format: point the Anthropic SDK (or Claude Code / the Agent SDK) at base_url https://agent402.tools/v1 and pay per call in USDC, no API key, no signup. Same models, caps and price as this tier's OpenAI-format chat route, served through the Messages wire (Claude natively, others translated), streaming supported. Use it when an agent built on the Messages format needs a model it holds no key for, one call at a time.",
+  "v1-images": "Text to image: generate an image from a text prompt on the OpenAI images wire over x402. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and pay per image in USDC, no API key, no signup. Served by FLUX.2 Pro with MAI-Image-2.6 Flash as the failover; prompt in (up to 4k chars), one 1024x1024 PNG out as inline base64, one image per call. Use it when an app built on an OpenAI SDK needs a picture without an account.",
+  "v1-images-edit-pro": "Edit an image at higher fidelity (model-backed) over x402 on the OpenAI images.edit wire, for a series that keeps one character or style: send the same reference pictures (a character sheet, earlier pages) with each prompt. One to 4 PNG or JPEG references (256 px a side or more, up to 6 MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart \"image\" file. Use it when an edit must hold a likeness from picture to picture.",
+  "image-animate": "Image to video: animate a photo (model-backed) over x402. Send a PNG or JPEG (an https URL, base64 or a data: URL; up to 6 MB, 256 px a side or more) with a motion prompt, and get one 720p MP4 video (inline base64) that opens on it, 4 to 10 seconds long, silent or with sound, from Veo 3.1 Lite with Grok Imagine Video 1.5 Lite as the failover. The price is per second and is quoted in the 402 before you pay. Use it when a picture needs motion and you want to choose the length or to add sound.",
+  "image-animate-clip": "Animate a photo: image to video (model-backed) over x402 at a fixed price. Send a PNG or JPEG (an https URL, base64 or a data: URL; up to 6 MB, 256 px a side or more) with a motion prompt, and get one silent 4-second 720p clip (MP4, inline base64) that opens on it. The clip keeps the picture's shape, or the nearest one made (named in aspect_note), and returns when it is ready, up to 4 minutes. Use it when an agent has a still picture and needs a short clip at one known price.",
+  "transcribe-pro": "Transcribe audio of up to 10 minutes to text (model-backed, gpt-transcribe, the same model as the standard tier): send the URL of an audio file of up to 25 MB. Returns the transcript text, language and duration; diarize:true adds speaker labels, word timestamps and a language confidence score, and format:\"srt\" adds SubRip subtitles (srt) cut from those timestamps. No API key needed; pay per call via x402. Use it when a recording is longer than the standard tier's 4 minutes.",
+  "v1-audio-transcriptions": "Transcribe audio to text on OpenAI's transcription wire: POST multipart/form-data with a file part and get the transcript back. Point any Whisper-shaped SDK at this gateway and pay per call with USDC, no account and no API key. Up to four minutes of audio a call; a format field of \"srt\" adds SubRip subtitles (srt) to the JSON answer. A transient upstream failure gets one more attempt in the same time limit. Use it when an agent holds the audio file and uploads it, rather than sending a link.",
+  "wallet-balance": "Wallet balance for an address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet: the native coin balance (ETH or POL) plus every ERC-20 holding, as clean decimal balances (already scaled by token decimals) with symbol and contract. Use it when an agent needs to know what a wallet holds, to display in a UI or feed into a portfolio tool.",
+  "stablecoin-peg": `Stablecoin peg check for top USD stablecoins (USDT, USDC, DAI and more, or your own list): deviation in basis points now and worst over 24h, share of listed market cap, and an on-peg, stressed or depegged status (within 50 bps, within 200 bps, beyond). Use it when an agent needs to know a coin holds its peg. ${COINGECKO_ATTRIBUTION}`,
   "site-crawl": "Crawl a website from a starting URL and return each page as clean markdown: breadth-first over internal links, bounded by page count and depth, honoring robots.txt, with per-page title, status, depth and outbound links. Use it when an agent needs a whole section of a site rather than a single known page.",
   "asset-transfers": "Token and native transfer history for any EVM address across major chains: direction, counterparty, asset, exact decimal value, block and transaction hash, filterable by category and block range with a cursor for paging. Use it to reconstruct what an address actually did, rather than only what it holds now.",
 });
@@ -1842,7 +1861,22 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
  *  the description keeps the detail. */
 export const BAZAAR_SERVICE_NAMES = Object.freeze({
   "extract": "Scrape URL to markdown",
+  "render": "Scrape a web page",
+  "v1-chat": "AI chat completions",
+  "v1-chat-messages": "AI chat: Messages format",
   "v1-chat-metered": "LLM chat completion: metered",
+  "v1-videos": "Text to video",
+  "v1-videos-clip": "Text to video clip",
+  "v1-videos-clip-lite": "Generate a video",
+  "image-animate": "Image to video",
+  "image-animate-clip": "Animate a photo",
+  "v1-images": "Text to image",
+  "v1-images-fast": "Generate an image",
+  "v1-images-pro": "Image from text",
+  "v1-images-edit": "Edit an image",
+  "transcribe": "Transcribe audio",
+  "wallet-balance": "Wallet balance",
+  "stablecoin-peg": "Stablecoin peg",
   "weather-current": "Current weather",
   "weather-daily": "Weather forecast",
 });
@@ -2584,7 +2618,18 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const stellarFallbackClient = stellarFallbackUrl && stellarFallbackKey && stellarFallbackUrl !== stellarFacilitatorUrl
     ? new FacilitatorClient({ url: stellarFallbackUrl, createAuthHeaders: async () => { const h = { Authorization: `Bearer ${stellarFallbackKey}` }; return { verify: h, settle: h, supported: h }; } })
     : null;
+  // Our own facilitator signs with a key of ours (facilitator/): while
+  // SIGNING_HALTED is set it is not asked (src/signing-halt.js). The fallback
+  // is an outside party's, so a sale goes to it; with none, the payment is
+  // refused at verify, before the run.
+  const stellarHalted = () => signingHalted() && isOwnStellarFacilitator(stellarFacilitatorUrl);
   class StellarConfirmingFacilitatorClient extends FacilitatorClient {
+    async verify(paymentPayload, paymentRequirements) {
+      if (!stellarHalted()) return super.verify(paymentPayload, paymentRequirements);
+      if (stellarFallbackClient) return stellarFallbackClient.verify(paymentPayload, paymentRequirements);
+      return { isValid: false, invalidReason: "signing_halted", invalidMessage: "outbound signing is halted on this server" };
+    }
+
     async settle(paymentPayload, paymentRequirements) {
       const startedAt = Date.now() - 5_000;   // skew allowance for Horizon clocks
       const payTo = paymentRequirements?.payTo || stellarWallet;
@@ -2605,7 +2650,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
 
     async #settleScreened(paymentPayload, paymentRequirements, { payTo, network, startedAt, claimTx }) {
       const res = await settleWithStellarFallback({
-        primary: () => super.settle(paymentPayload, paymentRequirements),
+        primary: async () => (stellarHalted()
+          ? { success: false, errorReason: "signing_halted", errorMessage: "outbound signing is halted on this server", transaction: "", network }
+          : super.settle(paymentPayload, paymentRequirements)),
         fallback: stellarFallbackClient ? () => stellarFallbackClient.settle(paymentPayload, paymentRequirements) : null,
         // The payment is read from this request's own signed payload, never
         // from the facilitator's failure; a hash the facilitator named is only
@@ -3584,7 +3631,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // A route with a written listing schema (BAZAAR_OUTPUT_SCHEMAS) lists it
       // in place of the one typed from its example, beside the same example.
       const written = item?.slug && Object.hasOwn(BAZAAR_OUTPUT_SCHEMAS, item.slug) ? BAZAAR_OUTPUT_SCHEMAS[item.slug] : null;
-      const schema = oversized ? null : (written ?? boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional)));
+      const schema = oversized ? null : (written ?? boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutNextOutput(withoutReadTimeOutput(slim.output.optional))));
       slim.output = {
         type: slim.output.type || "json",
         ...(example !== undefined
@@ -5157,6 +5204,11 @@ function startRobinhoodOrderRefresh(order, { intervalMs = Number(process.env.ROB
   return run;
 }
 
+/** True for a Stellar facilitator this deployment runs: any address but the public OpenZeppelin one. */
+export function isOwnStellarFacilitator(url) {
+  try { return new URL(String(url)).hostname.toLowerCase() !== "channels.openzeppelin.com"; } catch { return true; }
+}
+
 /**
  * Whether our own relayer's minimum sale price on `network`
  * (ROBINHOOD_RELAYER_MIN_PRICE_USD, INK_RELAYER_MIN_PRICE_USD)
@@ -6413,7 +6465,7 @@ function warnIfSolanaTokenAccountMissing(owner) {
       }),
       signal: AbortSignal.timeout(8000),
     });
-    const j = await res.json();
+    const j = await readJsonCapped(res);
     if (Array.isArray(j?.result?.value) && j.result.value.length === 0) {
       console.warn(
         `WARNING: Solana payTo ${owner} has NO USDC token account - every buyer's Solana ` +

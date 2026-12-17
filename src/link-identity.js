@@ -113,6 +113,22 @@ export async function attestationDigest(value) {
   return createHash("sha256").update(t.tokenInput).digest("hex");
 }
 
+/**
+ * The marks a token spent before the digest above was the mark (2.28.6): the
+ * SHA-256 of the header text as sent. Read beside the mark, never written: the
+ * text of this request and the usual spellings of its token, the value quoted
+ * or bare. They can go once
+ * AAT_SPENT_TTL_SECONDS have passed since that release.
+ */
+export async function formerAttestationDigests(value) {
+  const { parsePrivateTokenCredential } = await linkSdk();
+  const text = String(value), raw = parsePrivateTokenCredential(text);
+  if (typeof raw === "string") return [];
+  const std = Buffer.from(raw).toString("base64"), url = std.replace(/\+/g, "-").replace(/\//g, "_");
+  const spelled = [text, ...[url, url.replace(/={1,2}$/, ""), std, std.replace(/={1,2}$/, "")].flatMap((t) => [`PrivateToken token="${t}"`, `PrivateToken token=${t}`])];
+  return [...new Set(spelled)].map((t) => createHash("sha256").update(t).digest("hex"));
+}
+
 let verifierPromise = null;
 /** The process's one verifier (one issuer key cache), loaded on first use. */
 async function linkVerifier() {
@@ -128,7 +144,7 @@ const defaultVerify = async (value) => (await linkVerifier()).verifyAttestation(
  * The verdict on this request's token, read once per request:
  *   { state: "none" }                   no PrivateToken credential
  *   { state: "malformed" }              more than one field, or over the bound
- *   { state: "verified", digest }       Link issued it (not yet checked as unspent)
+ *   { state: "verified", digest, former }  Link issued it (not yet checked as unspent)
  *   { state: "rejected", code }         the verifier refused it
  *   { state: "unavailable" }            the issuer could not be read in time
  * Never throws. `verify` is a test seam (value -> the SDK's result shape).
@@ -144,7 +160,7 @@ export async function linkAttestationOf(req, { verify = defaultVerify, timeoutMs
     // A verdict of valid on a value that holds no well-formed token is
     // refused: the spent mark needs the decoded token.
     const digest = r && r.valid === true ? await attestationDigest(h.value) : null;
-    if (digest) verdict = { state: "verified", digest };
+    if (digest) verdict = { state: "verified", digest, former: await formerAttestationDigests(h.value) };
     else if (r && r.valid === true) verdict = { state: "rejected", code: "malformed_protocol_input" };
     else {
       const code = String(r?.failures?.[0]?.code || "invalid");

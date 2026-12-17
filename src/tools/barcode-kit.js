@@ -15,6 +15,7 @@ import { runImageOffThread } from "./image-pool.js";
 import { readInlineImage, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { currentCallUnpaid } from "../dispatch-caller.js";
+import { relaysStrangersText } from "./provenance.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -149,3 +150,6 @@ export const BARCODE_TOOLS = [
     },
   },
 ];
+
+// What others wrote (the text a code holds) is marked as data (provenance.js).
+relaysStrangersText(BARCODE_TOOLS, { only: ["barcode-decode"] });

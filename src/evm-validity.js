@@ -44,11 +44,13 @@
 // authorization signed too short for the route it pays for: a run on one ends
 // after its payment can settle, and the upstream spend is ours.
 
+import { markPaymentRefusal } from "./refusal-mark.js";
 import { paymentHeaderOf } from "./payer.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "./composite-spend-guard.js";
 import { needsAsyncOrWait, slowSyncWindowSeconds, SLOW_ADVISE_SECONDS } from "./slow-sync-window.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { settleFirstClause } from "./settle-first-copy.js";
+import { paymentExpiryBinds } from "./settle-first.js";
 import { packRunSeconds } from "./pack-step-guards.js";
 
 /** The reference facilitator refuses at verify AND at settle once validBefore < now + 6 s. */
@@ -58,7 +60,7 @@ export const CLIENT_SLACK_SECONDS = 60;
 /** @x402/core's default, and the value every route here advertises. */
 export const DEFAULT_MAX_TIMEOUT_SECONDS = 300;
 
-const MEDIA_SLUGS = new Set(["v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip"]);
+const MEDIA_SLUGS = new Set(["v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "v1-videos-clip-lite"]);
 /** Measured run time (seconds) a route needs before its settlement can happen. */
 export const EVM_RUN_SECONDS = Object.freeze({
   ...Object.fromEntries([...EXPENSIVE_COMPOSITE_SLUGS].filter((s) => !MEDIA_SLUGS.has(s)).map((s) => [s, 180])),
@@ -69,6 +71,7 @@ export const EVM_RUN_SECONDS = Object.freeze({
   // The fixed-price default clips run the same jobs as the two routes above.
   "v1-videos-clip": 240,
   "image-animate-clip": 240,
+  "v1-videos-clip-lite": 240,
   "image-gen-premium": 75,
   // The thirty-minute transcription tier (listed only with TRANSCRIBE_LONG=on):
   // the fetch (25 s), the decode (60 s) and the upstream cap (140 s), in
@@ -138,7 +141,11 @@ export function evmCredentialExpiry(headerValue) {
   if (form === null || !UINT.test(String(raw ?? ""))) return null;
   const expiresAt = Number(raw);
   if (!Number.isSafeInteger(expiresAt)) return null;
-  const mts = Number(payload?.accepted?.maxTimeoutSeconds);
+  // The window our accept names. A v2 payment's accept is matched field for
+  // field against our offer before this runs; an older payment's is not, so
+  // what it echoes there is the buyer's own word and is not read (null: the
+  // value every route here advertises).
+  const mts = payload.x402Version === 2 ? Number(payload?.accepted?.maxTimeoutSeconds) : NaN;
   return { expiresAt, form, maxTimeoutSeconds: Number.isFinite(mts) && mts > 0 ? mts : null };
 }
 
@@ -184,11 +191,12 @@ export const SETTLE_MARGIN_SECONDS = 4;
 /**
  * Milliseconds until this request's EVM authorization meets the facilitator's
  * settle-time rule (validBefore less 6 s), after which it can no longer
- * settle; null when the request carries no EVM authorization. May be zero or
- * negative.
+ * settle; null when the request carries no EVM authorization, or one whose
+ * expiry no longer matters (paymentExpiryBinds, src/settle-first.js: its money
+ * is taken). May be zero or negative.
  */
 export function evmCredentialSettleableMs(req, { nowMs = Date.now() } = {}) {
-  const exp = evmCredentialExpiry(paymentHeaderOf(req));
+  const exp = paymentExpiryBinds(req) ? evmCredentialExpiry(paymentHeaderOf(req)) : null;
   const window = runWindowEndsAt(req);
   if (!exp) return window == null ? null : window - nowMs;
   const fromHeader = exp.expiresAt * 1000 - nowMs - SETTLE_RULE_SECONDS * 1000;
@@ -203,18 +211,48 @@ export function evmCredentialSettleableMs(req, { nowMs = Date.now() } = {}) {
 // the payment header gives, never extend it. Own property. Several presenters
 // may speak for one request (the connector's deadline, a payment's own
 // expiry, a challenge's life): the earliest moment any of them names stands.
+//
+// Two kinds of moment, kept apart. A PAYMENT's expiry (the default) stops
+// mattering once its money is taken (paymentExpiryBinds, src/settle-first.js),
+// so the window it presented is then read as absent. A CALLER's own deadline
+// (`caller: true`: the connector, the referral gate) is when the caller stops
+// waiting for the answer, and stands whatever the payment did.
 const RUN_WINDOW = "__a402RunWindowEndsAt";
+const CALLER_WINDOW = "__a402CallerWindowEndsAt";
+const ownMoment = (req, key) => (req && typeof req === "object" && Object.hasOwn(req, key) && Number.isFinite(req[key]) ? req[key] : null);
 /** Present `endsAtMs` (epoch ms) as the end of this request's settleable
  *  window; a later moment than one already presented changes nothing. */
-export function presentRunWindow(req, endsAtMs) {
+export function presentRunWindow(req, endsAtMs, { caller = false } = {}) {
   if (!req || typeof req !== "object" || !Number.isFinite(endsAtMs)) return false;
-  const prior = runWindowEndsAt(req);
-  const value = prior == null ? Number(endsAtMs) : Math.min(prior, Number(endsAtMs));
-  try { Object.defineProperty(req, RUN_WINDOW, { value, enumerable: false, configurable: true }); return true; } catch { return false; }
+  const key = caller ? CALLER_WINDOW : RUN_WINDOW;
+  const value = Math.min(ownMoment(req, key) ?? Infinity, Number(endsAtMs));
+  try { Object.defineProperty(req, key, { value, enumerable: false, configurable: true }); return true; } catch { return false; }
 }
-/** The presented window end (epoch ms), or null. */
+// When the payment itself stops being settleable, where the window presented for
+// the run is longer (src/rail-validity.js leaves a quick call a minimum): a run
+// may gamble on a payment's last seconds, a seller is never paid on them.
+const PAYMENT_ENDS = "__a402PaymentSettleableUntil";
+/** Present the moment this request's payment stops being settleable, as read. */
+export function presentPaymentEnd(req, endsAtMs) {
+  if (!req || typeof req !== "object" || !Number.isFinite(endsAtMs)) return false;
+  try { Object.defineProperty(req, PAYMENT_ENDS, { value: Math.min(ownMoment(req, PAYMENT_ENDS) ?? Infinity, Number(endsAtMs)), enumerable: false, configurable: true }); return true; } catch { return false; }
+}
+/** Until when an outside seller may be paid for this request (epoch ms): its
+ *  window's end, and never past the payment's own; null with neither. */
+export function sellerWindowEndsAt(req) {
+  const ends = Math.min(runWindowEndsAt(req) ?? Infinity, (paymentExpiryBinds(req) ? ownMoment(req, PAYMENT_ENDS) : null) ?? Infinity);
+  return ends === Infinity ? null : ends;
+}
+/** evmCredentialSettleableMs as a handler that pays an outside seller reads it. */
+export function sellerSettleableMs(req, { nowMs = Date.now() } = {}) {
+  const ms = evmCredentialSettleableMs(req, { nowMs }), ends = sellerWindowEndsAt(req);
+  return ends == null ? ms : Math.min(ms ?? Infinity, ends - nowMs);
+}
+
+/** The presented window end (epoch ms) that still applies, or null. */
 export function runWindowEndsAt(req) {
-  return req && typeof req === "object" && Object.hasOwn(req, RUN_WINDOW) && Number.isFinite(req[RUN_WINDOW]) ? req[RUN_WINDOW] : null;
+  const ends = Math.min(ownMoment(req, CALLER_WINDOW) ?? Infinity, (paymentExpiryBinds(req) ? ownMoment(req, RUN_WINDOW) : null) ?? Infinity);
+  return ends === Infinity ? null : ends;
 }
 
 /** A handler that buys from an outside seller for a buyer's request SIGNS only while
@@ -228,7 +266,7 @@ export const EVM_SELLER_ALLOWANCE_MS = 8000;
 /** The epoch ms after which a seller payment made for this request must not be
  *  signed (null when the request carries no EVM authorization). */
 export function evmSellerSignBy(req, { nowMs = Date.now() } = {}) {
-  const ms = evmCredentialSettleableMs(req, { nowMs });
+  const ms = sellerSettleableMs(req, { nowMs });
   return ms == null ? null : nowMs + ms - EVM_SELLER_ALLOWANCE_MS;
 }
 
@@ -244,9 +282,14 @@ export function evmCredentialBudgetMs(req, { nowMs = Date.now() } = {}) {
   return ms == null ? null : ms - SETTLE_MARGIN_SECONDS * 1000;
 }
 
+/** The refusal record's reason for a payment refused here. */
+export const EVM_VALIDITY_REFUSAL = "evm-validity-too-short";
 /** Express-side entry, called by the dispatcher before the handler. Throws a
- *  422 (nothing runs, nothing is charged) only when the mode is enforce. */
+ *  422 (nothing runs, nothing is charged) only when the mode is enforce. A
+ *  request whose money is already taken (the free retry of a payment settled
+ *  before a run that failed) meets no floor. */
 export function assertEvmValidityCovers(req, slug, { nowMs = Date.now() } = {}) {
+  if (!paymentExpiryBinds(req)) return;
   const mode = evmValidityMode();
   if (mode === "off") return;
   const short = evmValidityShortfall(paymentHeaderOf(req), slug, { nowMs });
@@ -255,5 +298,9 @@ export function assertEvmValidityCovers(req, slug, { nowMs = Date.now() } = {}) 
     console.warn(`[evm-validity] would refuse ${slug}: ${Math.max(0, Math.floor(short.remaining))} s of validity left, ${short.required} s needed (EVM_VALIDITY_FLOOR is log; enforce refuses)`);
     return;
   }
+  // Seen like any other refused payment: one log line, and a mark the refusal
+  // record reads (a 422 is in it only when marked). No payer is named.
+  console.warn(`[evm-validity] refused ${slug}: ${Math.max(0, Math.floor(short.remaining))} s of validity left, ${short.required} s needed`);
+  markPaymentRefusal(req, EVM_VALIDITY_REFUSAL);
   throw Object.assign(new Error(short.message), { statusCode: 422 });
 }

@@ -104,13 +104,18 @@ async function alchemyGet(network, path, params, label) {
   try { return await bodyUnderDeadline(res.json(), ctx); }
   catch (err) { if (err?.statusCode) throw err; throw bad(`${label} upstream returned non-JSON`, 502); }
 }
+/** The input checks of nft-collection, run before payment and before any source is read. */
+function readNftCollectionInput({ contract, network } = {}) {
+  const c = takeAddress(contract, "contract");
+  const net = pickNetwork(network);
+  return { c, net };
+}
 
 // ----------------------------------------------------------------------------
 // 1. nft-collection — contract metadata (name, image, supply, OS slug)
 // ----------------------------------------------------------------------------
 async function nftCollection({ contract, network } = {}) {
-  const c = takeAddress(contract, "contract");
-  const net = pickNetwork(network);
+  const { c, net } = readNftCollectionInput({ contract, network });
   const json = await alchemyGet(net.name, "getContractMetadata", { contractAddress: c }, "Alchemy NFT");
   sourceField(json, "address", "text", "The NFT source");
   const meta = json.openSeaMetadata || {};
@@ -135,13 +140,18 @@ async function nftCollection({ contract, network } = {}) {
     source: "alchemy-nft-v3",
   };
 }
+/** The input checks of nft-floor, run before payment and before any source is read. */
+function readNftFloorInput({ contract, network } = {}) {
+  const c = takeAddress(contract, "contract");
+  const net = pickNetwork(network);
+  return { c, net };
+}
 
 // ----------------------------------------------------------------------------
 // 2. nft-floor — floor price across marketplaces for a collection
 // ----------------------------------------------------------------------------
 async function nftFloor({ contract, network } = {}) {
-  const c = takeAddress(contract, "contract");
-  const net = pickNetwork(network);
+  const { c, net } = readNftFloorInput({ contract, network });
   const json = await alchemyGet(net.name, "getFloorPrice", { contractAddress: c }, "Alchemy NFT");
   // Shape: { openSea: { floorPrice, priceCurrency, collectionUrl, retrievedAt, error }, looksRare: { ... } }
   const reshape = (m) => {
@@ -217,6 +227,7 @@ export const NFT_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readNftCollectionInput,
     handler: nftCollection,
   },
   {
@@ -251,6 +262,7 @@ export const NFT_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readNftFloorInput,
     handler: nftFloor,
   },
 ];

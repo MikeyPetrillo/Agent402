@@ -26,9 +26,11 @@ import { swhRepoFacts, SWH_HOST, SWH_SOURCE, SWH_ATTRIBUTION, UNAVAILABLE } from
 import { partialFields, clampFields } from "../partial-answer.js";
 import { withoutNestedTags } from "../linear-text.js";
 import { createHash } from "node:crypto";
+import { wellFormedText } from "../caller-input-errors.js";
 import { atCeiling, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
 import { admissionCallerOf } from "../dispatch-caller.js";
 import { createCallerTurns, TurnRefused } from "../caller-turns.js";
+import { relaysStrangersText } from "./provenance.js";
 // DEADLINES (src/upstream-deadline.js): each read under its own cap and the
 // handler budget; a read that outlives it is a 503 naming the upstream and the
 // step, never a 504. The reads answered in 0.05 to 1.6 s when measured
@@ -463,12 +465,13 @@ function nameRecordsImage(raw) {
   if (bytes.length > NAME_RECORDS_IMAGE_MAX_BYTES) throw bad(`"image" is capped at ${NAME_RECORDS_IMAGE_MAX_BYTES / (1024 * 1024)} MB`, 413);
   return bytes;
 }
-
-async function nameRecords(input = {}) {
+/** The input checks of name-records, run before payment and before any source is read. */
+function readNameRecordsInput(input) {
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name) throw bad(`"name" is required: a character, meme, logo, artwork, brand or work name`);
   if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
   if (/[\u0000-\u001f\u007f]/.test(name)) throw bad(`"name" must not contain control characters`);
+  wellFormedText(name, "name");
   let limit = NAME_RECORDS_DEFAULT_ITEMS;
   let clamp = {};
   if (input.limit !== undefined && input.limit !== null && input.limit !== "") {
@@ -478,6 +481,11 @@ async function nameRecords(input = {}) {
     limit = Math.min(n, NAME_RECORDS_MAX_ITEMS);
   }
   const image = nameRecordsImage(input.image);
+  return { name, limit, clamp, image };
+}
+
+async function nameRecords(input = {}) {
+  const { name, limit, clamp, image } = readNameRecordsInput(input);
 
   // The search read must hold a result list: an answer without one (an
   // error body Wikidata sends with HTTP 200, a 404) is no reading, answered
@@ -661,6 +669,40 @@ async function fetchIcon(url) {
   if (!buffer.length) throw bad("Icon URL returned an empty body", 422);
   return { finalUrl, buffer, contentType: (contentType || "image/x-icon").split(";")[0].trim() };
 }
+/** The input checks of favicon-grab, run before payment and before any source is read. */
+function readFaviconGrabInput(i) {
+  let raw = typeof i.url === "string" ? i.url.trim() : "";
+  if (!raw) throw bad(`"url" is required - a site URL or bare domain`);
+  if (raw.length > 2048) throw bad(`"url" is capped at 2048 characters`);
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https?:\/\//i.test(raw)) throw bad(`"url" must be http(s) or a bare domain`);
+  return { raw };
+}
+/** The input checks of lei-lookup and wikidata-entity: a well-formed id, or a name. */
+function checkIdOrName({ id, name }, { idRe, idMessage, missing }) {
+  if (id) { if (!idRe.test(id)) throw bad(idMessage); return; }
+  if (!name) throw bad(missing);
+  if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
+}
+const textOf = (v) => (typeof v === "string" ? v.trim() : "");
+function readLeiInput(i) {
+  const lei = textOf(i.lei).toUpperCase(), name = textOf(i.name);
+  checkIdOrName({ id: lei, name }, { idRe: LEI_RE, idMessage: `"lei" must be a 20-character alphanumeric LEI, e.g. HWUPKR0MPOU8FGXBT394`, missing: `Provide "lei" (20-char identifier) or "name" (company name to search)` });
+  return { lei, name };
+}
+function readWikidataInput(i) {
+  const id = textOf(i.id).toUpperCase(), name = textOf(i.name);
+  checkIdOrName({ id, name }, { idRe: QID_RE, idMessage: `"id" must be a Wikidata entity id like Q312`, missing: `Provide "id" (e.g. Q312) or "name" (entity name to search)` });
+  return { id, name };
+}
+
+/** The input checks of github-repo, run before payment and before any source is read. */
+function readGithubRepoInput(i) {
+  const owner = typeof i.owner === "string" ? i.owner.trim() : "";
+  const repo = typeof i.repo === "string" ? i.repo.trim() : "";
+  if (!GH_OWNER_RE.test(owner)) throw bad(`"owner" must be a GitHub user/org name (letters, digits, hyphens; max 39 chars)`);
+  if (!GH_REPO_RE.test(repo) || repo.length > 128 || repo === "." || repo.includes("..")) throw bad(`"repo" must be a GitHub repository name (letters, digits, . _ -; no ".." segments)`);
+  return { owner, repo };
+}
 
 // ============================================================================
 export const ENRICH_TOOLS = [
@@ -701,11 +743,10 @@ export const ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { readLeiInput(i); },
     handler: async (i) => {
-      const lei = typeof i.lei === "string" ? i.lei.trim().toUpperCase() : "";
-      const name = typeof i.name === "string" ? i.name.trim() : "";
+      const { lei, name } = readLeiInput(i);
       if (lei) {
-        if (!LEI_RE.test(lei)) throw bad(`"lei" must be a 20-character alphanumeric LEI, e.g. HWUPKR0MPOU8FGXBT394`);
         const { status, data } = await getJson(`${GLEIF}/lei-records/${lei}`, "GLEIF");
         if (status !== 404) sourceField(data, "data", "any", "GLEIF");
         if (status === 404 || !data?.data) {
@@ -717,8 +758,6 @@ export const ENRICH_TOOLS = [
         ]);
         return { found: true, record: leiRecordSummary(data.data), parents: { direct, ultimate }, source: "api.gleif.org" };
       }
-      if (!name) throw bad(`Provide "lei" (20-char identifier) or "name" (company name to search)`);
-      if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
       const { data } = await getJson(`${GLEIF}/lei-records?filter%5Bfulltext%5D=${encodeURIComponent(name)}&page%5Bsize%5D=10`, "GLEIF");
       const matches = sourceField(data, "data", "list", "GLEIF").map((rec) => {
         const a = rec.attributes || {};
@@ -780,11 +819,10 @@ export const ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { readWikidataInput(i); },
     handler: async (i) => {
-      const id = typeof i.id === "string" ? i.id.trim().toUpperCase() : "";
-      const name = typeof i.name === "string" ? i.name.trim() : "";
+      const { id, name } = readWikidataInput(i);
       if (id) {
-        if (!QID_RE.test(id)) throw bad(`"id" must be a Wikidata entity id like Q312`);
         const { data } = await getJson(
           `${WD_API}?action=wbgetentities&ids=${id}&props=labels%7Cdescriptions%7Caliases%7Cclaims&languages=en&format=json&origin=*`,
           "Wikidata"
@@ -811,8 +849,6 @@ export const ENRICH_TOOLS = [
           source: "wikidata.org",
         };
       }
-      if (!name) throw bad(`Provide "id" (e.g. Q312) or "name" (entity name to search)`);
-      if (name.length > 200) throw bad(`"name" is capped at 200 characters`);
       const { data } = await getJson(
         `${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name)}&language=en&uselang=en&type=item&limit=10&format=json&origin=*`,
         "Wikidata"
@@ -890,6 +926,7 @@ export const ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readNameRecordsInput,
     handler: (i) => nameRecords(i),
   },
 
@@ -936,11 +973,9 @@ export const ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readGithubRepoInput,
     handler: async (i) => {
-      const owner = typeof i.owner === "string" ? i.owner.trim() : "";
-      const repo = typeof i.repo === "string" ? i.repo.trim() : "";
-      if (!GH_OWNER_RE.test(owner)) throw bad(`"owner" must be a GitHub user/org name (letters, digits, hyphens; max 39 chars)`);
-      if (!GH_REPO_RE.test(repo) || repo.length > 128 || repo === "." || repo.includes("..")) throw bad(`"repo" must be a GitHub repository name (letters, digits, . _ -; no ".." segments)`);
+      const { owner, repo } = readGithubRepoInput(i);
       return swhRepoFacts(owner, repo);
     },
   },
@@ -992,11 +1027,9 @@ export const ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readFaviconGrabInput,
     handler: async (i) => {
-      let raw = typeof i.url === "string" ? i.url.trim() : "";
-      if (!raw) throw bad(`"url" is required - a site URL or bare domain`);
-      if (raw.length > 2048) throw bad(`"url" is capped at 2048 characters`);
-      if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https?:\/\//i.test(raw)) throw bad(`"url" must be http(s) or a bare domain`);
+      let { raw } = readFaviconGrabInput(i);
       if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
       await assertRobotsAllow(raw);
       // Page fetch (SSRF-guarded). A page that won't serve HTML still gets the
@@ -1049,3 +1082,6 @@ underBudgetAll(ENRICH_TOOLS, PAYMENT_WINDOW_BUDGET_MS);
 
 /** For the suite (scripts/test-outside-text.js). */
 export const __testOutsideText = { parseDeclaredIcons, pickIcon };
+
+// What others wrote (a page's icon tags and a repository's own words) is marked as data (provenance.js).
+relaysStrangersText(ENRICH_TOOLS, { only: ["favicon-grab", "github-repo"] });

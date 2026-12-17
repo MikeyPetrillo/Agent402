@@ -238,12 +238,34 @@ if (!process.env.REDIS_URL) {
     const before = SL._sharedLimitsState();
     await SL.shared.flagGet(`${RUN}-word`, "k");
     ok(SL._sharedLimitsState().ops === before.ops + 1 && SL.sharedLimitsStatus().status === "on", "a successful command keeps the word on");
+    // Bursts half an hour apart: the word is back on, the alert says so.
+    SL._resetSharedLimitsState();
+    const T = Date.now(), quiet = T - 120_000;
+    for (const at of [quiet - 30 * 60_000, quiet]) { for (let i = 0; i < 2000; i++) SL._noteSharedLimitsResult({ ok: true }, at); for (let i = 0; i < 200; i++) SL._noteSharedLimitsResult({ ok: false, error: "command timed out" }, at); }
+    const b = SL.sharedLimitsStatus({ full: true });
+    ok(b.status === "on" && b.alert === "sustained" && b.lastHour.failures === 400, `recurring misses alert while the word reads on (${b.status}, ${b.alert}, ${b.lastHour.failures})`);
+    SL._resetSharedLimitsState();
+    ok(SL.sharedLimitsStatus().alert === "ok", "control: with none the alert is ok");
     const probe = await SL.probeSharedLimits();
     ok(probe.ok === true, "the boot probe reads the store");
     // Clean up this run's keys.
     const keys = await client.keys(`sl:*${RUN}*`);
     if (keys.length) await client.del(keys);
   }
+}
+
+// The alert: failures that recur in short spells page; one spell (a restart of
+// the store) does not, and neither does a stray failure.
+{
+  const { createFailureWindow } = await import("../src/shared-limits.js");
+  const MIN = 60_000, t0 = 1_800_000_000_000;
+  // 2,400 commands a minute for two hours, with a burst of misses at the given minutes.
+  const play = (bursts, perBurst, upTo = 120) => { const w = createFailureWindow(); for (let m = 0; m <= upTo; m++) { for (let i = 0; i < 240; i++) w.note(true, t0 + m * MIN); if (bursts.includes(m)) for (let i = 0; i < perBurst; i++) w.note(false, t0 + m * MIN); } return w.read(t0 + upTo * MIN); };
+  const half = play([60, 90, 120], 520);
+  ok(half.recurring && half.spells >= 2 && half.share > 0.01, `a burst of misses every half hour alerts (share ${half.share}, ${half.spells} spells in the hour)`);
+  ok(!play([100], 2400).recurring && !play([100, 101, 102], 2400).recurring, "one spell, however heavy, does not: a restart of the store heals itself");
+  ok(!play([70, 110], 10).recurring, "a few stray misses do not");
+  ok(!play([10, 40], 2400).recurring, "and an hour after the last burst it reads ok again");
 }
 
 // The memory backend is bounded: a fresh key per request (a new payer or IP

@@ -35,6 +35,7 @@
 // stateful session/channel protocol (TIP-1034, for pay-per-token streaming)
 // — deliberately out of scope here; see the approved plan.
 import { pushAll } from "./spread-safe.js";
+import { readJsonCapped } from "./capped-body.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { chargeWaived } from "./charge-waiver.js";
 import { randomBytes } from "node:crypto";
@@ -48,7 +49,7 @@ import { mppChallengesSuppressed, clientFingerprint } from "./mpp-fallback.js";
 import { TxEnvelopeTempo, SignatureEnvelope, KeyAuthorization, AccountConfig } from "ox/tempo";
 import { encodeFunctionData, decodeFunctionResult } from "viem";
 import { Abis, Addresses } from "viem/tempo";
-import { chargeCancelledForClientGone, markSettleSent, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
+import { chargeCancelledForClientGone, markSettleSent, onResponseEnd, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { tempoPushSender, tempoPushTransfer } from "./tempo-confirm.js";
 import { syncWindowRefusalOf } from "./slow-sync-window.js";
 import { sharedClaimRequired } from "./replay-topology.js";
@@ -62,12 +63,13 @@ import { Secp256k1 } from "ox";
 import { lateWatchKey } from "./tempo-late-watches.js";
 import { SETTLE_FAULT, tempoRefusalFault } from "./settle-fault.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
-import { noteTempoMultisigSettled, withdrawTempoMultisigProof } from "./rail-cover.js";
+import { noteTempoMultisigSettled, withdrawTempoMultisigProof, tempoMultisigProven } from "./rail-cover.js";
 import { presentRunWindow } from "./evm-validity.js";
-import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow, transactionLifeReason, TEMPO_BROADCAST_ALLOWANCE_SECONDS, TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS } from "./challenge-life.js";
+import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow, transactionLifeReason, CAPTURE_ALLOWANCE_SECONDS, TEMPO_BROADCAST_ALLOWANCE_SECONDS, TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS } from "./challenge-life.js";
 import { createCallerPlaces } from "./caller-places.js";
 import { IN_PROCESS_CALLER, ANONYMOUS_CALLER } from "./dispatch-caller.js";
 import { limiterKey } from "./rate-limit.js";
+import { createCutRuns } from "./tempo-cut-runs.js";
 import { chargeSponsorAccount, chargeSponsorPolicy, isSponsoredChallengeRequest, sponsorChargeFor, runWithSponsorContext, runSponsoredBroadcast, withholdSponsorshipForCurrentClient, withSponsorBooking, PATH_USD_ADDRESS as SPONSOR_FEE_TOKEN } from "./tempo-charge-sponsor.js";
 import { signingHalted } from "./signing-halt.js";
 import { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
@@ -824,6 +826,10 @@ export function tempoReplayKey(authorizationHeader) {
   }
 }
 
+/** A failed run that ended with no more than this left of its payment's
+ *  settleable window was ended by it (both cut-offs stop 4 to 5 s ahead). */
+const CUT_AT_WINDOW_MS = 6_000;
+
 /** How long a push credential's sender read may take before it names
  *  nobody (the same bound tempoPushSender applies to its RPC call). */
 export const PUSH_SENDER_WAIT_MS = 3000;
@@ -1263,7 +1269,7 @@ export async function tempoAccessKeyState({ account, accessKey } = {}, {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return "unreadable";
-    const body = await res.json();
+    const body = await readJsonCapped(res);
     if (!body || body.error || typeof body.result !== "string") return "unreadable";
     const k = decodeFunctionResult({ abi: Abis.accountKeychain, functionName: "getKey", data: body.result });
     const keyId = lcAddress(k?.keyId);
@@ -1463,7 +1469,7 @@ export async function tempoOriginalKeyState(account, {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return "unreadable";
-    const body = await res.json();
+    const body = await readJsonCapped(res);
     if (!body || body.error || typeof body.result !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(body.result)) return "unreadable";
     return body.result.toLowerCase() === TEMPO_CONFIGURABLE_ACCOUNT_CODE ? "retired" : "original";
   } catch {
@@ -2054,7 +2060,7 @@ function setRefusalHeaders(res, headers) {
  *  free handler executions before Tempo's relay rejects the (N-1) duplicate
  *  broadcasts at settlement time — the same "Five Attacks on x402" Attack II
  *  class replay-guard.js documents, just unguarded on this second path. */
-export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false, now = Date.now } = {}) {
+export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false, now = Date.now, cutRuns = createCutRuns(), onCutRun = () => {} } = {}) {
   if (!tempoConfigured()) return null;
   // Fail CLOSED on the binding inputs: a gate that cannot verify "we minted
   // this challenge for this price" must not exist, because its existence is
@@ -2517,6 +2523,16 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         if (lcAddress(own)) signedSender = lcAddress(own);
       }
 
+      // Whose runs its payments' lives cut off unpaid (src/tempo-cut-runs.js):
+      // past a few, its payments settle before the work. Keyed on the proven
+      // account; a multisig account on the pair a settled payment proved; a
+      // multisig pull nothing has proven yet on the client address, since
+      // anyone can write an envelope naming any account.
+      const runEndsAt = isPull ? Math.min(binding.expiresAtMs - CAPTURE_ALLOWANCE_SECONDS * 1000, binding.txValidBeforeMs != null ? binding.txValidBeforeMs - tempoBroadcastAllowanceSeconds(binding.challenge?.request) * 1000 : Infinity) : null;
+      const cutKey = !isPull ? null : signedSender || keychainSender
+        || (multisigPair && await tempoMultisigProven(multisigPair.account, multisigPair.commitment) ? `multisig:${multisigPair.account}:${multisigPair.commitment}`.toLowerCase() : `unproven:${keychainCallerOf(req)}`);
+      const price = Number(binding.amountAtomic);
+
       // Claim the credential's identity BEFORE the handler runs — the whole
       // point is to close the concurrent-replay window, not just the
       // sequential one. Released only when the handler itself fails (>= 400,
@@ -2810,6 +2826,163 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         bufferedCalls = [];
       };
 
+      // THE SETTLEMENT of a pull: broadcast once, whoever asks first, and
+      // everything that follows from its outcome but the answer. After the
+      // handler in normal operation; at the run's settle point when the server
+      // armed it (req.mppTempoSettleFirst, src/settle-first.js), and then never
+      // again: `taken` is that outcome.
+      let taken = null, taking = null;
+      const settlePull = async ({ before = false } = {}) => {
+        const tHandled = Date.now();
+        // EARLY CONFIRM. The relay answers a broadcast ~2 s after the payment is
+        // in a block (measured 2026-10-08: broadcast p50 ~4.1 s, inclusion ~1.5 s
+        // after submit). The relay stays the only broadcaster; alongside it,
+        // the chain is read for THIS credential's own transaction (the txid
+        // commits to the signed bytes, the memo to this challenge, the log to
+        // currency, recipient and amount, and its block must be finalized:
+        // tempo-confirm.js), and whichever proves settlement first answers. Nothing is submitted, so
+        // this can never charge twice; the watcher stops when the relay answers.
+        let b;
+        let early = false;
+        const watch = {};
+        // Direct mode screens the parties once more before anything can settle
+        // or be read back from the chain: a list refreshed during the handler
+        // that now names a party refuses here, and no chain read below may turn
+        // that refusal into a sale.
+        const screenedOut = tempoSettlementMode() === "direct" ? screenTempoParties(auth, "before broadcast") : null;
+        if (screenedOut) {
+          // Refused with nothing broadcast: no charge left, so the request is
+          // not marked sent (a close here is a withheld charge, never an
+          // unconfirmed settlement, and the refusal feeds the breaker nothing).
+          b = screenedOut;
+        } else {
+          // The charge leaves from here, after every check that can still
+          // withhold it: a close after this did not withhold it.
+          markSettleSent(req);
+          if (earlyConfirm) {
+            let relayAnswered = false;
+            const relayP = Promise.resolve(broadcast(auth)).then((r) => { relayAnswered = true; return r; }, (e) => { relayAnswered = true; throw e; });
+            const chainP = Promise.resolve(earlyConfirm(auth, () => relayAnswered, watch)).catch((e) => { watch.error = watch.error || String(e?.message || e).slice(0, 60); return null; })
+              .then((c) => (c ? c : new Promise(() => {})));
+            const first = await Promise.race([relayP.then((r) => ({ relay: r })), chainP.then((c) => ({ chain: c }))]);
+            if (first.chain) {
+              early = true;
+              b = { ok: true, receipt: { method: "tempo", status: "success", reference: first.chain.txId, timestamp: new Date().toISOString() } };
+              // The relay finishes on its own; its verdict no longer decides
+              // anything, but a disagreement is worth seeing.
+              relayP.then((r) => { if (!r?.ok) console.warn(`[mpp-tempo] relay answered after the chain had confirmed ${req.method} ${req.path} tx=${first.chain.txId}: ${String(r?.error || "?").slice(0, 160)}`); }, () => {});
+            } else b = first.relay;
+          } else {
+            b = await broadcast(auth);
+          }
+        }
+        const tBroadcast = Date.now();
+        const watched = earlyConfirm && !early ? ` watch=reads:${watch.reads || 0}${watch.seenAt ? ` seen:+${watch.seenAt - tHandled}ms` : ""}${watch.finalizedLag != null ? ` lag:${watch.finalizedLag}` : ""}${watch.error ? ` err:${watch.error}` : ""}` : "";
+        const timing = `validate=${tValidated - t0}ms handler=${tHandled - tValidated}ms broadcast=${tBroadcast - tHandled}ms${early ? " (chain-confirmed)" : ""}${watched}`;
+        if (!b.ok && confirmSettlement && b.cls !== "screen-rejected" && b.cls !== "screen-unavailable") {
+          // The relay's verdict and the chain's truth can diverge: on
+          // 2026-08-20 the relay reported "Broadcast transaction hash does not
+          // match the signed transaction" for two payments that had SETTLED
+          // (an AgentCore/Privy buyer whose signature carries a yParity-style
+          // v byte the node normalizes — canonical txid != keccak(submitted)).
+          // Answering 402 then is a charged-but-failed the buyer retries into
+          // a double charge. So before discarding the response, ask the CHAIN
+          // whether this credential's own transaction landed (the txid commits
+          // to the signed bytes — exact binding, no window heuristics; see
+          // tempo-confirm.js). Verification, never a re-broadcast: nothing is
+          // submitted, so this can never double-charge — the stellar-confirm
+          // doctrine on the MPP rail. Fails closed: null keeps the 402.
+          const confirmed = await Promise.resolve(confirmSettlement(auth)).catch(() => null);
+          if (confirmed) {
+            console.warn(`[mpp-tempo] relay reported settlement failure but the credential's transaction SETTLED on-chain (${req.method} ${req.path} tx=${confirmed.txId}) — honouring the settlement that happened (verified from the chain, nothing re-broadcast). Relay said: ${b.error} [${timing} confirm=${Date.now() - tBroadcast}ms]`);
+            b = { ok: true, receipt: { method: "tempo", status: "success", reference: confirmed.txId, timestamp: new Date().toISOString() } };
+          }
+        }
+        if (!b.ok) {
+          // Broadcast failed AFTER a successful handler — discard the
+          // buffered body and answer 402, mirroring @x402/express's own
+          // "settlement of a <400 response fails → discard, return 402".
+          // LOUD, with per-phase timing: this path was silent through the
+          // first live settlement on 2026-08-18, where the buyer's first
+          // credential spent 23s here and got a bare 402 with nothing in our
+          // logs (only the HTTP access log showed a 23,341ms 402), and the
+          // client's retry then settled. Timing matters on this rail: mppx
+          // clients sign pull credentials with validBefore = now + 25s, so a
+          // slow relay broadcast races the credential's own expiry — a
+          // "settlement failed" here is as likely to be OUR latency as the
+          // relay's verdict, and only the numbers tell them apart.
+          console.warn(`[mpp-tempo] broadcast failed ${before ? "before the run" : "AFTER a successful handler"} (${req.method} ${req.path}) — buyer answered 402, not charged by us: ${maskAddresses(b.error)} [${timing}]`);
+          const bcls = b.cls || "unknown";
+          // What this refusal proves, for the settle breaker (src/settle-fault.js).
+          req[SETTLE_FAULT] = tempoRefusalFault(bcls);
+          // A multisig pull the chain did not take, for a cause that is not
+          // ours: its config is no longer taken as proven for the account.
+          if (multisigPair && req[SETTLE_FAULT] !== "not-buyer") withdrawTempoMultisigProof(multisigPair.account, multisigPair.commitment);
+          logTempoRefusal(req, { cls: `broadcast:${bcls}`, amountAtomic: binding.amountAtomic, timings: { validate: tValidated - t0, handler: tHandled - tValidated, broadcast: tBroadcast - tHandled, total: Date.now() - tStart }, requestId: b.requestId });
+          // Never a 503 here: after a failed broadcast whose outcome the chain
+          // could not confirm, the spec answer is 402 + a fresh challenge. The
+          // class still says why (e.g. relay-unreachable: retry, nothing landed
+          // that the chain can see).
+          const bc = TEMPO_REFUSAL_CLASSES[bcls] || TEMPO_REFUSAL_CLASSES.unknown;
+          const bkind = bc.status === 503 ? "verification-failed" : bc.kind;
+          const bdetail = bcls === "unknown" && b.reason ? `Tempo settlement was not accepted (${String(b.reason).slice(0, 160)}).` : `Tempo settlement was not accepted: ${bc.detail.replace(/,? so the credential was not checked and nothing was charged\./, ". Nothing settled that the chain can see.")}`;
+          const problem = mppProblem(bkind, bdetail, { hint: bc.status === 503 ? "Request the resource again and pay a fresh challenge in a moment; this credential was not settled." : bc.hint, details: { reason: bcls } });
+          // The credential stays spent: presenting it again must not run the
+          // handler again.
+          // The 402 above carries a fresh challenge to pay instead.
+          settleReplay();
+          // The transaction can still land after the chain check's last read:
+          // watched on its own, and booked owed if it does (the credential is
+          // spent, so it is never also served).
+          if (confirmSettlement && typeof onPushNotClaimed === "function" && !["screen-rejected", "screen-unavailable", "replay"].includes(bcls)) {
+            watchLateTempoLanding(auth, {
+              confirm: confirmSettlement,
+              onLanded: async (found) => {
+                const amountUsd = Number(found.amountAtomic ?? binding.amountAtomic) / 10 ** envDecimals();
+                let owed = false;
+                try { owed = (await onPushNotClaimed(req, { hash: String(found.txId).toLowerCase(), payer: req.mppTempoLedgerPayer || null, amountAtomic: String(found.amountAtomic ?? binding.amountAtomic), amountUsd, cls: LATE_LANDED_CLASS })) === true; } catch { owed = false; }
+                console.warn(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: a pull transaction landed after its 402 (${req.method} ${req.path} tx=${found.txId}) - ${owed ? "recorded as owed in the refund ledger" : "NOT recorded"}`);
+                return owed || await lateRowExists(found.txId);
+              },
+              record: { method: req.method, path: req.path, payer: req.mppTempoLedgerPayer || null, amountAtomic: String(binding.amountAtomic), synthetic: !!syntheticOf(req) },
+            });
+          }
+          return { ok: false, problem };
+        }
+        if (!before && cutKey) void cutRuns.paid(cutKey, price);
+        console.log(`[mpp-tempo] settled ${before ? "before the run " : ""}${req.method} ${req.path} tx=${b.receipt?.reference || "?"} [${timing}]`);
+        // A keychain sender whose chain read had not answered when the bounds
+        // were keyed has usually answered by now (the handler and the broadcast
+        // took longer): the ledger takes it. Never waited for, so no added
+        // latency; a read still pending leaves the row naming nobody.
+        if (!req.mppTempoLedgerPayer && keychainSender) req.mppTempoLedgerPayer = keychainSender;
+        const receiptHeader = tempoReceiptHeader(b.receipt);
+        // The payment is off the sender's balance: its run leaves the in-flight
+        // coverage ledger now, not when a slow body ends.
+        try { markCoveredRunSettled(req); } catch { /* the response-end release still applies */ }
+        // The chain took a multisig pull whose approvals verify against the
+        // config it carries: that config signs for that account (the proof a
+        // later pull under the same pair is booked on, src/rail-cover.js).
+        if (multisigPair) noteTempoMultisigSettled(multisigPair.account, multisigPair.commitment);
+        if (receiptHeader) res.setHeader("Payment-Receipt", receiptHeader);
+        settleReplay();
+        // Settlement-attribution flag for server.js's shared per-catalog-route
+        // stats tally (mounted much later in the chain, after this gate) — a
+        // Tempo settlement carries no PAYMENT-RESPONSE header (no @x402/express
+        // involvement), so without this it would fall through that code's
+        // default and get mislabeled as plain x402.
+        req.tempoSettled = true;
+        req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
+        return { ok: true, transaction: b.receipt?.reference || null };
+      };
+      const settleFirst = { due: () => cutRuns.due(cutKey, price), settle: () => (taking ||= settlePull({ before: true }).catch((e) => {
+        // Sent or not is unknown: never sent again, and the credential stays spent.
+        console.error(`[mpp-tempo] settlement before the run threw (${req.method} ${req.path}): ${String(e?.message || e).slice(0, 200)}`);
+        settleReplay();
+        return req.tempoSettled === true ? { ok: true, transaction: null } : { ok: false, problem: mppProblem("verification-failed", TEMPO_REFUSAL_CLASSES.unknown.detail, { hint: TEMPO_REFUSAL_CLASSES.unknown.hint, details: { reason: "unknown" } }) };
+      }).then((out) => (taken = out))) };
+      Object.defineProperty(req, "mppTempoSettleFirst", { value: settleFirst, enumerable: false, configurable: true });
+
       try {
         next(); // dispatch into the rest of the chain / the real route handler
       } catch (err) {
@@ -2819,19 +2992,26 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       }
 
       await endPromise; // resolves once the (buffered) handler tries to end its response
+      if (taking) await taking; // a run that answered while its payment was being taken
 
       if (!isChargeableAnswer(res.statusCode)) {
         // Handler failed — never broadcast, buyer was never going to be
-        // charged, same invariant as every other rail.
+        // charged, same invariant as every other rail. One that ended as its
+        // payment's own life ran out was cut by it: the gateway stops
+        // PAYMENT_WINDOW_TAIL_MS (5 s) before the window's end, the run's
+        // ceiling SETTLE_MARGIN_SECONDS (4 s).
+        // A run settled first is none of these: its answer goes out as it is,
+        // the credential spent (its failure is booked as owed, server.js).
+        if (!taken && cutKey && res.statusCode >= 500 && runEndsAt - now() <= CUT_AT_WINDOW_MS) { await cutRuns.cut(cutKey, price); onCutRun(req); }
         restore();
         replay();
-        releaseReplay();
+        if (!taken) releaseReplay();
         return;
       }
       // A gateway cache hit repeats an answer someone already paid for, and is
       // free on every rail: never broadcast, and release the credential unused.
       // A sponsored first call (src/charge-waiver.js) is free the same way.
-      if (req.gatewayCacheHit === true || chargeWaived(req)) {
+      if (!taken && (req.gatewayCacheHit === true || chargeWaived(req))) {
         restore();
         replay();
         releaseReplay();
@@ -2841,7 +3021,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       // forgiveness ticket: do not broadcast. The credential stays spent (it
       // cannot buy a second run); the 499 goes through the hang-up hook's
       // res.end wrapper. Without a ticket, fall through to the broadcast.
-      if (chargeCancelledForClientGone(req)) {
+      if (!taken && chargeCancelledForClientGone(req)) {
         bufferedCalls = [];
         restore();
         settleReplay();
@@ -2849,148 +3029,10 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         try { res.removeHeader("Content-Length"); res.statusCode = 499; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ error: CLIENT_GONE_TEXT, charged: false })); } catch { /* socket already gone */ }
         return;
       }
-      const tHandled = Date.now();
-      // EARLY CONFIRM. The relay answers a broadcast ~2 s after the payment is
-      // in a block (measured 2026-10-08: broadcast p50 ~4.1 s, inclusion ~1.5 s
-      // after submit). The relay stays the only broadcaster; alongside it,
-      // the chain is read for THIS credential's own transaction (the txid
-      // commits to the signed bytes, the memo to this challenge, the log to
-      // currency, recipient and amount, and its block must be finalized:
-      // tempo-confirm.js), and whichever proves settlement first answers. Nothing is submitted, so
-      // this can never charge twice; the watcher stops when the relay answers.
-      let b;
-      let early = false;
-      const watch = {};
-      // Direct mode screens the parties once more before anything can settle
-      // or be read back from the chain: a list refreshed during the handler
-      // that now names a party refuses here, and no chain read below may turn
-      // that refusal into a sale.
-      const screenedOut = tempoSettlementMode() === "direct" ? screenTempoParties(auth, "before broadcast") : null;
-      if (screenedOut) {
-        // Refused with nothing broadcast: no charge left, so the request is
-        // not marked sent (a close here is a withheld charge, never an
-        // unconfirmed settlement, and the refusal feeds the breaker nothing).
-        b = screenedOut;
-      } else {
-        // The charge leaves from here, after every check that can still
-        // withhold it: a close after this did not withhold it.
-        markSettleSent(req);
-        if (earlyConfirm) {
-          let relayAnswered = false;
-          const relayP = Promise.resolve(broadcast(auth)).then((r) => { relayAnswered = true; return r; }, (e) => { relayAnswered = true; throw e; });
-          const chainP = Promise.resolve(earlyConfirm(auth, () => relayAnswered, watch)).catch((e) => { watch.error = watch.error || String(e?.message || e).slice(0, 60); return null; })
-            .then((c) => (c ? c : new Promise(() => {})));
-          const first = await Promise.race([relayP.then((r) => ({ relay: r })), chainP.then((c) => ({ chain: c }))]);
-          if (first.chain) {
-            early = true;
-            b = { ok: true, receipt: { method: "tempo", status: "success", reference: first.chain.txId, timestamp: new Date().toISOString() } };
-            // The relay finishes on its own; its verdict no longer decides
-            // anything, but a disagreement is worth seeing.
-            relayP.then((r) => { if (!r?.ok) console.warn(`[mpp-tempo] relay answered after the chain had confirmed ${req.method} ${req.path} tx=${first.chain.txId}: ${String(r?.error || "?").slice(0, 160)}`); }, () => {});
-          } else b = first.relay;
-        } else {
-          b = await broadcast(auth);
-        }
-      }
-      const tBroadcast = Date.now();
-      const watched = earlyConfirm && !early ? ` watch=reads:${watch.reads || 0}${watch.seenAt ? ` seen:+${watch.seenAt - tHandled}ms` : ""}${watch.finalizedLag != null ? ` lag:${watch.finalizedLag}` : ""}${watch.error ? ` err:${watch.error}` : ""}` : "";
-      const timing = `validate=${tValidated - t0}ms handler=${tHandled - tValidated}ms broadcast=${tBroadcast - tHandled}ms${early ? " (chain-confirmed)" : ""}${watched}`;
-      if (!b.ok && confirmSettlement && b.cls !== "screen-rejected" && b.cls !== "screen-unavailable") {
-        // The relay's verdict and the chain's truth can diverge: on
-        // 2026-08-20 the relay reported "Broadcast transaction hash does not
-        // match the signed transaction" for two payments that had SETTLED
-        // (an AgentCore/Privy buyer whose signature carries a yParity-style
-        // v byte the node normalizes — canonical txid != keccak(submitted)).
-        // Answering 402 then is a charged-but-failed the buyer retries into
-        // a double charge. So before discarding the response, ask the CHAIN
-        // whether this credential's own transaction landed (the txid commits
-        // to the signed bytes — exact binding, no window heuristics; see
-        // tempo-confirm.js). Verification, never a re-broadcast: nothing is
-        // submitted, so this can never double-charge — the stellar-confirm
-        // doctrine on the MPP rail. Fails closed: null keeps the 402.
-        const confirmed = await Promise.resolve(confirmSettlement(auth)).catch(() => null);
-        if (confirmed) {
-          console.warn(`[mpp-tempo] relay reported settlement failure but the credential's transaction SETTLED on-chain (${req.method} ${req.path} tx=${confirmed.txId}) — honouring the settlement that happened (verified from the chain, nothing re-broadcast). Relay said: ${b.error} [${timing} confirm=${Date.now() - tBroadcast}ms]`);
-          b = { ok: true, receipt: { method: "tempo", status: "success", reference: confirmed.txId, timestamp: new Date().toISOString() } };
-        }
-      }
-      if (!b.ok) {
-        // Broadcast failed AFTER a successful handler — discard the
-        // buffered body and answer 402, mirroring @x402/express's own
-        // "settlement of a <400 response fails → discard, return 402".
-        // LOUD, with per-phase timing: this path was silent through the
-        // first live settlement on 2026-08-18, where the buyer's first
-        // credential spent 23s here and got a bare 402 with nothing in our
-        // logs (only the HTTP access log showed a 23,341ms 402), and the
-        // client's retry then settled. Timing matters on this rail: mppx
-        // clients sign pull credentials with validBefore = now + 25s, so a
-        // slow relay broadcast races the credential's own expiry — a
-        // "settlement failed" here is as likely to be OUR latency as the
-        // relay's verdict, and only the numbers tell them apart.
-        console.warn(`[mpp-tempo] broadcast failed AFTER a successful handler (${req.method} ${req.path}) — buyer answered 402, not charged by us: ${maskAddresses(b.error)} [${timing}]`);
-        const bcls = b.cls || "unknown";
-        // What this refusal proves, for the settle breaker (src/settle-fault.js).
-        req[SETTLE_FAULT] = tempoRefusalFault(bcls);
-        // A multisig pull the chain did not take, for a cause that is not
-        // ours: its config is no longer taken as proven for the account.
-        if (multisigPair && req[SETTLE_FAULT] !== "not-buyer") withdrawTempoMultisigProof(multisigPair.account, multisigPair.commitment);
-        logTempoRefusal(req, { cls: `broadcast:${bcls}`, amountAtomic: binding.amountAtomic, timings: { validate: tValidated - t0, handler: tHandled - tValidated, broadcast: tBroadcast - tHandled, total: Date.now() - tStart }, requestId: b.requestId });
-        bufferedCalls = [];
-        restore();
-        // Never a 503 here: after a failed broadcast whose outcome the chain
-        // could not confirm, the spec answer is 402 + a fresh challenge. The
-        // class still says why (e.g. relay-unreachable: retry, nothing landed
-        // that the chain can see).
-        const bc = TEMPO_REFUSAL_CLASSES[bcls] || TEMPO_REFUSAL_CLASSES.unknown;
-        const bkind = bc.status === 503 ? "verification-failed" : bc.kind;
-        const bdetail = bcls === "unknown" && b.reason ? `Tempo settlement was not accepted (${String(b.reason).slice(0, 160)}).` : `Tempo settlement was not accepted: ${bc.detail.replace(/,? so the credential was not checked and nothing was charged\./, ". Nothing settled that the chain can see.")}`;
-        sendMppProblem(res, mppProblem(bkind, bdetail, { hint: bc.status === 503 ? "Request the resource again and pay a fresh challenge in a moment; this credential was not settled." : bc.hint, details: { reason: bcls } }));
-        // The handler already ran and produced a <400 for this credential, so
-        // it stays spent: presenting it again must not run the handler again.
-        // The 402 above carries a fresh challenge to pay instead.
-        settleReplay();
-        // The transaction can still land after the chain check's last read:
-        // watched on its own, and booked owed if it does (the credential is
-        // spent, so it is never also served).
-        if (confirmSettlement && typeof onPushNotClaimed === "function" && !["screen-rejected", "screen-unavailable", "replay"].includes(bcls)) {
-          watchLateTempoLanding(auth, {
-            confirm: confirmSettlement,
-            onLanded: async (found) => {
-              const amountUsd = Number(found.amountAtomic ?? binding.amountAtomic) / 10 ** envDecimals();
-              let owed = false;
-              try { owed = (await onPushNotClaimed(req, { hash: String(found.txId).toLowerCase(), payer: req.mppTempoLedgerPayer || null, amountAtomic: String(found.amountAtomic ?? binding.amountAtomic), amountUsd, cls: LATE_LANDED_CLASS })) === true; } catch { owed = false; }
-              console.warn(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: a pull transaction landed after its 402 (${req.method} ${req.path} tx=${found.txId}) - ${owed ? "recorded as owed in the refund ledger" : "NOT recorded"}`);
-              return owed || await lateRowExists(found.txId);
-            },
-            record: { method: req.method, path: req.path, payer: req.mppTempoLedgerPayer || null, amountAtomic: String(binding.amountAtomic), synthetic: !!syntheticOf(req) },
-          });
-        }
-        return;
-      }
-      console.log(`[mpp-tempo] settled ${req.method} ${req.path} tx=${b.receipt?.reference || "?"} [${timing}]`);
-      // A keychain sender whose chain read had not answered when the bounds
-      // were keyed has usually answered by now (the handler and the broadcast
-      // took longer): the ledger takes it. Never waited for, so no added
-      // latency; a read still pending leaves the row naming nobody.
-      if (!req.mppTempoLedgerPayer && keychainSender) req.mppTempoLedgerPayer = keychainSender;
-      const receiptHeader = tempoReceiptHeader(b.receipt);
-      // The payment is off the sender's balance: its run leaves the in-flight
-      // coverage ledger now, not when a slow body ends.
-      try { markCoveredRunSettled(req); } catch { /* the response-end release still applies */ }
-      // The chain took a multisig pull whose approvals verify against the
-      // config it carries: that config signs for that account (the proof a
-      // later pull under the same pair is booked on, src/rail-cover.js).
-      if (multisigPair) noteTempoMultisigSettled(multisigPair.account, multisigPair.commitment);
+      // Taken at the run's settle point, or here.
+      const out = taken || await settlePull();
       restore();
-      if (receiptHeader) res.setHeader("Payment-Receipt", receiptHeader);
-      settleReplay();
-      // Settlement-attribution flag for server.js's shared per-catalog-route
-      // stats tally (mounted much later in the chain, after this gate) — a
-      // Tempo settlement carries no PAYMENT-RESPONSE header (no @x402/express
-      // involvement), so without this it would fall through that code's
-      // default and get mislabeled as plain x402.
-      req.tempoSettled = true;
-      req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
+      if (!out.ok) { bufferedCalls = []; return void sendMppProblem(res, out.problem); }
       try {
         replay();
       } catch (err) {

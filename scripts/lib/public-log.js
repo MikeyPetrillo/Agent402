@@ -7,6 +7,11 @@
 //   installPublicLog()      wraps console.log/info/warn/error once
 //   redactFigures(text)     "$0.0123" -> "$[withheld]"
 //   publicCopy(value)       a report object without its aggregate money keys
+//   outsideText(text)       what an outside seller wrote (its answer, its
+//                           description, its error): "[outside text withheld, 812 characters]"
+//   outsideValue(kind, v)   a field an outside seller fills (its address, a
+//                           transaction, a content type): printed only in the
+//                           shape the field has, else as outsideText
 
 import { inspect } from "node:util";
 
@@ -59,3 +64,23 @@ export const forPublicText = (text, env = process.env) => (isPublicLog(env) ? re
 
 /** One money figure in a printed line: under PUBLIC_LOG=1 the word "[withheld]", else the figure. */
 export const figure = (value, env = process.env) => (isPublicLog(env) ? "[withheld]" : String(value));
+
+/** Text another party wrote (a seller's answer, description or error): under PUBLIC_LOG=1 only its length, else the text. */
+export const outsideText = (text, env = process.env) => (isPublicLog(env) ? `[outside text withheld, ${String(text ?? "").length} characters]` : String(text ?? ""));
+
+// The shapes a seller's field may be printed in. A shape with room for words is
+// no shape: a content type is one of a known few, a network is an EVM chain id.
+const MEDIA = new Set(["application/json", "application/problem+json", "application/x-ndjson", "application/pdf", "application/octet-stream", "application/xml", "text/plain", "text/html", "text/csv", "text/markdown", "text/xml", "text/event-stream", "image/png", "image/jpeg", "image/webp", "image/svg+xml", "audio/mpeg", "audio/wav", "video/mp4"]);
+const SHAPES = {
+  address: (s) => (/^0x[0-9a-fA-F]{40}$/.test(s) ? s : null),
+  tx: (s) => (/^0x[0-9a-fA-F]{64}$/.test(s) || /^[A-Z2-7]{52}$/.test(s) ? s : null),
+  network: (s) => (/^eip155:\d{1,12}$/.test(s) ? s : null),
+  count: (s) => (/^\d{1,15}$/.test(s) ? s : null),
+  media: (s) => { const m = s.split(";")[0].trim().toLowerCase(); return MEDIA.has(m) ? m : null; },
+};
+/** One field an outside seller fills: under PUBLIC_LOG=1 printed only in its kind's shape, else as outsideText; by hand, as sent. */
+export const outsideValue = (kind, value, env = process.env) => {
+  if (!isPublicLog(env)) return String(value ?? "");
+  if (value === null || value === undefined) return "none";
+  return SHAPES[kind](String(value)) ?? outsideText(value, env);
+};

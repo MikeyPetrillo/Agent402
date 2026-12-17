@@ -42,7 +42,7 @@ import { algorandCatalog } from "../src/algorand-sellers.js";
 import { getJsonAcross, ALGORAND_INDEXER_BASES } from "../src/revenue-live.js";
 import { makeBudget, verifySettlement } from "./spend-budget.js";
 import { guardCappedSigning } from "./lib/buyer-guard.js";
-import { installPublicLog, forPublicFile } from "./lib/public-log.js";
+import { installPublicLog, forPublicFile, outsideText, outsideValue } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -182,7 +182,7 @@ for (const r of plan) {
   if (!budget.canAfford(usd)) { report.skipped.push({ label, reason: `$${usd} exceeds the $${remaining.toFixed(4)} left in budget` }); continue; }
 
   if (DRY) {
-    console.log(`PLAN  $${usd.toFixed(3)}  ${label}  (${r.verifs} verifs) — ${r.description.slice(0, 60)}`);
+    console.log(`PLAN  $${usd.toFixed(3)}  ${label}  (${r.verifs} verifs) — ${outsideText(r.description.slice(0, 60))}`);
     report.bought.push({ label, usd, verifs: r.verifs, dry: true });
     budget.reserve(usd);
     continue;
@@ -210,11 +210,11 @@ for (const r of plan) {
 
     if (paid.status === 200) {
       report.bought.push({ label, usd, verifs: r.verifs, tx: tx || null, bytes: body.length, preview: body.slice(0, 200) });
-      console.log(`BOUGHT $${usd.toFixed(3)}  ${label}${tx ? ` · tx ${tx.slice(0, 10)}…` : ""} · ${body.length}B`);
+      console.log(`BOUGHT $${usd.toFixed(3)}  ${label}${tx ? ` · tx ${outsideValue("tx", tx)}` : ""} · ${body.length}B`);
     } else if (tx) {
       // Settled and then failed: charged, and the receipt says so outright.
       report.failed.push({ label, usd, status: paid.status, tx, charged: true, body: body.slice(0, 160) });
-      console.log(`FAIL   $${usd.toFixed(3)}  ${label} → HTTP ${paid.status} (settled tx ${tx.slice(0, 10)}… — charged anyway)`);
+      console.log(`FAIL   $${usd.toFixed(3)}  ${label} → HTTP ${paid.status} (settled tx ${outsideValue("tx", tx)} — charged anyway)`);
     } else {
       // No receipt header. That is NOT evidence we kept our money: a third
       // party's stack may settle before it fails (ours cancels settlement on a
@@ -271,7 +271,7 @@ if (report.failed.length) {
   console.log(`\nfailures:`);
   for (const f of report.failed) {
     const tag = f.charged === true ? "CHARGED" : f.charged === false ? "not charged" : "unknown";
-    console.log(`  [${tag}] ${f.label} — ${f.reason || `HTTP ${f.status}: ${f.body}`}`);
+    console.log(`  [${tag}] ${f.label} — ${f.reason || `HTTP ${f.status}: ${outsideText(f.body)}`}`);
   }
 }
 if (report.skipped.length) {

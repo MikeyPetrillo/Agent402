@@ -66,7 +66,9 @@ import { modelCostRows } from "../src/tools/llm-gateway-kit.js";
 import { PRIORITY_ENDPOINT_TAG, parseDirectPricing, listedNotCheaperAnywhere } from "../src/gateway-direct-pricebook.js";
 import { directUpstreamConfig } from "../src/gateway-direct-upstream.js";
 import { advertisedIds, advertisedExpiring } from "./lib/advertised-expiry.js";
-import { guardExitCode, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER } from "./lib/model-drift-result.js";
+import { guardExitCode, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER, skippedLine, directUpstreamInputs } from "./lib/model-drift-result.js";
+// Providers this run had no input for, named in the result line.
+const skippedProviders = [];
 requireUpstreamCosts("test-gateway-model-ids");
 
 // STEALTH listings (none today: STEALTH_MODEL_IDS is empty) are the ONE id class this guard must not
@@ -578,15 +580,15 @@ ok(expiring.length === 0, `no ranked/fallback model expires within 14 days${expi
 //     clip's bound is built from: a reprice above a row fails here, and the
 //     route goes on serving at the row until the row is raised.
 {
-  const { VIDEO_LINKS, videoRateKey, videoImageKey } = await import("../src/tools/llm-images-fast-kit.js");
-  for (const link of VIDEO_LINKS) {
+  const { VIDEO_LINKS, VIDEOS_CLIP_LITE_LINK, videoRateKey, videoImageKey } = await import("../src/tools/llm-images-fast-kit.js");
+  for (const link of [...VIDEO_LINKS, VIDEOS_CLIP_LITE_LINK]) {
     const m = videoModels.find((x) => x.id === link.model);
     if (!m) { ok(false, `video model ${link.model} is listed upstream`); continue; }
     const skus = m.pricing_skus || {};
     const usd = (k) => (k && Number.isFinite(Number(skus[k])) ? Number(skus[k]) / (link.listed.cents ? 100 : 1) : null);
-    for (const [option, key, row] of [["silent", link.listed.silent, upstreamCosts().media?.[videoRateKey(link.model, false)]?.perSecondUsd], ["sound", link.listed.audio, upstreamCosts().media?.[videoRateKey(link.model, true)]?.perSecondUsd], ...(link.imageInputBilled ? [["picture", link.listed.image, upstreamCosts().media?.[videoImageKey(link.model)]?.perImageUsd]] : [])]) {
+    for (const [option, key, row] of [["silent", link.listed.silent, upstreamCosts().media?.[videoRateKey(link.model, false, link.resolution)]?.perSecondUsd], ...(link.listed.audio ? [["sound", link.listed.audio, upstreamCosts().media?.[videoRateKey(link.model, true)]?.perSecondUsd]] : []), ...(link.imageInputBilled ? [["picture", link.listed.image, upstreamCosts().media?.[videoImageKey(link.model)]?.perImageUsd]] : [])]) {
       const live = usd(key);
-      ok(live != null && Number.isFinite(row) && live <= row + 1e-9, `${link.model} ${option}: the listed SKU is at or under its row${live == null ? " (SKU not listed)" : Number.isFinite(row) ? "" : " (no row)"}`);
+      ok(live != null && Number.isFinite(row) && live <= row + 1e-9, `${link.model} ${option}${link.resolution ? ` ${link.resolution}` : ""}: the listed SKU is at or under its row${live == null ? " (SKU not listed)" : Number.isFinite(row) ? "" : " (no row)"}`);
     }
   }
 }
@@ -782,7 +784,10 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
 // lines carry counts and neutral reason codes only: never an id, a price or
 // the upstream's address.
 {
-  if (!String(process.env.DIRECT_UPSTREAM_URL || "").trim() || !String(process.env.DIRECT_UPSTREAM_MODELS || "").trim()) {
+  const inputs = directUpstreamInputs();
+  if (inputs === "half") ok(false, "direct upstream: one of DIRECT_UPSTREAM_URL and DIRECT_UPSTREAM_MODELS is set without the other, so nothing of it was checked");
+  else if (inputs === "skip") {
+    skippedProviders.push("direct-upstream");
     console.log("note - DIRECT_UPSTREAM_URL / DIRECT_UPSTREAM_MODELS unset: the direct-upstream listed-price check is skipped");
   } else {
     // The listing needs no key; a placeholder only satisfies the config parser and is sent nowhere.
@@ -878,7 +883,8 @@ for (const [requested, succ] of Object.entries(AVAILABILITY_SUCCESSORS).flatMap(
   ok(exact.size > 10 && untabled.length === 0, `every exact admitted id that reasons by default has a REASONING_MODELS row (${exact.size} ids read)${untabled.length ? `; missing: ${untabled.join(", ")}` : ""}`);
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
+console.log(`\n${pass} passed, ${fail} failed${skippedProviders.length ? `; not checked: ${skippedProviders.join(", ")}` : ""}`);
+if (skippedProviders.length) console.log(skippedLine(skippedProviders));
 const exitCode = guardExitCode({ failed: fail, staleHighFailed: staleHighFail });
 if (exitCode === STALE_HIGH_ONLY_EXIT) console.log(STALE_HIGH_ONLY_MARKER);
 process.exit(exitCode);

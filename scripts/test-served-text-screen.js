@@ -451,6 +451,7 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
   // until it is added.
   const builders = new Map([
     ["src/x402-index.js", "screenListingForServe, listingEnvelope, flatRowOf: sections 1 to 4"],
+    ["src/seller-ads-rules.js", "adEnvelope, an ad refused unless it is served as written: scripts/test-seller-ads.js"],
     ["src/mpp-seller-screen.js", "screenMppSellerForServe (src/mpp-index.js): sections 1, 2 and 4"],
     ["src/tools/seller-dossier.js", "listingEnvelope over the served screen; scripts/test-seller-dossier-row-exclusion.js"],
     ["src/tools/seller-trust.js", "a seller's name: scripts/test-seller-trust.js"],
@@ -459,6 +460,7 @@ const servedClean = (answer) => envelopesOf(answer).every((e) => T.servedTextFin
     ["src/response-observation.js", "field names as data: scripts/test-response-contract.js"],
     ["src/payee-proof.js", "payees as data: scripts/test-solana-payee-serve.js"],
     ["src/solana-leaderboard.js", "payees as data: scripts/test-solana-payee-serve.js"],
+    ["src/seller-ads-rules.js", "a seller ad's words at the order: scripts/test-seller-ads.js"],
     ["services/decide/base-planner.js", "the decide plan row: section 4 shape and scripts/test-decide-planner.js"],
   ]);
   const call = /(?<![\w$.])(?:sellerProvided|addSellerProvided|sellerProvidedScreened|listingEnvelope)\(/;

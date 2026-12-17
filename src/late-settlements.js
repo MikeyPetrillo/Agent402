@@ -57,6 +57,7 @@
 // insert-if-absent by transaction (src/refund-ledger.js), so one transfer is
 // never owed twice.
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
+import { readJsonCapped } from "./capped-body.js";
 import { shortPayer } from "./verify-failure-log.js";
 import { trackStoreReady } from "./state-db.js";
 import { rpc, evmTransferredInReceipt, verifyInboundPayment, SOLANA_RPCS, ALGORAND_INDEXERS } from "./payment-verify.js";
@@ -978,7 +979,7 @@ export function createLateSettleBook({
     for (const base of avmIndexers) {
       const res = await fetchImpl(`${String(base).replace(/(?<!\/)\/+$/, "")}/health`, { signal: AbortSignal.timeout(RPC_TIMEOUT_MS) });
       if (!res.ok) throw new Error(`indexer health HTTP ${res.status}`);
-      const round = Number((await res.json())?.round);
+      const round = Number((await readJsonCapped(res))?.round);
       if (!Number.isSafeInteger(round) || round <= 0) throw new Error("indexer round unreadable");
       if (round <= e.lastValid) return false;
     }

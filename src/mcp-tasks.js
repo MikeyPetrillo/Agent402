@@ -63,12 +63,15 @@
 // synchronous and count this process's own live runs.
 import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
+import { NOT_CHARGED } from "./not-charged.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
 import { unlinkSync, readdirSync, statSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady, largeRowTimeoutMs, isStatementTimeout } from "./state-db.js";
+import { cleanPgText } from "./pg-text.js";
+import { jsonWork, JSON_WORK_MIN_BYTES } from "./json-work.js";
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
 import { taskRunMs } from "./run-limits.js";
@@ -204,6 +207,14 @@ export function detailedTask(rec) {
   // elicits (it is stateless and authless), so a task never enters that state.
   return out;
 }
+
+// A run's end that says in our own words that nothing was charged: a failed
+// job's message (src/async-jobs.js failedRunSummary, src/credits-jobs.js), or
+// the connector's error result for a route's own refusal (src/mcp-http.js).
+const NOTHING_TAKEN_RE = /^Agent402 \([^)]{1,100}\) HTTP \d{3} - not charged: /;
+const saysNothingTaken = (status, result, message) => (status === "failed"
+  ? String(message || "").includes(NOT_CHARGED)
+  : status === "completed" && result?.isError === true && NOTHING_TAKEN_RE.test(String(result.content?.[0]?.text || "").slice(0, 200)));
 
 /** The ack shape shared by tasks/update and tasks/cancel. */
 export const taskAck = () => ({ resultType: "complete" });
@@ -491,26 +502,31 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     return true;
   }
 
+  /** The route's own ceiling: a job that answers a video or an image keeps
+   *  up to its worst case (src/job-result-ceiling.js), never less than the store's. */
+  function resultCapOf(slug) {
+    try { return Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(slug, MAX_RESULT_BYTES)) || 0); } catch { return MAX_RESULT_BYTES; }
+  }
+
   /**
    * Apply a terminal transition to a record in memory. Returns
    * { rec, retain } where `retain` is the body that must be stored for the
    * transition to count, or null when the result could not be retained (the
    * record is then already rewritten as failed, and `charged` says a debt may
-   * be owed). Shared by both backends so the money rule is written once.
+   * be owed). `measured` ({ bytes }) is the result's size when a worker has
+   * already read it. Shared by both backends so the money rule is written once.
    */
-  function transition(rec, { status, result, error, statusMessage }) {
+  function transition(rec, { status, result, error, statusMessage }, measured = null) {
     rec.status = status;
     rec.endedAtMs = now();
     if (statusMessage) rec.statusMessage = String(statusMessage).slice(0, 500);
     else delete rec.statusMessage;
+    if (saysNothingTaken(status, result, statusMessage)) rec.nothingTaken = true;
     if (status === "completed") {
       const body = result ?? {};
       let bytes = Infinity;
-      try { bytes = Buffer.byteLength(JSON.stringify(body)); } catch { /* unserialisable: stays Infinity */ }
-      // The route's own ceiling: a job that answers a video or an image keeps
-      // up to its worst case (src/job-result-ceiling.js), never less than the store's.
-      let cap = MAX_RESULT_BYTES;
-      try { cap = Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(rec.slug, MAX_RESULT_BYTES)) || 0); } catch { /* the store's own */ }
+      try { bytes = measured ? measured.bytes : Buffer.byteLength(JSON.stringify(body)); } catch { /* unserialisable: stays Infinity */ }
+      const cap = resultCapOf(rec.slug);
       // The size is kept beside the result, so a sweep after a restart
       // knows it without reading the result (storedResultBytesOf).
       if (bytes <= cap) { rec.result = body; rec.resultBytes = bytes; noteResultSize(rec.taskId, bytes); return { bytes, fits: true }; }
@@ -595,8 +611,17 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     // Every record's state as this process last wrote or swept it, without its
     // result: the live count and the timed prune read this, never the directory.
     const known = new Map(); // id -> state
-    // `refused`: the run's payment was refused (401, 402, 429), so nothing can be owed on it.
-    const stateOf = (meta) => ({ ...meta, error: undefined, refused: meta.status === "failed" && !meta.payment && [401, 402, 429].includes(Number(meta.error?.httpStatus)) });
+    // `refused`: the run's payment was refused (401, 402, 429), so nothing can
+    // be owed on it. A job's error names the status itself, a connector task's
+    // in its JSON-RPC `data` (src/mcp-http.js).
+    // `nothingTaken`: it ended with no answer and its record says nothing was
+    // charged (transition). One that may have been charged (cut off,
+    // canceled, interrupted) is neither.
+    const stateOf = (meta) => {
+      const status = Number(meta.error?.httpStatus ?? meta.error?.data?.httpStatus);
+      const refused = meta.status === "failed" && !meta.payment && [401, 402, 429].includes(status);
+      return { ...meta, error: undefined, refused, nothingTaken: meta.nothingTaken === true && !meta.payment };
+    };
     const FILE_RECORDS_MAX = num(limits.maxRecords, 5000);
     const unlinkRecord = (id) => {
       known.delete(id);
@@ -710,15 +735,20 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     }
     const pruneTimer = setInterval(pruneExpired, 60_000);
     pruneTimer.unref?.();
-    /** Room for one more record: past FILE_RECORDS_MAX the oldest ones
-     *  whose payment was refused go first. Any other record
-     *  never goes before its life ends, so a store full of those refuses. */
+    /** Room for one more record: past FILE_RECORDS_MAX the oldest ones whose
+     *  payment was refused go first, then the oldest that ended with no
+     *  answer and nothing charged, so calls that cost nothing cannot fill the
+     *  store for everyone. Any other record (an answer, one that may have been
+     *  charged, a live run) never goes before its life ends, so a store full
+     *  of those refuses. */
     function makeRoom() {
       if (known.size < FILE_RECORDS_MAX) return true;
       pruneExpired();
-      for (const [id, rec] of known) {
-        if (known.size < FILE_RECORDS_MAX) return true;
-        if (rec.refused) { forgetResultSize(id); unlinkRecord(id); }
+      for (const goes of [(rec) => rec.refused, (rec) => rec.nothingTaken]) {
+        for (const [id, rec] of known) {
+          if (known.size < FILE_RECORDS_MAX) return true;
+          if (goes(rec) && !runs.has(id)) { forgetResultSize(id); unlinkRecord(id); }
+        }
       }
       return known.size < FILE_RECORDS_MAX;
     }
@@ -901,11 +931,15 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       return r.rows[0] ? r.rows[0].body : null;
     };
     const stamp = (rec) => { rec.lastUpdatedAt = new Date(now()).toISOString(); return rec; };
-    const putRow = async (rec) => {
+    const putRow = async (rec, resultJson = null) => {
       // A terminal record never transitions again, so the write is conditional
       // on the status we read: a row another container already closed keeps
       // its own terminal state.
-      const text = JSON.stringify(rec);
+      // `resultJson`: the result's JSON, made by a worker (resultOffThread); the
+      // row is then sent as jsonb's binary form (a version byte, then the
+      // text), so the text is never built or encoded on this thread.
+      const text = resultJson === null ? JSON.stringify(rec)
+        : Buffer.concat([Buffer.from([1]), Buffer.from(`${cleanPgText(JSON.stringify(withoutResult(rec))).slice(0, -1)},"result":`), resultJson, Buffer.from("}")]);
       const r = await stateQuery(
         `INSERT INTO ${T("records")} (collection, id, body) VALUES ($1, $2, $3::jsonb)
          ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()
@@ -915,6 +949,14 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         text.length > MAX_RESULT_BYTES ? { timeoutMs: largeRowTimeoutMs(text.length) } : {},
       );
       return r.rowCount > 0;
+    };
+    /** A large result serialized, sized and cleaned for Postgres in a worker
+     *  (src/json-work.js): 64 MB took 70 to 80 ms of the event loop here.
+     *  Null for a small one, or when the worker could not: it is done in place. */
+    const resultOffThread = async (slug, result) => {
+      if (!(jsonBytesOf(result) >= JSON_WORK_MIN_BYTES)) return null;
+      try { return await jsonWork("result", { result, cap: resultCapOf(slug) }); }
+      catch (e) { log(`[${label}] a ${slug} result was serialized in place: ${String(e?.message || e).slice(0, 120)}`); return null; }
     };
     const delRow = (id) => records.del(collection, id).catch(() => false);
 
@@ -1132,10 +1174,11 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         if (status === "completed" && rec.status !== "completed") reportCharged(rec, 0, receipt, priceUsd, `the task was already ${rec.status}`, onLost);
         return false;
       }
-      const t = transition(rec, { status, result, error, statusMessage });
+      const made = status === "completed" ? await resultOffThread(rec.slug, result ?? {}) : null;
+      const t = transition(rec, { status, result, error, statusMessage }, made);
       let stored = false;
       if (status === "completed") {
-        if (t.fits) { try { stored = await putRow(stamp(rec)); } catch { stored = false; } }
+        if (t.fits) { try { stored = await putRow(stamp(rec), made ? Buffer.from(made.data.buffer, made.data.byteOffset, made.data.byteLength) : null); } catch { stored = false; } }
         if (!stored) {
           markUnretained(rec, receipt);
           try { await putRow(stamp(rec)); } catch { /* the row keeps its last state */ }

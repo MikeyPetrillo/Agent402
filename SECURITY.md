@@ -40,6 +40,9 @@ GitHub Action is pinned to a full commit SHA; the
 container image is pinned by digest and runs as a non-root user; npm packages publish through OIDC
 with provenance. The human-readable version is at https://agent402.tools/security.
 
+Patch targets, the systems that face the internet and the evidence kept for a release are in
+[docs/security-operations.md](docs/security-operations.md).
+
 ## Existing defenses (verify them)
 
 The security model - DNS-pinned SSRF guards with per-request browser

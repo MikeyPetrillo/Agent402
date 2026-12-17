@@ -74,6 +74,9 @@ const REQUIRED = [
   // video model's 4 s silent 720p clip with a first frame, its own row so
   // either input mode reprices by one table edit.
   ["media", "google/veo-3.1-lite:first-frame"],
+  // The lower-priced 480p clip (VIDEOS_CLIP_LITE_COST_KEY): its one model's
+  // 480p silent per-second rate, the only row the route reads.
+  ["media", "x-ai/grok-imagine-video-1.5-lite:silent-second-480p"],
   // The /api/tts backup that is not a /v1/audio/speech link (tts-kit.js);
   // also a model a buyer can name on /v1/audio/speech (speech-additions.js).
   ["speech", "mistralai/voxtral-mini-tts-3-0"],

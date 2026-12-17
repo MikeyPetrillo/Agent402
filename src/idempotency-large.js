@@ -97,6 +97,13 @@ async function digestOfFile(fh, bytes) {
   }
   return h.digest("hex");
 }
+/** A kept file's digest, read once and shared. A read that failed is not kept: the next replay reads again. */
+function digestOnce(kept, fh, bytes) {
+  if (!kept.digest) {
+    const p = kept.digest = digestOfFile(fh, bytes).catch((e) => { if (kept.digest === p) kept.digest = null; throw e; });
+  }
+  return kept.digest;
+}
 /** What one replay holds in memory while it is checked and sent: a slice, never the answer. */
 export const REPLAY_HOLD_BYTES = MB;
 /** The most all replays hold together (one caller's a quarter of it: src/job-read-budget.js). */
@@ -271,7 +278,7 @@ export function withLargeAnswers(store, {
           file = await privateOpenAsync(join(dir, name));
           // Read against its digest once: the file is this process's own and private.
           const kept = files.get(name);
-          const whole = (await file.stat()).size === bytes && (await (kept.digest ||= digestOfFile(file, bytes))) === ref.sha256;
+          const whole = (await file.stat()).size === bytes && (await digestOnce(kept, file, bytes)) === ref.sha256;
           if (!whole) { close(); counts.missing++; return other; }
           counts.read++;
           const handle = largeFileOf(file, bytes, ref.fields, hold.pace());

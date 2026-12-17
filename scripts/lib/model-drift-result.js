@@ -13,6 +13,15 @@
 export const STALE_HIGH_ONLY_EXIT = 3;
 /** The fixed line the guard prints on that result (no id, no number). */
 export const STALE_HIGH_ONLY_MARKER = "guard-result=stale-high-only";
+/** The fixed line naming providers the guard had no input for, so a run that
+ *  checked less than it should never reads as a whole one ("" when none). */
+export const SKIPPED_MARKER = "guard-skipped=";
+export const skippedLine = (names) => (names?.length ? `${SKIPPED_MARKER}${[...new Set(names)].join(",")}` : "");
+/** What the direct upstream's two inputs say: "check", "skip" (neither is set) or "half" (one is missing: a failure). */
+export function directUpstreamInputs(env = process.env) {
+  const set = ["DIRECT_UPSTREAM_URL", "DIRECT_UPSTREAM_MODELS"].filter((k) => String(env[k] || "").trim()).length;
+  return set === 2 ? "check" : set === 0 ? "skip" : "half";
+}
 /** A previous result older than this is not read as the previous run's (two 6-hour intervals plus slack). */
 export const PREVIOUS_MAX_AGE_MS = 13 * 3600_000;
 

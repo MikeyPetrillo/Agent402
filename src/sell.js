@@ -20,6 +20,8 @@ import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
 import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
 import { routerPayChains } from "./tools/route-execute.js";
 import { sponsoredListingsEnabled, ADVERTISING_TERMS_PATH } from "./sponsored-switch.js";
+import { sellerAdsShown } from "./sponsored-switch.js";
+import { sellerAdsSellSection } from "./seller-ads-copy.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 
 // The chains the router can pay an outside seller on, read from route-execute
@@ -90,9 +92,9 @@ const NEW_SELLER_VERDICTS = [
 // render under the visible answer only. While sponsored listings are on
 // (src/sponsored-switch.js) the #earn answer names them, read through the
 // same switch as the ad line; off, it says nothing of ads.
-const faqs = (ads = sponsoredListingsEnabled()) => [
+const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) => [
   { q: "What does it cost to list?", a: "Nothing. Listing is free, with no signup and no review queue, and nothing is deducted from your price: buyers pay your wallet directly." },
-  { id: "earn", q: "How does Agent402 make money?", a: `Never from your sales: a buyer who pays you directly earns us nothing. We earn from our 500+ tools${ads ? ", labeled sponsored listings for tools sold through Agent402 in tool search," : ""} and a disclosed resale spread when our router buys at your full advertised price. ${ads ? "An ad never changes the order of search results, and opting" : "Opting"} out of our buys never changes your ranking; we exclude ourselves from our own leaderboard.`, links: [[`${REPO}/blob/main/src/route-order.js`, "ranking: route-order.js"], [`${REPO}/blob/main/src/ledger-leaderboard.js`, "self-exclusion: ledger-leaderboard.js"], ...(ads ? [[ADVERTISING_TERMS_PATH, "advertising terms"]] : [])] },
+  { id: "earn", q: "How does Agent402 make money?", a: `Never from your sales: a buyer who pays you directly earns us nothing. We earn from our 500+ tools${ads ? ", labeled sponsored listings for tools sold through Agent402 in tool search," : ""}${sellerAds ? `${ads ? "" : ","} labeled ads that sellers buy for their own services,` : ""} and a disclosed resale spread when our router buys at your full advertised price. ${ads || sellerAds ? "An ad never changes the order of search results, and opting" : "Opting"} out of our buys never changes your ranking; we exclude ourselves from our own leaderboard.`, links: [[`${REPO}/blob/main/src/route-order.js`, "ranking: route-order.js"], [`${REPO}/blob/main/src/ledger-leaderboard.js`, "self-exclusion: ledger-leaderboard.js"], ...(ads || sellerAds ? [[ADVERTISING_TERMS_PATH, "advertising terms"]] : [])] },
   { q: "How do agents find my API?", a: "Through the four surfaces above. The router runs a tool from this catalog unless the buyer asks for an outside seller (include: \"external\"), and its ranking order is in the router guide. GET /api/index?seller=<your host> returns its verdict for your origin.", links: [["/guides/smart-order-router", "the router guide"]] },
   { q: "What if my site is not an API?", a: "Use agent402-tollbooth, open MIT middleware for Express, Next.js, Cloudflare Workers, a reverse proxy or WordPress. People browse normally; known bots get a 402 and either pay in USDC or solve a proof-of-work.", links: [["/guides/coinbase-business-get-paid-by-agents", "paid into an exchange business account?"]] },
   { q: "Which chains can I get paid on?", a: `Advertise whichever you support. Agent402 itself accepts ${RAILS.length} rails: ${RAILS_AMP}. ${ROUTER_CHAIN_SENTENCE} With the x402 exact scheme on EVM chains, the facilitator submits the transfer and pays its gas, so neither side needs the native token.` },
@@ -294,7 +296,7 @@ table{border-collapse:collapse;width:100%}
     <table style="font-size:var(--fs-md);"><tbody>${surfacesHtml}</tbody></table>
   </div>${adLine}
 </section>
-
+${sellerAdsSellSection(h2)}
 <section id="new-sellers" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET /api/index?seller=&lt;your host&gt;</code></div>
   ${h2("Listed, then paid")}

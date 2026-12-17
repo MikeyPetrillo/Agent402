@@ -42,7 +42,7 @@ const BODY_TARGET_PAGES = ["/", "/tools", "/tools/image-thumbnail", "/tools/cate
   "/leaderboard", "/revenue", "/docs", "/docs/Paying-with-MPP", "/guides/x402-vs-mpp", "/blog/decide-plans-for-agents",
   "/learn/mpp", "/what-is-x402", "/pricing", "/reports", "/reports/sample/dossier", "/monitors",
   "/sell", "/tollbooth", "/company", "/status", "/start", "/quickstart", "/privacy", "/terms",
-  "/accessibility", "/weather", "/faq", "/free-tools", "/free-tools/aqi-calculator", "/free-tools/x402-payment-tester", "/x402-stats"];
+  "/accessibility", "/weather", "/ai-chat", "/images-and-video", "/faq", "/free-tools", "/free-tools/aqi-calculator", "/free-tools/x402-payment-tester", "/x402-stats"];
 if (/<loc>[^<]*\/decide<\/loc>/.test(await (await fetch(`${BASE}/sitemap.xml`)).text().catch(() => ""))) BODY_TARGET_PAGES.push("/decide");
 
 // In-page helpers, installed once per document.

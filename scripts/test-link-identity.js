@@ -220,6 +220,32 @@ try {
     delete process.env.LINK_IDENTITY_IP_PER_DAY;
     for (const c of [plain, ...held, other1, other2]) await finish(c);
   }
+  // 3c. A token spent before the mark was the decoded token's (2.28.6) is
+  // marked by the digest of its header text: it stays spent, as it was sent
+  // and respelled, and the old mark is only read.
+  {
+    process.env.LINK_IDENTITY_IP_PER_DAY = "20";
+    const ip = newIp();
+    const plain = call(null);
+    await claim(plain, ip);
+    const old = await mint(), unspent = await mint();
+    const probe = call(unspent), p1 = await claim(probe, ip);
+    ok(p1.attested === true, "CONTROL: a token with no mark of either kind claims an attested grant");
+    const like = await spentKeyOf(await L.attestationDigest(unspent));
+    await redis.set(like.replace(await L.attestationDigest(unspent), createHash("sha256").update(old).digest("hex")), "1");
+    const before = (await redis.keys("*fca-aat*")).length;
+    // A bare (unquoted) value was a spelling of its own under the former mark.
+    const std = /"([^"]+)"/.exec(old)[1].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    const bytes = Buffer.from(std, "base64"), read = new Set(await L.formerAttestationDigests(old));
+    const bare = [bytes.toString("base64"), bytes.toString("base64").replace(/=+$/, ""), bytes.toString("base64url")].filter((t) => !read.has(createHash("sha256").update(`PrivateToken token=${t}`).digest("hex")));
+    ok(bare.length === 0, `the marks of the unquoted spellings are read too (missing: ${bare.length})`);
+    const again = [];
+    for (const v of [old, respellings(old)[1], respellings(old)[4]]) again.push((await claim(call(v), ip)).attested === true);
+    ok(again.every((x) => !x), `a token spent under its former mark is not claimed again, as sent or respelled (${again})`);
+    ok((await redis.keys("*fca-aat*")).length === before, "nothing new is kept for it");
+    delete process.env.LINK_IDENTITY_IP_PER_DAY;
+    for (const c of [plain, probe]) await finish(c);
+  }
   // 4. The attested count has its own cap; past it, the ordinary count decides.
   {
     process.env.LINK_IDENTITY_IP_PER_DAY = "1";

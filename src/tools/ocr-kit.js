@@ -27,6 +27,7 @@ import { privateCacheDir } from "../private-cache-dir.js";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { responseOff, responseOnce } from "../response-events.js";
+import { relaysStrangersText } from "./provenance.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -830,6 +831,7 @@ export const OCR_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { const lang = String(i.lang ?? "eng").toLowerCase(); if (!SUPPORTED_LANGS.has(lang)) throw bad(`unsupported lang "${lang}". Supported: ${[...SUPPORTED_LANGS].join(", ")}`); },
     handler: async (i, req) => {
       try { return await readImageText(i, req); } catch (err) {
         if (err?.chargeClaim && typeof err.message === "string") { err.message += notChargedOn(req); delete err.chargeClaim; }
@@ -892,3 +894,6 @@ async function readImageText(i, req) {
     source: "tesseract.js (Tesseract WASM, Apache-2.0)",
   };
 }
+
+// What others wrote (the words in a picture) is marked as data (provenance.js).
+relaysStrangersText(OCR_TOOLS);

@@ -1,5 +1,7 @@
 // The weekly operator scoreboard (operator only; never a public surface).
 // Composes figures other modules already compute, counts and shares only:
+//   buyersByWeek    paying wallets per UTC week, in all and per label
+//                   (src/wallet-labels.js, a private setting)
 //   operators       the week's outside paying wallets resolved to operators on
 //                   public evidence (src/payer-operators.js): operators (an
 //                   upper bound), the share that paid on two or more days,
@@ -64,7 +66,7 @@ export const SCOREBOARD_DEFINITIONS = Object.freeze({
 });
 
 /** One scoreboard answer from its parts (all optional; a part that failed reads null). */
-export function composeScoreboard({ now = Date.now(), ledger = null, funnelWeek = null, operators = null, conversion = null, firstCallAllowance = null, refunds = null, catalogRoutes = null } = {}) {
+export function composeScoreboard({ now = Date.now(), ledger = null, buyersByWeek = null, funnelWeek = null, operators = null, conversion = null, firstCallAllowance = null, refunds = null, catalogRoutes = null } = {}) {
   const conv = conversion ? Object.fromEntries(Object.entries(conversion).map(([a, c]) => [a, {
     probes: c.probes, settled: c.settled, settledPerProbe: c.settledPerProbe, callerConversion: c.callerConversion,
   }])) : null;
@@ -76,6 +78,7 @@ export function composeScoreboard({ now = Date.now(), ledger = null, funnelWeek 
   return {
     generatedAt: new Date(now).toISOString(),
     week: ledger?.week || null,
+    buyersByWeek,
     operators,
     wallets: funnelWeek ? {
       outsidePayingWallets: funnelWeek.outsidePayingWallets, repeatShare: funnelWeek.repeatShare,

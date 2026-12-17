@@ -71,7 +71,7 @@ _setSwhPaceForTest(createSwhPace());
 {
   const { out, seen, err } = await call({ owner: "expressjs", repo: "express" });
   ok(!err, `a repository the archive holds is answered (${err?.message || "ok"})`);
-  ok(JSON.stringify(Object.keys(out).sort()) === JSON.stringify(Object.keys(example).sort()), "the answer has exactly the published example's fields");
+  ok(JSON.stringify(Object.keys(out).sort()) === JSON.stringify([...Object.keys(example), "untrustedContent"].sort()), "the answer has exactly the published example's fields and the marker");
   ok(out.defaultBranch === "master" && out.pushedAt === "2026-11-02T20:15:26.000Z" && out.asOf === "2026-11-29T15:35:14.351Z", `branch, last commit (UTC) and asOf from the archive (${out.defaultBranch}, ${out.pushedAt}, ${out.asOf})`);
   ok(out.license === "MIT" && out.description.startsWith("Fast") && out.homepage === "https://expressjs.com/" && out.version === "5.3.0" && out.language === "JavaScript" && out.topics.join(",") === "api,web,framework", "license (SPDX), description, homepage, version, language and keywords from the archive's metadata");
   const NULLS = ["stars", "forks", "watchers", "openIssues", "languages", "createdAt", "archived", "fork"];

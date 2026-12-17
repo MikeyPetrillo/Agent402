@@ -507,6 +507,52 @@ try {
   } finally { restore(); restorePause(); resetCrtReads(); }
 }
 
+// A log's list is read up to a byte cap, never buffered whole: one past it is
+// that log failing. The second log answers; alone, the call is a 502 after one read.
+{
+  const { CERT_LOG_MAX_BYTES } = await import("../src/tools/network-kit2.js");
+  const MB = 1024 * 1024;
+  const piece = new Uint8Array(MB).fill(32);
+  let sent = 0, reads = 0;
+  const endless = () => { reads++; let n = 0; return new Response(new ReadableStream({ pull(c) { if (n++ >= 80) return c.close(); sent += MB; c.enqueue(piece); } }), { status: 200 }); };
+  const keyWas = process.env.CERTSPOTTER_API_KEY;
+  try {
+    delete process.env.CERTSPOTTER_API_KEY;
+    stub((url) => (isHost(url, "crt.sh") ? Promise.resolve(endless()) : Promise.reject(new Error("unexpected host"))));
+    let err = null;
+    try { await tool.handler({ domain: "example.com" }); } catch (e) { err = e; }
+    ok(err?.statusCode === 502 && /too large to read/.test(err.message) && reads === 1 && sent <= CERT_LOG_MAX_BYTES + 4 * MB, `an 80 MB list is cut at the cap: ${err?.statusCode}, ${Math.round(sent / MB)} MB read in ${reads} read(s)`);
+  } finally { restore(); if (keyWas !== undefined) process.env.CERTSPOTTER_API_KEY = keyWas; }
+}
+
+// A long list is parsed off the event loop (src/json-work.js): 30 MB held it
+// 156 to 226 ms. The answer is the one the same rows give in place.
+{
+  const { gapMeter, bound } = await import("./lib/ours-clock.js");
+  const { jsonWork, jsonWorkState } = await import("../src/json-work.js");
+  const row = (i) => ({ id: i, issuer_ca_id: 1, common_name: `host${i}.example.com`, name_value: `host${i}.example.com\nwww.host${i}.example.com`, not_before: "2026-01-01T00:00:00", not_after: "2026-12-31T00:00:00", issuer_name: "C=US, O=Example, CN=R3", serial_number: (1e6 + (i >> 1)).toString(16) });
+  const bodyOf = (n) => Buffer.from(JSON.stringify(Array.from({ length: n }, (_, i) => row(i))));
+  const long = bodyOf(200_000), maxMs = bound(40, 2.5).ms, short = bodyOf(400);
+  await jsonWork("certs", { bytes: new Uint8Array(Buffer.from("[]")), limit: 1 }); // the thread is up before the timing
+  const ask = async (bytes) => { stub((url) => (isHost(url, "crt.sh") ? Promise.resolve(new Response(bytes, { status: 200 })) : Promise.reject(new Error("unexpected host")))); try { return await tool.handler({ domain: "example.com", limit: 60 }); } finally { restore(); } };
+  const keyWas = process.env.CERTSPOTTER_API_KEY;
+  delete process.env.CERTSPOTTER_API_KEY;
+  try {
+    const before = jsonWorkState().done;
+    const g = gapMeter(2, { lessCollector: true });
+    const a = await ask(long);
+    await new Promise((r) => setTimeout(r, 10));
+    const { worstLessCollector: worst } = g.stop();
+    const b = await ask(short);
+    ok(long.length > 25 * 1024 * 1024 && jsonWorkState().done === before + 1 && worst < maxMs, `a ${Math.round(long.length / 1048576)} MB list is read with no long turn (${worst.toFixed(0)} ms, bound ${maxMs.toFixed(0)})`);
+    ok(a.count === 60 && a.truncated === true && JSON.stringify(a.certs) === JSON.stringify(b.certs) && JSON.stringify(a.subdomains) === JSON.stringify(b.subdomains), "and answers the same certificates, one per serial, as a short list of the same rows");
+    for (const [bytes, want] of [[Buffer.concat([Buffer.from("{}"), Buffer.alloc(2 << 20, 32)]), /other than a list/], [Buffer.alloc(2 << 20, 120), /non-JSON/]]) {
+      let e = null; try { await ask(bytes); } catch (x) { e = x; }
+      ok(e?.statusCode === 502 && want.test(e.message), `a long answer that is no list is still a 502 (${e?.message})`);
+    }
+  } finally { if (keyWas !== undefined) process.env.CERTSPOTTER_API_KEY = keyWas; }
+}
+
 ok(!/via crt\.sh|via certspotter/i.test(tool.description), "description does not attribute every answer to one CT search");
 ok(/`source`/.test(tool.description) && "source" in tool.discovery.output.example, "description and example document the `source` field");
 

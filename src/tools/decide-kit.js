@@ -504,6 +504,25 @@ function defaultRunStopSignal() {
  *  behalf. The field names predate this wording and are kept. */
 export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThroughUsd: what we paid outside sellers for the results we bought for our own account and resold to you. resaleMarginUsd: our margin as the reseller over those sellers' prices (routingFeesUsd: the same figure, a deprecated name kept for one release).";
 
+/** Do a step's params, as written, name a host (a URL in any spelling a URL
+ *  parser takes, a domain, a mailbox, an address)? Text with a web scheme that
+ *  does not parse is read as naming one. */
+export function namesHost(v, depth = 0) {
+  if (typeof v === "string") return v.slice(0, 4096).split(/[\s,;|"'<>()]+/).some(hostWord);
+  return Boolean(v) && typeof v === "object" && depth < 4 && Object.values(v).slice(0, 100).some((x) => namesHost(x, depth + 1));
+}
+function hostWord(word) {
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(word)?.[1].toLowerCase();
+  const web = scheme !== undefined && ["http", "https", "ws", "wss", "ftp"].includes(scheme);
+  try {
+    if (scheme && new URL(word).hostname) return true;
+  } catch { if (web) return true; }
+  if (web) return true;
+  if (/^\[?[0-9a-f:.]*::?[0-9a-f:.]*\]?$/i.test(word) && word.split(":").length > 3) return true; // an IPv6 literal
+  if (/^[\d.,:%+-]*$/.test(word) && !/^\d+(?:\.\d+){3}(?::\d+)?$/.test(word)) return false; // a number, a time
+  try { return /\.[^.\d][^.]+\.?$|^\d+(?:\.\d+){3}$/.test(new URL(`https://${word.replace(/^[a-z]+:|^[\\/]+/i, "")}`).hostname); } catch { return false; }
+}
+
 export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (row) => (await import("../refund-ledger.js")).recordRefundOwed(row), now = () => Date.now(), isOwnTraffic = () => false, isComposite = (slug) => EXPENSIVE_COMPOSITE_SLUGS.has(slug), runBudgetMs = (req) => evmCredentialBudgetMs(req), spendingWalletStatus = async () => (await import("../upstream-buyer-status.js")).upstreamBuyerStatus(), ledgerRetryMs = LEDGER_RETRY_MS, runStopSignal = defaultRunStopSignal, replan = (body, opts) => callService("/internal/replan", body, opts), replanGuard = createReplanGuard() }) {
   // A write after money may have moved: awaited once, then retried and
   // journaled (kind, payload) on local disk before the run answers.
@@ -511,19 +530,30 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
   const finish = (args) => afterSpend(`finish run ${args.runId}`, "finishRun", args, () => ledger.finishRun(args));
   const restore = (token, runId) => afterSpend(`restore credit ${runId}`, "restoreCredit", { token, runId }, () => ledger.restoreCredit(token, runId));
   const settleHold = (runId, holdId, amountUsd) => afterSpend(`${amountUsd > 0 ? "settle" : "drop"} hold ${runId}`, "settleSellerHold", { holdId, amountUsd }, () => ledger.settleSellerHold(holdId, amountUsd));
-  // A re-plan that ran the planner and whose request then ended in a 4xx
-  // (never settled) is counted against the payer (src/decide/replan-guard.js).
+  // A re-plan that ran the planner and whose request then ended in an error
+  // (a 4xx or a 5xx, never settled) is counted against the payer
+  // (src/decide/replan-guard.js), unless the end is proven ours: this server
+  // draining, or its ledger unavailable (a read that threw carries no status;
+  // a step's own internal error, the same shape, is marked and counts), or
+  // every failed step was the tool's or the seller's own failure. A tool of
+  // ours sent to a host the params name is not that: its failure may be that
+  // host's, which the caller chose.
   const replanKey = (req) => payerOf(req) || (req?.ip ? limiterKey(String(req.ip)) : "anonymous");
   return async function executeHandler(input, req) {
-    const mark = { replanRan: false };
+    const mark = { replanRan: false, namedHost: new WeakSet() };
     try {
       return await runExecute(input, req, mark);
     } catch (e) {
       const status = Number(e?.statusCode || e?.status);
-      if (mark.replanRan && status >= 400 && status < 500) {
+      const ours = drainSignal().aborted || mark.ledgerDown === true || (!(status >= 400) && mark.stepDefect !== true);
+      const theirs = status === 502 && Array.isArray(e.steps) && e.steps.some((s) => s.status === "failed") && e.steps.every((s) => s.status !== "failed" || (s.attempts || []).some((a) => a.toolFault === true) && s.attempts.every((a) => (a.toolFault === true && !mark.namedHost.has(a)) || a.skipped));
+      if (mark.replanRan && !ours && !theirs) {
         try { await replanGuard.note(replanKey(req)); } catch { /* a count must never change the answer */ }
       }
       throw e;
+    } finally {
+      // After the count, so the place is never free before it is counted.
+      if (mark.replanPlace) { try { await mark.replanPlace.release(); } catch { /* it lapses with its window */ } }
     }
   };
   async function runExecute(input, req, mark) {
@@ -668,7 +698,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       // assumed is read here and redeemed at booking (a race in between is
       // still refused there).
       await refuseEarly(saved.plan);
-      if (await replanGuard.blocked(replanKey(req))) {
+      const reserved = await replanGuard.reserve(replanKey(req)), place = reserved.place;
+      mark.replanPlace = reserved;
+      if (place === "unpaid") {
         throw Object.assign(bad(`This wallet's recent re-plans (${replanGuard.limit} in the last hour) ended without a run that could be charged, so "replan" is paused for up to an hour.${notChargedOn(req)} Send the same body without "replan" to run the saved plan.`, 429), { retryAfter: 3600 });
       }
       if (creditAssumed > 0 && await ledger.creditAvailableUsd(input.creditToken, d.id, t) + 1e-9 < creditAssumed) {
@@ -677,8 +709,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       const creditMs = runBudgetMs(req);
       const planMs = Math.min(cfg.budgetMs[saved.depth] ?? cfg.budgetMs.plan, Number.isFinite(creditMs) && creditMs > 0 ? creditMs / 2 : Infinity);
       let fresh = null, why = null;
-      mark.replanRan = true;
-      try {
+      if (place === "busy") why = `this wallet's other re-plans are still running (${replanGuard.limit} at once)`;
+      else try {
+        mark.replanRan = true;
         const ans = await replan({ decisionId: saved.id, payer, rail: req?.mppTempoCredential ? "mpp" : "x402", priceUsd: planCharge, synthetic, deadlineAt: Date.now() + planMs }, { timeoutMs: planMs + 1000 });
         if (!Array.isArray(ans?.plan) || !ans.plan.length) why = "no indexed tool covers the task now";
         else if (ans.judged === false) why = "the new plan could not be judged";
@@ -713,6 +746,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // its key) and the credit restored, both conditional on this runId and
     // harmless when neither write landed. A 503, not charged.
     const unbook = async (e) => {
+      mark.ledgerDown = true;
       await finish({ runId, status: "failed", spentUsd: 0, steps: [], now: now() });
       if (input.creditToken) await restore(input.creditToken, runId);
       return Object.assign(bad(`The execution ledger is unavailable.${notChargedOn(req)} Retry shortly.`, 503), { cause: e });
@@ -858,6 +892,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             // is unreliable; only a failure on the tool's side counts against it
             // (a run stopped on our side is neither).
             attempts.push({ id: tool.id, error: stepErrorText(e?.message || e, e?.statusCode || 500).slice(0, 240), status: e?.statusCode || 500, toolFault: e?.runStopped ? false : !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e) });
+            if (namesHost(raw)) mark.namedHost.add(attempts[attempts.length - 1]);
             continue;
           }
         }
@@ -990,9 +1025,11 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       const closed = d.plan.map((p, i) => entries[i]).filter(Boolean).map(({ result, ...r }) => r);
       try { await finish({ runId, status: "failed", spentUsd: pool.spent, steps: closed, now: now() }); } catch { /* the defect is the answer */ }
       if (redeemed && pool.spent === 0 && !mayHaveSpentOutside) { try { await restore(input.creditToken, runId); } catch { /* likewise */ } }
+      mark.stepDefect = true;
       throw defect;
     }
     if (refusedBy && pool.spent === 0 && !mayHaveSpentOutside && okCount === 0) {
+      mark.ledgerDown = true;
       await finish({ runId, status: "failed", spentUsd: 0, steps: [], now: now() });
       if (redeemed) await restore(input.creditToken, runId);
       throw Object.assign(bad(`The execution ledger is unavailable.${notChargedOn(req)} Retry shortly.`, 503), { cause: refusedBy });

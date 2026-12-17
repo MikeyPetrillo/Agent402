@@ -31,6 +31,7 @@ import { allowedModels, assertModelHere } from "../provider-regions.js";
 import { googleCloudOnly, refuseOffGoogleCloud } from "../google-cloud-only.js";
 import { upstreamUserId, quoteTokenCount } from "./llm-gateway-kit.js";
 import { minOf } from "../spread-safe.js";
+import { JEV_PINNED, JEV_NAMED } from "../jev-model.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
 
 // FOUR MODELS, one answer shape. On /v1/judge TypeSafe's Jev answers first,
@@ -98,7 +99,7 @@ export const LIMITS = {
   scoreLevels: 10,              // the API's own maximum
   bodyBytes: Number(process.env.JUDGE_MAX_BODY_BYTES || 16_000),   // the money bound: one token per byte worst case
 };
-const MODELS = new Set([LUNA, DECISION_ONE, GEMINI_DECISION, "jev-latest", "jev-preview"]);
+const MODELS = new Set([LUNA, DECISION_ONE, GEMINI_DECISION, "jev-latest", ...JEV_NAMED, "jev-preview"]);
 // DEADLINES (src/upstream-deadline.js): every backend read keeps its 25 s cap
 // (the measured judgment tail runs to about 30 s) and the whole walk runs
 // under the route's payment-window budget; a read that outlives its cap is a
@@ -179,9 +180,10 @@ export function buildQuestions(questions, { allowBox = false } = {}) {
 
 // "jev-latest" moves when TypeSafe promotes a release, so a paid answer could
 // change model with no comparison on our side. The default backend is pinned
-// to the version we tested; "jev-preview" stays the buyer's explicit opt-in.
-export const JEV_PINNED = (process.env.JEV_MODEL || "jev-1.14.0").trim();
-export const upstreamJevModel = (m) => (m === "jev-preview" ? "jev-preview" : JEV_PINNED);
+// to the version we tested (src/jev-model.js); a version the buyer names
+// (JEV_NAMED) is the version asked, and "jev-preview" stays their opt-in.
+export { JEV_PINNED };
+export const upstreamJevModel = (m) => (m === "jev-preview" || JEV_NAMED.includes(m) ? m : JEV_PINNED);
 // THE SETTLE POINT (src/settle-first.js): each backend call awaits it first,
 // after the request was validated; an armed run settles once, before its
 // first paid judgment call, and a later backend awaits the same outcome.
@@ -192,14 +194,15 @@ async function callJev(body, fetchImpl = fetch) {
 
 // The Jev body with only the model changed, to one of the OpenRouter models.
 // Same error classes as post().
-const openRouterModelOf = (b) => (b === "jev-openrouter" ? jevOpenRouterModel(JEV_PINNED) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : b === "luna-openrouter" ? LUNA_DECISION_MODEL : undefined);
+const openRouterModelOf = (b, model) => (b === "jev-openrouter" ? jevOpenRouterModel(upstreamJevModel(model)) : b === "decision-one" ? decisionOneModel() : b === "gemini" ? GEMINI_DECISION_MODEL : b === "luna-openrouter" ? LUNA_DECISION_MODEL : undefined);
 // `user`: the buyer's keyed digest, as every gateway call carries it.
 async function callOpenRouter(b, body, fetchImpl = fetch, user = null) {
-  assertModelHere(openRouterModelOf(b));
+  const model = openRouterModelOf(b, body.model);
+  assertModelHere(model);
   await settleBeforeUpstream();
-  return askDecisionOne(user ? { ...body, user } : body, { fetchImpl, timeoutMs: TIMEOUT_MS, model: openRouterModelOf(b) });
+  return askDecisionOne(user ? { ...body, user } : body, { fetchImpl, timeoutMs: TIMEOUT_MS, model });
 }
-const openRouterBytes = (b, body) => decisionsRequestBytes(body, openRouterModelOf(b));
+const openRouterBytes = (b, body) => decisionsRequestBytes(body, openRouterModelOf(b, body.model));
 
 async function callLuna(request, fetchImpl = fetch) {
   assertModelHere(LUNA);
@@ -321,7 +324,7 @@ function backends(body, lunaBytes) {
   refuseOffGoogleCloud(body.model); // the buyer named a model this balance cannot reach
   const usable = {
     jev: jevEnabled(),
-    "jev-openrouter": body.model !== "jev-preview" && jevOpenRouterOffered() && jevOpenRouterFits(openRouterBytes("jev-openrouter", body)),
+    "jev-openrouter": body.model !== "jev-preview" && !!jevOpenRouterModel(upstreamJevModel(body.model)) && jevOpenRouterOffered() && jevOpenRouterFits(openRouterBytes("jev-openrouter", body)),
     "decision-one": decisionOneOffered() && decisionOneFits(openRouterBytes("decision-one", body)),
     gemini: !googleCloudOnly(GEMINI_DECISION_MODEL) && geminiDecisionOffered() && geminiDecisionFits(openRouterBytes("gemini", body)),
     "luna-openrouter": lunaOpenRouterOffered() && lunaFits(openRouterBytes("luna-openrouter", body)),
@@ -334,10 +337,12 @@ const nameOf = (b) => (b === "luna" || b === "luna-openrouter" ? LUNA : b === "d
 // The answer's fallback field names a different MODEL only: Jev served over
 // OpenRouter is the model the buyer was first offered.
 const fellBack = (backend, order) => nameOf(backend) !== nameOf(order[0]);
+// What that field says: the Jev version the buyer named, else the first model's name.
+const firstName = (order, model) => (nameOf(order[0]) === "jev-latest" && JEV_NAMED.includes(model) ? model : nameOf(order[0]));
 // The model an OpenRouter answer is named by: the buyer's own enum value, not
 // the dated upstream id the router answers with; Jev over OpenRouter is the
-// pinned version it is.
-const servedName = (b) => (b === "jev-openrouter" ? JEV_PINNED : nameOf(b));
+// version that was asked.
+const servedName = (b, model) => (b === "jev-openrouter" ? upstreamJevModel(model) : nameOf(b));
 
 /** Luna and Decision-1 bill input tokens at their private rates per 1M and
  *  report the count; recorded after every served call into the same meter and
@@ -418,14 +423,14 @@ async function judgeUnderBudget(input, { fetchImpl = fetch, user = null, tier = 
   const { backend, out } = await firstAnswer(order, async (b) => {
     const strict = (answers) => { if (strictProbabilities && Object.values(answers).some((a) => a?.noProbability)) throw unreadable(); return answers; };
     if (b === "jev") { const j = await callJev(body, fetchImpl); return { j, answers: strict(checkJev(j.answers, body)), model: j.model || "jev-latest" }; }
-    if (b !== "luna") { const j = await callOpenRouter(b, body, fetchImpl, user); return { j, answers: strict(checkJev(j.answers, body)), model: servedName(b) }; }
+    if (b !== "luna") { const j = await callOpenRouter(b, body, fetchImpl, user); return { j, answers: strict(checkJev(j.answers, body)), model: servedName(b, body.model) }; }
     const j = await callLuna(request, fetchImpl);
     return { j, answers: strict(fromDecisions(j, body, ids)), model: j.model || LUNA };
   });
   recordJudgeSpend(tier, backend, out);
   return {
     model: out.model,
-    ...(fellBack(backend, order) ? { fallbackFrom: nameOf(order[0]) } : {}),
+    ...(fellBack(backend, order) ? { fallbackFrom: firstName(order, body.model) } : {}),
     // Answers are shaped by the model over the BUYER'S OWN state, so they are
     // returned as-is. The state came from the caller; we add nothing to it.
     answers: out.answers,
@@ -481,7 +486,7 @@ async function judgeUnderBudget(input, { fetchImpl = fetch, user = null, tier = 
 //     tokens are inside the list price.
 //
 // ONE BACKEND. The header is TypeSafe's own, so only Jev direct serves this
-// route (the pinned version; jev-preview is not offered): no fallback leg can
+// route (the pinned version, or the one the buyer names; jev-preview is not offered): no fallback leg can
 // read the same request at the same bound, so a failure is a 503 to retry.
 export const LONG_CONTEXT_HEADER = "TypeSafe-Danger-Zone-Long-Context";
 export const LONG_CONTEXT_TOKENS = 262_144;
@@ -495,7 +500,7 @@ export const LONG_LIMITS = {
 export const LONG_CONTEXT_PARSER_BYTES = 2 * 1024 * 1024;
 export const JUDGE_LONG_ROUTE = "POST /v1/judge/long-context";
 export const JUDGE_LONG_SLUG = "judge-long-context";
-const LONG_MODELS = new Set(["jev-latest"]);
+const LONG_MODELS = new Set(["jev-latest", ...JEV_NAMED]);
 // The estimate's margin over the quote count (see THE PRICE above).
 export const LONG_TOKEN_MARGIN = 1.5;
 const jevLongContextRate = () => upstreamCosts().vendor?.decisions?.jevLongContext ?? null;
@@ -538,7 +543,7 @@ function judgeLongCharge(quote, billed, req) {
 // No default: its one caller, judgeLongUnderBudget, always hands its own.
 async function callJevLong(body, fetchImpl) {
   await settleBeforeUpstream();
-  return post(ENDPOINT, keyOf(), { ...body, model: JEV_PINNED }, fetchImpl, (j) => j?.answers && typeof j.answers === "object", { [LONG_CONTEXT_HEADER]: "true" });
+  return post(ENDPOINT, keyOf(), { ...body, model: upstreamJevModel(body.model) }, fetchImpl, (j) => j?.answers && typeof j.answers === "object", { [LONG_CONTEXT_HEADER]: "true" });
 }
 export function judgeLong(input, opts = {}) {
   return currentBudget() ? judgeLongUnderBudget(input, opts) : withBudget(() => judgeLongUnderBudget(input, opts), handlerBudgetMs(PAYMENT_WINDOW_BUDGET_MS));
@@ -549,7 +554,7 @@ async function judgeLongUnderBudget(input, { fetchImpl = fetch, req = null } = {
   const quote = judgeLongQuote(input);
   const { backend, out } = await firstAnswer(["jev-long-context"], async () => {
     const j = await callJevLong(body, fetchImpl);
-    return { j, answers: checkJev(j.answers, body), model: j.model || JEV_PINNED };
+    return { j, answers: checkJev(j.answers, body), model: j.model || upstreamJevModel(body.model) };
   });
   const billed = out.j.usage?.input_tokens;
   const charge = judgeLongCharge(quote, billed, req);
@@ -723,7 +728,7 @@ export async function decisions(input, { fetchImpl = fetch, user = null } = {}) 
   const { backend, out } = await firstAnswer(order, async (b) => {
     if (b === "luna") { const j = await callLuna(request, fetchImpl); return { j, answers: checkLuna(j.answers, request), model: j.model || LUNA }; }
     const j = b === "jev" ? await callJev(body, fetchImpl) : await callOpenRouter(b, body, fetchImpl, user);
-    return { j, answers: toDecisionsAnswers(checkJev(j.answers, body), request, levels), model: b === "jev" ? j.model || "jev-latest" : servedName(b) };
+    return { j, answers: toDecisionsAnswers(checkJev(j.answers, body), request, levels), model: b === "jev" ? j.model || "jev-latest" : servedName(b, body.model) };
   });
   recordJudgeSpend("decisions", backend, out);
   return {
@@ -752,7 +757,7 @@ export const JUDGE_TOOLS = [{
       required: ["state", "questions"],
       properties: {
         state: { type: ["string", "object", "array"], maxLength: LIMITS.stateChars, description: `The content to judge. Up to ${LIMITS.stateChars} characters.` },
-        model: { type: "string", enum: [...MODELS], description: "Which model answers first; the others are fallbacks. jev-latest is the Jev version we have tested (the answer names it); jev-preview is the newer Jev release, which its maker labels a preview. The Decision-1 models are model-backed judgments, not deterministic. Defaults to jev-latest." },
+        model: { type: "string", enum: [...MODELS], description: "Which model answers first; the others are fallbacks. jev-latest (default) is the Jev version we have tested; a version id asks for that version; jev-preview is its maker's preview alias. All are model-backed, not deterministic." },
         questions: { type: "object", description: "Your own ids mapped to question objects. Each has type (choice/score/noul), instructions, and criteria for choice/score." },
       },
     },
@@ -766,20 +771,20 @@ export const JUDGE_TOOLS = [{
         is_reproducible: { type: "noul", instructions: "Does this report give steps to reproduce the problem?" },
       },
     },
-    // The live answer shape (read from a real call 2026-09-24): score
+    // The live answer shape (read from a real jev-1.16.0 call 2026-12-17): score
     // probabilities are keyed by level INDEX with a legend beside them, not an
     // array, and the model echoes its concrete version.
     output: { example: {
-      model: "jev-1.14.0",
+      model: "jev-1.16.0",
       answers: {
         severity: {
-          type: "score", score: 1.48, confidence: 0.27,
+          type: "score", score: 1.45, confidence: 0.32,
           legend: { 0: "Cosmetic; no impact to functionality", 1: "Broken or degraded feature, but a workaround exists", 2: "Blocking issue; no workaround exists" },
-          probabilities: { 0: 0, 1: 0.52, 2: 0.48 },
+          probabilities: { 0: 0, 1: 0.55, 2: 0.45 },
         },
-        is_reproducible: { type: "noul", noul: 0.3 },
+        is_reproducible: { type: "noul", noul: 0.15 },
       },
-      usage: { input_tokens: 363, output_tokens: 37 },
+      usage: { input_tokens: 356, output_tokens: 37 },
       note: JUDGE_NOTE,
     } },
   },
@@ -837,7 +842,7 @@ export const JUDGE_TOOLS = [{
   slug: JUDGE_LONG_SLUG,
   category: "ai",
   price: "$0.001",
-  description: `The typed judgment of judge over a much larger state: up to ${LONG_LIMITS.stateChars.toLocaleString("en-US")} characters, read in one call with Jev's long context (up to ${LONG_CONTEXT_TOKENS.toLocaleString("en-US")} tokens). Same request and answer: state plus questions (choice, score or noul) keyed by your own ids, up to ${LONG_LIMITS.questions} questions answered over one state. Priced per request at the per-token price, never under the list price: the 402 lists upto first, where you sign a ceiling of one token per byte of the request and are charged the input tokens the model bills (prepaid credits are debited the same); an exact payment pays an estimate from the request's token count with margin. The answer's pricing field gives the tokens estimated, billed and charged. Served by the pinned Jev version only, with no fallback model; Jev gets slower and may be less accurate as a request grows, so judge a short state on judge. Model-backed, not deterministic.`,
+  description: `The typed judgment of judge over a much larger state: up to ${LONG_LIMITS.stateChars.toLocaleString("en-US")} characters, read in one call with Jev's long context (up to ${LONG_CONTEXT_TOKENS.toLocaleString("en-US")} tokens). Same request and answer: state plus questions (choice, score or noul) keyed by your own ids, up to ${LONG_LIMITS.questions} questions answered over one state. Priced per request at the per-token price, never under the list price: the 402 lists upto first, where you sign a ceiling of one token per byte of the request and are charged the input tokens the model bills (prepaid credits are debited the same); an exact payment pays an estimate from the request's token count with margin. The answer's pricing field gives the tokens estimated, billed and charged. Served by Jev only, with no fallback model; Jev gets slower and may be less accurate as a request grows, so judge a short state on judge. Model-backed, not deterministic.`,
   tags: ["ai", "classify", "judgment", "long-context", "documents"],
   // Settles the billed tokens (src/actual-charge.js): upto accepts first, at
   // the ceiling (uptoQuote); exact, Tempo, card and credits at the estimate.
@@ -860,7 +865,7 @@ export const JUDGE_TOOLS = [{
       required: ["state", "questions"],
       properties: {
         state: { type: ["string", "object", "array"], maxLength: LONG_LIMITS.stateChars, description: `The content to judge. Up to ${LONG_LIMITS.stateChars} characters; the request body sent upstream is at most ${LONG_LIMITS.bodyBytes} bytes.` },
-        model: { type: "string", enum: [...LONG_MODELS], description: "jev-latest, the Jev version we have tested (the answer names it). Defaults to jev-latest." },
+        model: { type: "string", enum: [...LONG_MODELS], description: "jev-latest is the Jev version we have tested (the answer names it); a version id asks for that version. Defaults to jev-latest." },
         questions: { type: "object", description: "Your own ids mapped to question objects. Each has type (choice/score/noul), instructions, and criteria for choice/score." },
       },
     },
@@ -871,17 +876,17 @@ export const JUDGE_TOOLS = [{
       },
     },
     output: { example: {
-      model: "jev-1.14.0",
+      model: "jev-1.16.0",
       longContext: true,
       answers: {
         severity: {
-          type: "score", score: 1.48, confidence: 0.27,
+          type: "score", score: 1.43, confidence: 0.36,
           legend: { 0: "Cosmetic; no impact to functionality", 1: "Broken or degraded feature, but a workaround exists", 2: "Blocking issue; no workaround exists" },
-          probabilities: { 0: 0, 1: 0.52, 2: 0.48 },
+          probabilities: { 0: 0, 1: 0.57, 2: 0.43 },
         },
       },
-      usage: { input_tokens: 290, output_tokens: 19 },
-      pricing: { payment: "upto", tokensEstimated: 117, tokensCeiling: 381, tokensBilled: 290, chargedUsd: 0.001 },
+      usage: { input_tokens: 339, output_tokens: 17 },
+      pricing: { payment: "upto", tokensEstimated: 117, tokensCeiling: 381, tokensBilled: 339, chargedUsd: 0.001 },
       note: JUDGE_NOTE,
     } },
   },

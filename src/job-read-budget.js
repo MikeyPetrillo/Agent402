@@ -45,8 +45,9 @@
 //    those keys holds a result, it holds at most a quarter of the budget, so
 //    one party's polls of its own results, from one address or many of one
 //    network, never spend it all; a caller none of whose keys holds anything
-//    is admitted while the budget has room, and past it up to twice it, so
-//    another caller's poll is answered while one party holds its share (as
+//    is admitted while the budget has room, and past it up to half as much
+//    again (JOB_READ_HARD_MULTIPLE; the heap arithmetic is in
+//    src/job-result-ceiling.js), so another caller's poll is answered while one party holds its share (as
 //    src/caller-places.js admits a newcomer). The first read of all is
 //    always admitted, so no result is too large to read.
 //  - a streamed answer (sendJson, sendBase64Span): a long string in the
@@ -58,9 +59,10 @@
 //    back. A 100 MB answer may take up to 30 s + 1,600 s (about 27 minutes),
 //    so a phone link at 1 Mbit/s (about 14 minutes) is never cut off, while a
 //    reader that takes a little now and then cannot hold its place for long.
-//    A reader cut for its pace, or one that closes a poll before taking its
-//    answer, marks its keys (its own key and an address's networks) slow for
-//    JOB_READ_SLOW_MARK_MS (10 minutes): while marked, a new read by those
+//    A reader cut for its pace marks its keys (its own key and an address's
+//    networks) slow for JOB_READ_SLOW_MARK_MS (10 minutes); one that closes a
+//    poll before taking its answer gives its hold back at once and marks its
+//    own keys only, never its neighbors' network: while marked, a new read by those
 //    keys has no grace (the pace counts from its first byte), its hold
 //    counts double toward the share, and it is never admitted past the budget
 //    (the room up to the hard bound is kept for callers that take their
@@ -94,6 +96,9 @@ const maxBytesFromEnv = () => {
   return (Number.isFinite(mb) && mb > 0 ? mb : JOB_READ_MEMORY_DEFAULT_MB) * MB;
 };
 
+/** The hard bound over the budget: a caller holding nothing is admitted past
+ *  the budget up to this many times it. */
+export const JOB_READ_HARD_MULTIPLE = 1.5;
 /** The time a reader has before its pace is held to the minimum. */
 export const JOB_READ_GRACE_MS = 30_000;
 /** The least average pace, in bytes a second since the answer began, a reader keeps once its grace is over. */
@@ -115,7 +120,7 @@ const ANONYMOUS = "anonymous";
  * once; a second call does nothing) or null when the budget cannot hold `n`
  * more now. The first read is always admitted.
  */
-export function createReadBudget({ keysOf = holdKeysOf, maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
+export function createReadBudget({ keysOf = holdKeysOf, maxBytes = maxBytesFromEnv(), hardBytes = Math.floor(JOB_READ_HARD_MULTIPLE * maxBytes), shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
   let held = 0, peak = 0;
   const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0, provisional: 0, loadsTimedOut: 0, loadsPinned: 0 };
   const slowUntil = new Map(); // a key -> when its slow mark ends
@@ -363,6 +368,11 @@ export function jsonBytesOf(value) {
   return n;
 }
 
+/** The bytes a read of finished record `rec` holds: its result's stored size
+ *  (the bytes it takes on the wire, so text past ASCII counts in full), and
+ *  never less than its strings' own lengths. */
+export const resultBytesOf = (rec) => Math.max(Number.isFinite(rec?.resultBytes) ? rec.resultBytes : 0, jsonBytesOf(rec?.result));
+
 /** The 503 a read answers while the budget is spent. */
 export function sendReadBusy(res, body) {
   return res.status(503).set({ "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json(body);
@@ -450,6 +460,27 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
       }
       return p;
     },
+    /**
+     * Read the record under the hold: `sizeOf()` is the size the store knows
+     * (a number, or null: provisional). A size of 0 says the job holds no
+     * result, and a job can finish between that answer and its record's read,
+     * so the record is then read without its result (`loadState`, when the
+     * store has one): a working, unknown or expired job is answered from it,
+     * and one that has finished holds its stored size before its record is
+     * read. `recOf` finds the record in what the two loaders resolve.
+     * Resolves { value }, or { busy: true } when the budget cannot hold it.
+     */
+    async read({ sizeOf: sizeNow, provisionalBytes, load, loadState = null, recOf = (v) => v }) {
+      let size = await sizeNow();
+      if (size === 0 && loadState) {
+        const value = await (id && typeof budget.loadOnce === "function" ? budget.loadOnce(`${id}:state`, loadState) : loadState());
+        const state = recOf(value);
+        if (!state || state === "expired" || state.status === "working") return { value };
+        if (state.status === "completed") size = Number.isFinite(state.resultBytes) ? state.resultBytes : null;
+      }
+      if (!self.reserve(size, provisionalBytes)) return { busy: true };
+      return { value: await self.load(load) };
+    },
     async memo(key, fn) {
       if (!entry) return fn();
       if (!entry.memo.has(key)) {
@@ -462,13 +493,13 @@ export function readHold(budget = jobReadBudget, { id = null, who = null } = {})
     get bytes() { return entry ? entry.bytes : 0; },
     /** The pace this read's answer is written at (readPaceOf): no grace
      *  while the caller's keys are marked slow, and a reader that falls
-     *  under it (or, with `markOnClose`, closes before its answer is
-     *  written) marks them. A media file's ranges pass markOnClose false: a
+     *  under it marks them. With `markOnClose`, one that closes before its
+     *  answer is written marks its own keys, never its network's. A media file's ranges pass markOnClose false: a
      *  player closes them as it seeks. */
     pace(base = {}, { markOnClose = true } = {}) {
       const slow = typeof budget.isSlow === "function" && budget.isSlow(keys);
-      const mark = () => { try { budget.markSlow?.(keys); } catch { /* a mark never fails a read */ } };
-      return { ...base, ...(slow ? { graceMs: 0 } : {}), onCut: mark, ...(markOnClose ? { onClosedEarly: mark } : {}) };
+      const mark = (ks) => () => { try { budget.markSlow?.(ks); } catch { /* a mark never fails a read */ } };
+      return { ...base, ...(slow ? { graceMs: 0 } : {}), onCut: mark(keys), ...(markOnClose ? { onClosedEarly: mark(keys.filter((k) => !k.startsWith("net:"))) } : {}) };
     },
     release() {
       if (done) return;

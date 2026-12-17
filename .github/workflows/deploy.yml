@@ -1110,7 +1110,10 @@ jobs:
       - name: Live visualizer outbound guard and per-address stream cap (services/live, offline)
         run: node services/live/test-guard.js
 
-      - name: Offline suites (13 scripts, one process each)
+      - name: Offline suites (14 scripts, one process each)
+        env:
+          # A private list (scripts/lib/protected-tools.js); unset, that suite says "not checked".
+          PROTECTED_TOOLS_JSON: ${{ secrets.PROTECTED_TOOLS_JSON }}
         run: bash scripts/ci/run-step.sh test-unit-a 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1271,7 +1274,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (41 scripts, one process each)
+      - name: Offline suites (43 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
       - name: Offline suites (63 scripts, one process each)
@@ -1621,7 +1624,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (114 scripts, one process each)
+      - name: Offline suites (116 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1917,7 +1920,7 @@ jobs:
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (54 scripts, one process each)
+      - name: Offline suites (55 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2233,7 +2236,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (305 scripts, one process each)
+      - name: Offline suites (308 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2382,7 +2385,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             AGENT402_SHOW_ROUTER=1 X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (27 scripts, one process each)
+      - name: Offline suites (28 scripts, one process each)
         run: bash scripts/ci/run-step.sh test 1
 
       - name: Previously-orphaned kit suites (offline, no upstream spend)
@@ -2864,7 +2867,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (61 scripts, one process each)
+      - name: Offline suites (63 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 

@@ -23,6 +23,7 @@
 //     one's form type.
 //   describeFilingChanges(prev, next) human-readable lines for the filings in
 //     `next` that were not in `prev` - the body of the alert email.
+import { capByCeiling } from "../run-ceiling.js";
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, reportReasoning, stripLeadingTitle } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, flatName, markdownText, cleanSourceTitle, sourceLine, NAME_MAX_CHARS, nameWithholder, QUOTED_DATA_RULE } from "../report-grounding.js";
@@ -441,7 +442,7 @@ export async function fetchDocText(url, { maxBytes, maxChars, timeoutMs = DOC_TI
   // the read's own timeout starts when the request does.
   const res = await secPaced(() => fetchImpl(u.toString(), {
     headers: { "User-Agent": edgarUserAgent(), Accept: "text/html,application/xhtml+xml,application/xml,text/plain,*/*" },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(capByCeiling(timeoutMs)),
   }));
   if (!res || !res.ok) throw new Error(`EDGAR document HTTP ${res ? res.status : "no-response"}`);
   let bytes = 0, truncated = false, raw = "";
@@ -811,8 +812,8 @@ export const FILING_WATCH_TOOLS = [
     slug: "filing-report",
     category: "llm",
     price: FILING_TIERS["filing-report"].price,
-    description: "Name a US ticker and get one cited, model-backed report on what the company just filed with the SEC: every filing in EDGAR's index for the window (8-K, 10-Q, 10-K, S-1, 424B4, DEF 14A and the rest, minus any form you exclude), the primary documents of the most consequential ones read in full and explained with citations to each one, and what changed versus the prior period where the filing itself says so, with a downloadable filings appendix. Not investment advice. Not cached.",
-    pageSummary: "A cited, model-backed report on what a US company just filed with the SEC. Covers every filing in EDGAR's index for the window, the most consequential primary documents read in full and cited, what changed versus the prior period where the filing says so, and a filings appendix. Not investment advice. Not cached.",
+    description: "Name a US ticker and get one cited, model-backed report on what the company just filed with the SEC: every filing in EDGAR's index for the window (8-K, 10-Q, 10-K, S-1, 424B4, DEF 14A and the rest, minus any form you exclude), the main documents of up to 3 of the most consequential ones read (long ones in part) and explained with citations to each one, and what changed versus the prior period where the filing itself says so, with a downloadable filings appendix. Not investment advice. Not cached.",
+    pageSummary: "A cited, model-backed report on what a US company just filed with the SEC. Covers every filing in EDGAR's index for the window, up to 3 of the main documents read (long ones in part) and cited, what changed versus the prior period where the filing says so, and a filings appendix. Not investment advice. Not cached.",
     tags: ["sec", "edgar", "filings", "8-k", "10-q", "10-k", "s-1", "proxy", "report", "equity", "agentic-finance", "x402", "mpp"],
     discovery: { bodyType: "json", input: { ticker: "AAPL", days: 30 }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
     handler: makeFilingHandler("filing-report"),

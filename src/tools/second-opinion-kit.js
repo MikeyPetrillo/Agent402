@@ -96,7 +96,7 @@ const replyCall = (m, question) => priced(m.model, REPLY_RULES, question, REPLY_
 const ANSWER_CHARS = 900;
 function lengthRule(replies, tries) {
   const text = replies.map((r) => r.text).join(" ");
-  const chars = Math.floor((COMBINED_MAX_TOKENS * 0.5 * text.length) / Math.max(1, countTokens(text)) / (tries + 1));
+  const chars = Math.floor((COMBINED_MAX_TOKENS * 0.5 * text.length) / Math.max(1, countTokens(text, { disallowedSpecial: new Set() })) / (tries + 1));
   return chars < ANSWER_CHARS ? ` Keep the answer under ${chars} characters and the part after ${MARK} under ${Math.ceil(chars / 2)}.` : "";
 }
 const combineCall = (m, question, replies, extra = "") => priced(m.model, COMBINE_RULES + extra,

@@ -82,7 +82,7 @@ export function ledgerIntegrationsPage(baseUrl) {
     <div style="border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);">
       ${platformRows().map((p, i, all) => adapterRow(p, i === all.length - 1)).join("\n      ")}
     </div>
-    ${platformNotices().length ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-3) 0 0;max-width:76ch;">${platformNotices().map(esc).join(" ")}</p>` : ""}
+    ${platformNotices().length ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);line-height:1.6;margin:var(--sp-3) 0 0;max-width:var(--measure);">${platformNotices().map(esc).join(" ")}</p>` : ""}
   </section>
 
   <!-- EXAMPLE -->

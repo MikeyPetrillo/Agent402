@@ -1,7 +1,7 @@
 // Google Analytics wiring (2026-10-01): env-gated, kept off bearer-link pages,
 // consent-defaulted in Europe, ads features off, CSP opened to one host only.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -76,6 +76,22 @@ ok(/googletagmanager\.com\/gtag\/js\?id=/.test(loader), "loader: loads Google's 
   const serverRe = String(BEARER_PAGE_PATH);
   const loaderRe = /var BEARER_PATH = (\/\^.+\/i?);\n\s*if \(BEARER_PATH\.test\(location\.pathname\)\) return;/.exec(loader)?.[1];
   ok(serverRe === loaderRe, `loader: refuses the same bearer paths as the server (${loaderRe})`);
+  // Every copy in the tree, found by its text and not by a list of files, so a
+  // page added to one and missed in another fails here whichever file it is.
+  {
+    const copies = [];
+    const walk = (d) => {
+      for (const e of readdirSync(new URL(`../${d}`, import.meta.url), { withFileTypes: true })) {
+        if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+        if (e.isDirectory()) { walk(`${d}${e.name}/`); continue; }
+        if (!/\.(?:m?js|html)$/.test(e.name)) continue;
+        for (const m of readFileSync(new URL(`../${d}${e.name}`, import.meta.url), "utf8").matchAll(/\/\^\\\/\(r\|m\|.*?\(\\\/\|\$\)\/i?/g)) copies.push([`${d}${e.name}`, m[0]]);
+      }
+    };
+    for (const d of ["src/", "assets/", "services/", "workers/"]) walk(d);
+    const off = copies.filter(([, re]) => re !== serverRe).map(([f]) => f);
+    ok(["src/bearer-paths.js", "assets/js/ga-loader.js", "assets/js/posthog-loader.js", "assets/js/cdn-rum-loader.js"].every((f) => copies.some(([g]) => g === f)) && off.length === 0, `every copy of the bearer-page list is the server's, character for character (${copies.length} copies${off.length ? `; not: ${off.join(", ")}` : ""})`);
+  }
   ok(BEARER_PAGE_PATH.test("/R/cs_1") && BEARER_PAGE_PATH.test("/Answers/a1"), "the bearer list reads a path in any case, as the router matches one");
   ok(/page_location: sentUrl\(location\.href\)/.test(loader) && /page_referrer = sentUrl\(document\.referrer\)/.test(loader) && /\^utm_\[a-z_\]\+\$/.test(loader), "loader: both URLs sent (page_location, page_referrer) drop every query parameter but utm_*");
 }

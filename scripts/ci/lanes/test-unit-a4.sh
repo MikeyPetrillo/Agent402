@@ -74,7 +74,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (114 scripts, one process each)
+# @step 2: Offline suites (116 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -82,6 +82,7 @@ t node scripts/test-cheaper-retry.js
 # Image to video: inputs, SSRF and pixel-bomb refusals, filter 422, parked resend (offline); video lengths, sound, shapes, quotes and failover (offline)
 t node scripts/test-image-animate.js
 t node scripts/test-video-options.js
+t node scripts/test-clip-lite.js
 # Picture input (https URL through the guard, MCP blocks, pixel-bomb and decompression caps) and the image edit route that reads it (offline)
 t node scripts/test-picture-input.js
 # Index openapi-fallback crawl tests (payment-signal gate, Bazaar merge, ranking — offline)
@@ -123,6 +124,8 @@ t node scripts/test-svm-facilitator-split.js
 t node scripts/test-find.js
 # /api/find synonym table: every rule names a catalog word and ranks its tool (offline)
 t node scripts/test-find-synonyms.js
+# The search's meaning leg: the vector file and phrase table, wrong first answers that must stay fixed on all four search surfaces, honest no-match, words alone without the file (booted, offline)
+t node scripts/test-find-meaning.js
 # Reader searches find the article extractor through its aliases, on the real catalog (booted free-mode server)
 t node scripts/test-find-reader-aliases.js
 # Discovery gate: every compute under a deadline, slot released, self-healing in-flight count, perf fields (booted, offline)

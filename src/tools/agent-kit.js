@@ -49,6 +49,8 @@ const clampInt = (v, dflt, min, max) => {
 };
 
 // ---------------------------------------------------------------------------
+// Caller text may spell a control token; it is counted as ordinary text.
+const ORDINARY_TEXT = { disallowedSpecial: new Set() };
 // Token counting / chunking — exact OpenAI BPE via gpt-tokenizer (lazy-loaded,
 // cached for the process). cl100k_base covers gpt-4 / gpt-3.5 / ada-002;
 // o200k_base covers gpt-4o / o-series. These are the de-facto token counts
@@ -160,7 +162,7 @@ export const AGENT_TOOLS = [
     handler: async (i) => {
       const text = cap(need(i, "text"));
       const { enc, encoding } = await getEncoder(i.model || "gpt-4o");
-      return { tokens: enc.encode(text).length, characters: [...text].length, model: i.model || "gpt-4o", encoding };
+      return { tokens: enc.encode(text, ORDINARY_TEXT).length, characters: [...text].length, model: i.model || "gpt-4o", encoding };
     },
   },
   {
@@ -193,7 +195,7 @@ export const AGENT_TOOLS = [
       const chunks = [];
       if (unit === "tokens") {
         const { enc, encoding } = await getEncoder(i.model || "gpt-4o");
-        const toks = enc.encode(text);
+        const toks = enc.encode(text, ORDINARY_TEXT);
         assertChunkPlan(toks.length, size, step, "tokens");
         for (let s = 0; s < toks.length; s += step) {
           chunks.push(enc.decode(toks.slice(s, s + size)));

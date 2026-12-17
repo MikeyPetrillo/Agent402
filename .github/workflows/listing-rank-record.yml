@@ -1,17 +1,24 @@
-# Records where our routes come back in the Bazaar's search for eighteen
-# fixed buyer queries, every week (scripts/bazaar-rank-record.js). The
-# presence check (bazaar-rank.yml) asks only whether a route of ours comes
-# back; this one keeps the positions, privately. The positions are sealed with
-# the Actions secret BAZAAR_RANK_RECORD_KEY, kept between runs in the cache
-# and as a 90-day artifact the operator opens locally; never printed, never
-# in an issue. With no secret nothing is kept or compared and nothing pages.
-# A drop against the kept record opens one issue with fixed text (the run
-# link only); a measured run with no drop closes it.
-name: Listing rank record (weekly)
+# Records where our routes come back in public tool searches for twenty fixed
+# buyer queries, every day (scripts/bazaar-rank-record.js). The presence check
+# (bazaar-rank.yml) asks only whether a route of ours comes back; this one
+# keeps our own positions and nothing else, privately. They are sealed with the
+# Actions secret BAZAAR_RANK_RECORD_KEY, kept between runs in the cache and as
+# a 90-day artifact the operator opens locally; never printed, never in an
+# issue. With no secret nothing is kept or compared and nothing pages.
+# The second search is read only when the Actions secret RANK_SECOND_SEARCH_URL
+# holds its address: set it only once that service's terms, or its written
+# permission, allow an automated read. Only the schedule's first attempt asks
+# it, each query once, so a run by hand or a re-run never adds to the day.
+# Three issues, each with fixed text (the run link only): one while a query we
+# stood in the top five for has been absent two days running, one while a
+# search could not be read three days in a row, one while our own catalog could
+# not be read three days in a row. Each closes when the record no
+# longer says so; a failed read is never a drop.
+name: Listing rank record (daily)
 
 on:
   schedule:
-    - cron: "53 7 * * 1" # Mondays 07:53 UTC
+    - cron: "53 7 * * *" # daily 07:53 UTC
   workflow_dispatch:
 
 permissions:
@@ -26,8 +33,6 @@ jobs:
   record:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    env:
-      TITLE: "Scheduled check needs review: listing-rank-drop"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +51,7 @@ jobs:
         id: record
         env:
           BAZAAR_RANK_RECORD_KEY: ${{ secrets.BAZAAR_RANK_RECORD_KEY }}
+          RANK_SECOND_SEARCH_URL: ${{ secrets.RANK_SECOND_SEARCH_URL }}
         run: |
           mkdir -p .rank-record
           node scripts/bazaar-rank-record.js --prev .rank-record/record.enc --out out
@@ -73,20 +79,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/adopt-issue-titles.js
-      - name: Open or close the one issue
+      - name: Open or close the drop issue
         if: steps.record.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          TITLE: "Scheduled check needs review: listing-rank-drop"
         run: |
-          STATUS=$(cat out/status.txt)
-          DROP=$(cat out/drop.txt)
+          WORD=$(cat out/drop.txt)
           OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
-          if [ "$STATUS" = "measured" ] && [ "$DROP" = "drop" ]; then
-            if [ -n "$OPEN" ]; then
-              gh issue comment "$OPEN" --repo "$GITHUB_REPOSITORY" --body "Still needs review at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-            else
-              node scripts/check-issue.js --title "$TITLE"
-            fi
-          elif [ "$STATUS" = "measured" ] && [ "$DROP" = "none" ] && [ -n "$OPEN" ]; then
+          # An open one is left as it is: a daily comment would say nothing new.
+          if [ "$WORD" = "drop" ] && [ -z "$OPEN" ]; then
+            node scripts/check-issue.js --title "$TITLE"
+          elif [ "$WORD" = "none" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+      - name: Open or close the unread issue
+        if: steps.record.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Scheduled check needs review: listing-rank-unread"
+        run: |
+          WORD=$(cat out/unread.txt)
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          # An open one is left as it is: a daily comment would say nothing new.
+          if [ "$WORD" = "unread" ] && [ -z "$OPEN" ]; then
+            node scripts/check-issue.js --title "$TITLE"
+          elif [ "$WORD" = "none" ] && [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+      - name: Open or close the issue for our own catalog unread
+        if: steps.record.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Scheduled check needs review: listing-rank-catalog"
+        run: |
+          WORD=$(cat out/catalog.txt)
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          # An open one is left as it is: a daily comment would say nothing new.
+          if [ "$WORD" = "unread" ] && [ -z "$OPEN" ]; then
+            node scripts/check-issue.js --title "$TITLE"
+          elif [ "$WORD" = "none" ] && [ -n "$OPEN" ]; then
             gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi

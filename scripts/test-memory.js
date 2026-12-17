@@ -10,7 +10,7 @@ process.env.MEMORY_DB_FILE ||= join(mkdtempSync(join(tmpdir(), "mem-test-")), "a
 const {
   memoryPut, memoryGet, memoryDelete, memoryIncr, memoryCas,
   grant, revoke, listGrants, getLog, remember, recall, forget,
-  sweepMemoryAudit, auditRetentionDays, AUDIT_RETENTION_DEFAULT_DAYS, fnv1a,
+  sweepMemoryAudit, auditRetentionDays, AUDIT_RETENTION_DEFAULT_DAYS, fnv1a, MAX_DOC_META_BYTES,
 } = await import("../src/tools/memory.js");
 
 const rnd = () => "0x" + createHash("sha256").update(Math.random() + "" + Date.now()).digest("hex").slice(0, 40);
@@ -308,6 +308,23 @@ ok("EVM normalized to lowercase", normalizePayerAddress("0x" + "AB".repeat(20)) 
   memoryDelete(R, "again");
   memoryPut(R, "again", "second");
   memoryPut(R, "ttl", "x", { ttlSeconds: 1 });
+  // A note's meta is capped, in bytes, before anything is stored; one kept
+  // before the cap still comes back whole.
+  {
+    const M = rnd(), room = MAX_DOC_META_BYTES - JSON.stringify({ t: "" }).length;
+    const refused = async (meta) => remember(M, "a capped note", meta, { actor: M }).then(() => null, (e) => e);
+    const over = await refused({ t: "x".repeat(room + 1) }), wide = await refused({ t: "\u00e9".repeat(Math.ceil((room + 1) / 2)) });
+    ok("a note whose meta is past the cap is refused with a 400 naming it", over?.statusCode === 400 && /"meta" must serialize to at most 8192 bytes/.test(over.message));
+    ok("the cap counts bytes, not characters", wide?.statusCode === 400);
+    const at = await remember(M, "a capped note", { t: "x".repeat(room) }, { actor: M });
+    ok("control: meta exactly at the cap is stored, and nothing refused was", at.stored === true && (await recall(M, "capped note", 5, { actor: M })).results.length === 1);
+    const { default: Database } = await import("better-sqlite3");
+    const big = { t: "y".repeat(MAX_DOC_META_BYTES * 4) };
+    const db = new Database(process.env.MEMORY_DB_FILE);
+    db.prepare("UPDATE docs SET meta = ? WHERE ns = ? AND id = ?").run(JSON.stringify(big), M, at.id);
+    db.close();
+    ok("a note kept before the cap is read whole", (await recall(M, "capped note", 5, { actor: M })).results[0].meta.t === big.t);
+  }
   const doc = await remember(R, "a note to forget", null);
   forget(R, doc.id);
   const before = getLog(R, R, 1000).entries;
@@ -362,19 +379,38 @@ ok("EVM normalized to lowercase", normalizePayerAddress("0x" + "AB".repeat(20)) 
   ok("a doc's word that opens a query word matches", (await recall(R, "deployments finished", 5, { actor: R })).results.some((r) => /deployment/.test(r.text)));
   let e = null; try { await recall(R, "x".repeat(8193), 5, { actor: R }); } catch (x) { e = x; }
   ok("a query longer than a doc may be is refused", e?.statusCode === 400 && /"query" exceeds/.test(e.message));
+  // A worst case end to end: docs of 64-letter words against a query whose
+  // words have 61 lengths, sharing none. It was one slice and one hash per
+  // query length for every doc word (1.1 s of the loop at 2,000 docs).
+  const { baselineMs } = await import("./lib/ours-clock.js");
+  const W = rnd();
+  const docText = (i) => Array.from({ length: 125 }, (_, j) => `zq${(i * 125 + j).toString(36)}`.padEnd(64, "z")).join(" ");
+  for (let i = 0; i < 600; i++) await remember(W, docText(i), undefined, { actor: W });
+  const lengths = Array.from({ length: 61 }, (_, i) => "y".repeat(i + 4)).join(" ");
+  const query = `${lengths} ${Array.from({ length: 60 }, (_, i) => `y${i.toString(36)}`.padEnd(60, "q")).join(" ")}`;
+  await recall(W, query, 5, { actor: W });
+  const c0 = process.cpuUsage();
+  const none = (await recall(W, query, 5, { actor: W })).results.length;
+  const c = process.cpuUsage(c0), spent = (c.user + c.system) / 1000, bound = Math.max(120, 7 * baselineMs());
+  ok(`a recall over 600 full docs against query words of 61 lengths takes ${spent.toFixed(0)} ms of CPU, under ${bound.toFixed(0)} (${none} results)`, none === 0 && spent < bound);
   const src = (await import("node:fs")).readFileSync(new URL("../src/tools/memory.js", import.meta.url), "utf8");
-  const body = src.slice(src.indexOf("const STEM_MIN"), src.indexOf("/** The doc text read in one"));
-  const stemIndex = new Function(`${body}; return stemIndex;`)();
-  const old = (w, words) => { for (const q of words) { const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
-  const word = () => { let s = ""; const n = 1 + Math.floor(Math.random() * 9); for (let i = 0; i < n; i++) s += "ab"[Math.floor(Math.random() * 2)]; return s; };
-  let differ = 0;
-  for (let i = 0; i < 400; i++) { const q = new Set(Array.from({ length: 6 }, word)), f = stemIndex(q); for (let j = 0; j < 40; j++) { const w = word(); if (!q.has(w) && f(w) !== old(w, q)) differ++; } }
-  ok(`the index answers as the pairwise rule did on 16,000 pairs (${differ} differ)`, differ === 0);
-  const big = new Set(Array.from({ length: 1300 }, (_, i) => `q${i.toString(36).padStart(5, "z")}`)), f = stemIndex(big);
-  const words = Array.from({ length: 300000 }, (_, i) => `w${i.toString(36)}`), t0 = process.cpuUsage().user;
-  for (const w of words) f(w);
-  const ms = (process.cpuUsage().user - t0) / 1000;
-  ok(`300,000 doc words against 1,300 query words take ${ms.toFixed(0)} ms, under 1,500`, ms < 1500);
+  const body = src.slice(src.indexOf("const STEM_MIN"), src.indexOf("/** The stored characters"));
+  const wordMatcher = new Function(`${body}; return wordMatcher;`)();
+  // The pairwise rule: equal, or the shorter (four letters or more) opens the longer.
+  const pair = (w, words) => { for (const q of words) { if (q === w) return true; const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
+  const word = () => { let s = ""; const n = 1 + Math.floor(Math.random() * 9); for (let i = 0; i < n; i++) s += "ab0"[Math.floor(Math.random() * 3)]; return s; };
+  let differ = 0, shared = 0;
+  for (let i = 0; i < 400; i++) {
+    const q = new Set(Array.from({ length: 6 }, word)), f = wordMatcher(q);
+    for (let j = 0; j < 40; j++) {
+      const ws = Array.from({ length: 1 + (j % 4) }, word), want = ws.some((w) => pair(w, q));
+      if (want) shared++;
+      if (f(ws.join(j % 2 ? " " : ", ").toUpperCase()) !== want) differ++;
+    }
+  }
+  ok(`the matcher answers as the pairwise rule does on 16,000 texts (${differ} differ, ${shared} share a word)`, differ === 0 && shared > 1000 && shared < 15000);
+  const long = "a".repeat(70);
+  ok("a word past 64 letters matches itself, its opening and its own longer form, and no other word", [long, long + "b", "a".repeat(64), "aaaa"].every(wordMatcher(new Set([long]))) && !wordMatcher(new Set([long]))("a".repeat(63) + "b"));
 }
 
 const failed = checks.filter(([, c]) => !c);

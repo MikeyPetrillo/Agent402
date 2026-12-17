@@ -13,7 +13,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf, minOf } from "./lib/spread-safe.js";
 import { oursMs } from "./lib/ours-clock.js";
-const { createSellerLoad, revisitIntervalMs, bodyHash, REVISIT_CAP_MS, DAILY_BUDGET, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, landingGate, runAsRegistrant, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS } = await import("../src/seller-load.js");
+const { PREFETCH_CONCURRENCY, createSellerLoad, revisitIntervalMs, bodyHash, REVISIT_CAP_MS, DAILY_BUDGET, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, landingGate, runAsRegistrant, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS } = await import("../src/seller-load.js");
 const { operatorKey } = await import("../src/operator-key.js");
 const { createMemoryLimits } = await import("../src/shared-limits.js");
 const { CRAWL_INTERVAL_MS } = await import("../src/crawl-cadence.js");
@@ -266,6 +266,32 @@ function fresh(opts = {}) {
   }
   const best = minOf(turns);
   ok(best < MAX_TURN_MS, `the prefetch of ${N} origins holds the event loop at most ${best.toFixed(1)} ms in one turn (runs ${turns.map((x) => x.toFixed(1)).join(", ")} ms; limit ${MAX_TURN_MS})`);
+}
+
+// ---- a cycle's prefetch never queues thousands of commands on the shared connection ------
+{
+  // The store as one connection serves it: one command after another, each
+  // 0.05 ms, and a command still waiting past its deadline is a miss, counted
+  // from when it was sent. Another control's read joins the same queue.
+  const N = 4000, DEADLINE = 100, COST = 0.05;
+  let queued = 0, deepest = 0, misses = 0, freeAt = 0;
+  const serve = (value) => {
+    queued++; deepest = Math.max(deepest, queued);
+    const sent = performance.now();
+    freeAt = Math.max(freeAt, sent) + COST;
+    const ahead = freeAt - sent;
+    return new Promise((res) => setTimeout(() => { queued--; if (ahead > DEADLINE) { misses++; res({ ok: false, error: "command timed out" }); } else res(value); }, Math.min(ahead, DEADLINE)));
+  };
+  const store = new Proxy({ mode: "redis" }, { get: (x, k) => (k === "mode" ? "redis" : async () => serve({ ok: true, entries: [], until: 0, value: 0, count: 0, sum: 0 })) });
+  const reader = createSellerLoad({ store, now: () => T0 });
+  const warn = console.warn; console.warn = () => {};
+  const all = reader.prefetch(Array.from({ length: N }, (_, i) => `https://q${i}.example`), { waitMs: 60_000 });
+  await new Promise((r) => setTimeout(r, 20));
+  const other = await store.counterGet();
+  const r = await all;
+  console.warn = warn;
+  ok(r.origins === N && !r.timedOut && misses === 0 && other.ok, `the prefetch of ${N} origins misses no command, and neither does a control that reads beside it (${misses} missed, ${deepest} queued at most)`);
+  ok(deepest <= PREFETCH_CONCURRENCY * 4 + 1, `at most ${PREFETCH_CONCURRENCY} origins' commands wait at once (${deepest})`);
 }
 
 // ---- a shared store that does not answer --------------------------------------------

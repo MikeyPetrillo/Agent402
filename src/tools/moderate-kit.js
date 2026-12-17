@@ -10,8 +10,9 @@
 // models are chat models with another answer shape, so this call stays on
 // api.openai.com, under the same day's ceiling (src/upstream-hard-caps.js).
 
+import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
 import { upstreamErrorDetail } from "./upstream-error-detail.js";
-import { ourKeyRefusedError } from "../upstream-deadline.js";
+import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { assertModelHere } from "../provider-regions.js";
 
 const MODERATION_MODEL = "omni-moderation-latest";
@@ -40,6 +41,7 @@ async function callOpenAI(text) {
 
   let res;
   try {
+    assertBeforeCeiling();
     res = await fetch("https://api.openai.com/v1/moderations", {
       method: "POST",
       headers: {
@@ -47,13 +49,14 @@ async function callOpenAI(text) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ model: MODERATION_MODEL, input: text }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(capByCeiling(15_000)),
     });
   } catch (e) {
+    if (e?.ceilingCut) throw e;
     throw bad(`OpenAI request failed: ${e.message}`, 504);
   }
 
-  const body = await res.text();
+  const body = await readUpstreamBody(res);
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) throw ourKeyRefusedError("Moderation", res.status);
     if (res.status === 429) throw bad("OpenAI rate-limited - retry shortly", 503);
@@ -128,6 +131,7 @@ export const MODERATE_TOOLS = [
         },
       },
     },
+    validateInput,
     handler: async (input) => {
       const { text } = validateInput(input);
       return callOpenAI(text);

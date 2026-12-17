@@ -17,8 +17,13 @@
 // runs. A body the handler cannot read is quoted the list price and refused
 // 400, uncharged. That includes an input the tool's own pre-payment check
 // refuses (src/handler-input.js preValidateInput: its required fields and its
-// pure validateInput): every input is checked before ANY input runs, so one
-// bad input never comes after upstream work that was done for nothing.
+// own validateInput, the very checks its handler starts with, so a batch
+// refuses nothing a direct call serves): every input is checked before ANY
+// input runs. What a tool learns only by reading its source (an unknown
+// ticker, a page that is not there) still fails when the input runs, and
+// stops the batch. A tool whose handler checks its input declares
+// validateInput (scripts/test-batch-kit.js holds the list of those that
+// have nothing to check).
 //
 // WHAT IS CHARGED. A 200 carries every input's answer, complete. Any input
 // that fails fails the call, the way a bundle product does
@@ -224,7 +229,7 @@ function itemInputOf(def, one) {
   const path = String(def.route || "").split(" ").pop() || `/api/${def.slug}`;
   const fake = { method: "POST", path, headers: {}, query: {}, body: one };
   let refusal = null;
-  try { refusal = preValidateInput(def, fake); }
+  try { refusal = preValidateInput(def, fake, { anyThrow: true }); }
   catch (e) { refusal = { body: { error: String(e?.message || "invalid input") } }; }
   if (refusal) return { input: null, refusal: String(refusal.body?.error || "invalid input") };
   return { input: fake.__handlerInput || one, refusal: null };
@@ -305,7 +310,7 @@ const def = {
   // preValidateInput) refuse a body the handler would refuse, every input's
   // own check included, before any payment is taken.
   validateInput: (body) => { readBatch(body); },
-  description: `Run one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. Priced up front from the body: the tool's own list price times the number of inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, the total quoted in the 402 before anything runs. Every input is checked against the tool's own input rules before any input runs. Answered whole: every input's answer in input order, or, when any input fails, one error naming the failed inputs, with no partial answer and no further input started. For tools with one fixed price that answer JSON; tools free through proof of work, priced per request, model-backed or with a lasting effect are called one at a time.`,
+  description: `Run one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. Priced up front from the body: the tool's own list price times the number of inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, the total quoted in the 402 before anything runs. Every input passes the tool's own input checks before any input runs. Answered whole: every input's answer in input order, or, when any input fails, one error naming the failed inputs, with no partial answer and no further input started. For tools with one fixed price that answer JSON; tools free through proof of work, priced per request, model-backed or with a lasting effect are called one at a time.`,
   tags: ["batch", "bulk", "many inputs", "one payment", "jobs"],
   discovery: {
     bodyType: "json",

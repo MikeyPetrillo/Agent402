@@ -402,6 +402,40 @@ const G10 = ["EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "NZD", "SEK", "NOK"];
 const FX_DASH_TTL_MS = 30 * 60 * 1000;
 const FX_DASH_STALE_MS = 24 * 60 * 60 * 1000;
 let fxDashCache = null;
+/** The input checks of world-bank-search, run before payment and before any source is read. */
+function readWorldBankSearchInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" is required');
+  return { q };
+}
+/** The input checks of world-bank-indicator, run before payment and before any source is read. */
+function readWorldBankIndicatorInput(i) {
+  const country = String(i.country ?? "").trim().toUpperCase();
+  const indicator = String(i.indicator ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{2,3}$/.test(country)) throw bad('"country" must be a 2- or 3-letter ISO country code');
+  if (!/^[A-Z0-9.]{3,40}$/.test(indicator)) throw bad('"indicator" must look like a World Bank indicator code (e.g. NY.GDP.MKTP.CD)');
+  return { country, indicator };
+}
+/** The input checks of fx-timeseries, run before payment and before any source is read. */
+function readFxTimeseriesInput(i) {
+  const from = String(i.from ?? "").trim().toUpperCase();
+  const to = String(i.to ?? "").trim().toUpperCase();
+  const startDate = String(i.startDate ?? "").trim();
+  const endDate = String(i.endDate ?? "").trim();
+  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"startDate"/"endDate" must be ISO YYYY-MM-DD');
+  if (endDate < startDate) throw bad('"endDate" must not precede "startDate"');
+  return { from, to, startDate, endDate };
+}
+/** The input checks of fx-historical, run before payment and before any source is read. */
+function readFxHistoricalInput(i) {
+  const from = String(i.from ?? "").trim().toUpperCase();
+  const to = String(i.to ?? "").trim().toUpperCase();
+  const date = String(i.date ?? "").trim();
+  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('"date" must be ISO format YYYY-MM-DD');
+  return { from, to, date };
+}
 
 export const MACRO_TOOLS = [
   {
@@ -548,12 +582,9 @@ export const MACRO_TOOLS = [
       },
       output: { example: { from: "USD", to: "EUR", date: "2024-01-02", rate: 0.9128, source: "ECB via Frankfurter", rateBasis: "inverse of the ECB euro reference rate, computed" } },
     },
+    validateInput: readFxHistoricalInput,
     handler: async (i) => {
-      const from = String(i.from ?? "").trim().toUpperCase();
-      const to = String(i.to ?? "").trim().toUpperCase();
-      const date = String(i.date ?? "").trim();
-      if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw bad('"date" must be ISO format YYYY-MM-DD');
+      const { from, to, date } = readFxHistoricalInput(i);
       // v2 rows through the v1-shape adapter (src/tools/frankfurter.js). An
       // empty answer is the ECB not publishing that pair on or before that
       // date (a non-ECB code, or a date before 1999-01-04), the input's
@@ -589,14 +620,9 @@ export const MACRO_TOOLS = [
       },
       output: { example: { from: "USD", to: "EUR", startDate: "2024-01-02", endDate: "2024-01-31", count: 22, series: [{ date: "2024-01-02", rate: 0.9128 }], rateBasis: "inverse of the ECB euro reference rate, computed" } },
     },
+    validateInput: readFxTimeseriesInput,
     handler: async (i) => {
-      const from = String(i.from ?? "").trim().toUpperCase();
-      const to = String(i.to ?? "").trim().toUpperCase();
-      const startDate = String(i.startDate ?? "").trim();
-      const endDate = String(i.endDate ?? "").trim();
-      if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"startDate"/"endDate" must be ISO YYYY-MM-DD');
-      if (endDate < startDate) throw bad('"endDate" must not precede "startDate"');
+      const { from, to, startDate, endDate } = readFxTimeseriesInput(i);
       let j;
       try {
         j = seriesShape(await getJson(ratesUrl({ base: from, quotes: [to], from: startDate, to: endDate })), from);
@@ -688,11 +714,9 @@ export const MACRO_TOOLS = [
       },
       output: { example: { country: "US", indicator: "NY.GDP.MKTP.CD", indicatorName: "GDP (current US$)", count: 5, series: [{ year: 2022, value: 25462700000000 }] } },
     },
+    validateInput: readWorldBankIndicatorInput,
     handler: async (i, req) => {
-      const country = String(i.country ?? "").trim().toUpperCase();
-      const indicator = String(i.indicator ?? "").trim().toUpperCase();
-      if (!/^[A-Z]{2,3}$/.test(country)) throw bad('"country" must be a 2- or 3-letter ISO country code');
-      if (!/^[A-Z0-9.]{3,40}$/.test(indicator)) throw bad('"indicator" must look like a World Bank indicator code (e.g. NY.GDP.MKTP.CD)');
+      const { country, indicator } = readWorldBankIndicatorInput(i);
       const startYear = Math.min(Math.max(parseInt(i.startYear, 10) || 2018, 1960), 2100);
       const endYear = Math.min(Math.max(parseInt(i.endYear, 10) || worldBankDefaultEndYear(), startYear), 2100);
       const url = `https://api.worldbank.org/v2/country/${country}/indicator/${indicator}?format=json&date=${startYear}:${endYear}&per_page=200`;
@@ -751,9 +775,9 @@ export const MACRO_TOOLS = [
       },
       output: { example: { query: "inflation", count: 5, indicators: [{ code: "FP.CPI.TOTL.ZG", name: "Inflation, consumer prices (annual %)", sourceNote: "Inflation as measured by the consumer price index…" }] } },
     },
+    validateInput: readWorldBankSearchInput,
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" is required');
+      const { q } = readWorldBankSearchInput(i);
       const rows = Math.min(Math.max(parseInt(i.rows, 10) || 5, 1), 20);
       // World Bank's indicator endpoint doesn't support free-text search, so we
       // fetch the curated World Development Indicators source (source=2,
@@ -873,6 +897,22 @@ export function fredCopyrightOf(notes) {
   const owner = (end >= 0 ? rest.slice(0, end) : rest.slice(0, 100)).replace(/[\s,.:;]+$/, "").trim();
   return { owner: owner.length >= 2 && owner.length <= 100 && /[A-Za-z]/.test(owner) ? owner : null };
 }
+/** The input checks of us-macro-series, run before payment and before any source is read. */
+function readUsMacroSeriesInput(i) {
+  const seriesId = String(i.seriesId ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9_]{1,40}$/.test(seriesId)) throw bad('"seriesId" must look like a series ID (e.g. UNRATE, CPIAUCSL)');
+  const startDate = i.startDate ? String(i.startDate).trim() : undefined;
+  const endDate = i.endDate ? String(i.endDate).trim() : undefined;
+  if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw bad('"startDate" must be ISO YYYY-MM-DD');
+  if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"endDate" must be ISO YYYY-MM-DD');
+  const limit = Math.min(Math.max(parseInt(i.limit, 10) || 1000, 1), 100000);
+  const units = i.units ? String(i.units).trim().toLowerCase() : "lin";
+  if (!FRED_UNITS.has(units)) throw bad(`"units" must be one of: ${[...FRED_UNITS].join(", ")}`);
+  const frequency = i.frequency ? String(i.frequency).trim().toLowerCase() : undefined;
+  const freqs = [...US_MACRO_SUPPORTED_FREQ, "wef"];
+  if (frequency && !freqs.includes(frequency)) throw bad(`"frequency" must be one of: ${freqs.join(", ")} (w and wef are weeks ending Friday)`);
+  return { seriesId, startDate, endDate, limit, units, frequency };
+}
 
 MACRO_TOOLS.push(
   {
@@ -899,19 +939,9 @@ MACRO_TOOLS.push(
       },
       output: { example: { seriesId: "GDPC1", count: 4, observations: [{ date: "2024-01-01", value: 23115.975 }], source: "U.S. Bureau of Economic Analysis", sourceSeries: "NIPA A191RX (Table 1.1.6, line 1)", terms: US_MACRO_TERMS.bea } },
     },
+    validateInput: readUsMacroSeriesInput,
     handler: async (i) => {
-      const seriesId = String(i.seriesId ?? "").trim().toUpperCase();
-      if (!/^[A-Z0-9_]{1,40}$/.test(seriesId)) throw bad('"seriesId" must look like a series ID (e.g. UNRATE, CPIAUCSL)');
-      const startDate = i.startDate ? String(i.startDate).trim() : undefined;
-      const endDate = i.endDate ? String(i.endDate).trim() : undefined;
-      if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) throw bad('"startDate" must be ISO YYYY-MM-DD');
-      if (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw bad('"endDate" must be ISO YYYY-MM-DD');
-      const limit = Math.min(Math.max(parseInt(i.limit, 10) || 1000, 1), 100000);
-      const units = i.units ? String(i.units).trim().toLowerCase() : "lin";
-      if (!FRED_UNITS.has(units)) throw bad(`"units" must be one of: ${[...FRED_UNITS].join(", ")}`);
-      const frequency = i.frequency ? String(i.frequency).trim().toLowerCase() : undefined;
-      const freqs = [...US_MACRO_SUPPORTED_FREQ, "wef"];
-      if (frequency && !freqs.includes(frequency)) throw bad(`"frequency" must be one of: ${freqs.join(", ")} (w and wef are weeks ending Friday)`);
+      const { seriesId, startDate, endDate, limit, units, frequency } = readUsMacroSeriesInput(i);
       const out = await usMacroSeries({ seriesId, startDate, endDate, limit, units, frequency });
       if (!out) throw unsupportedSeriesError(seriesId);
       return out;

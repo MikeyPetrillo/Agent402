@@ -54,7 +54,7 @@ import { responseOnce } from "./response-events.js";
 
 export const RETRY_TOKEN_HEADER = "X-Agent402-Retry-Token";
 /** The fixed-price clip routes a retry can be cheaper on (a narrow named list). */
-export const CHEAPER_RETRY_SLUGS = Object.freeze(new Set(["v1-videos-clip", "image-animate-clip", "v1-images-fast", "v1-images-pro"]));
+export const CHEAPER_RETRY_SLUGS = Object.freeze(new Set(["v1-videos-clip", "image-animate-clip", "v1-videos-clip-lite", "v1-images-fast", "v1-images-pro"]));
 export const CHEAPER_RETRY_DEFAULTS = Object.freeze({ discountBps: 2000, windowMs: 15 * 60_000, maxChain: 2 });
 export const CHEAPER_RETRY_MAX_BPS = 5000;
 /** The most of a discounted price our worst-case upstream cost may take. */

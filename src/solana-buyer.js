@@ -16,6 +16,7 @@
 // nobody pays is not routable, whatever a registry says.
 
 import { defaultSolanaRpcs } from "./rpc-terms.js";
+import { readJsonCapped } from "./capped-body.js";
 import { disableVendorSpendControls } from "./x402-spend-controls.js";
 import { assertSigningAllowed } from "./signing-halt.js";
 import { OUR_SOLANA_WALLETS } from "./revenue-live.js";
@@ -78,7 +79,7 @@ async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6000 } =
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`Solana RPC HTTP ${res.status}`);
-  const body = await res.json();
+  const body = await readJsonCapped(res);
   if (body.error) throw new Error(`Solana RPC error: ${String(body.error.message || body.error.code).slice(0, 120)}`);
   return body.result;
 }

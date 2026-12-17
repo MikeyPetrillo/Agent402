@@ -218,12 +218,15 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     // kept-answer stores' key lists of 2.28.0 (removed: src/x402-index.js
     // keptAnswers) were allocated at import and read 119 MB there; a planted
     // 150 bytes a tool reads 403 MB of fixture, and the unpacked postings 392.
+    // Measured 2026-12-17: import 116 MB, 1.6 MB of it this release's own new
+    // code and phrase tables (0.3 MB of source in 11 new modules) and no store
+    // made at import; a block like the 2.28.0 one (12 MB) still fails.
     await x._internSettledForTests(); await x.servePrewarmIdle();
     gc(); gc();
     const heapMb = process.memoryUsage().heapUsed / 1048576;
     const { tools } = x.indexMemoryFigures();
     const importMb = heapAfterImportMb - heapBeforeFixtureMb, fixtureMb = heapMb - heapAfterImportMb;
-    const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 115);
+    const IMPORT_MB = Number(process.env.OFFLOAD_IMPORT_MB || 120);
     const PER_TOOL_KB = Number(process.env.OFFLOAD_PER_TOOL_KB || 3.35), ALLOWANCE_MB = 12;
     const boundMb = (tools * PER_TOOL_KB) / 1024 + ALLOWANCE_MB;
     ok(importMb < IMPORT_MB, `importing the index adds ${importMb.toFixed(0)} MB (its modules and import-time state), under ${IMPORT_MB} MB`);

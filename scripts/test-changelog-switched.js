@@ -35,7 +35,7 @@ const { upstreamKeyEnabled, upstreamKeyAnyTool, UPSTREAM_KEY_TOOLS } = await imp
 const { jobNotifyEnabled } = await import("../src/job-notify.js");
 const cashcat = await import("../src/cashcat-accept.js");
 const { contractorReportEnabled } = await import("../src/contractor-report-switch.js");
-const { sponsoredListingsEnabled } = await import("../src/sponsored-switch.js");
+const { sponsoredListingsEnabled, sellerAdsShown } = await import("../src/sponsored-switch.js");
 const { burnEnabled } = await import("../src/tools/video-join-kit.js");
 const { formInboxOffered } = await import("../src/form-inbox-copy.js");
 const { batchJobsEnabled } = await import("../src/tools/batch-kit.js");
@@ -60,6 +60,8 @@ const SWITCHED = [
   { route: "contractor-report", env: "CONTRACTOR_REPORT", on: "on", fn: contractorReportEnabled },
   // Sponsored listings (src/sponsored-listing.js): off unless SPONSORED_LISTINGS=on exactly.
   { route: "/sponsored", env: "SPONSORED_LISTINGS", on: "on", fn: sponsoredListingsEnabled, offs: [undefined, "", "off", "yes", "ON"] },
+  // Seller ads (src/sponsored-switch.js): off unless SELLER_ADS=on.
+  { route: "/sell/ads", env: "SELLER_ADS", on: "on", fn: sellerAdsShown, offs: [undefined, "", "off", "yes"] },
   // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
   // Form inboxes (src/form-inbox-switch.js): the switch with its key, sold only while credits are on sale.
   { route: "form-inbox", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off", "yes", "ON", "closing"] },

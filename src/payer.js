@@ -1,4 +1,4 @@
-import { decodePaymentHeader } from "./payment-header.js";
+import { decodePaymentHeader, canonicalNonce } from "./payment-header.js";
 import { canonicalEip3009Nonce } from "./payment-nonce-shape.js";
 
 /**
@@ -163,11 +163,17 @@ export function paymentNonceIdentityOf(req) {
     // One spelling per nonce (src/payment-nonce-shape.js): a 32-byte hex
     // nonce in lower case. Any other spelling is refused before verify, and
     // keeps the form it was sent in until then.
-    const nonce = p2 && typeof p2 === "object" ? raw : (canonicalEip3009Nonce(raw) || raw.toLowerCase());
+    // A Permit2 nonce is a number the contract consumes, so "7" and "007" are
+    // one nonce: the same decimal form the replay guard keys on.
+    const nonce = p2 && typeof p2 === "object" ? canonicalNonce(raw) : (canonicalEip3009Nonce(raw) || raw.toLowerCase());
     // v2 carries the network on `accepted`; v1 at the top level (see paymentSchemeOf).
     const network = payload?.accepted?.network ?? payload?.network ?? payload?.payload?.network;
     if (typeof network !== "string" || !network) return null;
-    return { network: network.toLowerCase(), from, nonce: nonce.toLowerCase() };
+    const out = { network: network.toLowerCase(), from, nonce: nonce.toLowerCase() };
+    // Keys stored before the Permit2 nonce had one form hold it as it was sent:
+    // named here only when that differs, so a reader can still find them.
+    if (raw.toLowerCase() !== out.nonce) out.nonceAsSent = raw.toLowerCase();
+    return out;
   } catch {
     return null;
   }

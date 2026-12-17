@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import { load as yamlLoad } from "js-yaml";
 import { childJson } from "./lib/child-json.js";
 import { noteOwnedPrice, staleHighRows, gradeOverWindow, describeHeld, STALE_HIGH_WINDOW_DAYS, OWNED_HISTORY_MAX_READS } from "./lib/cost-row-drift.js";
-import { guardExitCode, resultWord, previousWord, pageDecision, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER, PREVIOUS_MAX_AGE_MS } from "./lib/model-drift-result.js";
+import { guardExitCode, resultWord, previousWord, pageDecision, STALE_HIGH_ONLY_EXIT, STALE_HIGH_ONLY_MARKER, PREVIOUS_MAX_AGE_MS, skippedLine, directUpstreamInputs } from "./lib/model-drift-result.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0, fail = 0;
@@ -194,6 +194,27 @@ const runIssueStep = ({ result, decision, open }) => {
   ok(hRestore >= 0 && hRestore < guardAt && hSave > guardAt && steps[hSave]?.if === "always()" && steps[hRestore]?.["continue-on-error"] === true && steps[hSave]?.["continue-on-error"] === true, "the price history is restored before the guard and saved after it, whatever the guard did");
   ok(steps[hRestore]?.with?.["restore-keys"] === "model-drift-owned-" && /^model-drift-owned-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}$/.test(steps[hRestore]?.with?.key || "") && steps[hSave]?.with?.key === steps[hRestore]?.with?.key, "the history is saved under a per-run key and restored by its prefix");
   ok(steps[guardAt]?.env?.MODEL_DRIFT_OWNED_HISTORY === ".model-drift-owned.json", "the guard step names the history file");
+}
+
+// 5. A provider with no input is named in the result, never passed over.
+{
+  ok(directUpstreamInputs({}) === "skip" && directUpstreamInputs({ DIRECT_UPSTREAM_URL: " " }) === "skip" && directUpstreamInputs({ DIRECT_UPSTREAM_URL: "u", DIRECT_UPSTREAM_MODELS: "m" }) === "check", "with neither input the direct upstream is not checked, with both it is");
+  ok(directUpstreamInputs({ DIRECT_UPSTREAM_URL: "u" }) === "half" && directUpstreamInputs({ DIRECT_UPSTREAM_MODELS: "m" }) === "half" && /inputs === "half"\) ok\(false, /.test(guard), "one input without the other fails the guard");
+  ok(skippedLine([]) === "" && skippedLine(["direct-upstream"]) === "guard-skipped=direct-upstream", "the result line names the provider");
+  ok(/failed\$\{skippedProviders\.length \? `; not checked: /.test(guard) && /console\.log\(skippedLine\(skippedProviders\)\)/.test(guard) && /skippedProviders\.push\("direct-upstream"\)/.test(guard), "the guard's last line and its marker carry it");
+  // The guard step, run in bash with a stub node that prints a guard's log.
+  const step = yamlLoad(readFileSync(join(ROOT, ".github/workflows/model-drift.yml"), "utf8")).jobs["model-drift"].steps.find((s) => s.id === "guard");
+  const runStep = (log) => {
+    const dir = mkdtempSync(join(tmpdir(), "drift-skip-"));
+    writeFileSync(join(dir, "node"), `#!/bin/sh\ncat <<'EOF'\n${log}\nEOF\n`); chmodSync(join(dir, "node"), 0o755);
+    for (const f of ["out", "sum"]) writeFileSync(join(dir, f), "");
+    const r = spawnSync("bash", ["-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, REDACT_RATES: "", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "sum") } });
+    return { out: r.stdout, sum: readFileSync(join(dir, "sum"), "utf8"), exit: readFileSync(join(dir, "out"), "utf8") };
+  };
+  const s = runStep(`5 passed, 0 failed; not checked: direct-upstream\n${skippedLine(["direct-upstream"])}`);
+  ok(/::warning title=Provider not checked::direct-upstream/.test(s.out) && /Not checked:\*\* direct-upstream/.test(s.sum) && /^exit=0$/m.test(s.exit), `the run's page and a warning name a provider that was not checked (${s.sum.trim()})`);
+  const all = runStep("5 passed, 0 failed");
+  ok(!/::warning/.test(all.out) && all.sum === "", "control: a run that checked every provider says nothing");
 }
 
 console.log(`\ntest-model-drift-hold: ${pass} passed, ${fail} failed`);

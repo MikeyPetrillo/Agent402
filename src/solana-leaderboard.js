@@ -41,6 +41,7 @@
 // from the newest saved cursors (its own or the other container's), and a read
 // that fails the same way scan after scan is skipped visibly instead of
 // holding that payTo's history open forever.
+import { maxOf } from "./spread-safe.js";
 import { runHeavy, heavyCheckpoint } from "./heavy-turns.js";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased, leaseStillHeld } from "./state-db.js";
@@ -81,6 +82,21 @@ const SIG_PAGE = 1000;
 // cursor moving with each fold, so a backlog longer than one run can read is
 // taken over several runs instead of being read again from the start by each.
 export const FRESH_FOLD_TX = 100;
+// ONE BUSY PAYTO NEVER HOLDS THE BOARD. On 2026-12-15 a payTo began taking
+// about 25,000 payments a day. Its new payments were read oldest first, with
+// no bound, at less than the rate they arrived, so its cursor fell past what
+// the public node keeps (about 34 hours): every read from there on was
+// answered null by the public lane and served by the keyed one, no run ended
+// it, and the payTos listed after it were not read at all. So:
+//   - a payTo's new payments take at most PAYTO_TX_PER_RUN reads a run; its row
+//     is published with what is folded, marked `behind`, no window complete,
+//     and follow-up runs read only the payTos still behind;
+//   - a backlog is read from RECENT_MS ago on, where the public lane still
+//     answers, and the part older than that is set aside as a gap, filled
+//     GAP_TX_PER_RUN reads a run (the windows it touches are not complete).
+export const PAYTO_TX_PER_RUN = 2_000;
+export const RECENT_MS = 24 * 3_600_000;
+export const GAP_TX_PER_RUN = 250;
 const STALE_MS = 3 * REFRESH_MS;
 // How often a running scan saves its cursors (0 = after every payTo).
 const CHECKPOINT_MS = process.env.SOLANA_LB_CHECKPOINT_MS != null ? Math.max(0, Number(process.env.SOLANA_LB_CHECKPOINT_MS) || 0) : 5 * 60_000;
@@ -176,10 +192,11 @@ function mergeHours(into, from) {
  * stops before its next transaction read, folds nothing it has not finished,
  * and answers with `cut: true` (the folds made so far and their cursors stay).
  */
-export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windowMs = 168 * 3600e3, now = Date.now(), noAccountRecheckMs = NO_ACCOUNT_RECHECK_MS, txConcurrency = TX_CONCURRENCY, budget = { left: BACKFILL_TX_PER_CYCLE }, backfillDays = BACKFILL_DAYS, scanId = null, stuckScans = STUCK_READ_SCANS, signal = null, freshFoldTx = FRESH_FOLD_TX } = {}) {
+export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windowMs = 168 * 3600e3, now = Date.now(), noAccountRecheckMs = NO_ACCOUNT_RECHECK_MS, txConcurrency = TX_CONCURRENCY, budget = { left: BACKFILL_TX_PER_CYCLE }, backfillDays = BACKFILL_DAYS, scanId = null, stuckScans = STUCK_READ_SCANS, signal = null, freshFoldTx = FRESH_FOLD_TX, freshMax = PAYTO_TX_PER_RUN, recentMs = RECENT_MS, gapMax = GAP_TX_PER_RUN } = {}) {
   let rpcCalls = 0, txReads = 0;
   const cut = () => !!signal?.aborted;
-  const call = async (m, p) => { rpcCalls++; return rpc(m, p); };
+  const call = async (m, p, per) => { rpcCalls++; return per ? rpc(m, p, per) : rpc(m, p); };
+  let behind = 0; // new payments this read left for the next run
   const nowSec = Math.floor(now / 1000);
   // State from the capped design (an event list) is dropped and re-read.
   if (st.v !== STATE_VERSION) { for (const k of Object.keys(st)) if (k !== "ata" && k !== "ataCheckedAt") delete st[k]; st.v = STATE_VERSION; }
@@ -190,8 +207,11 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
   const finish = () => {
     const retainFrom = Math.floor((nowSec - RETAIN_DAYS * 86400) / 3600);
     for (const k of Object.keys(st.hours)) if (Number(k) < retainFrom) delete st.hours[k];
-    const coveredFrom = st.ata === null ? 0 : (st.bfDone ? st.bfFrom : (st.bfOldest ?? nowSec));
+    const gapTo = Math.max(0, maxOf((st.gaps || []).map((g) => Number(g.to) || 0)));
+    const coveredFrom = st.ata === null ? 0 : Math.max(gapTo, st.bfDone ? st.bfFrom : (st.bfOldest ?? nowSec));
     const windows = summarizeHours(st.hours, { now, coveredFrom });
+    // The newest payments are the ones missing: no window is whole.
+    if (behind) for (const w of Object.values(windows)) w.complete = false;
     // The gate window (7 days by default) stays on `credits`/`payers`, which
     // the router's evidence and the pay-time primer read.
     const gate = (() => {
@@ -200,7 +220,7 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
       for (const [k, b] of Object.entries(st.hours)) if (Number(k) >= fromHour) { n += b.n; for (const x of b.f) f.add(x); }
       return { n, f: f.size };
     })();
-    return { credits: gate.n, payers: gate.f, windows, backfilling: st.ata !== null && !st.bfDone, coveredFrom, skipped: st.skipped, truncated: false, read: txReads, rpcCalls };
+    return { credits: gate.n, payers: gate.f, windows, backfilling: st.ata !== null && (!st.bfDone || behind > 0 || !!st.gaps?.length), behind, gaps: st.gaps?.length || 0, coveredFrom, skipped: st.skipped, truncated: false, read: txReads, rpcCalls };
   };
 
   if (!st.ata) {
@@ -222,8 +242,9 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
       // running after its batch failed would mark `st` during the next scan.
       const settled = await Promise.allSettled(chunk.map(async (s) => {
         const args = [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }];
+        const per = Number(s.blockTime) > 0 ? { blockTime: Number(s.blockTime) } : undefined;
         let tx;
-        try { tx = await call("getTransaction", args); }
+        try { tx = await call("getTransaction", args, per); }
         catch (e0) {
           // The keyed lane's background share is spent and the public lane
           // did not serve: nothing is wrong with this transaction. The batch
@@ -232,7 +253,7 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
           if (e0?.backgroundBudgetSpent) throw e0;
           // One retry; a second failure fails the batch, unless this read has
           // now failed in `stuckScans` scans: then it is skipped like a null.
-          try { tx = await call("getTransaction", args); }
+          try { tx = await call("getTransaction", args, per); }
           catch (e) {
             if (e?.backgroundBudgetSpent) throw e;
             const stuck = (st.stuck ||= {});
@@ -290,8 +311,20 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
       if (cut()) return { ...finish(), cut: true };
       before = page[page.length - 1].signature;
     }
-    for (let end = fresh.length; end > 0; end -= freshFoldTx) {
+    // A backlog reaching past what the public lane keeps: from RECENT_MS ago on
+    // it is read now, the older part becomes a gap. The cursor and the gap move
+    // in one turn, so every payment belongs to exactly one of them.
+    const recentFrom = nowSec - Math.floor(recentMs / 1000);
+    const cutAt = fresh.findIndex((s) => Number(s.blockTime || nowSec) < recentFrom);
+    if (cutAt > 0 && fresh.length - cutAt > freshFoldTx) {
+      (st.gaps ||= []).push({ until: st.lastSig, before: fresh[cutAt - 1].signature, to: Number(fresh[cutAt - 1].blockTime) || nowSec });
+      st.lastSig = fresh[cutAt].signature;
+      fresh.length = cutAt;
+    }
+    for (let end = fresh.length, read = 0; end > 0; end -= freshFoldTx) {
+      if (read >= freshMax) { behind = end; return finish(); }
       const batch = fresh.slice(Math.max(0, end - freshFoldTx), end);
+      read += batch.length;
       const delta = {};
       if (!(await readTxs(batch, delta))) return { ...finish(), cut: true };
       mergeHours(st.hours, delta);
@@ -317,6 +350,26 @@ export async function readPayToIncremental(payTo, st, { rpc, creditFromTx, windo
     const oldest = inRange.length ? Number(inRange[inRange.length - 1].blockTime || nowSec) : null;
     if (oldest != null) st.bfOldest = Math.min(st.bfOldest ?? nowSec, oldest);
     if (page.length < params.limit || inRange.length < page.length) { st.bfDone = true; break; }
+  }
+
+  // 3. GAPS set aside above, newest first, a page folded at a time. The public
+  // lane no longer holds these, so they take the keyed lane's background share;
+  // with it spent the row stands as read and the next run goes on.
+  const retainFrom = nowSec - RETAIN_DAYS * 86400;
+  for (let left = gapMax; left > 0 && st.gaps?.length;) {
+    if (cut()) return { ...finish(), cut: true };
+    const gap = st.gaps[st.gaps.length - 1];
+    const limit = Math.min(SIG_PAGE, left);
+    const page = (await call("getSignaturesForAddress", [st.ata, { limit, before: gap.before, until: gap.until }])) || [];
+    const inRange = page.filter((s) => Number(s.blockTime || 0) >= retainFrom);
+    const delta = {};
+    try { if (!(await readTxs(inRange, delta))) return { ...finish(), cut: true }; }
+    catch (e) { if (e?.backgroundBudgetSpent) break; throw e; }
+    left -= Math.max(1, inRange.length);
+    mergeHours(st.hours, delta);
+    if (page.length < limit || inRange.length < page.length) { st.gaps.pop(); if (!st.gaps.length) delete st.gaps; continue; }
+    gap.before = page[page.length - 1].signature;
+    gap.to = Number(page[page.length - 1].blockTime) || gap.to;
   }
   return finish();
 }
@@ -394,7 +447,7 @@ export async function scanSolanaSellers(payTos, { readFn, concurrency = CONCURRE
         // its first recorded day (columnFill caught it) and would have been
         // null in every historical row after that, permanently, because a
         // snapshot of a past day cannot be rewritten.
-        rows.push({ payTo, origins: [...origins].sort(), verifiedOrigins, credits: Number(r?.credits) || 0, payers: Number(r?.payers) || 0, truncated: !!r?.truncated, ...(r?.windows ? { windows: r.windows, backfilling: !!r.backfilling, coveredFrom: r.coveredFrom ? new Date(r.coveredFrom * 1000).toISOString() : null, skippedTx: Number(r.skipped) || 0 } : {}), stale: false, at: Date.now() });
+        rows.push({ payTo, origins: [...origins].sort(), verifiedOrigins, credits: Number(r?.credits) || 0, payers: Number(r?.payers) || 0, truncated: !!r?.truncated, ...(r?.windows ? { windows: r.windows, backfilling: !!r.backfilling, coveredFrom: r.coveredFrom ? new Date(r.coveredFrom * 1000).toISOString() : null, skippedTx: Number(r.skipped) || 0 } : {}), ...(r?.behind > 0 ? { behind: Number(r.behind) } : {}), ...(r?.gaps > 0 ? { gaps: Number(r.gaps) } : {}), stale: false, at: Date.now() });
       } catch (e) {
         errors++;
         const prev = prevBy.get(payTo);
@@ -487,6 +540,7 @@ export function getSolanaLeaderboardSnapshot({ self = null, now = Date.now(), wi
       callsSettled: "deprecated alias of inboundTransfers (same value); these are transfers, not proven tool calls",
       totalUsd: "USDC received in the selected window",
       uniqueBuyers: "distinct wallets whose USDC paid in the selected window",
+      behind: "new transfers of this row not read yet: its figures are a floor and no window is complete",
     },
     window: win,
     windows: Object.keys(SOLANA_WINDOWS),
@@ -634,9 +688,16 @@ export const SOLANA_LB_RUN_MAX_MS = SOLANA_LB_LEASE_TTL_MS;
 // SOLANA_LB_PASS_MAX_AGE_MS is dropped and a new one starts.
 export const SOLANA_LB_PASS_MAX_AGE_MS = 12 * 3_600_000;
 export const SOLANA_LB_CONTINUE_AFTER_MS = 30 * 60_000;
+// A FOLLOW-UP PASS. A published board can carry payTos still behind (see ONE
+// BUSY PAYTO). Its other rows stand as an open pass marked `follow`, so the
+// continuation reads only the payTos behind and publishes the board again with
+// its own scan time. A slot's run starts a full pass over everything instead.
+const followRows = (rows) => (rows || []).filter((r) => !(r.behind > 0) && !(r.gaps > 0));
+const isFollow = (b) => b?.pass?.follow === true;
 /** The open pass's rows by payTo, or null when there is none to resume. */
-function openPassRows(now = Date.now()) {
+function openPassRows(now = Date.now(), fullPass = false) {
   const p = current.pass;
+  if (fullPass && p?.follow) return null;
   if (!p || typeof p !== "object" || !Array.isArray(p.rows) || !(Number(p.startedAt) > 0) || now - Number(p.startedAt) >= SOLANA_LB_PASS_MAX_AGE_MS) return null;
   return new Map(p.rows.filter((r) => r && typeof r.payTo === "string").map((r) => [r.payTo, r]));
 }
@@ -803,12 +864,13 @@ function adoptStoredBody(j, prime) {
  */
 function adoptFreshStoredBody(j, { prime, peerFreshMs, now = Date.now(), file = SOLANA_LB_CACHE_FILE } = {}) {
   if (!(peerFreshMs > 0) || docFor(file).backend !== "pg") return false;
+  if (isFollow(j)) return false; // payTos are still behind: there is work to do
   const at = Number(j?.at) || 0, ours = Number(current.at) || 0;
   if (!(at > 0 && now - at < peerFreshMs) || at < ours) return false;
   if (at > ours) applyStoredSolanaLeaderboard(j, prime);
   return true;
 }
-async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0, signal: outerSignal = null, runMaxMs = SOLANA_LB_RUN_MAX_MS } = {}) {
+async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx, readFn = null, prime, windowHours = 168, checkpointMs = CHECKPOINT_MS, peerFreshMs = 0, signal: outerSignal = null, runMaxMs = SOLANA_LB_RUN_MAX_MS, fullPass = false } = {}) {
   if (inFlight) return inFlight;
   // The run's own limit beside the caller's signal (see SOLANA_LB_RUN_MAX_MS).
   const limit = new AbortController();
@@ -853,7 +915,8 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
       };
       // The open pass (see A PASS SPANS RUNS): its rows for payTos still
       // listed stand, and this run reads only the others.
-      const passRows = openPassRows();
+      const passRows = openPassRows(Date.now(), fullPass);
+      const follow = !!passRows && isFollow(current);
       const passStartedAt = passRows ? Number(current.pass.startedAt) : Date.now();
       const kept = [];
       let toRead = payTos;
@@ -867,7 +930,7 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         // Cut short at its bound: the published board stays as it was; the
         // rows this run finished join the open pass, saved with the cursors
         // they moved, so the next run reads only what the pass has not.
-        current.pass = { startedAt: passStartedAt, runs: (passRows ? Number(current.pass?.runs) || 1 : 0) + 1, rows: [...kept, ...(next.rows || [])] };
+        current.pass = { startedAt: passStartedAt, runs: (passRows ? Number(current.pass?.runs) || 1 : 0) + 1, rows: [...kept, ...(next.rows || [])], ...(follow ? { follow: true } : {}) };
         await checkpointSolanaLeaderboard();
         const atLimit = limit.signal.aborted && !outerSignal?.aborted;
         const left = Math.max(0, payTos.size - current.pass.rows.length);
@@ -881,6 +944,9 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         next.scanned = next.rows.length;
         next.candidates = payTos.size;
       }
+      // A follow-up read only the payTos that were behind: the board is as old
+      // as its full scan.
+      if (follow && Number(current.at) > 0) next.at = current.at;
       // Forget state for payTos no longer listed (bounded memory).
       for (const k of Object.keys(state)) if (!payTos.has(k)) delete state[k];
       if (!leaseStillHeld(LEASE_NAME)) {
@@ -891,10 +957,12 @@ async function refreshSolanaLeaderboardUnleased({ listPayTos, rpc, creditFromTx,
         return;
       }
       current = { ...next, state };
-      delete current.pass;
+      const behindRows = next.rows.length - followRows(next.rows).length;
+      if (behindRows) current.pass = { startedAt: passStartedAt, runs: 1, rows: followRows(next.rows), follow: true };
       if (typeof prime === "function") for (const r of next.rows) if (!r.unreadable && !r.stale) { try { prime(r.payTo, r.credits); } catch { /* priming is a nicety */ } }
       await persistSolanaLeaderboard();
-      console.log(`[solana-leaderboard] scanned ${next.scanned} payTos${kept.length ? ` (${kept.length} read by the pass's earlier runs)` : ""} in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable`);
+      console.log(`[solana-leaderboard] scanned ${next.scanned} payTos${kept.length ? ` (${kept.length} read by the pass's earlier runs)` : ""} in ${next.durationMs}ms with ${next.rpcCalls} RPC calls, ${next.txReads} tx reads: ${next.rows.filter((r) => r.credits > 0).length} active, ${next.errors} unreadable${behindRows ? `, ${behindRows} still behind (read again in ${Math.round(SOLANA_LB_CONTINUE_AFTER_MS / 60_000)} min)` : ""}`);
+      if (behindRows) return { behind: behindRows, continueAfterMs: SOLANA_LB_CONTINUE_AFTER_MS };
     } catch (e) {
       console.warn(`[solana-leaderboard] rebuild failed (previous board kept): ${String(e?.message || e).slice(0, 120)}`);
     } finally { clearTimeout(limitTimer); inFlight = null; inFlightRun = null; signal?.removeEventListener?.("abort", onAbort); }
@@ -914,8 +982,9 @@ export function startSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, w
     if (slotSchedule) return;
     slotSchedule = scheduleBoardRefresh({
       board: "solana",
-      run: ({ slot, signal }) => refreshSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, windowHours, signal, ...(slot ? { peerFreshMs: SLOT_PEER_FRESH_MS } : {}) }),
-      snapshotAt: () => Number(current.at) || 0,
+      run: ({ slot, signal }) => refreshSolanaLeaderboard({ listPayTos, rpc, creditFromTx, prime, windowHours, signal, ...(slot ? { peerFreshMs: SLOT_PEER_FRESH_MS, fullPass: true } : {}) }),
+      // With payTos still behind, a boot goes on with them.
+      snapshotAt: () => (isFollow(current) ? 0 : Number(current.at) || 0),
       bootDelayMs: delayMs,
       secondKickMs: 12 * 60_000,
     });

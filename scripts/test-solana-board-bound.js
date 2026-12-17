@@ -73,7 +73,7 @@ const count = () => sol.getSolanaLeaderboardSnapshot({ window: "30d" }).rows.fin
 const quiet = { log() {}, warn() {}, error() {} };
 
 // ---- 1. a boot rebuild over a long backlog stops at its bound -------------------
-const BACKLOG = 3000;
+const BACKLOG = sol.PAYTO_TX_PER_RUN; // the most new payments one run reads of a payTo
 let run1Settled = null, stateAfterCut = null;
 {
   await sol.refreshSolanaLeaderboard(base);

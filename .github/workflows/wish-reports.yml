@@ -97,7 +97,9 @@ jobs:
           # One issue PER REPORT, titled with the date, so a second report does
           # not hide inside the first one's thread. Deliberately never
           # auto-closed: a buyer's bug report is closed by a person who has
-          # decided what to do about it.
+          # decided what to do about it. The body carries counts, dates, a keyed
+          # reference and the operator board's address, never what the buyer
+          # wrote: this repository is public (scripts/wish-reports.mjs).
           BODY=$(printf 'A buyer reported a fault through the wish board (POST /api/wish). They have no other channel.\n\n```\n%s\n```\n\nRun: %s/%s/actions/runs/%s' "$(cat /tmp/reports.log)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
           TITLE="Buyer reported a fault via the wish board ($(date -u +%F))"
           EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty')

@@ -1426,7 +1426,7 @@ function pickResponse(op, requestedStatus) {
   const keys = Object.keys(responses);
   if (requestedStatus) {
     const s = String(requestedStatus);
-    if (!responses[s]) throw bad(`response status "${s}" not documented on this operation`);
+    if (!Object.hasOwn(responses, s)) throw bad(`response status "${s}" not documented on this operation`);
     return { status: s, response: responses[s] };
   }
   const twoXX = keys.filter((k) => /^2\d\d$/.test(k)).sort();

@@ -55,10 +55,15 @@ function refused(file, why) {
 /** True for an error this module raised on a refused path. */
 export const isPrivateFileRefusal = (e) => e?.code === "EPRIVATEFILE";
 
+/** An append lands in the file under every name it has, so one with another
+ *  name (a hard link) is refused before its mode is touched. A read is not: it
+ *  changes no content, and a whole-file write replaces the name. */
+const oneName = (st, file) => { if (st.isFile() && st.nlink > 1) throw refused(file, "has another name (a hard link)"); };
 /** Check an open fd: a regular file this user owns, made 0600. Closes it and throws otherwise. */
-function checkFd(fd, file) {
+function checkFd(fd, file, append = false) {
   try {
     const st = fstatSync(fd);
+    if (append) oneName(st, file);
     if (!st.isFile()) throw refused(file, "not a regular file");
     const uid = ownUid();
     if (uid != null && st.uid !== uid) throw refused(file, "owned by another user");
@@ -97,13 +102,14 @@ export async function ensurePrivateDirAsync(dir) {
 /**
  * An fd on an EXISTING file opened with `flags` (default read-only), checked:
  * no-follow, regular, this user's, made 0600. Throws ENOENT when absent and
- * EPRIVATEFILE when refused. The caller closes it.
+ * EPRIVATEFILE when refused. The caller closes it. `single`: refuse a file
+ * with another name (a hard link), as an append does.
  */
-export function privateOpen(file, flags = C.O_RDONLY) {
+export function privateOpen(file, flags = C.O_RDONLY, { single = (flags & C.O_APPEND) !== 0 } = {}) {
   let fd;
   const own = ownPath(file);
   try { fd = openSync(own, flags | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, own); }
-  return checkFd(fd, file);
+  return checkFd(fd, file, single);
 }
 
 /** The file's text (or bytes with `encoding: null`), null when absent; throws when refused. */
@@ -145,8 +151,9 @@ function absent(file) {
   e.code = "ENOENT";
   return e;
 }
-async function checkHandle(fh, file) {
+async function checkHandle(fh, file, append = false) {
   const st = await fh.stat();
+  if (append) oneName(st, file);
   if (!st.isFile()) throw refused(file, "not a regular file");
   const uid = ownUid();
   if (uid != null && st.uid !== uid) throw refused(file, "owned by another user");
@@ -210,7 +217,7 @@ export async function privateAppendAsync(file, data, { mkdir = false } = {}) {
       fh = null;
       try { fh = await openAsync(file, APPEND | O_NOFOLLOW | O_NONBLOCK); }
       catch (e2) { if (e2?.code === "ENOENT") continue; throw linkRefusal(e2, file); }
-      try { await checkHandle(fh, file); } catch (e3) { await fh.close().catch(() => {}); throw e3; }
+      try { await checkHandle(fh, file, true); } catch (e3) { await fh.close().catch(() => {}); throw e3; }
     }
   }
   if (!fh) throw refused(file, "kept changing while it was opened");
@@ -526,7 +533,8 @@ function turnIsOpen(next, token, turnStaleMs) {
 // driver would make it (and its -wal and -shm) at 0666 less the umask. So a
 // database that may be written is prepared here first: its directory made
 // 0700 when absent, the file created 0600 when absent (an existing one
-// checked like any private file and made 0600), and any -wal, -shm or
+// checked like any private file, refused when it has another name (a hard
+// link: what the driver writes would land there too), and made 0600), and any -wal, -shm or
 // -journal beside it made 0600. SQLite gives the -wal, -shm and -journal it
 // creates later the main file's mode, so they are 0600 from then on.
 const SQLITE_SIDE_FILES = ["-wal", "-shm", "-journal"];
@@ -546,12 +554,12 @@ export function preparePrivateDatabase(file, { fileMustExist = false } = {}) {
   if (!fileMustExist) ensurePrivateDir(dirname(String(file)));
   let id = null;
   for (let i = 0; i < 3 && !id; i++) {
-    try { id = identityOf(privateOpen(file)); break; } catch (e) { if (e?.code !== "ENOENT") throw e; }
+    try { id = identityOf(privateOpen(file, C.O_RDONLY, { single: true })); break; } catch (e) { if (e?.code !== "ENOENT") throw e; }
     if (fileMustExist) return null; // the driver answers its own "unable to open"
     try { id = identityOf(createExclusive(file)); } catch (e) { if (e?.code !== "EEXIST") throw e; } // made in between: check it
   }
   for (const side of SQLITE_SIDE_FILES) {
-    try { closeSync(privateOpen(`${file}${side}`)); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+    try { closeSync(privateOpen(`${file}${side}`, C.O_RDONLY, { single: true })); } catch (e) { if (e?.code !== "ENOENT") throw e; }
   }
   return id;
 }
@@ -576,7 +584,7 @@ export function openPrivateDatabase(Database, file, options = {}) {
   let same = false;
   try {
     const st = lstatSync(String(file));
-    same = st.isFile() && st.dev === checked.dev && st.ino === checked.ino;
+    same = st.isFile() && st.nlink === 1 && st.dev === checked.dev && st.ino === checked.ino;
   } catch { same = false; }
   if (!same) {
     try { db.close?.(); } catch { /* refused either way */ }

@@ -126,8 +126,30 @@ export const PHRASE_ALIASES = Object.freeze({
   "password-strength": Object.freeze(["how-strong"]),
   "gtin-validate": Object.freeze(["barcode-check-digit", "ean-check-digit", "upc-check-digit"]),
   "captcha-generate": Object.freeze(["make-captcha", "create-captcha", "generate-captcha"]),
-  "email-validate": Object.freeze(["email-address-real", "real-email", "email-exists"]),
+  // A list of published digests is what the checksum tool is compared with.
+  "checksum": Object.freeze(["manifest-digests"]),
+  // A logo is drawn; favicon-grab only fetches one.
+  "image-gen": Object.freeze(["generate-logo", "create-logo", "make-logo", "design-logo", "logo-generator",
+    // Making an image, not reading or resizing one.
+    "make-image", "create-image", "generate-image", "image-generator", "make-picture", "draw-picture"]),
+  // Making a video, not joining clips (video-join).
+  "v1-videos": Object.freeze(["make-video", "create-video", "generate-video", "video-generator", "video-generation", "video-from-prompt", "video-from-description"]),
+  "email-validate": Object.freeze(["email-address-real", "real-email", "email-exists",
+    // Checking an ADDRESS, not reading a message (email-guard).
+    "verify-email-address", "validate-email-address", "check-email-address", "email-address-valid", "email-verification", "email-validation", "verify-email", "validate-email", "email-verifier", "email-validator", "email-address-validator", "email-address-verification", "email-checker", "email-address-exist"]),
   "email-deliverability": Object.freeze(["land-spam", "spam-folder"]),
+});
+
+// DIRECTED NAMES: "X-to-Y" jobs a tool answers to that its tags do not write,
+// read in that order only (src/find.js reads them beside the tags), because the
+// same two words the other way round are another tool's job: "text to video"
+// makes one, "video to text" writes down what is said in one. transcribe reads
+// the sound of an mp4, mov or webm file as it reads an audio file.
+export const DIRECTED_NAMES = Object.freeze({
+  // A page is read by its link; html-to-markdown takes the page's source.
+  "extract": Object.freeze(["page-to-markdown", "webpage-to-markdown", "url-to-markdown", "link-to-markdown"]),
+  "transcribe": Object.freeze(["video-to-text", "audio-to-text", "video-to-transcript", "recording-to-text"]),
+  "v1-videos": Object.freeze(["prompt-to-video", "script-to-video", "description-to-video"]),
 });
 
 // Function words a phrase is read across. Nothing that names a thing or

@@ -26,8 +26,8 @@
 // Never a token, a session id, a cookie, a credential id or any part of one.
 //
 // BOUNDED. Rows are counted in memory and folded into the document on a timer
-// (FLUSH_MS) and at the drain; at most PENDING_MAX distinct rows wait at once
-// (any more fold into the day's overflow row for that kind), and the document
+// (FLUSH_MS) and at the drain; at most PENDING_MAX distinct rows of those shed
+// first, and as many of the rest, wait at once (any more fold into the day's overflow row for that kind), and the document
 // keeps at most MAX_ROWS rows: past it, the oldest failure and sign-out rows
 // go first, so a guessing or sign-out flood cannot push a sign-in or a write
 // out of the record. A sign-out is noted only for a live session. Every
@@ -37,7 +37,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
 import { createJsonDocument } from "./json-document.js";
-import { limiterKey } from "./rate-limit.js";
+import { limiterKey, providerBlockKey } from "./rate-limit.js";
 
 export const OPERATOR_ACCESS_DOC = "operator-access";
 /** Days a row is kept, today included. */
@@ -67,6 +67,11 @@ function secret(env = process.env) {
 export function operatorClientDigest(address) {
   return createHmac("sha256", secret()).update(`operator-access|${limiterKey(String(address ?? "?").trim())}`).digest("hex").slice(0, 16);
 }
+/** The keyed digest of the wider network an address is in (IPv4 /16, IPv6 /32),
+ *  read by the sign-in watch (src/operator-sign-in-watch.js). Never the network. */
+export function operatorNetworkDigest(address) {
+  return createHmac("sha256", secret()).update(`operator-network|${providerBlockKey(String(address ?? "?").trim())}`).digest("hex").slice(0, 16);
+}
 /** A write's route as kept: the method and the path below /__operator, no query. */
 export function operatorRouteOf(method, path) {
   const m = String(method || "").toUpperCase();
@@ -90,6 +95,13 @@ let pending = new Map(); // key -> row
 let timer = null;
 let flushing = null;
 let failures = 0;
+// Whether the unwritten rows shed first (or the rest) are at their bound: a
+// guessing flood never folds a sign-in or a write into an overflow row.
+function classFull(kind) {
+  let n = 0;
+  for (const r of pending.values()) if (SHED_FIRST.has(r.kind) === SHED_FIRST.has(kind) && ++n >= OPERATOR_ACCESS_PENDING_MAX) return true;
+  return false;
+}
 
 /**
  * Note one event. `kind` from KINDS, `ip` the client address, `route` (a
@@ -103,7 +115,7 @@ export function noteOperatorAccess(kind, { ip = null, method = null, path = null
     const who = typeof actor === "string" && ACTOR_RE.test(actor) ? actor : null;
     let row = { day: utcDay(now), kind, client: operatorClientDigest(ip), ...(route ? { route } : {}), ...(who ? { actor: who } : {}) };
     let k = keyOf(row);
-    if (!pending.has(k) && pending.size >= OPERATOR_ACCESS_PENDING_MAX) {
+    if (!pending.has(k) && pending.size >= OPERATOR_ACCESS_PENDING_MAX && classFull(kind)) {
       row = { day: row.day, kind, client: "overflow" };
       k = keyOf(row);
     }

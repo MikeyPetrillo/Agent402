@@ -20,6 +20,7 @@
 import express from "express";
 import { FIND_TOP_MAX } from "./find.js";
 import { clampFields } from "./partial-answer.js";
+import { SELLER_PROVIDED_NOTE } from "./listing-text.js";
 import { WELL_KNOWN_SEARCH_PATH, SEARCH_ALLOW } from "./well-known-search-path.js";
 
 export { WELL_KNOWN_SEARCH_PATH, SEARCH_ALLOW, SEARCH_ADVERTISED_METHODS } from "./well-known-search-path.js";
@@ -167,6 +168,13 @@ export function searchMarkdownOf(answer) {
   // The ad after the organic list, under its own heading, label first.
   for (const ad of Array.isArray(answer.sponsored) ? answer.sponsored : []) {
     lines.push("", "## Ad (paid placement)", "");
+    if (ad.outsideService === true) {
+      // A seller ad (src/seller-ads.js): our own values first, then the seller's words, named as its own.
+      lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}**, ${mdText(ad.endpoint.price)} a call when we read it, paid to that seller: ${mdCode(ad.link)}`);
+      lines.push(`  ${mdText(ad.disclosure)} About ads: ${mdText(answer.sponsoredPolicy)}`);
+      lines.push(`  ${mdText(SELLER_PROVIDED_NOTE)} ${mdCode(`${ad.sellerProvided.name} (${ad.sellerProvided.sellerName}): ${ad.sellerProvided.description}`)}`);
+      continue;
+    }
     lines.push(`- **${mdText(ad.label)}.** **${mdText(ad.name)}** (${mdCode(ad.slug)}), ${mdText(ad.price)}, first call free for a new wallet or credits key (once each; rails in the offer), ${mdCode(ad.route)}`);
     lines.push(`  ${mdText(ad.disclosure)} About ads: ${mdText(answer.sponsoredPolicy)}`);
   }

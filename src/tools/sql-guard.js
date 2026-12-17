@@ -65,6 +65,7 @@ export function scrubSql(sql, depth = 0) {
   let unterminated = null;
   let dialect = false; // text another database runs as code
   const functionBodies = []; // stacked dollar bodies held for the judgment (functionBodyAt)
+  let heldTo = -1; // where the last held body ended
   while (i < src.length) {
     const c = src[i];
     const two = src.slice(i, i + 2);
@@ -116,8 +117,11 @@ export function scrubSql(sql, depth = 0) {
         const inner = src.slice(i + tag.length, close === -1 ? src.length : close);
         if (/\/\*M?!|`|#(?![>#=-])/.test(body)) dialect = true;
         else if (stackedWriteInSpan(inner)) {
-          if (close !== -1 && functionBodyAt(out) && !engineSplitForm(inner)) {
+          // (The head is read back once per string, so never when the answer is known:
+          // the text is another dialect's already, or nothing follows the last body.)
+          if (!dialect && close !== -1 && !(heldTo >= 0 && !out.slice(heldTo).trim()) && functionBodyAt(out) && !engineSplitForm(inner)) {
             functionBodies.push(inner);
+            heldTo = end;
             // The held body is read as this function reads the whole text: a
             // dollar-quoted string inside it that hides a second statement
             // ($x$; DROP TABLE t; $x$) is another dialect's reading too.
@@ -194,7 +198,7 @@ export const RISK_CATALOGUE = {
   "unbounded-update": { severity: "block", why: "UPDATE with no WHERE clause (or a MERGE update no condition bounds) rewrites every row in the table" },
   "unbounded-delete": { severity: "block", why: "DELETE with no WHERE clause (or a MERGE delete no condition bounds) empties the table" },
   "tautological-where": { severity: "block", why: "the WHERE clause is always true, so the statement is unbounded in effect" },
-  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to (a search_path changed in the same submission leaves its table unproven too). One that is proven: an UPDATE or DELETE of one table, with no join or WITH, whose WHERE ties one of its columns to a value (=, IN, IS NULL, or a range closed at both ends inside the integer types' limits), or an INSERT of plain VALUES" },
+  "bound-not-proven": { severity: "warn", why: "nothing here proves which rows the write is limited to (a search_path changed in the same submission leaves its table unproven too). One that is proven: an UPDATE or DELETE of one table, with no join or WITH, whose WHERE ties one of its columns to a value (=, IN or = ANY with listed values, IS NULL, LIKE with text before any %, or a range closed at both ends), or an INSERT of plain VALUES. Each end of a range is a bound parameter, a plain number short of the integer types' limits, a quoted date (a four-digit year), time inside the day (with no offset but zero) or interval, other quoted text that starts with a letter, _, # or @ and cannot be read as a number, date, time or run of 12 or more hexadecimal digits (text that holds a colon or has five digits in a row counts as readable, and text that starts with a digit is none of these, except a short code such as '100-A'), or the current time, not rounded as LOCALTIME(0) is; a typed date, a parameter or the current time may have an interval of up to 1,000 years added or taken away. A date plus or minus a number of days is not proven: for current_date - 7 write current_date - interval '7 days'. How much of the table a closed range covers is not judged" },
   "drop-object": { severity: "block", why: "DROP destroys a table, schema or database outright" },
   "truncate": { severity: "block", why: "TRUNCATE empties a table and usually cannot be rolled back into an undo log you can read" },
   "copy-from-program": { severity: "block", why: "COPY ... FROM PROGRAM executes a shell command on the database host" },
@@ -207,6 +211,7 @@ export const RISK_CATALOGUE = {
   "server-access": { severity: "block", why: "the statement reaches past its tables: a server file, another session (its queries, its locks, a message to it, a connection held asleep), the server's configuration, or SQL held in a string (a named system function, COPY with a file, LOAD, ALTER SYSTEM, NOTIFY, LISTEN)" },
   "lock-or-maintenance": { severity: "block", why: "the statement locks out other sessions while it runs or until its transaction ends: LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT, PREPARE TRANSACTION" },
   "row-lock": { severity: "warn", why: "SELECT ... FOR UPDATE or FOR SHARE holds its rows against other sessions' writes until the transaction ends" },
+  "extension-function": { severity: "warn", why: "calls a function of an extension that sends, queues, schedules, moves or deletes past this statement (net, aws_lambda, pgmq, partman, http_post, drop_chunks and the like), which this check does not read" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
   "unterminated-literal": { severity: "block", why: "an unterminated string or comment means the statement does not parse as submitted" },

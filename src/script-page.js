@@ -170,7 +170,7 @@ ${section("credits", `
   ${block("credits-python", "Python")}
   ${block("credits-node", "Node")}
   ${p(`Each call takes its price only on ${SUCCESS_ANSWER}, and ${code("X-Credits-Balance")} says what is left. Tools tied to a wallet (memory, usage) and those that buy from an outside seller take a wallet.`)}
-`, true)}
+`)}
 
 ${section("wallet", `
   ${h2("With a wallet, over x402")}
@@ -183,20 +183,20 @@ ${section("wallet", `
   ${block("wallet-python", "Python")}
   ${block("wallet-node", "Node")}
   ${p(`Other chains, MPP and the free tools: ${link("/how-to-pay", "how to pay")}.`)}
-`, true)}
+`)}
 
 ${section("errors", `
   ${h2("When a call fails")}
   ${errors}
   ${block("errors-node", "Node")}
-`, true)}
+`)}
 
 ${section("budget", `
   ${h2("A budget for one job")}
   ${p(`Make one client per job. ${code("maxTotalUsd")} stops it at that total, ${code("estimate")} prices a list first, and ${code("callWithSpend")} returns the running total.`)}
   ${block("budget-node", "Node")}
   ${p(`In an MCP app, ${code("AGENT402_BUDGET")} caps a session of ${link("/docs/MCP-Connector", "agent402-mcp")}. ${on ? `A credits key can also hold a limit per call and per day, set on ${link(ACCOUNT_PATH, "its balance page")}.` : ""}`)}
-`, true)}
+`)}
 
 ${section("many", `
   ${h2("Many calls, and long ones")}
@@ -204,7 +204,7 @@ ${section("many", `
   ${has("site-crawl") ? block("crawl-node", "Node") : ""}
   ${p(`Some tools take a list in one call, priced per item: ${["weather-risk-brief", "filings-brief"].filter(has).map((t) => link(`/tools/${t}`, t)).join(" and ") || link("/tools", "browse the tools")}. A ${link("/skills", "skill pack")} runs several tools for one payment.`)}
   ${p(`A tool that takes minutes runs as a job: send ${code("Prefer: respond-async")}, get a link, and poll it free. The SDK does this for you. More: ${link("/docs/Async-Jobs", "long calls as jobs")} and ${link("/docs/Buying-at-Volume", "buying at volume")}.`)}
-`, true)}
+`)}
 <div style="height:64px;"></div>
 ${ledgerFooterCompact()}`;
 

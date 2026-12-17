@@ -108,11 +108,14 @@ const AD_CSS = `
 .sp-ad h2{border-bottom:0;}
 .sp-ad-label{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600;color:var(--ink);margin:0 0 var(--sp-1);}
 .sp-ad .sp-list li{border-bottom:0;}
+.sp-ad .sp-price{white-space:normal;font-family:var(--font-body);font-size:var(--fs-base);}
 .sp-ad .sp-ad-note{font-size:var(--fs-sm);margin:var(--sp-2) 0 0;}
 `;
 function adCard(ad) {
   if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
   const r = ad.sponsored[0];
+  // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own.
+  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</p><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><span class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</span><p>The seller says: ${esc(r.sellerProvided.description)}</p><p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
   return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</p><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call, first call free for a new wallet</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
 }
 

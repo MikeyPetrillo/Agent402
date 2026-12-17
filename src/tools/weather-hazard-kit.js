@@ -20,7 +20,7 @@ import { markEndsAtCeiling } from "../run-ceiling.js";
 import { sourceFieldMissing } from "./source-field.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, CAMS_CREDIT, C3S_CREDIT, CEMS_CREDIT, MARINE_CREDIT, DEM_CREDIT, openMeteoLicensed } from "../data-attribution.js";
 import { partialFields } from "../partial-answer.js";
-import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES } from "./weather-kit.js";
+import { bad, openMeteoJson, checkLocation, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES } from "./weather-kit.js";
 
 const DAY_MS = 86_400_000;
 const PLACE_HOST = "geocoding-api.open-meteo.com";
@@ -304,6 +304,47 @@ export function rainSkill(pairs) {
   };
 }
 const toF = (c) => (c === null ? null : c * 9 / 5 + 32);
+/** The input checks of forecast-accuracy, run before payment and before any source is read. */
+function readForecastAccuracyInput(i) {
+  const unit = tempUnitOf(i.units);
+  const latest = utcDay(Date.now() - ACCURACY_LAG_DAYS * DAY_MS);
+  const end = dateIn(i.end, "end") ?? latest;
+  const start = dateIn(i.start, "start") ?? addDays(end, -29);
+  if (end < start) throw bad('"end" must be on or after "start"');
+  if (end > latest) throw bad(`"end" must be ${latest} or earlier (the reanalysis reaches about ${ACCURACY_LAG_DAYS - 1} days back)`);
+  if (start < ACCURACY_FIRST_DAY) throw bad(`"start" must be ${ACCURACY_FIRST_DAY} or later`);
+  if (dayDiff(start, end) + 1 > ACCURACY_MAX_DAYS) throw bad(`The range must be ${ACCURACY_MAX_DAYS} days or fewer`);
+  return { unit, end, start };
+}
+/** The input checks of elevation-profile, run before payment and before any source is read. */
+function readElevationProfileInput(i) {
+  const points = pointsIn(i?.points ?? i?.path);
+  return { points };
+}
+/** The input checks of air-quality-forecast, run before payment and before any source is read. */
+function readAirQualityForecastInput(i) {
+  const days = intIn(i.days, "days", 5, 1, 5);
+  return { days };
+}
+/** The input checks of flood-outlook, run before payment and before any source is read. */
+function readFloodOutlookInput(i) {
+  const days = intIn(i.days, "days", 30, 1, 30);
+  const snap = boolIn(i.snap, "snap", true);
+  return { days, snap };
+}
+/** The input checks of marine-forecast, run before payment and before any source is read. */
+function readMarineForecastInput(i) {
+  const days = intIn(i.days, "days", 5, 1, 7);
+  const minHours = intIn(i.minHours, "minHours", 3, 1, 24);
+  const limits = {
+    maxWaveM: numberIn(i.maxWaveM, "maxWaveM", 1.5, 0, 30),
+    maxWindKt: numberIn(i.maxWindKt, "maxWindKt", 18, 0, 150),
+    maxGustKt: numberIn(i.maxGustKt, "maxGustKt", null, 0, 200),
+    minHours,
+    daylightOnly: boolIn(i.daylightOnly, "daylightOnly", true),
+  };
+  return { days, minHours, limits };
+}
 
 export const WEATHER_HAZARD_TOOLS = [
   {
@@ -346,16 +387,9 @@ export const WEATHER_HAZARD_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readMarineForecastInput(i); },
     handler: async (i) => {
-      const days = intIn(i.days, "days", 5, 1, 7);
-      const minHours = intIn(i.minHours, "minHours", 3, 1, 24);
-      const limits = {
-        maxWaveM: numberIn(i.maxWaveM, "maxWaveM", 1.5, 0, 30),
-        maxWindKt: numberIn(i.maxWindKt, "maxWindKt", 18, 0, 150),
-        maxGustKt: numberIn(i.maxGustKt, "maxGustKt", null, 0, 200),
-        minHours,
-        daylightOnly: boolIn(i.daylightOnly, "daylightOnly", true),
-      };
+      const { days, minHours, limits } = readMarineForecastInput(i);
       const loc = await resolveLocation(i);
       const common = { latitude: loc.lat, longitude: loc.lon, forecast_days: days, timezone: "auto" };
       const [sea, air] = await Promise.all([
@@ -446,9 +480,9 @@ export const WEATHER_HAZARD_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readFloodOutlookInput(i); },
     handler: async (i) => {
-      const days = intIn(i.days, "days", 30, 1, 30);
-      const snap = boolIn(i.snap, "snap", true);
+      const { days, snap } = readFloodOutlookInput(i);
       const loc = await resolveLocation(i);
       const offsets = snap ? [-FLOOD_GRID_DEG, 0, FLOOD_GRID_DEG] : [0];
       const lats = [], lons = [];
@@ -534,8 +568,9 @@ export const WEATHER_HAZARD_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readAirQualityForecastInput(i); },
     handler: async (i) => {
-      const days = intIn(i.days, "days", 5, 1, 5);
+      const { days } = readAirQualityForecastInput(i);
       const loc = await resolveLocation(i);
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: AQ_VARS.join(","), forecast_days: days, timezone: "auto" });
       const data = await openMeteoJson("airQuality", "/v1/air-quality", params);
@@ -604,8 +639,9 @@ export const WEATHER_HAZARD_TOOLS = [
         },
       },
     },
+    validateInput: readElevationProfileInput,
     handler: async (i) => {
-      const points = pointsIn(i?.points ?? i?.path);
+      const { points } = readElevationProfileInput(i);
       const params = new URLSearchParams({ latitude: points.map((p) => p.lat).join(","), longitude: points.map((p) => p.lon).join(",") });
       const data = await openMeteoJson("elevation", "/v1/elevation", params);
       const el = data?.elevation;
@@ -656,15 +692,9 @@ export const WEATHER_HAZARD_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readForecastAccuracyInput(i); },
     handler: async (i) => {
-      const unit = tempUnitOf(i.units);
-      const latest = utcDay(Date.now() - ACCURACY_LAG_DAYS * DAY_MS);
-      const end = dateIn(i.end, "end") ?? latest;
-      const start = dateIn(i.start, "start") ?? addDays(end, -29);
-      if (end < start) throw bad('"end" must be on or after "start"');
-      if (end > latest) throw bad(`"end" must be ${latest} or earlier (the reanalysis reaches about ${ACCURACY_LAG_DAYS - 1} days back)`);
-      if (start < ACCURACY_FIRST_DAY) throw bad(`"start" must be ${ACCURACY_FIRST_DAY} or later`);
-      if (dayDiff(start, end) + 1 > ACCURACY_MAX_DAYS) throw bad(`The range must be ${ACCURACY_MAX_DAYS} days or fewer`);
+      const { unit, end, start } = readForecastAccuracyInput(i);
       const loc = await resolveLocation(i);
       const params = () => new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, start_date: start, end_date: end, daily: "temperature_2m_max,temperature_2m_min,precipitation_sum", timezone: "auto" });
       const [fc, ob] = await Promise.all([openMeteoJson("historicalForecast", "/v1/forecast", params()), openMeteoJson("archive", "/v1/archive", params())]);

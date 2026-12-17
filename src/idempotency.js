@@ -124,12 +124,15 @@ export function unconfirmedReplayMs(validBefore, now = Date.now()) {
   if (!Number.isFinite(vb) || vb <= 0) return UNCONFIRMED_NO_EXPIRY_MS;
   return Math.min(MAX_SETTLED_VALIDITY_HOLD_MS, Math.max(UNCONFIRMED_MIN_MS, vb * 1000 - now + UNCONFIRMED_MIN_MS));
 }
-/** The key an unconfirmed answer is kept under for this request's payment. */
-export function unconfirmedKeyOf(req, cred) {
+/** The key an unconfirmed answer is kept under for this request's payment.
+ *  `asSent`: the key it was kept under before a Permit2 nonce had one form
+ *  (its zeros as the payer wrote them), read until those records expire and
+ *  never written new; the same key when the nonce is already in that form. */
+export function unconfirmedKeyOf(req, cred, { asSent = false } = {}) {
   let id = null;
   try {
     const n = paymentNonceIdentityOf(req);
-    if (n && typeof n.network === "string" && typeof n.from === "string" && typeof n.nonce === "string") id = `nonce\n${n.network}\n${n.from}\n${n.nonce}`;
+    if (n && typeof n.network === "string" && typeof n.from === "string" && typeof n.nonce === "string") id = `nonce\n${n.network}\n${n.from}\n${asSent && n.nonceAsSent || n.nonce}`;
     else {
       let k = null;
       try { k = paymentReplayKey(req); } catch { k = null; }
@@ -165,11 +168,11 @@ export function settledFirstCreditBodyOf(req) {
 }
 /** The key a settle-first credit is kept under for this request's payment and
  *  route (its body is bound inside the record: settledFirstCreditBodyOf). */
-export function settledFirstCreditKeyOf(req, cred) {
+export function settledFirstCreditKeyOf(req, cred, { asSent = false } = {}) {
   let id = null;
   try {
     const n = paymentNonceIdentityOf(req);
-    if (n && typeof n.network === "string" && typeof n.from === "string" && typeof n.nonce === "string") id = `nonce\n${n.network}\n${n.from}\n${n.nonce}`;
+    if (n && typeof n.network === "string" && typeof n.from === "string" && typeof n.nonce === "string") id = `nonce\n${n.network}\n${n.from}\n${asSent && n.nonceAsSent || n.nonce}`;
     else {
       let k = null;
       try { k = paymentReplayKey(req); } catch { k = null; }
@@ -326,7 +329,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
   // IDEM_MAX_BODY_BYTES lives in src/idempotency-limits.js (the tool pages
   // quote it); IDEM_TTL_MS in the store.
   void IDEM_TTL_MS;
-  const idemHashKey = (req) => {
+  const idemHashKey = (req, { asSent = false } = {}) => {
     // The x402 `payment-identifier` extension (declared on every route's 402) is
     // honoured as an ALIAS of the Idempotency-Key header under the SAME binding
     // rules below (exact credential + route + body) - so a stock x402 client that
@@ -356,7 +359,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     let implicit = false;
     if (!idem && typeof implicitReplay === "function" && implicitReplay(req)) {
       const id = paymentNonceIdentityOf(req);
-      if (id) { idem = `nonce:${id.network}:${id.from}:${id.nonce}`; implicit = true; }
+      if (id) { idem = `nonce:${id.network}:${id.from}:${asSent && id.nonceAsSent || id.nonce}`; implicit = true; }
     }
     if (!idem) return null;
     // Must match @x402/express's OWN precedence exactly (payment-signature wins
@@ -587,19 +590,27 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     });
     return false;
   };
+  // A record under its key, else under the key it had before a Permit2 nonce
+  // was read in one form (the same key for every other payment: one read).
+  const readUnder = async (key, older, opts) => {
+    const hit = await store.get(key, opts);
+    if ((hit !== null && hit !== undefined) || older === key) return { key, hit };
+    const was = await store.get(older, opts);
+    return was !== null && was !== undefined ? { key: older, hit: was } : { key, hit };
+  };
   // Whether this request's payment was taken for an earlier run that settled
   // first (its own signature only): read, never spent or claimed.
   if (typeof onCreditReader === "function") onCreditReader(async (req) => {
     const cred = paymentHeaderOf(req);
     if (!cred || typeof settledFirstCredit !== "function") return false;
-    const hit = await store.get(settledFirstCreditKeyOf(req, cred));
+    const { hit } = await readUnder(settledFirstCreditKeyOf(req, cred), settledFirstCreditKeyOf(req, cred, { asSent: true }));
     return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred));
   });
   return async (req, res, next) => {
     if (!isCatalogRoute(req)) return next();
     const cred = freeMode ? null : paymentHeaderOf(req);
-    const uKey = cred ? unconfirmedKeyOf(req, cred) : null;
-    const cKey = cred && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, cred) : null;
+    let uKey = cred ? unconfirmedKeyOf(req, cred) : null;
+    let cKey = cred && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, cred) : null;
     const bound = idemHashKey(req);
     if (!bound && !uKey) return next();
     // A large answer is sent from its file: what its replay holds is given
@@ -609,11 +620,16 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       responseOnce(res, "finish", close);
       responseOnce(res, "close", close);
     } };
-    const [uHit, hit0, cHit] = await Promise.all([
-      uKey ? Promise.resolve().then(() => store.get(uKey, reading)).catch(() => null) : null,
-      bound ? Promise.resolve().then(() => store.get(bound.key, reading)).catch(() => null) : null,
-      cKey ? Promise.resolve().then(() => store.get(cKey)).catch(() => null) : null,
+    const [uRead, read0, cRead] = await Promise.all([
+      uKey ? readUnder(uKey, unconfirmedKeyOf(req, cred, { asSent: true }), reading).catch(() => null) : null,
+      bound ? readUnder(bound.key, bound.implicit ? idemHashKey(req, { asSent: true }).key : bound.key, reading).catch(() => null) : null,
+      cKey ? readUnder(cKey, settledFirstCreditKeyOf(req, cred, { asSent: true })).catch(() => null) : null,
     ]);
+    const uHit = uRead?.hit, hit0 = read0?.hit, cHit = cRead?.hit;
+    // An older record keeps its own key, so what is written back lands on it.
+    if (uRead) uKey = uRead.key;
+    if (cRead) cKey = cRead.key;
+    if (read0) bound.key = read0.key;
     // A large answer kept for this request that cannot be read back right
     // now (the memory bound for large reads is spent): retry shortly. Never
     // the normal path, which would run, and charge, the call again.

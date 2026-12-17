@@ -376,10 +376,9 @@ function qualifierMatches(row, token) {
   return Boolean(state) && cc === "us" && fold(row.region) === fold(state);
 }
 
-/** Places matching a name, best first. `q` may carry qualifiers after a
- *  comma ("Paris, France", "Austin, TX"); `country` is an ISO 3166-1 alpha-2
- *  filter. Returns { query, name, results } with at most `count` rows. */
-export async function lookupPlaces({ q, count = 5, country, language } = {}) {
+
+/** A place lookup's own words, read and checked with nothing asked: refuses what no lookup could match. */
+function placeParamsOf({ q, count = 5, country, language } = {}) {
   if (q !== undefined && q !== null && typeof q !== "string" && typeof q !== "number") throw bad('"q" must be a place name (text)');
   const query = String(q ?? "").trim();
   if (query.length < 2) throw bad('"q" must be a place name of at least 2 characters');
@@ -397,6 +396,15 @@ export async function lookupPlaces({ q, count = 5, country, language } = {}) {
   if (cc && !/^[A-Z]{2}$/.test(cc)) throw bad('"country" must be a two-letter ISO 3166-1 country code, for example US');
   const lang = String(language ?? "en").trim().toLowerCase();
   if (!/^[a-z]{2}$/.test(lang)) throw bad('"language" must be a two-letter language code, for example en');
+  return { query, name, qualifiers, n, cc, lang };
+}
+
+/** Places matching a name, best first. `q` may carry qualifiers after a
+ *  comma ("Paris, France", "Austin, TX"); `country` is an ISO 3166-1 alpha-2
+ *  filter. Returns { query, name, results } with at most `count` rows. */
+export async function lookupPlaces({ q, count = 5, country, language } = {}) {
+  const { query, name: asked, qualifiers, n, cc, lang } = placeParamsOf({ q, count, country, language });
+  let name = asked;
   const params = new URLSearchParams({ name, count: qualifiers.length ? 25 : n, language: lang, format: "json" });
   if (cc) params.set("countryCode", cc);
   let rows = await placeRows(params);
@@ -413,14 +421,23 @@ export async function lookupPlaces({ q, count = 5, country, language } = {}) {
 /** What a place answer says about itself. */
 export const PLACE_SOURCE = "geocoding-api.open-meteo.com (GeoNames, CC BY 4.0)";
 
-/** A tool's location: `lat` and `lon` when both are given (they win), else
- *  the best match for `place`. A resolved place rides the answer as `place`
- *  (name, country, region, timezone, the GeoNames credit). */
-export async function resolveLocation(i) {
+/** The checks of a location input that read nothing: coordinates in range
+ *  (answered), or a place name that can be looked up (null). */
+export function checkLocation(i) {
   const blank = (v) => v === undefined || v === null || v === "";
   if (!blank(i?.lat) || !blank(i?.lon)) return requireCoords(i);
   if (blank(i?.place)) throw bad('Give "lat" and "lon", or a "place" name such as "Paris" or "Austin, TX"');
   if (typeof i.place !== "string") throw bad('"place" must be a place name (text)');
+  placeParamsOf({ q: i.place, country: i.country });
+  return null;
+}
+
+/** A tool's location: `lat` and `lon` when both are given (they win), else
+ *  the best match for `place`. A resolved place rides the answer as `place`
+ *  (name, country, region, timezone, the GeoNames credit). */
+export async function resolveLocation(i) {
+  const given = checkLocation(i);
+  if (given) return given;
   const { query, results } = await lookupPlaces({ q: i.place, count: 1, country: i.country });
   const hit = results[0];
   if (!hit) throw bad(`No place matched "${query.slice(0, PLACE_QUERY_MAX)}". Give a city, town or region name (not a street address), or pass "lat" and "lon"`, 404);
@@ -482,6 +499,21 @@ export function tempUnitOf(raw) {
 // carries the Copernicus one as `credit`.
 export { OPEN_METEO_ATTRIBUTION };
 
+/** weather-history's window: real dates, in order, a year at most. */
+function readHistoryWindow(i) {
+  const start = String(i.start ?? "").trim();
+  const end = String(i.end ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw bad('"start" must be YYYY-MM-DD');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) throw bad('"end" must be YYYY-MM-DD');
+  const startDate = new Date(start);
+  const endDate = new Date(end);
+  if (isNaN(startDate.getTime())) throw bad('"start" is not a valid date');
+  if (isNaN(endDate.getTime())) throw bad('"end" is not a valid date');
+  if (endDate < startDate) throw bad('"end" must be on or after "start"');
+  if ((endDate - startDate) / 86400000 > 366) throw bad("Date range must be 1 year or less");
+  return { start, end, startDate, endDate };
+}
+
 export const WEATHER_TOOLS = [
   {
     route: "GET /api/weather-current",
@@ -519,6 +551,7 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); tempUnitOf(i.units); },
     handler: async (i) => {
       const loc = await resolveLocation(i);
       const { lat, lon } = loc;
@@ -592,6 +625,7 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); tempUnitOf(i.units); },
     handler: async (i) => {
       const loc = await resolveLocation(i);
       const { lat, lon } = loc;
@@ -662,6 +696,7 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); tempUnitOf(i.units); },
     handler: async (i) => {
       const loc = await resolveLocation(i);
       const { lat, lon } = loc;
@@ -731,19 +766,11 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); tempUnitOf(i.units); readHistoryWindow(i); },
     handler: async (i) => {
+      const { start, end, startDate, endDate } = readHistoryWindow(i);
       const loc = await resolveLocation(i);
       const { lat, lon } = loc;
-      const start = String(i.start ?? "").trim();
-      const end = String(i.end ?? "").trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) throw bad('"start" must be YYYY-MM-DD');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(end)) throw bad('"end" must be YYYY-MM-DD');
-      const startDate = new Date(start);
-      const endDate = new Date(end);
-      if (isNaN(startDate.getTime())) throw bad('"start" is not a valid date');
-      if (isNaN(endDate.getTime())) throw bad('"end" is not a valid date');
-      if (endDate < startDate) throw bad('"end" must be on or after "start"');
-      if ((endDate - startDate) / 86400000 > 366) throw bad("Date range must be 1 year or less");
       const tempUnit = tempUnitOf(i.units);
       const params = new URLSearchParams({
         latitude: lat, longitude: lon,
@@ -805,6 +832,7 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); },
     handler: async (i) => {
       const loc = await resolveLocation(i);
       const { lat, lon } = loc;
@@ -881,6 +909,7 @@ export const WEATHER_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { placeParamsOf({ q: i.q ?? i.place ?? i.name, count: i.count ?? i.limit, country: i.country, language: i.language }); },
     handler: async (i) => {
       const { query, results } = await lookupPlaces({ q: i.q ?? i.place ?? i.name, count: i.count ?? i.limit, country: i.country, language: i.language });
       return {

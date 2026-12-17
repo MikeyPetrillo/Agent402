@@ -11,7 +11,8 @@
 // Bounded: at most LINES_PER_CLASS_PER_MINUTE lines per class in a fixed
 // one-minute window; the refusals past that are counted, and the window's
 // count is said once on the next line of that class. The per-class totals
-// since start stay in memory (one number per class) for egressRefusalCounts().
+// since start stay in memory (one number per class), read on
+// /__operator/egress.json as `refusals`.
 export const EGRESS_REFUSAL_TAG = "[egress-refused]";
 export const DESTINATION_CLASSES = Object.freeze(["metadata", "loopback", "link-local", "private", "internal-host", "unresolved"]);
 export const REFUSAL_PATHS = Object.freeze(["fetch", "connect", "render", "proxy"]);

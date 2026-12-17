@@ -267,10 +267,12 @@ for (const f of withIssues) {
 check(authorLookups >= 100, `every issue lookup was read (found ${authorLookups})`);
 
 // ---- 5. the status Worker ----------------------------------------------------------
-const { ALARMS, DOWN_TITLE, PAYWALL_UNOBSERVED_TITLE, syncAlarms, syncOutage, neutralIssueBody, NEUTRAL_ISSUE_TEXT } = await import("../workers/status-probe/src/index.js");
+const { ALARMS, DOWN_TITLE, PAYWALL_UNOBSERVED_TITLE, CATCH_UP_TITLE, syncAlarms, syncOutage, neutralIssueBody, NEUTRAL_ISSUE_TEXT } = await import("../workers/status-probe/src/index.js");
 check(ALARMS.length >= 40, `the Worker has its alarms (found ${ALARMS.length})`);
 for (const t of [...ALARMS.map((a) => a.title), DOWN_TITLE, PAYWALL_UNOBSERVED_TITLE]) {
   check(TITLE_RE.test(t) && !t.includes("$"), `worker: title "${t}" is the neutral shape`);
+  // The catch-up's own clock is the Worker's alone: it pages when GitHub's schedules have stopped.
+  if (t === CATCH_UP_TITLE) { check(!workflowTitles.has(t), `"${t}" is the Worker's alone`); continue; }
   check(workflowTitles.has(t), `worker: title "${t}" is a title heartbeat.yml also uses`);
   for (const n of NAMES_OUT) check(!t.slice(TITLE_PREFIX.length).includes(n), `worker: title "${t}" names ${n}`);
 }

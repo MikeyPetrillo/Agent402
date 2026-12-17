@@ -21,6 +21,8 @@ const { learnIndex, learnPage } = await import("../src/learn.js");
 const { howToPayPage } = await import("../src/how-to-pay.js");
 const { whatIsX402Page } = await import("../src/what-is-x402.js");
 const { whatIsMppPage } = await import("../src/what-is-mpp.js");
+const { glossaryPage } = await import("../src/glossary.js");
+const { agenticFinancePage } = await import("../src/agentic-finance.js");
 const { llmsTxt, llmsFullTxt } = await import("../src/seo.js");
 const { privacyPage } = await import("../src/privacy.js");
 
@@ -158,21 +160,22 @@ for (const [path, html] of Object.entries({ ...PAGES, "/what-is-x402": whatIsX40
   const files = [...srcFiles().filter((f) => f.endsWith(".js")).map((f) => `src/${f}`), "README.md", "services/live/public/index.html", ...readdirSync(new URL("wiki/", root)).filter((f) => f.endsWith(".md")).map((f) => `wiki/${f}`)];
   const stale = files.flatMap((f) => scan(readFileSync(new URL(f, root), "utf8")).map((hit) => `${f}: ${hit}`));
   ok(files.length > 100 && stale.length === 0, `no link to /what-is-x402 or /what-is-mpp asks the general question as its anchor${stale.length ? ` - ${stale.join(" | ")}` : ""}`);
-  // The live view is a site of its own: its links to the two pages carry the menu's names.
+  // The menus list one explainer of ours, the walkthrough at /101; the two
+  // protocol pages are left to the pages that discuss them. The live view is a
+  // site of its own and carries the menu's name for /101.
   const live = doc(readFileSync(new URL("services/live/public/index.html", root), "utf8"));
   const menu = doc(PAGES["/learn"]);
+  const menuRow = (path) => [...menu.querySelectorAll(`a.mlnav-row[href="${path}"] .mlc-b, a.ml-mm-link[href="${path}"]`)].map(text);
   for (const path of ["/what-is-x402", "/what-is-mpp"]) {
-    const here = [...live.querySelectorAll(`a[href="${B}${path}"]`)].map(text), there = text(menu.querySelector(`a.ml-mm-link[href="${path}"]`) || menu.createElement("a"));
-    const desk = [...(menu.querySelector(`a.mlnav-row[href="${path}"]`)?.children || [])].map(text).join(" ");
-    // The tap menu shows the panel row's label (the note stays on the desktop panel).
-    const deskLabel = text(menu.querySelector(`a.mlnav-row[href="${path}"] .mlc-b`) || menu.createElement("a"));
-    ok(here.length === 1 && here[0] === desk && there === deskLabel, `the live view and both menus name ${path} the same (${here.join(", ")} | ${there} | ${desk})`);
+    ok(menuRow(path).length === 0 && live.querySelectorAll(`a[href="${B}${path}"]`).length === 0, `neither menu nor the live view lists ${path}`);
+    const from = Object.entries({ "/glossary": glossaryPage(B), "/learn/mpp": learnPage(B, "mpp"), "/learn/x402": learnPage(B, "x402"), "/agentic-finance": agenticFinancePage(B), "/what-is-x402": whatIsX402Page(B), "/what-is-mpp": whatIsMppPage(B, null) })
+      .filter(([p, html]) => p !== path && [...doc(html).querySelectorAll("main a")].some((a) => (a.getAttribute("href") || "").split("#")[0] === path)).map(([p]) => p);
+    ok(from.length >= 2, `${path} is still linked in the text of its neighbors (${from.join(", ")})`);
   }
+  const names = [...menuRow("/101"), ...[...live.querySelectorAll(`a[href="${B}/101"]`)].map(text)];
+  ok(names.length === 3 && names.every((x) => x === "x402 & MPP 101"), `both menus and the live view name /101 the same (${names.join(", ")})`);
   const LIVE = "https://live.agent402.tools/", meta = (p) => live.querySelector(`meta[property="${p}"]`)?.getAttribute("content");
   ok(live.querySelector('link[rel="canonical"]')?.getAttribute("href") === LIVE && meta("og:url") === LIVE && meta("og:site_name") === "Agent402", "the live view states its canonical address and the site's name");
-  // The anchors in use name the page.
-  const nav = readFileSync(new URL("src/ledger-chrome.js", root), "utf8");
-  ok(nav.includes('["/what-is-x402", "x402 and MPP", "on Agent402"]'), "the menus name the page for what it is");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

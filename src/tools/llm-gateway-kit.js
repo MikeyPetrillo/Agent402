@@ -35,7 +35,7 @@ import { readNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-opti
 import { upstreamCosts, upstreamCostsLoaded, rowRateAt, REQUIRED_MODEL_ROWS, vendorRate } from "../upstream-costs.js";
 export { OPENROUTER_ATTRIBUTION };
 import { meterMarkup, METER_MIN_SETTLE_USD, meteredQuoteRawUsd, setMeterSentinel, recordStreamedUsage } from "../gateway-meter.js";
-import { markStreamCapCut, streamCapCutOf, deliveredTextChars } from "../stream-cap-cut.js";
+import { markStreamCapCut, streamCapCutOf, newDelivered, collectDelivered, hideReasoning } from "../stream-cap-cut.js";
 import { flattenNamespaceForChat } from "./tool-namespaces.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 // Static import (not agent-kit's lazy pattern): validateRequest must stay
@@ -1438,11 +1438,8 @@ const GEMINI4_RE = /^google\/gemini-4(?:[.-]|$|:)/;
 let cacheWriteClock = () => Date.now();
 /** Tests only: read the Gemini 4 cache-write date against another clock (null resets). */
 export function setCacheWriteClockForTest(fn) { cacheWriteClock = typeof fn === "function" ? fn : () => Date.now(); }
-/** True when `model` is a Gemini 4 model whose cache writes bill at the
- *  table's multiple at `now`. */
-export function gemini4CacheWriteDue(model, now = cacheWriteClock()) {
-  return gemini4Due(canonicalModel(model).toLowerCase(), now);
-}
+/** True when a canonical, lower-case model id is a Gemini 4 model whose cache
+ *  writes bill at the table's multiple at `now`. */
 const gemini4Due = (id, now) => GEMINI4_RE.test(id) && now >= Date.parse(`${GEMINI4_CACHE_WRITE_FROM}T00:00:00Z`);
 
 /** Worst-case input multiplier when prompt caching is on: an Anthropic cache
@@ -1916,7 +1913,7 @@ function countInPieces(count, text) {
   }
   return n + (pieces - 1);
 }
-const countTokensBounded = (text) => countInPieces(countTokens, text);
+const countTokensBounded = (text) => countInPieces((piece) => countTokens(piece, ORDINARY_TEXT), text);
 // The quote's floor: each piece counts at least one token per
 // QUOTE_MAX_CHARS_PER_TOKEN characters. The quoting tokenizer (o200k) merges
 // runs (spaces, rule characters, some alternating pairs, ideographic spaces)
@@ -1925,7 +1922,10 @@ const countTokensBounded = (text) => countInPieces(countTokens, text);
 // denser than it (about 2 to 5 characters a token), so their quote does not
 // move. Piece by piece, so a run beside ordinary text is not averaged away.
 export const QUOTE_MAX_CHARS_PER_TOKEN = 8;
-const countQuotePiece = (piece) => Math.max(countTokens(piece), Math.ceil(piece.length / QUOTE_MAX_CHARS_PER_TOKEN));
+// A prompt or an answer may spell a tokenizer's control token ("<|endoftext|>");
+// the tokenizer throws on one unless told it is ordinary text.
+const ORDINARY_TEXT = { disallowedSpecial: new Set() };
+const countQuotePiece = (piece) => Math.max(countTokens(piece, ORDINARY_TEXT), Math.ceil(piece.length / QUOTE_MAX_CHARS_PER_TOKEN));
 
 // A large quote, counted before the gates without holding the loop. Even in
 // 1 KB pieces a 330k-char CJK body is ~250 ms of BPE in one synchronous run,
@@ -2015,7 +2015,7 @@ export function _quoteWarmStats() { return { entries: warmCounts.size, chars: wa
 export function _clearQuoteWarm() { warmCounts.clear(); warmChars = 0; warmHits = 0; }
 // Same bound for the embeddings encoder (cl100k): one 16k-char unbroken item
 // was a single quadratic chunk, 353 ms measured, on a default-on cache path.
-const countEmbeddingTokensBounded = (text) => countInPieces(countEmbeddingTokens, text);
+const countEmbeddingTokensBounded = (text) => countInPieces((piece) => countEmbeddingTokens(piece, ORDINARY_TEXT), text);
 
 /** The image tokens of a body: on a patch family, each image part the body
  *  holds at the level it is sent and, when the picture rides in the request,
@@ -2186,23 +2186,68 @@ export function worstCaseUpstreamCost(body, tier, imageCount = 0) {
   return { inTokens, inUsd, fixedUsd, outUsd, outTokens, outFactor, totalUsd: inUsd + fixedUsd + outUsd, cost, serverTools: st, promptTokens, longContext };
 }
 
-/** Characters of answer text counted as one token in the delivered estimate. */
-export const DELIVERED_CHARS_PER_TOKEN = 4;
+/** Bytes of encrypted reasoning counted as one token in the delivered estimate. */
+export const SEALED_BYTES_PER_TOKEN = 4;
+// Text counted exactly for a delivered estimate: up to this many pieces of
+// TOKEN_COUNT_PIECE characters, spread evenly over a longer answer, whose
+// rate stands for the rest (the count runs once, on the request path).
+const DELIVERED_PIECES_MAX = 64;
+/**
+ * The tokens of delivered answer text (`{ texts, sealed }`, collectDelivered).
+ * Counted by the tokenizer the input estimate uses, never by a fixed number of
+ * characters: four a token is about right for English prose and bills a
+ * Chinese or Japanese answer, digits or dense code at a fraction of what was
+ * delivered. No margin is added, so the estimate stays what was delivered.
+ */
+export function deliveredTokens({ texts = [], sealed = 0 } = {}) {
+  const text = texts.join("");
+  const pieces = Math.ceil(text.length / TOKEN_COUNT_PIECE);
+  const step = Math.max(1, pieces / DELIVERED_PIECES_MAX);
+  let counted = 0, chars = 0;
+  for (let p = 0; p < pieces; p += step) {
+    const at = Math.floor(p) * TOKEN_COUNT_PIECE;
+    const piece = text.slice(at, at + TOKEN_COUNT_PIECE);
+    // A cut splits words, which read as a token or two more than they are:
+    // two off per cut keeps the count at or under the text's own.
+    counted += countTokens(piece, ORDINARY_TEXT) - (p > 0 ? 2 : 0);
+    chars += piece.length;
+  }
+  return Math.ceil((chars ? counted * (text.length / chars) : 0) + Math.max(0, Number(sealed) || 0) / SEALED_BYTES_PER_TOKEN);
+}
+const IMAGE_PART_TYPES = new Set(["image", "image_url", "input_image"]);
+/** The pictures in a body's turns, on every wire, a tool result's included. */
+export function imagesInBody(body) {
+  let n = 0;
+  const walk = (v, depth) => {
+    if (!Array.isArray(v) || depth > 6) return;
+    for (const p of v) {
+      if (!p || typeof p !== "object") continue;
+      if (IMAGE_PART_TYPES.has(p.type)) n++;
+      else { walk(p.content, depth + 1); walk(p.output, depth + 1); }
+    }
+  };
+  walk(body?.messages, 0);
+  walk(body?.input, 0);
+  return n;
+}
 /**
  * What a stream our own limit cut delivered, in upstream dollars, when its
  * usage frame never arrived (src/stream-cap-cut.js): the prompt (the body's
- * input estimate) plus the answer text that reached the buyer
- * (`deliveredChars`, at DELIVERED_CHARS_PER_TOKEN), priced at the private
- * cost table's rate for the model. Every rail holds the figure to the price
- * signed. Null when the model has no cost row (the call is then charged as
- * signed) or nothing can be counted.
+ * input estimate) plus the answer text that reached the buyer (`delivered`,
+ * in tokens: deliveredTokens), priced at the private cost table's rate for
+ * the model. Every rail holds the figure to the price signed. Null when the
+ * model has no cost row (the call is then charged as signed) or nothing can
+ * be counted.
  */
-export function deliveredUsageEstimateUsd(body, deliveredChars) {
+export function deliveredUsageEstimateUsd(body, delivered) {
   try {
-    const promptTokens = estimateInputTokens(body, 0);
+    // The body its quote priced when the link carries one (LINK_PROBE: image
+    // payloads replaced by markers), with every picture in it counted.
+    const priced = body?.[LINK_PROBE] || body;
+    const promptTokens = estimateInputTokens(priced, imagesInBody(priced));
     const cost = costFor(body?.model, promptTokens);
     if (!cost || !(cost.prompt >= 0) || !(cost.completion >= 0)) return null;
-    const outTokens = Math.ceil(Math.max(0, Number(deliveredChars) || 0) / DELIVERED_CHARS_PER_TOKEN);
+    const outTokens = deliveredTokens(delivered);
     const usd = (promptTokens / 1e6) * cost.prompt * tokenizerFactor(body?.model) + (outTokens / 1e6) * cost.completion;
     return Number.isFinite(usd) && usd > 0 ? usd : null;
   } catch { return null; }
@@ -4012,6 +4057,12 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
   // undelivered part is booked owed (markStreamCapCut, src/stream-cap-cut.js).
   const ctrl = new AbortController();
   const startedAt = Date.now();
+  // A buyer who asks for reasoning and not to be sent it (reasoning.exclude)
+  // pays for it on a finished stream, from the usage the upstream reports. The
+  // upstream is asked to send it here instead, and it is taken out of the
+  // buyer's stream (hideReasoning), so a stream our limit cuts before that
+  // report is billed what was read, never a guess and never nothing.
+  const hidden = body?.reasoning?.exclude === true && Array.isArray(body.messages) && !vendorKeys;
   // Set only when the first-frame deadline fires before any data frame:
   // the attempt may have generated upstream, so it counts in timedOutBudget.
   let firstFrameTimedOut = false;
@@ -4041,7 +4092,7 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
   responseOn(res, "close", abortOnClose);
   try {
     let upstream;
-    try { upstream = await fetchUpstream(body, { signal: ctrl.signal, url }); } catch (e) {
+    try { upstream = await fetchUpstream(hidden ? { ...body, reasoning: { ...body.reasoning, exclude: false } } : body, { signal: ctrl.signal, url }); } catch (e) {
       if (firstFrameTimedOut && e && typeof e === "object" && e.statusCode === 504) e.upstreamTimeout = true;
       throw e;
     }
@@ -4063,12 +4114,12 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
     let attemptCost = null;
     // The answer text written to the buyer, for the delivered estimate when
     // no usage frame arrives before our limit (deliveredUsageEstimateUsd).
-    let deliveredChars = 0;
+    const delivered = newDelivered();
     let capCutDone = false;
     const capCut = () => {
       capCutDone = true;
       const capReq = req || meterReq;
-      const estimatedUsd = attemptCost == null ? deliveredUsageEstimateUsd(body, deliveredChars) : null;
+      const estimatedUsd = attemptCost == null ? deliveredUsageEstimateUsd(body, delivered) : null;
       try { markStreamCapCut(capReq, res, { upstreamUsd: attemptCost, estimatedUsd }); } catch { /* charged as signed by the 200 path */ }
       console.warn(`[gateway] stream reached our ${streamTimeoutMs / 1000} s limit after the 200; the undelivered part is not kept (${streamCapCutOf(capReq)?.mode || "unmarked"})`);
       try { res.write(STREAM_TIME_LIMIT_FRAME); } catch { /* the buyer may be gone too */ }
@@ -4101,10 +4152,12 @@ export async function streamOpenRouterTo(body, res, { onUsage, url, timeoutMs = 
       });
       res.flushHeaders?.();
       committed = true;
-      if (pending) { deliveredChars += deliveredTextChars(pending); res.write(pending); pending = ""; }
+      if (pending) { collectDelivered(pending, delivered); res.write(pending); pending = ""; }
     };
-    const offer = (out) => {
-      if (committed) { deliveredChars += deliveredTextChars(out); res.write(out); return; }
+    const offer = (sent) => {
+      const out = hidden ? hideReasoning(sent, delivered) : sent;
+      if (!out) return;
+      if (committed) { collectDelivered(out, delivered); res.write(out); return; }
       pending += out;
       // errorFrameFails (the direct upstream): a first data frame that is an
       // error object with no output is a failed attempt, not a committed 200,
@@ -4573,13 +4626,15 @@ async function rerankHandler(input, req) {
   const user = upstreamUserId(req);
   let res;
   try {
+    assertBeforeCeiling();
     res = await fetch(RERANK_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...OPENROUTER_ATTRIBUTION },
       body: JSON.stringify({ ...body, ...(user ? { user } : {}) }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(capByCeiling(30_000)),
     });
   } catch (e) {
+    if (e?.ceilingCut) throw e;
     throw bad(`Upstream request failed: ${e.message}`, 504);
   }
   if (!res.ok) await throwUpstreamError(res);
@@ -4855,7 +4910,7 @@ export function validateSpeechRequest(input, req = null) {
     if (chain[0] !== owner) throw bad(`"voice" ${voice} is a voice of ${owner.id}: name that model in "model" to use it`);
   }
   const format = input.response_format === undefined ? "mp3" : String(input.response_format);
-  if (!SPEECH_FORMATS[format]) throw bad(`"response_format" must be one of: ${Object.keys(SPEECH_FORMATS).join(", ")}`);
+  if (!Object.hasOwn(SPEECH_FORMATS, format)) throw bad(`"response_format" must be one of: ${Object.keys(SPEECH_FORMATS).join(", ")}`);
   if (input.speed !== undefined) {
     const s = Number(input.speed);
     // OpenAI's documented range. Upstream bills per input character, so
@@ -5166,7 +5221,7 @@ function makeHandler(routeTier) {
       if (googleCloudOnly(outbound.model)) { noteDirectSkip("google_cloud_only"); return false; }
       const plan = directBodyFrom(outbound, direct, { stream });
       if (!plan.body) { noteDirectSkip(plan.reason); return false; }
-      const inputTokens = Number.isFinite(outbound[CLAMP_INPUT_TOKENS]) ? outbound[CLAMP_INPUT_TOKENS] : estimateInputTokens(plan.body, 0);
+      const inputTokens = Number.isFinite(outbound[CLAMP_INPUT_TOKENS]) ? outbound[CLAMP_INPUT_TOKENS] : estimateInputTokens(plan.body, imageCount);
       const price = directPriceDecision(outbound.model, { inputTokens, outputTokens: plan.body.max_tokens, maxPrice: outbound.provider?.max_price });
       if (!price.go) { noteDirectSkip(price.skip); return false; }
       if (price.probe) noteDirectSkip("measure_probe_sent");

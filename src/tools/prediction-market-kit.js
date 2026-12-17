@@ -211,13 +211,8 @@ function shapeKalshiMarket(m) {
  *  ticker eventually points at something resolved, and a silent empty read is
  *  exactly how the Kalshi field rename hid for weeks. */
 const NO_MARKETS_NOTE = "This event carries no markets. Kalshi removes the markets of settled events, so a saved event ticker can resolve to an event with none left.";
-
-
-
-// ----------------------------------------------------------------------------
-// 5. kalshi-markets — list Kalshi markets, filterable by status/event
-// ----------------------------------------------------------------------------
-async function kalshiMarkets({ status, eventTicker, limit } = {}) {
+/** The input checks of kalshi-markets, run before payment and before any source is read. */
+function readKalshiMarketsInput({ status, eventTicker, limit } = {}) {
   const lim = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 20));
   const params = new URLSearchParams({ limit: String(lim) });
   if (typeof status === "string" && status.trim()) {
@@ -227,6 +222,16 @@ async function kalshiMarkets({ status, eventTicker, limit } = {}) {
     }
     params.set("status", status.trim().toLowerCase());
   }
+  return { params };
+}
+
+
+
+// ----------------------------------------------------------------------------
+// 5. kalshi-markets — list Kalshi markets, filterable by status/event
+// ----------------------------------------------------------------------------
+async function kalshiMarkets({ status, eventTicker, limit } = {}) {
+  const { params } = readKalshiMarketsInput({ status, eventTicker, limit });
   if (typeof eventTicker === "string" && eventTicker.trim()) {
     params.set("event_ticker", eventTicker.trim().toUpperCase());
   }
@@ -241,13 +246,18 @@ async function kalshiMarkets({ status, eventTicker, limit } = {}) {
     ...staleFields(meta),
   };
 }
+/** The input checks of kalshi-event, run before payment and before any source is read. */
+function readKalshiEventInput({ eventTicker } = {}) {
+  const t = typeof eventTicker === "string" ? eventTicker.trim().toUpperCase() : "";
+  if (!t) throw bad('"eventTicker" is required (Kalshi event ticker, e.g. "PRES-24")');
+  return { t };
+}
 
 // ----------------------------------------------------------------------------
 // 6. kalshi-event — full detail for a Kalshi event (all its markets)
 // ----------------------------------------------------------------------------
 async function kalshiEvent({ eventTicker } = {}) {
-  const t = typeof eventTicker === "string" ? eventTicker.trim().toUpperCase() : "";
-  if (!t) throw bad('"eventTicker" is required (Kalshi event ticker, e.g. "PRES-24")');
+  const { t } = readKalshiEventInput({ eventTicker });
   const meta = {};
   const raw = await fetchJson(
     `${KALSHI}/events/${encodeURIComponent(t)}?with_nested_markets=true`,
@@ -347,8 +357,8 @@ function shapeKalshiLiveData(raw, { eventTicker, limit }) {
     details: rest,
   };
 }
-
-async function kalshiLiveData({ eventTicker, seriesTicker, range, limit } = {}) {
+/** The input checks of kalshi-live-data, run before payment and before any source is read. */
+function readKalshiLiveDataInput({ eventTicker, seriesTicker, range, limit } = {}) {
   const lim = Math.max(1, Math.min(LIVE_SERIES_MAX, Number.parseInt(limit, 10) || 200));
   let ticker = typeof eventTicker === "string" ? eventTicker.trim().toUpperCase() : "";
   const series = typeof seriesTicker === "string" ? seriesTicker.trim().toUpperCase() : "";
@@ -360,6 +370,11 @@ async function kalshiLiveData({ eventTicker, seriesTicker, range, limit } = {}) 
     rng = String(range).trim().toLowerCase();
     if (!LIVE_RANGES.has(rng)) throw bad(`"range" must be one of ${[...LIVE_RANGES].join(", ")}`);
   }
+  return { lim, ticker, series, rng };
+}
+
+async function kalshiLiveData({ eventTicker, seriesTicker, range, limit } = {}) {
+  let { lim, ticker, series, rng } = readKalshiLiveDataInput({ eventTicker, seriesTicker, range, limit });
   const meta = {};
   let resolvedFrom = null;
   if (!ticker) {
@@ -434,8 +449,8 @@ function shapeWeatherCalibration(c) {
     })) : [],
   };
 }
-
-async function kalshiWeatherIndex({ city, lastSec, from, to, detailed, includeCalibrations, limit } = {}) {
+/** The input checks of kalshi-weather-index, run before payment and before any source is read. */
+function readKalshiWeatherIndexInput({ city, lastSec, from, to, detailed, includeCalibrations, limit } = {}) {
   const c = typeof city === "string" ? city.trim().toLowerCase() : "";
   if (!c) throw bad(`"city" is required - a Kalshi weather index city id, one of ${WEATHER_CITIES.join(", ")}`);
   if (!CITY_RE.test(c)) throw bad('"city" must be a Kalshi city id such as "miami" or "sf-bay"');
@@ -454,6 +469,11 @@ async function kalshiWeatherIndex({ city, lastSec, from, to, detailed, includeCa
     if (!Number.isFinite(secs) || secs <= 0 || secs > WEATHER_MAX_WINDOW_SEC) throw bad(`"lastSec" must be between 1 and ${WEATHER_MAX_WINDOW_SEC} seconds (7 days)`);
     params.set("last_sec", String(Math.floor(secs)));
   }
+  return { c, lim, params };
+}
+
+async function kalshiWeatherIndex({ city, lastSec, from, to, detailed, includeCalibrations, limit } = {}) {
+  const { c, lim, params } = readKalshiWeatherIndexInput({ city, lastSec, from, to, detailed, includeCalibrations, limit });
   const det = detailed === true || detailed === "true";
   if (det) params.set("detailed", "true");
   const meta = {};
@@ -545,6 +565,7 @@ export const PREDICTION_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readKalshiMarketsInput,
     handler: kalshiMarkets,
   },
   {
@@ -596,6 +617,7 @@ export const PREDICTION_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readKalshiEventInput,
     handler: kalshiEvent,
   },
   {
@@ -639,6 +661,7 @@ export const PREDICTION_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readKalshiLiveDataInput,
     handler: kalshiLiveData,
   },
   {
@@ -681,6 +704,7 @@ export const PREDICTION_MARKET_TOOLS = [
         },
       },
     },
+    validateInput: readKalshiWeatherIndexInput,
     handler: kalshiWeatherIndex,
   },
 ];

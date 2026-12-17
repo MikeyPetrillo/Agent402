@@ -26,6 +26,11 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      scheduled:
+        description: "Run as the schedule does. scheduled-checks.yml sets it when GitHub did not start the scheduled run."
+        type: boolean
+        default: false
   schedule:
     # Daily. Proven end to end on 2026-08-23 (activation tx 0xaaf92954...,
     # renewal tx 0x2d32927a...), which is what promotes it from dispatch-only:
@@ -86,7 +91,7 @@ jobs:
       # that only runs on success is the class of bug that let the paid canary
       # report green for five days while it had stopped buying.
       - name: Page on failure / recover on success
-        if: always() && github.event_name == 'schedule'
+        if: always() && (github.event_name == 'schedule' || inputs.scheduled)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SUBSCRIBE_RESULT: ${{ needs.subscribe.result }}

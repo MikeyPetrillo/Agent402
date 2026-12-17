@@ -2,16 +2,19 @@
 // and reading pages just to discover how to do something, it sends a task
 // description here and gets back the best-matching tool(s) with everything needed
 // to call them directly: route, price, input schema, and a ready example.
-// Deterministic lexical ranking (no LLM, no tokens), consistent with the MCP
-// connector's search_tools weighting.
+// Deterministic ranking (no LLM, no tokens): the words a query shares with a tool,
+// joined with how close the two are in meaning (src/find-meaning.js). Every search
+// surface reads it: /api/find, /.well-known/search, /search and the connector's
+// catalog.find and catalog.search.
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { toolList } from "./pages.js";
 import { queryTerms, singularCandidates, versionTerms, arithmeticAsk, TERM_FALSE_FRIENDS } from "./query-terms.js";
-import { phraseAliasHits, boundedPhraseNames } from "./phrase-aliases.js";
+import { phraseAliasHits, boundedPhraseNames, DIRECTED_NAMES } from "./phrase-aliases.js";
 import { applySynonyms, FIND_OPERATION_WORDS, FIND_OPERATION_SAME } from "./find-synonyms.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { taskKeyNouns } from "./find-key-noun.js";
+import { meaningScores, warmMeaning } from "./find-meaning.js";
 // An advice disclaimer ("Information, not investment advice.") is a notice,
 // not what a tool does: like an attribution sentence it is left out of the
 // text a tool is ranked on, so "investment decision" never finds a report by
@@ -291,6 +294,8 @@ export function applyFrontDoorTerms(terms, q, { opening = true } = {}) {
   // News: "latest news", "breaking news", "headlines about"
   if (!terms.includes("breaking-news") && (
     /\b(latest\s+news|breaking\s+news|news\s+(about|on|for|headlines)|headlines\s+(about|on|for)|current\s+events)\b/.test(ql)
+    // "<topic> news": the topic is the value, the news is the job.
+    || /[\p{L}\p{N}]\s+news[\s?.!]*$/u.test(ql)
   )) {
     terms.push("breaking-news");
   }
@@ -423,10 +428,70 @@ export function usageQuestion(terms) {
 export const USAGE_SAMPLE_SLUG = "csv-to-json";
 export const USAGE_SAMPLE_TASK = "convert csv to json";
 
+// A tool's description as it is ranked: attribution and advice notices left out.
+const rankedText = (t) => withoutAdviceNotices(withoutAttributions(t.description));
+/** Reads what the meaning leg needs of a catalog before its first search. */
+export const warmFind = (catalog) => warmMeaning(toolList(catalog).map((t) => ({ t, ...normalizedTool(t, catalog[t.route]) })), catalog);
+
+// A tool as the ranking reads it: lower-cased names, word sets and the text
+// its words are looked up in. Built once per catalog entry and kept beside it;
+// every text it was built from is compared on use, so an entry that is
+// replaced or edited in place is read again.
+const normalMemo = new WeakMap();
+function normalizedTool(t, entry) {
+  const tags = (t.tags || []).join("\n"), aliases = (t.aliases || []).join("\n");
+  const key = entry !== null && typeof entry === "object" ? entry : t;
+  const m = normalMemo.get(key);
+  if (m && m.from[0] === t.slug && m.from[1] === t.name && m.from[2] === t.description && m.from[3] === t.category && m.from[4] === tags && m.from[5] === aliases) return m.made;
+  const text = rankedText(t);
+  const made = {
+    text,
+    slug: t.slug.toLowerCase(),
+    name: (t.name || "").toLowerCase(),
+    segs: new Set(t.slug.toLowerCase().split("-")),
+    tagSet: new Set((t.tags || []).map((tg) => String(tg).toLowerCase())),
+    // Each alias as the words it is made of (stopwords and 1-letter parts
+    // dropped, the same filter the query terms go through).
+    aliasWords: (t.aliases || []).map((a) => String(a).toLowerCase().split(/[-\s]+/).filter((w) => w.length > 1 && !STOPWORDS.has(w))).filter((ws) => ws.length),
+    // Aliases are in the haystack because /api/route already scores them and
+    // the two resolvers disagreeing about the same tool is a defect a buyer
+    // meets as "your search cannot find the endpoint your own URL serves".
+    // Deliberately in `hay` rather than beside the slug: an alias is a name the
+    // tool also answers to, not a stronger claim than its own name, and the
+    // tag cap on the 402 challenge means aliases can never live in `tags`.
+    // Attribution notices (src/data-attribution.js) are not ranked on.
+    hay: `${t.name} ${text} ${t.category} ${(t.tags || []).join(" ")} ${(t.aliases || []).join(" ")}`.toLowerCase(),
+  };
+  normalMemo.set(key, { from: [t.slug, t.name, t.description, t.category, tags, aliases], made });
+  return made;
+}
+
 export const FIND_TOP_MAX = 25;
 export const FIND_TOP_DEFAULT = 5;
 
-export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, opening = true } = {}) {
+// THE TWO LEGS. A row's place is its word score as a share of the best word score,
+// plus its closeness in meaning as a share of the closest tool's. Joined by
+// rank alone, a runaway word score and a photo finish count the same; measured
+// on recorded searches, shares put the right tool first more often.
+// All four numbers were set on one half of a labeled set of recorded searches
+// and checked on the other half.
+//   SURE      at this closeness the top row answers the task although it lacks the query's rarest word
+//   ANSWERS   at this one it does although it lacks the word that names the thing asked for
+//   DOUBT     under it, no word rule makes the top row an answer
+//   RELATED   on a miss, a row under it is an unrelated tool and is not returned
+//   JOIN      at this closeness one of the JOIN_MAX closest tools joins though it shares no word with the query
+const MAKING_WORDS = new Set(["generate", "create", "make", "build", "design", "draw"]);
+const MEANING_NAMED = 0.25; // what a reviewed phrase the query writes adds to its tool
+const MEANING_MARGIN = 0.1;
+const MEANING_MARGIN_WIDE = 0.25;
+const MEANING_SURE = 0.62;
+const MEANING_ANSWERS = 0.66;
+const MEANING_DOUBT = 0.34;
+const MEANING_RELATED = 0.3;
+const MEANING_JOIN = 0.45;
+const MEANING_JOIN_MAX = 15;
+
+export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, opening = true, meaning = true } = {}) {
   // Cap the query length so a pathological input can't drive unbounded work.
   const q = String(query || "").slice(0, 500);
   // Strip stopwords + 1-char tokens — they match thousands of tools and add noise
@@ -503,7 +568,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // on the remaining words keeps its place ("what is my ip" is ip-info's).
   if (opening && openingDoor) {
     const openingTerm = openingDoor.term;
-    const plain = findTools(catalog, openingDoor.rest, { k: 2, opening: false });
+    const plain = findTools(catalog, openingDoor.rest, { k: 2, opening: false, meaning: false });
     const lead = plain.results?.[0];
     const leadDef = lead && Object.values(catalog).find((t) => t && t.slug === lead.slug);
     const isDoor = !!leadDef && (leadDef.slug === openingTerm || (leadDef.tags || []).some((tg) => String(tg).toLowerCase() === openingTerm));
@@ -571,24 +636,8 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // pair measured 23ms p50 on a worst-case query. Hoisting it is the difference
   // between a scoring improvement and a latency regression on the entry point
   // we tell every agent to use.
-  const all = toolList(catalog).map((t) => ({
-    t,
-    slug: t.slug.toLowerCase(),
-    name: (t.name || "").toLowerCase(),
-    segs: new Set(t.slug.toLowerCase().split("-")),
-    tagSet: new Set((t.tags || []).map((tg) => String(tg).toLowerCase())),
-    // Each alias as the words it is made of (stopwords and 1-letter parts
-    // dropped, the same filter the query terms go through).
-    aliasWords: (t.aliases || []).map((a) => String(a).toLowerCase().split(/[-\s]+/).filter((w) => w.length > 1 && !STOPWORDS.has(w))).filter((ws) => ws.length),
-    // Aliases are in the haystack because /api/route already scores them and
-    // the two resolvers disagreeing about the same tool is a defect a buyer
-    // meets as "your search cannot find the endpoint your own URL serves".
-    // Deliberately in `hay` rather than beside the slug: an alias is a name the
-    // tool also answers to, not a stronger claim than its own name, and the
-    // tag cap on the 402 challenge means aliases can never live in `tags`.
-    // Attribution notices (src/data-attribution.js) are not ranked on.
-    hay: `${t.name} ${withoutAdviceNotices(withoutAttributions(t.description))} ${t.category} ${(t.tags || []).join(" ")} ${(t.aliases || []).join(" ")}`.toLowerCase(),
-  }));
+  // Kept beside the catalog entry between queries (normalizedTool).
+  const all = toolList(catalog).map((t) => ({ t, ...normalizedTool(t, catalog[t.route]) }));
   const N = all.length || 1;
   // A spelled-out version ("version 7") also reads as the short form a tool
   // names ("v7", as in the alias uuid-v7): the lone digit was dropped above.
@@ -665,6 +714,19 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // Phrase aliases the query writes out whole (src/phrase-aliases.js): null
   // for nearly every query.
   const phraseHits = phraseAliasHits(q);
+  // A tag of three words or more the query writes out in order ("text to video")
+  // is a name of the tool's job: its words score like an alias's. In order
+  // only: "video to text" is the opposite job. "text into a video" and "a video
+  // from text" say the same as "text to video".
+  const writtenOut = `-${q.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}-`.replace(/-(?:an?|the|my|this|some)(?=-)/g, "").replace(/-into(?=-)/g, "-to");
+  const saysTag = (tg) => {
+    if (writtenOut.includes(`-${tg}-`)) return true;
+    const ends = tg.split("-to-");
+    return ends.length === 2 && writtenOut.includes(`-${ends[1]}-from-${ends[0]}-`);
+  };
+  // Only in a query of a few words: a pasted description names its neighbors' jobs too.
+  const tagNames = new Map(); // slug -> the tags the query writes out
+  if (rawTerms.length <= 12) for (const e of all) for (const tg of [...e.tagSet, ...(DIRECTED_NAMES[e.slug] || [])]) if (tg.indexOf("-") !== tg.lastIndexOf("-") && saysTag(tg)) tagNames.set(e.slug, [...(tagNames.get(e.slug) || []), tg]);
   const scored = [];
   for (const e of all) {
     const { t, slug, name, tagSet, hay, aliasWords } = e;
@@ -695,6 +757,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     // point we advertise everywhere, and an agent that trusts it pays for the
     // wrong tool and gets something useless on its first call.
     const segs = e.segs;
+    const tagNameWords = new Set((tagNames.get(slug) || []).flatMap((tg) => tg.split("-")));
     let score = 0;
     for (const term of terms) {
       let s = 0;
@@ -705,7 +768,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       // below `checksum` although hash carries the alias (2026-09-25).
       const form = nameForm.get(term);
       const slugPart = slug === term ? 10 : segs.has(term) ? 6 : inText(slug, term) ? 2 : 0;
-      const aliasPart = aliasHitWords.has(term) || (phraseHits !== null && phraseHits.get(slug)?.has(term)) ? 6 : 0;
+      const aliasPart = aliasHitWords.has(term) || (phraseHits !== null && phraseHits.get(slug)?.has(term)) || tagNameWords.has(term) ? 6 : 0;
       // A plural read as its singular names a tool one step below the word
       // as written: a singular that IS the slug scores like a slug word (6,
       // "uuids" for uuid); an alias it completes scores like a tag (3) for
@@ -734,15 +797,71 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // solar panels work" names no solar tool's job, though two of them carry
   // "solar" in their slug and outscore the front-door term on it.
   const isDoorTool = doorLeads ? (t) => (t.slug === doorLeads || (t.tags || []).some((tg) => String(tg).toLowerCase() === doorLeads) ? 1 : 0) : () => 0;
-  scored.sort((a, b) =>
+  let joined = null; // slug -> the two legs together, once there is a meaning
+  let pinned = null; // the slug that keeps the first place whatever meaning says
+  const inOrder = (a, b) =>
     b[3] - a[3] ||
     isDoorTool(b[1]) - isDoorTool(a[1]) ||
     (reversed(a[1]) ? 1 : 0) - (reversed(b[1]) ? 1 : 0) ||
+    (pinned ? (b[1].slug === pinned ? 1 : 0) - (a[1].slug === pinned ? 1 : 0) : 0) ||
+    (joined ? joined.get(b[1].slug) - joined.get(a[1].slug) : 0) ||
     b[0] - a[0] ||
     b[2] - a[2] ||
     a[1].slug.length - b[1].slug.length ||
-    a[1].slug.localeCompare(b[1].slug)
-  );
+    a[1].slug.localeCompare(b[1].slug);
+  scored.sort(inOrder);
+  const near = meaning ? meaningScores(all, catalog, withoutAttributions(q)) : null;
+  const nearOf = new Map(); // slug -> closeness in meaning
+  let margin = MEANING_MARGIN; // how much closer another tool must be to pass the word leader
+  let reviewed = null; // the same, when a reviewed rule chose it
+  if (near) {
+    all.forEach((e, i) => nearOf.set(e.t.slug, near[i]));
+    const closest = all.map((e, i) => i).sort((a, b) => near[b] - near[a]).slice(0, MEANING_JOIN_MAX);
+    const have = new Set(scored.map((x) => x[1].slug));
+    // Among tools whose tag the query writes out when there are any: "image from
+    // text" is the image maker's, whatever the text reader's words score.
+    const wordTop = (tagNames.size && scored.find((x) => tagNames.has(x[1].slug))) || scored[0] || null;
+    // A reviewed rule (a phrase alias, a whole tag, a word this function or a
+    // synonym added for the query, like "units" or the calculator) already says
+    // which tool it is: meaning does not move it.
+    const topEntry = wordTop && all.find((e) => e.t === wordTop[1]);
+    if (topEntry && ((phraseHits?.get(topEntry.slug)?.size ?? 0) > 0 || tagNames.has(topEntry.slug)
+      || topEntry.aliasWords.some((ws) => ws.length > 1 && ws.every((w) => writtenSet.has(w)))
+      || terms.some((w) => (w === "units" || !rawTerms.includes(w)) && (topEntry.slug === w || topEntry.tagSet.has(w))))) pinned = reviewed = topEntry.t.slug;
+    // The words alone answer a query of one word, a version ("version 7") and a
+    // money word outside a currency conversion ("convert eth to usd", "translate
+    // it in dollars"): those read alike in meaning whatever the number or the coin.
+    const size = rawTerms.length;
+    const wordsDecide = size <= 1 || versionTerms(q).length > 0 || (!currencyIntent && terms.some((t) => FIAT_CODES.has(t)));
+    for (const i of closest) {
+      const t = all[i].t;
+      if (have.has(t.slug) || near[i] < MEANING_JOIN || wordsDecide) continue;
+      scored.push([0, t, directionScore(all[i].slug), 0]);
+      if (pairs.length) { const d = directionOf(t, pairs, catalog[t.route]); if (d) wayOf.set(t.slug, d); }
+    }
+    const best = Math.max(near[closest[0]] ?? 0, 0.3), words = scored.reduce((m, x) => Math.max(m, x[0]), 0) || 1;
+    // The word leader keeps the first place unless another tool is closer in
+    // meaning by a clear margin: a short query that names its tool ("whois
+    // lookup") is not reordered by a photo finish. A few words say little
+    // to compare meanings by, and a pasted description says what every neighbor
+    // says, so there the margin is wider; one word is the words' to answer.
+    // And where the leader is named for the thing asked for ("ethereum staking
+    // news" and the news search) the topic must not outweigh it.
+    const askedFor = taskKeyNouns(q).head;
+    const namesAsk = !!askedFor && !!topEntry && (topEntry.segs.has(askedFor) || topEntry.tagSet.has(askedFor));
+    margin = wordsDecide ? Infinity : size <= 2 || size > 20 || namesAsk ? MEANING_MARGIN_WIDE : MEANING_MARGIN;
+    if (pinned === null && wordTop && near[closest[0]] - nearOf.get(wordTop[1].slug) < margin) pinned = wordTop[1].slug;
+    joined = new Map(scored.map((x) => [x[1].slug, x[0] / words + nearOf.get(x[1].slug) / best + (phraseHits?.has(x[1].slug) ? MEANING_NAMED : 0)]));
+  }
+  if (joined) scored.sort(inOrder);
+
+  // A row's score is its word score, and never less than a row's ranked under it
+  // (in the same tier), so the numbers fall down the list whichever leg placed a
+  // row. A tool that shares no word scores its closeness, out of ten.
+  if (joined) {
+    for (const x of scored) if (x[0] === 0) x[0] = 10 * nearOf.get(x[1].slug);
+    for (let i = scored.length - 2; i >= 0; i--) if (reversed(scored[i][1]) === reversed(scored[i + 1][1])) scored[i][0] = Math.max(scored[i][0], scored[i + 1][0]);
+  }
 
   const results = scored.slice(0, limit).map(([score, t]) => {
     const example = t.discovery?.input ?? t.discovery?.example;
@@ -843,7 +962,8 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // `tags`, so a tool whose match lives in a tag would read as a miss there.
   // A word of a phrase alias the query writes whole (src/phrase-aliases.js)
   // is a word of a name the tool answers to, so it is covered too.
-  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))) || (phraseHits !== null && phraseHits.get(top.slug)?.has(term) === true));
+  const coversWord = (term) => !!top && (inText(top.slug, term) || inText(top.hay, term) || top.tagSet.has(term) || (nameForm.has(term) && formNames(top, nameForm.get(term))) || (phraseHits !== null && phraseHits.get(top.slug)?.has(term) === true)
+    || (tagNames.get(top.slug) || []).some((tg) => tg.split("-").includes(term)));
   // A word a synonym stands in for is covered when its catalog word is.
   const covers = (term) => coversWord(term) || (standsFor.get(term) || []).some(coversWord);
   // A web search, a cited answer or the news, asked as such: the rest of the
@@ -909,6 +1029,16 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
         if (!moneyLeft && (names >= 2 || (names >= 1 && s1 >= 1.2 * s2))) rarestTermCovered = true;
       }
     }
+    // Close enough in meaning, the top hit answers the task though it lacks the
+    // query's rarest word. The rules below (an operation it never mentions, a
+    // conversion no tool makes, a capability not offered, the thing asked for)
+    // still hold, and a money word outside a conversion still defines the task.
+    // A request to make something is not answered by a tool that only finds or
+    // reads it ("generate a logo" and the site icon).
+    const makes = own.some((t) => MAKING_WORDS.has(t));
+    // Not when that word is another tool's name ("gold" beside exchange rates).
+    const namedElsewhere = all.some((x) => x.segs.has(rarestTerm) || x.tagSet.has(rarestTerm));
+    if (!rarestTermCovered && !namedElsewhere && near && nearOf.get(results[0].slug) >= MEANING_SURE && !makes && (currencyIntent || !own.some((t) => FIAT_CODES.has(t)))) rarestTermCovered = true;
     // A web search, a cited answer or the news, asked as such ("search for X",
     // "how does X work"): the rest of the query is the topic, a value the
     // tool takes, so its words never decide whether the query was served.
@@ -972,6 +1102,36 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
       keyNouns = { words: needs, covered: missing.length === 0 };
       if (missing.length) rarestTermCovered = false;
     }
+  }
+
+  // Far off in meaning, sharing a word with the top row was an accident: no word
+  // rule makes it an answer, unless the query writes the tool's own name.
+  if (near && results.length && !doorTop && rawTerms.length > 1 && nearOf.get(results[0].slug) < MEANING_DOUBT
+    && results[0].slug !== reviewed && !namesTool(top) && !own.some((t) => completeName(top, t))) rarestTermCovered = false;
+  // NO MATCH. On a miss the shared words were an accident, so meaning alone
+  // orders the rows the caller marks weak, and a tool about something else is
+  // not offered at all.
+  if (near && !rarestTermCovered && !(direction && !direction.served)) {
+    const near1 = results.reduce((m, r) => Math.max(m, nearOf.get(r.slug)), 0);
+    const first = results[0]?.slug; // it stays first when it is about as close as any
+    const lead = (r) => (r.slug === first && (first === reviewed || (!gap && near1 - nearOf.get(first) < margin)) ? 1 : 0);
+    // A short query whose every word the row writes ("plus tier") names it.
+    const wrote = (r) => { const x = own.length > 1 && own.length <= 3 && all.find((y) => y.t.slug === r.slug); return !!x && own.every((w) => inText(x.slug, w) || inText(x.hay, w)); };
+    const kept = results.filter((r) => nearOf.get(r.slug) >= MEANING_RELATED || r.slug === reviewed || wrote(r)).sort((a, b) => lead(b) - lead(a) || nearOf.get(b.slug) - nearOf.get(a.slug));
+    results.splice(0, results.length, ...kept);
+    for (let i = results.length - 2; i >= 0; i--) results[i].score = Math.max(results[i].score, results[i + 1].score);
+    if (!results.length) scored.length = 0;
+    // The closest row may still be the answer ("legal entity" and the LEI
+    // registry, once "wikidata entity" no longer leads on a word): very close,
+    // and nothing the query names rules it out.
+    const e = results.length && nearOf.get(results[0].slug) >= MEANING_ANSWERS ? all.find((x) => x.t.slug === results[0].slug) : null;
+    const says = (w) => inText(e.slug, w) || inText(e.hay, w);
+    // The thing asked for, or its owner, is missing from it ("youtube video
+    // likes" beside the video search): another job, however close.
+    const { head, possessor } = taskKeyNouns(q);
+    const elsewhere = !e || [head, possessor].some((w) => w && !says(w) && !singularCandidates(w).some(says));
+    if (!elsewhere && !own.some((w) => MAKING_WORDS.has(w) && !says(w)) && !(gap && !gapCovered) && (currencyIntent || !own.some((w) => FIAT_CODES.has(w)))
+      && !own.some((w) => FIND_OPERATION_WORDS.has(w) && !says(w) && !FIND_OPERATION_SAME.get(w).some(says))) rarestTermCovered = true;
   }
 
   return {

@@ -32,7 +32,7 @@ const EXPECT_TEXT = process.env.EXPECT_TEXT || "results";
 import { assertOwnPaidTarget, capFromEnv, guardCappedSigning } from "./lib/buyer-guard.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { createHmac } from "node:crypto";
-import { installPublicLog, figure } from "./lib/public-log.js";
+import { installPublicLog, figure, outsideText } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) money figures print as words.
 installPublicLog();
 const raw = (process.env.SOLANA_BURNER_KEY || "").trim();
@@ -89,9 +89,9 @@ if (bare.status !== 402 || !offersSolana) { console.error("NOT PROVEN: the route
 
 const paid = await pay(url, { method: "POST", headers: { "content-type": "application/json" }, body });
 const out = await paid.json().catch(() => ({}));
-console.log("paid:", paid.status, JSON.stringify(out?.receipt || out).slice(0, 500));
+console.log("paid:", paid.status, (out?.receipt ? JSON.stringify(out.receipt) : outsideText(JSON.stringify(out))).slice(0, 500));
 const resultText = JSON.stringify(out?.result ?? null);
-console.log("result excerpt:", resultText.slice(0, 600));
+console.log("result excerpt:", outsideText(resultText.slice(0, 600)));
 const payloadOk = resultText.toLowerCase().includes(EXPECT_TEXT.toLowerCase());
 console.log(`result contains ${JSON.stringify(EXPECT_TEXT)}:`, payloadOk, `(result ${resultText.length} chars)`);
 try { const { writeFileSync } = await import("node:fs"); writeFileSync(process.env.RESPONSE_OUT || "solana-sor-response.json", JSON.stringify(out)); } catch { /* best-effort */ }
@@ -128,5 +128,5 @@ console.log(`spending wallet USDC after: ${after == null ? "unreadable" : "read"
 const ok = paid.status === 200 && r.external === true && String(r.settleNetwork || "") === "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
   && out.result && payloadOk && Boolean(proof);
 if (ok) console.log(`PROVEN: Solana buyer -> route-execute -> external Solana seller ${r.seller} paid from the spending wallet (seller $${r.underlyingPriceUsd}${r.settleTx ? `, tx https://solscan.io/tx/${r.settleTx}` : ""}); payload delivered (${resultText.length} chars)`);
-else console.error(`NOT PROVEN${paid.status === 404 || paid.status === 409 ? ` - router said: ${JSON.stringify(out?.error || out).slice(0, 300)}` : ""}`);
+else console.error(`NOT PROVEN${paid.status === 404 || paid.status === 409 ? ` - router said: ${outsideText(JSON.stringify(out?.error || out)).slice(0, 300)}` : ""}`);
 process.exit(ok ? 0 : 1);

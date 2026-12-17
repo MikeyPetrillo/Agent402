@@ -49,6 +49,7 @@
 //
 // WHERE IT LIVES. One state document (src/json-document.js), x-reply-watch:
 // the state database when configured, else X_REPLY_WATCH_FILE, else memory.
+import { legalSwitchDate } from "./legal-switch-days.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { xApiRead, estimateXReadUsd, actualXReadUsd, xDataEnabled } from "./tools/x-data-kit.js";
 
@@ -91,10 +92,10 @@ export function watchSettings(env = process.env) {
 export const xReplyWatchOn = (env = process.env) => watchSettings(env).on;
 
 // ---- the /privacy item ---------------------------------------------------------
-// Printed only while the switch is on. Its text carries its own date: while it
-// prints, /privacy's "last updated" is the later of the page's own date and
-// X_REPLY_WATCH_PRIVACY_DATE (never a date after today), so switching the
-// watch on at a deploy shows the item under the date its text was written.
+// Printed only while the switch is on. Its text carries its own date, and the
+// day the switch was turned on is recorded (src/legal-switch-days.js): while it
+// prints, /privacy's "last updated" is the latest of the page's own date and
+// those two (never a date after today), so turning the watch on is one step.
 // A change to the item's words moves this date (scripts/test-legal-dates.js
 // pins the switched-on render to the date it prints).
 export const X_REPLY_WATCH_PRIVACY_DATE = "2026-12-15";
@@ -106,10 +107,9 @@ export function xReplyWatchPrivacyItem(env = process.env) {
   <li>Once a day we read the public replies to our own posts on X, so a question or a reported problem gets an answer. A reply that asks a question or reports a problem is kept privately for at most ${dayWords(watchSettings(env).keepDays)} as its post id, its link and its time, never its text or its author (a nightly backup made inside that time copies it, see Backups below); other replies are only counted. We never post or answer from that read.</li>`;
 }
 const LEGAL_DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
-/** A rendered /privacy page: while the item prints, its date is the later of its own and X_REPLY_WATCH_PRIVACY_DATE. */
+/** A rendered /privacy page: its date is the latest of its own, X_REPLY_WATCH_PRIVACY_DATE while the item prints, and the day the switch last moved. */
 export function withXReplyWatchDate(html, { env = process.env, today = new Date().toISOString().slice(0, 10) } = {}) {
-  if (!xReplyWatchOn(env)) return String(html);
-  return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${X_REPLY_WATCH_PRIVACY_DATE > own && X_REPLY_WATCH_PRIVACY_DATE <= today ? X_REPLY_WATCH_PRIVACY_DATE : own}.`);
+  return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${legalSwitchDate(own, "X_REPLY_WATCH", { on: xReplyWatchOn(env), textDate: X_REPLY_WATCH_PRIVACY_DATE, today })}.`);
 }
 
 // ---- sorting a reply by its own words --------------------------------------

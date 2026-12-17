@@ -281,11 +281,12 @@ export function scheduleBoardRefresh({ board, run, snapshotAt = () => 0, bootDel
         }
         running = null; runningToken = null;
         st.overran = false; st.overranToken = null; st.lastFinishedAt = now();
-        // A run that stopped at its own limit with work left asks for a
+        // A run that stopped at its own limit with work left, or published with
+        // sellers still behind, asks for a
         // continuation (`continueAfterMs`): one, after that quiet, under the
         // same gate (the Solana board's pass spans runs).
         const cont = Number(result?.continueAfterMs);
-        if (result?.aborted === true && cont > 0 && !continuation) {
+        if (cont > 0 && !continuation) {
           continuation = later(() => { continuation = null; attempt("continuation", now(), after); }, cont);
           return;
         }

@@ -4,16 +4,16 @@
 
 Typed judgment, image and speech generation, the OpenClaw provider plugin and the model lifecycle of the [[LLM Gateway (OpenAI /v1)|LLM-Gateway]]. Request options are on [[LLM Gateway Options|LLM-Gateway-Options]].
 
-## Typed judgment (`/v1/judge`, `/v1/decisions`)
+## Typed judgment
 
 Questions your code can branch on instead of prose to parse. Model-backed, wallet-only (no proof-of-work).
 
 | Route | Price | What it does |
 |---|---|---|
-| `POST /v1/judge` | $0.001 | `state` (text or JSON, up to 8,000 characters) and up to 8 `questions`, each `noul` (a yes/no probability), `choice` (one of your named options, with a probability each) or `score` (a position on levels you describe). `model` picks the first backend (`jev-latest`, `jev-preview`, `microsoft-decision-1`, `gemini-decision-1`, `gpt-6-luna`); the others are fallbacks, and the answer names the model that served and `fallbackFrom` when the first was unavailable. A `noul` the model gave no probability for reads `noul: null` with `noProbability: true`. |
+| `POST /v1/judge` | $0.001 | `state` (text or JSON, up to 8,000 characters) and up to 8 `questions`, each `noul` (a yes/no probability), `choice` (one of your named options, with a probability each) or `score` (a position on levels you describe). `model` picks the first backend (`jev-latest`, `jev-1.16.0`, `jev-1.14.0`, `jev-preview`, `microsoft-decision-1`, `gemini-decision-1`, `gpt-6-luna`); the others are fallbacks, and the answer names the model that served and `fallbackFrom` when the first was unavailable. A `noul` the model gave no probability for reads `noul: null` with `noProbability: true`. |
 | `POST /v1/decisions` | $0.001 | The same judgment on OpenAI's Decisions wire: point an OpenAI SDK here and `decisions.create` works unchanged. |
 
-`jev-latest` is the Jev version we have tested; every answer names the version that served it (for example `jev-1.14.0`). `jev-preview` reaches the newer release. A request larger than one call covers is refused with nothing charged on x402.
+`jev-latest` is the Jev version we have tested; every answer names the version that served it (for example `jev-1.16.0`). Name `jev-1.16.0` or `jev-1.14.0` to ask for that version. `jev-preview` follows its maker's preview alias. A request larger than one call covers is refused with nothing charged on x402.
 
 ## Image generation
 

@@ -606,9 +606,16 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(regs.every((r) => /^passingHook\(HOOK_NAMES\.[A-Za-z]+, /.test(r)), `nothing that can abort or skip a settle registers an onBeforeSettle between the mark hook and the timing hook (only passingHook notes: ${regs.length})`);
     ok(/registerClientGoneSettleHook\(server\);\s*\n\s*registerInflightCoverSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerFirstCallAllowanceSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerSettlementClaimHooks\(server\);/.test(payments), "the client-gone hook, the allowance skip and the authorization claim keep their order");
   }
-  for (const [name, src, call] of [["mpp-tempo", tempo, "markSettleSent(req);\n        if (earlyConfirm) {"], ["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]) {
+  {
+    // The Tempo gate's one settlement (settlePull) marks the charge sent right before it broadcasts; after the
+    // handler it is called only past the cancelled-charge check, and at a settle point past the server's own.
+    const mark = tempo.indexOf("markSettleSent(req);\n          if (earlyConfirm) {"), check = tempo.indexOf("if (!taken && chargeCancelledForClientGone(req)) {"), after = tempo.indexOf("taken || await settlePull()");
+    ok(mark > tempo.indexOf("const settlePull = async") && (tempo.match(/markSettleSent\(req\)/g) || []).length === 1 && check > mark && after > check && (tempo.match(/await settlePull\(|settlePull\(\{/g) || []).length === 2, "mpp-tempo: the charge is marked sent right before the broadcast, and after the handler only past the cancelled-charge check");
+    ok(/run: async \(\) => \{\n\s+const gone = clientGoneBeforeFirstByte\(req\);\n\s+if \(gone\) throw clientGoneError\(/.test(server), "and at a settle point a buyer who already left is charged nothing on either rail");
+  }
+  for (const [name, src, call] of [["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
-    ok(check > 0 && src.indexOf(call) > check && src.indexOf(call) - check < 2200, `${name}: the charge is marked sent right before the ${name === "mpp-tempo" ? "broadcast" : "capture"}, after the cancelled-charge check`);
+    ok(check > 0 && src.indexOf(call) > check && src.indexOf(call) - check < 2200, `${name}: the charge is marked sent right before the capture, after the cancelled-charge check`);
   }
   // Direct mode's last party screen can still refuse with nothing broadcast,
   // so the Tempo mark sits below it (scripts/test-mpp-tempo-direct.js drives
@@ -624,9 +631,14 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   // path, after direct mode's last party screen)
   // path) come after the check; the push-credential finalize earlier in the
   // file runs before any handler and is covered by the tempoSettled rule.
-  for (const [name, src, calls] of [["mpp-tempo", tempo, ["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"]], ["mpp-stripe", stripeGate, ["const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]]) {
+  {
+    // All of the Tempo gate's pull broadcasts sit in settlePull (its order is checked above).
+    const from = tempo.indexOf("const settlePull = async"), to = tempo.indexOf("const settleFirst = {", from);
+    ok(["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"].every((c) => tempo.indexOf(c) > from && tempo.indexOf(c) < to && tempo.indexOf(c, tempo.indexOf(c) + 1) < 0), "mpp-tempo: a pull is broadcast in one place, past the cancelled-charge check");
+  }
+  for (const [name, src, calls] of [["mpp-stripe", stripeGate, ["const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
-    ok(check > 0 && calls.every((c) => src.indexOf(c) > check && src.indexOf(c) - check < 3600), `${name}: the cancelled-charge check precedes the ${name === "mpp-tempo" ? "broadcast" : "capture"}`);
+    ok(check > 0 && calls.every((c) => src.indexOf(c) > check && src.indexOf(c) - check < 3600), `${name}: the cancelled-charge check precedes the capture`);
   }
   ok(/\} else if \(req\.creditsSettled && Number\(req\.creditsChargedOnClose\) > 0\) \{/.test(server), "the debt recorder books a credits hold settled on an abandoned run");
   ok(/const denied = hangupTicketDenial\(req\);[\s\S]{0,1400}\$\{denied \? `; not forgiven: \$\{denied\}` : ""\}/.test(server), "the owed line names why the run was not forgiven");

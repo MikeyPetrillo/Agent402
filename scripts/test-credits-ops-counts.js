@@ -109,7 +109,7 @@ const priceFor = (m, p) => (p === "/api/whois" ? { priceUsd: 0.001, slug: "whois
   ok(at > 0 && server.indexOf("app.use(creditsKeyIntake());") > at && server.indexOf("app.use(creditsKeyIntake());") < server.indexOf("app.use(sanctionedRegionsMiddleware("), "the intake is mounted before every reader of the credits key");
   ok(/flushCreditsOps\(\)/.test(server), "the drain flushes the counts");
   const oauth = readFileSync(new URL("../src/mcp-oauth.js", import.meta.url), "utf8");
-  ok((oauth.match(/noteCreditsOps\("signInsRevoked"\)/g) || []).length === 4 && (oauth.match(/noteCreditsOps\("signInsGranted"\)/g) || []).length === 1, "the connector counts a grant made and each way a grant ends (the owner, a reused code or token, the app, its credits key revoked)");
+  ok((oauth.match(/noteCreditsOps\("signInsRevoked"\)/g) || []).length === 5 && (oauth.match(/noteCreditsOps\("signInsGranted"\)/g) || []).length === 1, "the connector counts a grant made and each way a grant ends (the owner, a reused code or token, the app, its credits key revoked, the operator)");
   // A revoked credits key ends every grant made from it: each one is counted.
   const byKey = /async function revokeForKey\([\s\S]*?\n  \}\n/.exec(oauth)?.[0] || "";
   // endedGrant forgets the kept copy, marks the grant out in the shared store and records it (src/mcp-oauth.js).

@@ -20,6 +20,11 @@ permissions:
 
 on:
   workflow_dispatch:
+    inputs:
+      scheduled:
+        description: "Run as the schedule does. scheduled-checks.yml sets it when GitHub did not start the scheduled run."
+        type: boolean
+        default: false
   schedule:
     - cron: "23 7 * * *"
   # Also after a publish, which is the moment a broken package is created.
@@ -58,7 +63,7 @@ jobs:
         run: node scripts/adopt-issue-titles.js
 
       - name: Page on failure / recover on success
-        if: always() && github.event_name == 'schedule'
+        if: always() && (github.event_name == 'schedule' || inputs.scheduled)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUTCOME: ${{ job.status }}

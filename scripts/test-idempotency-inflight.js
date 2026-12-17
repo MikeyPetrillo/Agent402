@@ -115,7 +115,7 @@ try {
   const id = paymentNonceIdentityOf(reqOf(v2));
   ok(id && id.network === "eip155:8453" && id.from === FROM && id.nonce === N1, `an EIP-3009 payment's identity: network from accepted, signed payer, nonce lower case (${JSON.stringify(id)})`);
   const p2 = { x402Version: 2, accepted: { scheme: "upto", network: "eip155:8453" }, payload: { signature: "0x00", permit2Authorization: { from: FROM, nonce: N2 }, authorization: { from: FROM, nonce: N1 } } };
-  ok(paymentNonceIdentityOf(reqOf(p2))?.nonce === N2, "a Permit2 payment's identity is its Permit2 nonce, never the unsigned authorization block beside it");
+  ok(paymentNonceIdentityOf(reqOf(p2))?.nonce === BigInt(N2).toString(), "a Permit2 payment's identity is its Permit2 nonce, never the unsigned authorization block beside it");
   const noNet = { ...v2, accepted: { scheme: "exact", network: "" } };
   ok(paymentNonceIdentityOf(reqOf(noNet)) === null, "an empty network yields no identity");
   const unsigned = { ...p2, payload: { ...p2.payload, permit2Authorization: { nonce: N2 } } };

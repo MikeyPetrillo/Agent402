@@ -56,6 +56,17 @@ const PROVIDERS = {
   recaptcha: "https://www.google.com/recaptcha/api/siteverify",
   hcaptcha: "https://hcaptcha.com/siteverify",
 };
+/** The input checks of captcha-verify, run before payment and before any source is read. */
+function readCaptchaVerifyInput(input) {
+  const provider = String(input?.provider || "").trim().toLowerCase();
+  const url = Object.hasOwn(PROVIDERS, provider) ? PROVIDERS[provider] : null;
+  if (!url) throw bad(`Unknown provider "${provider}" - one of: ${Object.keys(PROVIDERS).join(", ")}`);
+  const secret = String(input?.secret || "");
+  const token = String(input?.token || "");
+  if (!secret) throw bad('Missing "secret" (your provider secret key)');
+  if (!token) throw bad('Missing "token" (the client captcha response)');
+  return { provider, url, secret, token };
+}
 
 export const CAPTCHA_TOOLS = [
   {
@@ -122,14 +133,9 @@ export const CAPTCHA_TOOLS = [
       },
       output: { example: { provider: "turnstile", success: true, hostname: "example.com", errorCodes: [] } },
     },
+    validateInput: readCaptchaVerifyInput,
     handler: async (input) => {
-      const provider = String(input?.provider || "").trim().toLowerCase();
-      const url = PROVIDERS[provider];
-      if (!url) throw bad(`Unknown provider "${provider}" - one of: ${Object.keys(PROVIDERS).join(", ")}`);
-      const secret = String(input?.secret || "");
-      const token = String(input?.token || "");
-      if (!secret) throw bad('Missing "secret" (your provider secret key)');
-      if (!token) throw bad('Missing "token" (the client captcha response)');
+      const { provider, url, secret, token } = readCaptchaVerifyInput(input);
       const form = new URLSearchParams({ secret, response: token });
       if (input?.remoteip) form.set("remoteip", String(input.remoteip));
       // One siteverify read under its own cap and the handler budget

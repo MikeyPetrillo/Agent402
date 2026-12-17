@@ -15,12 +15,15 @@
 // resolver), and the resulting reverse-lookup is to a public Team Cymru zone.
 import { promises as dnsPromises } from "node:dns";
 import { isIP } from "node:net";
-import { assertPublicUrl, ssrfDispatcher, safeFetch } from "./fetch-guard.js";
+import { assertPublicUrl, ssrfDispatcher, safeFetch, httpUrlOf } from "./fetch-guard.js";
 import { assertQueryableName } from "./dns-name-filter.js";
 import { normalizeHost } from "./network-kit.js";
+import { readBytesCapped, decodeUtf8 } from "../capped-body.js";
+import { jsonWork, JSON_WORK_MIN_BYTES } from "../json-work.js";
 import { FETCH_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 import { creditAnswers, withCredit, CRTSH_ATTRIBUTION, CYMRU_ATTRIBUTION } from "../data-attribution.js";
+import { relaysStrangersText } from "./provenance.js";
 
 const USER_AGENT =
   (process.env.NETWORK_KIT_USER_AGENT || "").trim() ||
@@ -186,9 +189,17 @@ export function noteCrtBusy(waitMs, now = Date.now()) {
 /** Test seam: forget the minute's reads and any busy wait. */
 export function resetCrtReads() { crtReadTimes.length = 0; crtBusyUntil = 0; }
 
-async function certTransparencyHandler(body) {
+/** The most one certificate log answer may hold. */
+export const CERT_LOG_MAX_BYTES = 64 * 1024 * 1024;
+/** The input checks of cert-transparency, run before payment and before any source is read. */
+function readCertTransparencyInput(body) {
   const domain = pickHost(body);
   if (!domain) throw bad('Missing "domain". Send {"domain":"example.com"} (also accepts host/hostname/url/email)');
+  return { domain };
+}
+
+async function certTransparencyHandler(body) {
+  const { domain } = readCertTransparencyInput(body);
   const includeExpired = body?.includeExpired === true;
   const limit = Math.max(1, Math.min(500, Number(body?.limit) || 50));
 
@@ -198,7 +209,7 @@ async function certTransparencyHandler(body) {
   // below) or a client 422; the window passing throws a bare AbortError.
   const { windowMs, retryWithinMs, hedgeMs, pauseMs, minRoomMs } = certLogTiming;
   const windowEndsAt = Date.now() + windowMs;
-  async function fetchJson(url, label, extraHeaders = {}, meta = null) {
+  async function fetchJson(url, label, extraHeaders = {}, meta = null, listLimit = 0) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, windowEndsAt - Date.now()));
     try {
@@ -228,8 +239,22 @@ async function certTransparencyHandler(body) {
         if (meta?.busy) e.busy = true;
         throw e;
       }
-      const text = await res.text();
-      try { return JSON.parse(text); } catch { throw bad(`${label} returned non-JSON - try again later`, 502); }
+      // A list past the cap is the log failing this call, never a short list:
+      // the second log answers, or the call is a 502, not charged.
+      const { bytes, truncated } = await readBytesCapped(res, CERT_LOG_MAX_BYTES);
+      if (truncated) throw Object.assign(bad(`${label} returned a list over ${CERT_LOG_MAX_BYTES / 1048576} MB, too large to read; search a narrower subdomain`, 502), { tooLarge: true });
+      const notJson = () => bad(`${label} returned non-JSON - try again later`, 502);
+      // A long list is parsed in a worker (src/json-work.js), which answers its
+      // length and the rows one answer can use: 30 MB held the loop 150 ms.
+      if (listLimit && bytes.length >= JSON_WORK_MIN_BYTES) {
+        const own = bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
+        let read;
+        try { read = await jsonWork("certs", { bytes: own, limit: listLimit }, [own.buffer]); }
+        catch { throw bad(`${label}'s list could not be read - try again later`, 502); }
+        if (read.notJson) throw notJson();
+        return read.notList ? null : Object.assign(read.rows, { listTotal: read.total });
+      }
+      try { return JSON.parse(decodeUtf8(bytes)); } catch { throw notJson(); }
     } finally {
       clearTimeout(timer);
     }
@@ -256,7 +281,7 @@ async function certTransparencyHandler(body) {
         commonName: r.common_name || null, sans, notBefore: r.not_before || null, notAfter: r.not_after || null });
       if (certs.length >= limit) break;
     }
-    return { certs, total: rows.length };
+    return { certs, total: rows.listTotal ?? rows.length };
   };
   const mapCertspotter = (rows) => {
     const seen = new Set(), certs = [];
@@ -289,7 +314,7 @@ async function certTransparencyHandler(body) {
   const csKey = certspotterKey();
   const crtRead = () => {
     const meta = { busy: false };
-    return fetchJson(crtUrl, "crt.sh", {}, meta).then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now(), busy: meta.busy }),
+    return fetchJson(crtUrl, "crt.sh", {}, meta, limit).then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now(), busy: meta.busy }),
       (e) => { if (meta.busy && e && typeof e === "object") e.busy = true; throw e; });
   };
   const crtStarted = Date.now();
@@ -336,7 +361,7 @@ async function certTransparencyHandler(body) {
         if (quickEmpties >= 2) { result = read; break; }
       } else {
         quickEmpties = 0;
-        if (err?.statusCode !== 502 || err.rateLimited) break;
+        if (err?.statusCode !== 502 || err.rateLimited || err.tooLarge) break;
       }
       if (read?.busy || err?.busy) break;
       if (reads >= CRT_MAX_READS) break;
@@ -480,12 +505,21 @@ export function analyzeSecurity(headers) {
   return { score: Math.min(100, score), findings, warnings };
 }
 
-async function httpHeadersHandler(body) {
+function headersMethodOf(body) {
+  const method = String(body?.method || "GET").toUpperCase();
+  if (!["GET", "HEAD"].includes(method)) throw bad('"method" must be GET or HEAD');
+  return method;
+}
+/** The input checks of http-headers. */
+function readHttpHeadersInput(body) {
   const raw = body?.url || body?.href || body?.target;
   if (typeof raw !== "string" || !raw.trim()) throw bad('Missing "url". Send {"url":"https://example.com"}');
+  httpUrlOf(raw);
+  return { raw, method: headersMethodOf(body) };
+}
+async function httpHeadersHandler(body) {
+  const { raw, method } = readHttpHeadersInput(body);
   const parsed = await assertPublicUrl(raw);
-  const method = (body?.method || "GET").toUpperCase();
-  if (!["GET", "HEAD"].includes(method)) throw bad('"method" must be GET or HEAD');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10000);
@@ -621,10 +655,16 @@ function detectTech(headers, html) {
   }
   return [...hits.values()];
 }
-
-async function techStackHandler(body) {
+/** The input checks of tech-stack, run before payment and before any source is read. */
+function readTechStackInput(body) {
   const raw = body?.url || body?.href || body?.target;
   if (typeof raw !== "string" || !raw.trim()) throw bad('Missing "url". Send {"url":"https://example.com"}');
+  httpUrlOf(raw);
+  return { raw };
+}
+
+async function techStackHandler(body) {
+  const { raw } = readTechStackInput(body);
   // safeFetch handles SSRF, redirects, size cap, timeout, and honest 4xx/5xx
   // attribution. We just need the final HTML + headers. 2MB cap — modern SPA
   // homepages (Stripe, Vercel) can exceed 256KB easily; the signature scan
@@ -830,6 +870,14 @@ export function cymruTxt(name, { primary = cymruLookups.primary, fallback = cymr
   });
 }
 
+/** asn-info's input checks: an IPv4 address, or a host name to resolve. */
+function checkAsnInput(body) {
+  const ip = body?.ip || body?.address;
+  if (!ip && pickHost(body, ["host", "hostname", "domain", "url", "email"])) return;
+  if (typeof ip !== "string" || !ip.trim()) throw bad('Missing "ip" or "host". Send {"ip":"8.8.8.8"} or {"host":"google.com"}');
+  if (isIP(ip.trim()) !== 4) throw bad('asn-info currently supports IPv4 only - pass an IPv4 address', 422);
+}
+
 async function asnInfoHandler(body) {
   let ip = body?.ip || body?.address;
   if (!ip) {
@@ -957,6 +1005,7 @@ export const NETWORK_TOOLS2 = [
         },
       },
     },
+    validateInput: readCertTransparencyInput,
     handler: certTransparencyHandler,
   },
   {
@@ -998,6 +1047,7 @@ export const NETWORK_TOOLS2 = [
         },
       },
     },
+    validateInput: readHttpHeadersInput,
     handler: httpHeadersHandler,
   },
   {
@@ -1034,6 +1084,7 @@ export const NETWORK_TOOLS2 = [
         },
       },
     },
+    validateInput: readTechStackInput,
     handler: techStackHandler,
   },
   {
@@ -1076,6 +1127,7 @@ export const NETWORK_TOOLS2 = [
         },
       },
     },
+    validateInput: (i) => { checkAsnInput(i); },
     handler: asnInfoHandler,
   },
 ];
@@ -1086,3 +1138,6 @@ creditAnswers(NETWORK_TOOLS2.find((t) => t.slug === "asn-info"), CYMRU_ATTRIBUTI
 
 /** For the suite (scripts/test-outside-text.js). */
 export const __testOutsideText = { generatorOf: extractGenerator, detectTech };
+
+// What others wrote (a site's header values and generator tag) is marked as data (provenance.js).
+relaysStrangersText(NETWORK_TOOLS2, { only: ["http-headers", "tech-stack"] });

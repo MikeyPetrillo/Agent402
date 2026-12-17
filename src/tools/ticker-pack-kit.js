@@ -38,6 +38,7 @@
 // buyer is not charged), thin-evidence refusal BEFORE any expensive spend,
 // upstream cost read internally and never returned, WALLET_ONLY,
 // composite-guarded, not cached. 503 without OPENROUTER_API_KEY.
+import { capByCeiling } from "../run-ceiling.js";
 import { stepProgress } from "../job-progress.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
@@ -217,7 +218,7 @@ export async function scanInfoTableForIssuer(url, state, opts = {}) {
   // the read's own timeout starts when the request does.
   const res = await secPaced(() => fetchImpl(url, {
     headers: { "User-Agent": edgarUserAgent(), Accept: "application/xml,text/xml,*/*" },
-    signal: AbortSignal.timeout(opts.timeoutMs || XML_TIMEOUT_MS),
+    signal: AbortSignal.timeout(capByCeiling(opts.timeoutMs || XML_TIMEOUT_MS)),
   }));
   if (!res || !res.ok) throw new Error(`EDGAR XML HTTP ${res ? res.status : "no-response"}`);
   const dec = new TextDecoder("utf-8");

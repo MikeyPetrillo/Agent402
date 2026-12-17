@@ -206,6 +206,20 @@ for (const n of NOT_APPLICABLE) ok(n.holds(), `[${n.area}] ${n.item} is n/a: ${n
   ok(!absolute, `docs/security-checklist.md states no "paid calls are never limited" absolute${absolute ? `: "${absolute.slice(0, 160)}"` : ""}`);
 }
 
+// docs/security-operations.md: its patch targets are the hours the two checks
+// page at, and its list of systems names every separately deployed part.
+{
+  const ops = read("docs/security-operations.md");
+  const { DEFAULT_CRITICAL_MAX_HOURS, DEFAULT_HIGH_MAX_HOURS } = await import("./dependabot-alert-check.js");
+  const triage = Number((/ADVISORY_TRIAGE_MAX_HOURS\) : (\d+)/.exec(read("scripts/advisory-triage-check.js")) || [])[1]);
+  const row = (name) => ops.split("\n").find((l) => l.startsWith(`| ${name}`)) || "";
+  ok(row("Critical dependency alert").includes(`| ${DEFAULT_CRITICAL_MAX_HOURS} hours |`) && row("High dependency alert").includes(`| ${DEFAULT_HIGH_MAX_HOURS} hours |`) && triage > 0 && row("Private security report").includes(`within ${triage} hours`), `the patch targets are the hours the checks page at (${DEFAULT_CRITICAL_MAX_HOURS}, ${DEFAULT_HIGH_MAX_HOURS}, ${triage})`);
+  const parts = ["worker/", "facilitator/", ...["services", "workers"].flatMap((d) => readdirSync(join(ROOT, d), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => `${d}/${e.name}/`))];
+  const missing = parts.filter((p) => !ops.includes(`\`${p}\``));
+  ok(parts.length >= 8 && missing.length === 0, `every separately deployed part is on the list of systems${missing.length ? `; missing: ${missing.join(", ")}` : ""}`);
+  ok(read("SECURITY.md").includes("docs/security-operations.md"), "SECURITY.md points to it");
+}
+
 // This guard runs in exactly one lane.
 const lanes = readdirSync(join(ROOT, "scripts/ci/lanes")).filter((f) => f.endsWith(".sh") && read(`scripts/ci/lanes/${f}`).includes("scripts/test-security-checklist.js"));
 ok(lanes.length === 1, `this guard runs in exactly one CI lane (${lanes.join(", ") || "none"})`);

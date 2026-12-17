@@ -482,6 +482,26 @@ try {
     rig.st.llmDelayMs = 0;
     await ok(a.status === 200 && b.status === 429 && rig.st.completions - c0 === 1 && rig.outcomesOf(w).attempts === 1, `a call verified while the wallet's only price was being settled is judged on a read and refused, not run on that verification (${a.status}, ${b.status}; the model was reached ${rig.st.completions - c0} time)`);
   }
+  // A wallet that paid its last cent, was read in the background as empty,
+  // and was then funded: that read refuses nobody. Its burst is judged on a
+  // read made for it, or, when that fails or is slow, on the allowance.
+  {
+    rig.st.llmDelayMs = 1500;
+    for (const wire of ["evm", "svm", "tempo", "stellar"]) for (const reads of ["work", "fail", "take 4 s"]) {
+      const w = await rig.wallet(wire); const cp = await rig.priceOf(w, CHAT);
+      rig.fund(w, await rig.priceOf(w, SQL));
+      const r0 = rig.st.reads;
+      const first = await rig.pay(w, SQL);
+      const read = await waitUntil(async () => rig.st.reads > r0, { deadlineMs: 5000, stepMs: 20 });
+      await sleep(100);
+      rig.fund(w, cp * 1000n, { readable: reads !== "fail" });
+      rig.st.readDelayMs = reads === "take 4 s" ? 4000 : 0;
+      const r1 = rig.st.reads, rs = await rig.burst(w, CHAT, UNREAD_PAID_MAX - 4);
+      rig.st.readDelayMs = 0;
+      await ok(first.status === 200 && !!read && tallyOf(rs)[200] === UNREAD_PAID_MAX - 4 && rig.st.reads - r1 <= 2, `${wire}: funded again right after paying its last cent, balance reads ${reads}: ${UNREAD_PAID_MAX - 4} chat calls at once all served (${JSON.stringify(tallyOf(rs))}, ${rig.st.reads - r1} reads)`);
+    }
+    rig.st.llmDelayMs = 0;
+  }
   // The balance cannot be read now. A wallet this server has read before is
   // judged on its last good read, less what its calls took or hold since: a
   // funded one is served in full, and one that held a single price is held

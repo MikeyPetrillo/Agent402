@@ -60,6 +60,26 @@ live in `.claude/rules/`.
 6. The upstream cost table rotates the same way: edit the private copy, then update both the host
    variable and the Actions secret; the boot log fingerprint shows whether production matches.
 
+## Contain a leaked operator credential
+
+1. The page is a mail to the security mailbox, never a public issue. Read `unexpected` and the rows on
+   `/__operator/access-record.json`: which credential, when, from which country, what it wrote.
+2. Not you: give that credential a new value (an actor's digest in `OPERATOR_ACTOR_TOKENS`, or
+   `AGENT402_OPERATOR_TOKEN`) and redeploy. The old token and every browser session it opened end
+   when the new build serves. A passkey is removed on `/__operator/passkeys`, which ends its
+   sessions at once.
+3. Set the matching Actions secret in the same step, or the workflows page next.
+4. A spending key may have been in reach: set `SIGNING_HALTED=1` in the same redeploy.
+5. Read the old token as refused (404) and the new one as accepted before closing.
+
+## End one buyer's access
+
+`POST /__operator/credits/end-access` with `{"keyId":"<12 characters>"}` or `{"email":"..."}` ends
+every connector grant and balance page session of that account, on every key, with the sign-in codes
+and links already mailed. Keys and balance are untouched, so the buyer signs in again; stop a key
+with `POST /__operator/credits/disable`. It is kept on `/__operator/sign-in-record.json` as
+`account-access-ended`.
+
 ## Pages and the issues they open
 
 Production is watched from outside: `heartbeat.yml` on a schedule and the status Worker
@@ -113,8 +133,17 @@ on-chain proof of the payment (`src/payment-verify.js`).
 
 ## Emergency levers
 
-- `SIGNING_HALTED`: halts every outbound signing path at call time, no restart needed; a paid
-  call that would sign answers 503, and a 503 is never settled on x402, MPP evm, card or credits.
+- `SIGNING_HALTED=1` on the server stops everything this deployment signs or pays: purchases from
+  outside sellers on every chain, attestations, subscription activations and renewals, session
+  channels, the sponsored Tempo fee, our own relayers (Robinhood Chain, Ink, and the Stellar
+  facilitator), referral settlement, bitcoin Lightning refunds, and the claim every refund run makes before
+  it sends. The list is `scripts/lib/signing-paths.js`. The code reads it at call time, but a host
+  variable reaches the process only with a restart, so on the host it takes a redeploy. A paid call
+  that would sign answers 503, never settled on x402, MPP evm, card or credits; a rail only our own
+  relayer settles refuses the payment before the run. Sales that an outside facilitator settles,
+  new Lightning invoices and card refunds go on. Set `off` to lift it. The Lightning wallet service
+  and the Stellar facilitator read the same variable from their own environments: set it there too
+  when their own key or host is in doubt.
 - `LOAD_SHED=off`, `MONITOR_SCHEDULER=off`, `X402_INDEX_CRAWL=off`, `MPP_INDEX_CRAWL=off`: each
   turns off one subsystem; see [configuration.md](configuration.md) for every switch.
 - Never block, cap or pause a paying buyer to protect spend: protect spend with the per-chain and

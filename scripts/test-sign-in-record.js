@@ -107,6 +107,29 @@ const WALLET = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
   process.env.SIGN_IN_RECORD_FILE = FILE;
   R._resetSignInRecordForTests();
 }
+// What anyone can raise and have answered ok (a code asked for, a sign-out
+// with a made-up cookie, a sign-in with a wallet made for it) never pushes an
+// email sign-in, a grant or a revocation out, in the record or while unwritten.
+{
+  const genuine = [["balance-sign-in", "email:a@shop.test"], ["connector-sign-in", "email:a@shop.test"], ["grant-issued", "grant:g1"], ["grant-revoked", "grant:g1"], ["credits-key-revoked", "key:aaaaaaaaaaaa"]];
+  const row = (kind, i, at) => ({ day: new Date(at).toISOString().slice(0, 10), kind, outcome: "ok", client: i.toString(16).padStart(16, "0"), subject: "-", n: 1, first: at, last: at });
+  const keyOf = (r) => `${r.day}|${r.kind}|${r.outcome}|${r.client}|${r.subject}|`;
+  for (const kind of ["balance-code", "connector-code", "balance-sign-out", "wallet-sign-in"]) {
+    const rows = {};
+    genuine.forEach(([k], i) => { const r = row(k, i, now - 5_000); rows[keyOf(r)] = r; });
+    const wallet = row("wallet-sign-in", 999_999, now - 5_000); rows[keyOf(wallet)] = wallet;
+    for (let i = 0; i < R.SIGN_IN_RECORD_MAX_ROWS; i++) { const r = row(kind, 1000 + i, now + i); rows[keyOf(r)] = r; }
+    const kept = Object.values(R.pruneSignInRows(rows, now + 60_000));
+    ok(kept.length === R.SIGN_IN_RECORD_MAX_ROWS && genuine.every(([k]) => kept.some((r) => r.kind === k)), `a flood of ${kind} rows answered ok sheds itself, never an email sign-in, a grant or a revocation`);
+    if (kind !== "wallet-sign-in") ok(kept.some((r) => r.kind === "wallet-sign-in"), `nor does ${kind} push a wallet sign-in out`);
+  }
+  R._resetSignInRecordForTests();
+  for (let i = 0; i < R.SIGN_IN_RECORD_PENDING_MAX + 40; i++) R.noteSignInEvent("connector-code", { ip: `10.${i >> 8}.${i & 255}.1`, subject: `email:u${i}@x.test`, now });
+  for (const [k, subject] of genuine) R.noteSignInEvent(k, { ip: "192.0.2.77", subject, now });
+  const v = await R.signInRecordView({ now, limit: R.SIGN_IN_RECORD_MAX_ROWS });
+  ok(genuine.every(([k]) => v.rows.some((r) => r.kind === k && r.client !== "overflow" && r.subject !== "-")) && v.rows.find((r) => r.client === "overflow")?.kind === "connector-code", "past the unwritten bound a code flood folds into its own overflow row; a genuine row keeps its client and account");
+  R._resetSignInRecordForTests();
+}
 {
   R._resetSignInRecordForTests();
   for (let i = 0; i < R.SIGN_IN_RECORD_PENDING_MAX + 40; i++) R.noteSignInEvent("balance-code", { outcome: "limited", ip: `10.${i >> 8}.${i & 255}.1`, now });

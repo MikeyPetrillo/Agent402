@@ -28,7 +28,7 @@
   // identical by scripts/test-ga-snippet.js): a 404 or error page rendered at a
   // bearer path carries its own canonical, so the server may stamp the island
   // there; the browser's own path decides.
-  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|sell\/manage|digest|__operator)(\/|$)/i;
   if (BEARER_PATH.test(location.pathname)) return;
   // A URL as Google receives it: campaign (utm_*) parameters only (a query
   // string elsewhere can carry a session id or a signed link), no fragment,

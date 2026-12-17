@@ -239,7 +239,8 @@ export function windowKey(name, key, windowSeconds) {
  * Spend one unit if the budget allows. ATOMIC: INCR is a single round trip, so
  * two replicas racing the same key cannot both see "1 left".
  *
- * Returns { limited, count, degraded }. `degraded` marks a Redis failure, where
+ * Returns { limited, count, degraded, key }: `key` (a unit taken) is the window
+ * it was taken in, for a refund made after that window. `degraded` marks a Redis failure, where
  * we report limited:true — see the fail-closed note above.
  */
 export async function spend(name, key, limit, windowSeconds) {
@@ -257,7 +258,7 @@ export async function spend(name, key, limit, windowSeconds) {
       await c.decr(k);
       return { limited: true, count: limit, degraded: false };
     }
-    return { limited: false, count: n, degraded: false };
+    return { limited: false, count: n, degraded: false, key: k };
   } catch (e) {
     console.error("[shared-limit] spend failed:", e.message);
     return degradedResult();
@@ -284,16 +285,19 @@ export async function peek(name, key, limit, windowSeconds) {
  * caller should not lose their one free call to a malformed probe — the same
  * rule settlement ordering already applies to paying buyers.
  *
+ * `takenKey` (spend's `key`): the window the unit was taken in, which may have
+ * passed since; without it the current window is refunded.
+ *
  * Floors at zero: a refund must never mint budget for a key that was never
  * charged.
  */
-export async function refund(name, key, windowSeconds) {
+export async function refund(name, key, windowSeconds, { takenKey = null } = {}) {
   const c = await getClient();
   if (!c) return;
-  const k = windowKey(name, key, windowSeconds);
+  const k = takenKey || windowKey(name, key, windowSeconds);
   try {
     const n = await c.decr(k);
-    if (n < 0) await c.set(k, "0", { KEEPTTL: true });
+    if (n < 0) await (takenKey ? c.del(k) : c.set(k, "0", { KEEPTTL: true }));
   } catch (e) {
     console.error("[shared-limit] refund failed:", e.message);
   }

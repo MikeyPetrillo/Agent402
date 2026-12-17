@@ -130,7 +130,7 @@ async function stubIndex(opts = {}) {
     ["a2", { id: "a2", url: "https://agent402.tools/api/tts", protocol: "x402", source: "bazaar", price_usd: 0.007 }],
     ["a3", { id: "a3", url: "https://agent402.tools/api/hold-me", protocol: "MPP", source: "self-registered", price_usd: 0.03 }],
   ]);
-  const seen = { lists: 0, patches: [], reads: [], hung: [], deletes: [] };
+  const seen = { lists: 0, patches: [], reads: [], hung: [], deletes: [], deletedRows: [] };
   for (const l of opts.extra || []) store.set(l.id, { ...l });
   const api = {};
   const server = http.createServer((req, res) => {
@@ -151,9 +151,12 @@ async function stubIndex(opts = {}) {
       let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
         const body = JSON.parse(b);
         seen.deletes.push(body);
-        if (!Array.isArray(body.ids) || body.ids.length > 25 || body.ids.length === 0) return json(400, { error: "ids" });
+        // The live server's own refusal (2026-12-17); its documentation names the list `ids`.
+        const asked = opts.documentedDelete ? body.ids : body.service_ids;
+        if (!Array.isArray(asked) || asked.length > 25 || asked.length === 0) return json(400, { error: `${opts.documentedDelete ? "ids" : "service_ids"} must be a non-empty array` });
+        for (const id of asked) seen.deletedRows.push({ ...store.get(id) });
         const deleted = [], skipped = [];
-        for (const id of body.ids) {
+        for (const id of asked) {
           if (opts.skipDeleteFor?.has(id)) { skipped.push(id); continue; }
           if (!opts.keepDeleted?.has(id)) store.delete(id);
           deleted.push(id);
@@ -353,7 +356,7 @@ function runSync(port, env = {}) {
   const { join } = await import("node:path");
   const wf = readFileSync(new URL("../.github/workflows/index402-sync.yml", import.meta.url), "utf8");
   ok(/id: sync\n/.test(wf) && /echo "code=\$code" >> "\$GITHUB_OUTPUT"/.test(wf) && /CODE: \$\{\{ steps\.sync\.outputs\.code \}\}/.test(wf), "the sync step hands its exit code to the page step");
-  ok(/INDEX402_FLAG_REWRITTEN: \$\{\{ github\.event_name == 'schedule' && '1' \|\| '0' \}\}/.test(wf), "only the daily run flags a listing written back");
+  ok(/INDEX402_FLAG_REWRITTEN: \$\{\{ \(github\.event_name == 'schedule' \|\| inputs\.scheduled\) && '1' \|\| '0' \}\}/.test(wf), "only the daily run (the schedule's, or the one started in its place) flags a listing written back");
   const lines = wf.split("\n");
   const at = lines.findIndex((l) => /- name: Page on failure \/ recover on success/.test(l));
   const runAt = lines.findIndex((l, i) => i > at && /^\s+run: \|$/.test(l));
@@ -530,8 +533,15 @@ const cleanupExtra = cleanupListings.filter((l) => !/evil/.test(l.url));
   const s = await stubIndex({ extra: cleanupExtra });
   const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
   ok(r.code === 0 && ["r1", "r2", "r3", "o1", "o2"].every((id) => !s.store.has(id)) && ["d1", "d2", "i1", "i2", "i3", "k1", "k2", "k3", "k4", "a1"].every((id) => s.store.has(id)), `with INDEX402_REMOVE=1 the five listings we submitted are removed and nothing else, the index's imported copies included (${r.code}) ${r.err.trim().slice(0, 200)}`);
-  ok(s.seen.deletes.length === 1 && s.seen.deletes[0].domain === D && s.seen.deletes[0].verification_token === "test-token-value" && s.seen.deletes[0].ids.length === 5, "one bulk removal carries the ids, the domain and the claim token");
+  ok(s.seen.deletes.length === 1 && s.seen.deletes[0].domain === D && s.seen.deletes[0].verification_token === "test-token-value" && s.seen.deletes[0].service_ids.length === 5 && s.seen.deletes[0].ids.join() === s.seen.deletes[0].service_ids.join(), "one bulk removal carries the listings' own ids under both names, the domain and the claim token");
+  ok(s.seen.deletedRows.length === 5 && s.seen.deletedRows.every((l) => l.source === "self-registered" && new URL(l.url).hostname === D), "every listing a removal names is one we submitted, on our own host");
   ok(/5 listing\(s\) removed/.test(r.out) && /\(3 imported by the index kept\)/.test(r.out) && !(r.out + r.err).includes("test-token-value"), "the removals are read back and the token is never printed");
+  await s.close();
+}
+{ // The server reading the documented name removes the same listings.
+  const s = await stubIndex({ extra: cleanupExtra, documentedDelete: true });
+  const r = await runSync(s.port, { INDEX402_REMOVE: "1" });
+  ok(r.code === 0 && /5 listing\(s\) removed/.test(r.out) && s.store.has("i1"), `the documented request shape is served too (${r.code}) ${r.err.trim().slice(0, 200)}`);
   await s.close();
 }
 { // More than INDEX402_REMOVE_MAX: nothing is removed and the run fails.

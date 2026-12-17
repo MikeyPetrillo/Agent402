@@ -148,21 +148,31 @@ export function companyProfile(c) {
     sourceUrl: companyUrl(String(c.company_number)),
   };
 }
+/** The input checks of uk-company, run before payment and before any source is read. */
+function readUkCompanyInput(input) {
+  const number = takeCompanyNumber(input?.number);
+  return { number };
+}
 
 export async function ukCompany(input) {
-  const number = takeCompanyNumber(input?.number);
+  const { number } = readUkCompanyInput(input);
   const { status, data } = await read(`/company/${number}`);
   if (status === 404) throw notFound(number);
   sourceField(data, "company_number", "text", UPSTREAM);
   return { found: true, company: companyProfile(data), ...CH_LICENSE, fetchedAt: new Date().toISOString() };
 }
-
-export async function ukCompanySearch(input) {
+/** The input checks of uk-company-search, run before payment and before any source is read. */
+function readUkCompanySearchInput(input) {
   const q = typeof input?.q === "string" ? input.q.trim() : "";
   if (!q) throw bad('Missing "q": a company name, or part of one');
   if (q.length > 160) throw bad('"q" is capped at 160 characters');
   const limit = takeLimit(input?.limit);
   const start = takeStart(input?.start);
+  return { q, limit, start };
+}
+
+export async function ukCompanySearch(input) {
+  const { q, limit, start } = readUkCompanySearchInput(input);
   const { status, data } = await read(`/search/companies?q=${encodeURIComponent(q)}&items_per_page=${limit}&start_index=${start}`);
   const rows = status === 404 ? [] : sourceField(data, "items", "list", UPSTREAM);
   const total = status === 404 ? 0 : int(data?.total_results) ?? rows.length;
@@ -211,12 +221,17 @@ export function officerRow(o) {
     ...(o.identification && typeof o.identification === "object" ? { identification: corporateId(o.identification) } : {}),
   };
 }
-
-export async function ukCompanyOfficers(input) {
+/** The input checks of uk-company-officers, run before payment and before any source is read. */
+function readUkCompanyOfficersInput(input) {
   const number = takeCompanyNumber(input?.number);
   const limit = takeLimit(input?.limit);
   const start = takeStart(input?.start);
   const includeResigned = takeFlag(input?.includeResigned, "includeResigned");
+  return { number, limit, start, includeResigned };
+}
+
+export async function ukCompanyOfficers(input) {
+  const { number, limit, start, includeResigned } = readUkCompanyOfficersInput(input);
   // The API's published parameters have no status filter, so every page holds
   // current and resigned officers alike; a resigned one (resigned_on set) is
   // dropped here unless the caller asked for them. `start` and nextStart count
@@ -252,11 +267,16 @@ export function pscRow(p) {
   row.serviceAddress = address(p.address);
   return row;
 }
-
-export async function ukCompanyPsc(input) {
+/** The input checks of uk-company-psc, run before payment and before any source is read. */
+function readUkCompanyPscInput(input) {
   const number = takeCompanyNumber(input?.number);
   const limit = takeLimit(input?.limit);
   const start = takeStart(input?.start);
+  return { number, limit, start };
+}
+
+export async function ukCompanyPsc(input) {
+  const { number, limit, start } = readUkCompanyPscInput(input);
   const { status, data } = await read(`/company/${number}/persons-with-significant-control?items_per_page=${limit}&start_index=${start}`);
   if (status === 404 || (data && typeof data === "object" && !data.links?.self && !(int(data.total_results) > 0))) throw notFound(number);
   const rows = sourceField(data, "items", "list", UPSTREAM);
@@ -308,12 +328,17 @@ export function filingRow(number, f) {
     documentUrl: id && f.links?.document_metadata ? `${SITE}/company/${number}/filing-history/${encodeURIComponent(id)}/document?format=pdf&download=0` : null,
   };
 }
-
-export async function ukCompanyFilings(input) {
+/** The input checks of uk-company-filings, run before payment and before any source is read. */
+function readUkCompanyFilingsInput(input) {
   const number = takeCompanyNumber(input?.number);
   const limit = takeLimit(input?.limit);
   const start = takeStart(input?.start);
   const category = takeCategory(input?.category);
+  return { number, limit, start, category };
+}
+
+export async function ukCompanyFilings(input) {
+  const { number, limit, start, category } = readUkCompanyFilingsInput(input);
   const { status, data } = await read(`/company/${number}/filing-history?items_per_page=${limit}&start_index=${start}${category ? `&category=${category}` : ""}`);
   if (status === 404) throw notFound(number);
   const rows = sourceField(data, "items", "list", UPSTREAM);
@@ -370,6 +395,7 @@ export const COMPANIES_HOUSE_TOOLS = [
         },
       },
     },
+    validateInput: readUkCompanyInput,
     handler: ukCompany,
   },
   {
@@ -400,6 +426,7 @@ export const COMPANIES_HOUSE_TOOLS = [
         },
       },
     },
+    validateInput: readUkCompanySearchInput,
     handler: ukCompanySearch,
   },
   {
@@ -433,6 +460,7 @@ export const COMPANIES_HOUSE_TOOLS = [
         },
       },
     },
+    validateInput: readUkCompanyOfficersInput,
     handler: ukCompanyOfficers,
   },
   {
@@ -466,6 +494,7 @@ export const COMPANIES_HOUSE_TOOLS = [
         },
       },
     },
+    validateInput: readUkCompanyPscInput,
     handler: ukCompanyPsc,
   },
   {
@@ -499,6 +528,7 @@ export const COMPANIES_HOUSE_TOOLS = [
         },
       },
     },
+    validateInput: readUkCompanyFilingsInput,
     handler: ukCompanyFilings,
   },
 ];

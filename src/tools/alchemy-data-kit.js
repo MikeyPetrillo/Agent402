@@ -55,6 +55,7 @@
 // examples opt-in via ALCHEMY_LIVE_TEST=1).
 
 import { relaysStrangersText } from "./provenance.js";
+import { readJsonCapped, readTextCapped } from "../capped-body.js";
 import { redactSecrets } from "./redact.js";
 import { isKind, sourceField, sourceFieldMissing } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -273,12 +274,12 @@ async function alchemyFetch(url, opts = {}, { notFound, step = "data" } = {}) {
     // Upstream 4xx/5xx bodies carry their own error text - log (redacted,
     // the key rides the URL and could be echoed), never relay.
     let excerpt = "";
-    try { excerpt = redactSecrets(await res.text()).slice(0, 200); } catch { /* ignore */ }
+    try { excerpt = redactSecrets(await readTextCapped(res, 64_000)).slice(0, 200); } catch { /* ignore */ }
     console.warn(`[alchemy-data] upstream HTTP ${res.status} from ${hostOf(url)}: ${excerpt}`);
     throw Object.assign(bad(`Chain data upstream error (HTTP ${res.status})`, 502), { upstreamStatus: res.status });
   }
   let data;
-  try { data = await bodyUnderDeadline(res.json(), ctx); }
+  try { data = await bodyUnderDeadline(readJsonCapped(res), ctx); }
   catch (err) { if (err?.statusCode) throw err; throw bad("Chain data upstream returned a malformed response", 502); }
   return data;
 }
@@ -463,7 +464,7 @@ function parseTime(raw, field) {
 
 export function takeWindow(i) {
   const intervalRaw = typeof i.interval === "string" && i.interval.trim() ? i.interval.trim().toLowerCase() : "1d";
-  const spec = PRICE_INTERVALS[intervalRaw];
+  const spec = Object.hasOwn(PRICE_INTERVALS, intervalRaw) ? PRICE_INTERVALS[intervalRaw] : null;
   if (!spec) throw bad(`"interval" must be one of ${Object.keys(PRICE_INTERVALS).join(", ")}`);
   const now = Date.now();
   let end = parseTime(i.endTime, "endTime") ?? now;
@@ -485,6 +486,96 @@ export function takeWindow(i) {
 // tools
 // ---------------------------------------------------------------------------
 const NETWORK_PROP = { type: "string", description: `${NETWORK_NAMES.join(" / ")} (default ethereum).` };
+/** The input checks of wallet-transfers-multichain, run before payment and before any source is read. */
+function readWalletTransfersMultichainInput(i) {
+  const address = takeAddress(i.address);
+  const names = takeList(i.networks, "networks");
+  const networks = names.length ? names : [...MULTICHAIN_DEFAULT_NETWORKS];
+  if (networks.length > MULTICHAIN_MAX_NETWORKS) throw bad(`"networks" accepts at most ${MULTICHAIN_MAX_NETWORKS} networks per call`);
+  for (const n of networks) if (!Object.hasOwn(MULTICHAIN_NETWORKS, n)) throw bad(`Unsupported network "${n}" - supported: ${Object.keys(MULTICHAIN_NETWORKS).join(", ")}`);
+  const directionRaw = typeof i.direction === "string" && i.direction.trim() ? i.direction.trim().toLowerCase() : "both";
+  const direction = { in: "to", out: "from", both: "both" }[directionRaw];
+  if (!direction) throw bad(`"direction" must be "in", "out" or "both"`);
+  const contracts = takeAddressList(i.contracts, "contracts", TRANSFERS_MAX_CONTRACTS);
+  const categories = takeCategories(i.category, { dflt: contracts.length ? ["erc20", "erc721", "erc1155"] : DEFAULT_CATEGORIES });
+  if (contracts.length && categories.some((c) => !TOKEN_CATEGORIES.has(c))) {
+    throw bad(`"contracts" only filters token categories (erc20, erc721, erc1155, specialnft) - drop external/internal from "category"`);
+  }
+  const from = parseTime(i.fromTime, "fromTime");
+  const to = parseTime(i.toTime, "toTime");
+  if (from !== null && to !== null && to <= from) throw bad(`"toTime" must be after "fromTime"`);
+  const maxCount = takeInt(i.maxCount, { field: "maxCount", min: 1, max: TRANSFERS_MAX_COUNT, dflt: TRANSFERS_DEFAULT_COUNT });
+  const order = typeof i.order === "string" && i.order.trim() ? i.order.trim().toLowerCase() : "desc";
+  if (order !== "asc" && order !== "desc") throw bad(`"order" must be "asc" or "desc"`);
+  const pageKey = typeof i.pageKey === "string" && i.pageKey.trim() ? i.pageKey.trim() : null;
+  if (pageKey && (pageKey.length > 500 || !/^[A-Za-z0-9_=-]+$/.test(pageKey))) throw bad(`"pageKey" is not a valid cursor`);
+  return { address, networks, directionRaw, direction, contracts, categories, from, to, maxCount, order, pageKey };
+}
+/** The input checks of token-price-history, run before payment and before any source is read. */
+function readTokenPriceHistoryInput(i) {
+  const symbol = typeof i.symbol === "string" && i.symbol.trim() ? i.symbol.trim().toUpperCase() : null;
+  const hasContract = i.contract !== undefined && i.contract !== null && i.contract !== "";
+  if (!symbol && !hasContract) throw bad(`Pass "symbol" (e.g. ETH) or "contract" + "network"`);
+  if (symbol && hasContract) throw bad(`Pass either "symbol" or "contract", not both`);
+  if (symbol && !/^[A-Z0-9.$_-]{1,20}$/.test(symbol)) throw bad(`"symbol" must be a 1-20 char ticker`);
+  const contract = hasContract ? takeAddress(i.contract, "contract") : null;
+  const network = hasContract ? pickNetwork(i.network) : null;
+  const win = takeWindow(i);
+  return { symbol, contract, network, win };
+}
+/** The input checks of block-receipts, run before payment and before any source is read. */
+function readBlockReceiptsInput(i) {
+  const network = pickNetwork(i.network);
+  if (i.block === undefined || i.block === null || i.block === "") throw bad(`"block" is required (decimal, 0x hex, or "latest")`);
+  let tag = takeBlockTag(i.block, "block", { allowLatest: true });
+  const limit = takeInt(i.limit, { field: "limit", min: 0, max: BLOCK_RECEIPTS_MAX_ROWS, dflt: BLOCK_RECEIPTS_DEFAULT_ROWS });
+  return { network, tag, limit };
+}
+/** The input checks of tx-receipt, run before payment and before any source is read. */
+function readTxReceiptInput(i) {
+  const hash = takeTxHash(i.hash);
+  const network = pickNetwork(i.network);
+  return { hash, network };
+}
+/** The input checks of token-allowance, run before payment and before any source is read. */
+function readTokenAllowanceInput(i) {
+  const contract = takeAddress(i.contract, "contract");
+  const owner = takeAddress(i.owner, "owner");
+  const spender = takeAddress(i.spender, "spender");
+  const network = pickNetwork(i.network);
+  return { contract, owner, spender, network };
+}
+/** The input checks of token-balances, run before payment and before any source is read. */
+function readTokenBalancesInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickNetwork(i.network);
+  const contracts = takeAddressList(i.contracts, "contracts", BALANCES_MAX_CONTRACTS);
+  if (!contracts.length) throw bad(`"contracts" must list 1-${BALANCES_MAX_CONTRACTS} ERC-20 contract addresses`);
+  return { address, network, contracts };
+}
+/** The input checks of asset-transfers, run before payment and before any source is read. */
+function readAssetTransfersInput(i) {
+  const network = pickNetwork(i.network);
+  const contracts = takeAddressList(i.contracts, "contracts", TRANSFERS_MAX_CONTRACTS);
+  const address = i.address === undefined || i.address === null || i.address === "" ? null : takeAddress(i.address);
+  if (!address && !contracts.length) throw bad(`"address" is required (or pass "contracts" to list every transfer of a token)`);
+  const directionRaw = typeof i.direction === "string" && i.direction.trim() ? i.direction.trim().toLowerCase() : "in";
+  if (directionRaw !== "in" && directionRaw !== "out") throw bad(`"direction" must be "in" or "out"`);
+  const counterparty = i.counterparty === undefined || i.counterparty === null || i.counterparty === "" ? null : takeAddress(i.counterparty, "counterparty");
+  const categories = takeCategories(i.category, { dflt: contracts.length ? ["erc20", "erc721", "erc1155"] : DEFAULT_CATEGORIES });
+  if (contracts.length && categories.some((c) => !TOKEN_CATEGORIES.has(c))) {
+    throw bad(`"contracts" only filters token categories (erc20, erc721, erc1155, specialnft) - drop external/internal from "category"`);
+  }
+  const fromBlock = i.fromBlock === undefined || i.fromBlock === null || i.fromBlock === "" ? "0x0"
+    : takeBlockTag(i.fromBlock, "fromBlock", { allowLatest: false });
+  const toBlock = takeBlockTag(i.toBlock, "toBlock");
+  const maxCount = takeInt(i.maxCount, { field: "maxCount", min: 1, max: TRANSFERS_MAX_COUNT, dflt: TRANSFERS_DEFAULT_COUNT });
+  const order = typeof i.order === "string" && i.order.trim() ? i.order.trim().toLowerCase() : "desc";
+  if (order !== "asc" && order !== "desc") throw bad(`"order" must be "asc" or "desc"`);
+  const pageKey = typeof i.pageKey === "string" && i.pageKey.trim() ? i.pageKey.trim() : null;
+  if (pageKey && pageKey.length > 200) throw bad(`"pageKey" is not a valid cursor`);
+  return { network, contracts, address, directionRaw, counterparty, categories, fromBlock, toBlock, maxCount, order, pageKey };
+}
 
 export const ALCHEMY_DATA_TOOLS = [
   // =========================================================================
@@ -531,26 +622,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readAssetTransfersInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      const contracts = takeAddressList(i.contracts, "contracts", TRANSFERS_MAX_CONTRACTS);
-      const address = i.address === undefined || i.address === null || i.address === "" ? null : takeAddress(i.address);
-      if (!address && !contracts.length) throw bad(`"address" is required (or pass "contracts" to list every transfer of a token)`);
-      const directionRaw = typeof i.direction === "string" && i.direction.trim() ? i.direction.trim().toLowerCase() : "in";
-      if (directionRaw !== "in" && directionRaw !== "out") throw bad(`"direction" must be "in" or "out"`);
-      const counterparty = i.counterparty === undefined || i.counterparty === null || i.counterparty === "" ? null : takeAddress(i.counterparty, "counterparty");
-      const categories = takeCategories(i.category, { dflt: contracts.length ? ["erc20", "erc721", "erc1155"] : DEFAULT_CATEGORIES });
-      if (contracts.length && categories.some((c) => !TOKEN_CATEGORIES.has(c))) {
-        throw bad(`"contracts" only filters token categories (erc20, erc721, erc1155, specialnft) - drop external/internal from "category"`);
-      }
-      const fromBlock = i.fromBlock === undefined || i.fromBlock === null || i.fromBlock === "" ? "0x0"
-        : takeBlockTag(i.fromBlock, "fromBlock", { allowLatest: false });
-      const toBlock = takeBlockTag(i.toBlock, "toBlock");
-      const maxCount = takeInt(i.maxCount, { field: "maxCount", min: 1, max: TRANSFERS_MAX_COUNT, dflt: TRANSFERS_DEFAULT_COUNT });
-      const order = typeof i.order === "string" && i.order.trim() ? i.order.trim().toLowerCase() : "desc";
-      if (order !== "asc" && order !== "desc") throw bad(`"order" must be "asc" or "desc"`);
-      const pageKey = typeof i.pageKey === "string" && i.pageKey.trim() ? i.pageKey.trim() : null;
-      if (pageKey && pageKey.length > 200) throw bad(`"pageKey" is not a valid cursor`);
+      const { network, contracts, address, directionRaw, counterparty, categories, fromBlock, toBlock, maxCount, order, pageKey } = readAssetTransfersInput(i);
 
       const params = {
         fromBlock, toBlock, category: categories, maxCount: "0x" + maxCount.toString(16), order, withMetadata: true,
@@ -639,11 +713,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readTokenBalancesInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickNetwork(i.network);
-      const contracts = takeAddressList(i.contracts, "contracts", BALANCES_MAX_CONTRACTS);
-      if (!contracts.length) throw bad(`"contracts" must list 1-${BALANCES_MAX_CONTRACTS} ERC-20 contract addresses`);
+      const { address, network, contracts } = readTokenBalancesInput(i);
       const result = await rpc(network, "alchemy_getTokenBalances", [address, contracts]);
       const rows = sourceField(result, "tokenBalances", "list", "The token balance source");
       const byContract = new Map(rows.map((r) => [String(r?.contractAddress ?? "").toLowerCase(), r]));
@@ -699,11 +771,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readTokenAllowanceInput,
     handler: async (i) => {
-      const contract = takeAddress(i.contract, "contract");
-      const owner = takeAddress(i.owner, "owner");
-      const spender = takeAddress(i.spender, "spender");
-      const network = pickNetwork(i.network);
+      const { contract, owner, spender, network } = readTokenAllowanceInput(i);
       const result = await rpc(network, "alchemy_getTokenAllowance", [{ contract, owner, spender }]);
       // No value read back: not a token when the address has no decimals
       // either; a token whose allowance is missing is the source's failure.
@@ -768,9 +838,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readTxReceiptInput,
     handler: async (i) => {
-      const hash = takeTxHash(i.hash);
-      const network = pickNetwork(i.network);
+      const { hash, network } = readTxReceiptInput(i);
       const [receipt, tx] = await rpcBatch(network, [
         { method: "eth_getTransactionReceipt", params: [hash] },
         { method: "eth_getTransactionByHash", params: [hash] },
@@ -859,11 +929,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readBlockReceiptsInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      if (i.block === undefined || i.block === null || i.block === "") throw bad(`"block" is required (decimal, 0x hex, or "latest")`);
-      let tag = takeBlockTag(i.block, "block", { allowLatest: true });
-      const limit = takeInt(i.limit, { field: "limit", min: 0, max: BLOCK_RECEIPTS_MAX_ROWS, dflt: BLOCK_RECEIPTS_DEFAULT_ROWS });
+      let { network, tag, limit } = readBlockReceiptsInput(i);
       if (tag === "latest") {
         // The receipts method needs a concrete number; "latest" costs one extra cheap read.
         const head = await rpc(network, "eth_blockNumber", []);
@@ -939,15 +1007,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readTokenPriceHistoryInput,
     handler: async (i) => {
-      const symbol = typeof i.symbol === "string" && i.symbol.trim() ? i.symbol.trim().toUpperCase() : null;
-      const hasContract = i.contract !== undefined && i.contract !== null && i.contract !== "";
-      if (!symbol && !hasContract) throw bad(`Pass "symbol" (e.g. ETH) or "contract" + "network"`);
-      if (symbol && hasContract) throw bad(`Pass either "symbol" or "contract", not both`);
-      if (symbol && !/^[A-Z0-9.$_-]{1,20}$/.test(symbol)) throw bad(`"symbol" must be a 1-20 char ticker`);
-      const contract = hasContract ? takeAddress(i.contract, "contract") : null;
-      const network = hasContract ? pickNetwork(i.network) : null;
-      const win = takeWindow(i);
+      const { symbol, contract, network, win } = readTokenPriceHistoryInput(i);
       const body = symbol ? { symbol, ...win } : { network: network.pricesId, address: contract, ...win };
       const r = await pricesApi("tokens/historical", body, { notFound: symbol ? `Symbol "${symbol}" is not in the price feed` : `No price feed for ${contract} on ${network.name}` });
       const raw = Array.isArray(r?.data) ? r.data : [];
@@ -1022,28 +1084,9 @@ export const ALCHEMY_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readWalletTransfersMultichainInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const names = takeList(i.networks, "networks");
-      const networks = names.length ? names : [...MULTICHAIN_DEFAULT_NETWORKS];
-      if (networks.length > MULTICHAIN_MAX_NETWORKS) throw bad(`"networks" accepts at most ${MULTICHAIN_MAX_NETWORKS} networks per call`);
-      for (const n of networks) if (!Object.hasOwn(MULTICHAIN_NETWORKS, n)) throw bad(`Unsupported network "${n}" - supported: ${Object.keys(MULTICHAIN_NETWORKS).join(", ")}`);
-      const directionRaw = typeof i.direction === "string" && i.direction.trim() ? i.direction.trim().toLowerCase() : "both";
-      const direction = { in: "to", out: "from", both: "both" }[directionRaw];
-      if (!direction) throw bad(`"direction" must be "in", "out" or "both"`);
-      const contracts = takeAddressList(i.contracts, "contracts", TRANSFERS_MAX_CONTRACTS);
-      const categories = takeCategories(i.category, { dflt: contracts.length ? ["erc20", "erc721", "erc1155"] : DEFAULT_CATEGORIES });
-      if (contracts.length && categories.some((c) => !TOKEN_CATEGORIES.has(c))) {
-        throw bad(`"contracts" only filters token categories (erc20, erc721, erc1155, specialnft) - drop external/internal from "category"`);
-      }
-      const from = parseTime(i.fromTime, "fromTime");
-      const to = parseTime(i.toTime, "toTime");
-      if (from !== null && to !== null && to <= from) throw bad(`"toTime" must be after "fromTime"`);
-      const maxCount = takeInt(i.maxCount, { field: "maxCount", min: 1, max: TRANSFERS_MAX_COUNT, dflt: TRANSFERS_DEFAULT_COUNT });
-      const order = typeof i.order === "string" && i.order.trim() ? i.order.trim().toLowerCase() : "desc";
-      if (order !== "asc" && order !== "desc") throw bad(`"order" must be "asc" or "desc"`);
-      const pageKey = typeof i.pageKey === "string" && i.pageKey.trim() ? i.pageKey.trim() : null;
-      if (pageKey && (pageKey.length > 500 || !/^[A-Za-z0-9_=-]+$/.test(pageKey))) throw bad(`"pageKey" is not a valid cursor`);
+      const { address, networks, directionRaw, direction, contracts, categories, from, to, maxCount, order, pageKey } = readWalletTransfersMultichainInput(i);
       const key = requireKey();
 
       // One unit per network read, all or none: a refusal gives back what it took.

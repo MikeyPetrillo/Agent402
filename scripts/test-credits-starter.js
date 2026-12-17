@@ -69,6 +69,8 @@ const same = [
   ["Bob+tag@Example.COM", "bob@example.com"],
   ["jd-a@yahoo.ca", "jd-b@yahoo.ca"], ["jd-a@yahoo.com.br", "jd@yahoo.com.br"], ["john.doe@gmail.com\u3002", "johndoe@gmail.com"], ["signup1@ann.fastmail.com", "ann@fastmail.com"], ["x@y.ann.fastmail.com", "ann@fastmail.com"], ["bob-1@yahoo.co.uk", "bob@yahoo.co.uk"], ["bob-1@yahoo.co.jp", "bob@yahoo.co.jp"], ["bob-1@yahoo.fr", "bob@yahoo.fr"], ["bob-1@yahoo.de", "bob@yahoo.de"],
   ["jo.hndoe@gmail.com.", "johndoe@gmail.com"], ["johndoe@googlemail.com..", "johndoe@gmail.com"], ["ann@me.com.", "ann@icloud.com"],
+  ["signup1@ann.fastmail.fm", "ann@fastmail.fm"], ["a@ann.fastmail.co.uk", "ann@fastmail.co.uk"], ["a@ann.sent.com", "b@ann.sent.com"],
+  ["jo@b\u00fccher.example", "jo@xn--bcher-kva.example"], ["JO+x@B\u00dcCHER.example.", "jo@xn--bcher-kva.example"],
 ];
 for (const [a, b] of same) ok(starterMailboxKey(a) && starterMailboxKey(a) === starterMailboxKey(b), `one inbox, two spellings: ${a} = ${b}`);
 const apart = [
@@ -76,8 +78,21 @@ const apart = [
   ["bob-shopping@example.com", "bob@example.com"],
   ["jane@gmail.com", "jane@yahoo.com"],
   ["ann@icloud.com", "anne@icloud.com"], ["a-b@yahoo.example.com", "a-c@yahoo.example.com"],
+  // one name at two domains of a provider can be two people
+  ["jo@outlook.com", "jo@hotmail.com"], ["jo@live.com", "jo@outlook.com"], ["ann@fastmail.fm", "ann@fastmail.com"], ["bob@yahoo.co.uk", "bob@yahoo.com"],
+  ["a@ann.example.com", "b@ann.example.com"], ["bob-1@yahoo.xyz", "bob@yahoo.xyz"], ["bob-1@yahoo.ar", "bob@yahoo.ar"], ["jo@b\u00fccher.example", "jo@bucher.example"],
 ];
 for (const [a, b] of apart) ok(starterMailboxKey(a) !== starterMailboxKey(b), `control: two inboxes stay two: ${a} / ${b}`);
+{
+  // An invisible character in the name part is no second inbox: a soft
+  // hyphen, a zero-width space, a word joiner, a joiner, a variation
+  // selector, a Hangul filler and a blank braille cell.
+  const { normEmail, validEmail } = await import("../src/credits-account.js");
+  const hidden = ["\u00AD", "\u200B", "\u2060", "\u200D", "\uFE0F", "\u3164", "\uFFA0", "\u2800", "\u{E0061}"];
+  ok(hidden.every((c) => starterMailboxKey(`jo${c}e@corp.example`) === "joe@corp.example"), "an invisible character in the name part makes no second starter mailbox");
+  ok(hidden.every((c) => normEmail(`jo${c}e@corp.example`) === "joe@corp.example") && validEmail(normEmail("joe@corp.example\u200B")), "the sign-in address drops it too, so a pasted one is the same account and gets its mail");
+  ok(normEmail(" J\u00F6rg@M\u00FCller.example ") === "j\u00F6rg@m\u00FCller.example" && starterMailboxKey("j\u00F6rg@corp.example") !== starterMailboxKey("jorg@corp.example"), "control: a visible letter outside ASCII is kept");
+}
 ok(starterMailboxKey("not-an-email") === null && starterMailboxKey("") === null && starterMailboxKey({ toString: 1 }) === null, "a value that is not an email has no mailbox");
 
 // ---- the grant's bounds --------------------------------------------------------------------------
@@ -146,6 +161,8 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   ok(STARTER_DOMAIN_DAY_GRANTS === 2 && STARTER_BLOCK_DAY_GRANTS === 2 && STARTER_DOMAIN_DAY_GRANTS * 2 < STARTER_DAY_MAX_CENTS / STARTER_CENTS, "a domain or a block takes at most two of the day's eight grants");
   ok(starterDomainKey("a@mail.attacker.co.uk") === "attacker.co.uk" && starterDomainKey("a@Sub.Example.ORG") === "example.org" && starterDomainKey(starterMailboxKey("a@googlemail.com")) === null && starterDomainKey("a@outlook.com") === null,
     "a mailbox's domain is its registrable domain; a free mail provider's is none");
+  ok(["yahoo.com", "yahoo.co.uk", "yahoo.fr", "yahoo.com.br", "ymail.com"].every((d) => starterDomainKey(`a@${d}`) === null) && ["yahoo.xyz", "yahoo.ar", "yahoo.zz.ai", "yahoo.io"].every((d) => starterDomainKey(`a@${d}`) !== null),
+    "Yahoo's own mail domains are a list: a yahoo.<suffix> outside it is counted as one sender's domain");
   const store = memStore(); const clock = { t: T0 };
   const g = createStarterGrants({ store, secret: "s".repeat(32), now: () => clock.t, sweepEveryMs: 0 });
   const own = [];

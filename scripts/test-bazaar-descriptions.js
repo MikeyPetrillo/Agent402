@@ -502,7 +502,21 @@ ok(live.length > 0, "catalog descriptions readable");
     const eps = (res?.endpoints || []).filter((e) => e?.slug && typeof e.name === "string");
     const listedName = catalogServiceNameFor(eps);
     const keys = Object.keys(BAZAAR_SERVICE_NAMES);
-    ok(keys.join() === "extract,v1-chat-metered,weather-current,weather-daily", `the Bazaar titles are the four named slugs (${keys.join()})`);
+    const TITLED = ["extract", "render", "v1-chat", "v1-chat-messages", "v1-chat-metered", "v1-videos", "v1-videos-clip", "v1-videos-clip-lite", "image-animate", "image-animate-clip", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "transcribe", "wallet-balance", "stablecoin-peg", "weather-current", "weather-daily"];
+    ok(keys.join() === TITLED.join(), `the Bazaar titles are the named slugs (${keys.join()})`);
+    // A task an agent searches by name: the route that does it lists under that
+    // phrase, and its listing text opens with the same words.
+    const openings = {
+      "v1-videos": /^text[- ]to[- ]video\b/i, "v1-videos-clip": /^text[- ]to[- ]video\b/i, "v1-videos-clip-lite": /^text to video\b/i, "image-animate": /^image to video: animate a photo\b/i, "image-animate-clip": /^animate a photo: image to video\b/i,
+      "v1-images": /^text to image: generate an image\b/i, "v1-images-fast": /^generate an image\b/i, "v1-images-pro": /^image from text\b/i, "v1-images-edit": /^edit an image\b/i, "v1-images-edit-pro": /^edit an image\b/i,
+      "v1-chat": /^ai chat completions \(llm inference\)/i, "v1-chat-messages": /^ai chat completions \(llm inference\)/i, "v1-chat-auto": /^llm inference\b/i, "v1-chat-metered": /^llm chat completions\b/i,
+      search: /^web search\b/i, "search-lite": /^web search\b/i, extract: /^scrape url to markdown\b/i, render: /^scrape a web page to markdown\b/i,
+      transcribe: /^transcribe audio\b/i, "transcribe-pro": /^transcribe audio\b/i, "v1-audio-transcriptions": /^transcribe audio\b/i, "wallet-balance": /^wallet balance\b/i, "stablecoin-peg": /^stablecoin peg\b/i,
+    };
+    for (const [slug, re] of Object.entries(openings)) {
+      const text = BAZAAR_DESCRIPTIONS[slug] || eps.find((x) => x.slug === slug)?.description || "";
+      ok(re.test(text), `${slug}: the listing text opens with the words an agent searches ("${text.slice(0, 50)}")`);
+    }
     for (const [slug, title] of Object.entries(BAZAAR_SERVICE_NAMES)) {
       const e = eps.find((x) => x.slug === slug);
       ok(!!e, `Bazaar title key "${slug}" is a real catalog slug`);

@@ -31,6 +31,7 @@
 // is kept SPONSOR_READ_TTL_MS, so the public status surface that asks for it on
 // every hit adds no chain reads.
 import { TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS, TEMPO_USDC_E_ADDRESS, tempoTokenLabel } from "./tempo-currencies.js";
+import { readJsonCapped } from "./capped-body.js";
 
 export const SPONSOR_FEE_TOKEN_ORDER = Object.freeze([TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, TEMPO_PATH_USD_ADDRESS]);
 export const TEMPO_FEE_MANAGER_ADDRESS = "0xfeec000000000000000000000000000000000000";
@@ -119,7 +120,7 @@ async function ethCall(rpcUrl, to, data) {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to, data }, "latest"] }),
       signal: AbortSignal.timeout(8000),
     });
-    const hex = (await res.json())?.result;
+    const hex = (await readJsonCapped(res))?.result;
     return typeof hex === "string" && /^0x[0-9a-fA-F]*$/.test(hex) ? (hex === "0x" ? "0x0" : hex) : null;
   } catch { return null; }
 }

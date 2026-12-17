@@ -107,6 +107,14 @@ console.log("images-to-pdf ✓ (2 PNGs → 2 pages)");
   const shot = await pngOf(1920, 1080);
   const ten = await attempt(() => tool.handler({ images: Array.from({ length: 10 }, () => shot.toString("base64")) }));
   if (ten.r?.pages !== 10) fail(`images-to-pdf: ten 1920x1080 PNG screenshots should convert (got ${ten.e ? `${ten.e.statusCode} ${ten.e.message}` : JSON.stringify(ten.r).slice(0, 80)})`);
+  // Each page's decoded pixels go before the next page is decoded: held until
+  // the save, seven 40 MP pages took 1.1 GB outside the worker's heap limit.
+  const { PDFDocument } = await import("pdf-lib");
+  const { PDF_OPS } = await import("../src/tools/pdf-ops.js");
+  const embedPng = PDFDocument.prototype.embedPng, seen = [], heldAtDecode = [];
+  PDFDocument.prototype.embedPng = async function (...x) { heldAtDecode.push(seen.filter((i) => i.embedder).length); const i = await embedPng.apply(this, x); seen.push(i); return i; };
+  try { await PDF_OPS.imagesToPdf([shot, shot, shot]); } finally { PDFDocument.prototype.embedPng = embedPng; }
+  if (heldAtDecode.join() !== "0,0,0") fail(`images-to-pdf: an earlier page's decoded pixels are held while the next is decoded (${heldAtDecode.join()})`);
   console.log(`images-to-pdf ✓ (PNG pixels per call bounded at ${CAP / 1e6} million: 20x40 MP refused 413 in ${Math.round(viaOp.ms)} ms, ${inline.length} inline in ${Math.round(viaRoute.ms)} ms; ten screenshots convert in ${Math.round(ten.ms)} ms)`);
 }
 
@@ -204,6 +212,54 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   if (second?.statusCode !== 503 || (await tiny) !== "ok" || pdfPixelsHeld() > PDF_PIXELS_HELD_MAX) fail("two calls at the pixel bound never decode together, and a small one still runs");
   go(); await big;
   if ((await queued) !== "ok" || pdfPixelsHeld() !== 0) fail("a call waiting for pixel room runs once there is some");
+  // A large call that waits for room goes ahead of small ones that came later, once half its wait is used.
+  {
+    const hold = (ms) => () => new Promise((r) => setTimeout(() => r("ok"), ms));
+    let stop = false;
+    const stream = Promise.all(Array.from({ length: 3 }, async (_, i) => { await new Promise((r) => setTimeout(r, i * 30)); while (!stop) await withPdfPixels(100e6, hold(90)); }));
+    await new Promise((r) => setTimeout(r, 40));
+    const large = await refusal(withPdfPixels(300e6, async () => "ok", { waitMs: 1500 }));
+    stop = true; await stream;
+    if (large || pdfPixelsHeld() !== 0) fail(`a large call is served while small ones keep coming (${large?.statusCode})`);
+  }
+  // One caller's run of large calls: another caller's small call starts at
+  // once, and its large one is next when room frees, ahead of every call the
+  // first has waiting (it was refused 503 each time).
+  {
+    const A = "198.51.100.21", B = "198.51.100.22", ran = [];
+    const run = (ip, name, n, ms) => runAsCallerOf({ headers: {}, ip }, () => withPdfPixels(n, async () => { ran.push(name); await new Promise((r) => setTimeout(r, ms)); return "ok"; }, { waitMs: 3000 }));
+    let stop = false;
+    const loops = Array.from({ length: 6 }, async (_, i) => { await new Promise((r) => setTimeout(r, i * 10)); while (!stop) await refusal(run(A, "a", 288e6, 150)); });
+    await new Promise((r) => setTimeout(r, 400));
+    let slowest = 0;
+    for (let i = 0; i < 4; i++) { const t0 = performance.now(); if (await refusal(run(B, "small", 64, 0))) fail("another caller's small call is served beside a run of large ones"); slowest = Math.max(slowest, performance.now() - t0); await new Promise((r) => setTimeout(r, 60)); }
+    if (slowest > 100) fail(`another caller's small call waits for no large one (${Math.round(slowest)} ms)`);
+    for (let i = 0; i < 3; i++) {
+      const from = ran.length;
+      if (await refusal(run(B, "b", 300e6, 10))) fail("another caller's large call is served beside a run of large ones");
+      const before = ran.slice(from).indexOf("b");
+      if (before > 1) fail(`another caller's large call is next when room frees (${before} of the first caller's went before it)`);
+    }
+    stop = true; await Promise.all(loops);
+    if (pdfPixelsHeld() !== 0) fail("the pixel room is given back");
+  }
+  // Ten merges of three 13 MB documents at once from one caller: each holds
+  // what it read while it waits, and the oldest always has room to finish.
+  {
+    const slow = (ms) => new Promise((r) => setTimeout(r, ms));
+    let peak = 0;
+    const merge = () => withPdfInputs(async (read) => {
+      for (let i = 0; i < 3; i++) await read(async () => { await slow(5); peak = Math.max(peak, pdfInputsHeld()); return doc(13); }, 20 * MB);
+      read.done(); await slow(20); return "ok";
+    }, { waitMs: 3000 });
+    const out = await Promise.all(Array.from({ length: 10 }, () => merge().catch((e) => e.statusCode)));
+    if (out.some((x) => x !== "ok") || peak > PDF_INPUTS_HELD_MAX_BYTES / 2 || pdfInputsHeld() !== 0) fail(`ten mid-size merges at once are all served inside the caller's share (${out.join()}, peak ${peak / MB} MB)`);
+    // Callers that share nothing but the total: forty at once, twenty wallets at twenty addresses.
+    const away = (n, fn) => runAsCallerOf({ headers: {}, ip: `203.0.113.${n}` }, fn);
+    peak = 0;
+    const many = await Promise.all(Array.from({ length: 40 }, (_, i) => away(1 + (i % 20), () => merge().catch((e) => e.statusCode))));
+    if (many.some((x) => x !== "ok") || peak > PDF_INPUTS_HELD_MAX_BYTES || pdfInputsHeld() !== 0) fail(`forty merges from twenty callers are all served inside the total (${many.join()}, peak ${peak / MB} MB)`);
+  }
   const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
   if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");
   console.log("multi-document inputs ✓ (413 over the call's bound, 503 over the caller's share, given back)");

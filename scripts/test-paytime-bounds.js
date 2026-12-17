@@ -167,6 +167,18 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   process.env.EVM_VALIDITY_FLOOR = "enforce";
   let threw = null; try { assertEvmValidityCovers(req, "research", { nowMs: t }); } catch (e) { threw = e; }
   ok(threw?.statusCode === 422, "under EVM_VALIDITY_FLOOR=enforce the express entry throws a 422 (uncharged: >= 400 cancels settlement)");
+  {
+    const { paymentRefusalMarkOf } = await import("../src/refusal-mark.js");
+    const { refusalOfResponse } = await import("../src/payment-refusals.js");
+    const seen = [], warn = console.warn;
+    const short7 = { method: "POST", path: "/api/research", headers: { "payment-signature": at(7) }, header(n) { return this.headers[String(n).toLowerCase()]; } };
+    const stock = { headers: { "payment-signature": at(299) }, header(n) { return this.headers[String(n).toLowerCase()]; } };
+    console.warn = (l) => seen.push(String(l));
+    try { try { assertEvmValidityCovers(short7, "research", { nowMs: t }); } catch { /* refused */ } assertEvmValidityCovers(stock, "research", { nowMs: t }); } finally { console.warn = warn; }
+    const row = refusalOfResponse(short7, { statusCode: 422, getHeader: () => undefined }, { hadCredential: () => true, slug: "research" });
+    ok(seen.length === 1 && /^\[evm-validity\] refused research: \d+ s of validity left, 186 s needed$/.test(seen[0]), `an enforced refusal logs one line, and a payment that passes none (${JSON.stringify(seen)})`);
+    ok(row?.reason === "evm-validity-too-short" && row.status === 422 && paymentRefusalMarkOf(stock) === null, `and is in the refusal record (${row?.reason}); one that passes is not marked`);
+  }
   let threwStock = null; try { assertEvmValidityCovers({ header: (n) => (String(n).toLowerCase() === "payment-signature" ? at(299) : undefined) }, "research", { nowMs: t }); } catch (e) { threwStock = e; }
   ok(threwStock === null, "control: under enforce a stock authorization passes");
   delete process.env.EVM_VALIDITY_FLOOR;
@@ -658,7 +670,8 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(inline.length >= 16 && unwrapped.length === 0, `every catalog route written inline in server.js is mounted through withToolCallLog or memHandler (${inline.length} routes; not wrapped: ${unwrapped.map((r) => r.path).join(", ") || "none"})`);
     ok(/const memHandler = \(fn\) => withToolCallLog\(/.test(server), "memHandler wraps withToolCallLog");
     const wrapper = server.slice(server.indexOf("function withToolCallLog(slugOf, handler) {"), server.indexOf("async function admitPaidRun(req, res, def) {"));
-    ok(wrapper.indexOf("coverRelease = await admitPaidRun(req, res, CATALOG[`${req.method} ${req.path}`]);") > 0 && wrapper.indexOf("coverRelease = await admitPaidRun(") < wrapper.indexOf("return await handler(req, res, ...rest);"), "withToolCallLog takes the admission before the handler");
+    const order = ["await assertRailValidityCovers(req, def.slug);", "assertEvmValidityCovers(req, def.slug);", "coverRelease = await admitPaidRun(req, res, def);", "return await withRunWindowCeiling(req, () => handler(req, res, ...rest));"].map((t) => wrapper.indexOf(t));
+    ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "withToolCallLog checks the payment's life, then takes the admission, then runs the handler under the run's window");
     // The only assignment into the catalog is the loops' `CATALOG[tool.route] = tool;`.
     const assigned = [...server.matchAll(/CATALOG\s*\[([^\]]*)\]\s*=(?!=)/g)].map((m) => m[1].trim());
     const others = [...server.matchAll(/Object\.assign\(\s*CATALOG\b/g)].length + [...server.matchAll(/(?<![A-Za-z0-9_.])CATALOG\s*=(?!=)/g)].length - [...server.matchAll(/\nconst CATALOG = \{\n/g)].length;

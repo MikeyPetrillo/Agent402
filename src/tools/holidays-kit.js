@@ -39,6 +39,12 @@ function parseInt0(v, field, lo, hi, dflt) {
   return n;
 }
 
+/** The input checks of bank-holidays and school-holidays. */
+function readYearInput(i) {
+  const country = parseCountry(i.country);
+  return { country, year: parseYear(i.year), subdivision: parseSubdivision(i.subdivision, country) };
+}
+
 function typeFilterTool({ slug, name, type, description, example, exampleInput, tags, upstreamHosts }) {
   return {
     route: `GET /api/${slug}`, name, slug, upstreamHosts, category: "time", price: "$0.001",
@@ -55,10 +61,9 @@ function typeFilterTool({ slug, name, type, description, example, exampleInput, 
       },
       output: { example },
     },
+    validateInput: readYearInput,
     handler: async (i) => {
-      const country = parseCountry(i.country);
-      const year = parseYear(i.year);
-      const subdivision = parseSubdivision(i.subdivision, country);
+      const { country, year, subdivision } = readYearInput(i);
       const { rows, stale } = await holidaysForYear(country, year);
       const holidays = rows.filter((r) => r.holidayTypes.includes(type) && (!subdivision || appliesIn(r, subdivision))).map(rowOut);
       return {
@@ -154,6 +159,65 @@ export const SETTLEMENT_RULE_SOURCES = Object.freeze([
 ]);
 export const RAIL_IDS = Object.keys(RAILS);
 const RAIL_ALIASES = { ach: "ach", fedach: "ach", fedwire: "fedwire", wire: "fedwire", sepa: "sepa-sct", "sepa-sct": "sepa-sct", sct: "sepa-sct", "sepa-instant": "sepa-instant", "sct-inst": "sepa-instant", "sepa-inst": "sepa-instant", chaps: "chaps" };
+/** The input checks of settlement-calendar, run before payment and before any source is read. */
+function readSettlementCalendarInput(i) {
+  const asked = String(i.rail ?? "").trim().toLowerCase();
+  const key = Object.hasOwn(RAIL_ALIASES, asked) ? RAIL_ALIASES[asked] : null;
+  if (!key) throw bad(`rail must be one of ${RAIL_IDS.join(", ")}`);
+  const rail = RAILS[key];
+  const sendDate = parseIsoDate(i.date);
+  return { key, rail, sendDate };
+}
+/** The input checks of business-day-planner, run before payment and before any source is read. */
+function readBusinessDayPlannerInput(i) {
+  const raw = (Array.isArray(i.regions) ? i.regions : String(i.regions ?? "").split(",")).map((s) => String(s ?? "").trim().toUpperCase()).filter(Boolean);
+  if (!raw.length || raw.length > 6) throw bad("regions must list 1 to 6 countries or regions, e.g. US,GB-ENG,DE-BY");
+  const regions = [...new Set(raw)].map((r) => {
+    const country = parseCountry(r.slice(0, 2), "regions");
+    return { id: r, country, subdivision: r.length > 2 ? parseSubdivision(r, country, "regions") : null };
+  });
+  const start = parseIsoDate(i.start, "start");
+  const count = parseInt0(i.count, "count", 1, 10, 1);
+  const basis = parseBasis(i.basis);
+  return { regions, start, count, basis };
+}
+/** The input checks of country-business-days, run before payment and before any source is read. */
+function readCountryBusinessDaysInput(i) {
+  const country = parseCountry(i.country);
+  const subdivision = parseSubdivision(i.subdivision, country);
+  const basis = parseBasis(i.basis);
+  const weekend = parseWeekend(i.weekend);
+  const op = i.op === undefined || i.op === null || i.op === "" ? "check" : String(i.op).trim().toLowerCase();
+  if (!["check", "add", "count"].includes(op)) throw bad('op must be "check", "add" or "count"');
+  if (weekend.length === 7) throw bad("weekend cannot be every day");
+  const asked = { country, subdivision, basis, weekend, op };
+  if (op === "count") {
+    const from = parseIsoDate(i.from, "from"), to = parseIsoDate(i.to, "to");
+    if (Math.abs(toDay(to) - toDay(from)) > 1096) throw bad("from and to may be at most 3 years apart");
+    return { ...asked, from, to };
+  }
+  const date = parseIsoDate(i.date);
+  const days = op === "add" ? parseInt0(i.days, "days", -1000, 1000, null) : null;
+  if (op === "add" && days === null) throw bad("days is required for op=add");
+  return { ...asked, date, days };
+}
+/** The input checks of long-weekends, run before payment and before any source is read. */
+function readLongWeekendsInput(i) {
+  const country = parseCountry(i.country);
+  const year = parseYear(i.year);
+  const subdivision = parseSubdivision(i.subdivision, country);
+  const minDays = parseInt0(i.minDays, "minDays", 3, 9, 3);
+  const weekend = parseWeekend(i.weekend);
+  return { country, year, subdivision, minDays, weekend };
+}
+/** The input checks of next-holidays, run before payment and before any source is read. */
+function readNextHolidaysInput(i) {
+  const country = parseCountry(i.country);
+  const subdivision = parseSubdivision(i.subdivision, country);
+  const types = parseTypes(i.types);
+  const limit = parseInt0(i.limit, "limit", 1, 50, 10);
+  return { country, subdivision, types, limit };
+}
 
 // ── tools ────────────────────────────────────────────────────────────────────
 // Each tool that reads the holiday source (src/tools/holiday-source.js) names
@@ -190,11 +254,9 @@ export const HOLIDAY_TOOLS = [
       },
       output: { example: { country: "DE", subdivision: "DE-BY", asOf: "2026-11-18", count: 5, holidays: [{ date: "2026-12-25", name: "Christmas Day", daysUntil: 37, nationalHoliday: true, subdivisionCodes: null, holidayTypes: ["Public"] }] } },
     },
+    validateInput: readNextHolidaysInput,
     handler: async (i) => {
-      const country = parseCountry(i.country);
-      const subdivision = parseSubdivision(i.subdivision, country);
-      const types = parseTypes(i.types);
-      const limit = parseInt0(i.limit, "limit", 1, 50, 10);
+      const { country, subdivision, types, limit } = readNextHolidaysInput(i);
       const { rows, stale } = await nextHolidays(country);
       const asOf = new Date().toISOString().slice(0, 10);
       const t0 = toDay(asOf);
@@ -224,12 +286,9 @@ export const HOLIDAY_TOOLS = [
       },
       output: { example: { country: "DE", year: 2026, subdivision: null, count: 4, longWeekends: [{ start: "2026-04-03", end: "2026-04-06", days: 4, holidays: ["Good Friday", "Easter Monday"] }], bridgeDays: [{ bridgeDay: "2026-01-02", start: "2026-01-01", end: "2026-01-04", days: 4, holidays: ["New Year's Day"] }, { bridgeDay: "2026-05-15", start: "2026-05-14", end: "2026-05-17", days: 4, holidays: ["Ascension Day"] }] } },
     },
+    validateInput: readLongWeekendsInput,
     handler: async (i) => {
-      const country = parseCountry(i.country);
-      const year = parseYear(i.year);
-      const subdivision = parseSubdivision(i.subdivision, country);
-      const minDays = parseInt0(i.minDays, "minDays", 3, 9, 3);
-      const weekend = parseWeekend(i.weekend);
+      const { country, year, subdivision, minDays, weekend } = readLongWeekendsInput(i);
       const lo = toDay(`${year}-01-01`), hi = toDay(`${year}-12-31`);
       const cal = await regionCalendar(country, subdivision, "public", [year], { optional: year + 1 <= 2099 ? [year + 1] : [] });
       const off = (d) => cal.closed.has(d) || weekend.includes(weekdayOf(d));
@@ -281,30 +340,21 @@ export const HOLIDAY_TOOLS = [
       },
       output: { example: { country: "US", subdivision: null, op: "add", date: "2026-07-02", days: 1, result: "2026-07-06", skipped: [{ date: "2026-07-03", reason: "holiday", name: "Independence Day", observedFrom: "2026-07-04" }, { date: "2026-07-04", reason: "holiday", name: "Independence Day" }, { date: "2026-07-05", reason: "weekend" }], basis: "public", weekend: ["Sat", "Sun"], observance: { id: "us-federal", rule: "Saturday holiday observed the preceding Friday; Sunday holiday observed the following Monday", source: "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/" } } },
     },
+    validateInput: readCountryBusinessDaysInput,
     handler: async (i) => {
-      const country = parseCountry(i.country);
-      const subdivision = parseSubdivision(i.subdivision, country);
-      const basis = parseBasis(i.basis);
-      const weekend = parseWeekend(i.weekend);
-      const op = i.op === undefined || i.op === null || i.op === "" ? "check" : String(i.op).trim().toLowerCase();
-      if (!["check", "add", "count"].includes(op)) throw bad('op must be "check", "add" or "count"');
-      if (weekend.length === 7) throw bad("weekend cannot be every day");
+      const { country, subdivision, basis, weekend, op, date, days, from, to } = readCountryBusinessDaysInput(i);
       const tail = (cal) => ({
         basis: cal.basisUsed, weekend: weekend.map((d) => DAY_NAMES[d]), observance: ruleOut(cal.rule),
         ...(!subdivision && cal.regional ? { note: "this country also has regional holidays; pass subdivision (ISO 3166-2) for a region's calendar - without it only nationwide holidays count" } : {}),
         ...staleMark(cal.stale),
       });
       if (op === "check") {
-        const date = parseIsoDate(i.date);
         const d = toDay(date);
         const cal = await calendarFor(country, subdivision, basis, d, d);
         const c = regionClosed(cal, weekend, d);
         return { country, subdivision, op, date, weekday: DAY_NAMES[weekdayOf(d)], isBusinessDay: !c, ...(c ? { closed: closedOut(d, c) } : {}), ...tail(cal) };
       }
       if (op === "add") {
-        const date = parseIsoDate(i.date);
-        const days = parseInt0(i.days, "days", -1000, 1000, null);
-        if (days === null) throw bad("days is required for op=add");
         const d0 = toDay(date), step = days < 0 ? -1 : 1;
         // A business day is at least one in seven days, so the walk spans at most 7x the count.
         const span = Math.abs(days) * 7 + 7;
@@ -318,9 +368,7 @@ export const HOLIDAY_TOOLS = [
         }
         return { country, subdivision, op, date, days, result: fromDay(d), skipped, ...tail(cal) };
       }
-      const from = parseIsoDate(i.from, "from"), to = parseIsoDate(i.to, "to");
       const a = toDay(from), b = toDay(to);
-      if (Math.abs(b - a) > 1096) throw bad("from and to may be at most 3 years apart");
       const [lo, hi] = a <= b ? [a, b] : [b, a];
       const cal = await calendarFor(country, subdivision, basis, lo, hi);
       let n = 0;
@@ -350,16 +398,9 @@ export const HOLIDAY_TOOLS = [
       },
       output: { example: { regions: ["US", "GB-ENG", "DE-BY"], start: "2026-12-25", count: 2, dates: ["2026-12-29", "2026-12-30"], skipped: [{ date: "2026-12-28", closedIn: [{ region: "GB-ENG", reason: "holiday", name: "St. Stephen's Day", observedFrom: "2026-12-26" }] }] } },
     },
+    validateInput: readBusinessDayPlannerInput,
     handler: async (i) => {
-      const raw = (Array.isArray(i.regions) ? i.regions : String(i.regions ?? "").split(",")).map((s) => String(s ?? "").trim().toUpperCase()).filter(Boolean);
-      if (!raw.length || raw.length > 6) throw bad("regions must list 1 to 6 countries or regions, e.g. US,GB-ENG,DE-BY");
-      const regions = [...new Set(raw)].map((r) => {
-        const country = parseCountry(r.slice(0, 2), "regions");
-        return { id: r, country, subdivision: r.length > 2 ? parseSubdivision(r, country, "regions") : null };
-      });
-      const start = parseIsoDate(i.start, "start");
-      const count = parseInt0(i.count, "count", 1, 10, 1);
-      const basis = parseBasis(i.basis);
+      const { regions, start, count, basis } = readBusinessDayPlannerInput(i);
       const d0 = toDay(start), horizon = 366;
       const cals = await Promise.all(regions.map((r) => calendarFor(r.country, r.subdivision, basis, d0, d0 + horizon)));
       const weekend = [6, 0];
@@ -393,11 +434,9 @@ export const HOLIDAY_TOOLS = [
       },
       output: { example: { rail: "ach", name: "ACH (FedACH)", sendDate: "2026-12-24", operatingDay: true, settlementDate: "2026-12-24", nextDaySettlementDate: "2026-12-28", closedDays: [{ date: "2026-12-25", reason: "holiday", name: "Christmas Day" }, { date: "2026-12-26", reason: "weekend" }, { date: "2026-12-27", reason: "weekend" }], sources: [FED_BOARD] } },
     },
+    validateInput: readSettlementCalendarInput,
     handler: async (i) => {
-      const key = RAIL_ALIASES[String(i.rail ?? "").trim().toLowerCase()];
-      if (!key) throw bad(`rail must be one of ${RAIL_IDS.join(", ")}`);
-      const rail = RAILS[key];
-      const sendDate = parseIsoDate(i.date);
+      const { key, rail, sendDate } = readSettlementCalendarInput(i);
       const d0 = toDay(sendDate);
       const base = { rail: key, name: rail.name, sendDate };
       if (rail.always) return { ...base, operatingDay: true, settlementDate: sendDate, method: rail.method, sources: rail.sources, credit: rail.credit };

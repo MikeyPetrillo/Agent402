@@ -460,6 +460,7 @@ for (const [name, over, detail] of failCases) {
     if (u.endsWith("/api/gateway-status")) return Response.json(HEALTHY_GW);
     if (u.endsWith("/api/status")) return Response.json({ components: [{ key: "settlement", current: { state: "operational" } }] });
     if (u === "https://api.github.com/user") return Response.json({ login: "probe-bot" });
+    if (u.includes("/actions/workflows/scheduled-checks.yml/runs?")) return Response.json({ workflow_runs: [{ created_at: new Date().toISOString() }] });
     if (u.includes("/issues?state=open")) return Response.json(ALARMS.filter((a) => a.title !== "Scheduled check needs review: buyer-wallet").map((a, i) => ({ number: i + 1, title: a.title, user: { login: "probe-bot" } })));
     if (new URL(u).hostname === "api.github.com") return new Response("{}", { status: 200 });
     return prodStub(url, init);
@@ -1102,7 +1103,7 @@ for (const [name, over, detail] of failCases) {
     const allOpen = titles.filter((t) => t !== "Scheduled check needs review: buyer-wallet").map((title, i) => ({ number: i + 1, title }));
     const everythingHealthy = { gateway: { ...HEALTHY_GATEWAY, upstreamBuyer: { status: "low", trend: "ok" }, tweetQueue: { status: "ok" }, circlePending: { status: "ok" }, gatewayPending: { status: "ok" }, lateSettlements: { status: "ok" }, chargedFailures: { status: "ok" }, refundsOwed: { status: "ok" }, ledgerDeadLetter: { status: "none" }, redisPersistence: { status: "on" }, backup: { status: "ok" }, outboundDestinations: { status: "new" }, upstreamBuyerSvm: { status: "ok" }, stellarFacilitator: { status: "ok" }, upstreamBudgets: { status: "ok" }, upstreamHardCaps: { status: "ok" }, xDataSpend: { status: "ok" }, routerSpendWindow: { status: "ok" }, gatewayBalance: { status: "ok" }, sharedLimits: { status: "on", alert: "ok" }, replayStore: { status: "ok", alert: "ok" }, jevSpend: { status: "ok" }, externalSpendGlobal: { status: "ok" }, solanaHistory: { status: "publics" }, evmLogs: { status: "publics" }, speechUpstream: { status: "ok" }, firstCallAllowance: { status: "on" }, xSearchAuthors: { status: "ok" }, mppSubscriptions: { status: "off" }, openMeteo: { status: "ok" }, crawlParse: { status: "ok" }, referralSettlement: { status: "ok" }, coverageReads: { status: "ok", alert: "ok" }, stateDb: { status: "on" }, sanctions: { status: "ok" }, sanctionsScreen: { status: "fresh" }, email: { status: "ok" }, upstreamCosts: { status: "ok" }, mppReconcile: { status: "ok", window7d: "ok", chargedFailedStatus: "ok", run: "ok" }, toolFailures: { status: "ok" }, upstreamHealth: { status: "ok" }, facilitatorFunds: { status: "ok" }, toolAnswers: { status: "ok" }, containedTurns: { status: "ok" }, brokenListings: { status: "ok" }, sellerEye: { status: "ok" }, railWatch: { status: "ok" }, acceptsWithheld: { status: "none" }, topBuyerFailures: { status: "ok" }, onchainSqlBusy: { status: "ok" }, buyerRefusals: { status: "ok" }, settleFailures: { status: "ok" }, unsettledReports: { status: "ok" }, robinhoodSettler: { status: "ok" }, cashcatQuote: { status: "off" }, lightning: { status: "ok" }, lightningRate: { status: "fresh" }, lightningBalance: { status: "ok" }, subscriptionRenewals: { status: "ok" }, directUpstream: { status: "ok" }, directUpstreamSpend: { status: "ok" }, directUpstreamBalance: { status: "ok" }, creditsRefunds: { status: "ok" }, creditsGuards: { status: "ok" }, receiptPostQuantum: { status: "on" }, svmStructure: { status: "observe", alert: "ok" }, cdnOrigin: { status: "ok" }, sanctionsReport: { status: "clear" }, childSafetyReport: { status: "clear" }, unclaimedReport: { status: "ok" }, formInboxSweep: { status: "ok" }, sellerFaults: { status: "ok" }, upstreamCaps: "ok", stockTokenHistory: { status: "ok" }, capDropped: { status: "none" } }, status: HEALTHY_STATUS };
     mkGh(allOpen);
-    const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 5, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
+    const r1 = await syncAlarms(ENV, { ...nosleep, maxWrites: 5, probe: { paywallObserved: true, catchUp: { ageMs: 1 } }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
     assert.deepEqual(r1.opened, ["Scheduled check needs review: buyer-wallet"]);
     // The closed-issue read the open needs (reopen window) takes one write's
     // room, the fresh open-issue read before a create another, and the second
@@ -1112,7 +1113,7 @@ for (const [name, over, detail] of failCases) {
     assert.equal(r1.deferred.length, allOpen.length - 1);
     const stillOpen = allOpen.filter((x) => !r1.closed.includes(x.title));
     mkGh([...stillOpen, { number: 999, title: "Scheduled check needs review: buyer-wallet" }]);
-    const r2 = await syncAlarms(ENV, { ...nosleep, maxWrites: 100, probe: { paywallObserved: true }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
+    const r2 = await syncAlarms(ENV, { ...nosleep, maxWrites: 100, probe: { paywallObserved: true, catchUp: { ageMs: 1 } }, fetchStatus: feed(everythingHealthy, everythingHealthy) });
     assert.deepEqual(r2.opened, [], "the open landed last run and is not repeated");
     // A closeAfterTwoOk alarm's first ok read is a mark (one write), not a close.
     assert.deepEqual(new Set([...r2.closed, ...r2.clearing]), new Set(r1.deferred), "the next run writes exactly what was deferred");
@@ -1309,7 +1310,8 @@ for (const [name, over, detail] of failCases) {
   await acheck("every alarm title also exists in the GitHub workflow that raises it, so the two never fork", async () => {
     const yml = (await readFile(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8"))
       + (await readFile(new URL("../.github/workflows/charged-failure-alert.yml", import.meta.url), "utf8"));
-    for (const a of ALARMS) assert.ok(yml.includes(a.title), `no workflow has "${a.title}"`);
+    // The catch-up's clock is the Worker's alone: it pages when GitHub's schedules have stopped.
+    for (const a of ALARMS.filter((x) => x.title !== "Scheduled check needs review: scheduled-runs-clock")) assert.ok(yml.includes(a.title), `no workflow has "${a.title}"`);
     const { DOWN_TITLE } = await import("../workers/status-probe/src/index.js");
     assert.ok(yml.includes(DOWN_TITLE), `heartbeat.yml has no "${DOWN_TITLE}"`);
   });

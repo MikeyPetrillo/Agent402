@@ -49,24 +49,26 @@ import "./lib/offline-stores.js";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { bootServer } from "./lib/boot-server.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { METERED_UNPAID_QUOTES_PER_MIN } from "../src/unpaid-quote-budget.js";
 import { localSignatureCheckOn, readX402Payment, buyerCausedRefusalCode, createRefusedCredentialGate, createSettledPayers, SETTLED_PAYER_TTL_MS } from "../src/refused-credential-gate.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const N = METERED_UNPAID_QUOTES_PER_MIN;
+const RECEIPT = Buffer.from(JSON.stringify({ success: true, transaction: "0x1" })).toString("base64");
 ok(localSignatureCheckOn({}) === true && localSignatureCheckOn({ PAYMENT_LOCAL_SIGNATURE_CHECK: "on" }) === true && localSignatureCheckOn({ PAYMENT_LOCAL_SIGNATURE_CHECK: "off" }) === false, "the local signature check is on unless PAYMENT_LOCAL_SIGNATURE_CHECK is off");
 console.log(`# cap: refused payment credentials per address = ${N}/min (src/unpaid-quote-budget.js METERED_UNPAID_QUOTES_PER_MIN)`);
 
 const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
 const wallet = () => privateKeyToAccount(generatePrivateKey());
 const { verifyTypedData } = await import("viem");
-const BUYER = wallet(), BUYER2 = wallet(), UNFUNDED = wallet(), OTHER = wallet(), FLAKY = wallet(), SETTLE_DOWN = wallet();
+const BUYER = wallet(), BUYER2 = wallet(), UNFUNDED = wallet(), OTHER = wallet(), FLAKY = wallet(), SETTLE_DOWN = wallet(), VICTIM = wallet(), VICTIM2 = wallet();
 // A contract wallet (EIP-1271): an address with no key, whose owner OTHER signs.
 const CONTRACT = `0x${randomBytes(20).toString("hex")}`;
 // A second funded contract wallet that never settles before section 10's control.
 const CONTRACT2 = `0x${randomBytes(20).toString("hex")}`;
-const FUNDED = new Set([BUYER.address, BUYER2.address, FLAKY.address, SETTLE_DOWN.address, CONTRACT, CONTRACT2].map((a) => a.toLowerCase()));
+const FUNDED = new Set([BUYER.address, BUYER2.address, FLAKY.address, SETTLE_DOWN.address, VICTIM.address, VICTIM2.address, CONTRACT, CONTRACT2].map((a) => a.toLowerCase()));
 const CONTRACTS = new Set([CONTRACT.toLowerCase(), CONTRACT2.toLowerCase()]);
 const outage = { verify: false, settle: false };
 const SIG_TYPES = { TransferWithAuthorization: [
@@ -83,6 +85,7 @@ const signatureHolds = async (p) => {
   } catch { return false; }
 };
 let verifies = 0, settles = 0;
+const spent = new Set();
 const fac = createServer((req, res) => {
   let body = ""; req.on("data", (c) => (body += c)); req.on("end", async () => {
     const reply = (status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
@@ -96,13 +99,20 @@ const fac = createServer((req, res) => {
       if (outage.verify && from === FLAKY.address.toLowerCase()) { res.writeHead(503, { "content-type": "text/plain" }); return res.end("service unavailable"); }
       if (!(await signatureHolds(pp))) return reply(200, { isValid: false, invalidReason: "invalid_exact_evm_payload_signature", payer: auth?.from });
       if (Number(auth?.validBefore) <= Math.floor(Date.now() / 1000)) return reply(200, { isValid: false, invalidReason: "invalid_exact_evm_payload_authorization_valid_before", payer: auth?.from });
+      if (spent.has(String(auth?.nonce))) return reply(200, { isValid: false, invalidReason: "invalid_exact_evm_nonce_already_used", payer: auth?.from });
       return reply(200, good ? { isValid: true, payer: auth.from } : { isValid: false, invalidReason: "insufficient_funds", payer: auth?.from });
     }
     if (req.url === "/settle") {
       settles++;
       if (outage.settle && from === SETTLE_DOWN.address.toLowerCase()) { res.writeHead(500, { "content-type": "text/plain" }); return res.end("internal error"); }
       if (!good) return reply(200, { success: false, errorReason: "invalid", transaction: "", network: "eip155:8453", payer: auth?.from });
+      spent.add(String(auth.nonce));
       return reply(200, { success: true, transaction: "0x" + createHash("sha256").update(String(auth.nonce)).digest("hex"), network: "eip155:8453", payer: auth.from });
+    }
+    if (req.url === "/rpc") {
+      // The token's own word on an authorization (authorizationState): used once it settled here.
+      let data = ""; try { data = String(JSON.parse(body)?.params?.[0]?.data || ""); } catch { /* another read */ }
+      if (data.startsWith("0xe94a0102")) return reply(200, { jsonrpc: "2.0", id: 1, result: `0x${"0".repeat(63)}${spent.has(`0x${data.slice(-64)}`) ? 1 : 0}` });
     }
     if (req.url === "/rpc") return reply(200, { jsonrpc: "2.0", id: 1, result: "0x0" });
     return reply(404, {});
@@ -147,14 +157,14 @@ try {
   const accept = (req402.accepts || []).find((a) => a.network === "eip155:8453" && a.extra?.name && !a.extra?.verifyingContract);
   ok(Boolean(accept), `the quote offers exact on Base under the token's own domain (${accept?.extra?.name} ${accept?.extra?.version})`);
   /** A payment for the accept, signed by `signer` on behalf of `as` (another key than `from` is junk). */
-  const payment = async (signer, { as = signer.address, to = accept.payTo, validBefore = nowSec() + 300, validAfter = 0 } = {}) => {
-    const authorization = { from: as, to, value: String(accept.amount), validAfter: String(validAfter), validBefore: String(validBefore), nonce: `0x${randomBytes(32).toString("hex")}` };
+  const payment = async (signer, { as = signer.address, to = accept.payTo, validBefore = nowSec() + 300, validAfter = 0, amount = accept.amount, asset = accept.asset } = {}) => {
+    const authorization = { from: as, to, value: String(amount), validAfter: String(validAfter), validBefore: String(validBefore), nonce: `0x${randomBytes(32).toString("hex")}` };
     const signature = await signer.signTypedData({
-      domain: { name: accept.extra.name, version: accept.extra.version, chainId: 8453, verifyingContract: accept.asset },
+      domain: { name: accept.extra.name, version: accept.extra.version, chainId: 8453, verifyingContract: asset },
       types: TYPES, primaryType: "TransferWithAuthorization",
       message: { ...authorization, value: BigInt(authorization.value), validAfter: BigInt(authorization.validAfter), validBefore: BigInt(authorization.validBefore) },
     });
-    return Buffer.from(JSON.stringify({ x402Version: 2, resource: accept.resource, accepted: accept, payload: { signature, authorization } })).toString("base64");
+    return Buffer.from(JSON.stringify({ x402Version: 2, resource: accept.resource, accepted: { ...accept, amount: String(amount), asset }, payload: { signature, authorization } })).toString("base64");
   };
   const send = async (ip, headers) => readBody(await fetch(`${B}${TOOL}`, { headers: { ...xff(ip), ...headers } }));
   // Junk no facilitator could settle: an authorization to another payee.
@@ -180,6 +190,12 @@ try {
   ok(Number(r1.res?.headers.get("retry-after")) >= 1 && /refused payment credentials from this address/.test(r1.res?.json_?.error || ""), "the 429 names its wait and the address");
   ok(verifies === v0, `no locally invalid header reached the facilitator (verifies ${v0} -> ${verifies})`);
 
+  // Terms that are not the route's own (a smaller amount, another token) are
+  // answered by the paywall: no facilitator is asked about them.
+  const vTerms = verifies;
+  const own = [(await send("203.0.113.72", { "payment-signature": await payment(UNFUNDED, { amount: 1 }) })).status, (await send("203.0.113.72", { "payment-signature": await payment(UNFUNDED, { asset: `0x${"fa".repeat(20)}` }) })).status];
+  ok(own.every((c) => c === 402) && verifies === vTerms, `a payment naming terms of its own reaches no facilitator (${own.join(",")}, verifies +${verifies - vTerms})`);
+
   // 2. A valid buyer on the same address is served and settled.
   const s0 = settles;
   const buyer = await send(J, { "payment-signature": await payment(BUYER) });
@@ -201,6 +217,29 @@ try {
   const s1 = settles;
   const other = await send(K, { "payment-signature": await payment(BUYER2) });
   ok(other.status === 200 && settles === s1 + 1, `another wallet on the same address is served and settled (${other.status})`);
+
+  // 3b. A wallet's old payments, public once settled, sent here again and again
+  // by a stranger: they count against the stranger's address, never the wallet.
+  {
+    const A = "198.51.100.201", seen = {};
+    const old = await payment(VICTIM, { validBefore: nowSec() - 30 * 86400 });
+    const used = await payment(VICTIM);
+    ok((await send("198.51.100.202", { "payment-signature": used })).status === 200, "the wallet's own payment is served");
+    // Re-encoded each time, so no kept answer is read back for it.
+    const copy = (h, i) => { const p = JSON.parse(Buffer.from(h, "base64").toString("utf8")); p.n = i; return Buffer.from(JSON.stringify(p)).toString("base64"); };
+    const av = verifies, codes = [];
+    for (let i = 0; i < 2 * N + 4; i++) codes.push((await send(A, { "payment-signature": copy(old, i) })).status);
+    for (const c of codes) seen[c] = (seen[c] || 0) + 1;
+    ok(codes.at(-1) === 429 && verifies - av <= 2 * N + 1, `an expired payment copied ${codes.length} times is bounded for the address that sends it (${JSON.stringify(seen)}, verifies +${verifies - av})`);
+    const v4 = verifies;
+    const resent = await send(A, { "payment-signature": used });
+    ok(resent.status === 200 && resent.headers.get("x-idempotent-replay") === "true" && verifies === v4, `a paid call sent again from an address past its count gets its kept answer, with no verify (${resent.status})`);
+    ok((await send(A, { "payment-signature": copy(used, 1) })).status === 429 && verifies === v4, "control: a copy nothing is kept for reads 429, with no verify");
+    const sv = settles;
+    const fresh = await send("198.51.100.203", { "payment-signature": await payment(VICTIM) });
+    ok(fresh.status === 200 && settles === sv + 1, `and the wallet's next payment is served and settled (${fresh.status} ${fresh.json_?.reason || ""})`);
+    ok((await send("198.51.100.204", { "payment-signature": await payment(VICTIM2) })).status === 200, "control: another wallet is served");
+  }
 
   // 4. Controls.
   const r4 = await until429("203.0.113.74", () => junk().then((h) => ({ "x-payment": h })), N + 5);
@@ -337,15 +376,26 @@ try {
     } finally { app.closeAllConnections?.(); app.close(); }
   }
 
+  // The token's own word on whether an authorization is used (server.js
+  // signedPaymentCovered reads it beside the balance).
+  {
+    const { readAuthorizationUsed } = await import("../src/inflight-cover.js");
+    const calls = [], nonce = `0x${"Cd".repeat(32)}`;
+    const ask = (answer, over = {}) => readAuthorizationUsed({ network: "eip155:8453", asset: accept.asset, payer: BUYER.address, nonce, ...over }, { rpcCallImpl: async (_u, _m, params) => { calls.push(params[0]); return answer; } });
+    const word = (n) => `0x${n.toString(16).padStart(64, "0")}`;
+    ok((await ask(word(1))) === true && (await ask(word(0))) === false && (await ask("0x")) === null && (await ask(word(1), { nonce: "0x1" })) === null && (await ask(word(1), { network: "eip155:1234567" })) === null, "an authorization reads used, unused, or not read");
+    ok(calls[0].to === accept.asset && calls[0].data === `0xe94a0102${BUYER.address.slice(2).toLowerCase().padStart(64, "0")}${"cd".repeat(32)}`, "asked of the token as authorizationState(payer, nonce)");
+  }
+
   // 9b. In process, the gate alone: an expired window, keys made for the call,
   // a burst and a payment that verified.
   {
     const limiter = (max) => { const n = new Map(); return { n, peek: (k) => { const c = n.get(k) || 0; return { limited: c >= max, remaining: Math.max(0, max - c) }; }, check: (k) => { n.set(k, (n.get(k) || 0) + 1); } }; };
     const { stashVerifiedPayment } = await import("../src/verified-payment.js");
     const addr = limiter(5), payer = limiter(5), signed = limiter(10), settled = createSettledPayers();
-    const funded = new Set(); let reads = 0, unread = false;
-    const coversPayment = async ({ payer: who, network, amount }) => { reads++; await new Promise((r) => setTimeout(r, 5)); return unread || network !== "eip155:8453" || !(Number(amount) > 0) ? null : funded.has(who); };
-    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: signed, settledPayers: settled, coversPayment, placeWaitMs: 4000, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+    const funded = new Set(), holds = new Map(), usedOnes = new Set(), credits = new Set(); let keeps = false; let reads = 0, unread = false;
+    const coversPayment = async ({ payer: who, network, asset, amount }) => { reads++; await new Promise((r) => setTimeout(r, 5)); if (usedOnes.has(who)) return "used"; return unread || network !== "eip155:8453" || !(Number(amount) > 0) ? null : holds.has(who) ? BigInt(amount) <= holds.get(who)(String(asset).toLowerCase()) : funded.has(who); };
+    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: signed, settledPayers: settled, coversPayment, takenOf: async (req) => credits.has(String(req.headers["x-test-ip"])), placeWaitMs: 4000, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
     const mw = gate.middleware({ isPriced: () => true });
     let atVerify = 0, release = null, held = Promise.resolve();
     const app = createServer((req, res) => {
@@ -353,12 +403,19 @@ try {
       res.status = (c) => { res.statusCode = c; return res; };
       res.json = (b) => res.end(JSON.stringify(b));
       mw(req, res, async () => {
+        // What is kept for a payment answers first, then the deferred refusal, then the paywall.
+        if (keeps) { res.statusCode = 200; return res.end("{}"); }
+        let passed = false;
+        gate.refuseDeferred(req, res, () => { passed = true; });
+        if (!passed) return undefined;
         atVerify++;
         const mode = String(req.headers["x-test-mode"] || "refuse");
+        if (mode === "paid-then-failed") { res.setHeader("payment-response", RECEIPT); res.statusCode = 502; return res.end("{}"); }
+        if (mode === "settle-failed") { res.setHeader("payment-response", Buffer.from(JSON.stringify({ success: false })).toString("base64")); res.statusCode = 402; return res.end("{}"); }
         if (mode === "run") { stashVerifiedPayment(req, { paymentPayload: {} }); }
         if (mode !== "refuse") await held;
-        if (mode === "verify") { await new Promise((r) => setTimeout(r, 40)); stashVerifiedPayment(req, { paymentPayload: {} }); await new Promise((r) => setTimeout(r, 400)); res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
-        if (mode === "settle" || mode === "run" || mode === "slow-ok") { res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
+        if (mode === "verify") { await new Promise((r) => setTimeout(r, 40)); stashVerifiedPayment(req, { paymentPayload: {} }); await new Promise((r) => setTimeout(r, 400)); res.setHeader("payment-response", RECEIPT); res.statusCode = 200; return res.end("{}"); }
+        if (mode === "settle" || mode === "run" || mode === "slow-ok") { res.setHeader("payment-response", RECEIPT); res.statusCode = 200; return res.end("{}"); }
         res.setHeader("payment-required", Buffer.from(JSON.stringify({ x402Version: 2, error: "insufficient_funds", accepts: [] })).toString("base64"));
         res.statusCode = 402; return res.end("{}");
       });
@@ -380,6 +437,121 @@ try {
       ok((await hit("192.0.2.102", await payment(newcomer), "settle")) === 200, "a funded wallet that never paid here is served from that address on its first call");
       const r0 = reads;
       ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 429 && reads === r0 + 1, "control: a wallet that holds nothing is held by it, on one balance read");
+      // What a balance was read to cover is that payment, not the wallet: terms
+      // of the sender's own (one unit, or a token the wallet made up) open
+      // nothing for a payment at the route's price.
+      const price = BigInt(accept.amount), FAKE = `0x${"fa".repeat(20)}`;
+      const dust = wallet(); holds.set(dust.address.toLowerCase(), () => 1n);
+      const d1 = await hit("192.0.2.102", await payment(dust, { amount: 1 }));
+      const d2 = await hit("192.0.2.102", await payment(dust));
+      ok(d1 === 402 && d2 === 429, `a wallet read to hold one unit does not pass at the route's price (${d1},${d2})`);
+      const minted = wallet(); holds.set(minted.address.toLowerCase(), (a) => (a === FAKE ? 10n ** 30n : 0n));
+      const m1 = await hit("192.0.2.102", await payment(minted, { asset: FAKE }));
+      const m2 = await hit("192.0.2.102", await payment(minted));
+      ok(m1 === 402 && m2 === 429, `nor does one holding a token of its own (${m1},${m2})`);
+      const rich = wallet(); holds.set(rich.address.toLowerCase(), () => price);
+      const r1 = reads;
+      const rc = [await hit("192.0.2.102", await payment(rich), "run"), await hit("192.0.2.102", await payment(rich), "refuse"), await hit("192.0.2.102", await payment(rich, { amount: 1 }), "refuse")];
+      ok(rc[0] === 200 && rc[1] === 402 && rc[2] === 402 && reads === r1 + 1, `control: a wallet that covers the price passes on one read, at that price and under it (${rc.join(",")}, ${reads - r1} read)`);
+      // Copies of a wallet's used, live payment count its address only; enough
+      // refusals that do name the wallet ask for its balance, and a funded one is served.
+      {
+        const victim = wallet(), who = victim.address.toLowerCase();
+        for (let i = 0; i < 12; i++) gate.noteRefused("192.0.2.150", { payer: who, nonce: `0x${randomBytes(32).toString("hex")}`, validBefore: String(nowSec() + 300), code: "invalid_exact_evm_nonce_already_used" });
+        const same = `0x${randomBytes(32).toString("hex")}`;
+        for (let i = 0; i < 12; i++) gate.noteRefused("192.0.2.150", { payer: who, nonce: same, validBefore: String(nowSec() + 300), code: "insufficient_funds" });
+        ok(payer.n.get(who) === 1 && signed.n.get("192.0.2.150") === 24, `used authorizations never count against the wallet and one sent again counts once; each counts against the address (${payer.n.get(who)}, ${signed.n.get("192.0.2.150")})`);
+        for (let i = 0; i < 12; i++) gate.noteRefused("192.0.2.151", { payer: who, nonce: `0x${randomBytes(32).toString("hex")}`, validBefore: String(nowSec() + 300), code: "insufficient_funds" });
+        const broke = await hit("192.0.2.152", await payment(victim));
+        funded.add(who);
+        const realNow = Date.now; let paid = null;
+        try { Date.now = () => realNow() + 6000; paid = await hit("192.0.2.152", await payment(victim), "run"); } finally { Date.now = realNow; }
+        ok(payer.n.get(who) === 13 && broke === 429 && paid === 200, `past the wallet's own count an empty wallet reads 429 and, once its balance covers the payment, is served (${broke},${paid})`);
+        const late = await hit("192.0.2.152", await payment(victim, { validBefore: nowSec() - 5 }));
+        ok(late === 429, `an expired payment is not let on by the balance (${late})`);
+      }
+      // An empty wallet's retries past its count cost one read in a few seconds, and
+      // once funded it is served on the next try after them; a used payment is read once.
+      {
+        const { NOT_COVERED_TTL_MS } = await import("../src/refused-credential-gate.js");
+        const poor = wallet(), who = poor.address.toLowerCase(), realNow = Date.now;
+        for (let i = 0; i < 5; i++) payer.check(who);
+        const r2 = reads, codes = [];
+        for (let i = 0; i < 20; i++) codes.push(await hit("192.0.2.160", await payment(poor)));
+        ok(codes.every((c) => c === 429) && reads - r2 <= 2, `twenty retries of an empty wallet past its count cost at most two balance reads (${reads - r2})`);
+        funded.add(who);
+        try {
+          Date.now = () => realNow() + NOT_COVERED_TTL_MS + 50;
+          ok((await hit("192.0.2.160", await payment(poor), "run")) === 200, "funded since, it is served on its next try after that");
+        } finally { Date.now = realNow; }
+        const other = wallet(); for (let i = 0; i < 5; i++) payer.check(other.address.toLowerCase());
+        funded.add(other.address.toLowerCase()); usedOnes.add(other.address.toLowerCase());
+        const same = await payment(other), r3 = reads;
+        const again = []; for (let i = 0; i < 5; i++) again.push(await hit("192.0.2.161", same));
+        usedOnes.clear();
+        const live = await hit("192.0.2.161", await payment(other), "run");
+        ok(again.every((c) => c === 429) && reads - r3 === 2 && live === 200, `a used payment is read once, and never stands in the way of the wallet's next one (${again.join(",")},${live}; ${reads - r3} reads)`);
+      }
+      // One settled, funded wallet's burst, its places all taken: nothing waits behind them.
+      {
+        const busyBuyer = wallet(), who = busyBuyer.address.toLowerCase();
+        settled.add(who); funded.add(who); hold(); atVerify = 0;
+        const r4 = reads, all = await Promise.all(Array.from({ length: 40 }, () => payment(busyBuyer)));
+        const burst = Promise.all(all.map((h) => hit("192.0.2.180", h, "slow-ok")));
+        await waitUntil(() => atVerify >= 40, { deadlineMs: 3500 }); const at = atVerify; release();
+        ok((await burst).every((c) => c === 200) && at === 40 && reads - r4 <= 2, `a burst of forty from a wallet that settled here, eight times its places, is at verify at once (${at}, ${reads - r4} reads)`);
+        // Its own earlier refusals do not hold it either.
+        for (let i = 0; i < 5; i++) payer.check(who);
+        const t1 = Date.now();
+        ok((await hit("192.0.2.181", await payment(busyBuyer), "run")) === 200 && Date.now() - t1 < 1000, `nor does it wait behind its own refusals (${Date.now() - t1} ms)`);
+        held = Promise.resolve();
+      }
+      {
+        const { PLACE_WAIT_MS } = await import("../src/refused-credential-gate.js");
+        ok(PLACE_WAIT_MS <= 5000, `all the waits of one request come to a few seconds (${PLACE_WAIT_MS} ms)`);
+        // Every budget full for good: one allowance for all of them, then an answer.
+        const full = limiter(1), g3 = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: limiter(1), signedAddressLimiter: full, coversPayment: async () => false, placeWaitMs: 600, clientIp: () => "x", looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+        const { EventEmitter } = await import("node:events");
+        const mk = () => Object.assign(new EventEmitter(), { headersSent: false, statusCode: 200 });
+        const holder = wallet().address.toLowerCase(), terms = { network: "eip155:8453", asset: accept.asset, amount: "10000", nonce: `0x${"1".repeat(64)}`, validBefore: String(nowSec() + 300) };
+        await g3.admitSigned({ headers: {} }, mk(), "192.0.2.190", holder, terms);
+        const t2 = Date.now();
+        const r = await g3.admitSigned({ headers: {} }, mk(), "192.0.2.190", holder, { ...terms, nonce: `0x${"2".repeat(64)}` });
+        ok(r === "busy" && Date.now() - t2 < 1100, `with every place held, a request is answered inside its one allowance (${r} in ${Date.now() - t2} ms)`);
+      }
+      // A payment whose money may be taken already is never refused here: it goes on to
+      // what is kept for it, and is refused only when nothing was (refuseDeferred).
+      {
+        const w = wallet(), who = w.address.toLowerCase(); funded.add(who);
+        for (let i = 0; i < 5; i++) payer.check(who);
+        usedOnes.add(who);
+        const paidBefore = await payment(w), expired = await payment(w, { validBefore: nowSec() - 5 });
+        keeps = true;
+        const kept = [await hit("192.0.2.170", paidBefore, "run"), await hit("192.0.2.170", expired, "run")];
+        keeps = false;
+        const none = [await hit("192.0.2.170", await payment(w), "run"), await hit("192.0.2.170", await payment(w, { validBefore: nowSec() - 5 }), "run")];
+        usedOnes.delete(who); funded.delete(who);
+        credits.add("192.0.2.171");
+        keeps = true;
+        const credit = await hit("192.0.2.171", await payment(w), "run");
+        keeps = false;
+        ok(kept.join(",") === "200,200" && credit === 200 && none.join(",") === "429,429", `a used, expired or credited payment is answered from what is kept for it; with nothing kept it reads 429 (${kept.join(",")},${credit};${none.join(",")})`);
+        const failedAfter = wallet(); 
+        const f1 = await hit("192.0.2.172", await payment(failedAfter), "paid-then-failed");
+        ok(f1 === 502 && settled.has(failedAfter.address), `a settled payment whose run then failed names its payer as one that settled (${f1})`);
+        const f2 = wallet();
+        await hit("192.0.2.172", await payment(f2), "settle-failed");
+        ok(!settled.has(f2.address), "control: a receipt of a settlement that failed names nobody");
+      }
+      // Copies held at verify from one address take none of the wallet's places at another.
+      {
+        const held5 = wallet(); hold(); atVerify = 0;
+        const copies = Promise.all((await Promise.all(Array.from({ length: 5 }, () => payment(held5)))).map((h) => hit("192.0.2.153", h, "slow")));
+        await settleTurns();
+        const mine = await Promise.race([hit("192.0.2.154", await payment(held5), "refuse"), new Promise((r) => setTimeout(() => r("waited"), 1500))]);
+        release(); await copies; held = Promise.resolve();
+        ok(mine === 402, `a wallet's payment does not wait behind copies another address sent (${mine})`);
+      }
       unread = true;
       ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 200, "a balance that cannot be read sends the payment on to verify");
       unread = false;

@@ -35,6 +35,17 @@ const INT2_EDGES = new Set([-32768, 32767]);
 const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
 // Infinity, NaN and allballs as a word anywhere in the text: a date's reading skips the punctuation around one.
 const NO_END = /(?:^|[^a-z])(?:inf(?:inity)?|nan|allballs)(?:[^a-z]|$)/i;
+// Either end of text itself: nothing sorts before '' (or blanks, as char reads them), and
+// nothing in use sorts after the last private and unassigned code points.
+const TEXT_END = /^\s*$|^[\uf8ff\ufff0-\uffff\u{e0000}-\u{10ffff}]/u;
+// Text that starts with no letter (an array, a range, JSON, bytes, money), or is a run of
+// hexadecimal digits (an address, a uuid) or bits at their end: a type the text does not
+// name, whose own first and last values these may be.
+const OTHER_TYPE = /^[^\p{L}_#@]|^(?:xff[0-9a-f]*|b1111[01]*)$/iu;
+const HEX_TEXT = /^[0-9a-f]{12,}$/i;
+const otherType = (t) => OTHER_TYPE.test(t) || HEX_TEXT.test(t.replace(/[-.:]/g, ""));
+// The minutes a date and time stands off UTC, when it says: 2020-01-01 09:00+05:30.
+const OFFSET = /:\d\d(?:\.\d{1,6})? ?([+-])(\d{1,2})(?::?(\d{2}))?$/;
 // Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
 // (hhmmss with more than six decimals rounds, 235959.9999999 to the day's end.)
 const DAY_END_DIGITS = /^\s*(?:(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?|\d{6}\.\d{7,})\s*$/;
@@ -48,13 +59,28 @@ const ZONE = "(?: ?(?:z|utc|gmt|[+-]\\d{1,2}(?::?\\d{2})?))?";
 const DATED = new RegExp(`^${DATE}(?:(?: |t)([\\d:.]+)${ZONE})?$`, "i");
 const TIMED = new RegExp(`^([\\d:.]+)( ?[ap]m)?${ZONE}$`, "i");
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,6})?))?$/;
-const INTERVAL = /^[+-]?\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?(?:(?:,? | and )\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?)*(?: ago)?$/i;
+// One step of an interval and what follows it (another step, "ago" or the end). Read
+// step by step: a pattern that repeats the step reads "1ms" two ways and doubles on each.
+const INTERVAL_STEP = /(\d{1,4}(?:\.\d{1,6})?) ?([a-z]{1,13})(?: ago$| and |,? |$)/iy;
+const INTERVAL_UNIT = /^(?:microsecond|millisecond|m|second|sec|s|minute|min|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?$/i;
 // A short number and one letter that is no unit, zone or marker of a date or time: a text code (100-A).
 const LETTER_CODE = /^\d{1,4}[-_ ]?[abefgiklnopqruvx]$/i;
 // Text a date or time type may read though no digit leads it: a clock, a run of five
 // digits, a Julian day, an ISO time or a half of the day before digits, an era beside a
 // number, or either end of the day as bare digits (after a zone: UTC 2400).
 const MAYBE_TIME = /:|(?:^|\D)(?:0{4}|0{6}|24(?:00){1,2}|235960|12(?:00){1,2}(?:\.0*)?\W*am)(?:\D|$)|\d{5,}|^[^a-z0-9]*(?:j|jd|julian|t|[ap]m)\W*\d|\bb\W*c\b|\dbc\b/i;
+
+/** An interval's steps as [count, unit], or null when the text is not one in the listed form. */
+function intervalSteps(text) {
+  const steps = [];
+  INTERVAL_STEP.lastIndex = /^[+-]/.test(text) ? 1 : 0;
+  do {
+    const m = INTERVAL_STEP.exec(text);
+    if (!m || !INTERVAL_UNIT.test(m[2])) return null;
+    steps.push([Number(m[1]), m[2]]);
+  } while (INTERVAL_STEP.lastIndex < text.length);
+  return steps;
+}
 
 /** A clock's seconds into its day, or NaN for one past 23:59:59.999999. */
 function clockSeconds(text, half) {
@@ -66,20 +92,26 @@ function clockSeconds(text, half) {
   return h > 23 || min > 59 || sec >= 60 ? NaN : h * 3600 + min * 60 + sec;
 }
 
+function offsetOf(text) {
+  const m = OFFSET.exec(text);
+  return m ? Number(`${m[1]}1`) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : undefined;
+}
+
 /** A quoted end's number: its value when plain decimal, undefined for a date, time or
  *  interval in a listed form and for text no such type reads, NaN for everything else. */
 function textNumber(text) {
-  if (NO_END.test(text) || DAY_END_DIGITS.test(text) || LATE_YEAR_DIGITS.test(text)) return NaN;
+  if (TEXT_END.test(text) || NO_END.test(text) || DAY_END_DIGITS.test(text) || LATE_YEAR_DIGITS.test(text)) return NaN;
   if (NUMBER_TEXT.test(text)) return Number(text);
   const t = text.trim().replace(/\s+/g, " ");
-  if (!/\d/.test(t)) return undefined;
-  if (INTERVAL.test(t) || LETTER_CODE.test(t)) return undefined;
+  if (!/\d/.test(t)) return otherType(t) ? NaN : undefined;
+  if (LETTER_CODE.test(t) || intervalSteps(t)) return undefined;
   const dated = DATED.exec(t);
   // Midnight of a dated time is an ordinary end; the end of the day (24:00, :60) is not.
   if (dated) return dated[2] === undefined || clockSeconds(dated[2]) >= 0 ? undefined : NaN;
   const timed = TIMED.exec(t);
-  if (timed) return clockSeconds(timed[1], timed[2]) > 0 ? undefined : NaN;
-  return /^[^a-z0-9]*\d/i.test(t) || MAYBE_TIME.test(t) ? NaN : undefined;
+  // (A time with its own offset falls outside the day: 00:00:01+15:59 is before every other.)
+  if (timed) return !offsetOf(t) && clockSeconds(timed[1], timed[2]) > 0 ? undefined : NaN;
+  return /^[^a-z0-9]*\d/i.test(t) || MAYBE_TIME.test(t) || otherType(t) ? NaN : undefined;
 }
 const atEdge = (v) => typeof v === "number" && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
 
@@ -147,6 +179,11 @@ function columnOf(node, table) {
 
 /** Does a range from `lo` to `hi` (numbers, or undefined) leave out some value of the smallest integer type? */
 const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
+// Two ends three hours or more further apart by their offsets than by their clocks: every
+// time of day on a column that keeps the time and its offset. (A clock change moves one by an hour.)
+const OFFSETS_APART = 180;
+const endOf = (node) => ({ at: numberOf(node), offset: offsetOf((castOf(node)?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "") });
+const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
 // The forms a range's end may take. Anything else (arithmetic over numbers, a
@@ -177,7 +214,14 @@ function simpleEnd(node) {
   return !(cast && INT_TYPE.test(cast.type)) || Number.isInteger(Number(c.ival ? c.ival.ival ?? 0 : c.fval ? c.fval.fval : c.sval.sval));
 }
 const isNow = (node) => Boolean(node?.SQLValueFunction || (node?.FuncCall && /^(?:now|statement_timestamp|transaction_timestamp)$/.test(ownName(node.FuncCall.funcname) ?? "")));
-const nowEnd = (node) => { const c = castOf(node); return isNow(c ? c.arg : node) && (!c || (!c.array && PLAIN_TYPE.test(c.type ?? "") && !INT_TYPE.test(c.type))); };
+// A clock cut to fewer than six decimals (LOCALTIME(0)) rounds: the last half second of the day reads 24:00, or the
+// next day's 00:00. So none is an end as a time of day; CURRENT_TIMESTAMP(0) as a date and time reaches no limit.
+function roundedClock(node) {
+  const v = castOf(node)?.arg.SQLValueFunction ?? node?.SQLValueFunction;
+  if (!/_N$/.test(v?.op ?? "") || v.typmod >= 6) return false;
+  return !/TIMESTAMP_N$/.test(v.op) || /^time(?:tz)?$/.test(castOf(node)?.type ?? "");
+}
+const nowEnd = (node) => { const c = castOf(node); return isNow(c ? c.arg : node) && !roundedClock(node) && (!c || (!c.array && PLAIN_TYPE.test(c.type ?? "") && !INT_TYPE.test(c.type))); };
 // An interval's length, in days: of a parameter 0 (taken at face value, as every parameter is).
 const UNIT_DAYS = [[/^y/i, 366], [/^mon/i, 31], [/^w/i, 7], [/^d/i, 1]];
 const INTERVAL_DAYS_MAX = 366 * 1000;
@@ -186,8 +230,8 @@ function intervalDays(node) {
   if (c && !c.array && c.type === "interval") {
     if (c.arg.ParamRef) return 0;
     const text = (c.arg.A_Const?.sval?.sval ?? "").trim().replace(/\s+/g, " ");
-    if (!INTERVAL.test(text)) return Infinity;
-    return [...text.matchAll(/(\d{1,4}(?:\.\d{1,6})?) ?([a-z]{1,12})/gi)].reduce((n, [, k, u]) => n + Number(k) * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0);
+    const steps = intervalSteps(text);
+    return steps ? steps.reduce((n, [k, u]) => n + k * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0) : Infinity;
   }
   const e = node?.A_Expr; // an interval times a whole number or a parameter
   if (e?.kind !== "AEXPR_OP" || ownName(e.name) !== "*") return Infinity;
@@ -213,7 +257,7 @@ function rangeSide(node, table) {
   const flipped = isValue(n.lexpr), [col, value] = flipped ? [n.rexpr, n.lexpr] : [n.lexpr, n.rexpr];
   const column = rangesOn(col, table);
   if (!column || !rangeEnd(value)) return null;
-  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper", at: numberOf(value) };
+  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper", at: endOf(value) };
 }
 
 /** Does a condition prove that a write to `table` leaves rows out? */
@@ -232,7 +276,7 @@ function bounds(node, table) {
       const e = ends.get(side.column) ?? ends.set(side.column, { lower: [], upper: [] }).get(side.column);
       e[side.end].push(side.at);
     }
-    return [...ends.values()].some((e) => e.lower.some((lo) => e.upper.some((hi) => insideInt2(lo, hi))));
+    return [...ends.values()].some((e) => e.lower.some((lo) => e.upper.some((hi) => closes(lo, hi))));
   }
   if (type === "NullTest") return n.nulltesttype === "IS_NULL" && own(n.arg);
   if (type !== "A_Expr") return false;
@@ -240,7 +284,7 @@ function bounds(node, table) {
   const op = ownName(n.name), l = n.lexpr, r = n.rexpr, items = r?.List?.items;
   if (n.kind === "AEXPR_IN") return op === "=" && own(l) && items.every(isValue) && new Set(items.flatMap((v) => booleans(v))).size < 2;
   if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || castArray(r) || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
-  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd) && insideInt2(...items.map(numberOf));
+  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd) && closes(...items.map(endOf));
   if (n.kind === "AEXPR_LIKE" || n.kind === "AEXPR_ILIKE") return /^~~\*?$/.test(op) && own(l) && /^_*[^_%]/.test(r.A_Const?.sval?.sval ?? "");
   if (n.kind !== "AEXPR_OP") return false;
   const [col, value] = isValue(l) ? [r, l] : [l, r];

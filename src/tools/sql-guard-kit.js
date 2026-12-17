@@ -53,6 +53,14 @@ const readSql = (i) => {
   if (sql.length > MAX_SQL) throw bad(`"sql" exceeds ${MAX_SQL} characters`);
   return sql;
 };
+/** The input checks of sql-guard, run before payment and before any source is read. */
+function readSqlGuardInput(i) {
+  const sql = readSql(i);
+  if (i.allow !== undefined && !Array.isArray(i.allow)) throw bad('"allow" must be an array of risk ids');
+  const unknown = (i.allow || []).filter((id) => !Object.hasOwn(RISK_CATALOGUE, id));
+  if (unknown.length) throw bad(`unknown risk id(s) in "allow": ${unknown.join(", ")} - see riskCatalogue`);
+  return { sql };
+}
 
 export const SQL_GUARD_TOOLS = [
   {
@@ -84,11 +92,9 @@ export const SQL_GUARD_TOOLS = [
         },
       },
     },
+    validateInput: readSqlGuardInput,
     handler: async (i) => {
-      const sql = readSql(i);
-      if (i.allow !== undefined && !Array.isArray(i.allow)) throw bad('"allow" must be an array of risk ids');
-      const unknown = (i.allow || []).filter((id) => !(id in RISK_CATALOGUE));
-      if (unknown.length) throw bad(`unknown risk id(s) in "allow": ${unknown.join(", ")} - see riskCatalogue`);
+      const { sql } = readSqlGuardInput(i);
       const analysis = await analyzeSqlOffProcess(sql, { allow: i.allow, allowMultiStatement: !!i.allowMultiStatement });
       const keys = signingKeys();
       let certificate = null;

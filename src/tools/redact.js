@@ -38,7 +38,8 @@
 // Three shapes reach the text without matching a configured value byte for
 // byte, and are redacted too:
 //  - a value broken across lines (a newline, with any indentation after it,
-//    anywhere in it, its known prefix included);
+//    anywhere in it, its known prefix included), and a long one, in
+//    any of its forms or cut short, with spaces, format characters or marks in it;
 //  - a value an upstream cut short: a run of 16 or more of its leading
 //    characters that looks like a credential (looksLikeCredential), whatever
 //    follows it ("...", an ellipsis, a quote, the end of the text);
@@ -199,7 +200,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  *  password inside it. Built once per distinct set of secret-bearing
  *  variables: the encoded forms of a large secret cost far more than a scan,
  *  and a page can redact hundreds of lines in one turn. */
-let secretCache = { sig: null, values: [], prefixes: [] };
+let secretCache = { sig: null, values: [], long: [], prefixes: [] };
 function secretSignature() {
   let sig = "";
   for (const [name, raw] of Object.entries(process.env)) {
@@ -212,7 +213,7 @@ function secretState() {
   if (sig === secretCache.sig) return secretCache;
   const { values, prefixes } = buildSecretValues();
   secretBuilds++;
-  secretCache = { sig, values, prefixes };
+  secretCache = { sig, values, long: values.filter(([v]) => v.length >= TRUNCATED_MIN), prefixes };
   return secretCache;
 }
 let secretBuilds = 0;
@@ -242,28 +243,21 @@ function buildSecretValues() {
 }
 
 const TRUNCATED_MIN = 16;
-/** A configured secret cut short: from each place its first TRUNCATED_MIN
- *  characters appear, the longest run that still matches it. */
-function redactTruncated(out, prefixes) {
+/** [start, end) spans of every configured secret cut short in `s`: from each
+ *  place its first TRUNCATED_MIN characters appear, the longest run that still
+ *  matches it. */
+function truncatedSpans(s, prefixes) {
+  const spans = [];
   for (const v of prefixes) {
     const head = v.slice(0, TRUNCATED_MIN);
-    let i = out.indexOf(head);
-    if (i === -1) continue;
-    // One pass, built from pieces: re-slicing the whole text at every match
-    // costs time in the square of the match count.
-    const pieces = [];
-    let at = 0;
-    while (i !== -1) {
+    for (let i = s.indexOf(head); i !== -1;) {
       let k = TRUNCATED_MIN;
-      while (k < v.length && i + k < out.length && out[i + k] === v[k]) k++;
-      pieces.push(out.slice(at, i), "[redacted]");
-      at = i + k;
-      i = out.indexOf(head, at);
+      while (k < v.length && i + k < s.length && s[i + k] === v[k]) k++;
+      spans.push([i, i + k]);
+      i = s.indexOf(head, i + k);
     }
-    pieces.push(out.slice(at));
-    out = pieces.join("");
   }
-  return out;
+  return spans;
 }
 
 // A 64-hex-digit run standing alone (no letter or digit on either side).
@@ -330,10 +324,13 @@ function replaceSpans(s, spans) {
 }
 // A line break inside a value, with the indentation a wrapped line carries.
 const BREAK_RE = /\r?\n[ \t]*/g;
+// Spaces and characters that show nothing: every format character (a
+// zero-width space, a direction mark) and every mark (a variation selector).
+const GAP_RE = /[\s\p{Cf}\p{M}]+/gu;
 /** Spans found in the text with its line breaks removed, mapped back onto
  *  the text: only a span that crosses a break is kept (the others were
  *  already judged on the text as it is). */
-function spansAcrossBreaks(text, find) {
+function spansAcrossBreaks(text, find, gap = BREAK_RE) {
   const s = String(text);
   const keep = [];
   // One entry per kept segment: [start in the joined text, start in s]. A
@@ -342,7 +339,7 @@ function spansAcrossBreaks(text, find) {
   const segs = [];
   const parts = [];
   let at = 0, joinedLen = 0;
-  for (const m of s.matchAll(BREAK_RE)) {
+  for (const m of s.matchAll(gap)) {
     segs.push([joinedLen, at]);
     parts.push(s.slice(at, m.index));
     joinedLen += m.index - at;
@@ -371,7 +368,7 @@ export function redactSecrets(text) {
   // A connector sign-in token (src/mcp-oauth.js): access a402m_, refresh a402r_.
   if (out.includes("a402m_") || out.includes("a402r_")) out = out.replace(/a402([mr])_[A-Za-z0-9_-]{20,64}/g, "a402$1_[redacted]");
   if (/basic/i.test(out)) out = out.replace(BASIC_IN_TEXT_RE, (m, head, token) => (looksLikeBase64Token(token) ? `${head}[redacted]` : m));
-  const { values, prefixes } = secretState();
+  const { values, long, prefixes } = secretState();
   for (const [value, isBase64] of values) {
     if (!out.includes(value)) continue;
     // An encoded form takes the rest of its base64 run with it (the password
@@ -381,7 +378,10 @@ export function redactSecrets(text) {
   // A value broken across lines first, so a cut-short match never takes
   // only the first line of it.
   if (out.includes("\n")) out = replaceSpans(out, spansAcrossBreaks(out, (j) => [...knownSpans(j, values), ...hexKeySpans(j)]));
-  if (prefixes.length) out = redactTruncated(out, prefixes);
+  // A long secret, in any of its forms or cut short, with a space or a
+  // character that shows nothing in it, anywhere.
+  if (out.search(GAP_RE) !== -1) out = replaceSpans(out, spansAcrossBreaks(out, (j) => [...knownSpans(j, long), ...truncatedSpans(j, prefixes)], GAP_RE));
+  if (prefixes.length) out = replaceSpans(out, truncatedSpans(out, prefixes));
   out = replaceSpans(out, hexKeySpans(out));
   if (/api[-_]?key=/i.test(out)) out = out.replace(API_KEY_QUERY_IN_TEXT_RE, "$1[redacted]");
   if (!out.includes("://") || !out.includes("@")) return out;

@@ -77,6 +77,7 @@ const CALLS = {
     F("analytics proxy: fixed ingest and assets hosts, request path", { t: "init" }),
   ],
   "src/skills.js": [P],
+  "src/svm-blockhash-life.js": [F("the public Solana RPC lane, a constant or an operator setting; redirect refused, byte cap, AbortSignal timeout")],
   "src/solana-history-rpc.js": [F("pass-through default; RPC lanes are configuration", { t: "init" })],
   "src/tempo-buyer.js": [
     F("Tempo RPC from configuration"),
@@ -130,6 +131,7 @@ const CALLS = {
     I("seller paid leg, pinned"),
     I("seller paid retry, pinned"),
   ],
+  "src/svm-blockhash-life.js": [F("the first public Solana lane (solanaHistoryLanes: a constant or the operator's setting); both reads carry fixed parameters, nothing of a caller's; redirect refused, byte cap, AbortSignal timeout")],
 };
 
 // Default implementations (`fetchImpl = fetch`) and wrappers, per file: count

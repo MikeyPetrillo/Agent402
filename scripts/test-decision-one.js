@@ -29,7 +29,7 @@ delete process.env.ROUTE_JUDGE;
 const { setUpstreamCostsForTest, upstreamCostsGaps } = await import("../src/upstream-costs.js");
 const { OPENROUTER_ATTRIBUTION } = await import("../src/openrouter-attribution.js");
 const { askDecisionOne, decisionOneEnabled, DECISION_ONE_MODEL, GEMINI_DECISION_MODEL, jevOpenRouterModel, openRouterDecisionsEnabled, _decisionOneSpendReset, decisionsRequestBytes, decisionsProviderPolicy, openRouterJudgeModels } = await import("../src/decision-one.js");
-const JEV_OR = "typesafe/jev-1.14";
+const JEV_OR = "typesafe/jev-1.16";
 const toolJudge = await import("../src/tool-judge.js");
 const rerank = await import("../src/discovery-rerank.js");
 const wish = await import("../src/wish-classify.js");
@@ -127,7 +127,7 @@ const withoutModel = (b) => { const { model, provider, ...rest } = b; return JSO
   await askDecisionOne({ ...body, provider: { data_collection: "allow" } }, { fetchImpl: s2.fetchImpl });
   ok(JSON.stringify(s2.calls[0].body.provider) === zdr, "a provider field already in the body is replaced by ours");
   ok(JSON.stringify(decisionsProviderPolicy("typesafe/jev-1.13")) === zdr, "every TypeSafe Jev id on OpenRouter gets zdr");
-  ok(openRouterJudgeModels("jev-1.14.0").join() === `${JEV_OR},${DECISION_ONE_MODEL}` && openRouterJudgeModels("jev-preview").join() === DECISION_ONE_MODEL && openRouterJudgeModels("jev-1.14.0", "").length === 0,
+  ok(openRouterJudgeModels("jev-1.16.0").join() === `${JEV_OR},${DECISION_ONE_MODEL}` && openRouterJudgeModels("jev-preview").join() === DECISION_ONE_MODEL && openRouterJudgeModels("jev-1.16.0", "").length === 0,
     "the internal legs: the pinned Jev over OpenRouter, then Decision-1; none without a key");
 }
 
@@ -290,7 +290,7 @@ const choiceAnswer = (choice, confidence) => reply(200, { answers: { best: { typ
     const judgeD = makeJevJudge({ apiKey: "k", decisionOneKey: "or-k", fetchImpl: s.fetchImpl });
     const r = await judgeD.judge("fear", listing, { meter });
     const d1row = meter.find((m) => m.model === DECISION_ONE_MODEL), jrow = meter.find((m) => m.model === JEV_OR);
-    ok(r?.fits?.s1c1 === 0.9 && s.calls.map((c) => c.body.model).join() === `jev-1.14.0,${JEV_OR},${DECISION_ONE_MODEL}`, "decide: Jev, then Jev over OpenRouter, then Decision-1");
+    ok(r?.fits?.s1c1 === 0.9 && s.calls.map((c) => c.body.model).join() === `jev-1.16.0,${JEV_OR},${DECISION_ONE_MODEL}`, "decide: Jev, then Jev over OpenRouter, then Decision-1");
     ok(jrow?.outcome === "failed" && jrow.costUsd === 0 && d1row?.outcome === "ok" && Math.abs(d1row.costUsd - (500 / 1e6) * RATE) < 1e-15, "...each leg metered under its own model name");
     const booked = Buffer.byteLength(s.calls[0].raw) + Buffer.byteLength(s.calls[1].raw) + Buffer.byteLength(s.calls[2].raw);
     ok(judgeD.status().bookedTokens === booked, `...and all three are booked against the one daily ceiling (${judgeD.status().bookedTokens} of ${booked})`);
@@ -299,7 +299,7 @@ const choiceAnswer = (choice, confidence) => reply(200, { answers: { best: { typ
     // Jev over OpenRouter may have billed us: the walk ends, Decision-1 is not asked.
     const s = stub({ [TYPESAFE]: reply(503, {}), [OPENROUTER]: (body) => (body.model === JEV_OR ? (typeof leg === "function" ? leg() : leg) : d1) });
     const r = await makeJevJudge({ apiKey: "k", decisionOneKey: "or-k", fetchImpl: s.fetchImpl }).judge("fear", listing);
-    ok(r === null && s.calls.map((c) => c.body.model).join() === `jev-1.14.0,${JEV_OR}`, `decide: ${why} Jev over OpenRouter ends the walk; Decision-1 is not asked (${s.calls.map((c) => c.body.model).join()})`);
+    ok(r === null && s.calls.map((c) => c.body.model).join() === `jev-1.16.0,${JEV_OR}`, `decide: ${why} Jev over OpenRouter ends the walk; Decision-1 is not asked (${s.calls.map((c) => c.body.model).join()})`);
   }
   setUpstreamCostsForTest(table());
   const sn = stub({ [TYPESAFE]: reply(503, {}), [OPENROUTER]: d1 });
@@ -372,7 +372,7 @@ const LUNA_ANSWERS = { answers: [
   { type: "choice", name: "q2", choice: "frontend", probabilities: [], confidence: 0.97 },
 ], usage: { input_tokens: 300, output_tokens: 0 } };
 const D1_OK = reply(200, JEV_SHAPE(`${DECISION_ONE_MODEL}-20261009`));
-const JEV_OK = reply(200, JEV_SHAPE("jev-1.14.0"));
+const JEV_OK = reply(200, JEV_SHAPE("jev-1.16.0"));
 const LUNA_OK = reply(200, LUNA_ANSWERS);
 const DOWN = reply(503, {});
 {
@@ -396,7 +396,7 @@ const DOWN = reply(503, {});
     const r = await judge(JUDGE_IN, { fetchImpl: s.fetchImpl });
     ok(s.hosts() === `${TYPESAFE},${OPENROUTER}` && r.model === DECISION_ONE && r.fallbackFrom === "jev-latest", `/v1/judge: a Jev outage is answered by Decision-1, named by the buyer's model value (${r.model}), fallbackFrom names Jev`);
     ok(r.answers.team.choice === "frontend" && r.answers.repro.noul === 0.32 && r.usage.input_tokens === 290, "...in /v1/judge's own answer shape");
-    ok(withoutModel(s.calls[1].body) === withoutModel(s.calls[0].body) && s.calls[0].body.model === "jev-1.14.0" && s.calls[1].body.model === DECISION_ONE_MODEL, "...and Decision-1 receives Jev's body with only the model changed");
+    ok(withoutModel(s.calls[1].body) === withoutModel(s.calls[0].body) && s.calls[0].body.model === "jev-1.16.0" && s.calls[1].body.model === DECISION_ONE_MODEL, "...and Decision-1 receives Jev's body with only the model changed");
     ok(Object.entries(OPENROUTER_ATTRIBUTION).every(([k, v]) => s.calls[1].headers[k] === v), "...with the attribution headers");
   }
   {
@@ -408,7 +408,7 @@ const DOWN = reply(503, {});
   {
     const s = stub({ [OPENROUTER]: DOWN, [TYPESAFE]: JEV_OK });
     const r = await judge({ ...JUDGE_IN, model: DECISION_ONE }, { fetchImpl: s.fetchImpl });
-    ok(s.hosts() === `${OPENROUTER},${TYPESAFE}` && r.fallbackFrom === DECISION_ONE && s.calls[1].body.model === "jev-1.14.0", "a Decision-1 outage falls back to Jev, asked for the pinned version; fallbackFrom names Decision-1");
+    ok(s.hosts() === `${OPENROUTER},${TYPESAFE}` && r.fallbackFrom === DECISION_ONE && s.calls[1].body.model === "jev-1.16.0", "a Decision-1 outage falls back to Jev, asked for the pinned version; fallbackFrom names Decision-1");
   }
   {
     const s = stub({ [TYPESAFE]: JEV_OK, [OPENROUTER]: D1_OK });
@@ -514,9 +514,10 @@ const fullTable = (over = {}) => ({
 const byModel = (map) => (body) => (body.model in map ? (typeof map[body.model] === "function" ? map[body.model]() : map[body.model]) : DOWN);
 const orModels = (s) => s.calls.filter((c) => c.host === OPENROUTER).map((c) => c.body.model).join();
 {
-  ok(jevOpenRouterModel("jev-1.14.0") === JEV_OR && jevOpenRouterModel("jev-1.14.2") === null && jevOpenRouterModel("jev-preview") === null && jevOpenRouterModel("") === null,
+  ok(jevOpenRouterModel("jev-1.16.0") === JEV_OR && jevOpenRouterModel("jev-1.16.2") === null && jevOpenRouterModel("jev-preview") === null && jevOpenRouterModel("") === null,
     "the pinned Jev version maps to OpenRouter's id; a patch release or the preview maps to none");
-  ok(JEV_PINNED === "jev-1.14.0" && jevOpenRouterModel(JEV_PINNED) === JEV_OR, "the pin stays jev-1.14.0, and its OpenRouter id is typesafe/jev-1.14");
+  ok(jevOpenRouterModel("jev-1.14.0") === "typesafe/jev-1.14", "a version a buyer names maps to its own OpenRouter id");
+  ok(JEV_PINNED === "jev-1.16.0" && jevOpenRouterModel(JEV_PINNED) === JEV_OR, "the pin stays jev-1.16.0, and its OpenRouter id is typesafe/jev-1.16");
   const body = { state: "s", model: "jev-latest", questions: { q: { type: "noul", instructions: "?" } } };
   const s = stub({ [OPENROUTER]: reply(200, { answers: { q: { type: "noul", noul: 0.7 } } }) });
   await askDecisionOne(body, { fetchImpl: s.fetchImpl, model: GEMINI_DECISION_MODEL });
@@ -568,11 +569,22 @@ const orModels = (s) => s.calls.filter((c) => c.host === OPENROUTER).map((c) => 
     ok(e?.statusCode >= 500 && s.hosts() === want[0] && orModels(s) === want[1], `/v1/judge ${why}: ${s.hosts()} (${orModels(s)})`);
   }
   {
-    const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [JEV_OR]: reply(200, JEV_SHAPE("typesafe/jev-1.14-20261014")) }), [OPENAI]: LUNA_OK });
+    const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [JEV_OR]: reply(200, JEV_SHAPE("typesafe/jev-1.16-20261014")) }), [OPENAI]: LUNA_OK });
     const r = await judge(JUDGE_IN, { fetchImpl: s.fetchImpl });
     ok(s.hosts() === `${TYPESAFE},${OPENROUTER}` && s.calls[1].body.model === JEV_OR && withoutModel(s.calls[1].body) === withoutModel(s.calls[0].body),
       "/v1/judge: a TypeSafe outage is answered by the same Jev version over OpenRouter, with Jev's body, only the model changed");
     ok(r.model === JEV_PINNED && !("fallbackFrom" in r) && r.answers.repro.noul === 0.32, `...the answer names the model that served (${r.model}) and no fallback, since the model is the same`);
+  }
+  {
+    // A buyer who names the earlier version gets that version on both routes
+    // to it; a fallback past it is reported from the version they named.
+    const old = { ...JUDGE_IN, model: "jev-1.14.0" }, OLD_OR = "typesafe/jev-1.14";
+    const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [OLD_OR]: reply(200, JEV_SHAPE(OLD_OR)), [JEV_OR]: reply(200, JEV_SHAPE(JEV_OR)) }) });
+    const r = await judge(old, { fetchImpl: s.fetchImpl });
+    ok(s.calls[0].body.model === "jev-1.14.0" && orModels(s) === OLD_OR && r.model === "jev-1.14.0" && !("fallbackFrom" in r), `/v1/judge naming jev-1.14.0 stays on it over OpenRouter (${orModels(s)}, ${r.model})`);
+    const s2 = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [DECISION_ONE_MODEL]: D1_OK }) });
+    const r2 = await judge(old, { fetchImpl: s2.fetchImpl });
+    ok(r2.fallbackFrom === "jev-1.14.0", `...and a fallback names the version they asked for (${r2.fallbackFrom})`);
   }
   {
     const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [JEV_OR]: timeout, [DECISION_ONE_MODEL]: D1_OK }) });
@@ -631,14 +643,14 @@ const orModels = (s) => s.calls.filter((c) => c.host === OPENROUTER).map((c) => 
   setUpstreamCostsForTest(fullTable());
   const withNull = (shape) => { const j = JEV_SHAPE(shape); j.answers.repro = { type: "noul", noul: null }; return reply(200, j); };
   {
-    const s = stub({ [TYPESAFE]: withNull("jev-1.14.0") });
+    const s = stub({ [TYPESAFE]: withNull("jev-1.16.0") });
     const r = await judge(JUDGE_IN, { fetchImpl: s.fetchImpl });
     ok(r.answers.repro.noul === null && r.answers.repro.noProbability === true && r.answers.team.choice === "frontend" && r.answers.sev.score === 1.4,
       "/v1/judge: a null noul is an explicit no-probability answer and every other answer is kept");
     ok(r.note === JUDGE_NOTE && /noProbability/.test(r.note) && s.hosts() === TYPESAFE, "...the note documents it, and no other backend is asked");
   }
   {
-    const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [JEV_OR]: withNull("typesafe/jev-1.14") }) });
+    const s = stub({ [TYPESAFE]: DOWN, [OPENROUTER]: byModel({ [JEV_OR]: withNull("typesafe/jev-1.16") }) });
     const r = await judge(JUDGE_IN, { fetchImpl: s.fetchImpl });
     ok(r.answers.repro.noProbability === true && r.answers.team.choice === "frontend", "the same over OpenRouter's Decisions endpoint");
   }
@@ -648,7 +660,7 @@ const orModels = (s) => s.calls.filter((c) => c.host === OPENROUTER).map((c) => 
     ok(e?.statusCode === 502 && e.mayBeBilled && s.hosts() === TYPESAFE, "an answer set with no probability at all is an uncharged 502, as before");
   }
   {
-    const s = stub({ [TYPESAFE]: withNull("jev-1.14.0") });
+    const s = stub({ [TYPESAFE]: withNull("jev-1.16.0") });
     let e = null; try { await judge(JUDGE_IN, { fetchImpl: s.fetchImpl, strictProbabilities: true }); } catch (x) { e = x; }
     ok(e?.statusCode === 502, "a caller that needs every number (the loop gate) still reads a null as unreadable");
   }

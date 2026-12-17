@@ -67,6 +67,8 @@ const MAX_VALUE = 64 * 1024;
 const MAX_KEYS_PER_NS = () => Number(process.env.MEMORY_MAX_NS_KEYS) || 10000;
 const MAX_DOCS_PER_NS = 2000;
 const MAX_DOC_TEXT = 8 * 1024;
+/** Bytes a note's `meta` may serialize to (as UTF-8). A note kept before this cap is read as it is. */
+export const MAX_DOC_META_BYTES = 8 * 1024;
 const EMBED_DIM = 256;
 
 const now = () => Date.now();
@@ -323,33 +325,59 @@ function checkDocText(text) {
   if (text.length > MAX_DOC_TEXT) throw bad(`"text" exceeds ${MAX_DOC_TEXT} chars`);
   storable(text, '"text"');
 }
+/** A note's `meta` as stored (null for none), or a 400 past MAX_DOC_META_BYTES, before anything is embedded or charged. */
+function docMetaOf(meta) {
+  if (meta === undefined) return null;
+  const json = storable(JSON.stringify(meta), '"meta"');
+  if (json === undefined) return null;
+  if (Buffer.byteLength(json, "utf8") > MAX_DOC_META_BYTES) throw bad(`"meta" must serialize to at most ${MAX_DOC_META_BYTES} bytes of JSON`);
+  return json;
+}
 
 // Words that carry no topic on their own: a doc that shares only these with
 // the query is not a match (the relevance floor below).
 const RECALL_STOPWORDS = new Set(("a an and are as at be but by can did do does for from had has have how i if in into is it its of on or our so that the their them then there these they this to was we were what when where which who why will with you your").split(" "));
 const recallWords = (t) => String(t).toLowerCase().match(/[a-z0-9]+/g) || [];
 // Two forms of one word ("deploy", "deployment"): the shorter, at least four
-// letters, opens the longer.
-// The query's words are indexed once (every opening of each, to STEM_MAX
-// letters), so a doc's word costs its own length, never the query's size.
+// letters, opens the longer (words are compared on their first STEM_MAX letters).
+// The query's words are kept as a letter tree, and a doc's text is read through
+// it once, a letter at a time, with nothing built per word: a doc costs its own
+// length, whatever the query holds.
 const STEM_MIN = 4, STEM_MAX = 64;
-function stemIndex(words) {
-  const openings = new Set(), lengths = new Set();
+/** A reader for `words` (recallWords): true when a text holds one of them, or another form of one. */
+function wordMatcher(words) {
+  const letters = 36;
+  const codeOf = (c) => (c >= 97 && c <= 122 ? c - 97 : c >= 48 && c <= 57 ? c - 22 : -1);
+  let nodes = 1;
+  for (const q of words) nodes += Math.min(q.length, STEM_MAX);
+  const next = new Int32Array(nodes * letters), ends = new Uint8Array(nodes);
+  let used = 1;
   for (const q of words) {
-    const s = q.slice(0, STEM_MAX);
-    if (s.length >= STEM_MIN) lengths.add(s.length);
-    for (let n = STEM_MIN; n <= s.length; n++) openings.add(s.slice(0, n));
+    let at = 0;
+    for (let i = 0; i < q.length && i < STEM_MAX; i++) {
+      const k = at * letters + codeOf(q.charCodeAt(i));
+      at = next[k] ||= used++;
+    }
+    ends[at] = 1;
   }
-  const heads = new Set([...words].map((q) => q.slice(0, STEM_MAX)));
-  return (word) => {
-    const w = word.slice(0, STEM_MAX);
-    if (w.length < STEM_MIN) return false;
-    if (openings.has(w)) return true; // the doc's word opens a query word
-    for (const n of lengths) if (n < w.length && heads.has(w.slice(0, n))) return true; // a query word opens it
+  return (value) => {
+    const text = String(value).toLowerCase();
+    let at = 0, depth = 0, open = true; // open: the word so far opens a query word
+    for (let i = 0; i <= text.length; i++) {
+      const c = i < text.length ? codeOf(text.charCodeAt(i)) : -1;
+      if (c < 0) { // a word ended: it is a query word, or opens one
+        if (open && depth > 0 && (depth >= STEM_MIN || ends[at])) return true;
+        at = 0; depth = 0; open = true;
+      } else if (open) {
+        if (depth === STEM_MAX || (depth >= STEM_MIN && ends[at])) return true; // a query word opens it
+        at = next[at * letters + c];
+        if (at) depth++; else open = false;
+      }
+    }
     return false;
   };
 }
-/** The doc text read in one event-loop turn while a recall looks for shared words. */
+/** The stored characters (vectors, then texts) a recall reads in one event-loop turn. */
 const RECALL_TURN_CHARS = 256 * 1024;
 function checkRecallQuery(query) {
   if (typeof query !== "string" || !query.trim()) throw bad('"query" is required');
@@ -387,15 +415,28 @@ function weightedCosine(a, b, w) {
 async function rankDocs(docs, qv, model, topK, owner, query) {
   const comparable = docs.filter((d) => (d.model ?? "local-v1") === model);
   const lexical = model === "local-v1";
-  const vecs = comparable.map((d) => JSON.parse(d.vec));
+  let read = 0;
+  /** Counts `chars` read; a promise of the next turn once this one's are spent. */
+  const turn = (chars) => {
+    read += chars;
+    if (read < RECALL_TURN_CHARS) return null;
+    read = 0;
+    return new Promise((next) => setImmediate(next));
+  };
+  const vecs = [];
+  for (const d of comparable) {
+    vecs.push(JSON.parse(d.vec));
+    const next = turn(d.vec.length);
+    if (next) await next;
+  }
   const w = lexical && vecs.length ? idfWeights(vecs) : null;
-  const scored = comparable.map((d, i) => ({
-    id: d.id,
-    score: +(w ? weightedCosine(qv, vecs[i], w) : cosine(qv, vecs[i])).toFixed(4),
-    text: d.text,
-    meta: d.meta,
-    updated: d.updated,
-  }));
+  const scored = [];
+  for (const [i, d] of comparable.entries()) {
+    const score = +(w ? weightedCosine(qv, vecs[i], w) : cosine(qv, vecs[i])).toFixed(4);
+    scored.push({ id: d.id, score, text: d.text, meta: d.meta, updated: d.updated });
+    const next = turn(vecs[i].length);
+    if (next) await next;
+  }
   vecs.length = 0; // scored: not kept while the texts are read
   scored.sort((a, b) => b.score - a.score);
   let results;
@@ -403,14 +444,13 @@ async function rankDocs(docs, qv, model, topK, owner, query) {
     const qWords = new Set(recallWords(query));
     const topical = new Set([...qWords].filter((x) => !RECALL_STOPWORDS.has(x)));
     const need = topical.size ? topical : qWords;
-    const sharesStem = stemIndex(need);
+    const sharesWord = wordMatcher(need);
     results = [];
-    let read = 0;
     for (const r of scored) {
       if (results.length >= topK || !(r.score > 0)) break;
-      read += String(r.text).length;
-      if (read >= RECALL_TURN_CHARS) { read = 0; await new Promise((next) => setImmediate(next)); }
-      if (recallWords(r.text).some((x) => need.has(x) || sharesStem(x))) results.push(r);
+      const next = turn(String(r.text).length);
+      if (next) await next;
+      if (sharesWord(r.text)) results.push(r);
     }
   } else results = scored.slice(0, topK).filter((r) => r.score > 0);
   // A result's meta is parsed, never every doc's.
@@ -748,10 +788,10 @@ function sqliteBackend() {
   async function remember(owner, text, meta, { actor = owner } = {}) {
     requireAccess(owner, actor, "write");
     checkDocText(text);
+    const metaStr = docMetaOf(meta);
     if (docCount.get(owner).n >= MAX_DOCS_PER_NS) throw bad(`Recall store is full (${MAX_DOCS_PER_NS} docs)`);
     const { vec, model } = await embedText(text);
     const id = newDocId();
-    const metaStr = meta === undefined ? null : storable(JSON.stringify(meta), '"meta"');
     docPut.run({ ns: owner, id, text, meta: metaStr, vec: JSON.stringify(vec), model, updated: now() });
     appendLog(owner, actor, "remember", id, { chars: text.length });
     return { id, owner, stored: true, embedder: model };
@@ -1242,7 +1282,7 @@ function pgBackend() {
   async function remember(owner, text, meta, { actor = owner } = {}) {
     await read((q) => requireAccess(q, owner, actor, "write"));
     checkDocText(text);
-    const metaStr = meta === undefined ? null : storable(JSON.stringify(meta), '"meta"');
+    const metaStr = docMetaOf(meta);
     const { vec, model } = await embedText(text); // the provider call stays outside the transaction
     return locked(owner, async (q) => {
       await requireAccess(q, owner, actor, "write");

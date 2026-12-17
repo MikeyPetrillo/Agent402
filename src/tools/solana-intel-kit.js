@@ -40,6 +40,7 @@
 // by the coordinator in src/pow.js). Covered offline by
 // scripts/test-solana-intel-kit.js (stubbed fetch).
 
+import { wellFormedText } from "../caller-input-errors.js";
 import { maxOf } from "../spread-safe.js";
 import { markUntrusted } from "./provenance.js";
 import { sourceList } from "./source-field.js";
@@ -118,6 +119,13 @@ const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
+}
+/** The text sol-token-search looks up: 1 to 80 characters. */
+function searchQueryOf(i) {
+  if (typeof i?.query !== "string" || !i.query.trim()) throw bad('"query" is required (token name, ticker, or address)');
+  const query = wellFormedText(i.query.trim(), "query");
+  if (query.length > 80) throw bad('"query" must be 80 characters or fewer');
+  return query;
 }
 
 function takeMint(raw, field = "mint") {
@@ -953,6 +961,46 @@ const SAFETY_NOT_COMPUTED = Object.freeze({
   devBalancePct: "not computed: the chain does not name a token's developer wallet",
   devMints: "not computed: the chain does not name a token's developer wallet",
 });
+/** The input checks of sol-price, run before payment and before any source is read. */
+function readSolPriceInput(i) {
+  let raw = i.mints;
+  if (typeof raw === "string") raw = raw.split(",");
+  if (!Array.isArray(raw) || raw.length === 0) throw bad(`"mints" is required: 1-${SOL_PRICE_MAX_MINTS} base58 mint addresses`);
+  if (raw.length > SOL_PRICE_MAX_MINTS) throw bad(`"mints" must contain at most ${SOL_PRICE_MAX_MINTS} entries (got ${raw.length})`);
+  const mints = [...new Set(raw.map((m) => takeMint(m, "mints[]")))];
+  return { mints };
+}
+/** The input checks of sol-trending, run before payment and before any source is read. */
+function readSolTrendingInput(i) {
+  const limit = takeLimit(i.limit, 10, 30);
+  const list = i.list == null || i.list === "" ? "both" : String(i.list).toLowerCase();
+  if (!["boosts", "profiles", "both"].includes(list)) throw bad('"list" must be "boosts", "profiles", or "both"');
+  return { limit, list };
+}
+/** The input checks of sol-token-pairs, run before payment and before any source is read. */
+function readSolTokenPairsInput(i) {
+  const mint = takeMint(i.mint);
+  const limit = takeLimit(i.limit, 10, 30);
+  return { mint, limit };
+}
+/** The input checks of sol-token-holders, run before payment and before any source is read. */
+function readSolTokenHoldersInput(i) {
+  const mint = takeMint(i.mint);
+  const limit = takeLimit(i.limit, 20, 20);
+  return { mint, limit };
+}
+/** The input checks of sol-token-report, run before payment and before any source is read. */
+function readSolTokenReportInput(i) {
+  const mint = takeMint(i.mint);
+  const marketLimit = takeLimit(i.marketLimit, 5, 25);
+  const holderLimit = takeLimit(i.holderLimit, 20, 20);
+  return { mint, marketLimit, holderLimit };
+}
+/** The input checks of sol-token-safety, run before payment and before any source is read. */
+function readSolTokenSafetyInput(i) {
+  const mint = takeMint(i.mint);
+  return { mint };
+}
 
 // ---------------------------------------------------------------------------
 // Tools
@@ -997,8 +1045,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolTokenSafetyInput,
     handler: async (i) => {
-      const mint = takeMint(i.mint);
+      const { mint } = readSolTokenSafetyInput(i);
       const budget = budgetOf();
       // THREE SMALL READS IN PARALLEL: the report summary (a few hundred
       // bytes), the mint account with its metadata account (one batched chain
@@ -1137,10 +1186,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolTokenReportInput,
     handler: async (i) => {
-      const mint = takeMint(i.mint);
-      const marketLimit = takeLimit(i.marketLimit, 5, 25);
-      const holderLimit = takeLimit(i.holderLimit, 20, 20);
+      const { mint, marketLimit, holderLimit } = readSolTokenReportInput(i);
       const budget = budgetOf();
       const r = await rugcheckReport(mint, budget);
       const decimals = num(r?.token?.decimals);
@@ -1237,9 +1285,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolTokenHoldersInput,
     handler: async (i) => {
-      const mint = takeMint(i.mint);
-      const limit = takeLimit(i.limit, 20, 20);
+      const { mint, limit } = readSolTokenHoldersInput(i);
       const budget = budgetOf();
       const r = await rugcheckReport(mint, budget);
       const decimals = num(r?.token?.decimals);
@@ -1314,9 +1362,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolTokenPairsInput,
     handler: async (i) => {
-      const mint = takeMint(i.mint);
-      const limit = takeLimit(i.limit, 10, 30);
+      const { mint, limit } = readSolTokenPairsInput(i);
       const list = await upstreamJson(`${DEXSCREENER}/token-pairs/v1/solana/${mint}`, { label: "DexScreener", step: "token pairs", timeoutMs: DEXSCREENER_MS });
       const rows = sourceList(list, "The pair index").filter((p) => p?.chainId === "solana").map(shapePair).sort(byLiquidity);
       return {
@@ -1365,10 +1413,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { searchQueryOf(i); takeLimit(i.limit, 10, 30); },
     handler: async (i) => {
-      if (typeof i.query !== "string" || !i.query.trim()) throw bad('"query" is required (token name, ticker, or address)');
-      const query = i.query.trim();
-      if (query.length > 80) throw bad('"query" must be 80 characters or fewer');
+      const query = searchQueryOf(i);
       const limit = takeLimit(i.limit, 10, 30);
       const budget = budgetOf();
       const data = await upstreamJson(`${DEXSCREENER}/latest/dex/search?q=${encodeURIComponent(query)}`, { label: "DexScreener", step: "pair search", timeoutMs: DEXSCREENER_MS, budget });
@@ -1468,10 +1515,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolTrendingInput,
     handler: async (i) => {
-      const limit = takeLimit(i.limit, 10, 30);
-      const list = i.list == null || i.list === "" ? "both" : String(i.list).toLowerCase();
-      if (!["boosts", "profiles", "both"].includes(list)) throw bad('"list" must be "boosts", "profiles", or "both"');
+      const { limit, list } = readSolTrendingInput(i);
       const wantBoosts = list !== "profiles";
       const wantProfiles = list !== "boosts";
       const budget = budgetOf();
@@ -1563,12 +1609,9 @@ export const SOLANA_INTEL_TOOLS = [
         },
       },
     },
+    validateInput: readSolPriceInput,
     handler: async (i) => {
-      let raw = i.mints;
-      if (typeof raw === "string") raw = raw.split(",");
-      if (!Array.isArray(raw) || raw.length === 0) throw bad(`"mints" is required: 1-${SOL_PRICE_MAX_MINTS} base58 mint addresses`);
-      if (raw.length > SOL_PRICE_MAX_MINTS) throw bad(`"mints" must contain at most ${SOL_PRICE_MAX_MINTS} entries (got ${raw.length})`);
-      const mints = [...new Set(raw.map((m) => takeMint(m, "mints[]")))];
+      const { mints } = readSolPriceInput(i);
       // The handler's own budget: every read here ends inside it.
       const budget = currentBudget() || undefined;
       const chunks = [];

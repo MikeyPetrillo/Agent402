@@ -29,6 +29,7 @@ import { createSearchData } from "../search-data.js";
 import { datasetRecorded, datasetStatus, runDatasetSnapshot } from "../dataset-snapshot.js";
 import { decideIndexExportHandler } from "../decide/index-export.js";
 import { egressReport } from "../egress-meter.js";
+import { egressRefusalCounts } from "../egress-refusal-log.js";
 import express from "express";
 import { firstCallAllowanceStatus } from "../first-call-allowance.js";
 import { firstPaidSaleAfterAsync, mppLedgerRows, salesByTx, salesLedgerFilePath } from "../sales-ledger.js";
@@ -53,6 +54,7 @@ import { quoteWarmerStatus } from "../tools/databento.js";
 import { receiptStoreCounts } from "../receipt-store.js";
 import { largeAnswerCounts } from "../idempotency-large.js";
 import { svmStructureStatus } from "../svm-structure-check.js";
+import { svmBlockhashLifeStatus } from "../svm-blockhash-life.js";
 import { offerSigningCounts } from "../offer-signing.js";
 import { recentSlowPaidCalls, slowPaidMsFromEnv, slowPaidVerdict } from "../slow-paid-calls.js";
 import { redactSecrets } from "../tools/redact.js";
@@ -173,7 +175,7 @@ app.get("/__operator/perf.json", (req, res) => {
     // the offer signer's cache hits, signatures, skips, failures
     // and cache size (counts only, never a key); the large-answer replay
     // store's kept, read, refused, busy and missing counts and its bytes.
-    receiptStore: receiptStoreCounts(), largeAnswers: largeAnswerCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
+    receiptStore: receiptStoreCounts(), largeAnswers: largeAnswerCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), svmBlockhashLife: svmBlockhashLifeStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });
 // One short CPU-profile window on demand (stall attribution without the
@@ -270,7 +272,9 @@ app.get("/__operator/upstream-key.json", (req, res) => {
 app.get("/__operator/egress.json", (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   // Cheap read of an in-memory counter - no upstream, so no heavy-route limiter.
-  res.set("Cache-Control", "no-store").json(egressReport({ top: Math.min(200, parseInt(req.query.top, 10) || 60) }));
+  // `refusals`: destinations the address guard refused since boot, per class
+  // (src/egress-refusal-log.js).
+  res.set("Cache-Control", "no-store").json({ ...egressReport({ top: Math.min(200, parseInt(req.query.top, 10) || 60) }), refusals: egressRefusalCounts() });
 });
 // Offsite-backup status + inventory: what /data holds, what the last run
 // did, held files, stored bytes. Read is local (fs stat only) - no heavy

@@ -20,6 +20,7 @@ import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { relaysStrangersText } from "./provenance.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const RECALL_MODELS = [...REPORT_SYNTH_MODELS];
@@ -230,3 +231,6 @@ export const RECALL_TOOLS = [
     handler: makeRecallHandler("recall-report"),
   },
 ];
+
+// What others wrote (the words of the recall notices) is marked as data (provenance.js).
+relaysStrangersText(RECALL_TOOLS);

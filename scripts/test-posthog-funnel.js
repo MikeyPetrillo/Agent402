@@ -113,6 +113,23 @@ capturePostHogPaywall({ slug: "search", priceUsd: 0.02, powEligible: false, synt
 _flushPaywallRollupForTest();
 ok(take().find((e) => e.properties.slug === "search")?.properties.attempt === "none", "unknown attempt value normalizes to none");
 
+// --- unit: declared checkers are told apart, in buckets of their own -------------
+// Sixty slugs walked by checkers, far more often than anyone else reads: no
+// slug of the other callers may lose its named row to them, the rows stay
+// bounded and the totals exact.
+for (let i = 0; i < 60; i++) for (let n = 0; n < 5; n++) capturePostHogPaywall({ slug: `walk-${i}`, priceUsd: 0.001, powEligible: true, synthetic: false, checker: true });
+for (let i = 0; i < 40; i++) capturePostHogPaywall({ slug: `walk-${i}`, priceUsd: 0.001, powEligible: true, synthetic: false, checker: false });
+capturePostHogPaywall({ slug: "walk-0", priceUsd: 0.001, powEligible: true, synthetic: false, checker: "uptime-bot/1.0 text", attempt: "usdc_failed" });
+_flushPaywallRollupForTest();
+got = take();
+{
+  const of = (checker) => got.filter((e) => e.properties.checker === checker);
+  const sum = (l) => l.reduce((s, e) => s + e.properties.count, 0);
+  ok(sum(of(true)) === 300 && of(true).length === 11 && of(true).some((e) => e.properties.slug === "_other"), `checkers' quotes keep an exact total in at most eleven rows (${sum(of(true))} in ${of(true).length})`);
+  ok(sum(of(false)) === 41 && of(false).length === 41 && !of(false).some((e) => e.properties.slug === "_other"), `every slug anyone else read keeps its named row (${of(false).length} rows)`);
+  ok(got.every((e) => typeof e.properties.checker === "boolean") && !/uptime-bot/.test(JSON.stringify(got)), "checker is a boolean on every row, never text from the header");
+}
+
 // --- unit: pow_challenge rollup (free-tier issuance) -----------------------------
 for (let i = 0; i < 4; i++) capturePostHogPowChallenge({ slug: "hash", synthetic: false });
 capturePostHogPowChallenge({ slug: "qr", synthetic: false });
@@ -329,6 +346,27 @@ ok(got.length === 51 && goneOther?.properties.routes === 10 && goneTotal === 120
     `the tail keeps its source per row, bounded (got ${many.length} rows, total ${manyTotal}, ${others.length} _other rows)`);
 }
 
+// --- unit: tool_gone keeps the routes callers ask for by name ----------------------
+// Three clients walk the whole retired list (300 routes, twice each) while one
+// client asks for two old routes once and one sends a payment to a third. By
+// count alone the walkers took every named row.
+{
+  const walker = (n) => toolGoneSourceOf({ headers: { "user-agent": `walker${n}/1` } });
+  for (let w = 0; w < 3; w++) for (let r = 0; r < 300; r++) for (let i = 0; i < 2; i++) capturePostHogToolGone({ route: `/api/walked-${r}`, replacement: "GET /api/find", source: walker(w) });
+  const asker = toolGoneSourceOf({ headers: { "user-agent": "node" } });
+  capturePostHogToolGone({ route: "/api/asked-one", replacement: "GET /api/find", source: asker });
+  capturePostHogToolGone({ route: "/api/asked-two", replacement: "GET /api/find", source: asker });
+  capturePostHogToolGone({ route: "/api/paid-old", replacement: "GET /api/find", source: toolGoneSourceOf({ headers: { "user-agent": "walker0/1", "x-payment": "e30" } }) });
+  _flushPaywallRollupForTest();
+  const rows = take().filter((e) => e.event === "tool_gone");
+  const named = new Set(rows.map((e) => e.properties.route));
+  ok(["/api/asked-one", "/api/asked-two", "/api/paid-old"].every((r) => named.has(r)), `a route a caller asks for keeps its name beside clients walking the list (${[...named].filter((r) => !r.startsWith("/api/walked")).join(", ")})`);
+  ok(rows[0].properties.route === "/api/paid-old", "a hit that carried a payment is the first row");
+  const folded = rows.filter((e) => e.properties.route === "_other");
+  ok(rows.length <= 61 && rows.reduce((s, e) => s + e.properties.count, 0) === 1803, `still bounded, the total exact (${rows.length} rows)`);
+  ok(folded.length === 3 && folded.every((e) => Array.isArray(e.properties.topRoutes) && e.properties.topRoutes.length === 20 && e.properties.topRoutes.every((r) => /^\/api\/walked-\d+$/.test(r))), "a folded row names the 20 routes it was asked for most");
+}
+
 // --- integration: the real funnel through a paid-mode server ----------------------
 let B = "";
 // Mock facilitator: /supported advertises the exact scheme on Base so the
@@ -395,6 +433,10 @@ try {
     body: JSON.stringify({ text: "hello" }),
   });
   ok(unpaid.status === 402, `unpaid catalog call answers 402 (got ${unpaid.status})`);
+  // The same call from a declared checker: the same answer, counted apart.
+  const CHECKER = "example-uptime-checker/9.9 (contact me@example.org)";
+  const checked = await fetch(`${B}/api/hash`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": CHECKER }, body: JSON.stringify({ text: "hello" }) });
+  ok(checked.status === unpaid.status, `a declared checker gets the same 402 (${checked.status})`);
 
   // Stage 3: settle via proof-of-work and get the result.
   const c = await (await fetch(`${B}/api/pow/challenge?slug=hash`)).json();
@@ -415,7 +457,9 @@ try {
 
   const disc = of("discovery").map((e) => e.properties.surface);
   ok(disc.includes("llms.txt") && disc.includes("pricing"), `server captured discovery for llms.txt + pricing (got: ${disc.join(", ")})`);
-  const pw = of("paywall_402").find((e) => e.properties.slug === "hash");
+  const pw = of("paywall_402").find((e) => e.properties.slug === "hash" && e.properties.checker === false);
+  const pwChecker = of("paywall_402").find((e) => e.properties.slug === "hash" && e.properties.checker === true);
+  ok(pwChecker?.properties.count === 1 && !/example-uptime|me@example/.test(JSON.stringify(captured)), `the declared checker's 402 is counted apart, and no event carries its User-Agent (count ${pwChecker?.properties.count})`);
   ok(Boolean(pw) && pw.properties.count >= 1 && pw.properties.powEligible === true,
     `server captured the 402 rollup for hash (count ${pw?.properties.count})`);
   ok(pw?.properties.attempt === "none",

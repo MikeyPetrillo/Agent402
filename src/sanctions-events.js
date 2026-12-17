@@ -103,6 +103,7 @@ export const SANCTIONS_EVENT_KINDS = Object.freeze({
   "geo-payment": "rejected",       // a paid request from a sanctioned region, refused before verification
   "region-checkout": "rejected",   // a personal credits purchase billed in or started from a sanctioned region: refused and returned
   "split-leg-listed": "review",    // a share of a settled referral sale that the network's split contract paid to a listed address (found after settlement)
+  "seller-ad-match": "review",     // an ad order whose business name or payee matches the list: not sold, nothing paid; a person reads whether it is the listed party
   "unproven-refusal": null,        // aggregate only: refusals on an address no signature proves (no address kept)
 });
 

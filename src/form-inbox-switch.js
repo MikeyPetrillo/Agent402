@@ -16,6 +16,8 @@
 import { createHash } from "node:crypto";
 
 export const FORM_INBOX_SLUG = "form-inbox";
+/** The day the legal text about form inboxes (src/form-inbox-copy.js) was written. */
+export const FORM_INBOX_TERMS_DATE = "2026-12-14";
 /** Every catalog slug the switch covers. */
 export const FORM_INBOX_SLUGS = Object.freeze(new Set([FORM_INBOX_SLUG]));
 

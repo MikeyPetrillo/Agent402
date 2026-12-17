@@ -334,5 +334,16 @@ ok(cad.cadenceWords(cad.LEADERBOARD_DEFAULT_REFRESH_MS) === "every 12 hours" && 
   ok(runs.length === 1, `control: a cut run that asks for nothing is not continued (${runs.length} run)`);
 }
 
+{ // A run that published with a seller still behind asks for a follow-up too.
+  S.__resetBoardRefresh();
+  const c = clock(DAY0 + 8 * H + 50 * MIN);
+  const runs = [];
+  const sched = S.scheduleBoardRefresh({ board: "solana", now: c.now, setTimer: c.setTimer, clearTimer: c.clearTimer, heapHigh: () => false, log: quiet,
+    run: async () => { runs.push(c.now()); return runs.length < 3 ? { behind: 1, continueAfterMs: 30 * MIN } : undefined; } });
+  await c.runTo(DAY0 + 20 * H);
+  sched.stop();
+  ok(runs.length === 3, `a finished run that asks for a follow-up gets one, until it stops asking (${runs.length} runs)`);
+}
+
 console.log(`\ntest-board-refresh-slots: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

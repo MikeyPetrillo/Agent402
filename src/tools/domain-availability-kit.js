@@ -307,6 +307,7 @@ export const DOMAIN_AVAILABILITY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { domainOf(i); },
     handler: (input) => lookup.check(input),
   },
 ];

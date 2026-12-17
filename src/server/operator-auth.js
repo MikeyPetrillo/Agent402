@@ -13,7 +13,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { OP_SESSION_TTL_MS, opSessionIdleMs } from "../operator-session-limits.js";
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "../shared-limits.js";
 import { createLimiter as createRateLimiter } from "../rate-limit.js";
-import { noteOperatorAccess } from "../operator-access-record.js";
+import { noteOperatorAccess, operatorClientDigest } from "../operator-access-record.js";
+import { noteOperatorBurst as raiseOperatorBurst, noteOperatorCredentialUse } from "../operator-sign-in-watch.js";
 import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_PER_HOUR, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR } from "../operator-attempt-limits.js";
 import { OP_SESSION_ID_RE, actorAllows, actorLabel, actorOfToken, legacyOperatorTokenAccepted, noteLegacyTokenUse, operatorActors, requestPath, sessionBindingOf, sessionIdFor } from "../operator-actors.js";
 import { passkeySessionLive, passkeysReady, passkeysRequired } from "../operator-passkeys.js";
@@ -45,6 +46,7 @@ const getOperatorToken = (req, { headerOnly = false } = {}) => {
 // record (operatorActorOf), never the token.
 const openedBy = new WeakMap(); // req -> actor label
 const readNoted = new WeakSet();
+const useNoted = new WeakSet();
 function credentialOf(token) {
   if (!token) return null;
   if (operatorTokenOk(token)) return { kind: "legacy" };
@@ -66,8 +68,14 @@ function sessionOpens(sid, req, capability = null) {
   const a = operatorActors().get(b.actor);
   return Boolean(a?.session) && actorAllows(a, { method: req.method, path: requestPath(req) });
 }
-function noteOpened(req, label, viaHeader) {
+// A credential (or a session's binding) as the sign-in watch names it
+// (src/operator-sign-in-watch.js), and whether it is a person's.
+const watchedAs = (c) => (c.kind === "passkey" ? { credential: `passkey:${c.credential}`, person: true }
+  : c.kind === "actor" ? { credential: c.actor, person: operatorActors().get(c.actor)?.session === true } : { credential: "legacy", person: true });
+function noteOpened(req, cred, viaHeader) {
+  const label = actorLabel(cred);
   openedBy.set(req, label);
+  if (!useNoted.has(req)) { useNoted.add(req); noteOperatorCredentialUse(req, { ...watchedAs(cred), ip: operatorAttemptIp(req) }); }
   if (viaHeader && label === "legacy") noteLegacyTokenUse();
   // One read row per request (the gate and the route both check); a write is
   // kept by the gate with its route.
@@ -318,11 +326,40 @@ const OP_AUTH_SHARED = sharedLimitsEnabled();
 let _opAuthShared = { count: 0, at: 0 };
 let _opAuthSeq = 0;
 const _opAuthProc = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+// A burst from ONE address: OPERATOR_AUTH_BURST wrong credentials inside an
+// hour, far under the service-wide alarm, read as its own word
+// (operatorGuessing: ok / burst, for the operator and the status probe only).
+// A refused session cookie is left out: a browser holding an expired one sends
+// it with every page it loads, and a session id cannot be guessed. Counted per
+// address digest in the shared store, so attempts split over two containers
+// are one burst, and the mark is a shared flag both read.
+const OPERATOR_AUTH_BURST = Math.min(10, OPERATOR_ATTEMPT_PER_HOUR);
+const BURST_ADDRESSES_MAX = 2_000;
+const _opAuthByAddress = new Map(); // digest -> times
+let _opBurstUntil = 0;
+function markOperatorBurst(req, now) {
+  raiseOperatorBurst(req, { ip: operatorAttemptIp(req), now });
+  if (_opBurstUntil < now) console.warn(`[operator-auth] ${OPERATOR_AUTH_BURST} or more wrong operator credentials from one address inside an hour; read /__operator/access-record.json`);
+  _opBurstUntil = Math.max(_opBurstUntil, now + 3_600_000);
+  if (OP_AUTH_SHARED) void sharedLimitsWrite("operator-auth", sharedLimits.flagSet("opauth-burst", "all", _opBurstUntil));
+}
+function noteOperatorBurst(req, now) {
+  const who = operatorClientDigest(operatorAttemptIp(req));
+  const times = (_opAuthByAddress.get(who) || []).filter((t) => now - t < 3_600_000);
+  times.push(now);
+  _opAuthByAddress.delete(who);
+  _opAuthByAddress.set(who, times.slice(-OPERATOR_AUTH_BURST));
+  while (_opAuthByAddress.size > BURST_ADDRESSES_MAX) _opAuthByAddress.delete(_opAuthByAddress.keys().next().value);
+  if (times.length >= OPERATOR_AUTH_BURST) markOperatorBurst(req, now);
+  else if (OP_AUTH_SHARED) void sharedLimitsWrite("operator-auth", sharedLimits.windowAdd("opauth-fail-address", who, { windowMs: 3_600_000, member: `${_opAuthProc}:b${++_opAuthSeq}`, now })).then((r) => { if (r?.ok && r.count >= OPERATOR_AUTH_BURST) markOperatorBurst(req, now); });
+}
+const operatorGuessingStatus = (now = Date.now()) => ({ status: _opBurstUntil > now ? "burst" : "ok" });
 // `req` and `kind` (src/operator-access-record.js KINDS): the wrong credential
 // is also kept in the operator access record, under a digest of the address.
 function noteOperatorAuthFailure(req = null, kind = "fail-token", actor = null) {
   const now = Date.now();
   if (req) noteOperatorAccess(kind, { ip: operatorAttemptIp(req), actor, now });
+  if (req && kind !== "fail-session") noteOperatorBurst(req, now);
   _opAuthFails.push(now);
   while (_opAuthFails.length && now - _opAuthFails[0] > 3_600_000) _opAuthFails.shift();
   if (_opAuthFails.length > 5000) _opAuthFails.splice(0, _opAuthFails.length - 5000);
@@ -343,6 +380,8 @@ async function refreshOperatorAuthShared(now = Date.now()) {
   if (!OP_AUTH_SHARED) return;
   const r = await sharedLimits.windowRead("opauth-fail", "all", { windowMs: 3_600_000, now });
   if (r.ok) _opAuthShared = { count: r.count, at: now }; else noteSharedLimitsDegraded("operator-auth", r);
+  const f = await sharedLimits.flagGet("opauth-burst", "all", { now });
+  if (f.ok && f.until > _opBurstUntil) _opBurstUntil = f.until;
 }
 function operatorAuthStatus(full = false) {
   const now = Date.now();
@@ -373,9 +412,9 @@ function operatorAuthed(req, { headerOnly = false, capability = null } = {}) {
   // Budget already spent: refuse without looking at the credential at all.
   if (operatorAttemptLimiter.peek(ip).limited) return false;
   const cred = credentialOf(token);
-  if (credentialOpens(cred, req, capability)) { noteOpened(req, actorLabel(cred), true); return true; } // header token
+  if (credentialOpens(cred, req, capability)) { noteOpened(req, cred, true); return true; } // header token
   const sid = readCookie(req, OPERATOR_COOKIE);
-  if (operatorSessionValid(sid) && sessionOpens(sid, req, capability)) { noteOpened(req, actorLabel(sessionBindingOf(sid)), false); return true; } // browser session
+  if (operatorSessionValid(sid) && sessionOpens(sid, req, capability)) { noteOpened(req, sessionBindingOf(sid), false); return true; } // browser session
   // Only a WRONG credential consumes budget. An actor's token outside its
   // rules is a wrong credential (fail-scope, with the actor's name).
   operatorAttemptLimiter.check(ip);
@@ -411,5 +450,5 @@ const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
 const OPERATOR_LOGIN_PER_MIN = 5, OPERATOR_LOGIN_PER_HOUR = 30;
 const operatorLoginLimiter = createSharedFailureBudget("oplogin", createRateLimiter("operator-login", { perMin: 5, perHour: 30 }), { perMin: OPERATOR_LOGIN_PER_MIN, perHour: OPERATOR_LOGIN_PER_HOUR, control: "operator-login" });
 // @inline-end
-return { operatorActorOf, operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
+return { operatorActorOf, operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorGuessingStatus, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
 }

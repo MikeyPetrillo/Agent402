@@ -62,7 +62,7 @@ when one is available.
 
 A Solana refusal with `reason: "blockhash-expired"` means the x402 payment's transaction names
 a recent blockhash that was no longer valid when it was checked or settled (a Solana
-transaction lands for about 60 to 90 seconds after its blockhash):
+transaction lands for 150 blocks after its blockhash, about 30 seconds at the current block time):
 nothing was charged on x402, so ask for a fresh 402 and build the transaction on a fresh
 blockhash.
 

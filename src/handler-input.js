@@ -138,8 +138,10 @@ function aliasInto(req, input, def) {
  *    - the tool's own pure `validateInput(input)`, when it declares one, does
  *      not throw a 4xx.
  *  Types, ranges and upstream facts stay the handler's call. A throw that is
- *  not a 4xx is ignored here and left to the handler. */
-export function preValidateInput(def, req) {
+ *  not a 4xx is ignored here and left to the handler, except with `anyThrow`
+ *  (a batch): the handler starts with the same code, so an input that throws
+ *  there cannot be served, and no other input may run before that is known. */
+export function preValidateInput(def, req, { anyThrow = false } = {}) {
   if (!def || !req) return null;
   let input;
   try { input = handlerInputOf(req, def); }
@@ -158,7 +160,10 @@ export function preValidateInput(def, req) {
     || (missing.length ? `Missing required parameter${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}` : null);
   if (!message && typeof def.validateInput === "function") {
     try { def.validateInput(input); }
-    catch (e) { const s = Number(e?.statusCode); if (s >= 400 && s < 500) message = String(e?.message || "Invalid input"); }
+    catch (e) {
+      const s = Number(e?.statusCode);
+      if ((s >= 400 && s < 500) || anyThrow) message = s >= 400 ? String(e?.message || "Invalid input") : "Invalid input: a value in it could not be read";
+    }
   }
   if (!message) return null;
   return {

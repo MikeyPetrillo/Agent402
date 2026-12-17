@@ -190,6 +190,26 @@ const DURATION_RE = /\b(\d{1,3})[\s-]{0,2}(hours?|hrs?|days?|weeks?|months?)\b/g
 // The named penalty words and the fee-kept shape the refunds field skips.
 const REFUND_PENALTY = /\bevict(?:ed|ion)?\b|\bfine[sd]?\b|\bpenalt(?:y|ies)\b|\bviolat(?:e|es|ed|ion|ions)\b/i;
 const REFUND_FEE_KEPT = /\b(?:fees?|charges?|surcharges?)\b[^.;]{0,30}\b(?:will not|won't|are not|is not|cannot) be refunded\b|\b(?:fees?|charges?|surcharges?) (?:are|is) non[- ]?refundable\b/i;
+// How long a refund takes to handle ("refunds are processed within 7 days"),
+// which is not the time a buyer has to ask for one ("within 30 days of purchase").
+const REFUND_HANDLING = /\brefunds?\b[^.;]{0,40}\b(?:reviewed|processed|credited|posted|handled|completed)\s+(?:with)?in\b/i;
+const FROM_PURCHASE = /\b(?:of|from|after)\s+(?:the\s+|your\s+)?(?:date\s+of\s+)?(?:purchase|order|delivery|booking|payment|sale)\b/i;
+// The handling verb's own duration is blanked, in place, and only that one: a
+// window stated beside it ("requested within 30 days are processed within 5
+// business days") is still read. One counted from the purchase is no handling time.
+const HANDLING_TIME_G = /\b(?:reviewed|processed|credited|posted|handled|completed)\s+(?:with)?in\s+[^.;\d]{0,20}\d{1,3}(?:\s{0,2}(?:-|to)\s{0,2}\d{1,3})?[\s-]{0,2}(?:(?:business|working|calendar)\s+)?(?:hours?|hrs?|days?|weeks?|months?)\b/gi;
+const withoutHandlingTime = (s) => s.replace(HANDLING_TIME_G, (m, i) => {
+  const from = FROM_PURCHASE.exec(s.slice(i + m.length));
+  return from && from.index <= 2 ? m : " ".repeat(m.length);
+});
+// What a no-refund rule leaves out, in the page's own words: "except as
+// described in these terms". Served beside the value, never in it, so the rule
+// compares equal with an earlier reading of the same words.
+const REFUND_EXCEPT = /\b(?:except|unless)\b[^.;]{2,200}/i;
+const refundException = (field, value, quote) => {
+  const m = field === "refunds" && value?.rule === "no refund" ? REFUND_EXCEPT.exec(String(quote || "")) : null;
+  return m ? { exceptions: m[0].trim() } : {};
+};
 // "for all golf packages", "for group bookings": the product a deposit is stated for.
 const DEPOSIT_SCOPE = /\bfor (?:all |any |each )?((?:[a-z]+ ){0,2}(?:packages?|groups?|group bookings|events?|weddings?|monthly rentals?))\b/i;
 
@@ -265,7 +285,7 @@ const F = {
   refunds: { kw: /\brefund/i, get: (s, at) => {
     if (REFUND_PENALTY.test(s) || REFUND_FEE_KEPT.test(s)) return null;
     if (/non[- ]?refundable|no refunds?|not (?:be )?refund/i.test(s)) return { rule: "no refund" };
-    const w = durationNear(s, at); return w ? { window: w } : null; } },
+    const w = durationNear(REFUND_HANDLING.test(s) ? withoutHandlingTime(s) : s, at); return w ? { window: w } : null; } },
   fees: { kw: /\bfees?\b|\bcharges?\b|\bsurcharge\b/i, scalar: false, get: (s) => {
     const out = [];
     const re = /\b([a-z][a-z-]{2,20}(?:\s[a-z][a-z-]{2,20}){0,2})\s(?:fee|charge|surcharge)s?\b/gi;
@@ -651,7 +671,7 @@ export function chooseCurrent(all, pages, fields, asOf, { complete, policyPageRe
       continue;
     }
     const also = [...(lead.filledFrom || []), ...others.map((c) => ({ value: c.value, quote: c.quote, url: c.url }))].slice(0, 4);
-    current[field] = { value: lead.value, state: "posted", evidence: statedEvidence(true), quote: lead.quote, url: lead.url, effectiveFrom: lead.w.from || null, effectiveTo: lead.w.to || null, ...(also.length ? { also } : {}) };
+    current[field] = { value: lead.value, ...refundException(field, lead.value, lead.quote), state: "posted", evidence: statedEvidence(true), quote: lead.quote, url: lead.url, effectiveFrom: lead.w.from || null, effectiveTo: lead.w.to || null, ...(also.length ? { also } : {}) };
   }
   return { current, upcoming, superseded, conflicts };
 }

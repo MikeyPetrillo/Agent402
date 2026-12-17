@@ -25,6 +25,7 @@
 // twice a day; the endpoint reads from cache so each request is sub-millisecond.
 
 import { isRetiredNetwork } from "./rails.js";
+import { readBytesCapped, decodeUtf8, readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { existsSync } from "node:fs";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
@@ -954,9 +955,7 @@ async function fetchJson(url, { timeoutMs = 30000, maxBytes = 64 * 1024 * 1024 }
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const text = await r.text();
-  if (text.length > maxBytes) throw new Error(`response too large: ${text.length} bytes`);
-  return JSON.parse(text);
+  return readJsonCapped(r, maxBytes);
 }
 
 // Fetch every page of the Bazaar discovery endpoint. The pagination loop lives
@@ -979,7 +978,9 @@ export async function rpcCall(rpcs, method, params, { passes = 2, onHost = null 
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
           signal: AbortSignal.timeout(25000),
         });
-        const text = await r.text();
+        const { bytes, truncated } = await readBytesCapped(r, RPC_SCAN_MAX_BYTES);
+        if (truncated) { lastErr = new Error("the node's answer is too large"); continue; }
+        const text = decodeUtf8(bytes);
         let j;
         try { j = JSON.parse(text); }
         // Name the RPC by HOST only, never the URL: the Alchemy entry above

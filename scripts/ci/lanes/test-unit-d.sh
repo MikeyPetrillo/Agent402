@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (305 scripts, one process each)
+# @step 1: Offline suites (308 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -56,6 +56,8 @@ t node scripts/test-heartbeat-issue-lookup.js
 # Paid 200 answer classes (ok / empty / error-shaped / unchecked), the toolAnswers word and its heartbeat + Worker alarm, the identical-answer read over a scratch sales ledger, the
 t node scripts/test-answer-shape.js
 t node scripts/test-charged-failure-leg.js
+# Scheduled checks GitHub did not start are started within their window, and one that stays missing pages (offline)
+t node scripts/test-scheduled-checks.js
 # 402 Index price sync (reprices only our own priced listings that drifted; other hosts, unpriced and unsold rows untouched - offline)
 t node scripts/test-index402-sync.js
 # Render deadline cancellation (R-09 — timed-out contexts close before the slot frees; live contexts never exceed the limit — offline)
@@ -386,6 +388,8 @@ t node scripts/test-package-integrity.js
 t node scripts/test-package-shed-retry.js
 # Every SOLD skill pack has a real step config (a pack without one answers 200 with 0/N steps and still charges — offline)
 t node scripts/test-skill-pack-steps.js
+# A pack that promises something per item does it for every item its call lists: every trip stop forecast and every leg measured, both loan offers worked out, one address a call said plainly (offline)
+t node scripts/test-pack-per-item.js
 # A skill pack is never less guarded than a step it runs (long-running, composite guard, windows, accepts; offline)
 t node scripts/test-pack-step-guards.js
 # Every skill-pack step sends only input keys its tool declares (boots its own FREE_MODE server on port 0)
@@ -479,6 +483,8 @@ t node scripts/test-payer-operators.js
 t node scripts/test-next-step.js
 # Weekly operator scoreboard: ledger half (our rows out, 30-day shares, new payers with Arc out), operator-only /__operator/scoreboard.json, the local script's pure parts and private report directory
 t node scripts/test-scoreboard.js
+# Wallet labels: the private setting parsed strictly, no label without it, the weekly count and its report (offline)
+t node scripts/test-wallet-labels.js
 # The connector's internal x402 twins of six flagships: 404 without the loopback secret, resource /mcp with a valid MCP Bazaar extension, the route's accepts on every chain, settle on the final 200 only, no payment spent on both, sales booked x402-mcp (paid boot, stub facilitator)
 t node scripts/test-mcp-x402-routes.js
 # First-call allowance returning payers (operator view): granted wallets with a later outside paid sale, and within 7 days; one batched ledger read, cached (offline, temp SQLite ledger)

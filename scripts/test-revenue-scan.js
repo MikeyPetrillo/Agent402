@@ -3,7 +3,10 @@
 // where non-x402 transfers (funding/tests/swaps, e.g. $1/$5 from the owner's
 // other wallet) were mislabeled as "external customer payments". Pure, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { isExternalPayment, payerFromLog } from "./revenue-scan.js";
+import { isExternalPayment, payerFromLog, OUR_WALLETS } from "./revenue-scan.js";
+import { OUR_WALLETS as SOLANA_SCAN_WALLETS } from "./revenue-scan-solana.js";
+import { OUR_EVM_WALLETS, OUR_SOLANA_WALLETS } from "../src/revenue-live.js";
+import { OWN_EVM_WALLETS, OWN_SOLANA_WALLETS } from "../src/own-wallet-list.js";
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -27,6 +30,15 @@ ok(ext({ payer: "0x4444444444444444444444444444444444444444", usd: 0.02 }) === t
 
 // Our own burner is never external, even at a per-call amount.
 ok(ext({ payer: "0xFEDA7403AABE9A492ED70E810B396D8548A4A022", usd: 0.005 }) === false, "our burner excluded (case-insensitive)");
+
+// One list of our own wallets: the server and both scans hold the same one,
+// so a wallet added once is ours everywhere.
+{
+  const same = (set, list) => set.size === list.length && list.every((w) => set.has(w));
+  ok(process.env.OUR_WALLETS || (same(OUR_WALLETS, OWN_EVM_WALLETS) && same(OUR_EVM_WALLETS, OWN_EVM_WALLETS)), "the Base scan and the server read the same own-wallet list");
+  ok(process.env.OUR_SOLANA_WALLETS || (same(SOLANA_SCAN_WALLETS, OWN_SOLANA_WALLETS) && same(OUR_SOLANA_WALLETS, OWN_SOLANA_WALLETS)), "the Solana scan and the server read the same own-wallet list");
+  ok(OWN_EVM_WALLETS.every((w) => /^0x[0-9a-f]{40}$/.test(w)) && OWN_EVM_WALLETS.includes("0x406677314cd41770d9800dc2c19883cbd0ab2bd4"), "lower-case addresses, the last one added among them");
+}
 
 // Degenerate rows.
 ok(ext({ payer: null, usd: 0.005 }) === false, "null payer excluded");

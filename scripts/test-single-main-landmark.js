@@ -26,7 +26,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const PATHS = [
   "/docs/Architecture", "/revenue", "/integrations/openai", "/docs/webhooks",
   "/", "/marketplace", "/tools", "/sell", "/leaderboard", "/skills", "/what-is-x402",
-  "/status", "/pricing", "/playground", "/integrations", "/markets", "/security", "/company",
+  "/status", "/pricing", "/playground", "/integrations", "/markets", "/ai-chat", "/images-and-video", "/security", "/company",
   "/learn", "/learn/x402", "/integrations/mcp",
 ];
 

@@ -37,7 +37,7 @@ process.env.X402_PAYWALL_RECHECKS_PER_CYCLE = "2";
 }
 const { createServer } = await import("node:http");
 const {
-  normaliseManifestTools, mergeManifestIntoTools, paywallProbeOrder,
+  normaliseManifestTools, mergeManifestIntoTools, paywallProbeOrder, carryForwardLearnedQuotes,
   __setCrawlFetchForTest, __setProbeFetchForTest, __crawlSellerForTest, __testResetSubmitted, __resetRobotsCacheForTest,
   __resetPaywallProbeForTest, _cacheForTests,
 } = await import("../src/x402-index.js");
@@ -100,8 +100,38 @@ const accepts = [{ scheme: "exact", network: "eip155:8453", amount: "10000", ass
   ok(control.map((t) => t.method).join(",") === "GET,POST", "CONTROL: a paid GET is still asked first");
 }
 
+// ---------------------------------------------------------------- what a crawl remembers
+// The quote a live 402 taught the POST is never carried onto the free GET of
+// the same path, and a GET that took one before this rule gives it back.
+{
+  const o = "https://carry.example.test", R = "/v1/n", NET = ["eip155:8453"], now = Date.now();
+  const post = () => ({ seller: o, method: "POST", route: R, price: "$0.001", networks: NET, quoteSource: "live-402", quoteObservedAt: now - 3600_000, networksVerifiedAt: now - 3600_000, networksVerifiedMethod: "POST" });
+  const freeGet = (x = {}) => ({ seller: o, method: "GET", route: R, price: null, paid: false, ...x });
+  const pick = (rows, m) => rows.find((t) => t.method === m);
+  let rows = carryForwardLearnedQuotes([freeGet(), { seller: o, method: "POST", route: R, price: null, paid: true }], { tools: [post()] });
+  ok(!pick(rows, "GET").price && !pick(rows, "GET").networks && !pick(rows, "GET").quoteSource && pick(rows, "POST").price === "$0.001", `a free GET takes no price or chains from the POST's live quote; the POST keeps its own (${show(rows)})`);
+  const wrong = () => freeGet({ price: "$0.001", networks: NET, quoteSource: "live-402", quoteObservedAt: now - 3600_000, documentedNetworks: [] });
+  rows = carryForwardLearnedQuotes([freeGet()], { tools: [wrong(), post()] });
+  ok(!rows[0].price && !rows[0].networks, `a free GET remembered with the POST's price loses it on the next crawl (${show(rows)})`);
+  rows = carryForwardLearnedQuotes([wrong()], { tools: [wrong(), post()] });
+  ok(!rows[0].price && !rows[0].networks && !rows[0].quoteSource && rows[0].paid === false, `and so does a row reused as it was kept (${show(rows)})`);
+  // A GET whose own 402 was read keeps it, whatever the document leaves unsaid.
+  const ownRead = { ...post(), method: "GET", networksVerifiedMethod: "GET", price: "$0.005" };
+  rows = carryForwardLearnedQuotes([freeGet()], { tools: [ownRead, post()] });
+  ok(rows[0].price === "$0.005", `CONTROL: a price the GET's own 402 named stands (${show(rows)})`);
+  // A GET no document marks and no read has answered still takes the route's quote.
+  rows = carryForwardLearnedQuotes([{ seller: o, method: "GET", route: R, price: null }], { tools: [post()] });
+  ok(rows[0].price === "$0.001", "CONTROL: a row nothing marks free is priced from the route's quote as before");
+  // One that answered 200 when last asked is never priced by its sibling, also past the answer's window.
+  const answered = { seller: o, method: "GET", route: R, price: null, paid: false, quoteSource: "live-200", freeObservedAt: now - 30 * 86400_000, quoteObservedAt: now - 30 * 86400_000 };
+  let prev = [answered, post()];
+  for (let i = 0; i < 3; i++) prev = carryForwardLearnedQuotes([{ seller: o, method: "GET", route: R, price: null }, { seller: o, method: "POST", route: R, price: null }], { tools: prev });
+  ok(!pick(prev, "GET").price && pick(prev, "GET").paid === undefined && pick(prev, "POST").price === "$0.001", `a GET last seen free stays unpriced over later crawls until it is read again (${show(prev)})`);
+}
+
 // ---------------------------------------------------------------- loopback sellers
 const behavior = new Map();
+const offers = new Map(); // host -> the PAYMENT-REQUIRED header its 402s carry
 const paywallSeen = new Map();
 const server = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
@@ -116,7 +146,7 @@ const server = createServer((req, res) => {
     }
     const fn = behavior.get(host);
     const status = fn ? fn(req.method, path) : 404;
-    res.writeHead(status, { "content-type": "application/json" });
+    res.writeHead(status, { "content-type": "application/json", ...(status === 402 && offers.has(host) ? { "payment-required": offers.get(host) } : {}) });
     res.end(JSON.stringify(status === 402 ? { error: "payment required" } : { ok: status === 200 }));
   });
 });
@@ -175,6 +205,24 @@ const FREE_GET_PAID_POST = (method, path) => (path === "/v1/thing" ? (method ===
   ok(!get || !get.price, `the GET the OpenAPI marks free carries no price (${show(v?.tools || [])})`);
   ok(v?.paywall?.ok === true && v.paywall.status === 402, `the paywall reads the POST's 402 (${JSON.stringify(v?.paywall)})`);
   ok(!(paywallSeen.get(hostOf(o)) || []).includes("GET /v1/thing"), "the free GET is never the paywall probe's request");
+}
+
+// 2b. No document prices the POST: its price is the one its live 402 names, and
+// the free GET of the same path stays unpriced over the crawls that follow.
+{
+  const o = "https://learned-post.example.test";
+  const offer = Buffer.from(JSON.stringify({ x402Version: 2, resource: { url: `${o}/v1/thing` }, accepts })).toString("base64");
+  served.set(`${o}/openapi.json`, { openapi: "3.0.0", info: { title: "t", version: "1" }, servers: [{ url: o }], paths: { "/v1/thing": {
+    get: { summary: "Read the terms.", responses: { 200: { description: "ok" } } },
+    post: { summary: "Make the thing.", "x-payment-required": true, responses: { 402: { description: "pay" } } },
+  } } });
+  behavior.set(hostOf(o), FREE_GET_PAID_POST);
+  offers.set(hostOf(o), offer);
+  let v = null;
+  for (let i = 0; i < 3; i++) v = await crawl(o);
+  const get = v?.tools?.find((t) => t.method === "GET"), post = v?.tools?.find((t) => t.method === "POST");
+  ok(post?.quoteSource === "live-402" && post.price, `precondition: the POST's price was learned from its 402 (${show(v?.tools || [])})`);
+  ok(get && get.paid === false && !get.price && !(get.networks || []).length, `the free GET stays unpriced, crawl after crawl (${show(v?.tools || [])})`);
 }
 
 // 3. CONTROL: a seller whose GET is the paid verb is probed on the GET.

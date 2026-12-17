@@ -43,6 +43,7 @@ import { secretEqual } from "./secret-equal.js";
 import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { isHeldRow } from "./lightning-invoices.js";
+import { signingHalted } from "./signing-halt.js";
 import { l402RootKey, verifyL402Macaroon } from "./l402.js";
 import { LIGHTNING_CLAIM_DAYS } from "./lightning-claim-window.js";
 
@@ -199,6 +200,9 @@ export async function sendLightningRefund({ id, dryRun = false, claimed: preClai
   if (!d || (d.timestamp + d.expirySeconds) * 1000 <= now) return { status: 409, body: { error: "the claimed refund invoice has expired; the buyer may claim again" } };
   if (d.amountMsat !== null && d.amountMsat !== BigInt(inv.sats) * 1000n) return { status: 409, body: { error: "the claimed invoice's amount does not match the sats paid" } };
   if (dryRun) return { status: 200, body: { dryRun: true, id: row.id, sats: inv.sats, maxFeeSats: refundMaxFeeSats() } };
+  // The emergency stop (src/signing-halt.js), before the row is claimed. A row
+  // the refund run claimed itself is handed back by its own release.
+  if (signingHalted()) return { status: 503, body: { error: "outbound signing is halted on this server; nothing was sent", id: row.id, nothingSent: true } };
   if (!wallet) return { status: 503, body: { error: "the Lightning wallet is not loaded" } };
   const claimed = preClaimed || await claimRefundForSend(row.id, "lightning refund send");
   if (!claimed) return { status: 409, body: { error: "the row is no longer owed (another send claimed it)" } };

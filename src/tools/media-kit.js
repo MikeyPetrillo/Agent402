@@ -17,10 +17,11 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { AUDIO_ANSWER_MAX_BYTES, answerTooLarge, capText, readFileWithin, projectedAudioBytes, audioSecondsWithin, lengthText } from "./answer-cap.js";
 import { tmpdir, availableParallelism } from "node:os";
 import { join } from "node:path";
-import { safeFetch } from "./fetch-guard.js";
+import { safeFetch, httpUrlOf } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { currentDispatchCallerKeys, IN_PROCESS_CALLER } from "../dispatch-caller.js";
 import { createCallerPlaces } from "../caller-places.js";
+import { assertBeforeCeiling, capByCeiling, ceilingPassed, ceilingCutError } from "../run-ceiling.js";
 
 export const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
 const FFMPEG_TIMEOUT_MS = 90_000;
@@ -148,12 +149,15 @@ export function mediaInputArgs(buffer, inPath, format = null) {
 
 function run(bin, args, { keepFailure = false } = {}) {
   return new Promise((resolve, reject) => {
-    execImpl(bin, args, { timeout: FFMPEG_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
+    assertBeforeCeiling();
+    // The run's ceiling (src/run-ceiling.js) ends the process too: a 504.
+    execImpl(bin, args, { timeout: capByCeiling(FFMPEG_TIMEOUT_MS), maxBuffer: 8 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
       if (err && keepFailure && err.code !== "ENOENT" && !err.killed) return resolve({ failed: true, stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
       if (err) {
         // A missing binary is OUR configuration, never the buyer's file: say
         // so as a 503 (uncharged). The 422 wording blamed the file for a
         // runner without ffmpeg (corpus nightly, 2026-09-06).
+        if (err.killed && ceilingPassed()) return reject(ceilingCutError());
         if (err.code === "ENOENT") return reject(bad(`${bin} is not installed on this server - the media tools are unavailable here`, 503));
         const why = err.killed ? "processing timed out" : "media could not be processed";
         return reject(bad(`${why} (is the input a valid audio/video file?)`, 422));
@@ -726,6 +730,7 @@ export const MEDIA_TOOLS = [
       inputSchema: { properties: { url: { type: "string", description: `Public URL of the media file (max ${capText(MAX_MEDIA_BYTES)})` } }, required: ["url"] },
       output: { example: { formatName: "wav", durationSec: 2, bitrate: 128312, bytes: 32078, streams: [{ type: "audio", codec: "pcm_s16le", sampleRate: 8000, channels: 1 }] } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => probeMedia(await fetchMedia(need(i, "url"))),
   },
   {
@@ -745,6 +750,7 @@ export const MEDIA_TOOLS = [
       },
       output: { example: { format: "mp3", bitrate: "192k", bytes: 18765, mp3Base64: "SUQzBAAAAA…" } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => toMp3(await fetchMedia(need(i, "url")), { bitrate: i.bitrate ?? "192k" }),
   },
   {
@@ -764,6 +770,7 @@ export const MEDIA_TOOLS = [
       },
       output: { example: { format: "mp3", targetLufs: -16, truePeakDb: -1.5, bytes: 49581, mp3Base64: "SUQzBAAAAA…" } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => normalizeAudio(await fetchMedia(need(i, "url")), { targetLufs: i.targetLufs ?? -16 }),
   },
 ];

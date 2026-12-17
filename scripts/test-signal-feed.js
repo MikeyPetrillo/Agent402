@@ -11,9 +11,9 @@
 //     extra key) answer 400 before any egress;
 //   - the venue's rate limit runs a leg once; a 5xx leg is tried once more.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { SIGNAL_FEED_TOOLS, PERP_SIGNAL_LEGS, computeSignals, decodeCursor, encodeCursor, SIGNAL_NAMES, SIGNAL_STATES, SIGNAL_RULES, CURSOR_MAX_CHARS } from "../src/tools/signal-feed-kit.js";
+import { SIGNAL_FEED_TOOLS, PERP_SIGNAL_LEGS, computeSignals, decodeCursor, encodeCursor, SIGNAL_NAMES, SIGNAL_STATES, SIGNAL_RULES, CURSOR_MAX_CHARS, perpSignalPriceUsd } from "../src/tools/signal-feed-kit.js";
 import { DERIVATIVES_TOOLS, __test } from "../src/tools/derivatives-kit.js";
-import { bundlePriceUsd, usdText } from "../src/bundle-pricing.js";
+import { unitPartsUsd, usdText } from "../src/bundle-pricing.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { __hlShared } from "../src/tools/hyperliquid-shared.js";
 
@@ -65,7 +65,8 @@ const reset = () => { calls.length = 0; maxInFlight = 0; __test.resetMetaCache()
 
 // ---------------------------------------------------------------- catalog
 const legPrice = (s) => DERIVATIVES_TOOLS.find((t) => t.slug === s).price;
-ok(tool.price === usdText(bundlePriceUsd(1, PERP_SIGNAL_LEGS, legPrice)), `price is derived from its legs (${tool.price})`);
+ok(tool.price === usdText(perpSignalPriceUsd(legPrice)), `price is derived from its legs (${tool.price})`);
+ok(Number(tool.price.slice(1)) < unitPartsUsd(PERP_SIGNAL_LEGS, legPrice) - 1e-9, `one read costs less than its five tools apart (${tool.price} against ${usdText(unitPartsUsd(PERP_SIGNAL_LEGS, legPrice))})`);
 ok(tool.quote === undefined && tool.tierQuote === undefined && !tool.modelBacked, "a fixed price, not metered and not model-backed (the session-eligible shape)");
 ok(WALLET_ONLY_SLUGS.has("perp-signal"), "wallet-only (it reaches the network on its own example)");
 {

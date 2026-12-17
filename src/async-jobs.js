@@ -43,7 +43,7 @@ import { limiterKey } from "./rate-limit.js";
 import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { PUSH_FAILURE_NOTE, PUSH_UNCLAIMED_OWED_NOTE, PUSH_UNCLAIMED_NOTE } from "./push-refusal-body.js";
-import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
+import { SETTLED_FIRST_FAILURE_NOTE, SETTLED_FIRST_OWED_NOTE } from "./settle-first-body.js";
 import { JOB_PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { PROGRESS_HEADER, registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { newRunKey } from "./mcp-tasks.js";
@@ -53,7 +53,7 @@ import { loopbackFetch } from "./loopback-dispatcher.js";
 import { isTextualContentType } from "./answer-content-type.js";
 import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
 import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, resultBytesOf, sendJson, sendReadBusy, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -73,7 +73,7 @@ export function failedRunSummary(status, body) {
   const head = status === 402 ? "The payment was not accepted, so the call did not run." : `The call ended with HTTP ${status}.`;
   // A payment settled before the run (src/settle-first-body.js): the body
   // says the charge is owed back, in its own words.
-  if (obj(body) && body.payment === SETTLED_FIRST_FAILURE_NOTE) return `The call ended with HTTP ${status}. ${SETTLED_FIRST_FAILURE_NOTE} The answer is in error.body.`;
+  if (obj(body) && [SETTLED_FIRST_FAILURE_NOTE, SETTLED_FIRST_OWED_NOTE].includes(body.payment)) return `The call ended with HTTP ${status}. ${body.payment} The answer is in error.body.`;
   if (levels.some((l) => l.transferClaimed === true || l.charged === true)) return `The call ended with HTTP ${status}. ${PUSH_FAILURE_NOTE} The answer is in error.body.`;
   if (levels.some((l) => l.refundOwed === true)) return `${head} ${PUSH_UNCLAIMED_OWED_NOTE} The answer is in error.body.`;
   const gateNote = obj(body) && typeof body.payment === "string" && /\btransfer\b/i.test(body.payment) ? body.payment.slice(0, 600) : "";
@@ -370,15 +370,20 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     const hold = readHold(readBudget, { id: valid ? `job:${id}` : null, who: provenCallerKeysOf(req) });
     const busy = () => sendReadBusy(res, { error: "job_read_busy", retryAfterSeconds: JOB_READ_BUSY_RETRY_SECONDS, hint: `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the job link expires.` });
     try {
-      if (valid && !hold.reserve(await storeSizeOf(store, id), provisionalBytesOf(store))) return busy();
       let rec = null;
-      try { rec = valid ? await hold.load(() => store.get(id)) : null; } catch (e) {
+      try {
+        if (valid) {
+          const read = await hold.read({ sizeOf: () => storeSizeOf(store, id), provisionalBytes: provisionalBytesOf(store), load: () => store.get(id), loadState: typeof store.getMeta === "function" ? () => store.getMeta(id) : null });
+          if (read.busy) return busy();
+          rec = read.value;
+        }
+      } catch (e) {
         if (e?.loadTimedOut) return busy();
         return res.status(503).set({ "Cache-Control": "no-store", "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS) }).json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." });
       }
       res.set("Cache-Control", "no-store");
       const done = rec && rec !== "expired" && rec.status === "completed";
-      if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy();
+      if (!hold.fit(done ? resultBytesOf(rec) : 0, done ? rec : undefined)) return busy();
       if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
       if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
       const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });

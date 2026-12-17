@@ -84,6 +84,8 @@ export const SHARED_HOSTING_SUFFIXES = [
   "azurestaticapps.net", "azurecontainerapps.io", "azure-api.net",
   "pythonanywhere.com", "lovable.app", "fly.io", "vercel.run",
 ];
+/** Is a host on a suffix that hands every customer a free host name (SHARED_HOSTING_SUFFIXES)? */
+export const onSharedHosting = (host) => { const h = normalizeHost(host); return SHARED_HOSTING_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`)); };
 export function operatorKey(origin) {
   let host;
   try { host = normalizeHost(new URL(origin).hostname); } catch { return normalizeHost(origin); }

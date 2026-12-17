@@ -141,7 +141,9 @@ ok(!/E2B_ROUTES|skipE2b/.test(testAll), "test-all.js keeps no skip set for the r
 {
   const src = readFileSync(new URL("../src/tools/search.js", import.meta.url), "utf8");
   const handler = src.slice(src.indexOf('slug: "multi-search"'));
-  ok(/new Set\(normalized/.test(handler),
+  // The list is read and deduped by the tool's input reader, and the fan-out runs over that list.
+  const reader = src.slice(src.indexOf("function readMultiSearchInput"), src.indexOf('slug: "multi-search"'));
+  ok(/const unique = \[\.\.\.new Set\(normalized/.test(reader) && /unique \} = readMultiSearchInput\(i\)/.test(handler) && /unique\.map\(async \(q\) =>/.test(handler),
     "multi-search dedupes queries before fanning out to the billed upstream");
   ok(/unique\.map\(async \(q\)/.test(handler),
     "the upstream fan-out iterates UNIQUE queries, not the raw input array");

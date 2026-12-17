@@ -62,6 +62,7 @@ import { TTS_TOOLS, makeTtsHandler } from "./tts-kit.js";
 import { withAiVoice, AI_VOICE_SENTENCE } from "../ai-voice.js";
 import { aiMp4MetadataArgs } from "../ai-media-mark.js";
 import { underBudgetAll, capOf, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { assertBeforeCeiling, capByCeiling, ceilingPassed, ceilingCutError } from "../run-ceiling.js";
 import { loadJimp } from "./lazy-deps.js";
 import { SETTLE_FIRST_SENTENCE } from "../settle-first-copy.js";
 
@@ -242,9 +243,11 @@ export function ffmpegCause(stderr) {
 
 function runFfmpeg(args, label) {
   return new Promise((resolve, reject) => {
-    execImpl("ffmpeg", args, { timeout: RUN_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
+    assertBeforeCeiling();
+    execImpl("ffmpeg", args, { timeout: capByCeiling(RUN_TIMEOUT_MS), maxBuffer: 4 * 1024 * 1024, env: childEnv() }, (err, stdout, stderr) => {
       if (!err) return resolve({ stdout, stderr });
       if (err.code === "ENOENT") return reject(bad("ffmpeg is not installed on this server; the video tools are unavailable here", 503));
+      if (err.killed && ceilingPassed()) return reject(ceilingCutError());
       if (err.killed || err.signal) return reject(bad(`The ${label} did not finish within ${RUN_TIMEOUT_MS / 1000} s; send fewer or shorter clips.`, 422));
       reject(bad(`The ${label} could not be written from these clips (${ffmpegCause(stderr).slice(0, 160) || "ffmpeg failed"}).`, 422));
     });

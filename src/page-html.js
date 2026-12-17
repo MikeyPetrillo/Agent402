@@ -12,7 +12,7 @@ export const p = (t, extra = "") => `<p style="font-size:var(--fs-lg);line-heigh
 export const link = (href, t) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${t}</a>`;
 export const code = (t) => `<code style="${mono}font-size:var(--fs-code-inline);color:var(--ink);">${esc(t)}</code>`;
 export const pre = (label, s) => codeBlock(s, { label, wrap: true, style: "max-width:var(--measure);margin:0 0 var(--sp-5)" });
-export const section = (id, inner, wide = false) => `<section id="${id}" style="max-width:${wide ? 1180 : 900}px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">${inner}</section>`;
+export const section = (id, inner) => `<section id="${id}" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">${inner}</section>`;
 export const th = (t, right = false) => `<th scope="col" style="text-align:${right ? "right" : "left"};font-weight:700;padding:var(--sp-3) var(--sp-4h);">${esc(t)}</th>`;
 export const thead = (cols) => `<thead><tr style="border-bottom:1px solid var(--hairline);${mono}font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);">${cols.map((c) => (Array.isArray(c) ? th(c[0], c[1]) : th(c))).join("")}</tr></thead>`;
 /** A table in a horizontal-scroll wrapper; `scrollClass` is the page's own scroll rule. */

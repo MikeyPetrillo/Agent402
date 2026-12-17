@@ -323,7 +323,7 @@ lower counts; no count may exceed main's copy).
   Page titles (`h1`), column heads, buttons, chips and kickers balance. Nothing
   narrows a block to lift its last line.
 - **No lone last word**: `assets/js/site-chrome.js` holds one last word to the word before it, and keeps the
-  hold only when it mends the block. A short last line of two words or more is ordinary prose.
+  hold only when it mends the block. A code name held this way stays whole: its seams are put away with it. A short last line of two words or more is ordinary prose.
 - **No early break**: no line of prose ends although the next word would fit on it, however full the line is,
   and a balanced block never uses more lines than its words need.
 - **Rows break between items**: a row of items (a meta line, a row of links, short phrases joined
@@ -382,8 +382,10 @@ lower counts; no count may exceed main's copy).
   grid column holding one is `minmax(0,1fr)` so the strip scrolls in place).
 - **Nothing past the viewport**: a whole label wider than its column is a finding too.
 - **Prose takes its section's full width**: `--measure` (70rem) is the container's content width, so text ends
-  at the same right edge as the cards and tables around it, never at a narrower cap beside empty space. Section
-  meta goes under its heading.
+  at the same right edge as the cards and tables around it, never at a narrower cap beside empty space. The guard's
+  `narrow` rule fails a block of two lines or more whose box, or a box around it, takes under 90% of the width its
+  container offers with nothing beside it; a box that is narrow on purpose is named in `NARROW_OK` with its reason.
+  Section meta goes under its heading.
 - **Cards are one component.** A set of cards is `.ml-grid` (one column on a phone, two from
   640px, three from 1200px; `.ml-grid-2` stays at two, `.ml-grid-4` goes to four, `.ml-grid-wide`
   keeps one column until 1024px for cards that hold a code block or a route table, `.ml-grid-start`

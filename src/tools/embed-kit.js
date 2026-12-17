@@ -12,7 +12,7 @@ import { capturePostHogGatewayUsage } from "../posthog.js";
 import { mediaMeterEnabled, setMeterSentinel } from "../gateway-meter.js";
 
 const withMediaMeter = (upstreamUsd, result) => (mediaMeterEnabled() ? setMeterSentinel(result, upstreamUsd) : result);
-import { ourKeyRefusedError } from "../upstream-deadline.js";
+import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
 
 
@@ -47,7 +47,7 @@ async function callOpenAI(text, tierSlug, req = null) {
     throw bad(`OpenAI request failed: ${e.message}`, 504);
   }
 
-  const body = await res.text();
+  const body = await readUpstreamBody(res);
   if (!res.ok) {
     if (res.status === 401 || res.status === 403) throw ourKeyRefusedError("Embedding", res.status);
     if (res.status === 429) throw bad("OpenAI rate-limited - retry shortly", 503);
@@ -145,6 +145,7 @@ export const EMBED_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { validateInput(i, "embed"); },
     handler: makeHandler("embed"),
   },
   {
@@ -177,6 +178,7 @@ export const EMBED_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { validateInput(i, "embed-large"); },
     handler: makeHandler("embed-large"),
   },
 ];

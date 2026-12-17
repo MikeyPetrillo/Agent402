@@ -13,10 +13,12 @@
 //      dropped and counted; a 410 turns the webhook off; a deleted
 //      submission is never sent; a taken-down inbox sends nothing; the
 //      deletion-only sweep sends nothing.
-//   5. Bounds: the queue keeps at most QUEUE_MAX; the in-flight cap defers.
+//   5. Bounds: the queue keeps at most QUEUE_MAX; the in-flight cap defers;
+//      the in-flight pool is shared out by owner, in posts and in the sweep.
 //   6. The sender goes through the fetch guard (probePublicUrl, no redirect).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
+import { waitUntil } from "./lib/wait-until.js";
 
 const KEY = "5a".repeat(32);
 const ENV = { FORM_INBOX: "on", FORM_INBOX_KEY: KEY };
@@ -196,6 +198,57 @@ ok(svc.shown(await svc._store.getInbox(id)).webhook?.secret === undefined, "the 
   await b.post(m.answer.id, { origin: "https://shop.test", ip: "198.51.100.31", body: { name: "Jo" } });
   const after = await b._store.getInbox(m.answer.id);
   ok(after.hookQueue.length === wh.QUEUE_MAX && after.webhook.dropped === 1, `the queue holds at most ${wh.QUEUE_MAX}; the oldest is dropped and counted`);
+}
+
+// ---- 5b. the in-flight pool is shared out by owner ----
+{
+  const hang = [];
+  const reached = [];
+  const slow = /slow/;
+  const s = mk({ sendWebhook: async (url) => { reached.push(url); if (slow.test(url)) await new Promise((r) => hang.push(r)); return { status: slow.test(url) ? 500 : 200 }; } });
+  const inbox = async (owner, host) => { const m = await s.create({ ...SPEC, webhookUrl: `https://${host}/in` }, { owner, ownerEmail: "owner@shop.test" }); await m.settle(true); return m.answer.id; };
+  let n = 0;
+  const postTo = (id) => s.post(id, { origin: "https://shop.test", ip: `198.51.${100 + (n >> 8)}.${++n & 255}`, body: { name: "Al" } });
+  // One owner, six inboxes, every receiver hanging: twenty-four posts.
+  const bad = [];
+  for (let i = 0; i < 6; i++) bad.push(await inbox("k_slow", `slow${i}.shop.test`));
+  for (let i = 0; i < 24; i++) { clock += 61_000; await postTo(bad[i % 6]); await flush(); }
+  const held = reached.length;
+  ok(held === wh.INFLIGHT_PER_OWNER && held < wh.INFLIGHT_MAX, `one owner's hanging receivers hold ${held} of the ${wh.INFLIGHT_MAX} places, whatever its inboxes`);
+  const good = await inbox("k_good", "fast.shop.test");
+  await postTo(good);
+  await flush();
+  ok(reached.filter((u) => /fast/.test(u)).length === 1, "another owner's delivery goes out while they hang");
+  // The sweep: the slow owner's inboxes are due too, and the other owner's
+  // retry is sent before any of them answers.
+  const rec = await s._store.getInbox(good);
+  rec.hookQueue = [{ sid: "zz00000001000000000001", tries: 0, next: clock }];
+  await s._store.putInbox(rec);
+  const gets = s._store.getSub;
+  s._store.getSub = async (id, sid) => (sid === "zz00000001000000000001" ? { id: sid, at: clock, fields: { name: "Al" } } : gets.call(s._store, id, sid));
+  clock += 60_000;
+  const swept = s.sweep();
+  await waitUntil(() => reached.filter((u) => /fast/.test(u)).length === 2, { deadlineMs: 5_000 }).catch(() => null);
+  ok(reached.filter((u) => /fast/.test(u)).length === 2, "a sweep sends the other owner's retry while the slow owner's receivers hang");
+  const free = setInterval(() => { while (hang.length) hang.pop()(); }, 1);
+  await swept; clearInterval(free); while (hang.length) hang.pop()();
+  // A burst to one honest owner past its share: what waited follows the first answers.
+  const got = []; const open = [];
+  const b = mk({ sendWebhook: async (_u, d) => { got.push(d.headers[wh.DELIVERY_HEADER]); if (got.length <= wh.INFLIGHT_PER_OWNER) await new Promise((r) => open.push(r)); return { status: 200 }; } });
+  const m = await b.create({ ...SPEC, webhookUrl: "https://burst.shop.test/in" }, { owner: "k_burst", ownerEmail: "owner@shop.test" });
+  await m.settle(true);
+  for (let i = 0; i < 10; i++) { await b.post(m.answer.id, { origin: "https://shop.test", ip: `203.0.${100 + i}.7`, body: { name: "Al" } }); await flush(); }
+  const first = got.length;
+  for (const r of open) r();
+  await waitUntil(() => new Set(got).size === 10, { deadlineMs: 5_000 }).catch(() => null);
+  ok(first === wh.INFLIGHT_PER_OWNER && new Set(got).size === 10 && got.length === 10, `a burst of ten posts is delivered in full with no sweep, each once (${first} at once, ${got.length} sent)`);
+  // Many owners: a newcomer's first attempt still finds a place past half the pool.
+  const pool = wh.createInflight();
+  let two = 0;
+  for (const o of ["a", "b", "c"]) while (pool.take(o)) two++;
+  ok(two <= wh.INFLIGHT_MAX / 2 + 1 && pool.take("d") && !pool.take("d"), `three busy owners leave half the pool to others' first attempts (${two} held)`);
+  for (let i = 0; i < 20; i++) for (const o of ["a", "b", "c", "d"]) pool.give(o);
+  ok(pool.count === 0 && pool.take("a"), "every place comes back once given, none twice");
 }
 
 // ---- 6. the sender and the catalog ----

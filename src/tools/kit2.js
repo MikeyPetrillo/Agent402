@@ -1117,7 +1117,7 @@ function convertUnit(value, from, to) {
   const resolve = (u) => {
     if (Object.hasOwn(BIT_SPELLINGS, String(u))) return BIT_SPELLINGS[String(u)];
     const key = String(u).toLowerCase();
-    const a = UNIT_ALIASES[key] ?? (KNOWN_UNIT_IDS.has(key) ? key : normalizeUnitId(key) ?? key);
+    const a = (Object.hasOwn(UNIT_ALIASES, key) ? UNIT_ALIASES[key] : null) ?? (KNOWN_UNIT_IDS.has(key) ? key : normalizeUnitId(key) ?? key);
     return Array.isArray(a) ? a : [a, 1];
   };
   const [fromId, fromScale] = resolve(from);

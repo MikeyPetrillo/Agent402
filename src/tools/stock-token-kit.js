@@ -153,10 +153,15 @@ async function readTokenFlags(rpc, token, blockTag) {
   const uiMultiplier = m != null && m > 0n ? Number((Number(m) / 1e18).toPrecision(18)) : null;
   return { uiMultiplier, oraclePaused: p == null ? null : p !== 0n };
 }
+/** The input checks of stock-token-price, run before payment and before any source is read. */
+function readStockTokenPriceInput(input) {
+  const t = pickSymbol(input?.symbol);
+  return { t };
+}
 
 /** The answer for one symbol. `rpc` is injectable for the offline suite. */
 export async function stockTokenPrice(input, { rpc = chainRpc(), bars = readStockSwapBody, nowMs = Date.now } = {}) {
-  const t = pickSymbol(input?.symbol);
+  const { t } = readStockTokenPriceInput(input);
   const q = STOCK_TOKEN_QUOTE;
   const stored = Promise.resolve().then(() => bars()).catch(() => null);
   const head = await readHeadBlock(rpc);
@@ -233,11 +238,16 @@ function pickDays(raw) {
   return { days: Math.min(n, HISTORY_MAX_DAYS), clamp: clampFields(n, HISTORY_MAX_DAYS, "days") };
 }
 const iso = (ts) => (ts == null ? null : new Date(ts * 1000).toISOString());
+/** The input checks of stock-token-history, run before payment and before any source is read. */
+function readStockTokenHistoryInput(input) {
+  const t = pickSymbol(input?.symbol);
+  const { days, clamp } = pickDays(input?.days);
+  return { t, days, clamp };
+}
 
 /** Daily bars for one symbol from the stored swap bars. Injectable for the offline suite. */
 export async function stockTokenHistory(input, { bars = readStockSwapBody, readerOn = () => stockSwapReaderState().on, readerReason = () => stockSwapReaderState().reason, nowMs = Date.now } = {}) {
-  const t = pickSymbol(input?.symbol);
-  const { days, clamp } = pickDays(input?.days);
+  const { t, days, clamp } = readStockTokenHistoryInput(input);
   const q = STOCK_TOKEN_QUOTE;
   const body = await Promise.resolve().then(() => bars()).catch(() => null);
   const h = historyFromBody(body, t.pools, { days, nowTs: Math.floor(nowMs() / 1000) });
@@ -355,6 +365,7 @@ export const STOCK_TOKEN_TOOLS = [
         },
       },
     },
+    validateInput: readStockTokenPriceInput,
     handler: (i) => stockTokenPrice(i),
   },
   {
@@ -427,6 +438,7 @@ export const STOCK_TOKEN_TOOLS = [
         },
       },
     },
+    validateInput: readStockTokenHistoryInput,
     handler: (i) => stockTokenHistory(i),
   },
 ];

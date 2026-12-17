@@ -62,7 +62,7 @@ ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judg
   };
   const OTHER = {
     // Wrap a definition's own handler in place: the route is the tool's own.
-    "src/ai-generated.js": "wraps", "src/ai-voice.js": "wraps", "src/data-attribution.js": "wraps", "src/upstream-deadline.js": "wraps",
+    "src/ai-generated.js": "wraps", "src/next-call.js": "wraps", "src/ai-voice.js": "wraps", "src/data-attribution.js": "wraps", "src/upstream-deadline.js": "wraps",
     "src/tools/crawl-kit.js": "wraps", "src/tools/gov-kit.js": "wraps", "src/tools/provenance.js": "wraps", "src/tools/solana-intel-kit.js": "wraps", "src/tools/x-data-kit.js": "wraps",
     // A fixed leg: a tool named in code, never a caller's slug.
     "src/selfcheck.js": "fixed list of keyed tools", "src/tools/bundle-kit.js": "fixed legs of each bundle", "src/tools/cdp-kit.js": "onchain-sql for its own reads",

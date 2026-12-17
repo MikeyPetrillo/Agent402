@@ -40,6 +40,7 @@ import { upstreamCosts } from "../upstream-costs.js";
 import { capturePostHogGatewayUsage } from "../posthog.js";
 import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { settleBeforeUpstreamHolding } from "../settle-first.js";
+import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { notChargedHere } from "../not-charged.js";
 import { upstreamUserId } from "./llm-gateway-kit.js";
@@ -173,8 +174,11 @@ function refusalCategories(message) {
 }
 
 async function postImages(body, timeoutMs, req) {
+  // A run with a ceiling (src/run-window-ceiling.js) starts no render past it
+  // and ends one by it, so no image is made that its payment cannot settle.
+  assertBeforeCeiling();
   try {
-    return await postOpenAi("images/generations", { model: body.model, body, req, timeoutMs });
+    return await postOpenAi("images/generations", { model: body.model, body, req, timeoutMs: capByCeiling(timeoutMs) });
   } catch (e) {
     if (Number.isInteger(e?.statusCode)) throw e;
     throw bad(`OpenAI request failed: ${e.message}`, 504);
@@ -200,6 +204,7 @@ async function callOpenAI(prompt, size, tierSlug, moderation = DEFAULT_MODERATIO
   // THE SETTLE POINT (src/settle-first.js): after the input checks and the
   // key check, before the paid images request (a unit of the daily usage
   // ceiling taken first and held for the call). A run the server did not arm: nothing.
+  assertBeforeCeiling(); // a run out of time is never settled for a call it will not make
   await settleBeforeUpstreamHolding(hardCapHold("openai"));
 
   const body = {
@@ -350,6 +355,7 @@ export const IMAGE_GEN_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { validateInput(i, "image-gen"); },
     handler: makeHandler("image-gen"),
   },
   {
@@ -384,6 +390,7 @@ export const IMAGE_GEN_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { validateInput(i, "image-gen-hd"); },
     handler: makeHandler("image-gen-hd"),
   },
   {

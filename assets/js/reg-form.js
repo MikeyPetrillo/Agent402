@@ -46,6 +46,12 @@
       out.textContent = j.listed
         ? ("Listed - " + name + (detail ? " (" + detail + ")" : "") + ". " + note)
         : ("Not listed: " + (j.error || "unknown error"));
+      // A line the server adds for a listed seller, when it has one.
+      if (j.listed && typeof j.notice === "string") {
+        var line = document.createElement("div");
+        line.textContent = j.notice;
+        out.appendChild(line);
+      }
     } catch (e) {
       out.style.color = "var(--bad)";
       out.textContent = "submission failed - try again";

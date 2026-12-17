@@ -305,6 +305,58 @@ const buyer = await import("../src/x402-buyer.js");
   }
 }
 
+// The chain reads' node answers: each is read to RPC_BODY_MAX_BYTES, and an
+// oversized one hands the read to the next endpoint, which still answers.
+{
+  const { publicJsonRpc, RPC_BODY_MAX_BYTES } = await import("../src/tools/chain-kit.js");
+  const urls = ["https://one.node.example/", "https://two.node.example/"];
+  const over = RPC_BODY_MAX_BYTES + 32 * CHUNK;
+  let first = null;
+  globalThis.fetch = async (u) => {
+    if (String(u?.url || u).includes("one.node")) { first = metered(over); return new Response(first.stream, { status: 200 }); }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x10" }), { status: 200 });
+  };
+  const r = await publicJsonRpc({ name: "base" }, "eth_blockNumber", [], { urls }).catch((e) => e);
+  ok(r === "0x10" && bounded(first.pulled(), RPC_BODY_MAX_BYTES), `an oversized node answer stops at the cap (${first?.pulled()} of ${over} bytes pulled) and the next endpoint answers (${r?.message || r})`);
+  const made = [];
+  globalThis.fetch = async () => { const m = metered(over); made.push(m); return new Response(m.stream, { status: 200 }); };
+  const e = await publicJsonRpc({ name: "base" }, "eth_getLogs", [{}], { urls }).catch((x) => x);
+  ok(e?.statusCode === 502 && /the answer is too large/.test(e.message) && made.every((m) => bounded(m.pulled(), RPC_BODY_MAX_BYTES)), `every endpoint oversized is a 502 that says so (${e?.statusCode} ${e?.message})`);
+  const { EVENT_LOGS_SIZE_ERR } = await import("../src/tools/chain-kit.js");
+  ok(EVENT_LOGS_SIZE_ERR.test(String(e?.message)), "and event-logs narrows its default range on it, as on a node's own size limit");
+}
+
+// Every other read of a chain node stops at a cap too: the two kits with a
+// transport of their own, driven, and then every file that speaks JSON-RPC or
+// reads a chain's public index, read for a body taken whole.
+{
+  const { RPC_BODY_MAX_BYTES, readJsonCapped } = await import("../src/capped-body.js");
+  const over = RPC_BODY_MAX_BYTES + 32 * CHUNK;
+  for (const [file, exp, slug, input] of [["b20-kit", "B20_TOOLS", "b20-token-info", { address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" }], ["token-traders-kit", "TOKEN_TRADERS_TOOLS", "token-top-traders", null]]) {
+    const mod = await import(`../src/tools/${file}.js`);
+    const tool = (mod[exp] || Object.values(mod).find((v) => Array.isArray(v) && v.some?.((t) => t?.slug === slug))).find((t) => t.slug === slug);
+    const made = [];
+    globalThis.fetch = async () => { const m = metered(over); made.push(m); return new Response(m.stream, { status: 200, headers: { "content-type": "application/json" } }); };
+    const keyWas = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "test-not-a-key";
+    let e = null;
+    try { await tool.handler(input || tool.discovery.input, { headers: {}, ip: "127.0.0.1" }); } catch (x) { e = x; } finally { if (keyWas === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = keyWas; }
+    ok(made.length > 0 && made.every((m) => bounded(m.pulled(), RPC_BODY_MAX_BYTES)), `${slug}: each oversized node answer stops at the cap (${e?.statusCode ?? 200}, ${made.length} read, most ${made.reduce((n, m) => Math.max(n, m.pulled()), 0)} of ${over} bytes)`);
+  }
+  const j = await readJsonCapped(new Response('\ufeff{"result":"0x1"}')), big = await readJsonCapped(new Response("[" + "1,".repeat(50) + "1]"), 20).catch((x) => x);
+  ok(j.result === "0x1" && /too large/.test(big.message), "readJsonCapped reads JSON as json() does (a byte-order mark dropped) and refuses a longer body");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const root = new URL("../src/", import.meta.url);
+  // Files whose body read whole is no chain node's: a fixed API of ours, or sample code.
+  const NOT_A_NODE = new Set(["guides.js", "mcp-http.js", "x402-index.js", "payment-verify.js", "upstream-buyer-status.js", "algorand-sellers.js", "mpp-tempo.js", "upstream-deadline.js", "tools/cdp-kit.js", "tools/x402-kit.js", "tools/onchain-identity-kit.js"]);
+  const whole = [];
+  for (const f of readdirSync(root, { recursive: true }).map(String).filter((x) => x.endsWith(".js"))) {
+    const src = readFileSync(new URL(f, root), "utf8");
+    if (NOT_A_NODE.has(f) || !/jsonrpc: "2\.0"|horizon\.stellar\.org|\/v2\/transactions\//.test(src)) continue;
+    if (/\b(?:r|res|resp|response)\.(?:json|text|arrayBuffer)\(\)/.test(src.replace(/^\s*\/\/.*$/gm, ""))) whole.push(f);
+  }
+  ok(whole.length === 0, `no file that asks a chain node takes a body whole (${whole.join(", ") || "none"})`);
+}
+
 console.warn = origWarn; console.log = origLog;
 globalThis.fetch = origFetch;
 console.log(`\n${pass} passed, ${fail} failed`);

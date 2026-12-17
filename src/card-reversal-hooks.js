@@ -14,8 +14,14 @@
  * @param {(ids: string[], o: object) => any} deps.markCardChargeReversed
  * @param {(ids: string[], o: object) => any} deps.markCardDisputeClosed
  * @param {() => any} deps.credits the credits store, read at call time (null when off)
+ * @param {() => any} [deps.sellerAds] the seller ads (src/seller-ads.js): an ad follows its own payment
  */
-export function createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits }) {
+// An ad's store that did not answer must not lose the event: the error is
+// marked so the webhook is not acknowledged and Stripe sends it again. The
+// credits hook has not run then, so it still runs once; the ledger marks before
+// it set values and are the same twice.
+const resend = (e) => { throw Object.assign(e instanceof Error ? e : new Error(String(e)), { retryEvent: true }); };
+export function createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits, sellerAds = () => null }) {
   return {
     onChargeReversed: async (paymentIntent, type, reversal) => {
       const disputed = type === "charge.dispute.created";
@@ -24,6 +30,7 @@ export function createCardReversalHooks({ markCardChargeReversed, markCardDisput
           ? { disputed: true }
           : { refundedUsd: reversal?.amountRefundedCents == null ? null : Number(reversal.amountRefundedCents) / 100, fullyRefunded: reversal?.fullyRefunded === true });
       } catch { /* accounting never breaks the webhook */ }
+      if (await sellerAds()?.paymentReversed(paymentIntent, type, reversal).catch(resend)) return null;
       const c = credits();
       return c ? c.disableByPaymentIntent(paymentIntent, disputed ? "disputed" : "refunded", reversal) : null;
     },
@@ -36,6 +43,7 @@ export function createCardReversalHooks({ markCardChargeReversed, markCardDisput
     },
     onDisputeClosed: async (paymentIntent, outcome) => {
       try { await markCardDisputeClosed([paymentIntent, ...(outcome?.invoiceIds || [])], { won: outcome?.won === true }); } catch { /* accounting never breaks the webhook */ }
+      if (await sellerAds()?.disputeClosed(paymentIntent, outcome).catch(resend)) return null;
       const c = credits();
       return c ? c.disputeClosed(paymentIntent, outcome) : null;
     },

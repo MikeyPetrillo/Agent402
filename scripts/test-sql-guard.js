@@ -6,6 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf } from "./lib/spread-safe.js";
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import {
   scrubSql, RISK_CATALOGUE, issueCertificate, verifyCertificate,
   SAMPLE_SQL, SAMPLE_CERTIFICATE, SAMPLE_PUBLIC_KEY,
@@ -131,6 +132,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   let threw = null;
   try { await guard.handler({ sql: "SELECT 1", allow: ["no-such-risk"] }); } catch (e) { threw = e; }
   ok(threw?.statusCode === 400, "an unknown risk id in allow is a self-explaining 400");
+  for (const id of ["constructor", "toString", "__proto__"]) ok(await guard.handler({ sql: "SELECT 1", allow: [id] }).then(() => false, (e) => e.statusCode === 400), `"${id}" is no risk id`);
   try { await guard.handler({}); ok(false, "missing sql is refused"); } catch (e) { ok(e.statusCode === 400, "missing sql is a 400"); }
 }
 
@@ -298,6 +300,21 @@ for (const tool of SQL_GUARD_TOOLS) {
   for (const [a, b] of [["-5::int", "5::int"], ["-5", "'5'::bigint"], ["1.5", "2.5::numeric"], ["$1::int", "$2::int"], ["now() - interval '1 day' * 7", "now()"], ["now() - $1 * interval '1 day'", "now()"], ["now() - $1::interval", "now()"], ["'2020-01-01'::date - interval '1 month'", "'2020-01-01'::date"], ["CURRENT_DATE - interval '30 days'", "CURRENT_DATE"], ["CURRENT_TIMESTAMP - interval '1 year 2 months'", "CURRENT_TIMESTAMP"], ["now()::date", "'2030-01-01'"], ["$1", "$1 + interval '1 day'"], ["timestamp '2020-01-01 10:00'", "timestamp '2020-01-02 10:00'"]]) {
     P(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c < ${b}`);
   }
+  // a clock that rounds reads 24:00 in the day's last half second (or 00:00 of the next day), so it ends no range of times
+  for (const c of ["LOCALTIME(0)", "CURRENT_TIME(0)", "LOCALTIME(5)", "CURRENT_TIME(3)", "LOCALTIME(0)::time", "CURRENT_TIMESTAMP(0)::time", "LOCALTIMESTAMP(0)::time", "LOCALTIME(0) + interval '1 hour'"]) {
+    W(`DELETE FROM users WHERE c BETWEEN '00:00:01' AND ${c}`, `UPDATE users SET plan = 'free' WHERE c >= ${c} AND c <= '23:59:59'`);
+  }
+  for (const c of ["LOCALTIME", "CURRENT_TIME", "LOCALTIME(6)", "now()::time", "CURRENT_TIMESTAMP(6)::time"]) P(`DELETE FROM users WHERE c BETWEEN '00:00:01' AND ${c}`);
+  P("DELETE FROM users WHERE c BETWEEN '2020-01-01' AND CURRENT_TIMESTAMP(0)", "DELETE FROM users WHERE c BETWEEN LOCALTIMESTAMP(0) - interval '1 day' AND LOCALTIMESTAMP(0)", "DELETE FROM users WHERE c = LOCALTIME(0)");
+  // the first text of all, and the last code points, are ends of text itself
+  for (const [a, b] of [["''", "'m'"], ["' '", "'~'"], ["''::text", "'zz'::text"], ["'a'", "'\u{10ffff}'"], ["'a'", "'\uffff'"]]) W(`DELETE FROM users WHERE name BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE name >= ${a} AND name < ${b}`);
+  // ends a type the text does not name may read as its own first or last value (each pair emptied a table of that type)
+  for (const [a, b] of [["000000000000", "ffffffffffff"], ["00-00-00-00-00-00", "ff-ff-ff-ff-ff-ff"], ["a", "ffff.ffff.ffff"], ["00:00:01+15:59", "23:59:59-15:59"], ["00:00:01+15", "23:59:59-15"], ["2000-01-01 00:00:01+15:59", "2000-01-01 23:59:59-15:59"], ["{}", "{\uffff}"], ["{}", "{zzzz}"], ["[]", '{"a":null}'], ["empty", "[9999999,)"], ["empty", "(999999,)"], ["b", "xffffffff"], ["b", "b1111"], ["-$1", "$99"], ["$(99999999)", "$99999999"], ["{00000000000000000000000000000000}", "ffffffff-ffff-ffff-ffff-ffffffffffff"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c <= '${b}'`);
+  }
+  // the days limit of an interval is read from every step of it
+  W("DELETE FROM users WHERE c BETWEEN now() - interval '1 day 1001 years' AND now()", "DELETE FROM users WHERE c BETWEEN now() - interval '1 day and 5 parsecs' AND now()");
+  P("DELETE FROM users WHERE c BETWEEN now() - interval '1 year, 2 mons and 250 ms' AND now()");
   // controls: the listed forms of a date, a time and an interval, and a text code
   for (const [a, b] of [["2020-01-01", "2020-01-31 23:59:59.999999"], ["2020-01-01T09:00:00Z", "2020-01-02T09:00:00+02:00"], ["2020/1/1", "2020/2/1"], ["1/1/2020", "2/1/2020"], ["1.2.2020", "3.2.2020"], ["8 Jan 1999", "9 January 1999"], ["9:00", "17:30"], ["9:00 AM", "5:30 PM"], ["1 day", "2 days 3 hours"], ["A100", "A200"], ["100-A", "200-B"], ["INV-2020-001", "INV-2020-900"], ["9.50", "19.99"]]) {
     P(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c < '${b}'`);
@@ -350,7 +367,7 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
     "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
   B("system-catalog-write", "INSERT INTO cron.job (command) VALUES ('DELETE FROM t')");
-  P("SELECT * FROM pg_roles", "SELECT * FROM app.pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
+  P("SELECT * FROM pg_roles", "SELECT * FROM app.pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT * FROM app.pg_orders", "SELECT * FROM public.pg_search_documents", "SELECT * FROM pg_search_documents", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
   B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
   B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");
   B("disable-trigger-or-constraint", "ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 1) NOT VALID", "ALTER TABLE t ENABLE REPLICA TRIGGER x", "ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED", "ALTER TABLE t DISABLE ROW LEVEL SECURITY");
@@ -367,6 +384,18 @@ for (const tool of SQL_GUARD_TOOLS) {
       "* FROM heap_page_items(get_raw_page('t', 0))", "get_raw_page('pg_authid', 0)", "* FROM bt_page_items('i', 1)",
       "lo_get(16500)", "lo_open(1, 262144)", "loread(0, 100)", "lo_put(1, 0, 'x')", "lo_from_bytea(0, 'x')", "lowrite(0, 'x')"].map((f) => `SELECT ${f}`));
   B("server-access", "SELECT * FROM cron.job", "SELECT * FROM cron.job_run_details", "SELECT * FROM ext.pg_buffercache", "SELECT * FROM public.pg_stat_monitor");
+  // maintenance with no pg_ in its name
+  B("server-access", ...["brin_desummarize_range('i', 0)", "brin_summarize_new_values('i')", "brin_summarize_range('i', 0)", "gin_clean_pending_list('i')", "autoprewarm_dump_now()", "autoprewarm_start_worker()", "bt_index_check('i')", "bt_index_parent_check('i')", "verify_heapam('t')", "postgres_fdw_disconnect_all()", "* FROM gist_page_items_bytea('x')"].map((f) => `SELECT ${f}`));
+  // SQL held in a string for other nodes or a bucket; and an extension's own functions, never a pass
+  B("server-access", ...["run_command_on_workers('DROP TABLE t')", "run_command_on_shards('t', 'DELETE FROM %s')", "master_modify_multiple_shards('DELETE FROM t')", "aws_s3.query_export_to_s3('SELECT * FROM users', 'b', 'k', 'r')", "* FROM aws_s3.table_import_from_s3('t', '', '', 'b')"].map((f) => `SELECT ${f}`));
+  for (const f of ["drop_chunks('t', interval '1 day')", "extensions.drop_chunks('t')", "pgmq.drop_queue('q')", "net.http_post('http://x')", "extensions.http_post('http://x', 'y', 'z')", "http_get('http://x')", "aws_lambda.invoke('f', '{}')", "partman.undo_partition('t')", "undistribute_table('t')", "DropGeometryTable('t')"]) {
+    const a = analyzeSql(`SELECT ${f}`);
+    ok(a.verdict === "warn" && a.mutating && a.risks.some((x) => x.id === "extension-function"), `extension-function, a warning: ${f} (${a.verdict} ${a.risks.map((x) => x.id).join()})`);
+  }
+  B("server-access", ...["log_directory", "log_filename", "unix_socket_directories", "extension_control_path"].flatMap((n) => [`SHOW ${n}`, `SELECT current_setting('${n}')`]));
+  // an extension's names in whatever schema holds them, and any unlisted pg_ name where an extension is created by default
+  B("server-access", ...["mon.pg_stat_monitor", "mon.pg_qualstats", "mon.pg_store_plans", "mon.pg_stat_plans", "mon.pg_show_plans", "mon.pg_proctab", "mon.pg_stat_kcache_detail", "public.pg_stat_activity", "public.pg_a_later_view", "extensions.pg_a_later_view", "pg_toast.pg_toast_2619",
+    "mon.pg_buffercache_pages()", "mon.pg_store_plans()", "mon.pg_qualstats()", "mon.pg_wait_sampling_get_profile()", "mon.pg_stat_monitor_reset()", "mon.pg_get_wal_records_info('0/1', '0/2')", "mon.pg_get_wal_stats('0/1', '0/2')", "public.pg_a_later_function()", "extensions.pg_a_later_function()", "pgrowlocks('t')", "mon.pgrowlocks('t')"].map((t) => `SELECT * FROM ${t}`));
   P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT app.pg_custom(1)", "SELECT pg_get_serial_sequence('t', 'id')");
   B("lock-or-maintenance", "PREPARE TRANSACTION 'x'", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
   for (const q of ["VACUUM FULL users", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "CLUSTER", "REINDEX DATABASE d"]) ok(analyzeSql(q).mutating === true, `${q} reads as mutating`);
@@ -392,6 +421,20 @@ for (const tool of SQL_GUARD_TOOLS) {
   ok(analyzeSql("SELECT 1;").verdict === "pass" && analyzeSql("SELECT 1;;").statementCount === 1, "a trailing semicolon stacks nothing");
 }
 
+// Ordinary queries, the published examples among them, keep their verdicts.
+{
+  const { guard } = JSON.parse(readFileSync(new URL("./fixtures/sql-ordinary-queries.json", import.meta.url), "utf8"));
+  ok(guard.length >= 40, `the ordinary corpus holds ${guard.length} queries`);
+  for (const [verdict, sql] of [...guard, ["pass", SAMPLE_SQL], ["pass", SQL_GUARD_TOOLS[0].discovery.input.sql]]) {
+    const a = analyzeSql(sql);
+    ok(a.verdict === verdict, `ordinary, ${verdict}: ${sql.slice(0, 90)} (${a.verdict} ${a.risks.map((x) => x.id).join()})`);
+  }
+  // What the text says a range's end may be is what is read.
+  const why = RISK_CATALOGUE["bound-not-proven"].why;
+  const range = (from) => analyzeSql(`DELETE FROM t WHERE d BETWEEN ${from} AND current_date`).verdict;
+  ok(["current_date - 7", "current_date - interval '7 days'"].every((x) => why.includes(x)) && range("current_date - 7") === "warn" && range("current_date - interval '7 days'") === "pass", "the warning names the form to write for current_date - 7, and that form passes");
+}
+
 // The parser runs in a process of its own: a text that holds or ends it is an
 // uncharged refusal, and the next text is answered.
 {
@@ -406,6 +449,15 @@ for (const tool of SQL_GUARD_TOOLS) {
     ok(await held === 503, `${what} is a 503`);
     ok(await status(analyzeSqlOffProcess("DELETE FROM t")) === "block", "and the next text is read by a new process");
   }
+  // a quoted value repeating one step, or its punctuation, is read in one pass: the process that reads it is never held
+  const before = sqlGuardPids().join();
+  const texts = [["1ms ", 30, "!"], ["1ms ", 20_000, "!"], ["1ms, ", 18_000, "!"], ["1.5 ms and ", 8_000, "x"], ["1 s", 30_000, ""], ["12:", 30_000, ""], ["b.", 45_000, "c d"], ["1200 ", 18_000, "am!"], ["9", 95_000, "!"], ["2020-01-01 ", 8_000, ""], ["inf.", 23_000, "x"]];
+  for (const [unit, n, tail] of texts) {
+    const lit = unit.repeat(n) + tail;
+    ok(/^(?:warn|pass)$/.test(await status(analyzeSqlOffProcess(`DELETE FROM t WHERE c BETWEEN '${lit}' AND '2 days'`))) && await status(analyzeSqlOffProcess(`DELETE FROM t WHERE c BETWEEN now() - interval '${lit}' AND now()`)) === "warn", `a value of ${lit.length} characters repeating ${JSON.stringify(unit)} is read`);
+  }
+  ok(sqlGuardPids().join() === before, "by the same process");
+  ok(await status(analyzeSqlOffProcess("CREATE FUNCTION f() AS ".padEnd(99_000, "$$;a$$ "))) === "block" && sqlGuardPids().join() === before, "a run of dollar-quoted strings after AS is read");
   const many = await Promise.all(Array.from({ length: 500 }, (_, n) => analyzeSqlOffProcess(`SELECT ${n}`)));
   ok(many.every((a, n) => a.statements[0].statement === `SELECT ${n}`) && sqlGuardPids().length <= 2, "500 texts at once each get their own verdict");
 

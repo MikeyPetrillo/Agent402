@@ -18,7 +18,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf, minOf } from "./lib/spread-safe.js";
 import assert from "node:assert/strict";
-import { oursMs, OURS_READING, schedstatRequired, blockingWaitVisible } from "./lib/ours-clock.js";
+import { oursMs, leastOurs, OURS_READING, schedstatRequired, blockingWaitVisible } from "./lib/ours-clock.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -181,6 +181,16 @@ async function blockOf(fn) {
   gaps = null;
   return { value, ms: Math.round(ms), raw: Math.round(raw), gc: Math.round(gc) };
 }
+// The least of up to three walks, for work that repeats whole on every walk
+// (no cache between them): one reading also carries what the runner did in that
+// moment (seen on CI: 243 ms on a page that costs 105 ms built in one turn),
+// and a walk that does not yield holds the loop on all three.
+async function leastBlockOf(fn, limit, walks = 3) {
+  const runs = [];
+  do runs.push(await blockOf(fn)); while (runs.length < walks && !heldUnder(runs.at(-1).ms, limit));
+  const least = runs.reduce((p, q) => (q.ms < p.ms ? q : p));
+  return { ...least, values: runs.map((w) => w.value), note: `worst ${least.ms} ms ours; longest gap ${least.raw} ms, ${least.gc} ms of it the collector; per walk ${runs.map((w) => w.ms).join(", ")} ms` };
+}
 // What the process met while a hold was timed (process.resourceUsage deltas):
 // a page fault served from disk and a voluntary switch are waits the ours
 // clock counts (the thread was off the run queue), an involuntary switch is
@@ -273,9 +283,9 @@ async function longestStep(makeSteps, walks = 3) {
 {
   for (const days of [30, 36_500]) {
     const sync = sales.salesSummary({ days });
-    const sliced = await blockOf(() => sales.salesSummaryAsync({ days }));
+    const sliced = await leastBlockOf(() => sales.salesSummaryAsync({ days }), GAP_MS);
     ok(isDeepStrictEqual(sliced.value, sync), `salesSummaryAsync({ days: ${days} }) equals salesSummary`);
-    ok(heldUnder(sliced.ms, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) on ${SALES_ROWS} rows (worst ${sliced.ms} ms ours; longest gap ${sliced.raw} ms, ${sliced.gc} ms of it the collector)`);
+    ok(heldUnder(sliced.ms, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) on ${SALES_ROWS} rows (${sliced.note})`);
     const nSync = sales.externalByNetwork({ days });
     const nSliced = await blockOf(() => sales.externalByNetworkAsync({ days }));
     ok(isDeepStrictEqual(nSliced.value, nSync), `externalByNetworkAsync({ days: ${days} }) equals externalByNetwork (worst ${nSliced.ms} ms ours)`);
@@ -321,9 +331,8 @@ async function longestStep(makeSteps, walks = 3) {
   sales._setSummaryPageCostForTests(() => { pages++; spin(pageCost); });
   try {
     for (const [name, fn] of [["salesSummaryAsync", () => sales.salesSummaryAsync({ days: 36_500 })], ["externalByNetworkAsync", () => sales.externalByNetworkAsync({ days: 36_500 })]]) {
-      pages = 0;
-      const slow = await blockOf(fn);
-      ok(pages >= 20 && heldUnder(slow.ms, GAP_MS), `${name} with ${pageCost} ms more work per page (${pages} pages, ${pages * pageCost} ms in all) yields on elapsed time: never held the loop past ${GAP_MS} ms (worst ${slow.ms} ms ours; longest gap ${slow.raw} ms, ${slow.gc} ms of it the collector)`);
+      const slow = await leastBlockOf(() => { pages = 0; return fn(); }, GAP_MS);
+      ok(pages >= 20 && heldUnder(slow.ms, GAP_MS), `${name} with ${pageCost} ms more work per page (${pages} pages, ${pages * pageCost} ms in all) yields on elapsed time: never held the loop past ${GAP_MS} ms (${slow.note})`);
     }
   } finally { sales._setSummaryPageCostForTests(null); }
 }
@@ -363,9 +372,9 @@ const rev = await import("../src/revenue-ledger.js");
   ];
   for (const [name, whole, sliced] of cases) {
     const a = whole();
-    const b = await blockOf(sliced);
+    const b = await leastBlockOf(sliced, GAP_MS);
     ok(isDeepStrictEqual(b.value, a), `${name}Async equals ${name} (same figures, same order) on ${TRANSFER_ROWS} transfers`);
-    ok(heldUnder(b.ms, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (worst ${b.ms} ms ours; longest gap ${b.raw} ms, ${b.gc} ms of it the collector)`);
+    ok(heldUnder(b.ms, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (${b.note})`);
   }
   // The sliced runner yields only where a step does, so no step of a read may
   // carry a whole history: the Tempo settlements (read from the sales ledger
@@ -632,11 +641,14 @@ const mp = await import("../src/market-page.js");
   const economySnap = null;
   for (const all of [false, true]) {
     const opts = { snapshot: labelled, leaderboardSnap, economySnap, all, wallet: "0x" + "9".repeat(40), host: null, routerChains: ["base", "solana"], chainsOffered: 12, tempo: true };
-    const t0 = oursMs();
-    const whole = mp.marketPage(null, "https://agent402.tools", opts);
-    const oneTurnMs = Math.round(oursMs() - t0);
-    const sliced = await blockOf(() => mp.marketPageAsync(null, "https://agent402.tools", opts));
-    ok(sliced.value === whole && whole.length > 100_000, `/marketplace${all ? "?all=1" : ""}: the sliced page is the one-turn page, byte for byte (${whole.length} chars, ${labelled.sellers.length} sellers)`);
+    // The ?all=1 page in one turn costs less than the GAP bound, so its sliced
+    // page is also held under three quarters of that cost: a page that stopped
+    // yielding reads the whole of it on every walk. (The default view costs
+    // about one slice, so there the GAP bound stands alone.)
+    const { value: whole, ms: oneTurnMs } = leastOurs(() => mp.marketPage(null, "https://agent402.tools", opts));
+    const pageBound = all ? Math.min(GAP_MS, 0.75 * oneTurnMs) : GAP_MS;
+    const sliced = await leastBlockOf(() => mp.marketPageAsync(null, "https://agent402.tools", opts), pageBound);
+    ok(sliced.values.every((v) => v === whole) && whole.length > 100_000, `/marketplace${all ? "?all=1" : ""}: the sliced page is the one-turn page, byte for byte (${whole.length} chars, ${labelled.sellers.length} sellers)`);
     // The page's own work per step, timed step by step: no step is more than
     // a fraction of the whole page (the loop-lag figure below also carries
     // the garbage collector's tasks, which run between turns either way).
@@ -646,7 +658,7 @@ const mp = await import("../src/market-page.js");
     // step's work, so it is subtracted the same way blockOf does.
     const st = await longestStep(() => mp._marketPageAllStepsForTest("https://agent402.tools", opts));
     ok(st.sameShape && st.values.every((v) => v === whole) && st.count > 20 && heldUnder(st.longest, STEP_BOUND_MS), `...in ${st.count} steps, the longest ${st.longest.toFixed(1)} ms ours, each step its least over three walks (${STEP.note}; one walk's worst step ${st.single.toFixed(1)} ms; longest raw step ${st.longestRaw.toFixed(1)} ms, ${st.longestGc.toFixed(1)} ms of it the collector)`);
-    ok(heldUnder(sliced.ms, GAP_MS), `...and never held the loop past ${GAP_MS} ms (${GAP.note}) (worst ${sliced.ms} ms ours; longest gap ${sliced.raw} ms, ${sliced.gc} ms of it the collector; the page in one turn: ${oneTurnMs} ms)`);
+    ok(heldUnder(sliced.ms, pageBound), `...and never held the loop past ${pageBound.toFixed(0)} ms, ${all ? "the least of three quarters of the page in one turn and the GAP bound" : "the GAP bound"} (${GAP.note}) (${sliced.note}; the page in one turn, least of three: ${oneTurnMs.toFixed(1)} ms)`);
     // Every loop over the roster yields, and that is pinned by count, not only
     // by time: a loop that stopped yielding costs a step a few milliseconds
     // here, well inside the step bound. The page over half the sellers against

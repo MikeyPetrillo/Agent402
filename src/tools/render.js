@@ -7,6 +7,7 @@ import { partialFields } from "../partial-answer.js";
 import { buildOpportunities } from "./page-speed-opportunities.js";
 import { limiterKey, perReplica } from "../rate-limit.js";
 import { expandPage, withExpanded, EXPAND_LIMITS } from "./render-expand.js";
+import { capByCeiling } from "../run-ceiling.js";
 
 const NAV_TIMEOUT_MS = 25000;
 const MAX_CONCURRENT = 3;
@@ -237,7 +238,7 @@ async function inSlot(contextOptions, body, { signal, browserKind = "pages" } = 
         timedOut = true;
         const e = new Error("render exceeded the execution deadline"); e.statusCode = 504;
         reject(e);
-      }, EXEC_DEADLINE_MS);
+      }, capByCeiling(EXEC_DEADLINE_MS)); // or the run's own ceiling (src/run-ceiling.js)
     });
     try {
       return await Promise.race([run, deadline]);

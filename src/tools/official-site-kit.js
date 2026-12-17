@@ -193,10 +193,15 @@ function confidenceOf(best, rivals, ask) {
   if (best.strongName && (!placeAsked || best.locationMatch === "city") && !rival) return "high";
   return "medium";
 }
+/** The input checks of official-site, run before payment and before any source is read. */
+function readOfficialSiteInput(input) {
+  const ask = officialSiteInput(input);
+  return { ask };
+}
 
 /** The handler: { site, confidence, reasons, candidates, ... }. */
 export async function findOfficialSite(input) {
-  const ask = officialSiteInput(input);
+  const { ask } = readOfficialSiteInput(input);
   const place = [ask.city, ask.region, ask.country].filter(Boolean).join(" ");
   const dropped = [];
   let urls = ask.candidates;
@@ -286,6 +291,7 @@ export const OFFICIAL_SITE_TOOLS = [
         },
       },
     },
+    validateInput: readOfficialSiteInput,
     handler: (input) => findOfficialSite(input),
   },
 ];

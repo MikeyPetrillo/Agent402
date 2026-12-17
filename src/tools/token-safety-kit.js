@@ -78,6 +78,14 @@ export const FACT_FIELDS = Object.freeze(["honeypot", "cannotSellAll", "cannotBu
   "slippageModifiable", "buyTaxPct", "sellTaxPct", "holderCount", "lpHolderCount", "lpLockedPct", "creatorPct",
   "ownerPct", "fakeToken"]);
 export const TOKEN_SAFETY_SOURCE = "computed here: chain reads (ERC-20 calls, owner and proxy slots, a simulated buy and sell), Sourcify's verified ABI and source, DexScreener pairs";
+/** The input checks of token-safety, run before payment and before any source is read. */
+function readTokenSafetyInput(input) {
+  const address = String(input.address || input.token || input.contract || "").trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw bad("`address` must be a 0x EVM token contract address");
+  const chain = String(input.chain || "base").trim().toLowerCase();
+  if (!CHAINS.includes(chain)) throw bad(`\`chain\` must be one of: ${CHAINS.join(", ")}`);
+  return { address, chain };
+}
 
 export const TOKEN_SAFETY_TOOLS = [
   {
@@ -200,11 +208,9 @@ export const TOKEN_SAFETY_TOOLS = [
         },
       },
     },
+    validateInput: readTokenSafetyInput,
     async handler(input = {}) {
-      const address = String(input.address || input.token || input.contract || "").trim();
-      if (!/^0x[0-9a-fA-F]{40}$/.test(address)) throw bad("`address` must be a 0x EVM token contract address");
-      const chain = String(input.chain || "base").trim().toLowerCase();
-      if (!CHAINS.includes(chain)) throw bad(`\`chain\` must be one of: ${CHAINS.join(", ")}`);
+      const { address, chain } = readTokenSafetyInput(input);
       const g = await readTokenFacts({ chain, address });
       const limits = g.limits.filter((l) => FACT_FIELDS.includes(l.field));
       const { flags, unknown } = tokenFlags(g, g.limits);

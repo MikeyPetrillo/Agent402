@@ -195,7 +195,7 @@ return {1, ''}`;
 // first ({2, ...}): the caller then claims under the ordinary count. The mark
 // is written only with a claim, and is not given back by RELEASE.
 const CLAIM_ATTESTED = `
-if redis.call('EXISTS', KEYS[5]) == 1 then return {2, 'attestation spent'} end
+for i = 5, #KEYS do if redis.call('EXISTS', KEYS[i]) == 1 then return {2, 'attestation spent'} end end
 if redis.call('EXISTS', KEYS[1]) == 1 then return {0, 'wallet already granted'} end
 local micro = tonumber(ARGV[2])
 local usd = tonumber(redis.call('GET', KEYS[2]) or '0')
@@ -477,7 +477,7 @@ export async function claimFirstCallAllowance(req, res, def, { ip = null, synthe
     const v = await linkAttestationOf(req, seams.linkVerify ? { verify: seams.linkVerify } : undefined);
     if (v.state === "verified") {
       const spent = keyOf("fca-aat", v.digest);
-      const ra = await evalBounded(CLAIM_ATTESTED, [allKeys.wallet, allKeys.usd, allKeys.count, allKeys.ipAttested, spent], [token, micro, cfg.dailyMicro, linkIdentityIpPerDay(), DAY_TTL_SECONDS, CLAIM_TTL_SECONDS, AAT_SPENT_TTL_SECONDS]);
+      const ra = await evalBounded(CLAIM_ATTESTED, [allKeys.wallet, allKeys.usd, allKeys.count, allKeys.ipAttested, spent, ...v.former.map((d) => keyOf("fca-aat", d))], [token, micro, cfg.dailyMicro, linkIdentityIpPerDay(), DAY_TTL_SECONDS, CLAIM_TTL_SECONDS, AAT_SPENT_TTL_SECONDS]);
       if (ra.ok && Number(ra.value?.[0]) === 1) { r = ra; keys = { ...keys, ip: allKeys.ipAttested }; attested = true; }
       else if (ra.ok && Number(ra.value?.[0]) === 2) noteLinkAttestation("spent");
     }

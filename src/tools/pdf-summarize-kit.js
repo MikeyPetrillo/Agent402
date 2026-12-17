@@ -14,6 +14,7 @@
 // tool's own price safe, not anything reimplemented here. No second payment
 // happens - the inner call is pure code reuse, not a nested paywall; only
 // this tool's own catalog price is ever charged to the buyer.
+import { httpUrlOf } from "./fetch-guard.js";
 import { pdfToText } from "./pdf.js";
 import { LLM_GATEWAY_TOOLS, TIERS, reasoningProfile } from "./llm-gateway-kit.js";
 import { modelHere } from "../provider-regions.js";
@@ -98,6 +99,11 @@ export function clipForSummary(text) {
     : text;
   return { clipped, overCap };
 }
+/** The input checks of pdf-summarize, run before payment and before any source is read. */
+function readPdfSummarizeInput(i) {
+  const url = need(i, "url");
+  return { url };
+}
 
 export const PDF_SUMMARIZE_TOOLS = [
   {
@@ -107,7 +113,7 @@ export const PDF_SUMMARIZE_TOOLS = [
     category: "web",
     price: "$0.030",
     description:
-      "Fetch a PDF from a URL, extract its text, and return a concise AI-generated summary; the model is told to add nothing beyond the document and can still make mistakes. Body: {\"url\":\"https://…/file.pdf\",\"maxWords\":200?}. Uses the same OpenAI-compatible gateway as /v1/chat/completions internally; the model that actually served is disclosed in the response.",
+      "Fetch a PDF from a URL, extract its text, and return a concise AI-generated summary. Input is cut at about 28,000 characters, and `truncatedInput` says when. The model is told to add nothing beyond the document and can still make mistakes. Body: {\"url\":\"https://…/file.pdf\",\"maxWords\":200?}. Uses the same OpenAI-compatible gateway as /v1/chat/completions internally; the model that actually served is disclosed in the response.",
     tags: ["pdf", "summarize", "summary", "documents", "ai", "text-extraction"],
     discovery: {
       bodyType: "json",
@@ -132,8 +138,9 @@ export const PDF_SUMMARIZE_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); readPdfSummarizeInput(i); },
     handler: async (i) => {
-      const url = need(i, "url");
+      const { url } = readPdfSummarizeInput(i);
       const { text, pages, wordCount, truncated: extractTruncated } = await steps.text(url);
       if (!text || !text.trim()) {
         throw bad('PDF has no extractable text - it may be a scanned image; try an OCR tool first', 422);
@@ -165,6 +172,10 @@ export const PDF_SUMMARIZE_TOOLS = [
         summaryWordCount: summary.split(/\s+/).filter(Boolean).length,
         model: completion.model,
         truncatedInput: extractTruncated || overCap,
+        // Written from a third party's document (src/tools/provenance.js). Not in
+        // the example above: one more field there takes the sample output off
+        // the 402 listing (its byte budget).
+        untrustedContent: true,
       };
     },
   },

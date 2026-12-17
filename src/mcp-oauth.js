@@ -359,7 +359,9 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
   });
   // Set (never stored: a symbol is not serialized) on a document the prune rewrote.
   const REWROTE = Symbol("rewrote");
-  const grantsKind = kind(store, ["codes", "grants", "tokens"], (b, t) => {
+  const grantsKind = kind(store, ["codes", "grants", "tokens", "endedAccounts"], (b, t) => {
+    // Kept past the life of any sign-in that began before it.
+    for (const [k, at] of Object.entries(b.endedAccounts)) if (!(Number(at) + cfg.requestTtlMs() + HOUR_MS > t)) delete b.endedAccounts[k];
     for (const [k, c] of Object.entries(b.codes)) if (!(c.exp > t - 600_000)) delete b.codes[k];
     for (const [k, x] of Object.entries(b.tokens)) if (!(x.exp > t) || !b.grants[x.g] || b.grants[x.g].revokedAt) delete b.tokens[k];
     for (const [k, g] of Object.entries(b.grants)) if (g.revokedAt && t - Date.parse(g.revokedAt) > REVOKED_KEEP_MS) delete b.grants[k];
@@ -542,6 +544,32 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     const ok = await change((b) => { const g = ownRow(b.grants, id); if (!grantOwnedBy(g, e)) return false; keyId = g.keyId || null; return revokeIn(b, id, "owner"); });
     if (ok) { await endedGrant(id, "owner", { keyId }); noteCreditsOps("signInsRevoked"); }
     return Boolean(ok);
+  }
+  // Every grant of one account, whichever of its keys pays, ended by the
+  // operator (POST /__operator/credits/end-access): the access and refresh
+  // tokens stop at once on every server, and a sign-in of that account still
+  // at the consent screen is dropped. One whose approval had already left that
+  // screen meets the mark set here: `endedAccounts` holds when the account's
+  // access ended, in the grants' own document, and the write that makes a grant
+  // refuses a sign-in made at or before it. So the two writes have no gap.
+  // Resolves the count ended; throws when a store does not answer.
+  async function endAllForEmail(email) {
+    const e = normEmail(email);
+    if (!e) return 0;
+    await requests.change((b) => {
+      let n = 0;
+      for (const [rid, r] of Object.entries(b.reqs)) if (r && (r.email === e || r.otp?.email === e)) { delete b.reqs[rid]; n++; }
+      return n ? true : SKIP_UPDATE;
+    });
+    const ended = [];
+    await change((b) => {
+      ended.length = 0;
+      b.endedAccounts[emailMacOf(e)] = now();
+      for (const [id, g] of Object.entries(b.grants)) if (grantOwnedBy(g, e) && revokeIn(b, id, "operator")) ended.push([id, g.keyId || null]);
+      return true;
+    });
+    for (const [id, keyId] of ended) { await endedGrant(id, "operator", { keyId }); noteCreditsOps("signInsRevoked"); }
+    return ended.length;
   }
   // A credits key revoked by its holder (src/credits.js revokeByKey,
   // revokeFor) ends every grant made from it: its access and refresh tokens
@@ -1037,6 +1065,8 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
           });
           if (rr) {
             await change((b) => {
+              const endedAt = Number(ownRow(b.endedAccounts, emailMacOf(r.email)));
+              if (endedAt && !(Number(rr.signedInAt) > endedAt)) return SKIP_UPDATE;
               if (activeFor(b) >= GRANTS_PER_EMAIL) { full = true; return SKIP_UPDATE; }
               b.grants[gid] = { clientId: rr.clientId, clientName: rr.clientName || "An app", emailMac: emailMacOf(r.email), keyId, capUsd: cap, scope: SCOPE, resource: rr.resource, createdAt: new Date(t).toISOString(), lastUsedAt: null, lastNetwork: coarseNetwork(ip) };
               b.codes[digest(code)] = { grantId: gid, clientId: rr.clientId, redirectUri: rr.redirectUri, challenge: rr.challenge, resource: rr.resource, exp: t + cfg.codeTtlMs(), used: false };
@@ -1220,5 +1250,5 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     });
   }
 
-  return { enabled, mount, resolveBearer, grantsForEmail, grantsForKey, revokeForEmail, revokeForKey, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
+  return { enabled, mount, resolveBearer, grantsForEmail, grantsForKey, revokeForEmail, revokeForKey, endAllForEmail, setCapForEmail, _view: view, _mintAccessForTest: () => mint(ACCESS_PREFIX) };
 }

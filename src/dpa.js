@@ -22,7 +22,7 @@ import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-se
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
 
-export const DPA_DATE = "2026-12-16";
+export const DPA_DATE = "2026-12-17";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
 

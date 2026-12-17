@@ -24,6 +24,7 @@ import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { relaysStrangersText } from "./provenance.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 export const INSIDER_MODELS = [...REPORT_SYNTH_MODELS];
@@ -379,3 +380,6 @@ export const INSIDER_TOOLS = [
     handler: makeInsiderHandler("insider-report"),
   },
 ];
+
+// What others wrote (filed names and footnotes) is marked as data (provenance.js).
+relaysStrangersText(INSIDER_TOOLS);

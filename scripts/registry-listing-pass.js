@@ -99,7 +99,12 @@
 // model and generation headers, the decoded payment receipt) and the body up
 // to 20 KB. Request headers are never stored.
 //
-// Retries: one, only on a 503 or 504, and never on a route with a lasting
+// Retries: one, only on a 503 or 504, or on a 402 that says the payment was
+// refused uncharged and a new one is needed (retry: "fresh-authorization",
+// such as a Solana blockhash that expired on the way): the second attempt asks
+// for a new 402 and signs a new payment, under the same per-route and per-run
+// ceilings. A 402 that names a charge, a transfer or a debt is never followed
+// by a second payment. And never on a route with a lasting
 // effect (hasLastingEffect, the route-execute tiers), a report product, or a
 // route priced at $0.25 or more: those get one attempt. A request that threw
 // may have settled, so it is never retried and its record says chargeUnknown.
@@ -107,7 +112,7 @@
 // respond-async and its job followed to the end; a job that ends failed is a
 // failed buy and is never retried. A 400 respond_async_required (refused
 // before payment) is sent once more with the Prefer header its body names; no
-// other 4xx is retried.
+// other 4xx is retried. A route gets two attempts at most, whatever the reasons.
 //
 // Exit: 0 nothing missing, nothing selected, or every selected buy settled
 // (registry ingestion lag is theirs); 1 a selected buy failed; 2 misconfigured
@@ -125,6 +130,7 @@ import { multipartBodyFrom } from "../src/openapi-request.js";
 import { awaitJob, DEFAULT_ASYNC_TIMEOUT_MS } from "../client/async-job.js";
 import { redactJobLinks, slowPreferOf, asyncRefusalPreferOf } from "./lib/slow-route-buy.js";
 import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
+import { wantsFreshPayment } from "./lib/fresh-payment.js";
 import { installPublicLog, forPublicFile } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
@@ -303,6 +309,9 @@ export function oneAttemptOnly(r) {
 
 /** Pure: may a buy that answered `status` be tried once more? */
 export const mayRetry = (r, status) => RETRY_STATUSES.includes(status) && !oneAttemptOnly(r);
+// Did a 402 refuse this payment uncharged and ask for a new one? One rule for
+// every script that buys (scripts/lib/fresh-payment.js).
+export { wantsFreshPayment };
 // A 502 or 504 reaches us through the CDN as 503 with X-Agent402-Original-Status
 // (src/cdn-status-remap.js): the retry rule reads the status the server wrote.
 export const statusAsWritten = (res) => {
@@ -799,6 +808,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
         const named = !prefer && !asyncFallback ? asyncRefusalPreferOf(res.status, bytes?.length ? Buffer.from(bytes).toString("utf8") : "") : null;
         if (attempt < 2 && named) { prefer = named; asyncFallback = true; rec.error = `${rec.error} respond_async_required, retried with Prefer: ${named}`; writeRecords(); continue; }
         if (attempt < 2 && mayRetry(r, rec.status)) { writeRecords(); await sleep(5000); continue; }
+        if (attempt < 2 && !oneAttemptOnly(r) && wantsFreshPayment(res.status, Buffer.from(bytes).toString("utf8"), receipt)) { rec.error = `${rec.error} fresh-authorization, retried with a new payment`; writeRecords(); await sleep(2000); continue; }
         break;
       } catch (e) {
         // A request that threw (a timeout included) may still have settled

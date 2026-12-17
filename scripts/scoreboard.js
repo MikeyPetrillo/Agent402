@@ -75,6 +75,16 @@ const usd = (x) => (x == null ? "n/a" : `$${Number(x).toFixed(2)}`);
 export function markdownOf(sb) {
   const L = [];
   L.push(`# Scoreboard ${sb.week?.from || "?"} to ${sb.week?.to || "?"}`, "", `Generated ${sb.generatedAt}.`, "");
+  const b = sb.buyersByWeek;
+  L.push("## Wallets by week", "");
+  if (b?.weeks?.length) {
+    const labels = Object.keys(b.notes || {});
+    const cell = (c) => `${c.wallets} (${c.repeatWallets} on 2+ days)`;
+    L.push(`| ${["Week of", "Unlabeled", "Checkers", ...labels, "All"].join(" | ")} |`, `|${"---|".repeat(labels.length + 4)}`);
+    for (const w of b.weeks) L.push(`| ${[`${w.week}${w.partial ? " (so far)" : ""}`, cell(w.unlabeled), cell(w.checkers), ...labels.map((l) => cell(w.labels[l])), cell(w)].join(" | ")} |`);
+    if (b.checkersRecorded === false) L.push("", "Checkers are not recorded (BUYER_ORIGIN_SOURCES is not loaded).");
+    L.push("", labels.map((l) => `- ${l}: ${b.notes[l]}`).join("\n"), "");
+  } else L.push("- not measured", "");
   const o = sb.operators;
   L.push("## Buyers", "");
   if (o) {

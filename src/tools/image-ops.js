@@ -212,7 +212,7 @@ export function decodeInChild(view, maxPixels, deadlineMs, { script = IMAGE_CHIL
 
 export async function toBuffer(img, format, quality) {
   const fmt = String(format || "png").toLowerCase();
-  const mime = MIME[fmt];
+  const mime = Object.hasOwn(MIME, fmt) ? MIME[fmt] : null;
   if (!mime) throw bad('format must be "png", "jpeg", or "bmp"');
   const opts = mime === MIME.jpeg ? { quality: Math.min(Math.max(posInt(quality) || 80, 1), 100) } : undefined;
   const buffer = await img.getBuffer(mime, opts);

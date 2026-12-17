@@ -7,6 +7,10 @@
 // count bounds the decoded bytes whatever the filter chain or object type.
 // A decoded buffer is external memory, which a worker's heap limit does not
 // bound: without the count a 1 MB document could inflate gigabytes.
+// pdf.js's image decoders (JPEG, JPEG 2000, JBIG2) allocate from the sizes the
+// image itself declares and never through ensureBuffer, so the count cannot see
+// them, and any stream can name such a filter, a page's content included. Text
+// extraction reads no pixel: skipImageDecoders turns them off in its worker.
 // Loaded only inside the PDF workers and by pdf-offthread.js (the constant).
 
 /** Decoded stream bytes one job may allocate. Real documents use a tiny
@@ -48,4 +52,21 @@ export function capDecodeStreams(proto) {
     return ensureBuffer.call(this, requested);
   };
   return meter;
+}
+
+/** The largest image, in pixels, text extraction lets pdf.js build (a Type 3
+ *  glyph's picture is built while its font is read): four bytes a pixel come
+ *  to the decoded-stream cap. */
+export const PDF_TEXT_IMAGE_MAX_PIXELS = PDF_DECODE_CAP_BYTES / 4;
+
+/** Make pdf.js's image decoder streams (their prototypes) answer no bytes
+ *  instead of decoding. A picture's pixels hold no text, so the text read is
+ *  the same; a missing class is refused, never left decoding uncounted. */
+export function skipImageDecoders(protos) {
+  for (const proto of protos) {
+    if (!proto || typeof proto.decodeImage !== "function") throw new Error("PDF decode cap: no image decoder to turn off");
+    const none = function () { this.buffer = new Uint8Array(0); this.bufferLength = 0; this.eof = true; return this.buffer; };
+    proto.decodeImage = none;
+    proto.readBlock = none;
+  }
 }

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (41 scripts, one process each)
+# @step 1: Offline suites (43 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -33,6 +33,10 @@ t node scripts/test-sponsored-listing-serve.js
 t node scripts/test-sponsored-credits-serve.js
 # Sponsored credits budget on a disputed key: settled by the dispute, never booked or kept owed; refunded or disabled keys stay owed (real credits store, offline)
 t node scripts/test-sponsored-disputed-budget.js
+# Seller ads, offline (stub Stripe, stub site, moved clock): order to end; refused before payment; a payment decided once; a full board and a late payment; refunds of unused days, sent again, booked owed; pause, switch, dispute, daily check, retention; hostile words
+t node scripts/test-seller-ads.js
+# Seller ads, booted (stub Stripe, seller site and sanctions list): off is byte-identical with a paid ad in the store; on, order, proof, checkout, double webhook, one labeled ad after unchanged results on every surface, link, private page, operator pause and refund
+t node scripts/test-seller-ads-serve.js
 # Seller lookup on /api/find, /.well-known/search, catalog.find and catalog.search: a seller's name, host or payTo gets a seller block (listed or not, verdict link, how to list) and records no wish; tool queries unchanged (offline + booted)
 t node scripts/test-seller-lookup.js
 # /openapi.json coverage (every CATALOG tool has a path + operationId + x-price)

@@ -290,6 +290,28 @@ export function vwap(candles) {
 
 const last = (arr) => (arr.length ? arr[arr.length - 1] : null);
 const tail = (arr, n) => arr.slice(Math.max(0, arr.length - n));
+/** The input checks of crypto-market-pulse, run before payment and before any source is read. */
+function readCryptoMarketPulseInput(i) {
+  const limit = takeInt(i.limit, "limit", 10, 1, 20);
+  let minVol = 1_000_000;
+  if (i.minVolumeUsd != null && i.minVolumeUsd !== "") {
+    const n = Number(i.minVolumeUsd);
+    if (!Number.isFinite(n) || n < 0) throw bad('"minVolumeUsd" must be a number >= 0');
+    minVol = n;
+  }
+  return { limit, minVol };
+}
+/** The input checks of crypto-indicators, run before payment and before any source is read. */
+function readCryptoIndicatorsInput(i) {
+  takeCoinInput(i.coin);
+  const limit = takeInt(i.limit, "limit", 200, 2, MAX_CANDLES);
+  const points = takeInt(i.points, "points", 20, 1, MAX_POINTS);
+  const ohlcvN = takeInt(i.ohlcv, "ohlcv", 0, 0, MAX_POINTS);
+  const interval = i.interval == null || i.interval === "" ? "1h" : String(i.interval);
+  if (!Object.hasOwn(INTERVALS, interval)) throw bad(`"interval" must be one of ${Object.keys(INTERVALS).join(" ")}`);
+  const want = new Set(takeList(i.indicators, "indicators", INDICATOR_IDS, INDICATOR_IDS.length) || INDICATOR_IDS);
+  return { limit, points, ohlcvN, interval, want };
+}
 
 // --- Tools ----------------------------------------------------------------
 const CRYPTO_SIGNALS_TOOLS_RAW = [
@@ -345,13 +367,9 @@ const CRYPTO_SIGNALS_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readCryptoIndicatorsInput,
     handler: async (i = {}) => {
-      const limit = takeInt(i.limit, "limit", 200, 2, MAX_CANDLES);
-      const points = takeInt(i.points, "points", 20, 1, MAX_POINTS);
-      const ohlcvN = takeInt(i.ohlcv, "ohlcv", 0, 0, MAX_POINTS);
-      const interval = i.interval == null || i.interval === "" ? "1h" : String(i.interval);
-      if (!INTERVALS[interval]) throw bad(`"interval" must be one of ${Object.keys(INTERVALS).join(" ")}`);
-      const want = new Set(takeList(i.indicators, "indicators", INDICATOR_IDS, INDICATOR_IDS.length) || INDICATOR_IDS);
+      const { limit, points, ohlcvN, interval, want } = readCryptoIndicatorsInput(i);
       const coin = await resolveCoin(i.coin);
       const endTime = Date.now();
       const startTime = endTime - limit * INTERVALS[interval];
@@ -408,14 +426,9 @@ const CRYPTO_SIGNALS_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readCryptoMarketPulseInput,
     handler: async (i = {}) => {
-      const limit = takeInt(i.limit, "limit", 10, 1, 20);
-      let minVol = 1_000_000;
-      if (i.minVolumeUsd != null && i.minVolumeUsd !== "") {
-        const n = Number(i.minVolumeUsd);
-        if (!Number.isFinite(n) || n < 0) throw bad('"minVolumeUsd" must be a number >= 0');
-        minVol = n;
-      }
+      const { limit, minVol } = readCryptoMarketPulseInput(i);
       const rows = await perpMarkets();
       return { source: "hyperliquid", ...marketPulse(rows, { limit, minVolumeUsd: minVol }), fetchedAt: nowIso() };
     },

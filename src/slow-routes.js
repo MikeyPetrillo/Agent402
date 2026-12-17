@@ -39,10 +39,11 @@ export { SLOW_ADVISE_SECONDS };
 // Typical run, seconds, from measured settled runs (tool_call latency, 60 days
 // to 2026-09-28; see src/evm-validity.js): the report composites finished in
 // 38 to 139 s (midpoint 90), image-gen-premium in 35 to 46 s, and v1-videos
-// generates in about 40 s. A slow route not listed here has no measured
+// generates in about 40 s
+// (its lower-priced 480p clip in 25 to 36 s, six runs on 2026-12-17). A slow route not listed here has no measured
 // typical run, and its progress estimate uses half its budget.
 const TYPICAL_REPORT_SECONDS = 90;
-const TYPICAL_SECONDS = Object.freeze({ "v1-videos": 40, "v1-videos-clip": 40, "image-gen-premium": 40 });
+const TYPICAL_SECONDS = Object.freeze({ "v1-videos": 40, "v1-videos-clip": 40, "v1-videos-clip-lite": 30, "image-gen-premium": 40 });
 // Composites whose typical run is not covered by the report measurement.
 const NO_TYPICAL = new Set(["decide-execute", "image-animate", "image-animate-clip"]);
 

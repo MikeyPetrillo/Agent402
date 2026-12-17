@@ -43,13 +43,16 @@ LLC: credit the entity, never a personal name.
   rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
   a round nobody answers changes nothing; word `railWatch` on `/api/gateway-status` (`.claude/rules/payments.md`).
 - `src/rail-validity.js`, `src/run-window-ceiling.js`, `src/connector-run-limits.js`, `src/run-limits.js`: a paid run
-  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: 45 s from arrival;
+  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: what its blockhash has left, read by `src/svm-blockhash-life.js`, else 45 s from arrival;
   Algorand: its lastValid round) presents its expiry as the run's window, and one that cannot cover the route's
   fixed run plus settlement is answered the route's own 402 (`payment_expires_before_run`) before the handler,
   uncharged and counted by nobody; a Tempo pull transaction's `validBefore` is read the same way in the Tempo
   gate. The connector's replay names its deadline (`X-Agent402-Via-Deadline`, beside a genuine marker only).
   The dispatcher runs a handler with a presented window under a run's ceiling at it (none otherwise, so a
-  direct EVM call is unchanged). Every paid route whose run can pass the connector's wait is a long call,
+  direct EVM call is unchanged). A payment's expiry binds only while its money is still to be taken:
+  `paymentExpiryBinds` (`src/settle-first.js`) is the one answer every reader of it asks, and a payment settled first,
+  its free resend or one final before the handler meets no expiry rule; a caller's own deadline
+  (`presentRunWindow(..., { caller: true })`) stands either way. Every paid route whose run can pass the connector's wait is a long call,
   window bound, or held to a run limit inside it (`scripts/test-connector-run-limits.js`); the loopback
   dispatcher's waits are derived from the task run bound (`AGENT402_MCP_TASK_RUN_MS`, default 360 s) plus
   the credits jobs' extra and a margin.
@@ -73,7 +76,7 @@ LLC: credit the entity, never a personal name.
   serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
   `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
 - `src/seller-eye.js`: each seller's `?seller=` record against the documents the crawl holds (`sellerEyeEvidence`, no seller request), sliced on the shared turn; counts on `/__operator/seller-eye.json`, word `sellerEye` (`SELLER_EYE=off`, `SELLER_EYE_RULES_OFF`).
-- `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
+- `src/find.js` (`/api/find`, the one ranking every search surface reads: words joined with meaning, `src/find-meaning.js`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
 - `src/tools/route-execute.js`: route-and-execute, buys from proven external sellers per chain
@@ -131,6 +134,10 @@ LLC: credit the entity, never a personal name.
   token bound to the x402 EVM exact payer and the served input, quoted under list above worst-case cost;
   `.claude/rules/payments.md`), `src/tools/video-join-kit.js` (`video-join`: clips joined by stream copy with no
   video decoder, optional voiceover and captions; `.claude/rules/media.md`).
+- `src/seller-ads.js` (seller ads, off unless `SELLER_ADS=on`: an outside seller buys one labeled ad for its own service by
+  card, at most `SELLER_ADS_MAX` (5) at once, `SELLER_ADS_FILE` without a state database; checks in
+  `src/seller-ads-rules.js`, every text in `src/seller-ads-copy.js`, routes in `src/seller-ads-routes.js`;
+  `.claude/rules/payments.md`).
 - `src/link-identity.js` (Link agent identity as a perk, off unless `LINK_IDENTITY_PERK=on`: a verified
   Link agent attestation token in `Authorization: PrivateToken` claims the first-call allowance under its
   own per-address count, `LINK_IDENTITY_IP_PER_DAY` (default 10); taken off the request before any payment gate, used
@@ -159,6 +166,7 @@ LLC: credit the entity, never a personal name.
   paid attempt, kept 90 days, read on `/__operator/refusals.json`; `.claude/rules/ops.md`).
 - `src/operator-access-record.js` (operator sign-ins, live sessions' sign-outs, wrong credentials and writes, by a
   keyed client digest, kept 90 days, read on `/__operator/access-record.json`; `.claude/rules/ops.md`),
+  `src/operator-sign-in-watch.js` (the page on an operator credential used from somewhere new; `.claude/rules/ops.md`),
   `src/operator-attempt-limits.js` (the wrong-credential budgets per address, tighter while guessing is elevated),
   `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL),
   `src/url-input-cap.js` (a URL past 8,192 characters in a URL-named field is the caller's 400, field named,
@@ -287,6 +295,10 @@ LLC: credit the entity, never a personal name.
   never changes its answer shape in place: its example's fields are pinned in `scripts/repeat-use-shapes.json`
   (`scripts/test-repeat-use-shapes.js`) and a change ships as a new versioned route; its 402 lists Base then
   Solana first; `repeat-use-check.yml` buys each once a day and pages on a degraded answer.
+- A protected tool is not changed in place: price up, a field, input or route gone or retyped, or payment moved before
+  the work ships as a new version beside the old route. The list is private (`PROTECTED_TOOLS_FILE` or
+  `PROTECTED_TOOLS_JSON`), never committed, and no public text or CI log names a tool on it;
+  `scripts/test-protected-tools.js` compares with main and prints a count in CI, the names only when run locally.
 - A tool is `{ route, name, slug, category, price, description, tags, discovery:{inputSchema,
   input/example}, handler }`. `handler(input)` returns JSON or throws an `Error` with
   `.statusCode`.
@@ -600,6 +612,11 @@ registered no token opens a browser session (header automation unchanged); enrol
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `listing-rank-record.yml` records daily where our routes come back for twenty buyer queries (`scripts/bazaar-rank-record.js`), sealed under the Actions secret `BAZAAR_RANK_RECORD_KEY`
+  (cache and 90-day artifact; `--read` opens it locally), never in a log, an issue or a file here. One issue opens
+  while a query we stood in the top five for is absent two days running, another while a search is unread three days in
+  a row; a failed read is never a drop. The second search is read only with its address in the Actions secret
+  `RANK_SECOND_SEARCH_URL` (unset by default): set it only once that service's terms or written permission allow it.
 - `outside-graders.yml` reads weekly what each outside grader in the Actions secret `OUTSIDE_GRADERS_JSON`
   (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
   twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
@@ -830,7 +847,7 @@ answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inpu
 `BATCH_DISCOUNT_MIN_ITEMS` (default 10) inputs is quoted `BATCH_DISCOUNT_BPS` (default 1000) off each input, except a slug in
 `REFERRAL_SLUGS`, which is batched at list price.
 `X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
-operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
+operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, and its date moves to the day the switch was turned on, `src/legal-switch-days.js`).
 `EVM_VALIDITY_FLOOR` (`src/evm-validity.js`; unset = `enforce`, a FREE_MODE server `log`) refuses, 422 before the run
 and uncharged, an EVM authorization signed too short for a route's measured run; `log` only logs it, `off` skips it.
 The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.

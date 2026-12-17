@@ -68,7 +68,7 @@ function installUpstreams() {
     if (host === "api.search.brave.com" && path.startsWith("/res/v1/web/search")) { reply(200, { web: { results: [{ title: "x402", url: "https://www.x402.org/", description: "An open standard" }] } }); return true; }
     if (host === "api.typesafe.ai") {
       const answers = Object.fromEntries(Object.keys(j?.questions || {}).map((id) => [id, { type: "noul", noul: 0.8 }]));
-      reply(200, { model: "jev-1.14.0", answers, usage: { input_tokens: 10, output_tokens: 1 } }); return true;
+      reply(200, { model: "jev-1.16.0", answers, usage: { input_tokens: 10, output_tokens: 1 } }); return true;
     }
     return false;
   };
@@ -414,6 +414,112 @@ try {
     `image-gen: with the daily ceiling reached, the next run is refused 503 before any settle call, and nothing is owed (${rb.status} ${orderOf(b, from)})`);
 } finally {
   await rig.stop();
+}
+
+// =============================================================================
+// boot G: a payment's own expiry bounds a run only while its money is still to
+// be taken (src/settle-first.js paymentExpiryBinds). The server counts a 13 s
+// Solana life, so its window ends a run's upstream work after about 3 s, and
+// its clock can be moved past an authorization's expiry
+// (scripts/lib/payment-life-preload.js).
+// =============================================================================
+{
+  const LIFE = { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import ./scripts/lib/payment-life-preload.js`.trim(), TEST_SVM_LIFE_SECONDS: "13" };
+  const SLOW_MS = 5_000; // past the 3 s window, inside every route's own timeout
+  const RESEARCH = { method: "POST", path: "/v1/research", body: { query: "How do agents pay per request over HTTP?" } };
+  const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
+  const SLOW_ROUTES = [["chat", CHAT], ["image-gen", ROUTES.find((x) => x.slug === "image-gen").route], ["tts-lite", ROUTES.find((x) => x.slug === "tts-lite").route]];
+  let slowMs = 0;
+  /** The stub upstreams of this boot: every model call waits `slowMs` first; a report's calls are answered. */
+  const install = () => {
+    installUpstreams();
+    const shared = rig.st.llmHook;
+    rig.st.llmHook = async (c) => {
+      if (slowMs) await sleep(slowMs);
+      if (failing.has("llm") || !/chat\/completions/.test(c.path)) return shared(c);
+      const msg = (content, extra = {}) => { c.reply(200, { id: "gen-g", object: "chat.completion", created: 1, model: c.j.model || "x", choices: [{ index: 0, message: { role: "assistant", content, ...extra }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5, cost: 0.001 } }); return true; };
+      if (c.j.response_format?.type === "json_object") return msg(JSON.stringify({ sub_questions: ["What is x402?", "How is a payment settled?", "Who verifies it?"], outline: ["Overview"] }));
+      if (Array.isArray(c.j.plugins) && c.j.plugins.some((p) => p?.id === "web")) {
+        const n = Math.floor(Math.random() * 1e9);
+        return msg("x402 carries a signed payment in an HTTP header [1].", { annotations: [1, 2].map((k) => ({ type: "url_citation", url_citation: { url: `https://127.0.0.1/source-${n}-${k}`, title: `Source ${n}-${k}`, content: "x402 carries a signed payment in an HTTP header and a facilitator settles it." } })) });
+      }
+      return msg("Agents pay per request by sending a signed payment in an HTTP header, which a facilitator settles [1].");
+    };
+  };
+  const fundedSvm = async (route) => { const w = await rig.wallet("svm"); rig.fund(w, (await rig.priceOf(w, route)) * 10n); return w; };
+
+  rig = await bootPaidWires({ label: "settle-first-routes-g", env: () => ({ ...ENV, ...LIFE, GATEWAY_SETTLE_FIRST: "always" }) });
+  install();
+  try {
+    // A Solana payment settled before the run: the blockhash window is over
+    // long before the upstream answers, and the call still completes.
+    slowMs = SLOW_MS;
+    for (const [name, route] of SLOW_ROUTES) {
+      const w = await fundedSvm(route);
+      const from = mark(), r = await rig.pay(w, route);
+      await ok(r.status === 200 && orderOf(w, from) === "settle-first" && rig.outcomesOf(w).settled === 1,
+        `${name}: a Solana payment settled before the run completes past its blockhash window, charged once (${r.status} ${orderOf(w, from)} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
+    }
+    slowMs = 0;
+    // The free retry: the payment settled, the run failed, and the same
+    // authorization comes back after it expired.
+    const owed = [];
+    for (const [name, route, slug, good] of [["research", RESEARCH, "research", (j) => typeof j?.report === "string"], ["chat", CHAT, "v1-chat", (j) => Array.isArray(j?.choices)]]) {
+      const w = await fresh(route, 4);
+      const cred = await rig.credentialFor(w, route, { validForSeconds: 290 });
+      failing.add("llm");
+      const failed = await rig.send(route, cred);
+      failing.delete("llm");
+      const row = await refundOf((x) => x.payer === w.address.toLowerCase() && x.slug === slug);
+      await ok(failed.status >= 500 && rig.outcomesOf(w).settled === 1 && row?.status === "owed" && !/not charged|nothing was charged/i.test(failed.text), `${name}: setup, the payment settled and its run failed (${failed.status} ${row?.status})`);
+      owed.push({ name, route, slug, good, w, cred });
+    }
+    rig.child.kill("SIGUSR2");
+    await waitUntil(() => rig.log().includes("[payment-life-preload] clock moved"), { deadlineMs: 10_000, stepMs: 20 });
+    for (const { name, route, slug, good, w, cred } of owed) {
+      const again = await rig.send(route, cred);
+      await ok(again.status === 200 && good(again.json) && rig.outcomesOf(w).attempts === 1,
+        `${name}: the same payment sent again after its authorization expired is served free, with no second settle call (${again.status} ${JSON.stringify(rig.outcomesOf(w))} ${again.status !== 200 ? again.text.slice(0, 300) : ""})`);
+      const closed = await refundOf((x) => x.payer === w.address.toLowerCase() && x.slug === slug && x.status === "void");
+      await ok(!!closed, `${name}: the served retry voids the debt`);
+    }
+  } finally {
+    slowMs = 0; failing.clear();
+    await rig.stop();
+  }
+
+  // Controls, settle first off: the money is still to be taken after the run,
+  // so the same payments are held to their expiry and charged nothing.
+  rig = await bootPaidWires({ label: "settle-first-routes-h", env: () => ({ ...ENV, ...LIFE, GATEWAY_SETTLE_FIRST: "off" }) });
+  install();
+  try {
+    slowMs = SLOW_MS;
+    for (const [name, route] of SLOW_ROUTES) {
+      const w = await fundedSvm(route);
+      const r = await rig.pay(w, route);
+      await ok(r.status >= 500 && rig.outcomesOf(w).attempts === 0, `control, ${name}: an unsettled Solana payment's run is ended by its window, uncharged (${r.status})`);
+    }
+    slowMs = 0;
+    const w = await fresh(RESEARCH, 4);
+    const from = mark();
+    const short = await rig.pay(w, RESEARCH, { validForSeconds: 100 });
+    await ok(short.status === 422 && /expires too soon/.test(short.json?.error || "") && orderOf(w, from) === "nothing" && rig.outcomesOf(w).attempts === 0,
+      `control, research: an unsettled authorization too short for the run is refused before it, uncharged (${short.status} ${orderOf(w, from)})`);
+    // The routes served outside the kit dispatcher take the same rules: an
+    // Algorand payment with two rounds of life left is answered the route's own 402.
+    const EXTRACT = { method: "POST", path: "/api/extract", body: { url: "http://127.0.0.1:9/" } };
+    const a = await rig.wallet("avm");
+    rig.fund(a, 10n ** 12n);
+    const open = await rig.pay(a, EXTRACT);
+    await ok(open.status === 400, `control, extract: an Algorand payment whose remaining life cannot be read reaches the handler (${open.status})`);
+    rig.st.algodRound = 1998;
+    const late = await rig.pay(a, EXTRACT);
+    await ok(late.status === 402 && late.json?.reason === "payment_expires_before_run" && late.json?.charged === false && !!late.headers.get("payment-required") && rig.outcomesOf(a).attempts === 0,
+      `extract: an Algorand payment about to expire is answered the route's own 402 before the run, uncharged (${late.status} ${late.text.slice(0, 160)})`);
+  } finally {
+    slowMs = 0;
+    await rig.stop();
+  }
 }
 
 console.log(`\n${pass} passed, 0 failed`);

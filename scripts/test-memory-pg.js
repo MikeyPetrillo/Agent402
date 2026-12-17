@@ -272,6 +272,16 @@ try {
   ok(casNul.swapped !== false && JSON.stringify((await m.memoryGet(C, "rt")).value) === JSON.stringify({ n: "\u0000" }), "cas to a value holding U+0000 stores it exactly");
   await m.remember(C, "a note", { t: "\u0000" }).then(() => ok(true, "remember with meta holding U+0000 is accepted"), (e) => ok(false, `remember with meta holding U+0000 is accepted (${e.statusCode} ${e.message})`));
 
+  // A note's meta is capped on this store too; one kept before the cap is read whole.
+  {
+    const D = "0x" + "d4".repeat(20), big = "z".repeat(m.MAX_DOC_META_BYTES);
+    await rejects("remember with meta past the cap is refused (400)", () => m.remember(D, "a capped note", { t: big }), 400);
+    ok((await m.recall(D, "capped note", 5)).results.length === 0, "and nothing was stored for it");
+    const kept = await m.remember(D, "a capped note", { t: "small" });
+    await sdb.stateQuery(`UPDATE ${sdb.stateDbSchema()}.memory_docs SET meta = $1 WHERE ns = $2 AND id = $3`, [JSON.stringify({ t: big + big }), D, kept.id]);
+    ok((await m.recall(D, "capped note", 5)).results[0].meta.t.length === big.length * 2, "a note kept before the cap is read whole");
+  }
+
   // ---- 8) a second boot: no re-import, and both processes see each other -------
   // Add a row to the SQLite file AFTER the import; a second boot must not pick it up.
   const w2 = new Database(DB_FILE);

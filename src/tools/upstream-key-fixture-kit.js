@@ -10,6 +10,7 @@
 // buyer's key when its request carried one the gate applied, else with the
 // stand-in for a server's own key (the UPSTREAM_KEY_FIXTURE_OWN_KEY seam), so
 // a suite can prove the two are never sent together.
+import { capByCeiling } from "../run-ceiling.js";
 import { testSeam, testSeamOn } from "../test-seams.js";
 import { upstreamKeyFor, runWithUpstreamKey, upstreamKeyRefusedError, upstreamKeySentence, UPSTREAM_KEY_FIXTURE_SLUG, UPSTREAM_KEY_FIXTURE_HOST } from "../upstream-key.js";
 
@@ -21,7 +22,7 @@ async function readItem(item, buyerKey) {
   const own = testSeam("UPSTREAM_KEY_FIXTURE_OWN_KEY");
   if (buyerKey) headers.Authorization = `Bearer ${buyerKey}`;
   else if (own) headers.Authorization = `Bearer ${own}`;
-  const res = await fetch(`https://${UPSTREAM_KEY_FIXTURE_HOST}/items/${item}`, { headers, redirect: "error", signal: AbortSignal.timeout(10_000) });
+  const res = await fetch(`https://${UPSTREAM_KEY_FIXTURE_HOST}/items/${item}`, { headers, redirect: "error", signal: AbortSignal.timeout(capByCeiling(10_000)) });
   if (buyerKey && (res.status === 401 || res.status === 403)) throw upstreamKeyRefusedError(res.status, "Fixture upstream");
   if (res.status === 404) throw bad(`Item ${item} not found`, 404);
   if (!res.ok) throw bad(`Fixture upstream answered ${res.status}`, 502);

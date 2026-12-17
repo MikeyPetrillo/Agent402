@@ -653,7 +653,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   Redis command and `replayStore` reads `pending` until the next retry pass, so each carries a
   second word, `alert`, that reads `sustained` once the first has held ten minutes without a break
   (`SHARED_LIMITS_ALERT_AFTER_MS`, `REPLAY_STORE_ALERT_AFTER_MS`; kept in process memory, so a
-  restart starts the count again). The status Worker and `heartbeat.yml` page on `sustained`
+  restart starts the count again). `sharedLimits.alert` also reads `sustained` while failures recur: 1% of the last
+  hour's commands, at least 100, in two separate spells (`createFailureWindow`); one restart of the store is one spell.
+  A crawl cycle's prefetch reads at most `PREFETCH_CONCURRENCY` origins at once (`src/seller-load.js`). The status Worker and `heartbeat.yml` page on `sustained`
   ("Scheduled check needs review: shared-limits-store", "Scheduled check needs review: replay-store-marks") and close when
   the first word reads healthy (`on` or `memory`; `ok`); the alert word inside its grace period
   does neither. `gatewayBalance` reads `withdraw` from the read that reaches
@@ -682,11 +684,14 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   connector's loopback, a client package by its User-Agent product token, or HTTP) in the
   ledger's `via` column; `/__operator/cohorts.json` lists wallets past a per-day distinct-tool
   (`COHORT_TOOLS_PER_DAY`) or per-hour call (`COHORT_CALLS_PER_HOUR`, default 300) threshold.
+- **Wallets by week:** `/__operator/scoreboard.json` `buyersByWeek` (`walletsByWeek`) counts each week's paying wallets in
+  all and per label. The label rules are the private setting `WALLET_LABEL_RULES` (`src/wallet-labels.js`; unset labels
+  nothing); never state a rule, a threshold or a figure in the repo. Operator only (`scripts/test-wallet-labels.js`).
 - **Buyer origin:** while `BUYER_ORIGIN_SOURCES` loads (`src/buyer-origin.js`: a JSON array of at
   most 20 `{label, hosts, userAgents}`, checked at boot, one log line with the count or the reason;
   the labels and hosts live only in the variable), a usdc or credits sale keeps one label in the
   ledger's `buyer_origin` column, from its Referer or Origin host or its User-Agent (first source
-  first), else `direct`; never a header. `/__operator/sales-by-origin.json` (`originOfSaleRow`)
+  first), else `checker` for a User-Agent that says it checks services (`isCheckerUa`), else `direct`; never a header. `/__operator/sales-by-origin.json` (`originOfSaleRow`)
   counts outside sales per origin: `marketplace` and `aws` from the rail (`saleSourceOf`),
   `connector` from the `via` path (`mcp`, `x402-mcp`), then the label, NULL read `unrecorded`;
   those four words and `direct` are refused as configured labels (`scripts/test-buyer-origin.js`).
@@ -890,6 +895,15 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   then fails on that table's column count, so `POST /__operator/sale-repeats/apply` errors (the
   transaction rolls back and moves nothing) until the newer build is back or `sales_repeats` gets
   the same columns. The current correction names its column list, so it is safe either way.
+- **Scheduled checks** (`scheduled-checks.yml`, `scripts/scheduled-checks.js`, the table `scripts/scheduled-checks.json`):
+  GitHub starts a schedule hours late or never, so a workflow with a `schedule:` must have a row in the table (the
+  suite refuses one without). The catch-up rides the completion of the other workflows, starts each check past its
+  window with the inputs that make the run the scheduled one, and pages `scheduled-runs` when one stays without a run
+  12 hours past it. The status Worker pages `scheduled-runs-clock` when the catch-up itself has not succeeded for 12
+  hours. A step that reads `github.event_name == 'schedule'` also reads `inputs.scheduled`
+  (`scripts/test-scheduled-checks.js`). A row for a workflow that holds a wallet key says `spends`, one that can restart
+  production says `restarts`: the catch-up starts either at most once a window, whatever became of that run. A tick
+  within 30 minutes of a full one reads nothing.
 - **402 Index sync** (`index402-sync.yml`, daily and on dispatch; `scripts/index402-sync.js`): reprices
   our listings there to the live catalog, gives a listing whose description states a chain count the
   catalog's own description, and plans the removal of the listings we submitted (`source:
@@ -911,6 +925,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
 - **Purchase records** ride the same daily pass and always apply (like the refusal records; the periods /privacy prints): a credits key's record is reduced three years after its last activity (amounts, dates, billing country and state, tax status; no email, digest, card, customer, postal code, tax ID or history) and the reduced record deleted at seven, never one with a balance, a hold, a refund or dispute undecided, nor within five years of an unclaimed-property remit (`src/credits.js` RETENTION); a card report record is deleted seven years after the purchase, never one whose refund is owed (`src/human-checkout.js` `pruneRetention`). Both answer `{ due, reduced?, removed }` under `parts.creditKeys` / `parts.cardReports` on `/__operator/ledger-retention.json` (`scripts/test-purchase-record-retention.js`, `scripts/test-ledger-retention-pg.js`).
 - **Payment refusal record** (`src/payment-refusals.js`, read on `/__operator/refusals.json` with `payer`, `slug`, `reason`, `since`, `limit`): each refused paid attempt (a credential answered 402 by any gate, or a 4xx a gate marked with `markPaymentRefusal`, `src/refusal-mark.js`; the hook is registered before every payment gate, one record per request), one row per UTC day and payer, reason, slug, route class, rail, network and status with a count; the payer only from `verifiedPayerOf`, never the unverified header; an x402 header that did not decode (`malformed-header`) adds `headerShape` and `headerLength`, two words from the closed sets in `src/payment-header-shape.js` (never the header or any part of it), and each shape is its own row; at most 2,000 new rows a process a day, the rest in the day's overflow row; written behind (records table, or `PAYMENT_REFUSALS_FILE`); the retention pass always deletes rows past 90 days, the period /privacy prints (`scripts/test-payment-refusals.js`, `scripts/test-payment-refusals-gates.js`, `scripts/test-payment-refusals-pg.js`).
 - **Operator access record** (`src/operator-access-record.js`, read on `/__operator/access-record.json` with `kind`, `since`, `limit`): every wrong operator credential (header token, Bearer, session cookie, sign-in form, a write's header token), sign-in, sign-out and authenticated operator write, one row per UTC day, kind, keyed client digest (never the address) and, for a write, method and path (never the query or body), with a count; never a token or session id. Counted in memory (at most 500 unwritten rows, then the day's overflow row), folded into the `operator-access` state document every `OPERATOR_ACCESS_FLUSH_MS` (15 s) and at the drain (`OPERATOR_ACCESS_FILE` without a state database); at most 5,000 rows, oldest failure rows shed first; rows past 90 days deleted at each fold and by a daily pass, the period /privacy prints (`scripts/test-operator-access-record.js`).
+- **Operator sign-in watch** (`src/operator-sign-in-watch.js`; word `operatorSignIn` on `/api/gateway-status`, operator and status probe only; events as `unexpected` on `/__operator/access-record.json`): `unexpected` for 24 hours after a person's credential (the shared token, a passkey, an actor with `session`) is used for the first time in 90 days, from a country it was never used from, or, for a token typed at the sign-in form, from a new network (IPv4 /16, IPv6 /32). An automation's token never raises one; the first run takes the access record as known. `operatorGuessing` (same readers) reads `burst` for an hour after ten wrong credentials from one address, an expired session cookie not counted. Both page the operator by mail only (`sendOperatorNotice`, to the security mailbox, from our own site; one mail an event across containers, a failed send retried by the next status read), never by a public issue or workflow log, which would tell a thief it was noticed (`OPERATOR_SIGN_IN_WATCH_FILE` without a state database; `scripts/test-operator-sign-in-watch.js`).
+- **Signing halt** (`SIGNING_HALTED`, `src/signing-halt.js`): stops every signer and payer this deployment controls, listed in `scripts/lib/signing-paths.js` with the functions that read it; a new key load or signature in `src/`, `facilitator/`, `services/`, `worker/` or `workers/` fails `scripts/test-signing-halt.js` until it has a row. Our own relayers and Stellar facilitator refuse at verify, before the run; `refunds/update` refuses a `claim` (503) so no refund run signs. Outside facilitators go on settling sales.
+- **Ending one buyer's access** (`POST /__operator/credits/end-access`, `{ keyId }` or `{ email }`): every connector grant and balance page session of the account on every key, its half-made sign-ins and mailed codes and links; keys and balance untouched; kept in the sign-in record as `account-access-ended` with the operator credential's name (`scripts/test-session-revocation.js`).
 - **Operator credential budgets** (`src/operator-attempt-limits.js`, enforced in `src/server/operator-auth.js`): wrong credentials per address `OPERATOR_ATTEMPT_PER_MIN`/`_PER_HOUR` (10/60); while the service-wide hour count is at or over `OPERATOR_AUTH_FAIL_ALERT` (the pager's `elevated`), also `OPERATOR_ATTEMPT_ELEVATED_PER_MIN`/`_PER_HOUR` (2/5). Only a wrong credential spends either; a correct sign-in at the sign-in form clears the address. An operator route given a credential from an address past its budget answers exactly as an unknown operator path does (the 404, no Retry-After), without evaluating it; only the sign-in form, a public page, answers its own 429 with Retry-After. Every credential's repeated-wrong bound and its correct-caller control: `scripts/test-repeated-signins.js`.
 
 ## Operator records without a state database

@@ -497,13 +497,13 @@ const SKILL_PACKS_ALL = [
     slug: "content-extraction",
     title: "Content extraction",
     tagline:
-      "Turn arbitrary URLs and PDFs into clean structured text: articles, page metadata, PDF pages, OCR'd images, browser-rendered SPAs.",
+      "Turn a URL or PDF link into clean structured text, one address a call: articles, page metadata, PDF pages, OCR'd images, browser-rendered SPAs.",
     useCase:
-      "Building a RAG corpus, a daily newsletter from a list of source URLs, or extracting a table from a scanned PDF.",
+      "Building a RAG corpus or a daily newsletter, one call per source URL, or extracting a table from a scanned PDF.",
     promptArgs: [
       // The substitute was the prose "these 10 URLs", which is not a URL, so
       // every step failed on the example we publish.
-      { name: "urls", description: "Newline- or comma-separated list of URLs / PDF links to ingest", required: false, substitute: `${FIXTURE_BASE}/` },
+      { name: "urls", description: "The URL or PDF link to ingest, one per call. Of a list, the first is read and the rest are named in notRead", required: false, substitute: `${FIXTURE_BASE}/` },
     ],
     toolSlugs: [
       "extract",
@@ -522,7 +522,7 @@ const SKILL_PACKS_ALL = [
       "Pipeline: render → extract → embed for a robust ingest path that handles client-rendered sites without breaking.",
     ],
     claudePrompt:
-      "Ingest https://agent402.tools/ (and any other URLs you have) into clean markdown using Agent402. For each: try extract first; if it returns no body, fall back to render→extract; for any PDF URL, use pdf-to-markdown. Return one markdown blob per URL with the source URL as the H1.",
+      "Ingest https://agent402.tools/ into clean markdown using Agent402, one call per URL when you have more. For each: try extract first; if it returns no body, fall back to render→extract; for any PDF URL, use pdf-to-markdown. Return one markdown blob per URL with the source URL as the H1.",
   },
   {
     slug: "sec-filings-deep-dive",
@@ -1004,9 +1004,9 @@ const SKILL_PACKS_ALL = [
     slug: "trip-planner",
     title: "Multi-stop trip planner",
     tagline:
-      "Plan a multi-stop journey deterministically: resolve each stop to coordinates, sum the pairwise haversine distances, estimate arrival times by adding driving hours per leg, count business days from today to each arrival, and pull the daily weather forecast at every stop, anywhere in the world. Six tools: four pure-CPU (math + time), two egress (place lookup + weather), covering the deterministic skeleton of every road-trip / sales-tour / delivery-route planning problem.",
+      "Plan a multi-stop journey deterministically: resolve each stop to coordinates, sum the pairwise haversine distances, estimate arrival times by adding driving hours per leg, count business days from today to each arrival, and pull the daily weather forecast at every stop, anywhere in the world. Up to 6 stops a call. Six tools: four pure-CPU (math + time), two egress (place lookup + weather), covering the deterministic skeleton of a road-trip, sales-tour or delivery-route plan.",
     useCase:
-      "Trip planning bounces between three or four single-purpose apps: a maps tool for distance, a calendar for business-day windows, a weather site per stop, a spreadsheet to add it all up. Each handoff is a place to copy a wrong number. This pack does the whole skeleton - locate, measure, time-shift, weather-check - as a single round-trip of tool calls so the final itinerary is reproducible and the agent can re-run a single step (e.g. shift the start date by a day) without re-doing the rest. Stops are city or town names, resolved worldwide; the weather forecast is global too.",
+      "Trip planning bounces between three or four single-purpose apps: a maps tool for distance, a calendar for business-day windows, a weather site per stop, a spreadsheet to add it all up. Each handoff is a place to copy a wrong number. This pack does the whole skeleton - locate, measure, time-shift, weather-check - as a single round-trip of tool calls so the final itinerary is reproducible. The answer lists every stop (arrival, local time, business days, forecast), every leg (distance and driving estimate) and the totals, and the agent can re-run a single tool on its own. Stops are city or town names, resolved worldwide; the weather forecast is global too.",
     toolSlugs: [
       "place-lookup",
       "geo-distance",
@@ -1028,7 +1028,7 @@ const SKILL_PACKS_ALL = [
     promptArgs: [
       {
         name: "stops",
-        description: "comma-separated ordered list of stops (e.g. 'New York NY, Pittsburgh PA, Cleveland OH, Chicago IL')",
+        description: "ordered list of up to 6 stops, separated by commas, or by semicolons when a stop carries a comma (e.g. 'New York NY, Pittsburgh PA, Cleveland OH, Chicago IL' or 'Lyon, France; Turin, Italy')",
         required: true,
         substitute: "New York NY, Pittsburgh PA, Cleveland OH, Chicago IL",
       },
@@ -2711,9 +2711,9 @@ const SKILL_PACKS_ALL = [
     slug: "loan-comparison",
     title: "Loan comparison",
     tagline:
-      "Compare two or more loan offers (different rates, terms, fees, prepayment structures) on the metrics that actually matter (monthly payment, total interest, year-1 equity build, NPV at your discount rate, effective rate). Apples-to-apples math without opening a spreadsheet.",
+      "Compare two fixed-rate loan offers on the metrics that actually matter, each computed for both offers: monthly payment, total interest, balance after the first year, net present value at a 5% yearly discount rate, and effective rate. Apples-to-apples math without opening a spreadsheet.",
     useCase:
-      "You're choosing between two mortgage offers, a fixed vs. variable auto loan, a student-loan refinance, or a 15-year vs. 30-year structure. Raw totals lie (you can't compare $300k of 15-year payments to $300k of 30-year payments on total dollars - the 30-year wins on total cost only because you held the money longer). Compare on present-value terms and opportunity cost. All deterministic, all free over PoW.",
+      "You're choosing between two mortgage offers, two auto loans, a student-loan refinance, or a 15-year vs. 30-year structure. Raw totals lie (you can't compare $300k of 15-year payments to $300k of 30-year payments on total dollars - the 30-year wins on total cost only because you held the money longer). Compare on present-value terms and opportunity cost. All deterministic, all free over PoW.",
     promptArgs: [
       {
         name: "loanA",
@@ -2744,11 +2744,11 @@ const SKILL_PACKS_ALL = [
       "Call loan-payment on each offer to get the monthly payment, total paid over the term, and total interest. For most plain fixed-rate comparisons (same principal, same term, just different rates), this single comparison settles it - pick the lower payment. Only keep going when the comparison is non-trivial (different terms, points, balloon payments, etc.).",
       "Call amortization on each loan with maxRows=12 (or paymentsPerYear, whichever you'd rather inspect). Report the year-1 ending balance to surface equity-build differences - a 15-year loan pays off ~$13k of principal in year 1 on a $300k mortgage where a 30-year pays off ~$3k. That's the 'why pay more per month?' answer, and it's invisible from the payment number alone.",
       "Compute opportunity cost with compound-interest. Take the per-period payment difference (Loan A monthly minus Loan B monthly) and ask: if I invested the savings instead, what would I have at the end of the term? Use the longer term and your assumed market return (default 7-8% for stocks, 4-5% for bonds). This is the layer that flips most 'obvious' comparisons - a higher-payment 15-year loan often loses to a 30-year + invest-the-difference once you price the opportunity cost honestly.",
-      "Run npv on each loan's full cashflow stream using your personal discount rate (default 5%). Build the stream as: [principal, -payment, -payment, ...] over the loan's periods. The loan with the less-negative NPV is cheaper in present-value terms. This is the right comparison metric when the terms differ - comparing raw total-paid on a 15y vs. 30y is dishonest because the dollars in year 30 are worth less than the dollars in year 1.",
-      "Use irr only for non-standard structures: loans with discount points (you pay $X upfront for a lower rate), balloon payments (low monthly + a giant final payment), prepayment penalties, or fees rolled into the loan. Build the actual cashflow stream and call irr - that's the all-in effective rate the loan is really costing you, comparable across structures. Plain fixed-rate loans don't need this step; their irr equals their stated rate.",
+      "Run npv on each loan's full cashflow stream using your personal discount rate (default 5% a year; npv discounts per period, so a monthly stream takes the annual rate divided by 12). Build the stream as: [principal, -payment, -payment, ...] over the loan's periods. The loan with the less-negative NPV is cheaper in present-value terms. This is the right comparison metric when the terms differ - comparing raw total-paid on a 15y vs. 30y is dishonest because the dollars in year 30 are worth less than the dollars in year 1.",
+      "Use irr only for non-standard structures: loans with discount points (you pay $X upfront for a lower rate), balloon payments (low monthly + a giant final payment), prepayment penalties, or fees rolled into the loan. Build the actual cashflow stream and call irr - that's the all-in effective rate the loan is really costing you, comparable across structures. irr answers per period, so multiply a monthly stream's by 12 for the yearly rate. Plain fixed-rate loans don't need this step; their yearly rate equals their stated rate.",
     ],
     claudePrompt:
-      "Compare these two mortgage offers using Agent402: A) $300,000 at 6.5% for 30 years, B) $300,000 at 6.0% for 15 years. (1) Call loan-payment on each - record monthly payment + totalInterest. Expect A ≈ $1896/mo and B ≈ $2531/mo. (2) Call amortization with maxRows=12 on each; report each loan's balance after 12 payments to show equity build (B's year-1 principal paydown should be ~4x A's). (3) Compute opportunity cost: the monthly payment differential is ~$635 (B - A). Call compound-interest with principal=0, but instead approximate by treating the differential as an annuity: take the differential × 12 months × 30 years and run compound-interest on that as if invested at 7%/yr to get the upper-bound forgone investment. (4) Build cashflow streams for npv: A = [300000, -1896, -1896, ... (360 times)], B = [300000, -2531, -2531, ... (180 times)], call npv on each at discountRate=0.05 - compare the (negative) NPVs. (5) Skip irr because both are plain fixed-rate loans with no points / balloon / fees. (6) Return: {a: {monthly, totalInterest, year1Balance, npvAt5pct}, b: {monthly, totalInterest, year1Balance, npvAt5pct}, recommendation: \"A\" | \"B\", reasoning: \"...one sentence explaining which layer was decisive.\"}. All five tools are free over PoW - only pay if you also fetch live rate data via finance-kit.",
+      "Compare these two mortgage offers using Agent402: A) $300,000 at 6.5% for 30 years, B) $300,000 at 6.0% for 15 years. (1) Call loan-payment on each - record monthly payment + totalInterest. Expect A ≈ $1896/mo and B ≈ $2531/mo. (2) Call amortization with maxRows=12 on each; report each loan's balance after 12 payments to show equity build (B's year-1 principal paydown should be ~4x A's). (3) Compute opportunity cost: the monthly payment differential is ~$635 (B - A). Call compound-interest with principal=0, but instead approximate by treating the differential as an annuity: take the differential × 12 months × 30 years and run compound-interest on that as if invested at 7%/yr to get the upper-bound forgone investment. (4) Build cashflow streams for npv: A = [300000, -1896, -1896, ... (360 times)], B = [300000, -2531, -2531, ... (180 times)], call npv on each at discountRate=0.004167 (5% a year over 12 monthly periods) - compare the (negative) NPVs. (5) Skip irr because both are plain fixed-rate loans with no points / balloon / fees. (6) Return: {a: {monthly, totalInterest, year1Balance, npvAt5pct}, b: {monthly, totalInterest, year1Balance, npvAt5pct}, recommendation: \"A\" | \"B\", reasoning: \"...one sentence explaining which layer was decisive.\"}. All five tools are free over PoW - only pay if you also fetch live rate data via finance-kit.",
   },
   {
     slug: "timezone-planner",
