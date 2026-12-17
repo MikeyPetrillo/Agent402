@@ -2421,9 +2421,11 @@ function maskOnce(s) {
     return PAYEE_MASK;
   });
   if (MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
-  if (PAY_NEAR.test(out)) {
-    out = out.replace(MASK_HEX_BARE, (t, at, all) => ((t.match(/[a-f]/gi) || []).length >= 4 && (t.match(/\d/g) || []).length >= 4 && bare(all, at, t.length) ? PAYEE_MASK : t));
-    out = out.replace(MASK_GROUPS, (t, at, all) => (t.length >= 34 && PAY_NEAR.test(all.slice(Math.max(0, at - 48), at + t.length + 32)) ? maskGroups(t) : t));
+  // An address in pieces puts digits against letters at least four times.
+  const mixed = (out.match(/[A-Za-z]\d|\d[A-Za-z]/g) || []).length >= 4;
+  if ((mixed || out.includes("@")) && PAY_NEAR.test(out)) {
+    if (mixed) out = out.replace(MASK_HEX_BARE, (t, at, all) => ((t.match(/[a-f]/gi) || []).length >= 4 && (t.match(/\d/g) || []).length >= 4 && bare(all, at, t.length) ? PAYEE_MASK : t));
+    if (mixed) out = out.replace(MASK_GROUPS, (t, at, all) => (t.length >= 34 && PAY_NEAR.test(all.slice(Math.max(0, at - 48), at + t.length + 32)) ? maskGroups(t) : t));
     if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => (PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
   }
   return out;
