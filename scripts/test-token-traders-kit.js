@@ -279,6 +279,25 @@ ok(requests.length === 0, "input errors fetch nothing");
   const capped = await run({ token: TOKEN, blocks: 7200 });
   ok(calls("eth_getLogs").length === MAX_LOG_READS && capped.partial === true && capped.partialReasons.some((s) => /log reads/.test(s)) && capped.window.coveredFromBlock > capped.window.fromBlock, `the log reads stop at ${MAX_LOG_READS} and the partial window says so`);
   ok(CHUNK_BLOCKS >= 1000, "chunks are sized for the keyed lane's range");
+
+  // A busy token's log answer runs past 16 MB (12 swaps a block) and is served;
+  // one past the scan cap (64 MB) is read again in halves, on the same lane.
+  for (const [perBlock, reads] of [[12, 1], [50, 2]]) {
+    world = defaultWorld();
+    let most = 0;
+    world.getLogs = (f) => {
+      const out = [];
+      for (let b = Number.parseInt(f.fromBlock, 16); b <= Number.parseInt(f.toBlock, 16); b++) for (let k = 0; k < perBlock; k++) {
+        const tx = txh(b * 100 + k); world.senders[tx] = W1;
+        out.push({ ...v3Log({ block: b, tx, logIndex: k, d0: -(10n ** 18n), d1: 10n ** 16n }), blockHash: txh(b), blockTimestamp: hex(b) });
+      }
+      most = Math.max(most, JSON.stringify(out).length);
+      return out;
+    };
+    install();
+    const busy = await run({ token: TOKEN, blocks: 2000 }).catch((e) => e);
+    ok(most > (perBlock === 12 ? 16e6 : 64e6) && busy.traders?.length === 1 && calls("eth_getLogs").length === reads, `${perBlock} swaps a block over 2,000 blocks (${(most / 1e6).toFixed(1)} MB) is served in ${reads} log read(s) (${busy.statusCode ?? 200} ${busy.message ?? ""})`);
+  }
 }
 
 // ---- 7. no pool, not a token, failures ------------------------------------------------------------

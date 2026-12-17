@@ -12,7 +12,7 @@
 // primitive. No keys, no writes. The three RPC tools are wallet-only (egress);
 // b20-feature-id is pure CPU and PoW-eligible.
 import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
-import { readBytesCapped, decodeUtf8, RPC_BODY_MAX_BYTES } from "../capped-body.js";
+import { readBytesCapped, decodeUtf8, rpcAnswerCap, answerTooLarge } from "../capped-body.js";
 import { pushAll } from "../spread-safe.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
@@ -69,8 +69,12 @@ async function rpc(method, params, { passes = 2 } = {}) {
           signal: AbortSignal.timeout(capByCeiling(15000)),
           dispatcher: ssrfDispatcher,
         });
-        const { bytes, truncated } = await readBytesCapped(r, RPC_BODY_MAX_BYTES);
-        if (truncated) { lastErr = new Error("the node's answer is too large"); continue; }
+        const { bytes, truncated } = await readBytesCapped(r, rpcAnswerCap(method));
+        if (truncated) {
+          lastErr = answerTooLarge(rpcAnswerCap(method));
+          if (method === "eth_getLogs") throw lastErr; // every node holds the same rows: the scan halves its range
+          continue;
+        }
         const text = decodeUtf8(bytes);
         let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); continue; }
         if (j.result !== undefined) return j.result;
@@ -78,7 +82,7 @@ async function rpc(method, params, { passes = 2 } = {}) {
         // than an outage: the next URL would just revert identically.
         if (j.error && /revert|execution/i.test(String(j.error.message || ""))) return null;
         lastErr = new Error(`${url}: ${JSON.stringify(j.error ?? j).slice(0, 120)}`);
-      } catch (e) { lastErr = e; }
+      } catch (e) { if (e?.tooLarge) throw e; lastErr = e; }
     }
     if (attempt < passes - 1) await sleep(1000 * (attempt + 1));
   }
@@ -228,12 +232,19 @@ async function latestBlock() {
 // coverage of blocks it didn't fetch. A malformed (non-array) chunk ends the
 // reliable-coverage region the same way.
 async function getLogsChunked({ address, topics, fromBlock, toBlock, maxLogs = 2000 }) {
-  const CHUNK = 9000;
+  let chunk = 9000; // halved when one chunk's logs pass the read cap
   const out = [];
   let scannedFrom = toBlock + 1; // nothing scanned yet
-  for (let hi = toBlock; hi >= fromBlock && out.length < maxLogs; hi -= CHUNK) {
-    const lo = Math.max(fromBlock, hi - CHUNK + 1);
-    const logs = await rpc("eth_getLogs", [{ address, topics, fromBlock: "0x" + lo.toString(16), toBlock: "0x" + hi.toString(16) }]);
+  for (let hi = toBlock; hi >= fromBlock && out.length < maxLogs; hi = scannedFrom - 1) {
+    const lo = Math.max(fromBlock, hi - chunk + 1);
+    let logs;
+    try { logs = await rpc("eth_getLogs", [{ address, topics, fromBlock: "0x" + lo.toString(16), toBlock: "0x" + hi.toString(16) }]); }
+    catch (e) {
+      if (!e?.tooLarge) throw e;
+      if (lo === hi) throw bad(`Base RPC unavailable: ${e.message}`, 502);
+      chunk = Math.ceil((hi - lo + 1) / 2);
+      continue;
+    }
     if (!Array.isArray(logs)) break;
     pushAll(out, logs);
     scannedFrom = lo;

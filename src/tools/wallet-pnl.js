@@ -62,7 +62,7 @@ export const WRAP_WITHDRAWAL_TOPIC = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7
 export const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const V3_SWAP_TOPIC = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67";
 // A lane's refusal of a range as too wide (each provider words its own).
-export const RANGE_REFUSAL = /block range|range (?:is )?too|ranges over|range \d+ exceeds|greater than \d+ max|returned more than|exceeds? max results|response size|too many blocks|limited to|query timeout/i;
+export const RANGE_REFUSAL = /block range|answer is too large|range (?:is )?too|ranges over|range \d+ exceeds|greater than \d+ max|returned more than|exceeds? max results|response size|too many blocks|limited to|query timeout/i;
 
 export const PNL_METHOD = Object.freeze({
   costBasis: "Average cost per token, in block order. The opening balance (at the block before the covered window) is costed at that block's pool price.",

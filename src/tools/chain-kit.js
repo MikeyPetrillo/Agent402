@@ -17,7 +17,7 @@
 // Covered by scripts/test-chain-kit.js (offline validation tests, no key needed).
 
 import { ssrfDispatcher } from "./fetch-guard.js";
-import { readBytesCapped, decodeUtf8, readJsonCapped, RPC_BODY_MAX_BYTES } from "../capped-body.js";
+import { readBytesCapped, decodeUtf8, readJsonCapped, RPC_BODY_MAX_BYTES, RPC_SCAN_MAX_BYTES, rpcAnswerCap, answerTooLarge } from "../capped-body.js";
 export { RPC_BODY_MAX_BYTES };
 import { sourceField, sourceFieldMissing } from "./source-field.js";
 import { relaysStrangersText, shownLink } from "./provenance.js";
@@ -100,7 +100,7 @@ async function alchemyFetch(url, opts = {}, step = "data") {
     const err = bad(`Chain upstream error (HTTP ${res.status})`, 502);
     throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
   }
-  try { return await bodyUnderDeadline(readJsonCapped(res), ctx); }
+  try { return await bodyUnderDeadline(readJsonCapped(res, RPC_SCAN_MAX_BYTES), ctx); }
   catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad("Chain upstream returned non-JSON", 502); }
 }
 
@@ -281,10 +281,16 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         }, ctx);
         // Read as a stream that stops at the cap: one node's answer never
         // fills memory, whatever it sends.
-        const { bytes, truncated } = await bodyUnderDeadline(readBytesCapped(res, RPC_BODY_MAX_BYTES), ctx);
-        if (truncated) { lastErr = new Error(`the answer is too large (over ${RPC_BODY_MAX_BYTES / 1_000_000} MB)`); continue; }
+        const { bytes, truncated } = await bodyUnderDeadline(readBytesCapped(res, rpcAnswerCap(method)), ctx);
+        if (truncated) {
+          lastErr = answerTooLarge(rpcAnswerCap(method));
+          // Every node holds the same logs, so no other one's answer is shorter.
+          if (method === "eth_getLogs") throw Object.assign(bad(`RPC upstream unavailable for ${network.name} (${lastErr.message})`, 502), { tooLarge: true });
+          continue;
+        }
         text = decodeUtf8(bytes);
       } catch (e) {
+        if (e?.tooLarge) throw e;
         if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
         lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
       }
@@ -1285,21 +1291,31 @@ export const CHAIN_TOOLS = [
       if (toBlock - fromBlock + 1 > EVENT_LOGS_MAX_SPAN) {
         throw bad(`Block range is capped at ${EVENT_LOGS_MAX_SPAN} blocks per call (got ${toBlock - fromBlock + 1}) - page with fromBlock/toBlock`);
       }
-      const fetchRange = (from) =>
+      const fetchRange = (from, to = toBlock) =>
         publicJsonRpc(network, "eth_getLogs", [{
           address,
           fromBlock: "0x" + from.toString(16),
-          toBlock: "0x" + toBlock.toString(16),
+          toBlock: "0x" + to.toString(16),
           ...(topic0 ? { topics: [topic0] } : {}),
         }], { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED });
       let raw;
       try {
         raw = await fetchRange(fromBlock);
       } catch (e) {
-        if (pinnedFrom || !EVENT_LOGS_SIZE_ERR.test(String(e?.message ?? ""))) throw e;
+        if (pinnedFrom && e?.tooLarge) {
+          // A pinned range whose logs pass one read's cap: its first logs are the
+          // ones returned, so read it from the front, halved, until they are held.
+          raw = [];
+          let size = Math.ceil((toBlock - fromBlock + 1) / 2);
+          for (let from = fromBlock; from <= toBlock && raw.length <= EVENT_LOGS_MAX_RETURNED;) {
+            const to = Math.min(toBlock, from + size - 1);
+            try { for (const l of await fetchRange(from, to) || []) raw.push(l); from = to + 1; }
+            catch (e2) { if (!e2?.tooLarge || size <= 1) throw e2; size = Math.ceil(size / 2); }
+          }
+        } else if (pinnedFrom || !EVENT_LOGS_SIZE_ERR.test(String(e?.message ?? ""))) throw e;
         // Default range too busy for the node - narrow toward toBlock until it fits.
         let span = toBlock - fromBlock + 1;
-        for (;;) {
+        while (raw === undefined) {
           span = Math.floor(span / 2);
           if (span < 1) throw e;
           fromBlock = Math.max(0, toBlock - span + 1);

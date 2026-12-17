@@ -35,7 +35,7 @@
 // Covered by scripts/test-token-traders-kit.js (offline, stubbed fetch).
 
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
-import { readJsonCapped, readTextCapped } from "../capped-body.js";
+import { readJsonCapped, readTextCapped, rpcAnswerCap } from "../capped-body.js";
 import { priceFromSqrtPriceX96, unitsOf, V3_SELECTORS, V3_FEE_TIERS } from "../onchain-pool-price.js";
 import { V3_SWAP_TOPIC } from "../stock-swap-bars.js";
 import { partialFields, clampFields } from "../partial-answer.js";
@@ -113,7 +113,7 @@ const RANKS = Object.freeze(["volume", "bought", "sold"]);
 
 // A lane's refusal of a getLogs range for its size, answered by halving.
 const RANGE_REFUSAL_RE = /response size exceeded|up to an? [\d,]+ block range|block range (?:is )?too (?:large|wide)|range too large|query returned more than|exceeds? (?:max )?(?:range|results)|too many blocks|limited to a \d+ range|range is too large|ranges? over [\d,]+ blocks/i;
-export const isRangeRefusal = (e) => RANGE_REFUSAL_RE.test(String(e?.rpcMessage || e?.message || ""));
+export const isRangeRefusal = (e) => !!e?.rangeRefusal || RANGE_REFUSAL_RE.test(String(e?.rpcMessage || e?.message || ""));
 
 const METHOD = Object.freeze({
   trader: "The trader is the sender (from) of the transaction that made the swap, read per transaction, so a swap routed through a router or aggregator is credited to the wallet that signed it. A contract that settles other wallets' orders in one transaction is credited as one trader.",
@@ -196,8 +196,13 @@ export function makeTransport(lanes) {
       throw Object.assign(bad(`Chain data upstream error (HTTP ${res.status})`, 502), { upstreamStatus: res.status, laneFailure: true });
     }
     let data;
-    try { data = await bodyUnderDeadline(readJsonCapped(res), ctx); }
-    catch (err) { if (err?.statusCode) throw err; throw Object.assign(bad("Chain data upstream returned a malformed response", 502), { laneFailure: true }); }
+    try { data = await bodyUnderDeadline(readJsonCapped(res, rpcAnswerCap(calls[0].method)), ctx); }
+    catch (err) {
+      if (err?.statusCode) throw err;
+      // Past the cap: every lane holds the same rows, so the caller splits the range.
+      if (err?.tooLarge && calls[0].method === "eth_getLogs") throw Object.assign(bad("Chain data upstream answered more than one read holds", 502), { rangeRefusal: true });
+      throw Object.assign(bad("Chain data upstream returned a malformed response", 502), { laneFailure: true });
+    }
     const list = calls.length === 1 && !Array.isArray(data) ? [{ ...data, id: 1 }] : data;
     if (!Array.isArray(list)) {
       const msg = typeof data?.error?.message === "string" ? data.error.message : "malformed batch";

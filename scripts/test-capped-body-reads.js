@@ -305,7 +305,7 @@ const buyer = await import("../src/x402-buyer.js");
   }
 }
 
-// The chain reads' node answers: each is read to RPC_BODY_MAX_BYTES, and an
+// The chain reads' node answers: each is read to its method's cap, and an
 // oversized one hands the read to the next endpoint, which still answers.
 {
   const { publicJsonRpc, RPC_BODY_MAX_BYTES } = await import("../src/tools/chain-kit.js");
@@ -318,12 +318,14 @@ const buyer = await import("../src/x402-buyer.js");
   };
   const r = await publicJsonRpc({ name: "base" }, "eth_blockNumber", [], { urls }).catch((e) => e);
   ok(r === "0x10" && bounded(first.pulled(), RPC_BODY_MAX_BYTES), `an oversized node answer stops at the cap (${first?.pulled()} of ${over} bytes pulled) and the next endpoint answers (${r?.message || r})`);
+  const { RPC_SCAN_MAX_BYTES } = await import("../src/capped-body.js");
   const made = [];
-  globalThis.fetch = async () => { const m = metered(over); made.push(m); return new Response(m.stream, { status: 200 }); };
+  globalThis.fetch = async () => { const m = metered(RPC_SCAN_MAX_BYTES + 32 * CHUNK); made.push(m); return new Response(m.stream, { status: 200 }); };
   const e = await publicJsonRpc({ name: "base" }, "eth_getLogs", [{}], { urls }).catch((x) => x);
-  ok(e?.statusCode === 502 && /the answer is too large/.test(e.message) && made.every((m) => bounded(m.pulled(), RPC_BODY_MAX_BYTES)), `every endpoint oversized is a 502 that says so (${e?.statusCode} ${e?.message})`);
+  ok(e?.statusCode === 502 && /the answer is too large/.test(e.message) && made.length === 1 && bounded(made[0].pulled(), RPC_SCAN_MAX_BYTES), `a log answer past the scan cap is a 502 that says so, after one read (every node holds the same logs) (${e?.statusCode} ${e?.message})`);
   const { EVENT_LOGS_SIZE_ERR } = await import("../src/tools/chain-kit.js");
   ok(EVENT_LOGS_SIZE_ERR.test(String(e?.message)), "and event-logs narrows its default range on it, as on a node's own size limit");
+  ok((await import("../src/tools/wallet-pnl.js")).RANGE_REFUSAL.test(String(e?.message)), "and so does the wallet history walk");
 }
 
 // Every other read of a chain node stops at a cap too: the two kits with a
@@ -342,6 +344,52 @@ const buyer = await import("../src/x402-buyer.js");
     try { await tool.handler(input || tool.discovery.input, { headers: {}, ip: "127.0.0.1" }); } catch (x) { e = x; } finally { if (keyWas === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = keyWas; }
     ok(made.length > 0 && made.every((m) => bounded(m.pulled(), RPC_BODY_MAX_BYTES)), `${slug}: each oversized node answer stops at the cap (${e?.statusCode ?? 200}, ${made.length} read, most ${made.reduce((n, m) => Math.max(n, m.pulled()), 0)} of ${over} bytes)`);
   }
+
+  // An honest list can pass 16 MB: each reader of one serves it, and a log range
+  // past the scan cap is read in parts.
+  const hex = (n) => "0x" + n.toString(16), word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
+  const HEAD = 40_000_000, WHO = "0x" + "11".repeat(20), B20 = "0xb200" + "0".repeat(35) + "1";
+  const keccak = (await import("js-sha3")).default.keccak256, T = "0x" + keccak("Transfer(address,address,uint256)"), M = "0x" + keccak("Memo(address,bytes32)");
+  let perBlock = 0, most = 0, reads = 0;
+  const log = (address, b, k) => `{"address":"${address}","topics":["${k % 2 ? M : T}","${word(1)}","${word(2)}"],"data":"${word(5)}","blockHash":"${word(b)}","blockNumber":"${hex(b)}","blockTimestamp":"0x66000000","transactionHash":"${word(b)}","transactionIndex":"0x1","logIndex":"${hex(k)}","removed":false}`;
+  const node = async (u, init) => {
+    const q = JSON.parse(init.body), p = q.params[0];
+    let result = "null";
+    if (q.method === "eth_blockNumber") result = `"${hex(HEAD)}"`;
+    else if (q.method === "eth_getLogs") {
+      const rows = [], a = [p.address].flat()[0], to = p.toBlock === "latest" ? HEAD : Number(p.toBlock);
+      for (let b = Number(p.fromBlock); b <= to; b++) for (let k = 0; k < perBlock; k++) rows.push(log(a, b, k));
+      result = `[${rows.join(",")}]`; reads++;
+    } else if (q.method === "alchemy_getTransactionReceipts") result = `{"receipts":[${Array.from({ length: 900 }, (_, t) => `{"transactionHash":"${word(t)}","from":"${WHO}","to":"${WHO}","status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","type":"0x2","transactionIndex":"${hex(t)}","blockNumber":"${hex(HEAD)}","logs":[${Array.from({ length: 35 }, (_, k) => log(WHO, HEAD, k)).join(",")}]}`).join(",")}]}`;
+    else if (q.method === "getBalance") result = `{"value":1}`;
+    else if (q.method === "getTokenAccountsByOwner") result = `{"value":[${p && q.params[1].programId.startsWith("Tokenkeg") ? Array.from({ length: 40_000 }, (_, k) => `{"pubkey":"${"A".repeat(44)}","account":{"data":{"parsed":{"info":{"isNative":false,"mint":"M${k}","owner":"${"B".repeat(44)}","state":"initialized","tokenAmount":{"amount":"5","decimals":0,"uiAmount":5,"uiAmountString":"5"}},"type":"account"},"program":"spl-token","space":165},"executable":false,"lamports":2039280,"owner":"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","rentEpoch":18446744073709551615,"space":165}}`).join(",") : ""}]}`;
+    const text = `{"jsonrpc":"2.0","id":1,"result":${result}}`;
+    most = Math.max(most, text.length);
+    return new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const keyed = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "test-not-a-key";
+  const { CHAIN_TOOLS } = await import("../src/tools/chain-kit.js"), { B20_TOOLS } = await import("../src/tools/b20-kit.js"), { ALCHEMY_DATA_TOOLS } = await import("../src/tools/alchemy-data-kit.js");
+  const { readWalletBalances } = await import("../src/tools/wallet-balances-rpc.js"), { tempoInboundEvidence } = await import("../src/tempo-buyer.js");
+  const tool = (list, slug) => (i) => list.find((t) => t.slug === slug).handler(i, { headers: {}, ip: "127.0.0.1" });
+  const logs = tool(CHAIN_TOOLS, "event-logs"), pinned = { address: WHO, network: "base", fromBlock: HEAD - 1999, toBlock: HEAD };
+  const fromFront = (r) => r.count === 200 && r.truncated === true && r.logs[0].blockNumber === HEAD - 1999 && r.fromBlock === HEAD - 1999 && r.toBlock === HEAD;
+  for (const [what, per, floor, maxReads, read, right] of [
+    ["event-logs, a pinned 2,000 blocks", 20, 16e6, 1, () => logs(pinned), fromFront],
+    ["event-logs, the same past the scan cap", 70, 64e6, 2, () => logs(pinned), fromFront],
+    ["eth-call's eth_getLogs", 20, 16e6, 1, () => tool(CHAIN_TOOLS, "eth-call")({ method: "eth_getLogs", params: [{ address: WHO, fromBlock: hex(HEAD - 1999), toBlock: hex(HEAD) }] }), (r) => r.result.length === 40_000],
+    ["b20-memos, one 9,000-block chunk", 4, 16e6, 1, () => tool(B20_TOOLS, "b20-memos")({ token: B20, blocks: 9000 }), (r) => r.count === 50 && r.truncated === false],
+    ["b20-memos, a chunk past the scan cap", 16, 64e6, 2, () => tool(B20_TOOLS, "b20-memos")({ token: B20, blocks: 9000 }), (r) => r.count === 50 && r.truncated === true && r.scannedFromBlock === HEAD - 4499],
+    ["block-receipts, a full block", 0, 16e6, 0, () => tool(ALCHEMY_DATA_TOOLS, "block-receipts")({ network: "base", block: HEAD }), (r) => (r.txCount ?? r.summary?.txCount) === 900],
+    ["wallet-balances, a wallet of 40,000 token accounts", 0, 16e6, 0, () => { process.env.SOLANA_RPC_URL = "https://solana.node.example/"; return readWalletBalances("So11111111111111111111111111111111111111112", "solana"); }, (r) => r.balances.length === 100 && r.truncated === true],
+    ["a Tempo recipient's evidence", 1, 16e6, 1, () => tempoInboundEvidence(WHO, { ourWallets: new Set() }), (r) => r.count > 90_000],
+  ]) {
+    perBlock = per; most = 0; reads = 0; globalThis.fetch = node;
+    const r = await read().catch((x) => x);
+    let good = false; try { good = right(r); } catch { /* an error, not an answer */ }
+    ok(good && most > floor && reads === maxReads, `${what}: an honest ${(most / 1e6).toFixed(1)} MB answer is served (${reads} log read(s); ${r?.statusCode ?? 200} ${r?.message ?? ""})`);
+  }
+  if (keyed === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = keyed;
+
   const j = await readJsonCapped(new Response('\ufeff{"result":"0x1"}')), big = await readJsonCapped(new Response("[" + "1,".repeat(50) + "1]"), 20).catch((x) => x);
   ok(j.result === "0x1" && /too large/.test(big.message), "readJsonCapped reads JSON as json() does (a byte-order mark dropped) and refuses a longer body");
   const { readdirSync, readFileSync } = await import("node:fs");

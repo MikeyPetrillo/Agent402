@@ -55,7 +55,7 @@
 // examples opt-in via ALCHEMY_LIVE_TEST=1).
 
 import { relaysStrangersText } from "./provenance.js";
-import { readJsonCapped, readTextCapped } from "../capped-body.js";
+import { readJsonCapped, readTextCapped, RPC_SCAN_MAX_BYTES } from "../capped-body.js";
 import { redactSecrets } from "./redact.js";
 import { isKind, sourceField, sourceFieldMissing } from "./source-field.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -279,7 +279,7 @@ async function alchemyFetch(url, opts = {}, { notFound, step = "data" } = {}) {
     throw Object.assign(bad(`Chain data upstream error (HTTP ${res.status})`, 502), { upstreamStatus: res.status });
   }
   let data;
-  try { data = await bodyUnderDeadline(readJsonCapped(res), ctx); }
+  try { data = await bodyUnderDeadline(readJsonCapped(res, RPC_SCAN_MAX_BYTES), ctx); }
   catch (err) { if (err?.statusCode) throw err; throw bad("Chain data upstream returned a malformed response", 502); }
   return data;
 }

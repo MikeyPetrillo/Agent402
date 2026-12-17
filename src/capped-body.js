@@ -107,11 +107,17 @@ export async function readTextCapped(res, maxBytes) {
   return decodeUtf8((await readBytesCapped(res, maxBytes)).bytes);
 }
 
-/** The most one chain node's answer is read to. The largest honest one is a log
- *  query at the nodes' own 10,000-row limit, under half of this. */
+/** The most one chain node's answer is read to when its size does not grow with
+ *  a range, a block or a wallet: a balance, a call, one receipt. */
 export const RPC_BODY_MAX_BYTES = 16_000_000;
-/** The same for this server's own history scans, whose pages run larger. */
+/** The same for a list: a busy token's logs (about 800 bytes each, and not every
+ *  node stops at 10,000), a full block, a wallet's accounts, a history page. */
 export const RPC_SCAN_MAX_BYTES = 64_000_000;
+const LIST_METHODS = new Set(["eth_getLogs", "eth_getBlockByNumber", "eth_getBlockByHash", "alchemy_getTokenBalances", "getTokenAccountsByOwner"]);
+/** The cap one JSON-RPC method's answer is read to. */
+export const rpcAnswerCap = (method) => (LIST_METHODS.has(method) ? RPC_SCAN_MAX_BYTES : RPC_BODY_MAX_BYTES);
+/** The error of an answer past its cap (`tooLarge`: a caller with a range halves it). */
+export const answerTooLarge = (maxBytes) => Object.assign(new Error(`the answer is too large (over ${maxBytes / 1_000_000} MB)`), { tooLarge: true });
 
 /** A body as JSON, as Response.json() reads it, never past `maxBytes`: a longer
  *  one is an error, the rest of it never read. An injected answer that holds
@@ -119,6 +125,6 @@ export const RPC_SCAN_MAX_BYTES = 64_000_000;
 export async function readJsonCapped(res, maxBytes = RPC_BODY_MAX_BYTES) {
   if (res && res.body === undefined && typeof res.text !== "function") return res.json();
   const { bytes, truncated } = await readBytesCapped(res, maxBytes);
-  if (truncated) throw new Error(`the answer is too large (over ${maxBytes / 1_000_000} MB)`);
+  if (truncated) throw answerTooLarge(maxBytes);
   return JSON.parse(decodeUtf8(bytes));
 }
