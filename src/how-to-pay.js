@@ -137,7 +137,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 @media (min-width:1024px){.hp-scroll thead th{white-space:nowrap}}
 .hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}
 .hp-scroll table{min-width:560px}
-.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 var(--sp-5);max-width:820px;border-radius:var(--radius);}
+.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 var(--sp-5);max-width:var(--measure);border-radius:var(--radius);}
 .hp-more>summary{cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink)}
 .hp-more[open]>summary{border-bottom:1px solid var(--hairline)}
 .hp-more>p{padding:var(--sp-3h) var(--sp-4h)}
@@ -395,7 +395,7 @@ ${section("failed", `
 ${section("check", `
   ${eyebrow(`${num()} / WHERE TO CHECK`)}
   ${h2("Where to check.")}
-  <ul class="ml-ticks" style="max-width:820px;font-size:var(--fs-base);">
+  <ul class="ml-ticks" style="max-width:var(--measure);font-size:var(--fs-base);">
     <li>${link("/api/pricing", "/api/pricing")}: each route's price, networks and ${code("computePayable")}.</li>
     <li>${link("/.well-known/x402", "/.well-known/x402")}: the manifest of chains and MPP methods.</li>
     <li>${link("/x402-test", "/x402-test")}: why a client was refused on a real paid route.</li>

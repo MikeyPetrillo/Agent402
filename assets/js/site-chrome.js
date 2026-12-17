@@ -340,51 +340,6 @@ var a402HoldHyphens=function(root){var tw=null,done=false;
       if(next!==d){(function(node,was,now){node.data=now;a402Undo.push(function(){if(node.data===now)node.data=was;});})(n,d,next);}
       if(until&&performance.now()>=until)return true;}
     done=true;return false;}catch(e){done=true;return false;}};};
-/* A short function word (an article, a preposition, a conjunction, a pronoun such as "its") never ends a line: where one
-   does, the space after it becomes a no-break space, so it moves to the next line with the word it introduces ("one call /
-   at a time" reads "one call at / a time"). Only the gaps where a line ends on one are changed, so every other line keeps
-   its shape; the pass runs twice, for a line that a first hold sent a function word to the end of. Prose only: code, form
-   fields and labels kept on one line keep their text. Copied text gets plain spaces back (the copy handler below).
-   DESIGN.md "Wrap": a line never ends on a function word. */
-var a402HoldPhrases=function(root){var tw=null,done=false,found=[],groups=null;
-  var SKIP='code,pre,kbd,samp,script,style,textarea,input,select,option,svg,button,.btn,[data-wrap="off"]';
-  /* Built at run time: an engine without lookbehind skips the pass instead of failing to parse this file. */
-  var RE=null;try{RE=new RegExp('(?<![\\p{L}\\p{N}_\\-\\u2060./@#&])(?:a|an|the|of|to|in|on|at|for|by|and|or|with|from|per|one|your|its|no|is|as|it|be|if|than|via|into|onto|over|our|we|each|every|any|not)( )(?=[^\\s])','giu');}catch(e){}
-  var mid=function(n,a,b,last){var r=a402Range();r.setStart(n,a);r.setEnd(n,b);var rs=r.getClientRects(),x=null;for(var k=0;k<rs.length;k++)if(rs[k].height){x=rs[k];if(!last)break;}return x?(x.top+x.bottom)/2:null;};
-  /* A block's lines: how many, and how many end under 60% of the widest (a line pulled short). */
-  var blockOf=function(e){while(e&&e!==document.body&&/^inline/.test(getComputedStyle(e).display))e=e.parentElement;return e;};
-  var shape=function(el){var r=a402Range();r.selectNodeContents(el);var rs=r.getClientRects(),L=[];
-    for(var k=0;k<rs.length;k++){var x=rs[k];if(!x.width||!x.height)continue;var m=(x.top+x.bottom)/2,f=null;for(var q=0;q<L.length;q++)if(Math.abs(L[q].m-m)<x.height/2){f=L[q];break;}
-      if(f){f.l=Math.min(f.l,x.left);f.r=Math.max(f.r,x.right);}else L.push({m:m,l:x.left,r:x.right});}
-    var w=0,k2;for(k2=0;k2<L.length;k2++)w=Math.max(w,L[k2].r-L[k2].l);L.sort(function(a,b){return a.m-b.m;});var sh=0,right=0;for(k2=0;k2<L.length-1;k2++)if(L[k2].r-L[k2].l<0.6*w)sh++;for(k2=0;k2<L.length;k2++)right=Math.max(right,L[k2].r);var lw=L.length?(L[L.length-1].r-L[L.length-1].l)/(w||1):1,fw=L.length?(L[0].r-L[0].l)/(w||1):1;return {n:L.length,short:sh,right:right,box:el.getBoundingClientRect().right,last:lw,first:fw};};
-  /* Words on a short block's last line (a block of three lines or fewer): a hold never leaves one word there alone. */
-  var lastWords=function(el){var tw2=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ys=[];for(var t=tw2.nextNode();t;t=tw2.nextNode()){var re=/\S+/g,m;while((m=re.exec(t.data))){if(!/[\p{L}\p{N}]/u.test(m[0]))continue;var r=a402Range();r.setStart(t,m.index);r.setEnd(t,m.index+m[0].length);var rs=r.getClientRects();if(rs.length)ys.push((rs[rs.length-1].top+rs[rs.length-1].bottom)/2);}}
-    if(!ys.length)return 0;var y=Math.max.apply(null,ys),n=0;for(var k=0;k<ys.length;k++)if(Math.abs(ys[k]-y)<4)n++;return n;};
-  /* The held word and the word after it sit on one line: a pair too wide for a line would split inside the second word. */
-  var pair=function(x){var node=x[0],at=x[3],d=node.data,e=at+1;while(e<d.length&&!/[ \t\n\r]/.test(d.charAt(e)))e++;var st=at-1;while(st>0&&!/[ \t\n\r\u00A0]/.test(d.charAt(st-1)))st--;
-    var r=a402Range();r.setStart(node,st);r.setEnd(node,e);var rs=r.getClientRects(),t=null;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2)return false;t=m;}return true;};
-  return function(until){try{if(done||!RE)return false;if(!tw)tw=document.createTreeWalker(root&&root!==document?root:document.body,NodeFilter.SHOW_TEXT);
-    for(var n=tw.nextNode();n;n=tw.nextNode()){var d=n.data;if(d.length<4||d.indexOf(' ')<0)continue;var pe=n.parentElement;if(!pe||pe.closest(SKIP))continue;
-      RE.lastIndex=0;var m;while((m=RE.exec(d))){var sp=m.index+m[0].length-1;var a=mid(n,m.index,sp,true),b=mid(n,sp+1,sp+2,false);
-        /* The word after the gap starts a new line: the line ends on the function word. */
-        if(a!==null&&b!==null&&b-a>2)found.push([n,sp]);}
-      if(until&&performance.now()>=until)return true;}
-    /* Every gap is read before any is changed, so no read sees another's edit. The blocks are then bound eight at a
-       time, in short turns: each group's shapes are read, its holds made, its shapes read again, and a block a hold gives a
-       line more, or that then has a line ending short (under 60% of its widest) or a line past its box, that grows wider (a
-       flex item), whose last line falls under a quarter of its widest or first line under two fifths (a heading opening on
-       one word), whose short last line is left one word alone, or where a held pair no longer fits a line, gets its holds
-       taken back: a hold never costs a block its shape. */
-    if(!groups){groups={blocks:[],edits:[],at:0};for(var k=0;k<found.length;k++){var bl=blockOf(found[k][0].parentElement);var gi=groups.blocks.indexOf(bl);if(gi<0){groups.blocks.push(bl);groups.edits.push([]);gi=groups.blocks.length-1;}groups.edits[gi].push(found[k]);}}
-    var undo=function(list){for(var u=list.length-1;u>=0;u--)if(list[u][0].data===list[u][2])list[u][0].data=list[u][1];};
-    while(groups.at<groups.blocks.length){var from=groups.at,to=Math.min(groups.blocks.length,from+8),bs=groups.blocks.slice(from,to);
-      var before=bs.map(function(bl){var x=shape(bl);x.lw=x.n<=3?lastWords(bl):9;return x;});
-      var applied=bs.map(function(bl,q){var done1=[];groups.edits[from+q].sort(function(x,y){return y[1]-x[1];}).forEach(function(e){var node=e[0],at=e[1],was=node.data;if(was.charAt(at)!==' ')return;var now=was.slice(0,at)+'\u00A0'+was.slice(at+1);node.data=now;done1.push([node,was,now,at]);});return done1;});
-      var bad=bs.map(function(bl,q){var s1=shape(bl),s0=before[q];return s1.n>s0.n||s1.short>0||(s1.right>s1.box+1&&s1.right>s0.right+1)||s1.box>s0.box+1||(s1.last<0.27&&s1.last<s0.last)||(s1.n>1&&s1.first<0.4&&s1.first<s0.first-0.01)||(s1.n<=3&&s1.n>1&&s0.lw>1&&lastWords(bl)<2)||!applied[q].every(pair);});
-      bs.forEach(function(bl,q){if(bad[q]){undo(applied[q]);return;}
-        applied[q].forEach(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});});});
-      groups.at=to;if(until&&performance.now()>=until&&groups.at<groups.blocks.length)return true;}
-    done=true;return false;}catch(e){done=true;return false;}};};
 /* A block that still ends on one word or a sliver (under a quarter of its widest line) after the passes above: the gap
    before its last word is made a no-break space, then the next, up to ten, and each try is read back. A try is kept
    only when the last line then holds two words or more and a quarter of the block, the held words share one line,
@@ -484,9 +439,9 @@ var a402EvenHeads=function(root){try{var qs=(root||document).querySelectorAll('.
    A part of the page drawn after load (a report, an account panel) runs at once, unless a pass over the document is running (the first
    pass or a re-measure): it then waits in a402Queue and runs when that pass ends. A change of width while the turns run starts over (a402Rebind). */
 var a402Busy=false,a402Queue=[];
-var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402HoldPhrases(root)(0);a402HoldPhrases(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
+var a402BindNow=function(root){if(root&&root!==document){if(a402Busy){if(a402Queue.indexOf(root)<0)a402Queue.push(root);return;}a402CellMeasure(root);if(window.a402BreakCode)window.a402BreakCode(root);a402HoldHyphens(root)(0);a402FixRags(root)(0);a402FixRags(root)(0);return;}
   var run=++a402Run;
-  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},function(){a402CellFill(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}]);};
+  a402Turns(run,[function(){a402CellMeasure(document);return false;},function(){if(window.a402BreakCode)window.a402BreakCode(document);return false;},function(){a402CellFill(document);return false;},a402HoldHyphens(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}]);};
 /* Run `steps` in order in short turns. A step is called with the turn's end (a clock time) and says whether it has more to do; 'fonts' waits for
    the web fonts before the next step. A newer run (a402Run) ends this one where it stands. When the last step ends, the parts that waited
    for the pass are bound (one no longer in the page is dropped). */
@@ -505,7 +460,7 @@ var a402Stale=[];
 window.a402Rebind=function(){var run=++a402Run;a402Stale=a402Stale.concat(a402Undo);a402Undo=[];
   var steps=[function(u){while(a402Stale.length){if(performance.now()>=u)return true;try{a402Stale.pop()();}catch(e){}}return false;},
     function(){void document.documentElement.offsetHeight;return document.fonts&&document.fonts.status!=='loaded'&&document.fonts.ready?'fonts':false;},
-    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);a402CellFill(document);return false;},a402HoldHyphens(document),a402HoldPhrases(document),a402HoldPhrases(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}];
+    function(){a402CellMeasure(document);if(window.a402BreakCode)window.a402BreakCode(document);a402CellFill(document);return false;},a402HoldHyphens(document),a402FixRags(document),a402FixRags(document),function(){a402EvenHeads(document);return false;}];
   a402Turns(run,steps);};
 (function(){var w=window.innerWidth,t=null;var later=function(){if(window.innerWidth===w)return;clearTimeout(t);t=setTimeout(function(){if(window.innerWidth===w)return;w=window.innerWidth;window.a402Rebind();},200);};window.addEventListener('resize',later);window.addEventListener('orientationchange',later);})();
 /* A day strip (/status .bars) reads on touch too: a tap or click on the strip writes the nearest bar's title (its date and probe count) into a line under it, read out by a screen reader. */

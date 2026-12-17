@@ -179,13 +179,13 @@ ${TOOL_PREVIEW_CSS}`;
     <h1 class="ml-h1-display">Our tools</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">${fmtNum(count)} tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
 
-    <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:760px;margin:var(--sp-5) 0 0;">
+    <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:100%;margin:var(--sp-5) 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>
       <span style="font-family:var(--font-mono);color:var(--accent);padding:0 var(--sp-3);display:flex;align-items:center;font-weight:700;">⌕</span>
       <input id="cat-search" type="text" placeholder="Search every tool by task" style="flex:1;min-width:0;background:transparent;border:none;outline:none;color:var(--ink);font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-3h) 0;" aria-label="Search every tool by task, with the same free /api/find agents call">
     </div>
     <p id="cat-find-status" role="status" aria-live="polite" style="display:none;max-width:var(--measure);margin:var(--sp-3h) 0 0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);"></p>
-    <div id="cat-results" style="display:none;max-width:760px;margin:var(--sp-3h) 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
+    <div id="cat-results" style="display:none;max-width:100%;margin:var(--sp-3h) 0 0;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);"></div>
 
     <div class="cat-stats">
       <div><div style="font-family:var(--font-mono);font-weight:700;font-size:var(--fs-xl);line-height:1;font-variant-numeric:tabular-nums;">${fmtNum(count)}</div><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin-top:var(--sp-1);white-space:nowrap;">tools</div></div>

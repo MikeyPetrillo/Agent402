@@ -34,7 +34,7 @@ const X402_TEST_CSS = `
 .xt-sec.xt-sec-first{padding-top:var(--sp-7);}
 .xt-sec.xt-sec-last{padding:var(--sp-7) var(--sp-6) var(--sp-8);}
 .xt-h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-4);color:var(--ink);}
-.xt-p{font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 var(--sp-4h);}
+.xt-p{font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-4h);}
 .xt-sec .ml-code{margin:0 0 var(--sp-4h);}
 .xt-tw{overflow-x:auto;}
 .xt-table{border-collapse:collapse;width:100%;max-width:960px;}

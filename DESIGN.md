@@ -78,7 +78,7 @@ typography:
   tracking: { display: "-0.03em", heading: "-0.02em", eyebrow: "0.12em to 0.14em uppercase mono" }
 spacing:          # px; --sp-* in ledger-chrome.js, value for value (the guard compares the two)
   tokens: { sp-0h: 2, sp-1: 4, sp-2: 8, sp-3: 12, sp-3h: 14, sp-4: 16, sp-4h: 18, sp-5: 22, sp-6: 30, sp-7: 40, sp-8: 56, sp-9: 80 }
-  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 44rem", section: "--section-gap 56px between sections, 40px on a phone" }
+  layout: { container: "--container 1180px", gutter: "--gutter 30px desktop, 16px phone", measure: "--measure 70rem", section: "--section-gap 56px between sections, 40px on a phone" }
   head: { top: "--head-top 22px (12 phone), nav to trail", crumb: "--crumb-gap 16px, trail to h1", h1: "--h1-gap 16px, h1 to lede", bottom: "--head-bottom 40px (30 phone), lede to the first section" }
   tap: "--tap-min 44px: a tab, a tap-menu row, the phone's one-link trail; on a coarse pointer also the header brand, theme toggle and burger, every footer link, a code Copy button, every button, text field and select, a link in a row of standalone links (.ml-taprow) and a link alone in a table cell (.ml-cell-link)"
 radius:           # stance: square-ish surfaces, one expressive shape for the money action
@@ -381,15 +381,9 @@ lower counts; no count may exceed main's copy).
   its lines come out even; a tab bar or chip row on a phone is a sideways strip (`.ml-strip`; a
   grid column holding one is `minmax(0,1fr)` so the strip scrolls in place).
 - **Nothing past the viewport**: a whole label wider than its column is a finding too.
-- Prose takes its section's width up to one reading measure, `--measure` (44rem): one unit for
-  every type size, so a lead, a paragraph and a list in one column end on the same right edge.
-  Only prose that is a direct child of a section, article, header or `.ml-col` (and a FAQ answer)
-  takes it; a paragraph inside a card, a flex row or a grid cell fills its box. Section meta goes
-  under its heading.
-- **A line never ends on a function word** ("a", "the", "of", "to", "for" and the like) where the
-  next word could start it: site-chrome.js holds that one gap with a no-break space, reading every
-  gap before it changes any, and takes the holds of a block back when they cost it a line or leave
-  a line short.
+- **Prose takes its section's full width**: `--measure` (70rem) is the container's content width, so text ends
+  at the same right edge as the cards and tables around it, never at a narrower cap beside empty space. Section
+  meta goes under its heading.
 - **Cards are one component.** A set of cards is `.ml-grid` (one column on a phone, two from
   640px, three from 1200px; `.ml-grid-2` stays at two, `.ml-grid-4` goes to four, `.ml-grid-wide`
   keeps one column until 1024px for cards that hold a code block or a route table, `.ml-grid-start`

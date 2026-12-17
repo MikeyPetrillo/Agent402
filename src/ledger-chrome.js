@@ -333,8 +333,8 @@ html { overflow-x: clip; }
      trail to h1, h1 to lede, lede to the first section). */
   --container: 1180px;
   --gutter: var(--sp-6);
-  /* One reading measure in one unit: every prose block ends at the same x, whatever its type size. */
-  --measure: 44rem;
+  /* Prose takes its section's full width: the measure is the container's content width, so text ends where the cards and tables do. */
+  --measure: 70rem;
   --section-gap: var(--sp-8);
   --head-top: var(--sp-5);
   --crumb-gap: var(--sp-4);

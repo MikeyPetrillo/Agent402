@@ -106,7 +106,7 @@ const ENTRIES = [
     date: "2026-12-16",
     title: "Text fills its line",
     items: [
-      "Site: Paragraphs, lists and table text fill the width they have: a word moves to the next line only when it does not fit. The 2026-12-15 change to line wraps had left many lines ending early.",
+      "Site: Paragraphs, lists and table text fill the full page width: a word moves to the next line only when it does not fit. The 2026-12-15 change to line wraps had left many lines ending early.",
     ],
   },
   {

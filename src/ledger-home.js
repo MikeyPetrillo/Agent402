@@ -189,14 +189,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   // here?": the pay line's words stay, unlinked; the doors, the nav and the
   // footer reach /credits and /what-is-x402.
   const payHtml = esc(lead.pay);
-  // Each sentence of the lead starts its own line and balances inside it, so
-  // a line never ends inside a phrase ("one call / at a time").
-  // The first sentence's last clause (", or ...") is held whole on a wide
-  // screen, so the sentence breaks at its comma; words unchanged.
-  const actions = leadActionsHtml(tools);
-  const cut = actions.lastIndexOf(", or ");
-  const actionsHtml = cut > 0 ? `${actions.slice(0, cut + 1)} <span class="hm-lead-tail">${actions.slice(cut + 2)}</span>` : actions;
-  const leadHtml = `${actionsHtml} ${esc(LEAD_FRESH)}`;
+  const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
@@ -269,7 +262,6 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
    width. Side by side, the panel stood beside a figure row a fifth its height. */
 .hm-hero { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-6); align-items: start; }
 /* The hero uses the page's width: the pay doors span it; the reading lines keep a measure. */
-.hm-head-text > .hm-lede, .hm-head-text > .hm-support { max-width: 860px; }
 .hm-live-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: var(--sp-3) var(--sp-2); padding: var(--sp-4) var(--sp-5) var(--sp-3h); border-top: 1px solid rgba(255,255,255,.07); }
 .hm-live-stats[hidden] { display: none; }
 .hm-own { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: var(--sp-4) var(--sp-7); }

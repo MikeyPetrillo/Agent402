@@ -97,7 +97,7 @@ export function trustPage(baseUrl) {
   const years = hstsYears();
   const link = (href, label) => `<a href="${esc(href)}" style="color:var(--ink);">${label}</a>`;
   const code = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(t)}</code>`;
-  const table = (heads, rows) => `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:820px;"><table class="tr-table">
+  const table = (heads, rows) => `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:var(--measure);"><table class="tr-table">
 <thead><tr>${heads.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const subs = trustSubprocessors();
@@ -108,7 +108,7 @@ export function trustPage(baseUrl) {
       h: "Verify a paid call",
       p: [
         `Verify what an agent paid for and received, one call end to end, from public records and with no account:`,
-        `<div><ol style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 var(--sp-3h);padding-left:var(--sp-5);">${[
+        `<div><ol style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);padding-left:var(--sp-5);">${[
           step(`Before paying, the 402 names the price, the network, the asset and the ${code("payTo")} address; ${link("/.well-known/x402", code("/.well-known/x402"))} lists the same addresses.`),
           step(`A settled x402 answer carries ${code("PAYMENT-RESPONSE")}: base64 JSON whose ${code("success")}, ${code("transaction")}, ${code("network")} and ${code("payer")} fields name the settlement. An MPP answer carries ${code("Payment-Receipt")}, whose ${code("reference")} names the payment.`),
           step(`Look up ${code("transaction")} on that network's block explorer: a stablecoin transfer from ${code("payer")} to the ${code("payTo")} the 402 named. A batched payment names its batch transfer instead.`),
