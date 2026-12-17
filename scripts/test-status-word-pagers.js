@@ -108,7 +108,8 @@ const MIN = 60_000;
 // listens on, and results recorded by hand (no command is sent).
 {
   process.env.REDIS_URL = "redis://127.0.0.1:1";
-  const SL = await import("../src/shared-limits.js");
+  // An instance of its own: an earlier import above may have loaded the module already, in memory mode.
+  const SL = await import("../src/shared-limits.js?mode=redis");
   const HOLD = SL.DEGRADED_HOLD_MS();
   const T = 1_800_000_000_000;
   const failAt = (t) => SL._noteSharedLimitsResult({ ok: false, error: "timed out" }, t);
