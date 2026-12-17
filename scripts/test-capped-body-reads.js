@@ -455,6 +455,39 @@ const buyer = await import("../src/x402-buyer.js");
   const after = await Promise.all([...holders, readJsonCapped(answer(SIZE), RPC_SCAN_MAX_BYTES)]).catch((e) => e);
   ok(gone === "TimeoutError" && after.length === 3, `a waiting read ends at its own deadline (${gone}) and the line moves on`);
   sampling = false; JSON.parse = realParse;
+
+  // One caller's run of long reads (60 MB every 60 ms, each a second at the
+  // node's pace) never keeps another caller's waiting; its own go ahead when their
+  // deadline is near, and none is refused.
+  const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+  const MEGA = 1_000_000, end = Buffer.from('{"jsonrpc":"2.0","id":1,"result":"0x10"}');
+  globalThis.fetch = async (u, init) => {
+    const size = JSON.parse(init.body).params[0].size;
+    let sent = 0;
+    return new Response(new ReadableStream({
+      start(c) { init.signal?.addEventListener("abort", () => { try { c.error(init.signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        await nap(16);
+        try { if (sent >= size) { c.enqueue(end); c.close(); return; } sent += MEGA; c.enqueue(new Uint8Array(MEGA).fill(0x20)); } catch { /* aborted */ }
+      },
+    }));
+  };
+  const from = (ip, size) => runAsCallerOf({ headers: {}, ip }, () => publicJsonRpc({ name: "base" }, "eth_getLogs", [{ size }], { urls }));
+  const run = [];
+  let more = true;
+  const flood = (async () => { while (more) { run.push(from("203.0.113.1", 60 * MEGA).catch((e) => e)); await nap(60); } })();
+  const others = [];
+  for (const [wait, sizes] of [[1000, [10, 12, 20, 30, 45]], [7000, [10, 12, 20, 30, 45]]]) {
+    await nap(wait);
+    others.push(...await Promise.all(sizes.map(async (mb, k) => {
+      const at = performance.now(), r = await from(`198.51.100.${k + 1}`, mb * MEGA).catch((e) => e);
+      return { mb, r, ms: Math.round(performance.now() - at) };
+    })));
+  }
+  more = false; await flood;
+  const own = await Promise.all(run);
+  ok(others.every((o) => o.r === "0x10" && o.ms < 4000), `another caller's long read is served beside one caller's run of them (${others.map((o) => `${o.mb} MB ${o.r === "0x10" ? "" : "FAILED "}${o.ms} ms`).join(", ")})`);
+  ok(own.every((r) => r === "0x10"), `and the run's own reads are delayed, not refused (${own.filter((r) => r === "0x10").length} of ${own.length})`);
 }
 
 console.warn = origWarn; console.log = origLog;

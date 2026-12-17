@@ -45,6 +45,7 @@
 // each kit: those differ per upstream and are not this module's concern.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { answerDueBy } from "./capped-body.js";
 import { withRunCeiling, ceilingLeftMs } from "./run-ceiling.js";
 import { DEFAULT_MAX_TIMEOUT_SECONDS, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "./evm-validity.js";
 import { notChargedOn, notChargedHere } from "./not-charged.js";
@@ -352,7 +353,8 @@ export async function upstreamFetch(url, init = {}, ctx = {}) {
     // when it fires ("did not answer within our N s limit").
     signal[LIMIT_MS] = cap;
     if (heavyInput(ctx.input)) signal[HEAVY_INPUT_MARK] = true;
-    return await fetchImpl(url, { ...init, signal });
+    const until = performance.now() + cap;
+    return answerDueBy(await fetchImpl(url, { ...init, signal }), until);
   } catch (err) {
     // A daily ceiling refusal (src/upstream-hard-caps.js) is already the
     // answer: it names the limit and the retry time, and nothing was sent.

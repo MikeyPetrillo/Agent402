@@ -13,6 +13,8 @@
 // test stub); its own text() is the only thing there is to read, and it is
 // capped the same way after the fact.
 
+import { currentDispatchCaller } from "./dispatch-caller.js";
+
 /** Content-Length as a number, or null when absent or unreadable. */
 export function declaredLength(res) {
   try {
@@ -71,7 +73,7 @@ export async function readChunksCapped(res, maxBytes, longTurn = null) {
         const next = reader.read();
         // A long answer waits for its turn before more of it is taken; the read
         // already asked for ends the wait when the caller's deadline does.
-        if (longTurn && got > LONG_ANSWER_BYTES) await longTurn(next);
+        if (longTurn && got > LONG_ANSWER_BYTES) await longTurn(next, got);
         const { done, value } = await next;
         if (done) break;
         if (value && !take(value)) break;
@@ -129,21 +131,57 @@ export const answerTooLarge = (maxBytes) => Object.assign(new Error(`the answer 
 // would not help: the parsed value is copied back on this thread, at the same
 // cost. A shorter answer never waits. The scans (`background`) have a turn of
 // their own, so a board refresh never keeps a buyer waiting.
+//
+// Turns go to the waiting caller that holds the fewest, in rotation, and a caller
+// holding none may take one past the limit while fewer than limit + extra callers
+// hold any, so one caller's run of long reads never keeps another's waiting. A read whose deadline is near goes ahead without
+// a turn: the line delays a read, it never fails one.
 export const LONG_ANSWER_BYTES = 8_000_000;
-const turns = { buyer: { free: 2, queue: [] }, background: { free: 1, queue: [] } };
-function takeTurn(t, pending) {
-  if (t.free > 0) { t.free--; return Promise.resolve(); }
+const LONG_WAIT_MS = 8_000;   // the deadline of a read that names none (answerDueBy)
+const FINISH_MARGIN_MS = 500; // kept for the rest of a read beside its own pace
+const newLine = (limit, extra) => ({ limit, extra, held: 0, callers: new Map() });
+const buyerReads = newLine(2, 4), scanReads = newLine(1, 0), parses = newLine(1, 0);
+const dueBy = new WeakMap();
+/** Say when the read of `res` is cut off (performance.now() clock). */
+export function answerDueBy(res, at) { if (res && typeof res === "object") dueBy.set(res, at); return res; }
+
+function serveLine(line) {
+  for (;;) {
+    let key = null, next = null;
+    for (const [k, c] of line.callers) if (c.waiting.length && (!next || c.held < next.held)) { key = k; next = c; }
+    const holding = [...line.callers.values()].filter((c) => c.held).length;
+    if (!next || (line.held >= line.limit && (next.held || holding >= line.limit + line.extra))) return;
+    line.callers.delete(key); line.callers.set(key, next); // last in the rotation now
+    next.waiting.shift()();
+  }
+}
+/** Wait for a turn in `line`; resolves to the function that gives it back. The
+ *  wait ends early when `pending` (the read in flight) fails, which rejects, or
+ *  after `waitMs`, which goes ahead. */
+function takeTurn(line, key, pending = null, waitMs = Infinity) {
   return new Promise((resolve, reject) => {
-    t.queue.push(resolve);
-    pending?.catch((e) => { const i = t.queue.indexOf(resolve); if (i >= 0) { t.queue.splice(i, 1); reject(e); } });
+    let c = line.callers.get(key);
+    if (!c) line.callers.set(key, c = { held: 0, waiting: [] });
+    let timer = null;
+    const leave = () => { const i = c.waiting.indexOf(go); if (i >= 0) c.waiting.splice(i, 1); return i >= 0; };
+    const tidy = () => { if (!c.held && !c.waiting.length && line.callers.get(key) === c) line.callers.delete(key); };
+    function go() {
+      clearTimeout(timer);
+      line.held++; c.held++;
+      resolve(() => { line.held--; c.held--; tidy(); serveLine(line); });
+    }
+    c.waiting.push(go);
+    serveLine(line);
+    if (!c.waiting.includes(go)) return;
+    if (waitMs < Infinity) timer = setTimeout(() => { if (leave()) go(); }, Math.max(0, waitMs));
+    pending?.catch((e) => { if (leave()) { clearTimeout(timer); tidy(); reject(e); } });
   });
 }
-function giveTurn(t) { const next = t.queue.shift(); if (next) next(); else t.free++; }
 const loopTurn = () => new Promise((r) => setImmediate(r));
-let parsing = Promise.resolve();
 /** One long parse per turn of the loop, the text made in a turn of its own. */
-function parseLong(held) {
-  const job = parsing.then(async () => {
+async function parseLong(held, key) {
+  const done = await takeTurn(parses, key);
+  try {
     await loopTurn();
     let text = decodeUtf8(Buffer.concat(held.chunks, held.length));
     held.chunks = null;
@@ -151,9 +189,7 @@ function parseLong(held) {
     const out = JSON.parse(text);
     text = null;
     return out;
-  });
-  parsing = job.then(loopTurn, loopTurn);
-  return job;
+  } finally { loopTurn().then(done); }
 }
 
 /** A body as JSON, as Response.json() reads it, never past `maxBytes`: a longer
@@ -162,14 +198,21 @@ function parseLong(held) {
  *  stub) is asked for it. */
 export async function readJsonCapped(res, maxBytes = RPC_BODY_MAX_BYTES, { background = false } = {}) {
   if (res && res.body === undefined && typeof res.text !== "function") return res.json();
-  const turn = background ? turns.background : turns.buyer;
-  let mine = false;
-  const longTurn = async (pending) => { if (!mine) { await takeTurn(turn, pending); mine = true; } };
+  const key = background ? "background" : currentDispatchCaller() || "in-process";
+  const started = performance.now(), due = dueBy.get(res) ?? started + LONG_WAIT_MS;
+  let giveBack = null;
+  const longTurn = async (pending, got) => {
+    if (giveBack) return;
+    // What is left of this read at its pace so far, and half as much again.
+    const now = performance.now(), size = Math.min(declaredLength(res) ?? maxBytes, maxBytes);
+    const rest = Math.max(0, size - got) * ((now - started) / got) * 1.5 + FINISH_MARGIN_MS;
+    giveBack = await takeTurn(background ? scanReads : buyerReads, key, pending, due - now - rest);
+  };
   try {
     const held = await readChunksCapped(res, maxBytes, longTurn);
     if (held.truncated) throw answerTooLarge(maxBytes);
     if (held.length <= LONG_ANSWER_BYTES) return JSON.parse(decodeUtf8(Buffer.concat(held.chunks, held.length)));
-    await longTurn();
-    return await parseLong(held);
-  } finally { if (mine) giveTurn(turn); }
+    await longTurn(null, held.length);
+    return await parseLong(held, key);
+  } finally { giveBack?.(); }
 }

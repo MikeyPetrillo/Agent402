@@ -12,7 +12,7 @@
 // primitive. No keys, no writes. The three RPC tools are wallet-only (egress);
 // b20-feature-id is pure CPU and PoW-eligible.
 import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
-import { readJsonCapped, rpcAnswerCap } from "../capped-body.js";
+import { readJsonCapped, rpcAnswerCap, answerDueBy } from "../capped-body.js";
 import { pushAll } from "../spread-safe.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
@@ -62,6 +62,7 @@ async function rpc(method, params, { passes = 2 } = {}) {
     for (const url of b20BaseRpcs()) {
       assertBeforeCeiling();
       try {
+        const due = performance.now() + capByCeiling(15000);
         const r = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -69,6 +70,7 @@ async function rpc(method, params, { passes = 2 } = {}) {
           signal: AbortSignal.timeout(capByCeiling(15000)),
           dispatcher: ssrfDispatcher,
         });
+        answerDueBy(r, due);
         let j;
         try { j = await readJsonCapped(r, rpcAnswerCap(method)); }
         catch (e) { if (e instanceof SyntaxError) { lastErr = new Error(`${url}: non-JSON`); continue; } throw e; }
