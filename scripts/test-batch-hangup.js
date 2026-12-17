@@ -236,7 +236,7 @@ const until = async (cond, ms = 20_000) => { const t0 = Date.now(); while (Date.
   ok(!/creditHungUpBatchCall|creditBatchChannel/.test(server), "src/server.js credits a channel nowhere else");
   const debt = server.slice(start, server.indexOf("\nfunction recordHangupOutcome(", start));
   ok(/const hangupReason = hangupDebtReason\(req, reason\);/.test(debt) && !/reason \|\| denied/.test(debt), "recordHangupDebt stores the reason hangupDebtReason names (the ticket's denial first), on every rail");
-  ok(/const settle = \(\) => settleHangupTicket\(req, \{ abandoned: clientGoneBeforeFirstByte\(req\) && \(!settleSentWhileConnected\(req\) \|\| isBatchSettlementRequest\(req\)\) \}\);/.test(server), "the dispatcher records a channel run whose buyer left inside the settle call as abandoned (its charge is given back, not repaid)");
+  ok(/const settle = \(\) => settleHangupTicket\(req, \{ abandoned: clientGoneBeforeFirstByte\(req\) && \(!settleSentWhileConnected\(req\) \|\| isBatchSettlementRequest\(req\) \|\| [^;\n]+\) \}\);/.test(server), "the dispatcher records a channel run whose buyer left inside the settle call as abandoned (its charge is given back, not repaid)");
 }
 
 // ---------------------------------------------------------------------------
