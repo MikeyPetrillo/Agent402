@@ -25,6 +25,7 @@
 // not 127.0.0.1: read by trust proxy with one hop trusted, and by
 // replayClientIpMiddleware (src/trust-proxy.js) with none.
 import { Challenge, Credential, Receipt } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { PROGRESS_HEADER } from "./job-progress.js";
 import { mcpLoopbackHeaders } from "./mcp-loopback.js";
 import { tempoSenderOf } from "./mpp-tempo.js";
@@ -101,7 +102,7 @@ export function tempoSettleProof(receipt, credentialHeader) {
 export function credentialSignedUsd(credentialHeader) {
   if (!credentialHeader) return null;
   try {
-    const c = Credential.deserialize(String(credentialHeader));
+    const c = readCredential(String(credentialHeader));
     const request = c?.challenge?.request || {};
     const details = request.methodDetails || {};
     const raw = String(c?.payload?.value ?? request.amount ?? "");

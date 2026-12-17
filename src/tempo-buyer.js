@@ -639,7 +639,7 @@ export async function payTempo(url, {
     if (paid.status >= 400) throw bad(receiptHdr ? `Seller failed after payment (HTTP ${paid.status})` : `Seller failed after the payment was sent (HTTP ${paid.status}); it may have been charged`, 502);
     let reference = null;
     if (receiptHdr) {
-      try { const { Receipt } = await import("mppx"); reference = Receipt.deserialize(receiptHdr)?.reference || null; } catch { /* best-effort */ }
+      try { const { readReceipt } = await import("./mpp-credential.js"); reference = readReceipt(receiptHdr)?.reference || null; } catch { /* best-effort */ }
     }
     // A settled delivery (a receipt with a reference) clears the memo, the
     // payX402 rule: a bare 200 proves the route answers, not that it takes

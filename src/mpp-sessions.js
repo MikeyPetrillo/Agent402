@@ -87,7 +87,8 @@ import { secretEqual } from "./secret-equal.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createMemoryLimits } from "./shared-limits.js";
 import { privateKeyToAccount } from "viem/accounts";
-import { Challenge, Credential, Errors, Method, Receipt } from "mppx";
+import { Challenge, Errors, Method, Receipt } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { tempo } from "mppx/server";
 import { Session } from "mppx/tempo";
 import { mppProblem, markMppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
@@ -525,7 +526,7 @@ export function createMppSessionChallengeAppender({ realm, secretKey, priceFor }
 // ---------------------------------------------------------------------------
 function deserialize(authorizationHeader) {
   if (typeof authorizationHeader !== "string" || !/^payment\s/i.test(authorizationHeader)) return null;
-  try { return Credential.deserialize(authorizationHeader); } catch { return null; }
+  try { return readCredential(authorizationHeader); } catch { return null; }
 }
 /** True for a well-formed credential bound to a tempo/session challenge. */
 export function isMppSessionCredential(authorizationHeader) {

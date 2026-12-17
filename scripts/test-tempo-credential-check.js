@@ -108,5 +108,23 @@ try {
     ok(builds.length > 0 && builds.every((b) => /\.\.\.tempoCappedChargeOptions\(/.test(b)), `${f}: every tempo/charge client it builds signs under the ceiling (${builds.length} found)`);
   }
 }
+// What buyers send is read in every spelling clients in use write (padded or
+// standard base64, a tab after the scheme): mppx's own deserialize, strict
+// since 0.23.2, would refuse a good payment. No gate reads one with it.
+{
+  const { Credential, Receipt } = await import("mppx");
+  const { readCredential, readReceipt } = await import("../src/mpp-credential.js");
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const ch = Challenge.from({ id: "x", realm: "r", method: "tempo", intent: "charge", request: { amount: "1", currency: TEMPO_USDC, recipient: RECIPIENT, description: "\u00fc~~~???>>>" } });
+  const sent = Credential.serialize(Credential.from({ challenge: ch, payload: { type: "transaction", signature: "0x76~~??>>" } }));
+  const b = sent.slice("Payment ".length), std = Buffer.from(b, "base64url").toString("base64");
+  const spellings = [sent, `Payment ${std}`, `payment ${b}`, `Payment\t${b}`, `Payment   ${b}${"=".repeat((4 - (b.length % 4)) % 4)}`];
+  ok(std !== b && spellings.every((a) => JSON.stringify(readCredential(a)) === JSON.stringify(Credential.deserialize(sent))), "a credential reads the same padded, in standard base64, after a tab and canonical");
+  ok(["Payment !!!", "Payment ", "Bearer x", "", undefined].every((a) => { try { readCredential(a); return false; } catch { return true; } }), "what is not a credential still throws");
+  const rc = Receipt.serialize(Receipt.from({ method: "tempo", status: "success", reference: "0x1", timestamp: new Date().toISOString() }));
+  ok([rc, Buffer.from(rc, "base64url").toString("base64")].every((r) => readReceipt(r).reference === "0x1"), "a seller's receipt reads padded or not");
+  const strict = readdirSync(new URL("../src/", import.meta.url)).filter((f) => f.endsWith(".js") && !["mpp-credential.js", "tempo-buyer.js"].includes(f) && /\bCredential\.deserialize\(/.test(readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8")));
+  ok(strict.length === 0, `no gate reads a buyer's credential with the strict reader (${strict.join(", ") || "none"})`);
+}
 console.log(`\n${pass} checks passed`);
 process.exit(0);

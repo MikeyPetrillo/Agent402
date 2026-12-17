@@ -41,7 +41,8 @@ import { chargeWaived } from "./charge-waiver.js";
 import { randomBytes } from "node:crypto";
 import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { installPushRefusalBody } from "./push-refusal-body.js";
-import { Challenge, Credential, Errors, Method } from "mppx";
+import { Challenge, Errors, Method } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { receiptHeader as tempoReceiptHeader, txFromReceiptHeader as tempoTxFromReceiptHeader } from "./mpp-receipt.js";
 import { tempo } from "mppx/server";
 import { mppxReplayStore } from "./mppx-store.js";
@@ -701,7 +702,7 @@ function sponsorMethod() {
 }
 /** Is this credential for a fee-sponsored challenge? (The HMAC binding is checked by the gate.) */
 export function isSponsoredTempoCredential(authorizationHeader) {
-  try { return isSponsoredChallengeRequest(Credential.deserialize(authorizationHeader)?.challenge?.request); } catch { return false; }
+  try { return isSponsoredChallengeRequest(readCredential(authorizationHeader)?.challenge?.request); } catch { return false; }
 }
 
 /** Mint an HMAC-bound `method: "tempo"` MPP challenge for a route's USD
@@ -818,7 +819,7 @@ export function tempoBroadcastAllowanceSeconds(challengeRequest) {
  *  null for anything unparseable (nothing to guard). */
 export function tempoReplayKey(authorizationHeader) {
   try {
-    const credential = Credential.deserialize(authorizationHeader);
+    const credential = readCredential(authorizationHeader);
     const id = credential?.challenge?.id;
     return typeof id === "string" && id ? `tempo:${id}` : null;
   } catch {
@@ -838,7 +839,7 @@ export const PUSH_SENDER_WAIT_MS = 3000;
  *  The evidence a refund-owed row for an unclaimed push transfer is keyed on. */
 export function pushHashOf(authorizationHeader) {
   try {
-    const p = Credential.deserialize(authorizationHeader)?.payload;
+    const p = readCredential(authorizationHeader)?.payload;
     const h = p?.type === "hash" ? String(p.hash || "").toLowerCase() : "";
     return /^0x[0-9a-f]{64}$/.test(h) ? h : null;
   } catch {
@@ -874,7 +875,7 @@ export function isTempoPushCredential(authorizationHeader) {
 export function isTempoCredential(authorizationHeader) {
   if (typeof authorizationHeader !== "string" || !/^payment\s/i.test(authorizationHeader)) return false;
   try {
-    const credential = Credential.deserialize(authorizationHeader);
+    const credential = readCredential(authorizationHeader);
     return credential?.challenge?.method === "tempo";
   } catch {
     return false;
@@ -919,7 +920,7 @@ const paidToOfChallenge = (ch) => {
  *  units, a string), or null on anything else. Never throws. */
 export async function ourTempoPushTransfer(authorizationHeader, { secretKey, realm, now = Date.now(), read = tempoPushTransfer, ...readOpts } = {}) {
   try {
-    const ch = Credential.deserialize(authorizationHeader)?.challenge;
+    const ch = readCredential(authorizationHeader)?.challenge;
     if (tempoChallengeNotOurs(ch, { secretKey, realm, now })) return null;
     const t = await read(authorizationHeader, { ...readOpts, recipient: envRecipient(), currencies: envCurrencies() });
     return t && typeof t.from === "string" ? t : null;
@@ -957,7 +958,7 @@ export function checkTempoCredentialBinding(authorizationHeader, { secretKey, re
   // challenge, so the gate books it as owed instead of answering "not charged".
   const badRoute = (reason, extra = {}) => ({ ok: false, reason, routeRefusal: true, ...extra });
   let credential;
-  try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
+  try { credential = readCredential(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   const notOurs = tempoChallengeNotOurs(ch, { secretKey, realm, now });
   if (notOurs) return bad(notOurs);
@@ -1173,7 +1174,7 @@ function multisigApprovalsCommitment(sig, signPayload) {
 export function inspectTempoSender(authorizationHeader, { now = Date.now() } = {}) {
   const out = { claimed: null, verified: null, envelope: null, keychain: null, booking: null, reason: "" };
   let payload;
-  try { payload = Credential.deserialize(authorizationHeader)?.payload; } catch { return { ...out, reason: "credential does not decode" }; }
+  try { payload = readCredential(authorizationHeader)?.payload; } catch { return { ...out, reason: "credential does not decode" }; }
   if (payload?.type !== "transaction" || typeof payload.signature !== "string") return { ...out, reason: "not a pull credential" };
   const raw = payload.signature;
   if (!/^0x7[68](?:[0-9a-fA-F]{2})+$/.test(raw)) return { ...out, reason: "not a Tempo transaction" };
@@ -1574,7 +1575,7 @@ export const TEMPO_SENDER_CHECK_UNAVAILABLE_TEXT = "The access key that signed t
 
 /** Best-effort amount (base units) from a credential, for the refusal log only. */
 function amountOfCredential(authorizationHeader) {
-  try { return String(Credential.deserialize(authorizationHeader)?.challenge?.request?.amount ?? "?"); } catch { return "?"; }
+  try { return String(readCredential(authorizationHeader)?.challenge?.request?.amount ?? "?"); } catch { return "?"; }
 }
 
 /** Every address that is party to a Tempo credential, read offline and
@@ -1588,7 +1589,7 @@ export function tempoPaymentParties(authorizationHeader) {
   const out = new Set();
   const add = (a) => { const v = lcAddress(a); if (v) out.add(v); };
   let credential;
-  try { credential = Credential.deserialize(authorizationHeader); } catch { return []; }
+  try { credential = readCredential(authorizationHeader); } catch { return []; }
   const m = /^did:pkh:eip155:\d+:(0x[0-9a-fA-F]{40})$/.exec(String(credential?.source || ""));
   if (m) add(m[1]);
   add(credential?.challenge?.request?.recipient);
@@ -1654,7 +1655,7 @@ export function tempoPayerAddresses(authorizationHeader) {
   const out = new Set();
   const add = (a) => { const v = lcAddress(a); if (v) out.add(v); };
   let credential;
-  try { credential = Credential.deserialize(authorizationHeader); } catch { return []; }
+  try { credential = readCredential(authorizationHeader); } catch { return []; }
   const m = /^did:pkh:eip155:\d+:(0x[0-9a-fA-F]{40})$/.exec(String(credential?.source || ""));
   if (m) add(m[1]);
   const p = credential?.payload;
@@ -1746,7 +1747,7 @@ const SPONSOR_DECLINED = (why) => ({ ok: false, cls: "fee-sponsor-declined", err
 export async function validateTempoCredential(authorizationHeader, { pushSender = tempoPushSender } = {}) {
   const sponsored = isSponsoredTempoCredential(authorizationHeader);
   if (sponsored) {
-    const pull = (() => { try { return Credential.deserialize(authorizationHeader)?.payload?.type === "transaction"; } catch { return false; } })();
+    const pull = (() => { try { return readCredential(authorizationHeader)?.payload?.type === "transaction"; } catch { return false; } })();
     if (pull && !sponsoredSenderProven(authorizationHeader)) { withholdSponsorshipForCurrentClient(); return SPONSOR_DECLINED("sender not proven"); }
     if (pull && signingHalted()) return SPONSOR_DECLINED("outbound signing is halted");
     if (pull && !sponsorMethod()) return SPONSOR_DECLINED("no sponsor key");
@@ -1908,7 +1909,7 @@ export async function broadcastTempoCredential(authorizationHeader) {
   const sponsor = sponsored ? sponsorMethod() : null;
   if (sponsored && (!sponsor || signingHalted())) return SPONSOR_DECLINED(sponsor ? "outbound signing is halted" : "no sponsor key");
   try {
-    const challengeId = sponsor ? (() => { try { return Credential.deserialize(authorizationHeader)?.challenge?.id || null; } catch { return null; } })() : null;
+    const challengeId = sponsor ? (() => { try { return readCredential(authorizationHeader)?.challenge?.id || null; } catch { return null; } })() : null;
     const [receipt] = await withRelayTrace(() => (sponsor
       ? runSponsoredBroadcast(challengeId, () => Method.broadcastCredential(sponsor, authorizationHeader))
       : Method.broadcastCredential(tempoMethod(), authorizationHeader)));
@@ -2219,7 +2220,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
   async function watchUnreadPush(req, auth, amountAtomic) {
     if (!lateLedger || typeof onPushNotClaimed !== "function" || !pushHashOf(auth)) return false;
     const startedAt = Date.now();
-    const expiresAt = (() => { try { return Date.parse(Credential.deserialize(auth)?.challenge?.expires); } catch { return NaN; } })();
+    const expiresAt = (() => { try { return Date.parse(readCredential(auth)?.challenge?.expires); } catch { return NaN; } })();
     let synthetic = false;
     try { synthetic = !!syntheticOf(req); } catch { synthetic = false; }
     let stored = false;
@@ -2229,7 +2230,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     if (!stored) console.error(`[mpp-tempo] ERROR push transfer whose sender was unread at claim is NOT on the late-watch record (${req.method} ${req.path} tx=${pushHashOf(auth)}); a retry still claims it, else the MPP reconcile finds it`);
     return stored;
   }
-  function challengeExpiresOf(auth) { try { return Credential.deserialize(auth)?.challenge?.expires || null; } catch { return null; } }
+  function challengeExpiresOf(auth) { try { return readCredential(auth)?.challenge?.expires || null; } catch { return null; } }
   return tempoGate;
   function tempoGate(req, res, next) {
     const auth = req.headers.authorization;
@@ -2241,7 +2242,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       // deserialize fine, are the shim's to judge and are not logged here.
       if (typeof auth === "string" && /^payment\s/i.test(auth)) {
         let undecodable = false;
-        try { Credential.deserialize(auth); } catch { undecodable = true; }
+        try { readCredential(auth); } catch { undecodable = true; }
         if (undecodable) logTempoRefusal(req, { cls: "malformed", timings: { total: Date.now() - tStart } });
       }
       return next();
@@ -2361,7 +2362,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // booked: released, so it still pays on a route that offers Tempo.
         if (owed) consumeKey(); else releaseKey();
         logTempoRefusal(req, { cls: b.cls, amountAtomic: amount, timings: { validate: tValidated - t0, total: Date.now() - tStart }, detail: `before validate: ${binding.reason}; push credential, transfer confirmed and not claimed (${owed ? `booked as owed${existing ? " already" : ""}, credential consumed` : "no debt booked"})`, requestId: v?.requestId });
-        const expires = (() => { try { return Credential.deserialize(auth)?.challenge?.expires || null; } catch { return null; } })();
+        const expires = (() => { try { return readCredential(auth)?.challenge?.expires || null; } catch { return null; } })();
         const detail = `${b.detail} The transfer you sent has not been claimed${owed
           ? " and is recorded as owed to the sender, to be refunded; it pays for no further request."
           : `; until the challenge expires${expires ? ` (${expires})` : ""} the same credential pays for a request on a route that offers Tempo.`}`;

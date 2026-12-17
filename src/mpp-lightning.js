@@ -8,7 +8,8 @@
 //   receipt    Payment-Receipt { method: "lightning", reference: <payment hash> }.
 // Written on our own mppx (Challenge, Credential, Receipt); the invoice and
 // its claim are the rail's (src/lightning-rail.js).
-import { Challenge, Credential } from "mppx";
+import { Challenge } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { receiptHeader } from "./mpp-receipt.js";
 import { mppProblem, sendMppProblem, markMppProblem } from "./mpp-problem.js";
 import { mppChallengesSuppressed } from "./mpp-fallback.js";
@@ -33,7 +34,7 @@ export function lightningChallengeFor(offer, { realm, secretKey, network }) {
 /** True when the Authorization header is a Payment credential for this method. */
 export function isLightningCredential(auth) {
   if (!auth || !/^Payment\s/i.test(String(auth))) return false;
-  try { const c = Credential.deserialize(String(auth)); return c?.challenge?.method === LIGHTNING_METHOD; } catch { return false; }
+  try { const c = readCredential(String(auth)); return c?.challenge?.method === LIGHTNING_METHOD; } catch { return false; }
 }
 
 /**
@@ -43,7 +44,7 @@ export function isLightningCredential(auth) {
  */
 export function readLightningCredential(auth, { secretKey, realm }) {
   let c;
-  try { c = Credential.deserialize(String(auth)); } catch { return { ok: false, kind: "malformed-credential", detail: "Credential is malformed: the Authorization: Payment value does not decode." }; }
+  try { c = readCredential(String(auth)); } catch { return { ok: false, kind: "malformed-credential", detail: "Credential is malformed: the Authorization: Payment value does not decode." }; }
   const ch = c?.challenge;
   if (!ch || ch.method !== LIGHTNING_METHOD || (ch.intent || "charge") !== "charge") return { ok: false, kind: "method-unsupported", detail: "Not a lightning/charge credential." };
   let verified = false;

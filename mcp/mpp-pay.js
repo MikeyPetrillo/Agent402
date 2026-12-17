@@ -149,7 +149,8 @@ export async function mppReceiptOf(res) {
   if (!raw) return null;
   try {
     const { Receipt } = await import("mppx");
-    const r = Receipt.deserialize(String(raw).trim());
+    // The reader mppx keeps for received receipts: some sellers pad theirs.
+    const r = Receipt.fromResponse(new Response(null, { headers: { "Payment-Receipt": String(raw).trim() } }));
     const reference = typeof r?.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null;
     return { success: r?.status === "success", reference };
   } catch { return null; }

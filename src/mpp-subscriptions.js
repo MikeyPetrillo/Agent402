@@ -109,7 +109,8 @@ import { ENDED_RECORD_KEEP_MS, ENDED_SWEEP_INTERVAL_MS, ENDED_SWEEP_MAX_PER_RUN,
 import { createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
-import { Challenge, Credential, Method, Receipt } from "mppx";
+import { Challenge, Method, Receipt } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import * as Tempo from "mppx/tempo";
 import { tempo as tempoServer } from "mppx/server";
 import { privateKeyToAccount } from "viem/accounts";
@@ -922,7 +923,7 @@ export function createSubscriptionStore(path, { log = console.warn } = {}) {
 export function checkSubscriptionBinding(authorizationHeader, { secretKey, realm, now = Date.now() } = {}) {
   const bad = (reason) => ({ ok: false, reason });
   let credential;
-  try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
+  try { credential = readCredential(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   if (!ch || ch.method !== "tempo" || ch.intent !== "subscription") return bad("not a tempo/subscription challenge");
   if (!secretKey) return bad("this server has no MPP secret configured - cannot verify the challenge binding");

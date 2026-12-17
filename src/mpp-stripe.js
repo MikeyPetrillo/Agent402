@@ -30,7 +30,8 @@ import { newStripeClient } from "./stripe-api-version.js";
 import { sharedClaimRequired } from "./replay-topology.js";
 import { drainSignal } from "./drain-abort.js";
 import { usdToBaseUnits, usdToTokenDecimalString } from "./base-units.js";
-import { Challenge, Credential, Expires, Method } from "mppx";
+import { Challenge, Expires, Method } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { receiptHeader as stripeReceiptHeader, txFromReceiptHeader as stripeTxFromReceiptHeader } from "./mpp-receipt.js";
 import { stripe as stripeMethods } from "mppx/server";
 import { createHmac } from "node:crypto";
@@ -71,16 +72,24 @@ function challengeSecret() {
 // or profile changes (same memo discipline as the tempo method). Lazily builds
 // a Stripe client so this module imports with no key present (offline tests).
 let cachedMethod = null;
+let cachedClient = null;
 let cachedKeyProfile = "";
 function stripeMethod() {
   const key = stripeSecretKey();
   const profile = stripeProfileId();
   const sig = `${key}|${profile}`;
   if (cachedMethod && cachedKeyProfile === sig) return cachedMethod;
-  cachedMethod = methodOver(newStripeClient(key));
+  cachedClient = newStripeClient(key);
+  cachedMethod = methodOver(cachedClient);
   cachedKeyProfile = sig;
   return cachedMethod;
 }
+/** The client a capture goes through. Each capture gets a method of its own:
+ *  mppx (0.23.5) keeps a record of every charge in the method, and refuses a
+ *  credential it has seen before anything is sent. What was sent, and whether
+ *  it charged, is read from Stripe's own record and this gate's replay guard
+ *  only, so "refused before any charge was attempted" below stays true. */
+function captureClient() { stripeMethod(); return cachedClient; }
 function methodOver(client) {
   return stripeMethods.spt({
     client: tracedClient(client),
@@ -164,7 +173,7 @@ export function mintStripeChallenge({ priceUsd, description, realm, secretKey } 
 
 const isStripeCredential = (auth) => {
   if (!auth || !/^Payment\s/i.test(auth)) return false;
-  try { const c = Credential.deserialize(auth); return c?.challenge?.method === "stripe" && (c.challenge.intent || "charge") === "charge"; }
+  try { const c = readCredential(auth); return c?.challenge?.method === "stripe" && (c.challenge.intent || "charge") === "charge"; }
   catch { return false; }
 };
 
@@ -176,7 +185,7 @@ const isStripeCredential = (auth) => {
 export function checkStripeCredentialBinding(authorizationHeader, { secretKey, realm, priceFor, method, path, req = null, now = Date.now() } = {}) {
   const bad = (reason) => ({ ok: false, reason });
   let credential;
-  try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
+  try { credential = readCredential(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   if (!ch || ch.method !== "stripe" || (ch.intent || "charge") !== "charge") return bad("not a stripe/charge challenge");
   const sk = secretKey || challengeSecret();
@@ -224,7 +233,7 @@ export function checkStripeCredentialBinding(authorizationHeader, { secretKey, r
  *  checkStripeCredentialBinding, and the charge itself is settle()'s job. */
 export async function validateStripeCredential(authorizationHeader) {
   try {
-    const credential = Credential.deserialize(String(authorizationHeader || ""));
+    const credential = readCredential(String(authorizationHeader || ""));
     const method = stripeMethod();
     if (credential.challenge.method !== method.name || credential.challenge.intent !== method.intent) {
       const m = String(credential.challenge.method).replace(/[^\w.-]/g, "").slice(0, 32), it = String(credential.challenge.intent).replace(/[^\w.-]/g, "").slice(0, 32);
@@ -364,13 +373,13 @@ export async function settleStripeCredential(authorizationHeader, { client = nul
   const refused = (e, reason = "Stripe declined the charge") => ({ ok: false, error: words(e), reason });
   let thrown;
   try {
-    const receipt = await captureTrace.run(trace, () => Method.broadcastCredential([client ? methodOver(client) : stripeMethod()], authorizationHeader));
+    const receipt = await captureTrace.run(trace, () => Method.broadcastCredential([methodOver(client || captureClient())], authorizationHeader));
     return { ok: true, receipt };
   } catch (e) { thrown = e; }
   // Nothing was sent to Stripe (an expired challenge, a malformed payload).
   if (!trace.sent) return refused(thrown, "the credential was refused before any charge was attempted");
   let challengeId = null;
-  try { challengeId = String(Credential.deserialize(authorizationHeader).challenge.id).slice(0, 120); } catch { /* the note goes without it */ }
+  try { challengeId = String(readCredential(authorizationHeader).challenge.id).slice(0, 120); } catch { /* the note goes without it */ }
   const unconfirmed = (e, pi = null) => ({ ok: false, unconfirmed: true, reference: intentRef(pi), challengeId, error: words(e), reason: "Stripe did not confirm whether the charge went through" });
   // Stripe returned a PaymentIntent and mppx refused it.
   if (trace.result) {
