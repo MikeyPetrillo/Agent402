@@ -86,7 +86,7 @@ export function securityPage(baseUrl) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Security at Agent402.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Security at Agent402.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Agent402.Tools is operated by <a href="https://havok.holdings" rel="noopener" style="color:var(--ink);">Havok Holdings LLC</a>. This page states how the hosted service is built, what it holds, and how to report a problem.</p>
   </div>
 </header>

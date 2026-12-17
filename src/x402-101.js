@@ -141,7 +141,7 @@ const CSS = `
 html{scroll-behavior:smooth}
 .s101-wrap{scroll-snap-type:y proximity}
 .s101-slide{min-height:calc(100vh - 64px);scroll-snap-align:start;border-bottom:1px solid var(--hairline);display:flex;align-items:center}
-.s101-in{max-width:1080px;margin:0 auto;padding:var(--sp-8) var(--sp-6);width:100%}
+.s101-in{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);width:100%}
 @media(max-width:600px){.s101-in{padding-left:var(--gutter);padding-right:var(--gutter)}.s101-in .s101-h2{font-size:var(--fs-2xl)}.s101-in .s101-analogy{text-wrap:balance}}
 .s101-kicker{font-family:var(--font-mono);font-size:var(--fs-sm);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin-bottom:var(--sp-4)}
 .s101-h{color:var(--ink)}

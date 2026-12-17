@@ -171,7 +171,7 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Our crawler.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Our crawler.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
   </div>
 </header>
@@ -181,7 +181,7 @@ ${sections.map((s) => `
     <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(s.h)}</h2>
     <div>
       ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${p}</p>`).join("")}
-      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:900px;"><table class="cr-rules">
+      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:var(--measure);"><table class="cr-rules">
         <thead><tr><th scope="col">Rule</th><th scope="col">What the crawler does</th></tr></thead>
         <tbody>${s.rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody>
       </table></div>` : ""}

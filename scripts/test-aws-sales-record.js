@@ -7,6 +7,7 @@
 // operator check, and the public /api/revenue answer is byte-identical before
 // and after the record is read (it keeps folding aws into "marketplace").
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +55,14 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 // The one field that moves with the clock (a stale snapshot's next refresh is
 // read from now) is set aside; every other byte is compared.
 const publicRead = async () => (await (await fetch(`${base}/api/revenue`)).text()).replace(/"nextRefreshAt":"[^"]*"/, '"nextRefreshAt":"-"');
-const publicBefore = await publicRead();
+// The first answer can come before the boot's own reads land: the baseline is
+// the first one that two reads a moment apart agree on.
+let publicBefore = await publicRead();
+await waitUntil(async () => {
+  const again = await publicRead(), same = again === publicBefore;
+  publicBefore = again;
+  return same;
+}, { stepMs: 250 });
 const summaryBefore = JSON.stringify(salesSummary({ days: 30 }));
 
 // --- the record ---

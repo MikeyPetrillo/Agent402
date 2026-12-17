@@ -95,10 +95,10 @@ export function proofPage(baseUrl, feed, standing = null) {
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Never above the ceiling you saw first.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Never above the ceiling you saw first.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3);">Every call to the metered route (<code>POST /v1/metered/chat/completions</code>) is quoted from its own body before payment.</p>
-<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:820px;margin:0 0 var(--sp-3);">A buyer whose client speaks the <code>upto</code> scheme settles what the call used plus the per-request fixed part the quote carries${creditsSalesEnabled() ? ", and a prepaid credits key is debited what the call used" : ""}, never more than the quote; an <code>exact</code> payment settles the quote itself.</p>
-<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:820px;margin:0;">The ledger records both numbers per settlement. Our own canary row links its settle transaction on-chain; an outside buyer's transaction is not listed, because a hash names its payer. Machine-readable: <a href="/api/proof" style="color:var(--ink);">/api/proof</a>.</p>
+<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3);">A buyer whose client speaks the <code>upto</code> scheme settles what the call used plus the per-request fixed part the quote carries${creditsSalesEnabled() ? ", and a prepaid credits key is debited what the call used" : ""}, never more than the quote; an <code>exact</code> payment settles the quote itself.</p>
+<p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0;">The ledger records both numbers per settlement. Our own canary row links its settle transaction on-chain; an outside buyer's transaction is not listed, because a hash names its payer. Machine-readable: <a href="/api/proof" style="color:var(--ink);">/api/proof</a>.</p>
   </div>
 </header>
 ${standingBand({ ...(standing || {}), eyebrow: "THE MARKET WE INDEX" })}

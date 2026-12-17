@@ -112,7 +112,9 @@ export function translateResponsesAnswer(doc, names) {
  * tool events (its argument deltas are held and sent as one input delta when
  * the arguments are done); every other event is passed as sent.
  */
-export function createResponsesStreamTranslator(names) {
+/** The most characters one streamed event may run to before its blank line. */
+export const STREAM_EVENT_MAX_CHARS = 16 * 1024 * 1024;
+export function createResponsesStreamTranslator(names, { maxEventChars = STREAM_EVENT_MAX_CHARS } = {}) {
   let buf = "";
   const custom = new Set(); // item ids of custom tool calls in this stream
   const block = (type, data) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -150,15 +152,25 @@ export function createResponsesStreamTranslator(names) {
     }
   }
   return {
+    // Throws STREAM_EVENT_TOO_LARGE, holding nothing, once an event passes
+    // maxEventChars with no blank line to end it. Only the new text (and the
+    // three characters a split separator can start in) is searched.
     push(chunk) {
+      const sep = /\r?\n\r?\n/g;
+      let from = Math.max(0, buf.length - 3), start = 0, out = "";
       buf += chunk;
-      let out = "";
       for (;;) {
-        const m = /\r?\n\r?\n/.exec(buf);
+        sep.lastIndex = from;
+        const m = sep.exec(buf);
+        if ((m ? m.index : buf.length) - start > maxEventChars) {
+          buf = "";
+          throw Object.assign(new Error(`A streamed event ran past ${maxEventChars} characters, so the stream was stopped.`), { code: "STREAM_EVENT_TOO_LARGE" });
+        }
         if (!m) break;
-        out += rewrite(buf.slice(0, m.index).replace(/\r/g, ""));
-        buf = buf.slice(m.index + m[0].length);
+        out += rewrite(buf.slice(start, m.index).replace(/\r/g, ""));
+        start = from = m.index + m[0].length;
       }
+      if (start) buf = buf.slice(start);
       return out;
     },
     end() { const rest = buf; buf = ""; return rest ? rewrite(rest.replace(/\r/g, "")) : ""; },

@@ -8,7 +8,7 @@ export function contributePage(baseUrl) {
     "A contributor guide for Agent402: how to add a tool kit, write a guide, or submit a skill pack.";
 
   const extraCss = `
-.ct-wrap{max-width:860px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ct-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .ct-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
 .ct-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
 

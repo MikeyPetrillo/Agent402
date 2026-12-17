@@ -10,7 +10,7 @@ export function quickstartPage(baseUrl) {
     "Get started with Agent402 in under a minute. Pick your stack - MCP, curl, JavaScript, OpenAI, or direct USDC - and make your first call.";
 
   const extraCss = `
-.qs-wrap{max-width:860px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.qs-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .qs-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
 .qs-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
 
@@ -26,6 +26,7 @@ export function quickstartPage(baseUrl) {
 .qs-label{display:flex;flex-wrap:wrap;column-gap:.6em;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:var(--sp-2)}
 .qs-label>span{white-space:nowrap}
 .qs-alt{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin-top:var(--sp-4h)}
+.qs-next{max-width:var(--container);margin:0 auto;padding:0 var(--gutter) var(--sp-7)}
 .qs-alt code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
 .qs-next{margin-top:var(--sp-4h)}
@@ -274,7 +275,7 @@ console.log(found.results, answer.answer, answer.citations);</code></pre></div>
 </section>
 
 <section>
-<p class="qs-alt">New to paying per call? The <a href="/docs/Getting-Started">getting started guide</a> walks the whole loop, and the <a href="/faq">FAQ</a> covers payment, refunds and data.</p>
+<p class="qs-alt qs-next">New to paying per call? The <a href="/docs/Getting-Started">getting started guide</a> walks the whole loop, and the <a href="/faq">FAQ</a> covers payment, refunds and data.</p>
 </section>
 
 ${ledgerFooterCompact()}

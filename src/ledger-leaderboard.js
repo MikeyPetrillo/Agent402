@@ -365,7 +365,7 @@ ${rankedChainSectionHtml(celo)}
 
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-5);color:var(--ink);">Questions about this table.</h2>
-    <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:900px;">${faqHtml}</div>
+    <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:var(--measure);">${faqHtml}</div>
   </section>
 
   <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">

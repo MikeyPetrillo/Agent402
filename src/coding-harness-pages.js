@@ -79,7 +79,7 @@ export const CODING_HARNESS_SLUGS = Object.freeze(Object.keys(HARNESS_SETUP));
 export const isCodingHarnessSlug = (slug) => Object.prototype.hasOwnProperty.call(HARNESS_SETUP, String(slug || ""));
 
 export const HARNESS_CSS = `
-.hp-wrap{max-width:980px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
+.hp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
 .hp-notice{color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:var(--measure);}
 .hp-lead{color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);}
 .hp-sec{margin-bottom:var(--sp-6);}

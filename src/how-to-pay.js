@@ -409,7 +409,7 @@ ${section("check", `
   <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Make the first call.", true)}
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:var(--measure);">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/quickstart">Quickstart →</a>
         <a class="btn btn-secondary on-panel" href="/api/pricing">See every price</a>

@@ -383,7 +383,7 @@ document.addEventListener('DOMContentLoaded',function(){
         await p.goto("http://probe.invalid/", { waitUntil: "load" });
         return p;
       };
-      const quiet = async (p) => { let last = null, same = 0; for (let i = 0; i < 120 && same < 5; i++) { const now = await p.evaluate(() => document.getElementById("app").innerHTML.length); same = now === last ? same + 1 : 0; last = now; await p.waitForTimeout(100); } };
+      const quiet = async (p) => { let last = null, same = 0; for (let i = 0; i < 120 && same < 5; i++) { const now = await p.evaluate(() => document.documentElement.dataset.wrapPasses === "running" ? null : document.getElementById("app").innerHTML.length); same = now !== null && now === last ? same + 1 : 0; last = now; await p.waitForTimeout(100); } };
       const textOf = (p) => p.evaluate(() => {
         const ps = [...document.querySelectorAll("#app p")];
         const clean = (t) => t.replace(/\u2060/g, "").replace(/\u00A0/g, " ");

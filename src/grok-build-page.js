@@ -42,7 +42,7 @@ export const GROK_BUILD_PAGE_NODE_MAJOR = 22;
 export const grokBuildHostedJson = (hostedUrl) => `{ "mcpServers": { "agent402": { "url": "${hostedUrl}" } } }`;
 
 export const GROK_BUILD_CSS = `
-.cu-wrap{max-width:980px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
+.cu-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
 .cu-notice{color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:var(--measure);}
 .cu-lead{color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);}
 .cu-sec{margin-bottom:var(--sp-6);}

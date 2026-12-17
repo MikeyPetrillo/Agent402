@@ -50,7 +50,7 @@ export function wholesalePage(baseUrl, catalog = {}, powSlugs = new Set(), { tem
 <header style="border-bottom:1px solid var(--hairline);">
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <h1 class="ml-h1-display" style="max-width:900px;">Wholesale tool data.</h1>
+    <h1 class="ml-h1-display" style="max-width:var(--measure);">Wholesale tool data.</h1>
     <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Build on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes to branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
   </div>
 </header>

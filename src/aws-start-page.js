@@ -78,7 +78,7 @@ const CSS = `
 .aw-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4);align-items:center;margin:var(--sp-5) 0 0}
 .aw-wrap .aw-actions a.btn{border-bottom:0;min-height:48px}
 .aw-wrap .aw-actions a.btn-primary{color:var(--btn-fg)}
-.aw-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sp-2) var(--sp-4h);margin:0 0 var(--sp-3h);max-width:900px}
+.aw-kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sp-2) var(--sp-4h);margin:0 0 var(--sp-3h);max-width:var(--measure)}
 .aw-kv dt{font-size:var(--fs-md);color:var(--ink);font-weight:600}
 .aw-kv dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);overflow-wrap:anywhere}
 @media (max-width: 600px){

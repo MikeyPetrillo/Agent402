@@ -165,7 +165,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (204 scripts, one process each)
+# @step 3: Offline suites (205 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -295,6 +295,7 @@ t node scripts/test-offload-stalls.js
 t node scripts/test-fallback-crawl-turn.js
 # A crawl cycle on a production-sized index (discovery, two full cycles, the MPP crawl) holds no turn long: one crawl's step per loop iteration, the route index's slices on time (offline)
 t node scripts/test-crawl-cycle-turns.js
+t node scripts/test-gc-external-limit.js
 # The same cycle on a heap of 1.5 GB of live rows, with long documents and registries: our own turns bounded and named outside marking collections, new slices counted, sliced equals whole, readers see whole entries (offline; a child process with its own heap flags)
 t node scripts/test-crawl-cycle-heap-turns.js
 # The crawl's whole-list stretches (the cycle's plan, the quote pick's ranking, the fallback stores) are named spans, each its turn's work (offline)

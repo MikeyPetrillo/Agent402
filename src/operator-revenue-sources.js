@@ -46,7 +46,7 @@ function windowBlock(title, w) {
 export function operatorRevenueSourcesPage(baseUrl, bySource) {
   const b = bySource || {};
   const extraCss = `
-.rs-wrap{max-width:1000px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.rs-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .rs-h2{font-family:var(--font-mono);font-size:var(--fs-xs);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:var(--sp-6) 0 var(--sp-2)}
 .rs-p{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 var(--sp-2)}
 .rs-p a{color:var(--accent)}

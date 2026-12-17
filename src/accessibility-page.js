@@ -15,7 +15,7 @@ export function accessibilityPage(baseUrl) {
   const description = "Agent402 accessibility statement: WCAG 2.2 AA is the standard we aim at, how pages are checked, known limits, and how to report a barrier.";
   const help = COMPANY_MAILBOXES.operator;
   const extraCss = `
-.ac-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ac-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .ac-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
 .ac-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .ac-body p,.ac-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}

@@ -55,7 +55,7 @@ export function transparencyPage(baseUrl, traffic = null) {
   const canonical = `${baseUrl}/transparency`;
 
   const extraCss = `
-.tp-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.tp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .tp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
 .tp-updated{font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .tp-body p,.tp-body li{font-size:var(--fs-base);line-height:1.55;color:var(--muted)}

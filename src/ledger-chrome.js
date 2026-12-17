@@ -477,10 +477,10 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 .ml-col { margin-left:max(0px, calc((100% - var(--container)) / 2)) !important; margin-right:auto !important; }
 @media (min-width: 1181px) { .ml-col { padding-left:var(--gutter) !important; } }
 /* The page columns that used to set these inline. */
-.ml-col-980 { max-width:980px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
-.ml-col-1100 { max-width:1100px;padding:var(--sp-8) var(--sp-6); }
-.ml-col-1080 { max-width:1080px;padding:var(--sp-7) var(--gutter); }
-.ml-col-1000 { max-width:1000px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
+.ml-col-980 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
+.ml-col-1100 { max-width:1180px;padding:var(--sp-8) var(--sp-6); }
+.ml-col-1080 { max-width:1180px;padding:var(--sp-7) var(--gutter); }
+.ml-col-1000 { max-width:1180px;padding:var(--sp-8) var(--sp-6) var(--sp-8); }
 /* Section tabs (sectionTabs): one strip under the header, 44px tabs, the current
    tab underlined in the accent; on a phone it scrolls sideways in place. */
 .ml-tabs { border-bottom:1px solid var(--hairline); background:var(--footer-bg); }
@@ -551,7 +551,7 @@ body { overflow-wrap: break-word; }
 :where(code, kbd, samp) { font-family: var(--font-mono); }
 .ml-measure { max-width: var(--measure); }
 /* Long-form pages (terms, privacy, blog posts) sit in the same column as every other page. */
-.tm-wrap.tm-wrap, .pv-wrap.pv-wrap, .bp-wrap.bp-wrap { max-width: var(--container); }
+.tm-wrap.tm-wrap, .pv-wrap.pv-wrap, .bp-wrap.bp-wrap, .dp-wrap.dp-wrap { max-width: var(--container); }
 /* One reading measure for prose (DESIGN.md "Wrap"): a paragraph or list that flows in a section, a lede and a
    FAQ answer end at --measure, the same x for every type size. A paragraph that is a cell of a row or a card
    (its parent lays it out) keeps its cell's width. */
