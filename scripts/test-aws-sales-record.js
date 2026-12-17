@@ -7,6 +7,7 @@
 // operator check, and the public /api/revenue answer is byte-identical before
 // and after the record is read (it keeps folding aws into "marketplace").
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,12 +58,11 @@ const publicRead = async () => (await (await fetch(`${base}/api/revenue`)).text(
 // The first answer can come before the boot's own reads land: the baseline is
 // the first one that two reads a moment apart agree on.
 let publicBefore = await publicRead();
-for (let i = 0; i < 20; i++) {
-  await new Promise((r) => setTimeout(r, 250));
-  const again = await publicRead();
-  if (again === publicBefore) break;
+await waitUntil(async () => {
+  const again = await publicRead(), same = again === publicBefore;
   publicBefore = again;
-}
+  return same;
+}, { stepMs: 250 });
 const summaryBefore = JSON.stringify(salesSummary({ days: 30 }));
 
 // --- the record ---
