@@ -400,7 +400,7 @@ try {
 // One home network is one caller: the press and run limits fold an IPv6 address to its /64.
 {
   // Driven rotated and in parallel: 30 addresses of one /64 at once share the 20-a-minute allowance.
-  const { createRateLimiter, limiterKey } = await import("../src/rate-limit.js");
+  const { createLimiter: createRateLimiter, limiterKey } = await import("../src/rate-limit.js");
   const lim = createRateLimiter("credits-start-test", { perMin: 20, perHour: 200 });
   const res = await Promise.all(Array.from({ length: 30 }, (_, i) => Promise.resolve(lim.check(`run:${limiterKey(`2001:db8:1:2::${(i + 1).toString(16)}`)}`))));
   ok(res.filter((r) => r?.limited).length === 10, `30 runs from one /64 at once: 20 allowed, 10 limited (${res.filter((r) => r?.limited).length} limited)`);

@@ -4,6 +4,7 @@
 // seller never sees a paid request) and nothing committed. Offline: a stub
 // seller on port 0 and locally signed credentials; nothing is broadcast.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { serverSource } from "./lib/server-source.js";
 import { mintTempoTestCredential, tempoTransferCall } from "./lib/tempo-test-credential.js";
 import { createServer } from "node:http";
 import { Challenge } from "mppx";
@@ -123,7 +124,7 @@ try {
   const { mppCredentialIntake } = await import("../src/mpp-credential.js");
   const taken = (authorization) => { const req = { headers: { authorization } }; mppCredentialIntake()(req, {}, () => {}); return req.headers.authorization; };
   ok([...spellings, `${sent}, x=1`, `Payment ${std}, x="a, b"`, `${sent}, Basic abc`, `Payment ${std}, Bearer t`].every((a) => taken(a) === sent) && ["Payment !!!", "Bearer a402_x", "L402 a:b", undefined].every((a) => taken(a) === a), "the intake writes every spelling as the one credential in it, and leaves any other header as sent");
-  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8"), at = srv.indexOf("app.use(mppCredentialIntake());");
+  const srv = serverSource(), at = srv.indexOf("app.use(mppCredentialIntake());");
   ok(at > 0 && ["app.use(tempoGate)", "app.use(createIdempotency(", "REFUSED_CREDENTIALS.middleware("].every((g) => srv.indexOf(g) > at), "it runs before the gates, the kept answers and the refusal record");
   ok(["Payment !!!", "Payment ", "Bearer x", "", undefined].every((a) => { try { readCredential(a); return false; } catch { return true; } }), "what is not a credential still throws");
   const rc = Receipt.serialize(Receipt.from({ method: "tempo", status: "success", reference: "0x1", timestamp: new Date().toISOString() }));
