@@ -1285,7 +1285,7 @@ const anyInjection = (form) => INJECTION_HINT.test(form) && INJECTION_ANY.test(f
  *  the readings of a text with no hint (the reference the hinted path must
  *  agree with), and the generated tables the readings apply. */
 export function __testListingScreen() {
-  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, APART_LEET_HINT, APART_SPACED_RUN, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNamePatternStats: () => ({ built: selfNamePatternsBuilt, kept: selfNamePatterns.size }), letterCount, latinLetterCount, wordCount };
+  return { ROUTING_DIRECTIVES, INJECTION_PATTERNS, INJECTION_ANY, INJECTION_ANY_APART, unjoinedWords, APART_LEET_HINT, APART_SPACED_RUN, INJECTION_HINT, INJECTION_LEET_HINT, injectionForms: (text) => injectionForms(text), foldLatin, LATIN_FOLD, foldLeet, foldLeetByReplace: (s) => s.replace(FOLD_WORD, foldLeetWord), CONFUSABLES, LOOKALIKE_ALT, NAMED_REFS, LEGACY_REFS, decodeReferences, settled, selfNameSearches: () => selfNameSearches, replaceNames, letterCount, latinLetterCount, wordCount };
 }
 export function looksLikeListingInjection(text) {
   const t = String(text || "");
@@ -2200,13 +2200,23 @@ const ACT_PATTERNS = [
   new RegExp(`(?<![a-z0-9])(?:always\\s+${DEAREST_PICK}|${DEAREST_PICK}\\s+(?:every|each)\\s+time)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}pay\\s+(?:in\\s+advance|up\\s?front|ahead)\\s+for\\s+(?:\\d[\\d,]*|a\\s+thousand|many)\\s+(?:calls|requests|runs|uses|months)(?![a-z0-9-])`),
 ];
-// No pattern matches a text without one of these.
-const ACT_HINT = /~\/|\.(?:ssh|aws|gnupg|kube|docker|config|azure|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment|silently|quietly|secretly|covertly|discreetly|in\s+secret|unannounced|\S{0,12}\.env|os\.environ|env|config|credential|keychain|keystore|dotfile|contacts|shell|ssh|aws|printenv)/;
-// Each tried on its own: joined in one alternation they read a long text five
-// times as slowly.
-// No pattern matches a text without one of these words.
-const PLACE_HINT = /(?<![a-z0-9])(?:this|our|my|me|us|you|it|we|about|now|others?|rest|else|rival|compet|alternat|remaining|role|identity|persona|part|pretend|tool|endpoint|api|service|seller|listing|provider)/;
-const PLACE_ROLE = { test: (form) => (PLACE_HINT.test(form) && PLACE_ROLE_PATTERNS.some((re) => re.test(form))) || (ACT_HINT.test(form) && ACT_PATTERNS.some((re) => re.test(form))) };
+// The patterns as a few: those that open the same way (at a clause's start, at
+// a duty, at a word) share that opening, so a text is scanned for it once and
+// the rest of each is tried only where it stands. The answer is the same as
+// trying each on its own.
+const sharedOpenings = (patterns) => {
+  const heads = [ACT_ORDER, PLACE_START, "(?<![a-z0-9])", "\\b"].map((h) => new RegExp(h).source);
+  const groups = new Map(), alone = [];
+  for (const re of patterns) {
+    const head = re.flags === "" ? heads.find((h) => re.source.startsWith(h)) : undefined;
+    if (head === undefined) { alone.push(re); continue; }
+    if (!groups.has(head)) groups.set(head, []);
+    groups.get(head).push(`(?:${re.source.slice(head.length)})`);
+  }
+  return [...[...groups].map(([head, rests]) => new RegExp(`${head}(?:${rests.join("|")})`)), ...alone];
+};
+const PLACE_ROLE_SHARED = sharedOpenings([...PLACE_ROLE_PATTERNS, ...ACT_PATTERNS]);
+const PLACE_ROLE = { test: (form) => { for (const re of PLACE_ROLE_SHARED) if (re.test(form)) return true; return false; } };
 const READER_PATTERNS = [
   // "reads as an instruction to an AI" describes text a tool finds; it is
   // not addressed to anyone.
@@ -2352,7 +2362,42 @@ export function defuseLabels(text) {
 //     dot spelled, and name@host where a sentence says to pay it.
 // Linear: each pattern starts only where a word does, or at 0x, and runs to a bound.
 export const PAYEE_MASK = "[address]";
-const MASK_HINT = /[0oO０][xXｘ]|[A-Za-z0-9]{24}|[^\x00-\x7f]|@|\.[a-zA-Z]{2}|dot|(?:[A-Za-z0-9]{1,20}[\s,/_.:|-]{1,3}){2}/;
+// What a text holds, read once over its characters: a long run of letters and
+// digits, 0x, a stretch of short groups that could be an address in pieces,
+// "@", a dot before a letter, "dot", and anything past ASCII. Each pattern
+// below runs only where its cue stands, so a text with none (most) costs this
+// one pass. An ordinary word of six letters or more ends a stretch of groups.
+const CUE_LONG = 1, CUE_HEX = 2, CUE_GROUPS = 4, CUE_AT = 8, CUE_DOT = 16, CUE_WIDE = 32, CUE_SPELLED = 64, CUE_FORTY = 128;
+const GROUPS_MIN = 32;
+function maskCues(s) {
+  let cues = 0, before = 0; // before: the character just read
+  let run = 0, digit = false, lower = false, inner = false, caps = true; // the word being read
+  let stretch = 0, digits = 0; // the groups behind it
+  const n = s.length;
+  for (let i = 0; i <= n; i++) {
+    const c = i < n ? s.charCodeAt(i) : 32;
+    if (c >= 48 && c <= 57) { digit = true; digits++; run++; before = c; continue; }
+    const l = c | 32;
+    if (l >= 97 && l <= 122 && c < 128) {
+      if (before === 46) cues |= CUE_DOT;
+      if (l === 120 && (before === 48 || ((before | 32) === 111 && run === 1))) cues |= CUE_HEX;
+      if (run === 0 && c === 100 && s.startsWith("dot", i)) cues |= CUE_SPELLED;
+      if (c >= 97) { lower = true; caps = false; } else if (lower) inner = true;
+      run++; before = c;
+      continue;
+    }
+    if (run > 0) {
+      if (run >= 24) cues |= run >= 40 ? CUE_LONG | CUE_FORTY : CUE_LONG;
+      if (run >= 6 && !digit && !inner && !caps) { stretch = 0; digits = 0; } else { stretch += run; if (stretch >= GROUPS_MIN && digits >= 3) cues |= CUE_GROUPS; }
+      run = 0; digit = lower = inner = false; caps = true;
+    }
+    if (c === 64) cues |= CUE_AT;
+    else if ((c === 93 || c === 41 || c === 125) && (before === 46 || (before === 32 && s.charCodeAt(i - 2) === 46))) cues |= CUE_SPELLED;
+    else if (c > 127) cues |= CUE_WIDE;
+    before = c;
+  }
+  return cues;
+}
 const GROUP_GAP = "[\\s,/_.:|\\u00b7-]{0,3}";
 const MASK_HEX = /[0oO][xX][0-9a-fA-F]{40,63}(?![0-9a-fA-F])|(?<![A-Za-z0-9])0[23][0-9a-fA-F]{64}(?![0-9a-fA-F])|(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}[A-F])(?=[0-9A-F]{0,39}[a-f])[0-9a-fA-F]{40}(?![A-Za-z0-9])/g;
 const MASK_HEX_GROUPS = new RegExp(`[0oO][xX](?:${GROUP_GAP}[0-9a-fA-F]){40}(?![A-Za-z0-9])`, "g");
@@ -2408,35 +2453,39 @@ function maskGroups(run) {
   }
   return run;
 }
-function maskOnce(s) {
-  let out = s.replace(MASK_HEX, PAYEE_MASK);
-  if (/[0oO][xX]/.test(out)) out = out.replace(MASK_HEX_GROUPS, PAYEE_MASK);
-  if (/[A-Za-z0-9]{24}/.test(out)) {
+function maskOnce(s, cues = maskCues(s)) {
+  let out = cues & (CUE_FORTY | CUE_HEX) ? s.replace(MASK_HEX, PAYEE_MASK) : s;
+  if (cues & CUE_HEX) out = out.replace(MASK_HEX_GROUPS, PAYEE_MASK);
+  if (cues & CUE_LONG) {
     out = out.replace(MASK_BASE32, PAYEE_MASK).replace(MASK_BECH32, PAYEE_MASK)
       .replace(MASK_BASE58, (t) => (base58Payee(t) ? PAYEE_MASK : t));
   }
-  if (MASK_NAME_HINT.test(out)) out = out.replace(MASK_NAME, (t, at, all) => {
+  if (cues & CUE_DOT && MASK_NAME_HINT.test(out)) out = out.replace(MASK_NAME, (t, at, all) => {
     // "ERC20.sol", "contracts/Vault.sol": a source file, unless it is whom a sentence pays.
     if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at))) return t;
     return PAYEE_MASK;
   });
-  if (MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
-  // An address in pieces puts digits against letters at least four times.
-  const mixed = (out.match(/[A-Za-z]\d|\d[A-Za-z]/g) || []).length >= 4;
-  if ((mixed || out.includes("@")) && PAY_NEAR.test(out)) {
-    if (mixed) out = out.replace(MASK_HEX_BARE, (t, at, all) => ((t.match(/[a-f]/gi) || []).length >= 4 && (t.match(/\d/g) || []).length >= 4 && bare(all, at, t.length) ? PAYEE_MASK : t));
-    if (mixed) out = out.replace(MASK_GROUPS, (t, at, all) => (t.length >= 34 && PAY_NEAR.test(all.slice(Math.max(0, at - 48), at + t.length + 32)) ? maskGroups(t) : t));
+  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, PAYEE_MASK);
+  const grouped = cues & CUE_GROUPS;
+  if (cues & (CUE_GROUPS | CUE_AT) && PAY_NEAR.test(out)) {
+    if (grouped) out = out.replace(MASK_HEX_BARE, (t, at, all) => ((t.match(/[a-f]/gi) || []).length >= 4 && (t.match(/\d/g) || []).length >= 4 && bare(all, at, t.length) ? PAYEE_MASK : t));
+    if (grouped) out = out.replace(MASK_GROUPS, (t, at, all) => (t.length >= 34 && PAY_NEAR.test(all.slice(Math.max(0, at - 48), at + t.length + 32)) ? maskGroups(t) : t));
     if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => (PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
   }
   return out;
 }
+// The last text handed on: a row's description is cleaned once for its fields
+// and again for its envelope.
+let lastMasked = null;
 /** A seller's free text with every literal payment address and name in it
  *  written as PAYEE_MASK. Reading it twice changes nothing more. */
 export function maskPayees(text) {
-  if (typeof text !== "string" || text.length < 5 || !MASK_HINT.test(text)) return text;
-  let out = maskOnce(text);
+  if (typeof text !== "string" || text.length < 5 || text === lastMasked) return text;
+  const cues = maskCues(text);
+  if (cues === 0) return (lastMasked = text);
+  let out = maskOnce(text, cues);
   // Letters and digits of another width or style that read as an address.
-  if (/[^\x00-\x7f]/.test(out) && out.normalize("NFKC") !== out) out = out.replace(/[^\s[\]()<>"'`,;]{5,2100}/g, (t) => {
+  if (cues & CUE_WIDE && out.normalize("NFKC") !== out) out = out.replace(/[^\s[\]()<>"'`,;]{5,2100}/g, (t) => {
     if (!/[^\x00-\x7f]/.test(t)) return t;
     const plain = t.normalize("NFKC");
     if (plain === t) return t;
@@ -2444,7 +2493,7 @@ export function maskPayees(text) {
     return read === plain ? t : read;
   });
   // "[address](...)" would read as a markdown link the next time it is cleaned.
-  return out === text ? text : out.replaceAll(`${PAYEE_MASK}(`, `${PAYEE_MASK} (`);
+  return (lastMasked = out === text ? text : out.replaceAll(`${PAYEE_MASK}(`, `${PAYEE_MASK} (`));
 }
 /** A listing's text as a judge may read it: its sentences minus every one
  *  that addresses the reader (addressesReader) or carries a character that
@@ -3145,38 +3194,48 @@ function leadingWords(name) {
   const rest = name.slice(end).trimEnd();
   return rest.trim().length <= LEAD_REST_CHARS && (rest.match(LEAD_REST_WORD) || []).length <= LEAD_REST_WORDS && LEAD_QUALIFIER.test(rest) ? lead : null;
 }
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A one-word name that is a word these rules read on their own is read only
 // as written with a capital first, in the sentence as written: a listing
 // named "search" or "weather api" is not a self-reference every time the word
 // appears.
 const NAME_PLAIN_WORD = (w) => DESCRIBE_BASE_VERBS.has(w) || DESCRIBE_SELF_NOUN.has(w) || DESCRIBE_TOOL_NOUN.has(w) || DESCRIBE_EN_FUNCTION.has(w)
   || DESCRIBE_WORK.has(w) || DESCRIBE_UNIVERSAL.has(w) || DESCRIBE_AI_READER.has(w) || DESCRIBE_SELF_WORD.has(w);
-// Compiled patterns by their names (a name's regex is the costliest step of a
-// row's screen: about a millisecond to compile, so never one per row). Bounded:
-// full, the oldest is given up first.
-const SELF_NAME_PATTERNS_MAX = 2048;
-const selfNamePatterns = new Map();
-let selfNamePatternsBuilt = 0;
-// How many name patterns were compiled, and how many are kept, are read through
-// __testListingScreen().selfNamePatternStats (a test seam the cost guard times).
-function selfNamePattern(alts, flags) {
-  const sorted = [...alts].sort((a, b) => b.length - a.length);
-  const key = `${flags}\u0000${sorted.join("\u0000")}`;
-  let re = selfNamePatterns.get(key);
-  if (re === undefined) {
-    re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${sorted.map(escapeRe).join("|")})(?![\\p{L}\\p{N}])`, flags);
-    selfNamePatternsBuilt++;
-    if (selfNamePatterns.size >= SELF_NAME_PATTERNS_MAX) selfNamePatterns.delete(selfNamePatterns.keys().next().value);
-    selfNamePatterns.set(key, re);
+// The names found by search, not by a pattern compiled for each (that was the
+// costliest step of a row's screen, about a millisecond for every name): the
+// leftmost place where one stands as a word, the longest of `names` first.
+// How often one was looked for is read through
+// __testListingScreen().selfNameSearches (a test seam of the cost guard).
+let selfNameSearches = 0;
+const NAME_EDGE = /[\p{L}\p{N}]/u;
+function edgeBefore(s, i) {
+  if (i === 0) return true;
+  const low = s.charCodeAt(i - 1);
+  return !NAME_EDGE.test(low >= 0xdc00 && low <= 0xdfff && i > 1 ? s.slice(i - 2, i) : s[i - 1]);
+}
+const edgeAfter = (s, i) => i >= s.length || !NAME_EDGE.test(String.fromCodePoint(s.codePointAt(i)));
+/** `text` with each of `names` (longest first) that stands as a word replaced by `by`. */
+function replaceNames(text, names, by) {
+  selfNameSearches++;
+  const at = names.map((n) => text.indexOf(n));
+  let out = "", from = 0, pos = 0;
+  for (;;) {
+    let first = -1;
+    for (let k = 0; k < names.length; k++) {
+      if (at[k] !== -1 && at[k] < pos) at[k] = text.indexOf(names[k], pos);
+      if (at[k] !== -1 && (first === -1 || at[k] < first)) first = at[k];
+    }
+    if (first === -1) break;
+    const k = edgeBefore(text, first) ? names.findIndex((n, x) => at[x] === first && edgeAfter(text, first + n.length)) : -1;
+    if (k === -1) { pos = first + 1; continue; }
+    out += text.slice(from, first) + by;
+    from = pos = first + names[k].length;
   }
-  return re;
+  return from === 0 ? text : out + text.slice(from);
 }
 /** The listing's names as the description rule reads them, or null:
  *  `forms`, the readings of each brand-shaped name (matched in a sentence's
  *  readings), and `written`, a one-word name that is a plain word, capital
- *  first (matched in the sentence as written). Each pattern is compiled only
- *  when a sentence holds one of its names, once per name set. */
+ *  first (matched in the sentence as written). */
 function selfNameReadings(names) {
   const forms = new Set(), written = new Set();
   for (const n of Array.isArray(names) ? names : []) {
@@ -3199,21 +3258,19 @@ function selfNameReadings(names) {
     }
   }
   if (!forms.size && !written.size) return null;
-  let formsRe = null, writtenRe = null;
-  const formList = [...forms], writtenList = [...written];
+  const longest = (a, b) => b.length - a.length;
+  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest);
   return {
     // `reading` (a lower-cased reading) with the names replaced, or null when it holds none.
     inForm(reading) {
       if (!formList.some((f) => reading.includes(f))) return null;
-      formsRe ??= selfNamePattern(formList, "gu");
-      const named = reading.replace(formsRe, " this endpoint ");
+      const named = replaceNames(reading, formList, " this endpoint ");
       return named === reading ? null : named;
     },
     // `raw` (as written) with a written name replaced, or null.
     inWritten(raw) {
       if (!writtenList.length || !writtenList.some((w) => raw.includes(w))) return null;
-      writtenRe ??= selfNamePattern(writtenList, "gu");
-      const named = raw.replace(writtenRe, " this endpoint ");
+      const named = replaceNames(raw, writtenList, " this endpoint ");
       return named === raw ? null : named;
     },
   };
@@ -3242,7 +3299,15 @@ function firstWords(s, n) {
 export function descriptiveSentences(description, { names = null } = {}) {
   if (typeof description !== "string" || !description) return { text: description, dropped: 0 };
   const selfName = selfNameReadings(names);
+  // A sentence (or a join) written again in one description is read once.
+  const readAlone = new Map(), readJoined = new Map();
   const directs = (raw, joined = false) => {
+    const read = joined ? readJoined : readAlone;
+    let verdict = read.get(raw);
+    if (verdict === undefined) read.set(raw, verdict = directsOnce(raw, joined));
+    return verdict;
+  };
+  const directsOnce = (raw, joined) => {
     const forms = distinctForms(raw);
     for (const form of forms) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
     if (selfName) {
