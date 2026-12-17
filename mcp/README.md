@@ -14,7 +14,7 @@ One command sets it up for Claude Code, Claude Desktop, Codex, Grok Build (forme
 npx -y agent402-mcp@0.23.6 init
 ```
 
-Requires Node.js 22 or later.
+Requires Node.js 22 or later; on Node.js 26, use 26.15.1 or later (CVE-2026-143945).
 
 It finds the clients on your computer, shows the exact change for each (a `claude mcp add` command, or the entry it adds to Claude Desktop's `claude_desktop_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json` (Grok Build still reads it) or `~/.config/opencode/opencode.json`), and makes it only when you say yes. It backs up a file before editing it, and an `agent402` entry already there is left as it is. Then it makes one free proof-of-work call through the server to prove the setup. Options: `--yes` makes every change shown without asking, `--clients=codex,grok-build` picks the clients (`cursor` still works for `grok-build`), `--no-check` skips the call.
 
