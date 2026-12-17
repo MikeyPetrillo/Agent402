@@ -479,10 +479,10 @@ const buyer = await import("../src/x402-buyer.js");
   const others = [];
   for (const [wait, sizes] of [[1000, [10, 12, 20, 30, 45]], [7000, [10, 12, 20, 30, 45]]]) {
     await nap(wait);
-    others.push(...await Promise.all(sizes.map(async (mb, k) => {
+    for (const x of await Promise.all(sizes.map(async (mb, k) => {
       const at = performance.now(), r = await from(`198.51.100.${k + 1}`, mb * MEGA).catch((e) => e);
       return { mb, r, ms: Math.round(performance.now() - at) };
-    })));
+    }))) others.push(x);
   }
   more = false; await flood;
   const own = await Promise.all(run);
