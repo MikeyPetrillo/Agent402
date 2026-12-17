@@ -668,8 +668,8 @@ as drop-in copyable snippets.
   hands a request on, unless the request came from a proxy your app trusts
   (Express's `trust proxy` setting): then only the gate's own `X-Tollbooth-*`
   and `X-Pow-Error` headers are removed and the proxy's forwarding headers stay
-  for `req.ip` and `req.protocol`. With `trust proxy` set to a hop count or
-  `true`, which names no address, only the three Express reads are kept
+  for `req.ip` and `req.protocol`. With `trust proxy` set to a hop count,
+  `true` or a function that trusts by position, which names no address, only the three Express reads are kept
   (`X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`); name your
   proxy's address to keep the rest, such as `X-Real-IP`.
 - **UA matching is the default, not a security boundary** - a bot can forge a

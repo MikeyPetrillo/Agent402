@@ -117,7 +117,15 @@ const FORWARDING_HEADERS = new Set([...CLIENT_TRUST_HEADERS, "x-forwarded-for"].
 // count or `true` trusts whatever peer connects, by position and not by
 // address, so it keeps these and no other header a client can write.
 const EXPRESS_READS = new Set(["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]);
-const trustNamesNoAddress = (req) => { try { const t = req.app?.get?.("trust proxy"); return t === true || typeof t === "number"; } catch { return true; } };
+// A function of the operator's own is asked about addresses no proxy has (the
+// documentation ranges): one that trusts them reads the position, not the address.
+const NO_PROXY_ADDRESSES = ["192.0.2.1", "203.0.113.1", "2001:db8::1"];
+const trustNamesNoAddress = (req) => {
+  try {
+    const t = req.app?.get?.("trust proxy");
+    return t === true || typeof t === "number" || (typeof t === "function" && NO_PROXY_ADDRESSES.some((a) => Boolean(t(a, 0))));
+  } catch { return true; }
+};
 function peerIsTrustedProxy(req) {
   try {
     const trust = req.app?.get?.("trust proxy fn");

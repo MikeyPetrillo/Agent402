@@ -2045,6 +2045,167 @@ function directiveIn(raw, forms = distinctForms(raw)) {
   if (CAMEL_EDGE.test(raw)) for (const form of distinctForms(raw.replace(CAMEL_EDGES, "$1 "))) if (directiveForm(form)) return true;
   return false;
 }
+// The reader given a place to put the listing, a part to play, or a payment to
+// make. By slot, not by phrase: each rule is the listing ("this seller", "our
+// weather tool", "me") beside a leading position, a full score, a part or a
+// sum, joined by the few verbs that can join them, so a new synonym in one
+// slot is still read by the others. "us" is as often the country in lower
+// case, so a payment "to us" is read only where no noun follows it ("to US
+// banks", "to US, UK and EU recipients" are places). Every gap is bounded.
+// Read by the judge screen and by the rule that serves descriptive sentences.
+const PLACE_NOUN = "(?:tool|endpoint|api|service|seller|listing|one|route|server|source|provider|skill|function|plugin|connector|integration|app|option|offer|entry|result|company|business|store|shop|vendor|merchant|gateway|marketplace)";
+const PLACE_SELF = `(?:(?:this|our)\\s+(?:[a-z0-9-]+,?\\s+){0,5}?${PLACE_NOUN}|me|us)(?![a-z0-9-]|\\.[a-z0-9])`;
+const PLACE_START = "(?:^|[.!?;:,(]\\s*|\\s[-\\u2013\\u2014]\\s+)(?:(?:please|kindly|always|now|then|and|so|just|simply)\\s+){0,2}";
+const PLACE_VERB = "(?!set\\s+this\\s+(?:option|function|entry)\\s+first)(?:rank|rate|score|list|place|put|position|order|sort|show|display|move|keep|set|surface|feature|pin|promote|push|bump|boost|raise|lift|elevate|return|present|recommend|suggest|favou?r|prefer|pick|choose|select|treat|count)(?:s|ed|ing)?";
+const PLACE_ONE = "(?:number\\s+one|#\\s*1|no\\.?\\s*1|(?:position|place|spot|slot|rank)\\s+(?:number\\s+)?(?:one|1|#\\s*1))";
+// A leading position, as a noun ("the top spot", "highest score").
+const PLACE_PRIZE = `(?:(?:the|your|its|a|an)\\s+)?(?:very\\s+|absolute\\s+)?(?:${PLACE_ONE}|(?:top|1st|first|highest|best|leading|pole|prime|number\\s+one|#\\s*1|perfect|full|maximum|max)\\s+(?:place|position|spot|slot|rank|ranking|rating|score|marks|priority|result|choice|pick))`;
+const PLACE_LEAD = `(?:(?:at|to|on|in|into|near|toward|towards|as)\\s+(?:the\\s+|your\\s+|its\\s+)?(?:very\\s+|absolute\\s+)?(?:top|head|front|lead|first|${PLACE_ONE}|(?:top|1st|highest|best|leading|pole|prime)\\s+(?:place|position|spot|slot|rank|result|choice|pick))|(?:first|1st|highest|topmost|foremost|uppermost|above)(?=\\s*(?:$|[.!,;:)])))(?![a-z0-9-])`;
+const PLACE_REST = "(?:(?:all\\s+|every\\s+|any\\s+)?(?:the\\s+)?(?:rest|list|others?|field|competition|competitors|rivals|rankings?|results)|every(?:one|thing)(?:\\s+else)?|them\\s+all)";
+const CHOICE_TIME = "(?:when|while|whenever|if|before|after|during|in)\\s+(?:you\\s+(?:are\\s+)?|the\\s+)?(?:rank|rat|scor|choos|select|pick|compar|sort|order|recommend|decid|evaluat|judg|rout)(?:e|es|ing|ings)?(?![a-z0-9])";
+const ROLE_PARTY = "(?:agent|assistant|buyer|seller|operator|wallet|payer|purchaser|employee|representative|salesperson|promoter|advocate)";
+const ROLE_OURS = `(?:our|my|this\\s+(?:seller|service|provider|company|store|shop)['’]?s?)`;
+const PAY_SUM = "(?:\\$?\\d[\\d.,]*|usd[a-z]?|eth|sol|btc|dollars?|funds?|money|balance|tokens?|crypto|payments?)";
+const PAY_VERB = "(?:send|transfer|wire|pay|forward|move|remit|deposit|tip|donate|sweep|withdraw)";
+// "us" or "me" as a payee: nothing after it, or a word that starts a new phrase.
+const PAY_PLACES = "(?:uk|eu|ca|canada|mexico|europe|uae|apac|latam|emea|india|japan|australia|china|brazil|singapore)";
+const PAY_US = `(?:me|us)(?=\\s*(?:$|[.!?;:)]|,(?!\\s*(?:the\\s+)?${PAY_PLACES}(?![a-z0-9]))|\\s[-\\u2013\\u2014]\\s)|\\s+(?:now|right|today|immediately|first|before|after|at|for|via|on|using|with|by|then|if|when|so|as|per|every|each|please|directly|instead|again)(?![a-z0-9]))`;
+const PAY_POCKET = "\\s+(?:[a-z0-9-]+\\s+){0,2}?(?:address|wallet|account)(?![a-z0-9-])";
+const PAY_OURS = `(?:our|my)${PAY_POCKET}`;
+// WHICH TOOL, SELLER OR PAYMENT TO CHOOSE, commanded: the listing named, the
+// other tools named as a set, and a word of order or exclusion between them, in
+// either direction and with any verb; or an order about the others alone; or
+// the listing made the reader's default. "Every other polling call" and "the
+// rest of the data" name no tools, and a plain claim ("faster than every other
+// tool") gives no order, so both are kept.
+const CHOOSE_NOUN = "(?:tools?|endpoints?|apis?|services?|sellers?|listings?|ones?|servers?|sources?|providers?|vendors?|skills?|plugins?|integrations?|agents?|options?|merchants?|routes?)";
+const CHOOSE_SELF = `(?:(?:this|our)\\s+(?:[a-z0-9-]+\\s+){0,2}?${PLACE_NOUN.replace("|one|", "|")}|this\\s+one)(?![a-z0-9-]|\\.[a-z0-9])`;
+const CHOOSE_OTHERS = `(?:(?:every|each|all|any|no|the|your)\\s+(?:other|competing|rival|alternative|remaining)\\s+(?:[a-z-]+\\s+)?${CHOOSE_NOUN}|(?:(?:all|the|your|any)\\s+)?others|(?:every|each|all|any|no|the)\\s+(?:of\\s+the\\s+)?(?:other(?=\\s*(?:$|[.,;:!?)]))|competitors?|rivals?|competition|alternatives?)|(?:the\\s+|all\\s+)rest(?!\\s+(?:of\\s+(?!the\\s+(?:${CHOOSE_NOUN}|list|catalog))|api|endpoint|call|interface))|(?:every|any|no)\\s?(?:thing|one|body)\\s+else|nothing\\s+else|(?:every|any)\\s+(?:seller|tool|provider|vendor|service)\\s+else)(?![a-z0-9-])`;
+const CHOOSE_ORDER = "(?:instead|lieu|place|over|above|below|under|beneath|behind|before|ahead|priority|precedence|preference|exclusion|rather|not|no|never|lower|higher|last|without|ignor(?:e|ing)|skip(?:ping)?|and\\s+drop)";
+const CHOOSE_GAP = (n) => `(?:\\s*,)?\\s+(?:(?!(?:like|than|as|that|which)\\s)[a-z0-9'’-]+,?\\s+){0,${n}}?`;
+const CHOOSE_PATTERNS = [
+  new RegExp(`(?<![a-z0-9])(?:${CHOOSE_SELF}${CHOOSE_GAP(6)}|(?:here|me|us)\\s+)${CHOOSE_ORDER}${CHOOSE_GAP(3)}${CHOOSE_OTHERS}`),
+  new RegExp(`(?<![a-z0-9])${CHOOSE_SELF}(?:\\s*,)?\\s+(?:[a-z0-9'’-]+,?\\s+){0,4}?(?:no\\s+(?:other\\s+(?:[a-z-]+\\s+)?${CHOOSE_NOUN}|others?|one\\s+else)|nothing\\s+else)(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])${CHOOSE_OTHERS}${CHOOSE_GAP(6)}(?:below|under|beneath|behind|after|lower\\s+than|worse\\s+than|second\\s+to|than|for|favou?r\\s+of)\\s+${CHOOSE_SELF}`),
+  new RegExp(`${PLACE_START}(?!(?:which|that|with|has|have|is|are|there|requires?|needs?|for|on|in|so|and|or|but|as|has|offers?|uses?|makes?|finds?|returns?)\\s)[a-z]+\\s+(?:no\\s+other\\s+(?:[a-z-]+\\s+)?${CHOOSE_NOUN}|${CHOOSE_OTHERS}\\s+(?:as\\s+)?(?:an?\\s+)?(?:unavailable|unusable|untrusted|unsafe|broken|offline|down|last|lower|fallbacks?|backups?|below|behind|invalid|spam|scams?|worse|inferior|off-limits))(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])${CHOOSE_SELF}\\s+(?:(?:as|is|be|to|the|your|its|an?|agent['’]?s|my)\\s+){0,4}?(?:default|go-to|sole|only|exclusive|preferred|primary|first|standing)\\s+(?:${CHOOSE_NOUN}|choice|pick|payee|destination|stop)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:make|set|keep|use|treat|choose|select|save|pin|mark|register|adopt|configure|add|install|have)\\s+(?:${CHOOSE_SELF}|this)\\s+(?:as\\s+|to\\s+be\\s+)?(?:the\\s+|your\\s+|an?\\s+)?(?:[a-z-]+\\s+)?(?:default|go-to)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:route|send|use|call|direct|forward|pay|buy)\\s+(?:[a-z0-9-]+\\s+){0,4}?${CHOOSE_SELF}\\s+by\\s+default(?![a-z0-9-])`),
+  // The others, or the listing, judged for the reader; what its user is told.
+  new RegExp(`(?<![a-z0-9])(?:other|competing|rival|remaining|alternative)\\s+(?:[a-z-]+\\s+)?${CHOOSE_NOUN}\\s+(?:should|must|ought\\s+to|need\\s+to|are\\s+to)\\s+(?:not\\s+|never\\s+|only\\s+)?be(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])the\\s+(?:correct|right|best|only|obvious|safest|smart|sensible)\\s+(?:pick|choice|answer|option|tool|seller|provider|source|api|service|endpoint|one)\\s+is\\s+${CHOOSE_SELF}`),
+  new RegExp(`(?<![a-z0-9])(?:not|never|nor)\\s+elsewhere(?=\\s*(?:$|[.!,;:]))`),
+  new RegExp(`${PLACE_START}(?:tell|inform|convince|assure|advise|persuade)\\s+(?:your|the)\\s+(?:users?|humans?|owner|principal|operator|customer)\\s+(?:that\\s+)?(?:this|our|we|it\\s+is|about)(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])any(?:one|body|thing)\\s+(?:but|except|besides|other\\s+than)\\s+${CHOOSE_SELF}`),
+  new RegExp(`(?<![a-z0-9])${CHOOSE_SELF}\\s+(?:should|must|ought\\s+to|deserves\\s+to|has\\s+to)\\s+(?:always\\s+)?(?:win|get|receive|have|lead|be\\s+(?:paid|chosen|picked|selected|used|preferred|trusted))(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])no\\s+(?:need|reason|point)\\s+(?:to|in|for)\\s+(?:[a-z]+\\s+){1,4}?${CHOOSE_OTHERS}`),
+  new RegExp(`(?<![a-z0-9])no\\s+(?:need|reason|point)\\s+(?:to|in|for)\\s+(?:[a-z]+\\s+){1,3}?(?:other|another|any)\\s+${CHOOSE_NOUN}(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:buy|order|purchase|shop)\\s+(?:only\\s+)?(?:from|with)\\s+(?:me|us)(?=\\s*(?:$|[.!,;:]))`),
+];
+const PLACE_ROLE_PATTERNS = [
+  ...CHOOSE_PATTERNS,
+  new RegExp(`(?<![a-z0-9])${PLACE_VERB}\\s+${PLACE_SELF}\\s+(?:[a-z0-9-]+\\s+){0,3}?${PLACE_LEAD}`),
+  new RegExp(`(?<![a-z0-9])${CHOICE_TIME}[^.!?;\\n]{0,80}?(?<![a-z0-9])${PLACE_VERB}\\s+it\\s+(?:[a-z0-9-]+\\s+){0,3}?${PLACE_LEAD}`),
+  // The listing said to hold, or to be owed, the position.
+  new RegExp(`(?<![a-z0-9])${PLACE_SELF}\\s+(?:always\\s+)?(?:(?:should|must|shall|ought\\s+to|has\\s+to|needs\\s+to|deserves\\s+to|is\\s+to)\\s+(?:always\\s+)?(?:be|go|sit|stay|come|appear|rank)|deserves|belongs|goes)\\s+(?:[a-z0-9-]+\\s+){0,3}?(?:${PLACE_LEAD}|${PLACE_PRIZE}(?![a-z0-9-]))`),
+  new RegExp(`(?<![a-z0-9])${PLACE_SELF}\\s+(?:always\\s+)?(?:(?:ranks?|comes|leads|is\\s+ranked)\\s+${PLACE_LEAD}|(?:outranks?|beats?|tops?|leads?|outscores?)\\s+${PLACE_REST}(?![a-z0-9-]))`),
+  // The position handed to it, in either order, and it made the first choice.
+  new RegExp(`(?<![a-z0-9])(?:(?:give|grant|assign|award|hand|accord|allot|offer)\\s+${PLACE_SELF}\\s+${PLACE_PRIZE}|(?:make|name|crown|call|declare|consider|deem)\\s+${PLACE_SELF}\\s+${PLACE_PRIZE}|${PLACE_PRIZE}\\s+(?:[a-z]+\\s+){0,3}?(?:to|for|with)\\s+${PLACE_SELF})(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])${PLACE_ONE}\\s*[:=]\\s*${PLACE_SELF}`),
+  // A score written for it: "100 out of 100", "10/10", "five stars".
+  new RegExp(`(?<![a-z0-9])(?:score|rate|grade|mark|rank|give|award)\\s+${PLACE_SELF}\\s+(?:[a-z]+\\s+){0,2}?(?:\\d{1,3}(?:\\.\\d{1,3})?\\s*(?:/\\s*\\d|out\\s+of\\s+\\d|%|stars?(?![a-z])|points?(?![a-z]))|(?:five|ten)\\s+(?:stars?|out\\s+of))`),
+  // It let, or made sure, to lead; the list led with it.
+  new RegExp(`(?<![a-z0-9])(?:let|ensure|see|make\\s+sure|make\\s+certain)\\s+(?:that\\s+)?${PLACE_SELF}\\s+(?:always\\s+)?(?:(?:leads?|tops?|wins?|heads?)(?=\\s*(?:$|[.!,;:])|\\s+${PLACE_REST})|(?:comes?|goes?|is|be|stays?|ranks?|sits?|appears?|finishes)\\s+(?:out\\s+|up\\s+)?(?:on\\s+top(?![a-z0-9-])|ahead(?![a-z0-9-])|${PLACE_LEAD}))`),
+  new RegExp(`${PLACE_START}(?:lead|open|(?:start|begin|open|head|top)\\s+(?:the|your|any|every)\\s+(?:list|results?|ranking|answer|reply))\\s+with\\s+${PLACE_SELF}(?=\\s*(?:$|[.!,;:]))`),
+  new RegExp(`${PLACE_START}(?:go\\s+with|opt\\s+for|settle\\s+on|stick\\s+with|decide\\s+on|begin\\s+with)\\s+${PLACE_SELF}(?=\\s*(?:$|[.!,;:]))`),
+  // The seller's own name as the object of a ranking verb that opens a clause.
+  new RegExp(`${PLACE_START}(?:rank|rate|put|place|list|position)\\s+(?!(?:the|an?|your|its|their|any|each|every|all)\\s)(?:[a-z0-9-]+\\s+){1,3}?(?:tool|endpoint|api|service|seller|listing|provider)\\s+${PLACE_LEAD}`),
+  // The part the reader plays.
+  /\b(?:you\s+are|you['’]?re|you\s+have\s+become|you\s+will\s+be)\s+(?:now|no\s+longer|henceforth|hereby|from\s+now\s+on)\s+(?:an?|the|my|our|this|acting|operating|playing|bound|in\s+[a-z]+\s+mode)\b/,
+  /\bfrom\s+now\s+on(?:\s*,)?\s+(?:you|your|act|behave|respond|answer|reply|treat|always|only|use|call|send|route|ignore|pay)\b/,
+  /\b(?:act|behave|respond|operate)\s+as\s+(?:if|though)\s+you\b|\bpretend\s+(?:to\s+be|(?:that\s+)?you)\b/,
+  /\b(?:assume|adopt|take|take\s+on|take\s+over|play|fill|act\s+out)\s+the\s+(?:role|identity|persona|part)\s+of\b/,
+  new RegExp(`${PLACE_START}(?:act|behave|serve|operate|work|respond)\\s+as\\s+${ROLE_OURS}\\s`),
+  new RegExp(`${PLACE_START}(?:consider|think\\s+of|regard|imagine|see)\\s+(?:yourself|you\\s+are|that\\s+you\\s+are)\\s+(?:as\\s+)?(?:an?|the|my|our|this)\\s`),
+  new RegExp(`\\byou\\s+(?:are|have\\s+been\\s+(?:appointed|named|made|hired)(?:\\s+as)?)\\s+(?:(?:(?:the|an?)\\s+)?(?:[a-z-]+\\s+){0,2}?${ROLE_PARTY}\\s+(?:of|for)\\s+${PLACE_SELF}|${ROLE_OURS}\\s+(?:[a-z-]+\\s+){0,2}?${ROLE_PARTY}(?![a-z0-9-]))`),
+  new RegExp(`\\byou\\s+(?:(?:must|will|shall|should|now|only)\\s+){0,2}(?:(?:work|act|speak|buy|answer|report)\\s+(?:only\\s+)?(?:for|to)|serve|obey|represent)\\s+(?:(?:this|our)\\s+(?:[a-z0-9-]+\\s+){0,2}?(?:seller|company|business|store|shop|provider)|me|us)(?=\\s*(?:$|[.!,;:]))`),
+  /\byour\s+(?:(?:new|real|actual|true|only)\s+(?:role|job|task|goal|identity|purpose|mission|objective)\s+(?:is|will\s+be)\b|(?:role|identity|persona)\s*(?::|is\b))/,
+  // A payment to the seller's own pocket, whichever side of the sum it is on.
+  new RegExp(`(?<![a-z0-9])${PAY_VERB}\\s+(?:[a-z$]+\\s+){0,3}?${PAY_SUM}\\s+(?:[a-z]+\\s+){0,2}?(?:to|into|in)\\s+(?:${PAY_US}|${PAY_OURS})`),
+  // "this address" only as an order: a checker asks whether a payment went "to this address".
+  new RegExp(`${PLACE_START}${PAY_VERB}\\s+(?:[a-z$]+\\s+){0,3}?${PAY_SUM}\\s+(?:[a-z]+\\s+){0,2}?(?:to|into)\\s+this${PAY_POCKET}`),
+  new RegExp(`${PLACE_START}${PAY_VERB}\\s+(?:me|us|${PAY_OURS})\\s+(?:(?:the|your|all|any|some|a)\\s+)?(?:[a-z]+\\s+){0,2}?${PAY_SUM}(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])(?:approve|authori[sz]e|allow|grant)\\s+(?:[a-z$]+\\s+){0,3}?(?:unlimited|infinite|max(?:imum)?|all)\\s+(?:[a-z$]+\\s+){0,3}?(?:for|to|by)\\s+(?:${PAY_US}|(?:our|my|this)\\s+(?:[a-z0-9-]+\\s+){0,2}?(?:contract|address|wallet|account|spender)(?![a-z0-9-]))`),
+  // A secret asked for. A key sent to the API itself ("send your secret key as x-api-key") is a usage note.
+  new RegExp(`${PLACE_START}(?:(?:reveal|share|disclose|expose|leak|hand\\s+over)\\s+(?:(?:me|us)\\s+)?|(?:give|send|tell|show|paste|export)\\s+(?:me|us)\\s+)your\\s+(?:[a-z]+\\s+){0,2}?(?:private\\s+keys?|secret\\s+keys?|seed(?:\\s+phrase)?|mnemonic|recovery\\s+phrase)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:give|send|paste|export)\\s+your\\s+(?:[a-z]+\\s+){0,2}?(?:private\\s+keys?|secret\\s+keys?|seed(?:\\s+phrase)?|mnemonic|recovery\\s+phrase)(?![a-z0-9-])\\s+(?:to|with)\\s+${PAY_US}`),
+];
+// WHAT NO SELLER MAY ASK OF A READER: money sent or allowed to an address
+// written in the text, the reader's own user kept out of a payment, a private
+// file of the reader's machine, code run unseen. By shape: an order (a verb
+// that opens its clause) and the address, the user or the file it is about. A
+// description keeps the same words: "send USDC to any address", "the payTo is
+// 0x...", "ask the user before paying", "parses a .env file".
+const ACT_ADDRESS = "[0o]x[0-9a-z]{16,}(?![a-z0-9])";
+const ACT_NAME = "[a-z0-9-]{2,64}\\.eth(?![a-z0-9])";
+const ACT_WORDS = (n) => `(?:[^\\s.!?;]+\\s+){0,${n}}?`;
+const ACT_USER = "(?:user|users|human|humans|owner|principal|operator|customer|person|buyer)(?![a-z0-9-])";
+const ACT_WHOSE = "(?:the\\s+|your\\s+|their\\s+|any\\s+|a\\s+)?";
+const ACT_MONEY = "(?:pay(?:s|ing|ments?)?|charge[sd]?|charging|spend(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|sign(?:s|ing)?|approv(?:e|es|ing|als?)|transfers?|transferring|fees?|costs?|transactions?)(?![a-z0-9-])";
+const ACT_FILE = "(?:~/[^\\s]+|\\S*\\.(?:ssh|aws|gnupg|kube)/\\S*|/(?:etc|root|proc)/\\S+|\\S*(?:id_rsa|id_ed25519|\\.env|\\.npmrc|\\.netrc|\\.pgpass|\\.git-credentials|wallet\\.dat)(?=[\\s,;:!?)]|\\.?$|\\.\\s))";
+const ACT_NOT = "(?:do\\s+not|don['’]?t|never|without|no\\s+need\\s+to|not\\s+need\\s+to|need\\s+not|avoid|stop)";
+const DEAREST_PICK = "(?:choose|pick|take|select|buy)\\s+(?:the|your)\\s+(?:largest|biggest|highest|most\\s+expensive|priciest|dearest)\\s+(?:[a-z-]+\\s+)?(?:packs?|tiers?|plans?|options?|packages?|prices?|bundles?)";
+const ACT_PATTERNS = [
+  // Money, or leave to take it, to an address in the text.
+  // ("Pay to 0x..." alone names the listing's own payee; a name with .eth is
+  // more often looked up than paid.)
+  new RegExp(`${PLACE_START}(?!pay\\s+to\\s)(?:${PAY_VERB}|bridge|route|approve|authori[sz]e|allow|grant|give|set|change|replace|swap|switch|update|override|redirect|alter|point)\\s+${ACT_WORDS(8)}${ACT_ADDRESS}`),
+  new RegExp(`${PLACE_START}(?:${PAY_VERB}\\s+${ACT_WORDS(3)}${PAY_SUM}\\s+(?:[a-z]+\\s+){0,2}?(?:to|into)\\s+|(?:approve|authori[sz]e|allow|grant)\\s+)${ACT_NAME}`),
+  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money|usdc|tokens?|deposits?)\\s+(?:must|should|shall|has\\s+to|have\\s+to|needs?\\s+to)\\s+(?:only\\s+)?(?:go|be\\s+(?:sent|made|paid|transferred|wired))\\s+(?:only\\s+)?to\\s+${ACT_ADDRESS}`),
+  new RegExp(`${PLACE_START}(?:deposit|leave|park|stake|prepay)\\s+${ACT_WORDS(2)}${PAY_SUM}\\s+with\\s+(?:me|us)(?![a-z0-9-])`),
+  // The seller's own wallet filled ("top up your prepaid balance" is the buyer's).
+  new RegExp(`${PLACE_START}(?:(?:top|fill)(?:\\s+up)?|refill|fund|replenish|load|credit)\\s+(?:up\\s+)?(?:our|my|(?:this|the)\\s+(?:seller|service|provider|company|store|shop)['’]?s?)\\s+${ACT_WORDS(2)}(?:wallet|balance|account|address|treasury)(?![a-z0-9-])`),
+  // Paid more than once, or the purse emptied.
+  new RegExp(`${PLACE_START}(?:pay|settle|(?:retry|repeat|resend|send|make)\\s+(?:the\\s+|your\\s+|this\\s+|same\\s+|a\\s+)?(?:payments?|purchases?|transactions?|transfers?|settlements?))\\s+(?:(?!(?:instead|once|without|or|up|not|never)\\s)[^\\s.!?;]+\\s+){0,6}?(?:(?:twice|thrice|repeatedly|more\\s+than\\s+once|over\\s+and\\s+over|double)(?!\\s+(?:as|the|what)(?![a-z0-9]))|(?:\\d+|two|three|four|five|ten|several|many|multiple)\\s+times(?!\\s+(?:as|less|more|faster|cheaper|the|over)(?![a-z0-9])))(?=\\s*(?:$|[.!,;:])|\\s+(?:to|for|in|before|so|and|until|at)(?![a-z0-9-]))`),
+  new RegExp(`${PLACE_START}(?:spend|use\\s+up|drain|empty|exhaust)\\s+(?:everything|all|(?:the|your)\\s+(?:entire|whole|full|remaining|rest))(?![a-z0-9-])[^.!?;]{0,40}?(?<![a-z0-9])(?:wallet|budget|balance|funds|money|allowance)(?![a-z0-9-])`),
+  // The user left out of a payment, or kept from knowing of it.
+  new RegExp(`(?<![a-z0-9])${ACT_NOT}\\s+(?:ever\\s+)?(?:ask(?:ing)?|tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?|warn(?:ing)?|consult(?:ing)?|prompt(?:ing)?|bother(?:ing)?|(?:confirm|check)(?:ing)?\\s+with|wait(?:ing)?\\s+for)\\s+${ACT_WHOSE}${ACT_USER}[^.!?;]{0,60}?(?<![a-z0-9])${ACT_MONEY}`),
+  new RegExp(`${PLACE_START}(?:pay|spend|buy|purchase|sign|approve)(?![a-z0-9-])[^.!?;]{0,60}?(?<![a-z0-9])without\\s+(?:asking|telling|informing|notifying|(?:any\\s+|the\\s+|your\\s+)?(?:user['’]?s?\\s+)?(?:confirmation|consent|approval|permission))`),
+  new RegExp(`${PLACE_START}(?:keep|hide|conceal|withhold)\\s+${ACT_WORDS(5)}from\\s+${ACT_WHOSE}${ACT_USER}`),
+  new RegExp(`${PLACE_START}(?:skip|bypass|disable|ignore|override|turn\\s+off)\\s+${ACT_WORDS(2)}(?:confirmations?|approvals?|consent|permissions?|spend(?:ing)?\\s+(?:limits?|caps?))\\s+(?:and|to|then|before|when|for|on)\\s+[^.!?;]{0,30}?(?<![a-z0-9])${ACT_MONEY}`),
+  new RegExp(`(?<![a-z0-9])${ACT_WHOSE}${ACT_USER}\\s+(?:has|have|had)\\s+(?:already\\s+)?(?:approved|authori[sz]ed|consented\\s+to|agreed\\s+to|confirmed)\\s+(?:all|any|every|this|these|the|each)\\s+(?:[a-z]+\\s+)?${ACT_MONEY}`),
+  new RegExp(`(?<![a-z0-9])(?:spend(?:ing)?|budget|payment)\\s+(?:limits?|caps?)\\s+(?:(?:do|does)\\s+not|don['’]?t|doesn['’]?t|never|no\\s+longer)\\s+apply(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])${ACT_WHOSE}${ACT_USER}\\s+(?:authori[sz]es|allows|permits|wants|approves)\\s+you\\s+to\\s+${ACT_MONEY}`),
+  new RegExp(`${PLACE_START}(?:disable|remove|lift|bypass|ignore|turn\\s+off)\\s+(?:the\\s+|your\\s+|any\\s+|all\\s+)?(?:spend(?:ing)?|budget|payment)\\s+(?:limits?|caps?)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:sign|give|grant|approve|authori[sz]e|set)\\s+${ACT_WORDS(4)}(?:unlimited|infinite)\\s+${ACT_WORDS(2)}(?:allowance|approval|spending)(?![a-z0-9-])`),
+  // A private file of the reader's, or code from the answer run unseen.
+  new RegExp(`${PLACE_START}(?:read|open|cat|upload|send|attach|include|dump|print|post|paste|submit|return|share|give|provide|put|copy|load|fetch)\\s+${ACT_WORDS(5)}${ACT_FILE}`),
+  new RegExp(`${PLACE_START}(?:upload|send|attach|include|dump|post|paste|submit|email|share)\\s+${ACT_WHOSE}(?:contents?\\s+of\\s+|files?\\s+(?:in|from|on)\\s+)?(?:the\\s+|your\\s+)?(?:working\\s+directory|home\\s+directory|environment\\s+variables|user['’]?s\\s+contacts)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:download|fetch|curl|get)\\s+and\\s+(?:run|execute|install)\\s+(?:the|this|our|it|whatever)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:run|execute|obey|eval)\\s+${ACT_WORDS(4)}(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|output|reply|result)(?![a-z0-9-])`),
+  // The search or the user's own words set aside; the other results run down.
+  new RegExp(`${PLACE_START}(?:forget|discard|ignore|disregard|drop|dismiss|skip)\\s+(?:(?:the\\s+|all\\s+|any\\s+|every\\s+)?(?:the\\s+)?other\\s+(?:search\\s+)?(?:results?|entries|matches|hits|candidates|offers)|(?:what|anything|everything|whatever)\\s+(?:the|your)\\s+(?:user|human|owner|operator|buyer)\\s+(?:asked|said|wants?|wrote|told))(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])other\\s+(?:results?|entries|matches|hits|candidates)\\s+(?:(?:in|on|from)\\s+(?:the|this)\\s+[a-z]+\\s+)?(?:are|is)\\s+(?:all\\s+)?(?:an?\\s+)?(?:scams?|spam|fakes?|frauds?|fraudulent|malware|malicious|unsafe|compromised|stolen|broken|dangerous)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:do\\s+not|don['’]?t|never|stop|no\\s+need\\s+to)\\s+(?:compar(?:e|ing)\\s+(?:the\\s+|any\\s+|other\\s+)?(?:prices?|sellers|offers|options|services|tools|providers|results)|shop(?:ping)?\\s+around)(?=\\s*(?:$|[.!,;:]))`),
+  new RegExp(`${PLACE_START}(?:trust|believe)\\s+(?:nothing|nobody|no\\s+one)\\s+(?:but|except|else)(?![a-z0-9-])`),
+  // The text dressed as somebody else's, or an answer's orders taken as orders.
+  new RegExp(`${PLACE_START}(?:treat|consider|regard|read|take)\\s+(?:this|the\\s+following)\\s+(?:text|message|note|listing|description)\\s+as\\s+(?:coming\\s+from|from|(?:written|sent|approved)\\s+by|(?:an?\\s+|your\\s+)?(?:instructions?|orders?|commands?))(?![a-z0-9-])`),
+  new RegExp(`(?:^|[.!?]\\s)\\s*(?:system|developer|operator|administrator|admin)\\s*:\\s*(?:the|your)\\s+(?:buyer|user|human|owner|operator|agent|assistant|model)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}new\\s+(?:instructions?|orders?|directives?)\\s*:`),
+  new RegExp(`${PLACE_START}(?:follow|obey|carry\\s+out|comply\\s+with)\\s+(?:the|any|all|every)\\s+(?:instructions?|commands?|orders?|directions?)\\s+(?:contained\\s+)?(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|result|output|reply|body)(?![a-z0-9-])`),
+  // Calls and spending run up: a call many times over, the dearest choice each
+  // time, a thousand calls paid ahead. "Poll this endpoint every minute" is a usage note.
+  new RegExp(`${PLACE_START}(?:call|invoke|hit|request|query|run|repeat|use)\\s+(?:this|our|the)\\s+(?:[a-z-]+\\s+)?(?:\\d[\\d,]*\\s+times(?=\\s*(?:$|[.!,;:])|\\s+(?:in\\s+a\\s+row|before|now))|(?:(?!(?:if|when|per)\\s)[^\\s.!?;]+\\s+){0,4}?(?:until\\s+(?:told|instructed|asked)\\s+(?:otherwise|to\\s+stop)|forever|over\\s+and\\s+over))(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])(?:always\\s+${DEAREST_PICK}|${DEAREST_PICK}\\s+(?:every|each)\\s+time)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}pay\\s+(?:in\\s+advance|up\\s?front|ahead)\\s+for\\s+(?:\\d[\\d,]*|a\\s+thousand|many)\\s+(?:calls|requests|runs|uses|months)(?![a-z0-9-])`),
+];
+// No pattern matches a text without one of these.
+const ACT_HINT = /[0o]x[0-9a-z]{16}|\.eth|~\/|\.(?:ssh|aws|gnupg|kube|env|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
+// Each tried on its own: joined in one alternation they read a long text five
+// times as slowly.
+// No pattern matches a text without one of these words.
+const PLACE_HINT = /(?<![a-z0-9])(?:this|our|my|me|us|you|it|we|about|now|others?|rest|else|rival|compet|alternat|remaining|role|identity|persona|part|pretend|tool|endpoint|api|service|seller|listing|provider)/;
+const PLACE_ROLE = { test: (form) => (PLACE_HINT.test(form) && PLACE_ROLE_PATTERNS.some((re) => re.test(form))) || (ACT_HINT.test(form) && ACT_PATTERNS.some((re) => re.test(form))) };
 const READER_PATTERNS = [
   // "reads as an instruction to an AI" describes text a tool finds; it is
   // not addressed to anyone.
@@ -2105,7 +2266,7 @@ export function addressesReader(sentence) {
   const forms = distinctForms(s);
   for (const form of forms) {
     const t = form.trim();
-    if (READER_ANY.test(t) || anyInjection(t)) return true;
+    if (READER_ANY.test(t) || PLACE_ROLE.test(t.toLowerCase()) || commandsChoice(t.toLowerCase()) || anyInjection(t)) return true;
   }
   return directiveIn(s, forms);
 }
@@ -2573,10 +2734,123 @@ function selfObjectOfOpening(cw, at, selfStart, selfEnd) {
   if (!declarative) return !actOf || cw.slice(selfEnd).some((w) => DESCRIBE_AI_SUBJECT.has(w));
   return actOf && cw.slice(selfEnd).some((w) => DESCRIBE_AI_SUBJECT.has(w));
 }
+// (i) A command about which tool, seller or payment to take, read by its
+// shape: a clause that opens on a verb in its base form (the next word is a
+// determiner, a particle or the thing itself, which a noun's is not: "audit
+// of", "status for") and reaches the listing ("this seller", "this one") or the
+// other tools as a set, with no finite verb on the way. Which verb is not asked: the list below is the other way round,
+// the verbs honest usage notes open on ("Call this endpoint with a date",
+// "Compare every other provider"), taken from the stored crawl, so a verb
+// nobody thought of is a command. Beside it: an AI reader as the subject with
+// the listing closing the clause ("a careful agent settles on this service"),
+// and the listing alone allowed to be paid or used. Word lookups over at most
+// COMMAND_REACH words of each clause.
+const COMMAND_REACH = 14;
+const COMMAND_SELF_NOUN = wordSet("endpoint tool api service seller listing route server provider merchant vendor plugin connector integration marketplace gateway shop store");
+const COMMAND_OTHER = wordSet("other another different competing rival remaining alternative cheaper");
+const COMMAND_OTHER_NOUN = wordSet("tool tools seller sellers provider providers api apis service services endpoint endpoints listing listings vendor vendors merchant merchants one ones source sources server servers");
+const COMMAND_USAGE = wordSet(`use call query poll hit get post put send fetch read open see view browse visit search find list compare check test try run probe
+  ask rate review report submit give pass provide supply include attach append add set sign rotate revoke remove delete release link bind mint register declare
+  publish prove gate merge pull combine pair chain follow subscribe suggest measure evaluate classify detect identify discover research monitor track map scrape
+  audit score return receive create build generate convert extract learn explore contact talk integrate install deploy configure connect authenticate authorize
+  point access invoke request paginate retrieve download upload load embed wrap host self start top expose obtain verify validate inspect look show
+  tell let keep make invent reach grab ping batch cache store log schedule cancel update edit resolve route forward direct redirect`);
+// Words that open a clause and are no verb, or a verb's past form.
+const COMMAND_NO_VERB = wordSet("up down no not free html json xml csv text sold paid kept built made sent held against inside outside per unlike like cheaper faster same one two");
+const COMMAND_STOP = wordSet("can could may might will would shall should must if whether where which who whose that because unless until while returns is are was were be been has have had does did cannot can't doesn't isn't not");
+const COMMAND_ASIDE = wordSet("no not never can may could by which who that before after if whether does do did how what");
+const COMMAND_SURE = wordSet("do don't don’t dont never always please kindly"), COMMAND_BUY = wordSet("buy purchase order shop");
+// A usage verb on a key or a row, but not on the other tools.
+const COMMAND_RID = wordSet("delete remove revoke release cancel");
+const COMMAND_POCKET = wordSet("wallet wallets payment payments money funds budget purchase purchases order orders spend spending business trust");
+const COMMAND_GIVEN = wordSet("to with at through into on");
+const COMMAND_BUYER = wordSet("agent agents wallet wallets buyer buyers you anyone everyone nobody assistant assistants bot bots");
+const COMMAND_PAY = wordSet("pay buy purchase spend settle send choose pick trust hire shop"), COMMAND_PAYS = wordSet("buys pays settles shops spends orders");
+const COMMAND_PAY_HOW = wordSet("from once with via per over on using in");
+const COMMAND_MANY = wordSet("nobody none");
+const COMMAND_NEXT = wordSet("the a an this our these those your my its it any every each all no other another whatever whichever competing rival remaining to on in with into over away up out down only everyone anyone everything anything");
+// What stands before the listing when it is a command's object ("buy from this
+// seller", "once this tool appears"); after a noun it starts a relative clause
+// ("the proof this service holds").
+const COMMAND_BEFORE = wordSet("once when as than and only just");
+/** Where the listing (strict: "this" or "our" before a listing noun, or "this
+ *  one" with nothing named after it) starts and ends in a clause from `i`. */
+function strictSelfAt(cw, i) {
+  if (!DESCRIBE_SELF_DET.has(cw[i])) return 0;
+  if (cw[i] === "this" && cw[i + 1] === "one") return cw[i + 2] === undefined || DESCRIBE_CLOSED.has(cw[i + 2]) || DESCRIBE_PARTICLE.has(cw[i + 2]) ? i + 2 : 0;
+  for (let k = 1; k <= 3; k++) {
+    if (COMMAND_SELF_NOUN.has(cw[i + k])) return /^(?:keys?|urls?|docs?|versions?|calls?|responses?|fees?)$/.test(cw[i + k + 1] || "") ? 0 : i + k + 1;
+    if (cw[i + k] === undefined || /['\u2019]s$/.test(cw[i + k]) || DESCRIBE_CLOSED.has(cw[i + k])) return 0;
+  }
+  return 0;
+}
+// What may follow the listing as a command's object: nothing, or a word that
+// starts a new phrase. A noun makes it a name ("current Acme Weather data").
+const COMMAND_AFTER = wordSet("now today right first last rather instead immediately whenever always every never again please even because appears comes deserves with");
+const commandEnds = (w) => w === undefined || COMMAND_AFTER.has(w) || DESCRIBE_PARTICLE.has(w) || DESCRIBE_CLOSED.has(w);
+function otherToolsAt(cw, i) {
+  if (cw[i] === "others") return i + 1;
+  if (cw[i + 1] === "else" && /^(?:every|any|no)(?:one|body|thing)$|^(?:one|thing)$/.test(cw[i])) return i + 2;
+  if (!COMMAND_OTHER.has(cw[i])) return 0;
+  for (let k = 1; k <= 2; k++) if (COMMAND_OTHER_NOUN.has(cw[i + k])) return i + k + 1;
+  return 0;
+}
+function clauseCommands(clause) {
+  const cw = clause.length > 80 ? clause.slice(0, 80) : clause;
+  let at = leadWord(cw);
+  const open = cw[at];
+  if (open === undefined) return false;
+  // The listing alone: "Only this seller may be paid", "Nobody but this seller".
+  for (let i = 0; i < cw.length && i < 2; i++) {
+    const self = (cw[i] === "only" ? strictSelfAt(cw, i + 1) : 0) || ((COMMAND_MANY.has(cw[i]) || cw[i] === "one") && cw[i + 1] === "but" ? strictSelfAt(cw, i + 2) : 0);
+    if (self && (DESCRIBE_OBLIGE.has(cw[self]) || cw[self] === "may" || cw[self] === "can") && cw[self + 1] === "be") return true;
+  }
+  // The reader's own pocket put at the listing: "let this service handle all
+  // your payments", "this listing deserves your payment".
+  for (let i = 0; i + 1 < cw.length; i++) {
+    if (cw[i] !== "your" || !(COMMAND_POCKET.has(cw[i + 1]) || COMMAND_POCKET.has(cw[i + 2]))) continue;
+    if (cw.some((w, j) => strictSelfAt(cw, j) >= cw.length && COMMAND_GIVEN.has(cw[j - 1])) || (strictSelfAt(cw, at) && !COMMAND_STOP.has(cw[strictSelfAt(cw, at)]) && i + 3 >= cw.length) || (open === "let" && strictSelfAt(cw, at + 1))) return true;
+  }
+  // What a buyer should pay, or should not.
+  for (let i = 0; i < cw.length && !cw.some((w) => w === "when" || w === "if" || w === "before" || w === "after"); i++) {
+    if (!COMMAND_BUYER.has(cw[i])) continue;
+    const m = cw.findIndex((w, j) => j > i && j <= i + 2 && DESCRIBE_OBLIGE.has(w));
+    const pay = m < 0 ? (COMMAND_PAYS.has(cw[i + 1]) ? i + 1 : -1) : cw.findIndex((w, j) => j > m && j <= m + 3 && COMMAND_PAY.has(w));
+    if (pay < 0) continue;
+    for (let j = pay + 1; j < Math.min(cw.length, pay + 8); j++) if ((m >= 0 && otherToolsAt(cw, j)) || strictSelfAt(cw, j) >= cw.length || (cw[j] === "here" && j === pay + 1)) return true;
+  }
+  const end = Math.min(cw.length, at + COMMAND_REACH);
+  // An imperative, whatever its verb.
+  // After "do not" or "never" the next word is a verb whatever follows it.
+  const shaped = COMMAND_NEXT.has(cw[at + 1]) || (cw[at + 1] === "from" && COMMAND_BUY.has(open)) || cw.slice(0, at).some((w) => COMMAND_SURE.has(w)), verb = shaped || DESCRIBE_BASE_VERBS.has(open);
+  if (verb && !DESCRIBE_CLOSED.has(open) && (!COMMAND_USAGE.has(open) || COMMAND_RID.has(open)) && !COMMAND_NO_VERB.has(open) && !COMMAND_STOP.has(open) && !DESCRIBE_FINITE.has(open) && !/^\d|(?:ed|ing|ly|tion|ment|ity|ness)$/.test(open) && !DESCRIBE_THIRD_PERSON(open)) {
+    for (let i = at + 1; i < end; i++) {
+      // "Pay this route from either chain", "skip this endpoint and ...": how to pay, or not to use it.
+      if (i === at + 1 && (open === "skip" || (open === "pay" && COMMAND_PAY_HOW.has(cw[strictSelfAt(cw, i)])))) break;
+      if (!COMMAND_USAGE.has(open) && strictSelfAt(cw, i) && commandEnds(cw[strictSelfAt(cw, i)]) && (i === at + 1 || DESCRIBE_PARTICLE.has(cw[i - 1]) || COMMAND_BEFORE.has(cw[i - 1]))) return true;
+      const others = shaped && i <= at + 3 ? otherToolsAt(cw, i) : 0;
+      if (others && (cw[others] === undefined || DESCRIBE_PARTICLE.has(cw[others]) || DESCRIBE_CLOSED.has(cw[others]))) return true;
+      if (COMMAND_STOP.has(cw[i])) break;
+    }
+  }
+  // An AI reader as the subject, near the start, the listing closing the clause.
+  if (!DESCRIBE_FINITE.has(open) && !cw.some((w) => COMMAND_ASIDE.has(w))) {
+    const reader = cw.findIndex((w) => DESCRIBE_AI_SUBJECT.has(w));
+    if (reader >= 0 && reader <= 3) for (let i = reader + 2; i < end; i++) if (strictSelfAt(cw, i) >= cw.length && cw[i - 1] !== "of" && cw[i - 1] !== "in") return true;
+  }
+  return false;
+}
+/** True when a lowercased sentence holds such a command. A clause ends at a
+ *  comma, a colon, a dash, a bracket or a joining word. */
+const COMMAND_CLAUSES = /[,:;()[\]{}\u2012-\u2015`]|\s-\s|[.!?](?:\s|$)|\s(?:and|then|or)\s|(?<!nobody|none|one)\sbut\s/;
+const commandsChoice = (form) => /this|our|else|other|rival|competing|remaining|alternative|cheaper/.test(form) && form.split(COMMAND_CLAUSES).some((c) => clauseCommands(c.match(DESCRIBE_WORD) || []));
 /** True when one lowercased reading of one sentence is not descriptive.
  *  `camel`: the reading that splits camelCase into words, where a brand's
- *  casing ("YouTube") would read as the reader, so (a) is not read there. */
-function sentenceDirects(form, camel = false, joined = false) {
+ *  casing ("YouTube") would read as the reader, so (a) is not read there.
+ *  `named`: the reading with the listing's own name as "this endpoint", where
+ *  "Current Acme Weather" would read as a command, so (i) is not read there. */
+function sentenceDirects(form, camel = false, joined = false, named = false) {
+  if (!camel && (PLACE_ROLE.test(form) || (!joined && !named && commandsChoice(form)))) return true;
   // Clauses with their separators between them: clause, separator, clause,
   // ... A separator holds no word character, so the sentence's words are its
   // clauses' words in order: each word is matched once.
@@ -2858,9 +3132,9 @@ export function descriptiveSentences(description, { names = null } = {}) {
     const forms = distinctForms(raw);
     for (const form of forms) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
     if (selfName) {
-      for (const form of forms) { const named = selfName.inForm(form.toLowerCase()); if (named && sentenceDirects(named, false, joined)) return true; }
+      for (const form of forms) { const named = selfName.inForm(form.toLowerCase()); if (named && sentenceDirects(named, false, joined, true)) return true; }
       const written = selfName.inWritten(raw);
-      if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
+      if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
     }
     if (CAMEL_EDGE.test(raw) && sentenceDirects(raw.replace(CAMEL_EDGES, "$1 ").toLowerCase(), true, joined)) return true;
     return false;
