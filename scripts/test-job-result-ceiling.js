@@ -189,6 +189,13 @@ for (const [slug, input] of [["v1-videos", {}], ["v1-images-fast", {}], ["v1-ima
     ok(C.jobResultReserveBytes("v1-images-fast", body) === (served ? up : plain), `${JSON.stringify(body)}: reserves what the handler is served (${served ? "x" + served : "no upscale"})`);
   }
 }
+{ // a long run of spaces in `upscale` is refused without a slow read
+  const { imageOutputOptions } = await import("../src/tools/image-output-options.js");
+  const t = process.cpuUsage().user; let e = null;
+  try { imageOutputOptions({ upscale: "4" + " ".repeat(90_000) + "!" }); } catch (x) { e = x; }
+  const ms = (process.cpuUsage().user - t) / 1000;
+  ok(e?.statusCode === 400 && ms < 200 && imageOutputOptions({ upscale: " 4x " }).upscale === 4, `a 90,000-character upscale is refused in ${ms.toFixed(1)} ms (control: " 4x " reads 4)`);
+}
 // The heap these bounds allow, against the old-space ceiling the service runs
 // under (Dockerfile NODE_OPTIONS --max-old-space-size=6144). Steady heap
 // measured 3.36 GB; a record peaks at 4 copies (one more than reserved); the

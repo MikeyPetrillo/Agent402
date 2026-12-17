@@ -179,7 +179,7 @@
     "src/tools/image-input-tokens.js": "2026-12-03",
     "src/tools/image-kit.js": "2026-12-14",
     "src/tools/image-ops.js": "2026-12-11",
-    "src/tools/image-output-options.js": "2026-12-07",
+    "src/tools/image-output-options.js": "2026-12-16",
     "src/tools/image-pool.js": "2026-12-12",
     "src/tools/image-size.js": "2026-11-23",
     "src/tools/image-worker.js": "2026-11-26",

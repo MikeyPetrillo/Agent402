@@ -152,7 +152,13 @@ const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !==
 // boolean or a date made a number, one cast on another) can come out at a
 // type's limit in ways this does not work out, so it is not proven.
 const INT_TYPE = /^int[248]$/;
-const castOf = (node) => (node?.TypeCast ? { type: ownName(node.TypeCast.typeName.names), arg: node.TypeCast.arg, array: Boolean(node.TypeCast.typeName.arrayBounds) } : null);
+// A cast with a precision (numeric(5,0), time(0)) or to float4 rounds its value, so it is none of the forms: its type reads as null.
+const castOf = (node) => {
+  const t = node?.TypeCast?.typeName;
+  if (!t) return null;
+  const name = ownName(t.names);
+  return { type: t.typmods?.length || name === "float4" ? null : name, arg: node.TypeCast.arg, array: Boolean(t.arrayBounds) };
+};
 const isNumber = (c) => Boolean(c && (c.ival || c.fval));
 /** A number, quoted text or a parameter, under one plain cast at most; a fraction is never cast to an integer (it rounds). */
 function simpleEnd(node) {
@@ -161,6 +167,7 @@ function simpleEnd(node) {
   if (inner?.ParamRef) return true;
   if (inner?.A_Expr) { // -5, and -5::int as the parser reads it
     const e = inner.A_Expr;
+    if (cast && INT_TYPE.test(cast.type) && !Number.isInteger(numberOf(inner))) return false;
     return e.kind === "AEXPR_OP" && !e.lexpr && /^[+-]$/.test(ownName(e.name) ?? "") && isNumber((castOf(e.rexpr)?.arg ?? e.rexpr)?.A_Const) && (!castOf(e.rexpr) || simpleEnd(e.rexpr));
   }
   const c = inner?.A_Const;
