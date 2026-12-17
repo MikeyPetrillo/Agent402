@@ -197,13 +197,13 @@ export function takeInt(raw, { field, min, max, dflt }) {
 function takeList(raw, field) {
   if (raw === undefined || raw === null || raw === "") return [];
   const arr = Array.isArray(raw) ? raw : String(raw).split(",");
-  const out = [];
+  const out = new Set(); // one pass, however long the list
   for (const x of arr) {
     if (typeof x !== "string") throw bad(`"${field}" must be a list of strings`);
     const v = x.trim().toLowerCase();
-    if (v && !out.includes(v)) out.push(v);
+    if (v) out.add(v);
   }
-  return out;
+  return [...out];
 }
 
 export function takeCategories(raw, { dflt = DEFAULT_CATEGORIES } = {}) {

@@ -304,6 +304,8 @@ function readTransferInput(i) {
 function readEnsResolveInput(i) {
   const name = String(i.name ?? "").trim().toLowerCase();
   if (!name || !name.includes(".") || /\s/.test(name)) throw bad("name must be an ENS name like vitalik.eth");
+  // Far past any name a chain holds; normalizing 90 KB took 180 ms.
+  if (name.length > 1000) throw bad("name is capped at 1000 characters");
   let normalized;
   try { normalized = normalizeEns(name); } catch { throw bad("name must be a valid ENS name like vitalik.eth"); }
   return { name, normalized };

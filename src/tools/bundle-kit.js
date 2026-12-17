@@ -314,12 +314,13 @@ const RECENT_SHOWN = 5;
 export function filingTickersOf(input) {
   const raw = typeof input?.tickers === "string" ? input.tickers.split(",") : input?.tickers;
   if (!Array.isArray(raw) || raw.length === 0) throw bad(`"tickers" must be a list of 1 to ${FILINGS_BRIEF_MAX_COMPANIES} US stock tickers, for example ["MSFT","AAPL"]`);
-  const out = [];
+  const seen = new Set(); // one pass, however long the list
   for (const [i, t] of raw.entries()) {
     const s = typeof t === "string" ? t.trim().toUpperCase() : "";
     if (!TICKER_RE.test(s)) throw bad(`tickers[${i}] must be a ticker such as "MSFT" (letters, digits, "." or "-", up to 10 characters)`);
-    if (!out.includes(s)) out.push(s);
+    seen.add(s);
   }
+  const out = [...seen];
   if (out.length > FILINGS_BRIEF_MAX_COMPANIES) throw bad(`"tickers" holds ${out.length} companies; one call takes at most ${FILINGS_BRIEF_MAX_COMPANIES}. Split the list across calls`);
   return out;
 }
@@ -421,12 +422,13 @@ const COIN_ID_RE = /^[a-z0-9][a-z0-9-]{0,79}$/;
 export function coinIdsOf(input) {
   const raw = typeof input?.coins === "string" ? input.coins.split(",") : input?.coins;
   if (!Array.isArray(raw) || raw.length === 0) throw bad(`"coins" must be a list of 1 to ${TOKEN_DILIGENCE_MAX_COINS} coin ids, for example ["bitcoin","chainlink"] (coin-search finds an id)`);
-  const out = [];
+  const seen = new Set(); // one pass, however long the list
   for (const [i, c] of raw.entries()) {
     const s = typeof c === "string" ? c.trim().toLowerCase() : "";
     if (!COIN_ID_RE.test(s)) throw bad(`coins[${i}] must be a coin id such as "chainlink" (lowercase letters, digits and "-")`);
-    if (!out.includes(s)) out.push(s);
+    seen.add(s);
   }
+  const out = [...seen];
   if (out.length > TOKEN_DILIGENCE_MAX_COINS) throw bad(`"coins" holds ${out.length} coins; one call takes at most ${TOKEN_DILIGENCE_MAX_COINS}. Split the list across calls`);
   return out;
 }

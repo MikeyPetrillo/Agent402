@@ -258,13 +258,14 @@ const isoDate = (ms) => new Date(ms).toISOString().slice(0, 10);
 export function normForms(value, field) {
   if (value == null || value === "") return [];
   const raw = Array.isArray(value) ? value : String(value).split(",");
-  const out = [];
+  const seen = new Set();
   for (const x of raw) {
     const f = String(x ?? "").replace(/\s+/g, " ").trim().toUpperCase();
     if (!f) continue;
     if (!FORM_RE.test(f)) throw bad(`"${field}" contains an invalid form type: ${JSON.stringify(String(x).slice(0, 24))}`);
-    if (!out.includes(f)) out.push(f);
+    seen.add(f);
   }
+  const out = [...seen];
   if (out.length > MAX_FORM_FILTERS) throw bad(`"${field}" accepts at most ${MAX_FORM_FILTERS} form types`);
   return out;
 }

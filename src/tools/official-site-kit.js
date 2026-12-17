@@ -69,7 +69,7 @@ function candidateList(raw) {
     else list = t.split(",");
   }
   if (!Array.isArray(list)) throw bad('"candidates" must be a list of URLs');
-  const out = [];
+  const seen = new Set(); // one pass, however long the list
   for (const v of list) {
     if (typeof v !== "string") throw bad('"candidates" must be a list of URLs');
     const s = v.trim();
@@ -79,8 +79,9 @@ function candidateList(raw) {
     try { u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`); } catch { throw bad(`"candidates" entry ${JSON.stringify(s.slice(0, 80))} is not a URL`); }
     if (u.protocol !== "http:" && u.protocol !== "https:") throw bad(`"candidates" entry ${JSON.stringify(s.slice(0, 80))} is not an http(s) URL`);
     u.hash = "";
-    if (!out.includes(u.href)) out.push(u.href);
+    seen.add(u.href);
   }
+  const out = [...seen];
   if (!out.length) throw bad('"candidates" holds no URL; send at least one, or leave it out to search');
   if (out.length > MAX.maxCandidates) throw bad(`"candidates" takes at most ${MAX.maxCandidates} URLs`);
   return out;

@@ -268,14 +268,15 @@ function domainList(raw, field) {
     } else list = t.split(",");
   }
   if (!Array.isArray(list)) throw bad(`"${field}" must be a list of hostnames`);
-  const out = [];
+  const seen = new Set();
   for (const v of list) {
     if (typeof v !== "string") throw bad(`"${field}" must be a list of hostnames`);
     const h = v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "").replace(/(?<!\/)\/+$/, "");
     if (!h) continue;
     if (!HOST_RE.test(h)) throw bad(`"${field}" entry ${JSON.stringify(v.slice(0, 80))} is not a hostname (send e.g. "example.com"; paths are not supported)`);
-    if (!out.includes(h)) out.push(h);
+    seen.add(h);
   }
+  const out = [...seen];
   if (out.length > MAX_DOMAINS) throw bad(`"${field}" takes at most ${MAX_DOMAINS} hostnames`);
   return out;
 }

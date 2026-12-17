@@ -218,6 +218,14 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
       }
     } finally { globalThis.fetch = realFetch; }
     ok(refusedForms > 400 && wrong.length === 0, `each of ${refusedForms} forms the check refuses is refused by the direct call before it reads anything (${wrong.slice(0, 6).join("; ") || "all"})`);
+    // A long list or name costs its length, never its square (110 to 230 ms each here).
+    const many = Array.from({ length: 9000 }, (_, i) => `a${i}`);
+    for (const [slug, change] of [["token-balances", { contracts: many }], ["asset-transfers", { category: many }], ["wallet-transfers-multichain", { networks: many }], ["official-site", { candidates: many }], ["ens-resolve", { name: "a.b.".repeat(22_000) }]]) {
+      const read = () => { const u = process.threadCpuUsage(); let e = null; try { defs.get(slug).validateInput({ ...ex(slug), ...change }); } catch (x) { e = x; } const x = process.threadCpuUsage(u); return { e, ms: (x.user + x.system) / 1000 }; };
+      read();
+      const { e, ms } = read();
+      ok(e?.statusCode === 400 && ms < 50, `${slug}: ${JSON.stringify(Object.keys(change))} of ${JSON.stringify(change).length} characters is refused in ${ms.toFixed(1)} ms of CPU`);
+    }
     // The bad input last: nothing runs.
     for (const [slug, badOne] of [["hunter-email-verify", { email: "not-an-email" }], ["crypto-history", { coin: "!!" }], ["lei-lookup", { lei: "!!" }], ["weather-history", { lat: 1, lon: 2, start: "x", end: "y" }], ["edgar-filings", { cik: "x" }], ["pdf-info", { url: "nope" }], ["vin-decode", { vin: "!!" }],
       ["search", { q: "cats", count: { toString: 1 } }], ["earthquakes", { minMag: { toString: 1 } }], ["place-lookup", { q: "Paris", country: "USA" }], ["sol-token-search", { q: "WIF", limit: "x" }], ["b20-memos", { token: `0xb200${"0".repeat(36)}`, tx: "x" }],
