@@ -2675,7 +2675,7 @@ export function revenueChartSection(range = null) {
   .rvz-tip-sub{padding-left:var(--sp-3);color:var(--muted)}
   .rvz-tip-total{border-top:1px dashed var(--panel-rule-2);margin-top:var(--sp-1)}
   .rvz-muted{color:var(--muted)}
-  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2);text-wrap:balance}
+  .rvz-note{font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2);}
   .rvz-tip{position:absolute;pointer-events:none;background:var(--panel);color:var(--on-panel);border:1px solid var(--hairline);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.6;padding:var(--sp-2) var(--sp-3);display:none;z-index:5;max-width:260px;border-radius:var(--radius);}
   .rvz-wrap{position:relative}
   .rvz-empty{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);padding:var(--sp-6) 0;text-align:center}

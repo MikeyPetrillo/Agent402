@@ -277,7 +277,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
    One door (credits not on sale) takes the row; on a phone they stack. */
 .hm-paydoor { padding: var(--sp-4h) var(--sp-4h); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hm-paydoor-h { font-weight: 700; font-size: var(--fs-xl); line-height: 1.2; letter-spacing: -.01em; margin: 0; color: var(--ink); }
-.hm-paydoor p { margin: 0; font-size: var(--fs-base); line-height: 1.55; color: var(--muted); text-wrap: pretty; }
+.hm-paydoor p { margin: 0; font-size: var(--fs-base); line-height: 1.55; color: var(--muted); text-wrap:wrap; }
 .hm-paydoor-act { margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); padding-top: var(--sp-1); }
 .hm-paydoor-act .btn { min-height: 48px; justify-content: center; }
 .hm-act { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--accent); }
@@ -296,17 +296,17 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
 /* The hero lead wraps pretty; on a phone it is balanced, so its lines
    never end on a short pair of words. */
-#hm-lead { text-wrap: pretty; }
+#hm-lead { text-wrap:wrap; }
 .hm-lead-s { display: block; }
 @media (min-width: 700px) { .hm-lead-tail { white-space: nowrap; } }
 .hm-note { margin: -12px 0 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); max-width: var(--measure); }
-@media (max-width: 600px) { #hm-lead { text-wrap: balance; } }
+@media (max-width: 600px) { #hm-lead { text-wrap: wrap; } }
 .hm-claim { padding: var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
-.hm-claim p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; font-weight: 300; text-wrap: pretty; }
+.hm-claim p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; font-weight: 300; text-wrap:wrap; }
 .hm-claim a { display: inline-flex; align-items: flex-end; min-height: 24px; margin-top: auto; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--dash); align-self: flex-start; white-space: nowrap; }
 .hm-door { padding: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-4); }
-.hm-door p { margin: 0; font-size: var(--fs-base); line-height: 1.55; font-weight: 400; text-wrap: pretty; }
+.hm-door p { margin: 0; font-size: var(--fs-base); line-height: 1.55; font-weight: 400; text-wrap:wrap; }
 .hm-door .hm-door-act { margin-top: auto; display: flex; flex-wrap: wrap; gap: var(--sp-2); padding-top: var(--sp-1); }
 .hm-door-agents p { color: var(--on-panel-soft); }
 .hm-door-agents strong { color: var(--on-panel); font-weight: 600; }
@@ -379,7 +379,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
     <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:var(--sp-5);">
         <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
-        <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:pretty;">${payHtml} ${esc(SUPPORT_LINE)}</p>
+        <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:wrap;">${payHtml} ${esc(SUPPORT_LINE)}</p>
         <div class="hm-paydoors ml-grid ml-grid-2">
           ${cardDoorHtml}
           ${walletDoorHtml}
@@ -481,7 +481,7 @@ ${paidCallHtml ? `<section id="paid-call" style="max-width:1180px;margin:0 auto;
 <section id="sell" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   <h2 class="hm-h2">Sell to agents.</h2>
   ${sectionMeta(["free listing", "nothing deducted", "buyer wallet → your wallet"], "margin:var(--sp-2) 0 var(--sp-3h);")}
-  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:pretty;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
+  <p class="hm-lede ml-measure" style="margin:0 0 var(--sp-4h);text-wrap:wrap;">List an x402 API on the <a href="/marketplace" style="color:var(--ink);">open seller index</a> and the router can send agents your way; it pays you on ${esc(routerChains.map(chainDisplayName).join(", "))}. Or put agent402-tollbooth in front of a site to charge AI crawlers per page. Sellers rank by settled volume on the <a href="/leaderboard" style="color:var(--ink);">leaderboard</a>.</p>
   <div><a class="btn btn-secondary" href="/sell">List your API</a></div>
 </section>
 

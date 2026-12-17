@@ -319,24 +319,13 @@ lower counts; no count may exceed main's copy).
   (never the system's own monospace), a balanced block counts as early only when its words fit
   with a pixel to spare, and the page is measured once `<html data-wrap-passes="done">` says the
   site-chrome.js passes have finished (a page that never says so fails at the page deadline).
-- **Lines are shaped by CSS**: every block wraps with `text-wrap-style: pretty` (inherited from
-  the body), and headings, table cells and short labels (buttons, chips, kickers, `th`, `dt`,
-  `label`) with `balance`. A script steps in only where the rules below still fail, and never
-  pulls a line short to hold the next one together.
-- **No rag**: a block of 2+ lines never ends on one word alone and its last line holds at least
-  a quarter of its widest line (punctuation alone is not a word). Where pretty still leaves one,
-  `assets/js/site-chrome.js` makes the gap before the last word a no-break space, then the next,
-  reading the block back after each: a try is kept only when the rag is gone, the held words share
-  one line, the block's table and the cell's box are no wider or moved, and no other line ends short
-  (a balanced cell may instead keep a hold that adds no line its words do not need); otherwise it is
-  taken back. A block outside a table that no hold mends, or one with a line that ends early, then
-  reflows whole: with its last two words held, then without; with plain line filling in place of
-  pretty, then narrowed 2.5% at a time up to a fifth of its width (through the style object, undone
-  when the width changes). The first shape with no rag, no early line, no more short lines and at
-  most a tenth more lines is kept. A prose cell of a scrolling table keeps a reading width and a
-  short label cell stays on one line. If a block still rags, shorten the words or widen the column.
-- **No early break**: a line never ends under 60% of its block although the next word would fit
-  on it, and a balanced block never uses more lines than its words need.
+- **Prose fills its line**: a word moves to the next line only when it does not fit (`text-wrap: wrap`).
+  Page titles, section headings (`h1`, `h2`), column heads, buttons, chips and kickers balance. Nothing
+  narrows a block to lift its last line.
+- **No lone last word**: `assets/js/site-chrome.js` holds one last word to the word before it, and keeps the
+  hold only when it mends the block. A short last line of two words or more is ordinary prose.
+- **No early break**: no line of prose ends although the next word would fit on it, however full the line is,
+  and a balanced block never uses more lines than its words need.
 - **Rows break between items**: a row of items (a meta line, a row of links, short phrases joined
   by "·") wraps only between two items, each item `white-space: nowrap` (`sepRowCss`, `.ml-meta`).
   A row of links is `.ml-items` (a balanced line box; one item a line on a phone), and a phrase of

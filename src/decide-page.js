@@ -90,7 +90,7 @@ export function decidePage(baseUrl, catalog) {
 .dc-meta{display:flex;flex-wrap:wrap;color:var(--faint)}
 .dc-meta>span{white-space:nowrap}
 ${sepRowCss(".dc-meta", 6)}
-.dc-faq > summary{text-wrap:pretty}
+.dc-faq > summary{text-wrap:wrap}
 @media (max-width:600px){.dc-card h3{white-space:normal}}
 /* On a phone the MCP name and price take a line of their own under the route. */
 @media (max-width:600px){.dc-route{grid-template-columns:56px minmax(0,1fr)}.dc-route > span:last-child{grid-column:2}}

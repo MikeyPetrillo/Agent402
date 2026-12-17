@@ -4,13 +4,14 @@
 // and 360) widths, its line boxes are read back with Range.getClientRects(), and these
 // shapes are findings:
 //
-//  rag     a block of 2+ lines whose last line is shorter than 25% of its
-//          widest line, or holds one word alone (in a block of 3+ words).
+//  rag     a block of 2+ lines whose last line holds one word alone (in a
+//          block of 3+ words). A short last line of two words or more is
+//          ordinary prose, never a reason to pull the lines above it short.
 //          Every block that holds inline text of its own is read, whatever its
 //          tag (div and span included)
-//  early   a line ends under 60% of the block's widest line although the next
-//          line's first word would have fit on it (a bound tail or a forced
-//          break pulled the line short)
+//  early   a line ends although the next line's first word would have fit on
+//          it, however full the line is (prose fills its line; until 12-16
+//          only a line under 60% full counted, which hid 37% of live blocks)
 //  hyphen  a hyphenated word of 20 characters or less splits at its hyphen in
 //          a block under 5 lines, or in any heading
 //  midword a word or figure of 24 characters or less with no hyphen splits
@@ -392,7 +393,7 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
       if (balanced && greedy() < lines.length) out.push({ rule: "early: a balanced block uses more lines than its words need", path: pathOf(el), text: snippet(el), lines: lines.map((x) => `${x.w}px/${x.words}w`).join(" ") });
       for (let i = 0; i < lines.length - 1 && !balanced; i++) {
         const l = lines[i], nx = lines[i + 1];
-        if (l.w < 0.6 * widestL && l.w + space + nx.firstW < cw - 2 && nx.firstW < cw * 0.9) {
+        if (l.w + space + nx.firstW < cw - 8 && nx.firstW < cw * 0.9) {
           out.push({ rule: "early: a line breaks early although the next word fits", path: pathOf(el), text: snippet(el), lines: lines.map((x) => `${x.w}px/${x.words}w`).join(" ") });
           break;
         }
@@ -413,7 +414,7 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     // column) is a literal, not wording.
     const massive = last.w >= 0.6 * widest;
     if (last.frag) continue;
-    if (short || (few && !massive)) {
+    if (few && (short || !massive)) {
       seen.add(el);
       out.push({ rule: short ? (few ? "rag: last line short and one word" : "rag: last line under 25% of widest") : "rag: one word alone on the last line", path: pathOf(el), text: snippet(el), lines: lines.map((l) => `${l.w}px/${l.words}w`).join(" ") });
     }

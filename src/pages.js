@@ -801,7 +801,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); }
   .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); margin:var(--sp-3h) 0 var(--sp-1); }
   /* On a phone the lead is balanced (as the home lead is), so a list of names never leaves one alone on its last line. */
-  @media (max-width:600px){ .tp-lead { text-wrap:balance; text-wrap-style:balance; } }
+  @media (max-width:600px){ .tp-lead {   } }
   .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-code-inline);border-radius:var(--radius); }
   .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:var(--sp-7) 0 var(--sp-2); letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }

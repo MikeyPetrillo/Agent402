@@ -447,40 +447,24 @@ var a402FixRags=function(root){var els=null,i=0;
     L.sort(function(a,b){return a.t-b.t;});var w=0;for(k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
     var fs=parseFloat(cs.fontSize),cw=el.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);
     for(k=0;k<L.length-1;k++){var lw=L[k].r-L[k].l;if(lw<0.6*w&&lw+fs*0.32+L[k+1].fw<cw-2&&L[k+1].fw<cw*0.9)return true;}return false;};
-  /* A block the holds above do not mend, or one with a line that ends early, reflows whole instead: first with plain line
-     filling in place of text-wrap: pretty (a block that ends early only because pretty filled its last line), then narrowed
-     a step of 2.5% at a time up to a fifth of its width, in either filling, the way pretty reflows a paragraph's end. The
-     first shape whose last line holds two words or more and a quarter of the block, with no line ending early (a ragged
-     block that already had one may keep it), no more lines ending short and at most a tenth more lines (one, in a block
-     of under ten), is kept (through the style object; undone with the other edits when the
-     width changes); otherwise the block is left as it was. A block in a table keeps its width (the table would change). */
-  var reflow=function(el,cs,s0,er0,tb,wasEarly){var mw=el.style.maxWidth,tws=el.style.textWrapStyle,good=function(){var s1=shape(el);return s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&s1.short<=s0.short&&s1.n<=s0.n+Math.max(1,Math.ceil(s0.n/10))&&(wasEarly||!early(el,getComputedStyle(el)));};
-    var keep=function(){(function(e,a,b){a402Undo.push(function(){e.style.maxWidth=a;e.style.textWrapStyle=b;});})(el,mw,tws);return true;};
-    var pretty=/pretty/.test(cs.textWrapStyle||cs.textWrap||'');var fills=pretty?['','auto']:[''];
-    for(var f=0;f<fills.length;f++){el.style.textWrapStyle=fills[f]?fills[f]:tws;if(fills[f]&&good())return keep();if(tb)continue;
-      for(var k=1;k<=8;k++){el.style.setProperty('max-width',Math.floor(er0.width*(1-0.025*k))+'px','important');if(good())return keep();}el.style.maxWidth=mw;}
-    el.style.maxWidth=mw;el.style.textWrapStyle=tws;return false;};
+  /* A block the holds do not mend keeps the browser's own line filling: narrowing it to lift the last line leaves every
+     line short beside empty space, which reads worse than the short last line. */
   return function(until){try{if(!els)els=(root&&root!==document?root:document.body).querySelectorAll('p,li,dd,dt,td,th,h1,h2,h3,h4,h5,h6,figcaption,blockquote,label,div,span');
     for(;i<els.length;i++){if(until&&performance.now()>=until)return true;var el=els[i];if(el.closest(SKIP)||!el.closest('main,footer'))continue;var cs=getComputedStyle(el);
       if(!BLOCK.test(cs.display)||/pre|nowrap/.test(cs.whiteSpace))continue;var own=false;for(var c=el.firstChild;c;c=c.nextSibling){if(c.nodeType===3&&/\S/.test(c.data)){own=true;break;}if(c.nodeType===1&&!c.matches(SKIP)&&/\S/.test(c.textContent)&&getComputedStyle(c).display==='inline'){own=true;break;}}if(!own)continue;
       var kids=el.children,blocky=false;for(var k=0;k<kids.length;k++){var d=getComputedStyle(kids[k]).display;if(d!=='inline'&&d!=='none'&&!/^inline-/.test(d)){blocky=true;break;}}if(blocky)continue;
-      var s0=shape(el);if(!s0)continue;var e0=early(el,cs);if(!s0.rag&&!e0)continue;
+      var s0=shape(el);if(!s0)continue;var e0=early(el,cs);if(!s0.rag)continue;
       var tk=tokens(el),undo=[],ok=false,tb=el.closest('table'),tw0=tb?tb.getBoundingClientRect().width:0,er0=el.getBoundingClientRect();
       /* A balanced block (a cell, a label) evens its lines on purpose: a hold there is also kept when it ends the rag without a
          line more than its words need laid one after another. */
       var bal=/balance/.test(cs.textWrapStyle||cs.textWrap||'');
-      for(var j=1;s0.rag&&j<tk.length&&j<=10;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
+      for(var j=1;s0.rag&&j<tk.length&&j<=1;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
         for(var y=ed.length-1;y>=0;y--){var g=ed[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;undo.push([g.n,was,now]);
           var dl=now.length-was.length;for(var q=j-1;q>=0;q--)if(tk[q].n===g.n&&tk[q].a>=g.e){tk[q].a+=dl;tk[q].e+=dl;}}
         var s1=shape(el);if(s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
       if(ok){for(var u=0;u<undo.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(undo[u]);}
       else{for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];
-        /* A ragged block reflows first with its last two words held together (a long last word, such as a path, then
-           travels with the word before it), then as it is. */
-        if(!bal){var held=[],t2=s0.rag?tokens(el):[],ed2=t2.length>=3?gap(el,t2[1],t2[0]):null;
-          if(ed2)for(var y=ed2.length-1;y>=0;y--){var g=ed2[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;held.push([g.n,was,now]);}
-          if(held.length&&reflow(el,cs,s0,er0,tb,s0.rag&&e0)&&whole(t2[1],t2[0])){for(var u=0;u<held.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(held[u]);}
-          else{for(var u=held.length-1;u>=0;u--)if(held[u][0].data===held[u][2])held[u][0].data=held[u][1];reflow(el,cs,s0,er0,tb,s0.rag&&e0);}}}}
+      }}
     return false;}catch(e){return false;}};};
 /* Card names in one row break alike. A name's closing parenthetical (its tier or wire, .ml-name-q) is one unit; where it takes a
    second line in one card of a row, it takes its own line in every card of that row whose name has one, so the row's headings
