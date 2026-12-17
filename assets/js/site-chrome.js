@@ -295,7 +295,7 @@ var a402CellMeasure=function(root){try{var cells=(root||document).querySelectorA
     var em=t.length>=48&&t.indexOf(' ')>0?(phone?20:14):t.length>=20&&t.split(' ').length>=4?(phone?14:10):0;if(!scrolls(c))continue;
     /* A cell of more than six lines in a scrolling table is prose: pretty, not balanced (a balanced block that long
        may take a line more than its words need). */
-    if(t.length>120&&!c.style.textWrapStyle&&linesOf(c)>6){(function(c){c.style.textWrapStyle='pretty';a402Undo.push(function(){c.style.textWrapStyle='';});})(c);}
+    if(t.length>120&&!c.style.textWrapStyle&&linesOf(c)>6){(function(c){c.style.textWrapStyle='auto';a402Undo.push(function(){c.style.textWrapStyle='';});})(c);}
     if(em)todo.push([c,em]);else if(t.length<=24&&t.split(' ').length<=3&&!c.querySelector('pre,input,select,button')&&wraps(c))nowrap.push(c);}
   todo.forEach(function(x){x[0].style.minWidth=x[1]+'em';a402Undo.push(function(){x[0].style.minWidth='';});});
   nowrap.forEach(function(c){c.style.whiteSpace='nowrap';a402Undo.push(function(){c.style.whiteSpace='';});});
@@ -413,7 +413,7 @@ var a402FixRags=function(root){var els=null,i=0;
       /* A balanced block (a cell, a label) evens its lines on purpose: a hold there is also kept when it ends the rag without a
          line more than its words need laid one after another. */
       var bal=/balance/.test(cs.textWrapStyle||cs.textWrap||'');
-      for(var j=1;s0.rag&&j<tk.length&&j<=1;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
+      for(var j=1;s0.rag&&j<tk.length&&j<=3;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
         for(var y=ed.length-1;y>=0;y--){var g=ed[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;undo.push([g.n,was,now]);
           var dl=now.length-was.length;for(var q=j-1;q>=0;q--)if(tk[q].n===g.n&&tk[q].a>=g.e){tk[q].a+=dl;tk[q].e+=dl;}}
         var s1=shape(el);if(s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}

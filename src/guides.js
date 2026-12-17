@@ -3765,7 +3765,7 @@ const GUIDE_INDEX_CSS = `
 `;
 
 const GUIDE_PAGE_CSS = `
-.gp-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);}
+.gp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);}
 .gp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);}
 .gp-wrap h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-6);color:var(--ink);text-wrap:balance;}
 @media(max-width:640px){.gp-wrap h1{font-size:var(--fs-2xl);line-height:1.1;}}

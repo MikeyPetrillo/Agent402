@@ -155,7 +155,7 @@ sessions and the skill packs built on them. When you use them:</p>
 `;
 
   const extraCss = `
-.tm-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.tm-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
 .tm-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .tm-body p,.tm-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
 .tm-body p{margin:0 0 var(--sp-3h)}
