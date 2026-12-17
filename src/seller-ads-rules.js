@@ -36,7 +36,7 @@ const text = (v) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
 // Latin letters with the accents European languages write (Latin-1 and Latin
 // Extended-A, less two old letter forms), digits and common punctuation: no
 // other script, so no letter drawn like another one is ever served.
-const LATIN = "A-Za-zÀ-ÖØ-öø-ķĹ-ž";
+const LATIN = "A-Za-zÀ-ÖØ-öø-ķĹ-ž\u0218-\u021b"; // Romanian s and t with a comma below
 const NAME = new RegExp(`^[${LATIN}0-9][${LATIN}0-9 &.,'’()-]*[${LATIN}0-9.)]$`);
 const WORDS = new RegExp(`^[${LATIN}0-9$\u20ac£][${LATIN}0-9 &.,:;'’()%$\u20ac£+/-]*$`);
 const HOST = new RegExp(`^[${LATIN}0-9.-]+$`);
