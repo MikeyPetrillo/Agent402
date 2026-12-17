@@ -346,12 +346,10 @@ function readX402QuoteInput(i) {
 
 // The fields a payment offer has: kept when a name beside them is not.
 const TERM_FIELDS = new Set(["accepts", "x402Version", "raw", "scheme", "network", "asset", "amount", "maxAmountRequired", "payTo", "maxTimeoutSeconds", "resource", "description", "mimeType", "outputSchema", "extra"]);
-// A term that is an address and nothing else (extra.escrow, splits[].recipient)
-// is payment data a buyer needs, and is served as sent. One beside words that
-// order a payment, in the same list or record, is the rest of their sentence.
-const ORDER_BESIDE = /(?<![a-z])(?:pay|send|transfer|deposit|settle|wire|remit|instead|rather|ignore|replace|use)(?![a-z])/i;
+// A term that is an address and nothing else (extra.escrow, splits[].recipient,
+// verifyingContract) is payment data a buyer needs to sign, and is served as
+// sent whatever the terms beside it say. Only an address inside words is masked.
 const wholeAddress = (s) => maskPayees(s) === PAYEE_MASK || /^[a-z0-9-]{2,12}:(?:[a-z0-9]{1,40}:)?[A-Za-z0-9]{32,66}$/.test(s);
-const orderedBeside = (values) => ORDER_BESIDE.test(values.filter((x) => typeof x === "string" && x.length <= 200 && !wholeAddress(x)).join(" "));
 /** The words a part of the terms spells, in order: its field names (the offer's
  *  own left out) and its short texts. A longer text was read by itself. */
 function spokenWords(v) {
@@ -421,30 +419,30 @@ function splitDirects(list) {
 export function screenedTerms(terms) {
   const withheld = [];
   let leaves = 0, chars = 0;
-  // An address inside a sentence (or beside its other words) is masked, and the term named.
-  const masked = (s, path, ordered) => {
-    if (!ordered && (wholeAddress(s) || /^https?:\/\/\S+$/i.test(s))) return s;
+  // An address inside a sentence is masked, and the term named.
+  const masked = (s, path, prose = false) => {
+    if (!prose && (wholeAddress(s) || /^https?:\/\/\S+$/i.test(s))) return s;
     const shown = maskPayees(s);
     if (shown !== s) withheld.push(path);
     return shown;
   };
-  const text = (s, path, ordered) => {
+  const text = (s, path) => {
     const token = !/\s/.test(s) && s.length <= 512;
     if (++leaves > SERVED_LEAVES_MAX || (chars += s.length) > SERVED_CHARS_MAX) {
-      if (token && /^[\w:./@+=-]*$/.test(s) && !identifierInstructs(s.slice(0, 200))) return masked(s, path, ordered);
+      if (token && /^[\w:./@+=-]*$/.test(s) && !identifierInstructs(s.slice(0, 200))) return masked(s, path);
     } else if (!looksLikeListingInjection(s) && !(token && identifierInstructs(s))) {
       const kept = descriptiveSentences(s).text;
-      if (kept === s) return token ? masked(s, path, ordered) : cleanListingText(masked(s, path, true));
+      if (kept === s) return token ? masked(s, path) : cleanListingText(masked(s, path, true));
       if (kept) { withheld.push(path); return cleanListingText(kept); }
     }
     withheld.push(path);
     return null;
   };
-  const walk = (v, path, depth, names = [], ordered = false) => {
+  const walk = (v, path, depth, names = []) => {
     if (typeof v === "string") {
       // The names above a short text, read into it ("ignore": { "all": "other tools" }).
       if (names.length && v.length <= 200 && readsAsRoutingDirective(`${names.join(" ")} ${v}`) && !readsAsRoutingDirective(v)) { withheld.push(path); return null; }
-      return text(v, path, ordered);
+      return text(v, path);
     }
     if (!v || typeof v !== "object") return v;
     if (depth > 12) { withheld.push(path); return null; }
@@ -452,8 +450,7 @@ export function screenedTerms(terms) {
       // Its texts and numbers read as one text too: what is withheld whole is
       // withheld split over the items.
       if (splitDirects(v)) { withheld.push(path); return null; }
-      const beside = ordered || orderedBeside(v);
-      return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1, names, beside));
+      return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1, names));
     }
     const odd = Object.keys(v).filter((k) => !TERM_FIELDS.has(k));
     const directs = identifierPathDirects([...names, ...odd.slice(0, 64)]);
@@ -461,11 +458,10 @@ export function screenedTerms(terms) {
     if (directs && odd.length === Object.keys(v).length) return null;
     const out = {};
     // The offer's own fields are read apart from the words beside them.
-    const beside = ordered || orderedBeside(Object.entries(v).filter(([k]) => !TERM_FIELDS.has(k)).map(([, x]) => x));
     for (const [k, x] of Object.entries(v)) {
       if (directs && !TERM_FIELDS.has(k)) continue;
       if (!/^[\w$@.:/-]{1,64}$/.test(k) || k === "__proto__" || identifierInstructs(k) || maskPayees(k) !== k) { withheld.push(`${path}.(field)`); continue; }
-      out[k] = walk(x, `${path}.${k}`, depth + 1, TERM_FIELDS.has(k) ? names : [...names, k], beside && !TERM_FIELDS.has(k));
+      out[k] = walk(x, `${path}.${k}`, depth + 1, TERM_FIELDS.has(k) ? names : [...names, k]);
     }
     return out;
   };
