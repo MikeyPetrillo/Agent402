@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1369 variables in 133 groups.
+1370 variables in 133 groups.
 
 ## Contents
 
@@ -1969,6 +1969,7 @@ holds it.
 | `LIVE_QUOTE_PROBES_PER_CRAWL` | Unpriced seller routes read for their 402 price, per seller per crawl. | `15` | `src/x402-index.js` |
 | `LIVE_QUOTE_PROBES_PER_CYCLE` | Unpriced seller routes read for their 402 price, across all sellers per crawl cycle. | `10000` | `src/x402-index.js` |
 | `LOAD_SHED` | off disables load shedding of free routes under event-loop pressure. |  | `src/load-shed.js` |
+| `LONG_ANSWERS_MAX_BYTES` | Most bytes the long chain answers being read may hold together; past it a read waits for room until its own time limit. |  | `src/capped-body.js` |
 | `MANAGED_AGENTS_PAGE` | on lists /integrations/claude-managed-agents on the integrations index, the sitemaps, /llms.txt and /llms-full.txt; unset or any other value serves the page with noindex and links it from none of them. |  | `src/platform-integrations.js` |
 | `MARKET_SCAN_BUDGET_MS` | Market scan budget, in milliseconds. |  | `src/revenue-live.js` |
 | `MAX_CALL_USD` | Maximum call, in USD. | `0.75` | `src/leaderboard.js`, `src/revenue-live.js` |

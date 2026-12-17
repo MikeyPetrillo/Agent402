@@ -723,6 +723,7 @@
     "LLM_STREAM_MAX_MS": "A streamed model answer's overall limit, in milliseconds; it only lowers the default (180000).",
     "LLM_MAX_TIMED_OUT_ATTEMPTS": "Model maximum timed out attempts.",
     "LOAD_SHED": "off disables load shedding of free routes under event-loop pressure.",
+    "LONG_ANSWERS_MAX_BYTES": "Most bytes the long chain answers being read may hold together; past it a read waits for room until its own time limit.",
     "LOOP_LAG_COUNT_MS": "Loop lag count, in milliseconds.",
     "LOOP_LAG_TICK_MS": "Loop lag tick, in milliseconds.",
     "LOOP_LAG_WARN_MS": "Loop lag warn, in milliseconds.",

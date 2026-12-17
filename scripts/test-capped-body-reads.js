@@ -487,7 +487,35 @@ const buyer = await import("../src/x402-buyer.js");
   more = false; await flood;
   const own = await Promise.all(run);
   ok(others.every((o) => o.r === "0x10" && o.ms < 4000), `another caller's long read is served beside one caller's run of them (${others.map((o) => `${o.mb} MB ${o.r === "0x10" ? "" : "FAILED "}${o.ms} ms`).join(", ")})`);
-  ok(own.every((r) => r === "0x10"), `and the run's own reads are delayed, not refused (${own.filter((r) => r === "0x10").length} of ${own.length})`);
+  ok(own.every((r) => r === "0x10" || r?.statusCode === 503), `and the run's own reads are served, or past their deadline a 503 to send again (${own.filter((r) => r === "0x10").length} of ${own.length} served; ${[...new Set(own.map((r) => r?.message).filter(Boolean))].join(" | ").slice(0, 160)})`);
+
+  // Long answers hold at most LONG_ANSWERS_MAX_BYTES together, whoever sends
+  // them: thirty callers of 20 MB at once, under a ceiling of 100 MB.
+  const { longAnswersHeld } = await import("../src/capped-body.js");
+  process.env.LONG_ANSWERS_MAX_BYTES = String(100 * MEGA);
+  const open = new Map();
+  let peak = 0;
+  globalThis.fetch = async (u, init) => {
+    const { m } = JSON.parse(init.body).params[0];
+    let sent = 0;
+    return new Response(new ReadableStream({
+      start(c) { init.signal?.addEventListener("abort", () => { try { c.error(init.signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        await nap(4);
+        try {
+          if (sent >= 20 * MEGA) { c.enqueue(end); c.close(); return; }
+          c.enqueue(new Uint8Array(MEGA).fill(0x20));
+          sent += MEGA; open.set(m, sent);
+          peak = Math.max(peak, [...open.values()].reduce((a, b) => a + b, 0));
+        } catch { /* aborted */ }
+      },
+    }, { highWaterMark: 0 }), { headers: { "content-length": String(20 * MEGA + end.length) } });
+  };
+  const spread = await Promise.all(Array.from({ length: 30 }, (_, m) => runAsCallerOf({ headers: {}, ip: `192.0.2.${m + 1}` }, () => publicJsonRpc({ name: "base" }, "eth_getLogs", [{ m }], { urls })).catch((e) => e).finally(() => open.delete(m))));
+  delete process.env.LONG_ANSWERS_MAX_BYTES;
+  const still = longAnswersHeld?.();
+  ok(spread.every((r) => r === "0x10") && peak <= 200 * MEGA, `thirty callers' 20 MB answers are all served and hold ${Math.round(peak / MEGA)} MB at most, under a ceiling of 100 MB and the reads' first megabytes (${spread.filter((r) => r === "0x10").length} served)`);
+  ok(still?.turns === 0 && still?.waiting === 0 && still?.early === 0, `the room is empty again afterwards (${JSON.stringify(still)})`);
 }
 
 console.warn = origWarn; console.log = origLog;
