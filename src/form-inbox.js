@@ -406,8 +406,9 @@ function hexPieceSpans(v, out) {
   endSame();
 }
 // A base58 key in two to four pieces of B58_PART_MIN characters or more. Two
-// 32-byte addresses side by side can decode to 64 bytes as well and are then
-// masked, as a signature is: nothing in them tells them from a key's halves.
+// 32-byte addresses can decode to 64 bytes together as well: they are a key's
+// halves only when they make a real keypair (b58KeyParts), one rule for pieces
+// side by side, runs with text between and fields of their own.
 function b58PieceSpans(v, out) {
   let pieces = [];
   for (const m of v.matchAll(B58_RUN_G)) {
@@ -415,7 +416,7 @@ function b58PieceSpans(v, out) {
     pieces = prev && PIECE_GAP_RE.test(v.slice(prev.end, p.start)) ? [...pieces.slice(-3), p] : [p];
     for (let i = pieces.length - 2, n = p.t.length; i >= 0 && (n += pieces[i].t.length) <= 90; i--) {
       const key = pieces.slice(i);
-      if (n >= 80 && base58Bytes(key.map((x) => x.t).join("")) === 64) out.push([key[0].start, p.end, "private_key", "a wallet secret key"]);
+      if (n >= 80 && b58KeyParts(key.map((x) => x.t))) out.push([key[0].start, p.end, "private_key", "a wallet secret key"]);
     }
   }
 }
@@ -429,21 +430,33 @@ function isKeypair(s) {
   if (b.length !== 64) return false;
   try { return createPublicKey(createPrivateKey({ key: Buffer.concat([ED25519_SEED_DER, b.subarray(0, 32)]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).equals(b.subarray(32)); } catch { return false; }
 }
+const isAddress = (t) => t.length >= 32 && t.length <= 44 && base58Bytes(t) === 32;
+/** Whether base58 pieces, in order, are the parts of a 64-byte key. */
+function b58KeyParts(parts) {
+  const whole = parts.join("");
+  return base58Bytes(whole) === 64 && (!(parts.length === 2 && parts.every(isAddress)) || isKeypair(whole));
+}
 /** The same key in two to four runs of B58_PART_MIN or more in one field,
  *  whatever text stands between them (", ", " / ", "and"), as hexRunSpans reads
  *  hex. Runs that make a real keypair are its parts. Two runs that make 64
- *  bytes are masked too unless each is an address by itself (32 bytes); three
- *  or four that make no keypair are ids. Each run is masked, the text kept. */
+ *  bytes are masked too unless each is an address by itself (32 bytes), and so
+ *  with one other run between them (a long word is one); three or four that
+ *  make no keypair are ids. Each run is masked, the text kept. */
 function b58RunSpans(v, out) {
   let last = [];
   for (const m of v.matchAll(B58_RUN_G)) {
     const p = { start: m.index, end: m.index + m[0].length, t: m[0] };
-    for (let i = last.length - 1, n = p.t.length; i >= 0 && (n += last[i].t.length) <= 90; i--) {
-      const key = [...last.slice(i), p], whole = n >= 80 ? key.map((x) => x.t).join("") : "";
-      if (!whole || base58Bytes(whole) !== 64) continue;
-      if (isKeypair(whole) || (key.length === 2 && key.some((x) => base58Bytes(x.t) !== 32))) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+    const tryKey = (key) => {
+      const whole = key.map((x) => x.t).join("");
+      if (whole.length < 80 || whole.length > 90 || base58Bytes(whole) !== 64) return;
+      if (key.length === 2 ? b58KeyParts(key.map((x) => x.t)) : isKeypair(whole)) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+    };
+    for (let i = last.length - 1; i >= 0; i--) {
+      const run = last.slice(i);
+      if (run.length < KEY_PARTS_MAX) tryKey([...run, p]);
+      for (let k = 1; k < run.length; k++) tryKey([...run.slice(0, k), ...run.slice(k + 1), p]); // one run passed over
     }
-    last = [...last.slice(-(KEY_PARTS_MAX - 2)), p];
+    last = [...last.slice(-(KEY_PARTS_MAX - 1)), p];
   }
 }
 function walletKeySpans(v, out) {
@@ -824,7 +837,7 @@ function otherPartSpans(values, put) {
   const sizeOf = (w) => w.reduce((n, p) => n + p.size, 0);
   for (const parts of boxes((t) => HEX_FIELD_RE.test(t), (t) => t.replace(/^0x/i, ""))) acrossFields(parts, { cap: 64, min: 64 }, (w) => { if (sizeOf(w) === 64) keyOf(w); });
   acrossFields(longestRuns(values, HEX_RUN_G), { cap: 64, min: 64, most: KEY_PARTS_MAX }, (w) => { if (sizeOf(w) === 64 && /[a-f]/i.test(glued(w))) keyOf(w); });
-  const b58Key = (w) => { if (sizeOf(w) >= 80 && !w.every((p) => p.put) && base58Bytes(glued(w)) === 64) keyOf(w); };
+  const b58Key = (w) => { if (sizeOf(w) >= 80 && !w.every((p) => p.put) && b58KeyParts(w.map((p) => p.t))) keyOf(w); };
   for (const parts of boxes((t) => B58_FIELD_RE.test(t), (t) => t)) acrossFields(parts, { cap: 90, min: 80 }, b58Key);
   acrossFields(longestRuns(values, B58_RUN_G), { cap: 90, min: 80, most: KEY_PARTS_MAX }, b58Key);
 }
@@ -848,7 +861,12 @@ function postSpans(values) {
     if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true }); }
     walletKeySpans(joined, found);
     for (const [a, b, kind, what] of found) {
-      values.forEach((v, i) => { const s = Math.max(a, offs[i]), e = Math.min(b, offs[i] + v.length); if (s < e) put(i, [s - offs[i], e - offs[i], kind, what]); });
+      const cut = [];
+      values.forEach((v, i) => { const s = Math.max(a, offs[i]), e = Math.min(b, offs[i] + v.length); if (s < e) cut.push([i, s - offs[i], e - offs[i]]); });
+      // An address at the end of one field and one at the start of the next are no key.
+      const pieces = cut.map(([i, s, e]) => values[i].slice(s, e));
+      if (pieces.length === 2 && pieces.every(isAddress) && !b58KeyParts(pieces)) continue;
+      for (const [i, s, e] of cut) put(i, [s, e, kind, what]);
     }
   }
   for (const [i, spans] of cardPartSpans(values)) for (const s of spans) put(i, [...s, "a payment card number"]);

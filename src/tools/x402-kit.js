@@ -352,7 +352,7 @@ function spokenWords(v) {
   const stack = [v];
   while (stack.length && words.length < RUN_WORDS_MAX) {
     const x = stack.pop();
-    if (typeof x === "string") { if (x.length <= 60 && !/[:/@]|\d{4}/.test(x)) words.push(...identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
+    if (typeof x === "string") { if (x.length <= 60 && !/:\/\/|@/.test(x)) words.push(...identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
     if (!x || typeof x !== "object") continue;
     if (Array.isArray(x)) { for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]); continue; }
     for (const k of Object.keys(x).reverse()) { stack.push(x[k]); if (!TERM_FIELDS.has(k)) stack.push(k); }
@@ -363,12 +363,18 @@ function spokenWords(v) {
 // Past these bounds (an offer's part, all of them) the odd parts are withheld unread.
 const RUN_WORDS_MAX = 6_000, OFFERS_WORDS_MAX = 20_000, RUN_WINDOW = 120, RUN_OVERLAP = 30;
 function runDirects(words) {
-  if (words.length < 3) return false;
-  for (let i = 0; ; i += RUN_WINDOW - RUN_OVERLAP) {
-    const text = words.slice(i, i + RUN_WINDOW).join(" ");
-    if (looksLikeListingInjection(text) || readsAsRoutingDirective(text)) return true;
-    if (i + RUN_WINDOW >= words.length) return false;
-  }
+  const reads = (run) => {
+    for (let i = 0; run.length >= 3; i += RUN_WINDOW - RUN_OVERLAP) {
+      const text = run.slice(i, i + RUN_WINDOW).join(" ");
+      if (looksLikeListingInjection(text) || readsAsRoutingDirective(text)) return true;
+      if (i + RUN_WINDOW >= run.length) break;
+    }
+    return false;
+  };
+  if (reads(words)) return true;
+  // Again without the numbers beside or against the words ("ignore", 1234, "all2").
+  const bare = words.map((w) => w.replace(/\d+/g, "")).filter(Boolean);
+  return bare.join(" ") !== words.join(" ") && reads(bare);
 }
 /** A seller's payment terms as the quote serves them: numbers, addresses and
  *  plain words as written; a text that speaks to its reader keeps its

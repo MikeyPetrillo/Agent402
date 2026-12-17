@@ -809,7 +809,7 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   }
   cases.push(["base58 keypair in four pieces with commas", { a: pair.match(/.{1,22}/g).join(", ") }, { a: pair.match(/.{1,22}/g).map(() => K).join(", ") }]);
   // What people write that looks like a part of one: addresses, ids, orders, long words.
-  const addr = (n) => b58(createHash("sha256").update(`address ${n}`).digest());
+  const addr = (n) => { const h = createHash("sha256").update(`address ${n}`).digest(); return "1".repeat(h.findIndex((x) => x !== 0)) + b58(h); };
   const id = (n, len) => b58(createHash("sha512").update(`id ${n}`).digest()).slice(0, len);
   const keptOnes = [
     ...Array.from({ length: 12 }, (_, i) => `Sent from ${addr(i)} to ${addr(i + 20)} yesterday.`),
@@ -820,6 +820,23 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   ];
   const masked = keptOnes.filter((t) => screen({ a: t }).fields.a !== t);
   ok(masked.length === 0, `control: addresses, order and tracking numbers, ids and long words in one field are kept (${keptOnes.length}; masked: ${masked.slice(0, 3).join(" | ") || "none"})`);
+  // Two addresses in fields of their own stay; a keypair's halves there do not,
+  // whatever they decode to alone, nor with a long word between them.
+  const pairs = Array.from({ length: 400 }, (_, i) => ({ from: addr(1000 + i), to: addr(3000 + i) }));
+  const hidden = [(p) => p, (p) => ({ from: `from ${p.from}`, to: p.to }), (p) => ({ a: p.from, note: "thanks a lot", b: p.to }), (p) => ({ a: `${p.from} ${p.to}` })]
+    .map((shape) => pairs.filter((p) => JSON.stringify(screen(shape(p)).fields) !== JSON.stringify(shape(p))).length);
+  ok(hidden.every((n) => n === 0), `control: two addresses in separate fields, or side by side, are kept (masked in ${hidden.join(", ")} of 400 posts each)`);
+  const keypairs = Array.from({ length: 60 }, (_, i) => {
+    const sd = createHash("sha256").update(`pair ${i}`).digest();
+    return b58(Buffer.concat([sd, createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), sd]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32)]));
+  });
+  const LONG = "counterrevoLutionaries".replace(/L/g, "R"); // a 22-letter run of the base58 alphabet
+  const readable = [];
+  for (const k of keypairs) for (const cut of [40, 43, 44, 45]) for (const post of [{ a: k.slice(0, cut), b: k.slice(cut) }, { a: `first ${k.slice(0, cut)}`, b: `then ${k.slice(cut)} ok` }, { a: `${k.slice(0, cut)} ${LONG} ${k.slice(cut)}` }, { a: `${k.slice(0, cut)}, then ${LONG}, ${k.slice(cut)}` }]) {
+    const out = JSON.stringify(screen(post).fields);
+    if (out.includes(k.slice(0, cut)) || out.includes(k.slice(cut))) readable.push(post);
+  }
+  ok(readable.length === 0, `a keypair's halves in two fields, or around a long word, are masked (${readable.length} of ${60 * 16} readable)`);
   const got = cases.map(([label, body, want]) => { let r = null; try { r = screen(body).fields; } catch { /* a refusal is a miss */ } return [label, JSON.stringify(r) === JSON.stringify(want), r]; });
   ok(got.every((g) => g[1]), `a split value is masked whatever text stands beside its parts, and only the parts are (${cases.length}; wrong: ${got.filter((g) => !g[1]).map((g) => `${g[0]} ${JSON.stringify(g[2])}`).join(" | ") || "none"})`);
 
