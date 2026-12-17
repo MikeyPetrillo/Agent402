@@ -1253,7 +1253,7 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
       const own = []; replanCalls.length = 0;
       for (let i = 0; i < 3; i++) { try { await ex6({ decisionId: "rp1", replan: true, params: { 1: { q: "https://callers-own-host.example/x" } } }, mkReq("0xownhost")); own.push(200); } catch (e) { own.push(e.statusCode); } }
       ok(own.join(",") === "502,502,429" && replanCalls.length === 2, `re-plans whose steps fail on a host the caller named count (${own.join(",")}, ${replanCalls.length} planner calls)`);
-      ok([" ".repeat(4200) + "https://a.example/x", "\n\t\x00".repeat(1500) + "https://a.example", "https://a.example/x", "a.example", "x@a.example", "203.0.113.7:80", "[2001:db8::1]"].every((h) => namesHost({ q: [h] })) && ["bitcoin price", "BRK.B", "3.14", "12:30", "12:30:00", "", null, 7].every((h) => !namesHost({ q: h })), "a URL, a domain, a mailbox's domain or an address names a host; a word, a ticker or a number does not");
+      ok([" ".repeat(4200) + "https://a.example/x", "\n\t\x00".repeat(1500) + "https://a.example", "h" + "\n".repeat(4200) + "ttps://x.example/a", "ht\ttp\r\ns:/\n/a.example/x y", "a.exa\n\nmple", "https://a.example/x", "a.example", "x@a.example", "203.0.113.7:80", "[2001:db8::1]"].every((h) => namesHost({ q: [h] })) && ["bitcoin price", "BRK.B", "3.14", "12:30", "12:30:00", "", null, 7].every((h) => !namesHost({ q: h })), "a URL, a domain, a mailbox's domain or an address names a host; a word, a ticker or a number does not");
     }
     // Shared places: each is given back in the window it was taken in, and only when one was taken.
     {

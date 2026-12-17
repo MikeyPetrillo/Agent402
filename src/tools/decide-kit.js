@@ -508,9 +508,16 @@ export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThr
  *  parser takes, a domain, a mailbox, an address)? Text with a web scheme that
  *  does not parse is read as naming one. */
 export function namesHost(v, depth = 0) {
-  if (typeof v === "string") return v.replace(/^[\s\x00-\x1f]+/, "").slice(0, 4096).split(/[\s,;|"'<>()]+/).some(hostWord);
+  if (typeof v === "string") {
+    const words = (t) => t.replace(/^[\s\x00-\x1f]+/, "").slice(0, 4096).split(HOST_WORD_GAP);
+    // A URL parser drops tabs and newlines wherever they stand, so a value that
+    // is one word, or opens with a scheme, once they are gone is read that way too.
+    const [first, ...rest] = words(v.replace(/[\t\n\r]+/g, ""));
+    return words(v).some(hostWord) || ((!rest.some(Boolean) || /^[a-z][a-z0-9+.-]*:/i.test(first)) && hostWord(first));
+  }
   return Boolean(v) && typeof v === "object" && depth < 4 && Object.values(v).slice(0, 100).some((x) => namesHost(x, depth + 1));
 }
+const HOST_WORD_GAP = /[\s,;|"'<>()]+/;
 function hostWord(word) {
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(word)?.[1].toLowerCase();
   const web = scheme !== undefined && ["http", "https", "ws", "wss", "ftp"].includes(scheme);
