@@ -159,9 +159,9 @@ try {
     await ok(/expires in about \d+ s/.test(r.text) && /Nothing ran and nothing was charged/.test(r.text) && rig.st.verifies === v0, `Tempo pull: the refusal says why, and the relay was not asked (${r.text.slice(0, 120).replace(/\s+/g, " ")}...)`);
     const good = await rig.pay(w, CHAT);
     await ok(good.status === 200 && rig.outcomesOf(w).settled === 1, `Tempo pull: a challenge with its full life is served and settled (${good.status})`);
-    const { Authorization: canon } = await rig.credentialFor(w, CHAT);
+    const older = await rig.wallet("tempo"), { Authorization: canon } = await rig.credentialFor(older, CHAT);
     const padded = await rig.send(CHAT, { Authorization: `Payment ${Buffer.from(canon.slice(8), "base64url").toString("base64")}` });
-    await ok(padded.status === 200 && rig.outcomesOf(w).settled === 2, `Tempo pull: a credential an older client wrote in padded standard base64 is served too (${padded.status})`);
+    await ok(padded.status === 200 && rig.outcomesOf(older).settled === 1, `Tempo pull: a credential an older client wrote in padded standard base64 is served too (${padded.status})`);
     const edge = await rig.pay(w, SQL, { ttlMs: (CAPTURE_ALLOWANCE_SECONDS + 3) * 1000 });
     await ok(edge.status === 200 && rig.outcomesOf(w).settled === 2, `Tempo pull: a challenge just past the allowance is served and settled on a fast run (${edge.status})`);
     const short = await rig.pay(w, SQL, { ttlMs: (CAPTURE_ALLOWANCE_SECONDS - 3) * 1000 });
