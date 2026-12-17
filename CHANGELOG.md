@@ -96,6 +96,9 @@ Tools:
 - A run ends inside its payment's window, so a slow upstream is a 504, not a
   failed payment.
 Credits:
+- Ready examples after buying credits and on a new balance's page: pick a
+  task, change the input, and run it from the balance at the price on the
+  button.
 - The starter balance counts more spellings of one inbox as one.
 Packages:
 - agent402-mcp 0.23.6 leaves out more seller text that asks for a top place,

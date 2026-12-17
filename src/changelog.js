@@ -149,6 +149,7 @@ const ENTRIES = [
       "Tools: `policy-finder` no longer reads the time a refund takes to handle as the time a buyer has to ask for one, and a no-refund rule with an exception carries it in `exceptions`, beside the value.",
       "Tools: More answers that carry outside text are marked `untrustedContent: true`.",
       "Tools: A run ends inside its payment's window, so a slow upstream is a 504, not a failed payment.",
+      "Credits: Ready examples after buying credits and on a new balance's page: pick a task, change the input, and run it from the balance at the price on the button.",
       "Credits: The starter balance counts more spellings of one inbox as one.",
       "Packages: agent402-mcp 0.23.6 leaves out more seller text that asks for a top place, gives the reader a role or asks for a payment.",
       "Packages: agent402-tollbooth 0.14.6 treats a `trust proxy` function that trusts by position like a hop count.",
