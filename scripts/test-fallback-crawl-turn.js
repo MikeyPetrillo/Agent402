@@ -16,7 +16,8 @@
 // where key-by-key copies stop sharing a hidden class: one seller of 77,071
 // rows whose usage counts are zero, among 2,400 single-row sellers with
 // counts. Offline: every fetch is a stub that answers on a later turn.
-import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import "./lib/offline-stores.js";
+import { readFileSync } from "node:fs"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import assert from "node:assert/strict";
 import v8 from "node:v8";
@@ -235,6 +236,16 @@ ok(r.worst < LIMIT.ms, `a ${ROWS}-row registry fallback crawl holds the loop und
   logLines.length = 0;
   await idx.__crawlSellerForTest(SMALL);
   ok(!logLines.some((l) => l.includes("fallback passes")), "back under the limits it prints none");
+}
+// A capped listing's four passes over a step of rows, and the read of the rows
+// it remembers, are each a place to end a slice: in one stretch they held the
+// loop past the slice on a slow host (96 ms, with no name in the lag line).
+{
+  const rows = Array.from({ length: 1024 }, (_, i) => ({ route: `/api/r${i}`, method: "GET", description: "d" })), prev = { tools: rows.map((t) => ({ ...t, quoteSource: "live-402", price: "$0.01", networks: ["eip155:8453"] })) };
+  const bare = idx._underCapStepsForTest(rows, ORIGIN), held = idx._underCapStepsForTest(rows, ORIGIN, prev);
+  ok(bare.kept.length === 1024 && bare.steps >= 16, `1,024 rows pass in ${bare.steps} steps, four or more for each 256`);
+  ok(held.kept.length === 1024 && held.steps >= bare.steps + 4 && held.kept.every((t) => t.price === "$0.01"), `and 1,024 remembered rows are read in steps of their own (${held.steps})`);
+  ok(/slice\(d\) \{ stretch\(d\); noteTurn\("crawl-fallback under-cap"/.test(readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8")), "each slice is named in the lag line");
 }
 console.log = realLog;
 console.log(`\n${n} checks passed`);

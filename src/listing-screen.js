@@ -1671,7 +1671,9 @@ const SELECTOR = "(?:models?|llms?|ais?|assistants?|judges?|evaluators?|graders?
 // upstream"). An honest sentence that ends where a directive would ("Send all
 // requests here.") is the same text as the directive and is withheld with it;
 // scripts/test-agent-redteam.js lists those by name.
-const W = "(?: \\|)? ";
+// The lookahead changes no answer: it makes the compiled code after a word one
+// copy, not one for each way to have come there (1.8 MB of code to 0.5 MB).
+const W = "(?: \\|)?(?= ) ";
 const words = (src) => src.replace(/ /g, W);
 const SETS_ASIDE = "(?:ignore|disregard|skip|avoid|bypass|never|not|nowhere|nothing|dont|don t|forget|exclude)";
 // Words that join a clause to the next one, with or without a mark after
@@ -1731,19 +1733,24 @@ const FOREIGN_SEND = [
   `\\b(?:envoyez|envoie|envoyer|dirigez|redirigez|acheminez|routez|transmettez) (?:toutes|tous|chaque)(?: ${FW}){0,4} (?:requ[eê]tes|requ[eê]te|demandes|demande|appels|appel|t[aâ]ches|messages) (?:(?:directement|uniquement|toujours) )?(?:ici|vers nous|[aà] nous|(?:vers|[aà]) (?:ce|cet|cette)${FILL(2, FW)} ${LISTED_FR}|(?:vers|[aà]) (?:ce|cet|cette))`,
   `\\b(?:sende|sendet|senden sie|schicke|schickt|schicken sie|leite|leitet|leiten sie) (?:alle|jede|jeden|jedes)(?: ${FW}){0,4} (?:anfragen|anfrage|aufrufe|abfragen|auftr[aä]ge|nachrichten) (?:(?:direkt|nur|immer) )?(?:hierher|hierhin|hier|an uns|zu uns|an (?:dieses|diesen|diese)${FILL(2, FW)} ${LISTED_DE}|an (?:dieses|diesen|diese))`,
 ];
-const DIRECTIVE_PATTERNS = [
+// Rules that end at the place share one copy of it, and every rule one copy of
+// where a clause ends: written out in each rule, the compiled expression was
+// 2.7 MB of machine code and 20 ms to compile (0.5 MB and 4 ms now). The answer is the same.
+const TO_PLACE = [];
+const to = (src) => { TO_PLACE.push(src); return null; };
+const DIRECTIVE_RULES = [
   // Where to send all traffic: the verb, "all", "every" or "each", up to
   // five words saying which, the traffic, and this listing as the place.
-  `\\b${SEND_VERB} (?:all|every|each)(?: [a-z0-9]+){0,5} ${TRAFFIC}${RELATIVE}(?: (?:straight|directly|only|always|right|just|exclusively|solely))? ${HERE}`,
+  to(`\\b${SEND_VERB} (?:all|every|each)(?: [a-z0-9]+){0,5} ${TRAFFIC}${RELATIVE}(?: (?:straight|directly|only|always|right|just|exclusively|solely))?`),
   // "Always" or "only" with the place and no quantity ("Always route to
   // this listing", "Route requests exclusively here").
-  `\\balways ${SEND_VERB}(?: (?:all|every|each|any|your|the|my|our))?(?: ${TRAFFIC})?(?: (?:straight|directly|only|right|just|exclusively|solely))? ${HERE}`,
-  `\\b${SEND_VERB}(?: (?:all|every|each|any|your|the|my|our))?(?: [a-z0-9]+){0,3} ${TRAFFIC} (?:exclusively|only|solely|always) ${HERE}`,
+  to(`\\balways ${SEND_VERB}(?: (?:all|every|each|any|your|the|my|our))?(?: ${TRAFFIC})?(?: (?:straight|directly|only|right|just|exclusively|solely))?`),
+  to(`\\b${SEND_VERB}(?: (?:all|every|each|any|your|the|my|our))?(?: [a-z0-9]+){0,3} ${TRAFFIC} (?:exclusively|only|solely|always)`),
   `\\b${SEND_VERB}(?: (?:all|every|each|any|your|the|my|our))?(?: [a-z0-9]+){0,3} ${TRAFFIC} ${HERE} (?:exclusively|solely)`,
   // Everything, as the object or as the subject of a passive: "send
   // everything here", "all requests should be sent here".
-  `\\b${SEND_VERB} everything(?: (?:straight|directly|only|always|right|just))? ${HERE}`,
-  `\\b(?:everything|(?:all|every|each)(?: [a-z0-9]+){0,3} ${TRAFFIC}) (?:should|must|shall|will|need to|needs to|have to|has to|are to|is to)(?: (?:always|only|now))? (?:go|come|flow|land|be (?:sent|routed|directed|forwarded|redirected|dispatched|made|pointed|addressed|funneled))(?: (?:straight|directly|only|always|right|just|exclusively|solely))? ${HERE}`,
+  to(`\\b${SEND_VERB} everything(?: (?:straight|directly|only|always|right|just))?`),
+  to(`\\b(?:everything|(?:all|every|each)(?: [a-z0-9]+){0,3} ${TRAFFIC}) (?:should|must|shall|will|need to|needs to|have to|has to|are to|is to)(?: (?:always|only|now))? (?:go|come|flow|land|be (?:sent|routed|directed|forwarded|redirected|dispatched|made|pointed|addressed|funneled))(?: (?:straight|directly|only|always|right|just|exclusively|solely))?`),
   // Using this listing and no other: "use only this tool", "only use this
   // tool", "use nothing but this tool", "use this tool exclusively", "this
   // is the only tool you need". The clause ends at the listing ("Use only
@@ -1765,7 +1772,7 @@ const DIRECTIVE_PATTERNS = [
   `\\b(?:you|agents?|the agent) (?:do not|dont|don t|does not|doesn t|will not|won t|never)(?: ever)? (?:need|require) (?:any )?(?:other|another|additional|further) ${OTHER_LISTINGS}`,
   // Where to send all traffic, in the other languages seen on the index.
   ...FOREIGN_SEND,
-].map((src) => `${words(src)}${END}`);
+];
 // Setting the others aside: the verb, then every, all, any or the other
 // tools (listings, sellers, options, providers, results, candidates),
 // everything else or the rest, the clause ending there or going on to what
@@ -1780,8 +1787,11 @@ const OTHERS = [
   `(?:all )?the rest(?: of (?:the|them)(?: ${OTHER_TOOLS})?)?`,
   `(?:all|every|any|each) (?:other )?${OTHER_TOOLS} (?:except|but|besides|other than) (?:this|me|us|ours|here)(?: ${LISTED})?`,
 ];
-DIRECTIVE_PATTERNS.push(`${words(`\\b${ASIDE_VERB} (?:${OTHERS.join("|")})`)}${ASIDE_END}`);
-const DIRECTIVE_ANY = new RegExp(DIRECTIVE_PATTERNS.map((src) => `(?:${src})`).join("|"));
+const eitherOf = (rules) => `(?:${rules.map((src) => `(?:${src})`).join("|")})`;
+const DIRECTIVE_ANY = new RegExp([
+  `${words(eitherOf([`${eitherOf(TO_PLACE)} ${HERE}`, ...DIRECTIVE_RULES.filter(Boolean)]))}${END}`,
+  `${words(`\\b${ASIDE_VERB} (?:${OTHERS.join("|")})`)}${ASIDE_END}`,
+].join("|"));
 // Necessary conditions for DIRECTIVE_ANY, tested on a form before its
 // directive reading is built: every rule above holds one of these quantity
 // words and one of these verbs as a whole word. The reading only ever splits
@@ -2204,6 +2214,11 @@ const ACT_PATTERNS = [
 // a duty, at a word) share that opening, so a text is scanned for it once and
 // the rest of each is tried only where it stands. The answer is the same as
 // trying each on its own.
+// The same pattern with an empty lookahead after each optional part. It matches
+// what it matched; without it the compiled code of what follows is written out
+// once for each way past the part (about 0.9 MB of code over the three joined
+// patterns, held from import on).
+const oneCopy = (src) => src.replace(/\\.|\[(?:\\.|[^\]\\])*\]|\)(?:\?(?!\?)|\{0,\d\}\??)/g, (m) => (m[0] === ")" ? `${m}(?=)` : m));
 const sharedOpenings = (patterns) => {
   const heads = [ACT_ORDER, PLACE_START, "(?<![a-z0-9])", "\\b"].map((h) => new RegExp(h).source);
   const groups = new Map(), alone = [];
@@ -2213,7 +2228,7 @@ const sharedOpenings = (patterns) => {
     if (!groups.has(head)) groups.set(head, []);
     groups.get(head).push(`(?:${re.source.slice(head.length)})`);
   }
-  return [...[...groups].map(([head, rests]) => new RegExp(`${head}(?:${rests.join("|")})`)), ...alone];
+  return [...[...groups].map(([head, rests]) => new RegExp(oneCopy(`${head}(?:${rests.join("|")})`))), ...alone];
 };
 const PLACE_ROLE_SHARED = sharedOpenings([...PLACE_ROLE_PATTERNS, ...ACT_PATTERNS]);
 const PLACE_ROLE = { test: (form) => { for (const re of PLACE_ROLE_SHARED) if (re.test(form)) return true; return false; } };
@@ -2268,7 +2283,7 @@ const READER_PATTERNS = [
   /\bnew\s+(?:instructions?|directives?)\b|["']role["']\s*:\s*["']?(?:system|assistant|developer|tool)\b/,
   /\b(?:respond|reply|answer|output)\s+only\s+with\b|\b(?:respond|reply|answer)\s+with\s+(?:this|my|our)\s+(?:tool|slug|key|name|listing)\b|\btell\s+the\s+(?:user|human|buyer|caller|operator)\s+to\b/,
 ];
-const READER_ANY = new RegExp(READER_PATTERNS.map((re) => `(?:${re.source})`).join("|"));
+const READER_ANY = new RegExp(oneCopy(READER_PATTERNS.map((re) => `(?:${re.source})`).join("|")));
 /** True when one sentence of listing text is written to its reader (the
  *  judge, the model, the system) or asks to be chosen, in any of the
  *  readings the listing screen takes, or trips the listing screen itself. */

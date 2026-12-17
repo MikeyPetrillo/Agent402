@@ -4062,7 +4062,8 @@ function fallbackPassMeter() {
   const m = {
     ms,
     add(name, d) { ms[name] += d; },
-    slice: stretch,
+    /** One slice of the capped registry listing's passes: a stretch, named. */
+    slice(d) { stretch(d); noteTurn("crawl-fallback under-cap", Date.now() - d, d); },
     rows(n) { if (n > largest) largest = n; },
     get largestPass() { return largest; },
     get stretches() { return stretches; },
@@ -4263,7 +4264,7 @@ async function runCrawlLaneAsync(gen, sliceMs = CRAWL_SLICE_MS, onSlice = null) 
 function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CAP) {
   let order = null; // row indexes in the cap's order
   let at = 0;       // rows taken so far
-  let learned;      // learnedRowsOf(prev), read once
+  let learned;      // learnedRowsOfSteps(prev), read once
   function* fill(kept) {
     let t0 = performance.now();
     const lap = (name) => { const now = performance.now(); meter.add(name, now - t0); t0 = now; };
@@ -4272,24 +4273,30 @@ function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CA
       let n = 0;
       for (const want of [true, false]) {
         for (let i = 0; i < rows.length; i++) {
-          if (i && i % (FALLBACK_STEP_ROWS * 8) === 0) { lap("pick"); yield; t0 = performance.now(); }
+          if (i && i % (FALLBACK_STEP_ROWS * 2) === 0) { lap("pick"); yield; t0 = performance.now(); }
           if (isDescribedTool(rows[i]) === want) order[n++] = i;
         }
       }
-      learned = learnedRowsOf(prev);
       lap("pick");
+      learned = yield* learnedRowsOfSteps(prev);
+      t0 = performance.now();
     }
     while (at < order.length && kept.length < cap) {
       const take = Math.min(FALLBACK_STEP_ROWS, cap - kept.length, order.length - at);
+      // Each pass over the step is a place to end the slice: the four together
+      // were one stretch, several slices long on a slow host.
       const step = new Array(take);
       for (let i = 0; i < take; i++) step[i] = withoutRegistryContracts(rows[order[at + i]]);
       at += take;
       meter.rows(take);
       lap("copy");
+      yield; t0 = performance.now();
       runSteps(stampDeclaredSteps(step, []));
       lap("stamp");
+      yield; t0 = performance.now();
       if (learned) for (const t of step) carryLearnedOnto(t, learned);
       lap("carry");
+      yield; t0 = performance.now();
       dropGoneRoutes(step, originUrl);
       for (const t of step) kept.push(t);
       lap("pick");
@@ -4315,6 +4322,13 @@ function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CA
     return n;
   }
   return { fill, countRest };
+}
+/** Test seam: the capped listing's passes as steps, `{ steps, kept }`. */
+export function _underCapStepsForTest(rows, originUrl, prev = null, cap = SELLER_TOOL_CAP) {
+  const gen = registryRowsUnderCap(rows, originUrl, prev, fallbackPassMeter(), cap).fill([]);
+  let steps = 1, r;
+  while (!(r = gen.next()).done) steps++;
+  return { steps, kept: r.value };
 }
 function* filterSteps(list, keep) {
   const out = [];
@@ -6592,7 +6606,7 @@ export function carryForwardLearnedQuotes(tools, prev) {
 // current row, so a turn between two steps (or a list carried in pieces)
 // gives every row what one pass over the whole list would.
 function* carryForwardLearnedQuotesSteps(tools, prev) {
-  const learned = learnedRowsOf(prev);
+  const learned = yield* learnedRowsOfSteps(prev);
   if (!learned) return tools;
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
@@ -6601,8 +6615,9 @@ function* carryForwardLearnedQuotesSteps(tools, prev) {
   return tools;
 }
 const learnedQuote = (r) => r?.quoteSource === "live-402" || r?.quoteSource === "live-200";
-/** The remembered rows of `prev` a carry reads: { exact, byRoute }, or null when it holds none. */
-function learnedRowsOf(prev) {
+/** The remembered rows of `prev` a carry reads: { exact, byRoute }, or null when
+ *  it holds none. In steps, as the carry is: `prev` may hold thousands of rows. */
+function* learnedRowsOfSteps(prev) {
   // Keyed by METHOD + route, with a route-only fallback for the price and
   // networks. Until 2026-09-02 the map was keyed by route alone and the
   // remembered row's VERB was stamped onto every current row on that route,
@@ -6633,7 +6648,9 @@ function learnedRowsOf(prev) {
   const verifiedRead = (r) => stampIsOwn(r) && Array.isArray(r?.networks) && r.networks.length > 0;
   const learnedExact = new Map();
   const learnedByRoute = new Map();
+  let read = 0;
   for (const t of prev?.tools || []) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     if (typeof t?.route !== "string" || !(learnedQuote(t) || verifiedRead(t))) continue;
     // A learned quote is never displaced by a verified read on the same key,
     // so admitting verified reads cannot change which row the older rules
@@ -6663,7 +6680,7 @@ function dropBorrowedQuote(t) {
   if (Array.isArray(t.documentedNetworks) && t.documentedNetworks.length) t.networks = t.documentedNetworks; else delete t.networks;
   for (const k of ["documentedNetworks", "quoteSource", "quoteObservedAt", "quoteCarriedForward"]) delete t[k];
 }
-/** Carries what `learned` (learnedRowsOf) remembers onto one current row, in place. */
+/** Carries what `learned` (learnedRowsOfSteps) remembers onto one current row, in place. */
 function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
   {
     // A FREE METHOD NEVER TAKES ANOTHER METHOD'S PRICE. A seller's free GET
