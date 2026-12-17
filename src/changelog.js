@@ -104,6 +104,13 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-16",
+    title: "Text fills its line",
+    items: [
+      "Site: Paragraphs, lists and table text fill the width they have: a word moves to the next line only when it does not fit. The 2026-12-15 change to line wraps had left many lines ending early.",
+    ],
+  },
+  {
+    date: "2026-12-16",
     title: "Final review fixes",
     items: [
       "API: A compressed request body to `/v1/metered` is refused with 415, as on the other routes that take a large body.",
