@@ -443,7 +443,7 @@ export async function rpcCall(urls, method, params, timeoutMs = 5000, { deadline
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(Math.min(timeoutMs, left)),
       });
-      const j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES);
+      const j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES, { background: true });
       if (j.result !== undefined) return j.result;
       lastErr = new Error(JSON.stringify(j.error ?? j).slice(0, 120));
     } catch (e) {
@@ -1232,7 +1232,7 @@ export async function stellarActivity(wallet, { days = 30, maxPages = SCAN_MAX_P
     for (let page = 0; page < maxPages && url; page++) {
       const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!res.ok) { out.error = `Horizon HTTP ${res.status}`; return out; }
-      const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES);
+      const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES, { background: true });
       const records = data?._embedded?.records || [];
       // Cleared every iteration so that ANY exit path is honest: `more` means
       // "we stopped with a cursor still pending", and only the line that sets it
@@ -2055,7 +2055,7 @@ export async function robinhoodActivity(wallet, { days = 30 } = {}) {
   const fetchOnce = async () => {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Blockscout HTTP ${res.status}`);
-    const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES);
+    const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES, { background: true });
     if (!Array.isArray(data?.result)) throw new Error(String(data?.message || "unexpected response shape").slice(0, 80));
     return data.result;
   };

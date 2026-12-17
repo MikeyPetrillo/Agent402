@@ -17,7 +17,7 @@
 // Covered by scripts/test-chain-kit.js (offline validation tests, no key needed).
 
 import { ssrfDispatcher } from "./fetch-guard.js";
-import { readBytesCapped, decodeUtf8, readJsonCapped, RPC_BODY_MAX_BYTES, RPC_SCAN_MAX_BYTES, rpcAnswerCap, answerTooLarge } from "../capped-body.js";
+import { readJsonCapped, RPC_BODY_MAX_BYTES, RPC_SCAN_MAX_BYTES, rpcAnswerCap } from "../capped-body.js";
 export { RPC_BODY_MAX_BYTES };
 import { sourceField, sourceFieldMissing } from "./source-field.js";
 import { relaysStrangersText, shownLink } from "./provenance.js";
@@ -269,7 +269,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
     if (attempt > 0 && keyedOnly && lastErr && !budgetSpent()) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
     for (const url of urls) {
       if (tried++ && budgetSpent()) break walk;
-      let res, text;
+      let res, data, notJson = false;
       const ctx = { label: "Chain RPC", step: method, timeoutMs: EVM_RPC_TIMEOUT_MS, tag: "[chain]" };
       if (sendHooks && typeof sendHooks.before === "function") sendHooks.before(url);
       try {
@@ -279,26 +279,26 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
           dispatcher: ssrfDispatcher,
         }, ctx);
-        // Read as a stream that stops at the cap: one node's answer never
-        // fills memory, whatever it sends.
-        const { bytes, truncated } = await bodyUnderDeadline(readBytesCapped(res, rpcAnswerCap(method)), ctx);
-        if (truncated) {
-          lastErr = answerTooLarge(rpcAnswerCap(method));
+        // Read as a stream that stops at the cap, and long ones in turn: the
+        // nodes' answers never fill memory, whatever they send.
+        data = await bodyUnderDeadline(readJsonCapped(res, rpcAnswerCap(method)), ctx);
+      } catch (e) {
+        if (e?.tooLarge) {
+          lastErr = e;
           // Every node holds the same logs, so no other one's answer is shorter.
-          if (method === "eth_getLogs") throw Object.assign(bad(`RPC upstream unavailable for ${network.name} (${lastErr.message})`, 502), { tooLarge: true });
+          if (method === "eth_getLogs") throw Object.assign(bad(`RPC upstream unavailable for ${network.name} (${e.message})`, 502), { tooLarge: true });
           continue;
         }
-        text = decodeUtf8(bytes);
-      } catch (e) {
-        if (e?.tooLarge) throw e;
-        if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
-        lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
+        if (e instanceof SyntaxError) notJson = true;
+        else {
+          if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
+          lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
+        }
       }
       // A lane's own failure (its 5xx or 429) is marked sourceOutage
       // (src/source-outage.js); the walk's answer keeps the mark of its last.
       const laneFailed = (err) => (isSourceFailureStatus(res.status) ? markSourceOutage(err) : err);
-      let data;
-      try { data = JSON.parse(text); } catch { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
+      if (notJson) { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
       if (data.error) {
         const msg = redactSecrets(String(data.error.message || "unknown node error")).slice(0, 300);
         // A JSON-RPC error is normally an ANSWER (a revert, a bad param) and is

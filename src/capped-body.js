@@ -46,7 +46,7 @@ export async function readBytesCapped(res, maxBytes) {
 /** The same read, its pieces as they came: `{ chunks: Buffer[], length,
  *  truncated }`. For a long body another thread puts together: joining tens of
  *  megabytes here is one copy in one turn of the event loop. */
-export async function readChunksCapped(res, maxBytes) {
+export async function readChunksCapped(res, maxBytes, longTurn = null) {
   const cap = Math.max(0, Math.floor(Number(maxBytes) || 0));
   const body = res?.body;
   const chunks = [];
@@ -68,7 +68,11 @@ export async function readChunksCapped(res, maxBytes) {
     const reader = body.getReader();
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        const next = reader.read();
+        // A long answer waits for its turn before more of it is taken; the read
+        // already asked for ends the wait when the caller's deadline does.
+        if (longTurn && got > LONG_ANSWER_BYTES) await longTurn(next);
+        const { done, value } = await next;
         if (done) break;
         if (value && !take(value)) break;
       }
@@ -119,12 +123,53 @@ export const rpcAnswerCap = (method) => (LIST_METHODS.has(method) ? RPC_SCAN_MAX
 /** The error of an answer past its cap (`tooLarge`: a caller with a range halves it). */
 export const answerTooLarge = (maxBytes) => Object.assign(new Error(`the answer is too large (over ${maxBytes / 1_000_000} MB)`), { tooLarge: true });
 
+// Long answers at once, process-wide. Twelve of 60 MB held 1.3 GB and the event
+// loop for a second, so one past LONG_ANSWER_BYTES takes a turn from there until
+// it is parsed, and the parses run one per turn of the loop. Parsing in a worker
+// would not help: the parsed value is copied back on this thread, at the same
+// cost. A shorter answer never waits. The scans (`background`) have a turn of
+// their own, so a board refresh never keeps a buyer waiting.
+export const LONG_ANSWER_BYTES = 8_000_000;
+const turns = { buyer: { free: 2, queue: [] }, background: { free: 1, queue: [] } };
+function takeTurn(t, pending) {
+  if (t.free > 0) { t.free--; return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    t.queue.push(resolve);
+    pending?.catch((e) => { const i = t.queue.indexOf(resolve); if (i >= 0) { t.queue.splice(i, 1); reject(e); } });
+  });
+}
+function giveTurn(t) { const next = t.queue.shift(); if (next) next(); else t.free++; }
+const loopTurn = () => new Promise((r) => setImmediate(r));
+let parsing = Promise.resolve();
+/** One long parse per turn of the loop, the text made in a turn of its own. */
+function parseLong(held) {
+  const job = parsing.then(async () => {
+    await loopTurn();
+    let text = decodeUtf8(Buffer.concat(held.chunks, held.length));
+    held.chunks = null;
+    await loopTurn();
+    const out = JSON.parse(text);
+    text = null;
+    return out;
+  });
+  parsing = job.then(loopTurn, loopTurn);
+  return job;
+}
+
 /** A body as JSON, as Response.json() reads it, never past `maxBytes`: a longer
- *  one is an error, the rest of it never read. An injected answer that holds
- *  only json() (a test stub) is asked for it. */
-export async function readJsonCapped(res, maxBytes = RPC_BODY_MAX_BYTES) {
+ *  one is an error (answerTooLarge), the rest of it never read; one that is not
+ *  JSON is a SyntaxError. An injected answer that holds only json() (a test
+ *  stub) is asked for it. */
+export async function readJsonCapped(res, maxBytes = RPC_BODY_MAX_BYTES, { background = false } = {}) {
   if (res && res.body === undefined && typeof res.text !== "function") return res.json();
-  const { bytes, truncated } = await readBytesCapped(res, maxBytes);
-  if (truncated) throw answerTooLarge(maxBytes);
-  return JSON.parse(decodeUtf8(bytes));
+  const turn = background ? turns.background : turns.buyer;
+  let mine = false;
+  const longTurn = async (pending) => { if (!mine) { await takeTurn(turn, pending); mine = true; } };
+  try {
+    const held = await readChunksCapped(res, maxBytes, longTurn);
+    if (held.truncated) throw answerTooLarge(maxBytes);
+    if (held.length <= LONG_ANSWER_BYTES) return JSON.parse(decodeUtf8(Buffer.concat(held.chunks, held.length)));
+    await longTurn();
+    return await parseLong(held);
+  } finally { if (mine) giveTurn(turn); }
 }

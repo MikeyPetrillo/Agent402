@@ -405,6 +405,58 @@ const buyer = await import("../src/x402-buyer.js");
   ok(whole.length === 0, `no file that asks a chain node takes a body whole (${whole.join(", ") || "none"})`);
 }
 
+// Long answers arriving at once are read and parsed in turn, process-wide:
+// twelve of 60 MB held 1.3 GB and the event loop for a second.
+{
+  const { publicJsonRpc } = await import("../src/tools/chain-kit.js");
+  const SIZE = 20_000_000, LONG = 8_000_000, urls = ["https://one.node.example/"];
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bodies = [];
+  /** A JSON answer of `size` bytes, a chunk a pull; `signal` ends it as fetch does. */
+  const answer = (size, signal, slow = false) => {
+    const m = { pulled: 0 }, tail = Buffer.from('{"jsonrpc":"2.0","id":1,"result":"0x10"}');
+    bodies.push(m);
+    const stream = new ReadableStream({
+      start(c) { signal?.addEventListener("abort", () => { try { c.error(signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        if (slow) await nap(1);
+        if (m.pulled >= size) { try { c.enqueue(tail); c.close(); } catch { /* aborted */ } return; }
+        const n = Math.min(CHUNK, size - m.pulled);
+        m.pulled += n;
+        most = Math.max(most, bodies.filter((m) => m.pulled > LONG + 4 * CHUNK).length - longParses);
+        try { c.enqueue(new Uint8Array(n).fill(0x20)); } catch { /* aborted */ }
+      },
+    }, { highWaterMark: 0 });
+    return new Response(stream, { status: 200 });
+  };
+  let most = 0, turnParses = 0, worstTurn = 0, longParses = 0;
+  const realParse = JSON.parse;
+  JSON.parse = (t, r) => { if (typeof t === "string" && t.length > LONG) { longParses++; worstTurn = Math.max(worstTurn, ++turnParses); } return realParse(t, r); };
+  let sampling = true;
+  const sample = () => { turnParses = 0; if (sampling) setImmediate(sample); };
+  setImmediate(sample);
+  globalThis.fetch = async (u, init) => answer(init.body.includes("eth_getLogs") ? SIZE : 1000, init.signal);
+  const read = (method) => publicJsonRpc({ name: "base" }, method, [{}], { urls });
+  const many = Array.from({ length: 12 }, () => read("eth_getLogs"));
+  let left = 12; many.forEach((p) => p.finally(() => { left--; }).catch(() => {}));
+  const small = await read("eth_blockNumber").catch((e) => e), leftAtSmall = left;
+  const all = await Promise.all(many.map((p) => p.catch((e) => e)));
+  ok(all.every((r) => r === "0x10") && longParses === 12, `twelve long answers at once are all served (${all.filter((r) => r === "0x10").length} of 12)`);
+  ok(most <= 2, `at most two long answers are held past ${LONG / 1e6} MB at once (most ${most})`);
+  ok(worstTurn === 1, `one long parse a turn of the event loop (most ${worstTurn})`);
+  ok(small === "0x10" && leftAtSmall > 0, `a short answer does not wait for them (${leftAtSmall} long ones left when it came)`);
+
+  // A reader whose deadline passes while it waits leaves the line, and the turns
+  // come back: the next long answer is still served.
+  const { readJsonCapped, RPC_SCAN_MAX_BYTES } = await import("../src/capped-body.js");
+  const holders = [1, 2].map(() => readJsonCapped(answer(SIZE, null, true), RPC_SCAN_MAX_BYTES));
+  while (bodies.slice(-2).some((m) => m.pulled < LONG + 4 * CHUNK)) await nap(2);
+  const gone = await readJsonCapped(answer(SIZE, AbortSignal.timeout(60)), RPC_SCAN_MAX_BYTES).then(() => "served", (e) => e.name);
+  const after = await Promise.all([...holders, readJsonCapped(answer(SIZE), RPC_SCAN_MAX_BYTES)]).catch((e) => e);
+  ok(gone === "TimeoutError" && after.length === 3, `a waiting read ends at its own deadline (${gone}) and the line moves on`);
+  sampling = false; JSON.parse = realParse;
+}
+
 console.warn = origWarn; console.log = origLog;
 globalThis.fetch = origFetch;
 console.log(`\n${pass} passed, ${fail} failed`);

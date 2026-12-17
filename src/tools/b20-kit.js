@@ -12,7 +12,7 @@
 // primitive. No keys, no writes. The three RPC tools are wallet-only (egress);
 // b20-feature-id is pure CPU and PoW-eligible.
 import { assertBeforeCeiling, capByCeiling } from "../run-ceiling.js";
-import { readBytesCapped, decodeUtf8, rpcAnswerCap, answerTooLarge } from "../capped-body.js";
+import { readJsonCapped, rpcAnswerCap } from "../capped-body.js";
 import { pushAll } from "../spread-safe.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure
 const { keccak256 } = sha3;
@@ -69,20 +69,18 @@ async function rpc(method, params, { passes = 2 } = {}) {
           signal: AbortSignal.timeout(capByCeiling(15000)),
           dispatcher: ssrfDispatcher,
         });
-        const { bytes, truncated } = await readBytesCapped(r, rpcAnswerCap(method));
-        if (truncated) {
-          lastErr = answerTooLarge(rpcAnswerCap(method));
-          if (method === "eth_getLogs") throw lastErr; // every node holds the same rows: the scan halves its range
-          continue;
-        }
-        const text = decodeUtf8(bytes);
-        let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); continue; }
+        let j;
+        try { j = await readJsonCapped(r, rpcAnswerCap(method)); }
+        catch (e) { if (e instanceof SyntaxError) { lastErr = new Error(`${url}: non-JSON`); continue; } throw e; }
         if (j.result !== undefined) return j.result;
         // eth_call reverts land here — surface them as a null result rather
         // than an outage: the next URL would just revert identically.
         if (j.error && /revert|execution/i.test(String(j.error.message || ""))) return null;
         lastErr = new Error(`${url}: ${JSON.stringify(j.error ?? j).slice(0, 120)}`);
-      } catch (e) { if (e?.tooLarge) throw e; lastErr = e; }
+      } catch (e) { 
+        if (e?.tooLarge && method === "eth_getLogs") throw e; // every node holds the same rows: the scan halves its range
+        lastErr = e;
+      }
     }
     if (attempt < passes - 1) await sleep(1000 * (attempt + 1));
   }

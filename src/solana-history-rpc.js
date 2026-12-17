@@ -231,7 +231,7 @@ async function postOnce(url, method, params, timeoutMs, fetchImpl, caller = "oth
     return { kind: "rateLimited", retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : 0 };
   }
   let j = null;
-  try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES); } catch { /* fall through as a failure */ }
+  try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES, { background: true }); } catch { /* fall through as a failure */ }
   if (!r.ok && !j) return { kind: "failed", why: `HTTP ${r.status}` };
   if (j?.error) return isRateLimitError(j.error) ? { kind: "rateLimited", retryAfterMs: 0 } : { kind: "failed", why: String(j.error.message || j.error.code).slice(0, 80) };
   if (!j || j.result === undefined) return { kind: "failed", why: `HTTP ${r.status}` };

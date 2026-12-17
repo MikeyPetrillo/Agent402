@@ -125,7 +125,7 @@ async function tryPublic(url, filter, from, to, timeoutMs, fetchImpl) {
     return { kind: t ? "timeout" : "error", why: t ? "timeout" : redactSecrets(String(e?.message || e)).slice(0, 80) };
   }
   if (r.status === 429) return { kind: "rateLimited", why: "HTTP 429" };
-  try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES); } catch { return { kind: "malformed", why: `HTTP ${r.status} non-JSON` }; }
+  try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES, { background: true }); } catch { return { kind: "malformed", why: `HTTP ${r.status} non-JSON` }; }
   if (!Array.isArray(j)) {
     const msg = String(j?.error?.message || `HTTP ${r.status}`);
     return { kind: RATE_RE.test(msg) ? "rateLimited" : RANGE_RE.test(msg) ? "rangeCap" : "error", why: msg.slice(0, 80) };
