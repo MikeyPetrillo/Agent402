@@ -101,12 +101,6 @@ Packages:
 - agent402-tollbooth 0.14.6 treats a `trust proxy` function that trusts by
   position like a hop count.
 
-### 2026-12-17 (Ads for sellers; on a server that sets `SELLER_ADS=on`)
-Site:
-- On a server that sets `SELLER_ADS=on`, a seller can buy one labeled ad for
-  its own service at /sell/ads. An ad never changes results, their order or
-  what the router buys.
-
 ### 2026-12-17 (Masking in form inboxes; on a server that sets `FORM_INBOX=on`)
 Tools:
 - Form inboxes mask a card, SSN, key or recovery phrase split across fields

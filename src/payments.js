@@ -1829,9 +1829,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "v1-videos": "Text-to-video: a short clip from a text prompt, priced per second: a 720p clip of 4 to 10 seconds, silent or with sound, returned inline as base64 MP4, with the price for the length and sound asked quoted in the 402 before you pay. Use it when an agent needs motion, not a still, at a known cost.",
   "v1-videos-clip": "Text-to-video: generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
   "v1-videos-clip-lite": "Text to video at the lowest price here (model-backed): generate a four-second silent 480p clip from a text prompt, returned inline as base64 MP4. One model makes it, Grok Imagine Video 1.5 Lite, with no failover: if it fails, the call answers an error and no other model is tried. Use it for drafts, previews and many clips at a fixed price.",
-  // 2026-12-17: the searched words first (a directory search matches the query
-  // against a listing's name and opening words), then what comes back and when
-  // to pick it. Each stays at least as long as the catalog text the 402 listed
+  // What the tool does first, then what comes back and when to pick it. Each stays at least as long as the catalog text the 402 listed
   // before it, and inside the budget that keeps its sample output and input
   // bounds (scripts/test-bazaar-listing-parity.js). Prices and tier caps that
   // the catalog derives are left to the 402 and the catalog text.
@@ -1853,11 +1851,7 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
  *  catalog name does not. Every other surface keeps the catalog name. Each
  *  stays printable ASCII within SERVICE_NAME_MAX and distinct from every
  *  other listing's serviceName (scripts/test-bazaar-descriptions.js).
- *  Read 2026-12-16 on the discovery search: a listing whose serviceName is
- *  the query's own words comes back first, ahead of listings with far more
- *  paid calls ("daily weather forecast" returned weather-daily first), while
- *  the same listing was absent for "weather forecast", where shorter names
- *  matched closer. So a title here is the searched phrase with no qualifier;
+ *  A title carries no qualifier;
  *  the description keeps the detail. */
 export const BAZAAR_SERVICE_NAMES = Object.freeze({
   "extract": "Scrape URL to markdown",

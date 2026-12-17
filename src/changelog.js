@@ -20,7 +20,6 @@ import { postQuantumPublished } from "./receipt-post-quantum.js";
 import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
-import { sellerAdsShown } from "./sponsored-switch.js";
 import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
 import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
@@ -152,14 +151,6 @@ const ENTRIES = [
       "Credits: The starter balance counts more spellings of one inbox as one.",
       "Packages: agent402-mcp 0.23.6 leaves out more seller text that asks for a top place, gives the reader a role or asks for a payment.",
       "Packages: agent402-tollbooth 0.14.6 treats a `trust proxy` function that trusts by position like a hop count.",
-    ],
-  },
-  {
-    date: "2026-12-17",
-    title: "Ads for sellers",
-    shownWhen: sellerAdsShown,
-    items: [
-      "Site: On a server that sets `SELLER_ADS=on`, a seller can buy one labeled ad for its own service at /sell/ads. An ad never changes results, their order or what the router buys.",
     ],
   },
   {
