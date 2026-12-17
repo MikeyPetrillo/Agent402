@@ -603,7 +603,7 @@ for (const seam of [true, false]) {
   // a credential it has seen with nothing sent: each capture gets a new method.
   {
     const { readFileSync } = await import("node:fs");
-    ok(/Method\.broadcastCredential\(\[methodOver\(client \|\| captureClient\(\)\)\], authorizationHeader\)/.test(readFileSync(new URL("../src/mpp-stripe.js", import.meta.url), "utf8")), "settle: every capture goes through a method of its own, so Stripe's record alone says what an earlier request took");
+    ok(/Method\.broadcastCredential\(\[methodOver\(client \|\| captureClient\(\)\)\], canonicalCredential\(authorizationHeader\) \|\| authorizationHeader\)/.test(readFileSync(new URL("../src/mpp-stripe.js", import.meta.url), "utf8")), "settle: every capture goes through a method of its own, so Stripe's record alone says what an earlier request took");
   }
   // The capture's own bounds: the first send waits STRIPE_CAPTURE_TIMEOUT_MS
   // (not the SDK's 80 s), the second STRIPE_RESEND_TIMEOUT_MS; together they

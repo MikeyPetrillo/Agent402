@@ -271,6 +271,28 @@ await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.ou
     const rows = await rowsOf();
     await ok(rows.length === 4 && rows.filter(isRepeatHangup).length === 3, `four hang-ups on paid runs are four debts, the repeats held for review (${rows.map((q) => q.hangupReason).join(", ")})`);
   }
+  // ONE CREDENTIAL, ONE IDENTITY: the gate, the capture and the replay keys read the same one, whatever else the header holds.
+  {
+    rig.st.llmDelayMs = 0; rig.st.stripeCapture = "ok";
+    const padded = (a) => `Payment ${Buffer.from(a.slice(8), "base64url").toString("base64")}, x=1`;
+    const t = await funded(), e = await rig.wallet("mpp-evm");
+    for (const [name, cred] of [["card", card(280, "198.51.100.31")], ["Tempo", await rig.credentialFor(t, CHAT)], ["evm", await rig.credentialFor(e, CHAT)]]) {
+      const k0 = rig.st.captures, c0 = rig.st.completions, taken = () => rig.st.captures - k0 + rig.outcomesOf(t).settled + rig.outcomesOf(e).settled, n0 = taken();
+      const r = await rig.send(CHAT, { ...cred, Authorization: `${cred.Authorization}, ${name === "card" ? "Basic abc" : "x=1"}` });
+      const n1 = taken(), c1 = rig.st.completions;
+      for (const again of [cred.Authorization, padded(cred.Authorization), `${cred.Authorization}, Basic abc`]) await rig.send(CHAT, { ...cred, Authorization: again });
+      await ok(r.status === 200 && n1 - n0 === 1 && c1 - c0 === 1 && taken() === n1 && rig.st.completions === c1, `${name}: a credential with an extra member in its header is served and paid once (${r.status}, ${n1 - n0} taken), and no other spelling of it runs or pays again`);
+    }
+    rig.st.stripeCapture = "decline";
+    const w = await funded();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
+    const cred = await rig.credentialFor(w, CHAT), first = await rig.send(CHAT, cred);
+    await waitUntil(async () => /owed/.test(await (await fetch(`${rig.url}/api/refunds/lookup?tx=${first.json?.transaction}`)).text()), { deadlineMs: 10_000, stepMs: 50 });
+    rig.st.llmStatus = 0;
+    const again = await rig.send(CHAT, { Authorization: padded(cred.Authorization) });
+    await ok(first.json?.refundOwed === true && again.status === 200 && rig.outcomesOf(w).settled === 1, `a paid run that failed is free again under any spelling of its credential (${first.status}, ${again.status}, ${rig.outcomesOf(w).settled} taken)`);
+  }
   // A payment whose runs all failed: two resends, then no more; and none once its refund went out.
   for (const refunded of [false, true]) {
     const w = await funded();

@@ -42,7 +42,7 @@ import { randomBytes } from "node:crypto";
 import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { installPushRefusalBody } from "./push-refusal-body.js";
 import { Challenge, Errors, Method } from "mppx";
-import { readCredential } from "./mpp-credential.js";
+import { readCredential, canonicalCredential } from "./mpp-credential.js";
 import { receiptHeader as tempoReceiptHeader, txFromReceiptHeader as tempoTxFromReceiptHeader } from "./mpp-receipt.js";
 import { tempo } from "mppx/server";
 import { mppxReplayStore } from "./mppx-store.js";
@@ -1762,7 +1762,7 @@ export async function validateTempoCredential(authorizationHeader, { pushSender 
     if (refused) { recordTempoRefusal([], "before validate", () => ""); return refused; }
   }
   try {
-    const [validation] = await withRelayTrace(() => Method.validateCredential((sponsored && sponsorMethod()) || tempoMethod(), authorizationHeader));
+    const [validation] = await withRelayTrace(() => Method.validateCredential((sponsored && sponsorMethod()) || tempoMethod(), canonicalCredential(authorizationHeader) || authorizationHeader));
     // The sender mppx itself settled on (a push transfer's on-chain sender,
     // a pull transaction's signer, and since mppx 0.13.5 the payer its
     // matched transfers debited): screened too, before anything is claimed
@@ -1911,8 +1911,8 @@ export async function broadcastTempoCredential(authorizationHeader) {
   try {
     const challengeId = sponsor ? (() => { try { return readCredential(authorizationHeader)?.challenge?.id || null; } catch { return null; } })() : null;
     const [receipt] = await withRelayTrace(() => (sponsor
-      ? runSponsoredBroadcast(challengeId, () => Method.broadcastCredential(sponsor, authorizationHeader))
-      : Method.broadcastCredential(tempoMethod(), authorizationHeader)));
+      ? runSponsoredBroadcast(challengeId, () => Method.broadcastCredential(sponsor, canonicalCredential(authorizationHeader) || authorizationHeader))
+      : Method.broadcastCredential(tempoMethod(), canonicalCredential(authorizationHeader) || authorizationHeader)));
     return { ok: true, receipt };
   } catch (e) {
     const trace = e?.__relayTrace || {};

@@ -120,6 +120,11 @@ try {
   const b = sent.slice("Payment ".length), std = Buffer.from(b, "base64url").toString("base64");
   const spellings = [sent, `Payment ${std}`, `payment ${b}`, `Payment\t${b}`, `Payment   ${b}${"=".repeat((4 - (b.length % 4)) % 4)}`];
   ok(std !== b && spellings.every((a) => JSON.stringify(readCredential(a)) === JSON.stringify(Credential.deserialize(sent))), "a credential reads the same padded, in standard base64, after a tab and canonical");
+  const { mppCredentialIntake } = await import("../src/mpp-credential.js");
+  const taken = (authorization) => { const req = { headers: { authorization } }; mppCredentialIntake()(req, {}, () => {}); return req.headers.authorization; };
+  ok([...spellings, `${sent}, x=1`, `Payment ${std}, x="a, b"`, `${sent}, Basic abc`, `Payment ${std}, Bearer t`].every((a) => taken(a) === sent) && ["Payment !!!", "Bearer a402_x", "L402 a:b", undefined].every((a) => taken(a) === a), "the intake writes every spelling as the one credential in it, and leaves any other header as sent");
+  const srv = readFileSync(new URL("../src/server.js", import.meta.url), "utf8"), at = srv.indexOf("app.use(mppCredentialIntake());");
+  ok(at > 0 && ["app.use(tempoGate)", "app.use(createIdempotency(", "REFUSED_CREDENTIALS.middleware("].every((g) => srv.indexOf(g) > at), "it runs before the gates, the kept answers and the refusal record");
   ok(["Payment !!!", "Payment ", "Bearer x", "", undefined].every((a) => { try { readCredential(a); return false; } catch { return true; } }), "what is not a credential still throws");
   const rc = Receipt.serialize(Receipt.from({ method: "tempo", status: "success", reference: "0x1", timestamp: new Date().toISOString() }));
   ok([rc, Buffer.from(rc, "base64url").toString("base64")].every((r) => readReceipt(r).reference === "0x1"), "a seller's receipt reads padded or not");

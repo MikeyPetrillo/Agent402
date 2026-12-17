@@ -234,7 +234,13 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
     if (r.status !== 200 || !r.json) {
       const said = typeof r.json?.error === "string" ? r.json.error : typeof r.json?.error?.message === "string" ? r.json.error.message : "";
       const why = withoutChargeClaim(said.slice(0, 300)) || "The tool could not finish this run.";
-      return refuse(r.status >= 400 ? r.status : 502, `${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was taken from your balance.`);
+      // Said from what the run took, not from the answer's shape: a 200 whose
+      // body is not JSON was charged all the same.
+      const took = r.status >= 200 && r.status < 400 ? await charged(charge) : { chargedMicro: 0 };
+      const tail = took?.chargedMicro === 0 ? "Nothing was taken from your balance."
+        : took ? `${usdText(took.chargedMicro / 1e6)} was taken from your balance for this run.`
+        : "If it was charged, the charge shows on your balance.";
+      return refuse(r.status >= 400 ? r.status : 502, `${/[.!?]$/.test(why) ? why : `${why}.`} ${tail}`, took?.chargedMicro > 0 ? { chargedUsd: took.chargedMicro / 1e6 } : {});
     }
     // A press sent again is answered from the kept copy: charged once, by the first.
     const replayed = String(r.headers?.get?.("x-idempotent-replay") || "").toLowerCase() === "true";

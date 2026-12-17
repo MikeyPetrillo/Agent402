@@ -31,7 +31,7 @@ import { sharedClaimRequired } from "./replay-topology.js";
 import { drainSignal } from "./drain-abort.js";
 import { usdToBaseUnits, usdToTokenDecimalString } from "./base-units.js";
 import { Challenge, Expires, Method } from "mppx";
-import { readCredential } from "./mpp-credential.js";
+import { readCredential, canonicalCredential } from "./mpp-credential.js";
 import { receiptHeader as stripeReceiptHeader, txFromReceiptHeader as stripeTxFromReceiptHeader } from "./mpp-receipt.js";
 import { stripe as stripeMethods } from "mppx/server";
 import { createHmac } from "node:crypto";
@@ -373,7 +373,7 @@ export async function settleStripeCredential(authorizationHeader, { client = nul
   const refused = (e, reason = "Stripe declined the charge") => ({ ok: false, error: words(e), reason });
   let thrown;
   try {
-    const receipt = await captureTrace.run(trace, () => Method.broadcastCredential([methodOver(client || captureClient())], authorizationHeader));
+    const receipt = await captureTrace.run(trace, () => Method.broadcastCredential([methodOver(client || captureClient())], canonicalCredential(authorizationHeader) || authorizationHeader));
     return { ok: true, receipt };
   } catch (e) { thrown = e; }
   // Nothing was sent to Stripe (an expired challenge, a malformed payload).

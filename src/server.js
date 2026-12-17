@@ -1300,6 +1300,7 @@ import { JUDGE_TOOLS, judgeEnabled, judgeLongOffered, JUDGE_LONG_SLUG, LONG_CONT
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
+import { mppCredentialIntake } from "./mpp-credential.js";
 import { creditsKeyIntake, creditsKeyFromText } from "./credits-key-intake.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
@@ -3482,6 +3483,10 @@ app.use(linkAttestationIntake());
 // to its one canonical header next, so every reader below judges the same
 // key (src/credits-key-intake.js); any other Authorization is left as sent.
 app.use(creditsKeyIntake());
+// An MPP credential is rewritten to the canonical form of what the gates read
+// in it, so the capture and every replay key judge that and nothing else in
+// the header (src/mpp-credential.js).
+app.use(mppCredentialIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other

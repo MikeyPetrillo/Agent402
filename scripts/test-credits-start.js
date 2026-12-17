@@ -397,6 +397,16 @@ try {
   const src = (await import("node:fs")).readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8");
   ok((src.match(/startLimiter\?\.check\(`(?:press|run):\$\{limiterKey\(clientIp\(req\)\)\}`\)/g) || []).length === 2 && !/startLimiter\?\.check\(`\w+:\$\{clientIp/.test(src), "both limits read the address through limiterKey");
 }
+// What the page says follows what was taken, whatever shape the answer had:
+// a 200 that is not JSON was charged, so it never says nothing was taken.
+{
+  const c = startChoices(CATALOG, "http://x")[0];
+  const fake = (r) => createCreditsStart({ catalog: () => CATALOG, baseUrl: "http://x", loopback: async () => r, chargeWaitMs: 50, log: () => {} });
+  const run = (r) => fake(r).run({ choice: c.id, keyId: "k", shownUsd: c.priceUsd, pressId: "p".repeat(24), ip: "203.0.113.9" });
+  const notJson = await run({ status: 200, json: undefined, text: "<html>ok</html>", headers: new Headers() });
+  const failed = await run({ status: 502, json: { error: "The source did not answer." }, headers: new Headers() });
+  ok(!/Nothing was taken/.test(notJson.body.error) && /If it was charged/.test(notJson.body.error) && / Nothing was taken from your balance\.$/.test(failed.body.error), `a 200 the page cannot read never says nothing was taken ("${notJson.body.error}"); a 502 still does`);
+}
 
 console.log(`\ntest-credits-start: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

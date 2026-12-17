@@ -17,6 +17,26 @@ export function readCredential(authorization) {
   return Credential.fromRequest({ headers: new Headers({ authorization: value }) });
 }
 
+/** The one canonical `Payment` value of the credential readCredential reads, or
+ *  null when the value holds none (it is then left as sent). */
+export function canonicalCredential(authorization) {
+  if (typeof authorization !== "string" || !/^payment\s/i.test(authorization)) return null;
+  try { return Credential.serialize(readCredential(authorization)); } catch { return null; }
+}
+
+/** ONE CREDENTIAL, ONE IDENTITY. A header may carry more than the credential
+ *  (`Payment <credential>, x=1`) or spell it another way, and whatever reads
+ *  the whole text (a capture, a replay or kept-answer key) would then judge
+ *  something else than the gate did. So the header is rewritten once, before
+ *  every gate, to the canonical form of the credential in it. */
+export function mppCredentialIntake() {
+  return (req, _res, next) => {
+    const canon = canonicalCredential(req.headers?.authorization);
+    if (canon) req.headers.authorization = canon;
+    next();
+  };
+}
+
 /** The receipt in a `Payment-Receipt` value, as a seller sent it. Throws when it is not one. */
 export function readReceipt(header) {
   return Receipt.fromResponse({ headers: new Headers({ "payment-receipt": String(header) }) });

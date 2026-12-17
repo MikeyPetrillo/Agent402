@@ -110,7 +110,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { Challenge, Method, Receipt } from "mppx";
-import { readCredential } from "./mpp-credential.js";
+import { readCredential, canonicalCredential } from "./mpp-credential.js";
 import * as Tempo from "mppx/tempo";
 import { tempo as tempoServer } from "mppx/server";
 import { privateKeyToAccount } from "viem/accounts";
@@ -1825,7 +1825,7 @@ export function createMppSubscriptions({
    *  Injected in tests so the whole path is provable offline. */
   async function defaultActivate(authorizationHeader) {
     assertSigningAllowed("a subscription activation");
-    const receipt = await Method.broadcastCredential([method], authorizationHeader);
+    const receipt = await Method.broadcastCredential([method], canonicalCredential(authorizationHeader) || authorizationHeader);
     return { receipt };
   }
 
