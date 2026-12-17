@@ -58,6 +58,8 @@ Listings:
   the same ranking on every search surface. When no tool does a task, search
   says so and marks any tool it still lists as a weak match.
 - A free method is no longer listed at another method's price.
+- Payment addresses inside sellers' own words are shown as [address]; a
+  listing's payment fields are unchanged.
 - The Solana board keeps up with very busy sellers.
 API:
 - Memory recall over a full namespace uses less server time; results are

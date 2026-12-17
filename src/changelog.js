@@ -132,6 +132,7 @@ const ENTRIES = [
       "Listings: Listings for video, image, chat, scraping, transcription, wallet balance and stablecoin peg tools open with what the tool does.",
       "Listings: Tool search matches what you mean as well as the words you use, and gives the same ranking on every search surface. When no tool does a task, search says so and marks any tool it still lists as a weak match.",
       "Listings: A free method is no longer listed at another method's price.",
+      "Listings: Payment addresses inside sellers' own words are shown as [address]; a listing's payment fields are unchanged.",
       "Listings: The Solana board keeps up with very busy sellers.",
       "API: Memory recall over a full namespace uses less server time; results are unchanged.",
       "API: `linkedin-article` results with large images are kept when run as a job.",
