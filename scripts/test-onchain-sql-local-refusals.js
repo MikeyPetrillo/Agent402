@@ -22,8 +22,8 @@
 //   - this server's own economy queries pass the same reader.
 //
 //   node scripts/test-onchain-sql-local-refusals.js     (offline)
-import { oursMs } from "./lib/ours-clock.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { oursMs } from "./lib/ours-clock.js";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
