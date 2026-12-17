@@ -9,7 +9,7 @@
 // does a parameter. A range open at one end, or one whose end reaches an integer
 // type's limits, infinity or NaN, is every row's range on a key and is not proven.
 // A quoted end is read by a list of the forms it may take, never by a list of the ones
-// it may not: plain decimal text, a date with a four-digit year at most (and a time of
+// it may not (and an end's expression the same way: endForm): plain decimal text, a date with a four-digit year at most (and a time of
 // that day), a time inside the day, an interval of short counts, or text a number, date
 // or time type does not read. Any other spelling (0x, digits joined by _, a year BC or
 // past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven.
@@ -17,7 +17,7 @@
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
 const COLUMN_FUNCTIONS = new Set(["lower", "upper", "btrim"]);
-const PLAIN_TYPE = /^(?:int[248]|numeric|float[48]|text|varchar|bpchar|uuid|date|timestamptz?|timetz?|interval|jsonb?)$/;
+const PLAIN_TYPE = /^(?:int[248]|numeric|float[48]|text|varchar|bpchar|uuid|date|timestamp(?:tz)?|time(?:tz)?|interval|jsonb?)$/;
 // System columns, and functions of a whole row (t.pg_typeof), that are the same for every row.
 const NOT_A_COLUMN = /^(?:tableoid|[cx]m(?:in|ax)|pg_.*|num_(?:non)?nulls)$/;
 
@@ -148,7 +148,54 @@ function columnOf(node, table) {
 const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
-const rangeEnd = (v) => isValue(v) && !booleans(v).length && !reachesEnd(v);
+// The forms a range's end may take. Anything else (arithmetic over numbers, a
+// boolean or a date made a number, one cast on another) can come out at a
+// type's limit in ways this does not work out, so it is not proven.
+const INT_TYPE = /^int[248]$/;
+const castOf = (node) => (node?.TypeCast ? { type: ownName(node.TypeCast.typeName.names), arg: node.TypeCast.arg, array: Boolean(node.TypeCast.typeName.arrayBounds) } : null);
+const isNumber = (c) => Boolean(c && (c.ival || c.fval));
+/** A number, quoted text or a parameter, under one plain cast at most; a fraction is never cast to an integer (it rounds). */
+function simpleEnd(node) {
+  const cast = castOf(node), inner = cast ? cast.arg : node;
+  if (cast && (cast.array || !PLAIN_TYPE.test(cast.type ?? ""))) return false;
+  if (inner?.ParamRef) return true;
+  if (inner?.A_Expr) { // -5, and -5::int as the parser reads it
+    const e = inner.A_Expr;
+    return e.kind === "AEXPR_OP" && !e.lexpr && /^[+-]$/.test(ownName(e.name) ?? "") && isNumber((castOf(e.rexpr)?.arg ?? e.rexpr)?.A_Const) && (!castOf(e.rexpr) || simpleEnd(e.rexpr));
+  }
+  const c = inner?.A_Const;
+  if (!c || !(isNumber(c) || typeof c.sval?.sval === "string")) return false;
+  return !(cast && INT_TYPE.test(cast.type)) || Number.isInteger(Number(c.ival ? c.ival.ival ?? 0 : c.fval ? c.fval.fval : c.sval.sval));
+}
+const isNow = (node) => Boolean(node?.SQLValueFunction || (node?.FuncCall && /^(?:now|statement_timestamp|transaction_timestamp)$/.test(ownName(node.FuncCall.funcname) ?? "")));
+const nowEnd = (node) => { const c = castOf(node); return isNow(c ? c.arg : node) && (!c || (!c.array && PLAIN_TYPE.test(c.type ?? "") && !INT_TYPE.test(c.type))); };
+// An interval's length, in days: of a parameter 0 (taken at face value, as every parameter is).
+const UNIT_DAYS = [[/^y/i, 366], [/^mon/i, 31], [/^w/i, 7], [/^d/i, 1]];
+const INTERVAL_DAYS_MAX = 366 * 1000;
+function intervalDays(node) {
+  const c = castOf(node);
+  if (c && !c.array && c.type === "interval") {
+    if (c.arg.ParamRef) return 0;
+    const text = (c.arg.A_Const?.sval?.sval ?? "").trim().replace(/\s+/g, " ");
+    if (!INTERVAL.test(text)) return Infinity;
+    return [...text.matchAll(/(\d+(?:\.\d+)?) ?([a-z]+)/gi)].reduce((n, [, k, u]) => n + Number(k) * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0);
+  }
+  const e = node?.A_Expr; // an interval times a whole number or a parameter
+  if (e?.kind !== "AEXPR_OP" || ownName(e.name) !== "*") return Infinity;
+  const [i, k] = castOf(e.lexpr)?.type === "interval" ? [e.lexpr, e.rexpr] : [e.rexpr, e.lexpr];
+  if (castOf(i)?.type !== "interval") return Infinity;
+  const times = k?.ParamRef || castOf(k)?.arg.ParamRef ? 1 : k?.A_Const?.ival ? Math.abs(k.A_Const.ival.ival ?? 0) : Infinity;
+  return intervalDays(i) * times;
+}
+/** A moment (now, a date, a parameter), or one plus or minus an interval of at most a thousand years. */
+function endForm(node) {
+  if (simpleEnd(node) || nowEnd(node)) return true;
+  const e = node?.A_Expr;
+  if (e?.kind !== "AEXPR_OP" || !e.lexpr || !/^[+-]$/.test(ownName(e.name) ?? "")) return false;
+  const moment = nowEnd(e.lexpr) || (simpleEnd(e.lexpr) && /^(?:date|timestamp(?:tz)?)$/.test(castOf(e.lexpr)?.type ?? "")) || Boolean(e.lexpr.ParamRef);
+  return moment && intervalDays(e.rexpr) <= INTERVAL_DAYS_MAX;
+}
+const rangeEnd = (v) => endForm(v) && isValue(v) && !booleans(v).length && !reachesEnd(v);
 
 /** One end of a range on a column of `table`: { column, end: "lower" | "upper" }, or null. */
 function rangeSide(node, table) {

@@ -35,10 +35,11 @@ Tools:
   dates with a year up to 9999, times inside the day, and intervals. An UPDATE
   or DELETE whose range ends in any other text that starts with a digit
   (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads
-  as an end of the day, now gets a warning that its bound is not proven, where
-  some of these passed before: ranges of UUIDs, IP addresses, version numbers
-  and bare months (`'2024-01'`) are among them. Use a bound parameter or an
-  unquoted number for such a range.
+  as an end of the day, or in arithmetic other than a date plus or minus an
+  interval, now gets a warning that its bound is not proven, where some of
+  these passed before: ranges of UUIDs, IP addresses, version numbers and bare
+  months (`'2024-01'`) are among them. Use a bound parameter or an unquoted
+  number for such a range.
 - `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of
   the ones that describe objects, this session or server-wide counters, and
   blocks the rest, such as the progress views, `pg_blocking_pids` and

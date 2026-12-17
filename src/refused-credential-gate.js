@@ -306,7 +306,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
     return Number.isFinite(r.remaining) && (atVerify.get(limiter)?.get(key) || 0) >= r.remaining ? "full" : "room";
   };
   const hasRoom = (limiter, key) => stateOf(limiter, limiterKey(key)) === "room";
-  /** The next request waiting on `key` looks again; one that takes no place lets the one behind it look. */
+  /** The requests waiting on `key` look again, in order, while there is room (or all of them once the budget is spent). */
   const wake = (limiter, key) => {
     const m = waiting.get(limiter), q = m?.get(key);
     while (q?.length) {
@@ -314,8 +314,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
       if (st === "full") return;
       const w = q.shift();
       if (!q.length) m.delete(key);
-      w(st);
-      if (st === "room") return;
+      w(st); // takes its place in this turn, so the next look counts it
     }
   };
   /** Take a place under `rawKey` in `limiter` until the payment verifies or the answer ends; answers the function that gives it back. */
@@ -443,8 +442,11 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           try { terms = decodeB64Json(String(req.headers[c.name]))?.accepted; } catch { /* no terms: the balance reads as not read */ }
           // The wallet's own budget counts its payments at verify too.
           const own = enter(req, res, payerLimiter, c.payer);
-          const admit = (p) => (p === "over" ? "payer" : typeof p === "string" ? p : admitSigned(req, res, ip, c.payer, { network: terms?.network, asset: terms?.asset, amount: terms?.amount }));
-          return goOn(typeof own.then === "function" ? own.then(admit) : admit(own));
+          // Gone while it waited behind its address: no answer will end, so its own place is given back here.
+          const tidy = (p) => (r) => { if (r === "gone") p.end(); return r; };
+          const then = (r, f) => (r && typeof r.then === "function" ? r.then(f) : f(r));
+          const admit = (p) => (p === "over" ? "payer" : typeof p === "string" ? p : then(admitSigned(req, res, ip, c.payer, { network: terms?.network, asset: terms?.asset, amount: terms?.amount }), tidy(p)));
+          return goOn(then(own, admit));
         }
         // A `from` that settled here recently is not refused by the address
         // count while its own exemption budget holds (see the header).

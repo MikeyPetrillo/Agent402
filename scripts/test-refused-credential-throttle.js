@@ -358,7 +358,7 @@ try {
         if (mode === "run") { stashVerifiedPayment(req, { paymentPayload: {} }); }
         if (mode !== "refuse") await held;
         if (mode === "verify") { await new Promise((r) => setTimeout(r, 40)); stashVerifiedPayment(req, { paymentPayload: {} }); await new Promise((r) => setTimeout(r, 400)); res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
-        if (mode === "settle" || mode === "run") { res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
+        if (mode === "settle" || mode === "run" || mode === "slow-ok") { res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
         res.setHeader("payment-required", Buffer.from(JSON.stringify({ x402Version: 2, error: "insufficient_funds", accepts: [] })).toString("base64"));
         res.statusCode = 402; return res.end("{}");
       });
@@ -394,6 +394,29 @@ try {
       ok(b1.every((c) => c === 200) && atVerify === 60, `a new wallet's sixty calls at once, six times the places, are all served (${b1.filter((c) => c === 200).length})`);
       const b2 = await Promise.all((await Promise.all(Array.from({ length: 40 }, () => payment(OTHER, { as: CONTRACT })))).map((h) => hit("192.0.2.106", h, "verify")));
       ok(b2.every((c) => c === 200), `a contract wallet's forty at once, eight times the places, are all served (${b2.filter((c) => c === 200).length})`);
+      // an address with one place left to its signed budget: every waiter is let on once it frees, and one that left holds nothing
+      for (let k = 0; k < 9; k++) signed.check("192.0.2.130");
+      hold();
+      const first1 = hit("192.0.2.130", await payment(wallet()), "slow-ok"), many = wallet();
+      await settleTurns();
+      held = Promise.resolve(); // only the first call is held back from here
+      const ac = new AbortController();
+      const leaver = fetch(U, { headers: { "payment-signature": await payment(many), "x-test-ip": "192.0.2.130", "x-test-mode": "verify" }, signal: ac.signal }).catch(() => null);
+      await settleTurns(); ac.abort(); await leaver; await settleTurns();
+      const t0 = Date.now();
+      const own5 = await Promise.all((await Promise.all(Array.from({ length: 5 }, () => payment(many)))).map((h) => hit("192.0.2.131", h, "verify")));
+      ok(own5.every((c) => c === 200) && Date.now() - t0 < 900, `a caller that gave up while waiting leaves its wallet's places free (five at once in ${Date.now() - t0} ms)`);
+      release(); await first1;
+      const roomy = limiter(3); const g2 = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: roomy, clientIp: () => "x", looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+      { const { EventEmitter } = await import("node:events");
+        const mk = () => Object.assign(new EventEmitter(), { headersSent: false, statusCode: 200 });
+        const rs = Array.from({ length: 3 }, () => ({ req: {}, res: mk() }));
+        for (const r of rs) await g2.admitSigned(r.req, r.res, "192.0.2.140", wallet().address.toLowerCase(), {});
+        let let1 = 0; const late = Array.from({ length: 3 }, () => ({ req: {}, res: mk() })).map((r) => g2.admitSigned(r.req, r.res, "192.0.2.140", wallet().address.toLowerCase(), {}).then((v) => { if (v === true) let1++; }));
+        roomy.n.set("192.0.2.140", -3); // the window moved on: room for all
+        stashVerifiedPayment(rs[0].req, { paymentPayload: {} });
+        await Promise.all(late);
+        ok(let1 === 3, `one place freed with room for three lets all three waiters on (${let1})`); }
       hold();
       const stuck = Promise.all((await Promise.all(Array.from({ length: 7 }, () => forged()))).map(async (h) => { const r = await fetch(U, { headers: { "payment-signature": h, "x-test-ip": "192.0.2.107", "x-test-mode": "slow" } }); return { status: r.status, retry: r.headers.get("retry-after"), body: await r.text() }; }));
       setTimeout(() => release(), 5000);

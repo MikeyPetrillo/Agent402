@@ -4883,6 +4883,8 @@ const refusedPaymentPayerLimiter = createRateLimiter("refused-payment-payer", { 
 const refusedSignedAddressLimiter = createRateLimiter("refused-payment-signed-address", { perMin: 2 * METERED_UNPAID_QUOTES_PER_MIN, perHour: 2 * METERED_UNPAID_QUOTES_PER_HOUR });
 const settledPaymentPayers = createSettledPayers();
 const signedPaymentCovered = async ({ network, asset, amount, payer }) => {
+  // A payment of nothing is covered by an empty wallet, so it proves nothing.
+  if (/^0*$/.test(String(amount ?? ""))) return false;
   const balance = await readTokenBalance({ network, asset, payer });
   return balance === null || !/^\d{1,78}$/.test(String(amount)) ? null : balance >= BigInt(amount);
 };
