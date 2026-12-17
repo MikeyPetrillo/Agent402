@@ -39,8 +39,9 @@
 //     outside the free mail providers' own domains, all such domains
 //     together, and the day's last STARTER_RESERVED_GRANTS only to a mailbox
 //     at a free mail provider from a block with no grant that day; so a party
-//     with several domains and networks takes a share of the day's total, and
-//     a newcomer at a free mail provider on another network is still granted;
+//     with several domains takes a share of the day's total. One holding many
+//     free mail addresses on many networks can still take the rest of a day;
+//     the day's total is what bounds that;
 //   - at most STARTER_DAY_MAX_CENTS given across the service per UTC day.
 // The caller adds the rest (src/mcp-oauth.js): an email that already holds a
 // credits key of any kind gets none, nor does a sign-in from a country under
@@ -108,7 +109,7 @@ export function starterPrivacyText() {
 // Folding two people into one only withholds a gift, never a purchase.
 const PROTON = new Set(["proton.me", "protonmail.com", "protonmail.ch", "pm.me"]);
 // One list for the alias fold and the free mail domains below.
-const YAHOO = new Set(["yahoo.com", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.co.jp", "yahoo.fr", "yahoo.de"]);
+const YAHOO = { names: ["yahoo.com", "ymail.com", "rocketmail.com"], has: (d) => YAHOO.names.includes(d) || /^yahoo\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(d) };
 const APPLE = new Set(["icloud.com", "me.com", "mac.com"]);
 /** The mailbox a starter grant is counted under ("" for no address). */
 export function starterMailboxKey(email) {
@@ -121,6 +122,8 @@ export function starterMailboxKey(email) {
   if (PROTON.has(domain)) { domain = "proton.me"; local = local.replace(/[._-]/g, ""); }
   else if (YAHOO.has(domain)) { const dash = local.indexOf("-"); if (dash > 0) local = local.slice(0, dash); }
   else if (APPLE.has(domain)) domain = "icloud.com";
+  // anything@user.fastmail.com is delivered to user@fastmail.com.
+  else if (domain.endsWith(".fastmail.com")) { local = domain.slice(0, -".fastmail.com".length).split(".").at(-1); domain = "fastmail.com"; }
   if (!local || !domain) return null;
   return `${local}@${domain}`;
 }
@@ -134,7 +137,7 @@ export function starterMailboxKey(email) {
 // it (<user>.fastmail.com, however many labels sit above that), as one sender's.
 export const FREE_MAIL_DOMAINS = new Set([
   "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "msn.com", "hotmail.co.uk", "outlook.fr", "hotmail.fr", "live.co.uk",
-  ...YAHOO, ...APPLE, ...PROTON, "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
+  ...YAHOO.names, ...APPLE, ...PROTON, "aol.com", "gmx.com", "gmx.de", "gmx.net", "web.de", "mail.com", "zoho.com",
   "yandex.com", "yandex.ru", "mail.ru", "fastmail.com", "tutanota.com", "tuta.io", "qq.com", "163.com", "126.com", "naver.com", "hey.com",
 ]);
 /** The domain a starter grant's mailbox is counted under for the day's domain bound, or null for a mailbox at a free mail domain itself. */
@@ -143,7 +146,7 @@ export function starterDomainKey(mailbox) {
   if (at < 0) return null;
   const host = normalizeHost(mailbox.slice(at + 1));
   const domain = registrableDomain(host);
-  if (!FREE_MAIL_DOMAINS.has(domain)) return domain;
+  if (!FREE_MAIL_DOMAINS.has(domain) && !YAHOO.has(domain)) return domain;
   if (host === domain) return null;
   const above = host.slice(0, host.length - domain.length - 1);
   return `${above.slice(above.lastIndexOf(".") + 1)}.${domain}`;

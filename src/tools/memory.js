@@ -393,9 +393,10 @@ async function rankDocs(docs, qv, model, topK, owner, query) {
     id: d.id,
     score: +(w ? weightedCosine(qv, vecs[i], w) : cosine(qv, vecs[i])).toFixed(4),
     text: d.text,
-    meta: d.meta ? JSON.parse(d.meta) : null,
+    meta: d.meta,
     updated: d.updated,
   }));
+  vecs.length = 0; // scored: not kept while the texts are read
   scored.sort((a, b) => b.score - a.score);
   let results;
   if (lexical) {
@@ -412,6 +413,8 @@ async function rankDocs(docs, qv, model, topK, owner, query) {
       if (recallWords(r.text).some((x) => need.has(x) || sharesStem(x))) results.push(r);
     }
   } else results = scored.slice(0, topK).filter((r) => r.score > 0);
+  // A result's meta is parsed, never every doc's.
+  results = results.map((r) => ({ ...r, meta: r.meta ? JSON.parse(r.meta) : null }));
   const out = { owner, query, embedder: model, results };
   const skipped = docs.length - comparable.length;
   if (skipped > 0 && model !== EMBEDDER) out.note = `${skipped} doc(s) embedded with a model whose company does not serve your location were left out of this search; they are stored unchanged.`;

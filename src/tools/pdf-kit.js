@@ -161,10 +161,13 @@ export const PDF_TOOLS = [
       // before any decode (pdf-ops.js, which counts them again first).
       assertImagesToPdfPixels(plan.filter((p) => p.buf).map((p) => p.buf));
       return withPdfInputs(async (read) => {
+        await read.hold(plan.reduce((n, p) => n + (p.buf?.length || 0), 0));
         const buffers = [];
         for (const p of plan) {
-          const raw = await read(() => p.buf || fetchBuf(p.url, p.label), p.buf ? p.buf.length : MAX_PDF_BYTES);
-          buffers.push(await pageImage(raw, p.label, callBudget));
+          const raw = p.buf || await read(() => fetchBuf(p.url, p.label), MAX_PDF_BYTES);
+          const page = await pageImage(raw, p.label, callBudget);
+          if (page !== raw) await read.hold(page.length - raw.length);
+          buffers.push(page);
           assertImagesToPdfPixels(buffers);
         }
         return imagesToPdf(buffers);

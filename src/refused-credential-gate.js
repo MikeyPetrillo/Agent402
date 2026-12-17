@@ -76,7 +76,7 @@
 //              here (Solana, Algorand, Stellar and Lightning payments, MPP
 //              `Payment` credentials, credits keys), EVM payments outside the
 //              shape above (permit2, `upto`, the Circle Gateway batched accept,
-//              a compact signature, an accept with no token domain), and an
+//              an accept with no token domain), and an
 //              x402 version 1 payload. They keep the
 //              behavior from before this gate: on the metered tier
 //              (`legacyAddressCount`) the address count as it was; elsewhere
@@ -97,6 +97,7 @@ import { provenX402Signer } from "./gateway-cache-scope.js";
 import { markPaymentRefusal, paymentRefusalMarkOf } from "./refusal-mark.js";
 import { rememberHint } from "./verify-hint.js";
 import { responseOnce, responseOff } from "./response-events.js";
+import { onResponseEnd } from "./hangup-settlement.js";
 import { onPaymentVerified } from "./verified-payment.js";
 import { limiterKey } from "./rate-limit.js";
 import { isBuyerSettleVerdict } from "./settle-verdict.js";
@@ -160,7 +161,7 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     if (!CANONICAL_EVM_NETWORK.test(network)) return unchecked;
     if (!inner || typeof inner !== "object" || inner.permit2Authorization) return unchecked;
     const auth = inner.authorization, signature = inner.signature;
-    if (!auth || typeof auth !== "object" || typeof signature !== "string" || !SIG65.test(signature)) return unchecked;
+    if (!auth || typeof auth !== "object") return unchecked;
     const extra = accepted.extra;
     if (!extra || typeof extra !== "object" || extra.name === GATEWAY_BATCHED || extra.verifyingContract) return unchecked;
     if (typeof extra.name !== "string" || !extra.name || typeof extra.version !== "string" || !extra.version) return unchecked;
@@ -177,9 +178,13 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     if (lc(to) !== lc(ours) || lc(accepted.payTo) !== lc(ours)) return invalid("invalid_exact_evm_payload_recipient_mismatch");
     // Only a lone v2 `amount` is judged here: a v1 `maxAmountRequired` (alone or
     // beside it) is read by intake's own alias rule, so it is never refused here.
-    if (accepted.amount == null || accepted.maxAmountRequired != null) return unchecked;
+    // Nothing more of it can be read here, nor of a signature of another
+    // length (a contract wallet's may be any): `foreign`, so what verify
+    // refuses is counted.
+    const foreign = { kind: "foreign", from: lc(from) };
+    if (!checkSignature) { if (accepted.amount == null || accepted.maxAmountRequired != null || !UINT.test(String(accepted.amount))) return unchecked; }
+    else if (accepted.amount == null || accepted.maxAmountRequired != null || !UINT.test(String(accepted.amount))) return foreign;
     // Compared as numbers: "010000" and "10000" are one amount.
-    if (!UINT.test(String(accepted.amount))) return unchecked;
     if (BigInt(amount) !== BigInt(accepted.amount)) return invalid("invalid_exact_evm_payload_authorization_value");
     const now = BigInt(nowSec);
     // An expired authorization is not refused here: the same payment sent
@@ -188,6 +193,7 @@ export function readX402Payment(value, { payToFor, nowSec = Math.floor(Date.now(
     // Its signature is read like any other's, so what verify refuses is counted.
     if (BigInt(validAfter) > now + BigInt(VALID_AFTER_SLACK_SEC)) return invalid("invalid_exact_evm_payload_authorization_valid_after");
     if (!checkSignature) return unchecked;
+    if (typeof signature !== "string" || !SIG65.test(signature)) return foreign;
     return { kind: "signature", ours, payload: p };
   } catch {
     return unchecked;
@@ -261,6 +267,8 @@ const settledHere = (res) => Boolean(res.getHeader("payment-response") || res.ge
 /** The longest a request waits for a place at verify, and the most that wait under one key. */
 export const PLACE_WAIT_MS = 25_000;
 export const PLACE_WAITING_MAX = 2_000;
+/** The longest one place is held, whatever becomes of its request. */
+export const PLACE_HELD_MAX_MS = 5 * 60_000;
 /** How long a wallet whose balance covered a payment is not read again. */
 export const COVERED_PAYER_TTL_MS = 60_000;
 const CHECKS_BUSY = { error: "Many payments from this address are being checked right now. Nothing was refused or charged; send this one again shortly.", reason: "payment_checks_busy", retryAfterSeconds: 5 };
@@ -316,11 +324,12 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
     m.set(key, (m.get(key) || 0) + 1);
     let done = false;
     const end = () => { if (done) return; done = true; const n = (m.get(key) || 1) - 1; if (n > 0) m.set(key, n); else m.delete(key); wake(limiter, key); };
-    // After the count a refusal makes on "finish" (registered later), so a
-    // place is never given back before its refusal is counted.
+    // After the count its refusal makes (a microtask later), so a place is
+    // never given back before its refusal is counted. A caller that hangs up
+    // keeps its place until the paywall has answered, as one that stays does.
     onPaymentVerified(req, end);
-    responseOnce(res, "finish", () => queueMicrotask(end));
-    responseOnce(res, "close", () => queueMicrotask(end));
+    onResponseEnd(req, res, () => queueMicrotask(end));
+    setTimeout(end, PLACE_HELD_MAX_MS).unref?.();
     return end;
   };
   /**
@@ -377,7 +386,8 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
     return typeof place.then === "function" ? place.then(then) : then(place);
   }
   const busy = (res, body) => { res.set("Retry-After", "60"); return res.status(429).json(body); };
-  const countOnRefusal = (res, fn) => responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
+  // Counted when the paywall answers, whether or not the caller stayed for it.
+  const countOnRefusal = (req, res, fn) => onResponseEnd(req, res, () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
   /** Read the request's x402 header, when it carries one: a result, or a promise of one when its signature is left to read. */
   function classify(req) {
     const name = X402_HEADERS.find((n) => typeof req.headers[n] === "string" && req.headers[n]);
@@ -409,6 +419,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         if (r && typeof r.then === "function") return void r.then(goOn, () => next());
         if (r === "gone") return undefined;
         if (r === "busy") { res.set("Retry-After", String(CHECKS_BUSY.retryAfterSeconds)); return res.status(503).json(CHECKS_BUSY); }
+        if (r === "payer") return busy(res, PAYER_BUSY);
         return r === "over" ? busy(res, ADDRESS_BUSY) : next();
       };
       const decide = (c) => {
@@ -416,13 +427,13 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           dropInvalid(req, c);
           req.__a402RefusedCredentialWatched = true;
-          countOnRefusal(res, () => addressLimiter.check(ip));
+          countOnRefusal(req, res, () => addressLimiter.check(ip));
           return next();
         }
         if (c.kind === "valid") {
           if (payerLimiter.peek(c.payer).limited) return busy(res, PAYER_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          responseOnce(res, "finish", () => {
+          onResponseEnd(req, res, () => {
             if (res.statusCode === 200 && settledHere(res)) { settledPayers.add(c.payer); return; }
             if ((res.statusCode !== 401 && res.statusCode !== 402) || !buyerCausedRefusal(req, res)) return;
             payerLimiter.check(c.payer);
@@ -430,7 +441,10 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           });
           let terms = null;
           try { terms = decodeB64Json(String(req.headers[c.name]))?.accepted; } catch { /* no terms: the balance reads as not read */ }
-          return goOn(admitSigned(req, res, ip, c.payer, { network: terms?.network, asset: terms?.asset, amount: terms?.amount }));
+          // The wallet's own budget counts its payments at verify too.
+          const own = enter(req, res, payerLimiter, c.payer);
+          const admit = (p) => (p === "over" ? "payer" : typeof p === "string" ? p : admitSigned(req, res, ip, c.payer, { network: terms?.network, asset: terms?.asset, amount: terms?.amount }));
+          return goOn(typeof own.then === "function" ? own.then(admit) : admit(own));
         }
         // A `from` that settled here recently is not refused by the address
         // count while its own exemption budget holds (see the header).
@@ -445,7 +459,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           if (settledExemptAddressLimiter) inFlight(req, res, settledExemptAddressLimiter, ip);
           return true;
         };
-        const watchForeign = (counts) => responseOnce(res, "finish", () => {
+        const watchForeign = (counts) => onResponseEnd(req, res, () => {
           if (res.statusCode === 200 && settledHere(res)) { if (settledPayerLimiter) settledPayers.add(c.from); return; }
           if (res.statusCode !== 401 && res.statusCode !== 402) return;
           const buyers = buyerCausedRefusal(req, res);
@@ -464,7 +478,7 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
           if (!exempt && addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
           if (c.kind === "foreign") { watchForeign(() => true); return goOn(holdForeign()); }
-          countOnRefusal(res, () => addressLimiter.check(ip));
+          countOnRefusal(req, res, () => addressLimiter.check(ip));
         }
         return next();
       };

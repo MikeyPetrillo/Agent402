@@ -399,6 +399,19 @@ try {
       setTimeout(() => release(), 5000);
       const late = (await stuck).filter((r) => r.status === 503);
       ok(late.length === 2 && late.every((r) => r.retry === "5" && /Nothing was refused or charged/.test(r.body)), `a wait for a check that outlasts its bound answers 503 and says nothing was refused (${late.length})`);
+      // a signature of another length, and an amount under its older name, are counted as another key's is
+      const reshape = (h, f) => { const p = JSON.parse(Buffer.from(h, "base64").toString("utf8")); f(p); return Buffer.from(JSON.stringify(p)).toString("base64"); };
+      const shapes = [(p) => { p.payload.signature += "00"; }, (p) => { p.payload.signature = "0x"; }, (p) => { delete p.payload.signature; }, (p) => { p.accepted.maxAmountRequired = p.accepted.amount; }];
+      for (const [i, f] of shapes.entries()) {
+        const cs = []; for (let k = 0; k < 7; k++) cs.push(await hit(`192.0.2.${110 + i}`, reshape(await forged(), f)));
+        ok(cs.slice(0, 5).every((c) => c === 402) && cs.slice(5).every((c) => c === 429), `shape ${i + 1}: refused ones count the address (${cs.join(",")})`);
+      }
+      // a settled wallet's burst waits on its own budget
+      hold(); atVerify = 0; settled.add(paying.address);
+      const pb = Promise.all((await Promise.all(Array.from({ length: 15 }, () => payment(paying)))).map((h) => hit("192.0.2.120", h, "slow")));
+      await settleTurns(); const own = atVerify; release();
+      const pc = await pb;
+      ok(own === 5 && atVerify === 5 && pc.filter((c) => c === 429).length === 10, `a wallet that settled here sends no more refused payments to verify at once than its budget (${own}, ${atVerify} in all)`);
       const runner = wallet();
       hold(); atVerify = 0;
       const runs = Promise.all((await Promise.all(Array.from({ length: 10 }, () => payment(runner)))).map((h) => hit("192.0.2.104", h, "run")));

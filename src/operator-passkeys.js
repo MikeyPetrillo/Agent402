@@ -43,7 +43,7 @@ export const MAX_PASSKEYS = 10;
 export const CHALLENGE_TTL_MS = 120_000;
 /** Sign-in options (each one a challenge) per address. */
 export const OPTIONS_PER_MIN = 20, OPTIONS_PER_HOUR = 200;
-const CHALLENGE_CAP = 1_000;
+const CHALLENGE_CAP = 50_000;
 const REFRESH_MS = 30_000;
 const LABEL_RE = /^[A-Za-z0-9 .,'_-]{1,40}$/;
 
@@ -102,7 +102,8 @@ const challenges = new Map(); // challenge -> { purpose, bind, exp }
 const challengeKey = (purpose, bind, c) => createHash("sha256").update(`${purpose}|${bind}|${c}`).digest("hex");
 /** Issue a single-use challenge for a purpose ("auth", "register") and a binding. */
 export async function issueChallenge(purpose, bind = "", { now = Date.now() } = {}) {
-  for (const [c, v] of challenges) if (v.exp <= now) challenges.delete(c);
+  // Oldest first, so the first live one ends the pass.
+  for (const [c, v] of challenges) { if (v.exp > now) break; challenges.delete(c); }
   while (challenges.size >= CHALLENGE_CAP) challenges.delete(challenges.keys().next().value);
   const c = b64u(randomBytes(32));
   const exp = now + CHALLENGE_TTL_MS;

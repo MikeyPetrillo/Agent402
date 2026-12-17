@@ -31,6 +31,8 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
   // server files
   "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_.*|pg_settings_.*|pg_config|pg_extension_config_dump|pg_export_snapshot",
+  // a table's pages read raw, past its own permissions
+  "get_raw_page(?:_fork)?|heap_(?:page_items|page_item_attrs|tuple_infomask_flags)|tuple_data_split|page_(?:header|checksum)|fsm_page_contents|bt_(?:metap|page_stats|multi_page_stats|page_items)|(?:brin|gin|gist|hash)_(?:page_[a-z]+|page_opaque_info|metapage_info|revmap_data|leafpage_items|bitmap_info)",
   // large objects, read, written or moved to and from files; a sequence set by hand
   "lo_(?:import|export|unlink|put|get|open|close|lseek|lseek64|tell|tell64|truncate|truncate64|creat|create|from_bytea)|lowrite|loread|setval",
   // other sessions, the server, its settings, log, replication and statistics
@@ -70,7 +72,7 @@ const OWN_PG_RELATION = new RegExp(`^pg_(?:${[
   "stat_(?:archiver|bgwriter|checkpointer|io|recovery_prefetch|slru|subscription_stats|wal)",
 ].join("|")})$`);
 // An extension's views, in whatever schema it was installed.
-const EXTENSION_RELATION = /^pg_stat_statements(?:_info)?$/;
+const EXTENSION_RELATION = /^pg_(?:stat_(?:statements(?:_info)?|monitor|kcache(?:_detail)?)|buffercache(?:_.*)?|wait_sampling_.*)$/;
 
 // Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
 const SERVER_SETTING = /^(?:data_directory|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
@@ -240,7 +242,7 @@ function judgeTree(root) {
         break;
       case "RangeVar": case "relation":
         if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && (SERVER_RELATION.test(n.relname) || (/^pg_/.test(n.relname) && !OWN_PG_RELATION.test(n.relname)))) ids.add("server-access");
-        if (EXTENSION_RELATION.test(n.relname)) ids.add("server-access");
+        if (EXTENSION_RELATION.test(n.relname) || n.schemaname === "cron") ids.add("server-access");
         break;
       case "VacuumStmt": // FULL rewrites each table under a lock no other session passes
         if (optionOn(n.options, "full")) ids.add("lock-or-maintenance");

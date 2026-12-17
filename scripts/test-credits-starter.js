@@ -67,7 +67,7 @@ const same = [
   ["ann@me.com", "ann@icloud.com"],
   ["ann+news@mac.com", "ann@icloud.com"],
   ["Bob+tag@Example.COM", "bob@example.com"],
-  ["bob-1@yahoo.co.uk", "bob@yahoo.co.uk"], ["bob-1@yahoo.co.jp", "bob@yahoo.co.jp"], ["bob-1@yahoo.fr", "bob@yahoo.fr"], ["bob-1@yahoo.de", "bob@yahoo.de"],
+  ["jd-a@yahoo.ca", "jd-b@yahoo.ca"], ["jd-a@yahoo.com.br", "jd@yahoo.com.br"], ["john.doe@gmail.com\u3002", "johndoe@gmail.com"], ["signup1@ann.fastmail.com", "ann@fastmail.com"], ["x@y.ann.fastmail.com", "ann@fastmail.com"], ["bob-1@yahoo.co.uk", "bob@yahoo.co.uk"], ["bob-1@yahoo.co.jp", "bob@yahoo.co.jp"], ["bob-1@yahoo.fr", "bob@yahoo.fr"], ["bob-1@yahoo.de", "bob@yahoo.de"],
   ["jo.hndoe@gmail.com.", "johndoe@gmail.com"], ["johndoe@googlemail.com..", "johndoe@gmail.com"], ["ann@me.com.", "ann@icloud.com"],
 ];
 for (const [a, b] of same) ok(starterMailboxKey(a) && starterMailboxKey(a) === starterMailboxKey(b), `one inbox, two spellings: ${a} = ${b}`);
@@ -75,7 +75,7 @@ const apart = [
   ["jane.doe@example.com", "janedoe@example.com"], // dots count outside the providers that ignore them
   ["bob-shopping@example.com", "bob@example.com"],
   ["jane@gmail.com", "jane@yahoo.com"],
-  ["ann@icloud.com", "anne@icloud.com"],
+  ["ann@icloud.com", "anne@icloud.com"], ["a-b@yahoo.example.com", "a-c@yahoo.example.com"],
 ];
 for (const [a, b] of apart) ok(starterMailboxKey(a) !== starterMailboxKey(b), `control: two inboxes stay two: ${a} / ${b}`);
 ok(starterMailboxKey("not-an-email") === null && starterMailboxKey("") === null && starterMailboxKey({ toString: 1 }) === null, "a value that is not an email has no mailbox");
@@ -169,7 +169,7 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
     const g3 = createStarterGrants({ store: s3, secret: "s".repeat(32), now: () => T0, sweepEveryMs: 0 });
     const alias = [];
     for (let i = 0; i < 8; i++) alias.push(await g3.claim({ email: `signup${i}@someone.fastmail.com`, ip: `${[198, 203, 192, 100][i >> 1]}.${20 + (i >> 1)}.${10 + (i & 1)}.7` }));
-    ok(alias.slice(0, 2).every((x) => x.ok) && alias.slice(2).every((x) => !x.ok && x.reason === "domain"), `one inbox's subdomain addresses at a free mail provider take two grants, then "domain" (${alias.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+    ok(alias[0].ok && alias.slice(1).every((x) => !x.ok && x.reason === "mailbox"), `one inbox's subdomain addresses at a free mail provider take one grant (${alias.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
     const people = [];
     for (let i = 0; i < 3; i++) people.push(await g3.claim({ email: `person${i}@fastmail.com`, ip: `${[45, 46, 47][i]}.1.1.7` }));
     ok(people.every((x) => x.ok), "control: three people at the free mail domain itself are each granted, never counted together");

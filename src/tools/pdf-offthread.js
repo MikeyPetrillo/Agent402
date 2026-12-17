@@ -97,27 +97,34 @@ const inputsByCaller = new Map();
 export const pdfInputsHeld = () => inputsHeld;
 /** Run `fn(read)`, `read(load, maxBytes)` reading one input under the bounds above; what it held is given back when `fn` ends. */
 export async function withPdfInputs(fn, { waitMs = PDF_INPUTS_WAIT_MS } = {}) {
-  const who = poolCaller()[0]; // the caller's own key
+  const who = poolCaller(); // every key the caller carries: its wallet and its address each hold a share
   let mine = 0;
   const move = (d) => {
     mine += d; inputsHeld += d;
-    const n = (inputsByCaller.get(who) || 0) + d;
-    if (n > 0) inputsByCaller.set(who, n); else inputsByCaller.delete(who);
+    for (const k of who) { const n = (inputsByCaller.get(k) || 0) + d; if (n > 0) inputsByCaller.set(k, n); else inputsByCaller.delete(k); }
     if (d < 0) inputsMoved();
   };
   const tooLarge = () => Object.assign(new Error(`The documents together are over ${PDF_INPUTS_MAX_BYTES / 1048576} MB, the most one call reads; send fewer or smaller ones`), { statusCode: 413 });
+  const roomOf = async (most) => {
+    const all = () => inputsHeld + most <= PDF_INPUTS_HELD_MAX_BYTES, own = () => who.every((k) => (inputsByCaller.get(k) || 0) + most <= PDF_INPUTS_HELD_MAX_BYTES / 2);
+    // The room is taken in the turn it is found (`take` runs inside the look).
+    let took = false;
+    if (!(await roomFor(() => { if (took) return true; if (!all() || !own()) return false; took = true; move(most); return true; }, waitMs))) throw own() ? busy() : busyOwn();
+  };
   const read = async (load, maxBytes) => {
     const room = PDF_INPUTS_MAX_BYTES - mine;
     if (room <= 0) throw tooLarge();
     const most = Math.min(maxBytes, room);
-    const all = () => inputsHeld + most <= PDF_INPUTS_HELD_MAX_BYTES, own = () => (inputsByCaller.get(who) || 0) + most <= PDF_INPUTS_HELD_MAX_BYTES / 2;
-    // The room is taken in the turn it is found (`take` runs inside the look).
-    let took = false;
-    if (!(await roomFor(() => { if (took) return true; if (!all() || !own()) return false; took = true; move(most); return true; }, waitMs))) throw own() ? busy() : busyOwn();
+    await roomOf(most);
     let buffer = null;
     try { buffer = await load(); } finally { move((buffer?.length || 0) - most); }
     if (mine > PDF_INPUTS_MAX_BYTES) throw tooLarge();
     return buffer;
+  };
+  /** Count bytes the call holds already (an inline image), or `bytes` more or fewer once an input was decoded. */
+  read.hold = async (bytes) => {
+    if (mine + bytes > PDF_INPUTS_MAX_BYTES) throw tooLarge();
+    if (bytes > 0) await roomOf(bytes); else if (bytes < 0) move(bytes);
   };
   try { return await fn(read); } finally { move(-mine); }
 }

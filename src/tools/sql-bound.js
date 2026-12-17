@@ -33,7 +33,8 @@ const plainType = (t) => PLAIN_TYPE.test(ownName(t.names));
 const INT4_EDGE = 2147483647;
 const INT2_EDGES = new Set([-32768, 32767]);
 const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
-const NO_END = /^\s*[+-]?(?:inf(?:inity)?|nan)\s*$/i;
+// Infinity, NaN and allballs as a word anywhere in the text: a date's reading skips the punctuation around one.
+const NO_END = /(?:^|[^a-z])(?:inf(?:inity)?|nan|allballs)(?:[^a-z]|$)/i;
 // Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
 const DAY_END_DIGITS = /^\s*(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?\s*$/;
 // Digits alone that a date column reads as a year past 9999: the year, then mmdd or .ddd.
@@ -70,7 +71,7 @@ function textNumber(text) {
   if (NO_END.test(text) || DAY_END_DIGITS.test(text) || LATE_YEAR_DIGITS.test(text)) return NaN;
   if (NUMBER_TEXT.test(text)) return Number(text);
   const t = text.trim().replace(/\s+/g, " ");
-  if (!/\d/.test(t)) return /^allballs$/i.test(t) ? NaN : undefined;
+  if (!/\d/.test(t)) return undefined;
   if (INTERVAL.test(t) || LETTER_CODE.test(t)) return undefined;
   const dated = DATED.exec(t);
   // Midnight of a dated time is an ordinary end; the end of the day (24:00, :60) is not.
@@ -143,6 +144,8 @@ function columnOf(node, table) {
   return mine ? f.at(-1) : null;
 }
 
+/** Does a range from `lo` to `hi` (numbers, or undefined) leave out some value of the smallest integer type? */
+const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
 const rangeEnd = (v) => isValue(v) && !booleans(v).length && !reachesEnd(v);
@@ -154,7 +157,7 @@ function rangeSide(node, table) {
   const flipped = isValue(n.lexpr), [col, value] = flipped ? [n.rexpr, n.lexpr] : [n.lexpr, n.rexpr];
   const column = rangesOn(col, table);
   if (!column || !rangeEnd(value)) return null;
-  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper" };
+  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper", at: numberOf(value) };
 }
 
 /** Does a condition prove that a write to `table` leaves rows out? */
@@ -169,9 +172,11 @@ function bounds(node, table) {
     const ends = new Map();
     for (const a of n.args) {
       const side = rangeSide(a, table);
-      if (side) ends.set(side.column, (ends.get(side.column) ?? new Set()).add(side.end));
+      if (!side) continue;
+      const e = ends.get(side.column) ?? ends.set(side.column, { lower: [], upper: [] }).get(side.column);
+      e[side.end].push(side.at);
     }
-    return [...ends.values()].some((e) => e.size === 2);
+    return [...ends.values()].some((e) => e.lower.some((lo) => e.upper.some((hi) => insideInt2(lo, hi))));
   }
   if (type === "NullTest") return n.nulltesttype === "IS_NULL" && own(n.arg);
   if (type !== "A_Expr") return false;
@@ -179,7 +184,7 @@ function bounds(node, table) {
   const op = ownName(n.name), l = n.lexpr, r = n.rexpr, items = r?.List?.items;
   if (n.kind === "AEXPR_IN") return op === "=" && own(l) && items.every(isValue) && new Set(items.flatMap((v) => booleans(v))).size < 2;
   if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || castArray(r) || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
-  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd);
+  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd) && insideInt2(...items.map(numberOf));
   if (n.kind === "AEXPR_LIKE" || n.kind === "AEXPR_ILIKE") return /^~~\*?$/.test(op) && own(l) && /^_*[^_%]/.test(r.A_Const?.sval?.sval ?? "");
   if (n.kind !== "AEXPR_OP") return false;
   const [col, value] = isValue(l) ? [r, l] : [l, r];

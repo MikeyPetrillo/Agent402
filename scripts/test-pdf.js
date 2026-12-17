@@ -184,6 +184,19 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const small = await Promise.all(Array.from({ length: 40 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 2; i++) await read(async () => { await new Promise((r) => setTimeout(r, 5)); return { length: 1024 }; }, 20 * MB); return "ok"; })));
   if (small.some((x) => x !== "ok")) fail("forty small merges at once are all served");
   if ((await Promise.all(calls)).some((x) => x !== "ok") || pdfInputsHeld() !== 0) fail("the bytes are given back when the calls end");
+  // Bytes the call holds already are counted, and every key its caller carries.
+  let seen = 0;
+  const heldBig = await refusal(withPdfInputs(async (read) => { await read.hold(60 * MB); seen = pdfInputsHeld(); await read.hold(50 * MB); }));
+  if (seen !== 60 * MB || heldBig?.statusCode !== 413 || pdfInputsHeld() !== 0) fail("bytes a call holds already count against its bound");
+  const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+  const as = (wallet, fn) => runAsCallerOf({ headers: { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "eip155:8453", scheme: "exact" }, payload: { authorization: { from: wallet } } })).toString("base64") }, ip: "198.51.100.9" }, fn);
+  let free; const until = new Promise((r) => { free = r; });
+  const full = (w) => as(w, () => withPdfInputs(async (read) => { for (let i = 0; i < 5; i++) await read(async () => doc(20), 20 * MB); await until; }));
+  const two = [full(`0x${"a1".repeat(20)}`), full(`0x${"a2".repeat(20)}`)];
+  await new Promise((r) => setTimeout(r, 50));
+  const third = await refusal(as(`0x${"a3".repeat(20)}`, () => withPdfInputs((read) => read(async () => doc(1), 20 * MB), { waitMs: 50 })));
+  if (third?.statusCode !== 503) fail(`a third wallet on one address finds its address's share taken (${third?.statusCode})`);
+  free(); await Promise.all(two);
   const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
   if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");
   console.log("multi-document inputs ✓ (413 over the call's bound, 503 over the caller's share, given back)");

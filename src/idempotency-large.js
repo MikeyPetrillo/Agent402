@@ -269,7 +269,10 @@ export function withLargeAnswers(store, {
         const close = () => { if (!open) return; open = false; hold.release(); file?.close().catch(() => {}); };
         try {
           file = await privateOpenAsync(join(dir, name));
-          if ((await file.stat()).size !== bytes || (await digestOfFile(file, bytes)) !== ref.sha256) { close(); counts.missing++; return other; }
+          // Read against its digest once: the file is this process's own and private.
+          const kept = files.get(name);
+          const whole = (await file.stat()).size === bytes && (await (kept.digest ||= digestOfFile(file, bytes))) === ref.sha256;
+          if (!whole) { close(); counts.missing++; return other; }
           counts.read++;
           const handle = largeFileOf(file, bytes, ref.fields, hold.pace());
           onOpen(close);

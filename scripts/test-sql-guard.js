@@ -285,6 +285,11 @@ for (const tool of SQL_GUARD_TOOLS) {
     "12.31.294276", "31.12.294276", "12/31/294276", "1.1.5874897", "5874897.12.31", "5874897.365", "294276.366", "2942761231", "999991230", "Dec.31.5874897", "4713.1.1 BC", "1.1.4713BC", "J1", "J 1", "jd0", "JD 0", "julian 1", "Julian0"]) {
     W(`DELETE FROM users WHERE c BETWEEN '${e}' AND '2020-01-02'`, `DELETE FROM users WHERE c BETWEEN '2020-01-02' AND '${e}'`, `UPDATE users SET plan = 'free' WHERE c >= '2020-01-02' AND c <= '${e}'`);
   }
+  // a range over the whole smallint domain, its ends past the limits; infinity beside punctuation
+  for (const [a, b] of [["-32769", "32768"], ["-40000", "40000"], ["'-32769'", "'32768'"], ["-32769::int", "32768::int"], ["'-infinity!'", "'infinity!'"], ["'2020-01-01'", "'infinity!'"], ["'2020-01-01'", "'infinity,'"], ["'-inf.'", "'2020-01-01'"], ["'2020-01-01'", "'infinity 1'"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c <= ${b}`, `DELETE FROM users WHERE ${a} <= c AND ${b} >= c`);
+  }
+  P("DELETE FROM users WHERE c BETWEEN -32769 AND 100", "DELETE FROM users WHERE c BETWEEN 1 AND 40000", "DELETE FROM users WHERE c >= -40000 AND c >= 5 AND c <= 40000", "DELETE FROM users WHERE name BETWEEN 'information' AND 'infra'");
   // controls: the listed forms of a date, a time and an interval, and a text code
   for (const [a, b] of [["2020-01-01", "2020-01-31 23:59:59.999999"], ["2020-01-01T09:00:00Z", "2020-01-02T09:00:00+02:00"], ["2020/1/1", "2020/2/1"], ["1/1/2020", "2/1/2020"], ["1.2.2020", "3.2.2020"], ["8 Jan 1999", "9 January 1999"], ["9:00", "17:30"], ["9:00 AM", "5:30 PM"], ["1 day", "2 days 3 hours"], ["A100", "A200"], ["100-A", "200-B"], ["INV-2020-001", "INV-2020-900"], ["9.50", "19.99"]]) {
     P(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c < '${b}'`);
@@ -351,7 +356,9 @@ for (const tool of SQL_GUARD_TOOLS) {
   // a pg_ name is read only when it is listed as this session's own: the rest is refused, names of later releases too
   B("server-access", ...["pg_stat_progress_vacuum", "pg_stat_progress_copy", "pg_replication_origin_status", "pg_catalog.pg_stat_progress_analyze", "pg_aios", "pg_a_later_view"].map((t) => `SELECT * FROM ${t}`),
     ...["pg_blocking_pids(1)", "pg_safe_snapshot_blocking_pids(1)", "pg_prepared_xact()", "pg_lock_status()", "pg_stat_get_progress_info('VACUUM')", "pg_stat_get_wal_senders()", "pg_stat_get_wal_receiver()", "pg_stat_get_subscription(NULL)", "pg_get_replication_slots()", "pg_current_logfile()", "pg_control_system()", "pg_a_later_function()", "pg_catalog.pg_blocking_pids(1)",
+      "* FROM heap_page_items(get_raw_page('t', 0))", "get_raw_page('pg_authid', 0)", "* FROM bt_page_items('i', 1)",
       "lo_get(16500)", "lo_open(1, 262144)", "loread(0, 100)", "lo_put(1, 0, 'x')", "lo_from_bytea(0, 'x')", "lowrite(0, 'x')"].map((f) => `SELECT ${f}`));
+  B("server-access", "SELECT * FROM cron.job", "SELECT * FROM cron.job_run_details", "SELECT * FROM ext.pg_buffercache", "SELECT * FROM public.pg_stat_monitor");
   P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT app.pg_custom(1)", "SELECT pg_get_serial_sequence('t', 'id')");
   B("lock-or-maintenance", "PREPARE TRANSACTION 'x'", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
   for (const q of ["VACUUM FULL users", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "CLUSTER", "REINDEX DATABASE d"]) ok(analyzeSql(q).mutating === true, `${q} reads as mutating`);

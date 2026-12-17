@@ -595,6 +595,8 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     // Every record's state as this process last wrote or swept it, without its
     // result: the live count and the timed prune read this, never the directory.
     const known = new Map(); // id -> state
+    // `refused`: the run's payment was refused (401, 402, 429), so nothing can be owed on it.
+    const stateOf = (meta) => ({ ...meta, error: undefined, refused: meta.status === "failed" && !meta.payment && [401, 402, 429].includes(Number(meta.error?.httpStatus)) });
     const FILE_RECORDS_MAX = num(limits.maxRecords, 5000);
     const unlinkRecord = (id) => {
       known.delete(id);
@@ -624,7 +626,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       let text;
       try { text = JSON.stringify(rec); } catch { return false; }
       try { privateWriteAtomic(recPath(rec.taskId), text); } catch { return false; } // private to this user, never through a link (src/private-file.js)
-      known.set(rec.taskId, { ...writeMeta(rec, Buffer.byteLength(text)), error: undefined });
+      known.set(rec.taskId, stateOf(writeMeta(rec, Buffer.byteLength(text))));
       return true;
     }
 
@@ -685,7 +687,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
           Object.assign(rec, orphanWords(undefined));
           if (write(rec)) orphans.push(rec.taskId);
           orphaned++;
-        } else known.set(id, { ...meta, error: undefined });
+        } else known.set(id, stateOf(meta));
       }
       if (orphaned || pruned) log(`[${label}] boot sweep: ${orphaned} interrupted run(s) resolved as failed, ${pruned} expired task(s) pruned`);
       if (orphans.length) orphansChecked = checkOrphans(orphans);
@@ -708,15 +710,15 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     }
     const pruneTimer = setInterval(pruneExpired, 60_000);
     pruneTimer.unref?.();
-    /** Room for one more record: past FILE_RECORDS_MAX the oldest failed ones
-     *  with no payment booked go first. A completed, working or owed record
+    /** Room for one more record: past FILE_RECORDS_MAX the oldest ones
+     *  whose payment was refused go first. Any other record
      *  never goes before its life ends, so a store full of those refuses. */
     function makeRoom() {
       if (known.size < FILE_RECORDS_MAX) return true;
       pruneExpired();
       for (const [id, rec] of known) {
         if (known.size < FILE_RECORDS_MAX) return true;
-        if ((rec.status === "failed" || rec.status === "cancelled") && !rec.payment) { forgetResultSize(id); unlinkRecord(id); }
+        if (rec.refused) { forgetResultSize(id); unlinkRecord(id); }
       }
       return known.size < FILE_RECORDS_MAX;
     }

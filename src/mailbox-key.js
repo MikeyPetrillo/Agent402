@@ -8,7 +8,7 @@ const GMAIL = new Set(["gmail.com", "googlemail.com"]);
 /** The canonical mailbox of `email` (lowercased), or "" for no address. */
 export function mailboxKey(email) {
   // Compatibility forms (a full-width letter) and a domain's trailing dots reach the same inbox.
-  const s = String(email ?? "").normalize("NFKC").trim().toLowerCase().replace(/(?<!\.)\.+$/, "");
+  const s = String(email ?? "").normalize("NFKC").replace(/\u3002/g, ".").trim().toLowerCase().replace(/(?<!\.)\.+$/, "");
   const at = s.lastIndexOf("@");
   if (at <= 0 || at === s.length - 1) return s;
   let local = s.slice(0, at);
