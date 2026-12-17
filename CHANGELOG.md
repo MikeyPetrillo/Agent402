@@ -53,7 +53,7 @@ Listings:
 - Seller text that asks for a top place or gives the reader a role is left
   out of the index.
 - Listings for video, image, chat, scraping, transcription, wallet balance
-  and stablecoin peg tools open with what the tool does, in plain words.
+  and stablecoin peg tools open with what the tool does.
 - Tool search matches what you mean as well as the words you use, and gives
   the same ranking on every search surface. When no tool does a task, search
   says so and marks any tool it still lists as a weak match.
