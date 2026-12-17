@@ -2999,8 +2999,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
         return { ok: true, transaction: b.receipt?.reference || null };
       };
-      const where = () => `${req.method} ${req.path} ${String(req.body?.model ?? "").slice(0, 100)}`;
-      const settleFirst = { due: () => cutRuns.due(cutKey, price, where()), settle: () => (taking ||= settlePull({ before: true }).catch((e) => {
+      const settleFirst = { due: () => cutRuns.due(cutKey, price), settle: () => (taking ||= settlePull({ before: true }).catch((e) => {
         // Sent or not is unknown: never sent again, and the credential stays spent.
         console.error(`[mpp-tempo] settlement before the run threw (${req.method} ${req.path}): ${String(e?.message || e).slice(0, 200)}`);
         settleReplay();
@@ -3031,8 +3030,8 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // A run settled first is none of these: its answer goes out as it is,
         // the credential spent (its failure is booked as owed, server.js).
         if (cutKey && res.statusCode >= 500 && taken?.ok !== false) {
-          if (!taken && runEndsAt - now() <= CUT_AT_WINDOW_MS) { await cutRuns.cut(cutKey, price, where()); onCutRun(req); }
-          else await cutRuns.failed(cutKey, taken ? price : null, where());
+          if (!taken && runEndsAt - now() <= CUT_AT_WINDOW_MS) { await cutRuns.cut(cutKey, price); onCutRun(req); }
+          else if (taken) await cutRuns.failed(cutKey, price);
         }
         restore();
         replay();
@@ -3064,7 +3063,6 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       const out = taken || await settlePull();
       restore();
       if (!out.ok) { bufferedCalls = []; return void sendMppProblem(res, out.problem); }
-      cutRuns.served(where());
       try {
         replay();
       } catch (err) {

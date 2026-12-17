@@ -65,18 +65,22 @@ const ok = async (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else a
   await ok(await runs.due("c", 10) === true, "one count for every replica");
   // A failing model is not the buyer's doing.
   const f = createCutRuns({ now: () => t, limits: createMemoryLimits() });
-  for (let k = 0; k < 12; k++) await f.cut("d", 10, "m");
-  const before = await f.due("d", 10, "m");
-  await f.failed("d", 10, "m");
-  await ok(before === true && await f.due("d", 10, "m") === false, "one failure after a payment clears an account's cut runs");
-  for (let k = 0; k < 12; k++) await f.cut("d", 10, "m");
-  await f.failed("d", 10, "m");
-  await ok(await f.due("d", 10, "m") === true, "a second in the window clears one run only, so failures a buyer causes buy no second burst");
-  await f.failed("e", null, "m");
-  await ok(await f.due("d", 10, "m") === false && await f.due("d", 10, "n") === true, "while a model fails two accounts and serves nobody, nobody settles first for it; another model is judged as ever");
-  for (let k = 0; k < 12; k++) await f.cut("g", 10, "m");
-  f.served("m");
-  await ok(await f.due("g", 10, "m") === false && await f.due("d", 10, "m") === true, "runs cut meanwhile are nobody's, and one served call ends it");
+  for (let k = 0; k < 12; k++) await f.cut("d", 10);
+  const before = await f.due("d", 10);
+  await f.failed("d", 10);
+  await ok(before === true && await f.due("d", 10) === false, "one failure after a payment clears an account's cut runs");
+  for (let k = 0; k < 12; k++) await f.cut("d", 10);
+  await f.failed("d", 10);
+  await ok(await f.due("d", 10) === true, "a second in the window clears one run only, so failures a buyer causes buy no second burst");
+  // Twenty that end together after forty cut runs: one clears them, each other one its own price at most.
+  {
+    const lim = createMemoryLimits(), slow = new Proxy(lim, { get: (o, k) => (typeof o[k] === "function" ? async (...args) => { await sleep(1); const r = await o[k](...args); await sleep(1); return r; } : o[k]) });
+    const g = createCutRuns({ now: () => t, limits: slow });
+    for (let k = 0; k < 40; k++) await g.cut("h", 10);
+    await Promise.all(Array.from({ length: 20 }, () => g.failed("h", 10)));
+    let more = 0; while (more < 900 && !await g.due("h", 10)) { await lim.windowAdd("tempo-cut", "h", { windowMs: 900_000, member: `x${more}`, weight: 10, now: t }); more++; }
+    await ok(more >= 3 && more <= 19 + 3, `twenty failures at once allow ${more} more unpaid runs, never a full clear each`);
+  }
   await ok(await createCutRuns({ limits: { windowReadMany: async () => ({ ok: false }) } }).due("c", 10) === false, "a store that does not answer changes nothing");
 }
 
@@ -263,6 +267,24 @@ await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.ou
     for (let k = 0; k < 4; k++) { const ac = new AbortController(), t = setTimeout(() => ac.abort(), 1500); await rig.send(CHAT, await rig.credentialFor(w, CHAT), { signal: ac.signal }).catch(() => null); clearTimeout(t); await waitUntil(async () => (await rowsOf()).length > k, { deadlineMs: 10_000, stepMs: 100 }); }
     const rows = await rowsOf();
     await ok(rows.length === 4 && rows.filter(isRepeatHangup).length === 3, `four hang-ups on paid runs are four debts, the repeats held for review (${rows.map((q) => q.hangupReason).join(", ")})`);
+  }
+  // A payment whose runs all failed: two resends, then no more; and none once its refund went out.
+  for (const refunded of [false, true]) {
+    const w = await funded();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
+    const cred = await rig.credentialFor(w, CHAT), first = await rig.send(CHAT, cred), tx = first.json?.transaction;
+    const rowOf = async () => ((await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || []).find((q) => q.evidence === tx);
+    await waitUntil(async () => (await rowOf())?.status === "owed", { deadlineMs: 10_000, stepMs: 50 });
+    const again = [];
+    if (refunded) {
+      const upd = await fetch(`${rig.url}/__operator/refunds/update`, { method: "POST", headers: { "X-Operator-Token": rig.operatorToken, "content-type": "application/json" }, body: JSON.stringify({ id: (await rowOf()).id, action: "paid", tx: `0x${"ab".repeat(32)}` }) });
+      await ok(upd.status === 200, `the refund is marked paid (${upd.status})`);
+    } else for (let k = 0; k < 2; k++) { again.push((await rig.send(CHAT, cred)).status); await waitUntil(async () => (await rowOf())?.status === "owed", { deadlineMs: 10_000, stepMs: 50 }); }
+    rig.st.llmStatus = 0;
+    const c = rig.st.completions, last = await rig.send(CHAT, cred), row = await rowOf();
+    await ok(last.status === 402 && rig.st.completions === c && rig.outcomesOf(w).settled === 1 && last.json?.error === (refunded ? "payment_refunded" : "resend_limit_reached") && row?.status === (refunded ? "paid" : "owed") && again.every((q) => q >= 500),
+      refunded ? `a resend after the refund went out runs nothing (${last.status} ${last.json?.error}, row ${row?.status})` : `two resends that fail, then no more, and the debt stands (${again.join(", ")}, ${last.status} ${last.json?.error}, row ${row?.status})`);
   }
   // An outage: the first failure after a payment puts the account back to paying after the work.
   {

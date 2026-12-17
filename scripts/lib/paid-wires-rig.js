@@ -456,6 +456,6 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       logs: [{ address: String(r.currency).toLowerCase(), topics: [TRANSFER_WITH_MEMO_TOPIC, pad(from), pad(r.recipient), memo], data: "0x" + BigInt(r.amount).toString(16).padStart(64, "0") }],
     });
   };
-  return { pushTransfer, Challenge, Credential, child: srv.child, url, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
+  return { pushTransfer, Challenge, Credential, child: srv.child, url, operatorToken, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
 }
 export const tallyOf = (rs) => rs.reduce((m, r) => (m[r.status] = (m[r.status] || 0) + 1, m), {});
