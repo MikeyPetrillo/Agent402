@@ -1908,8 +1908,8 @@ holds it.
 | `BNB_PAYMENT_TOKENS` | The dollar token offered on BNB Chain: u or usd1 (no default); read the issuer's terms first. |  | `src/bnb-rail.js`, `src/changelog.js` |
 | `BNB_RAIL` | on offers x402 exact payments on BNB Chain (eip155:56), once the facilitator that settles it lists the chain; any other value is off. |  | `src/bnb-rail.js`, `src/payments.js` |
 | `BOARD_SLOT_HOURS_TEST` | Test suites only: the UTC hours the seller boards rebuild at, so a suite can keep a slot away from its own run; ignored in production and when malformed. |  | `src/board-refresh-slots.js` |
-| `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/tools/search.js` |
-| `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/tools/llm-context-kit.js`, `src/tools/search.js` |
+| `BRAVE_ANSWERS_API_KEY` | Brave answers API key (a credential, set on the host). |  | `src/server.js`, `src/tools/search.js` |
+| `BRAVE_API_KEY` | Key for the web search tools (a credential, set on the host). |  | `src/selfcheck.js`, `src/server.js`, `src/tools/llm-context-kit.js` and 1 more |
 | `BUYER_ORIGIN_SOURCES` | Where paying buyers came from (src/buyer-origin.js): a JSON array of sources (capped at MAX_SOURCES), each {label, hosts, userAgents}, read at boot; a paid sale whose Referer or Origin host or User-Agent matches a source keeps only that label (else checker, for a User-Agent that says it checks services, or direct) for the operator's count at /__operator/sales-by-origin.json. Unset or malformed: nothing is read or kept. Labels and hosts live only on the host. |  | `src/buyer-origin.js`, `src/changelog.js` |
 | `BUYER_REFUSAL_WINDOW_MS` | Buyer refusal window, in milliseconds. |  | `src/tool-failure-monitor.js` |
 | `CERTSPOTTER_API_KEY` | Key for the second Certificate Transparency search behind cert-transparency (a credential, set on the host); unset, that leg is off and the first search answers alone. Its reads are held to 100 an hour per process. |  | `src/tools/network-kit2.js` |
