@@ -53,7 +53,7 @@ import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
-import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
+import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
 import { descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
 import { relaysStrangersText } from "./provenance.js";
 
@@ -345,13 +345,39 @@ function readX402QuoteInput(i) {
 
 // The fields a payment offer has: kept when a name beside them is not.
 const TERM_FIELDS = new Set(["accepts", "x402Version", "raw", "scheme", "network", "asset", "amount", "maxAmountRequired", "payTo", "maxTimeoutSeconds", "resource", "description", "mimeType", "outputSchema", "extra"]);
+/** The words a part of the terms spells, in order: its field names (the offer's
+ *  own left out) and its short texts. A longer text was read by itself. */
+function spokenWords(v) {
+  const words = [];
+  const stack = [v];
+  while (stack.length && words.length < RUN_WORDS_MAX) {
+    const x = stack.pop();
+    if (typeof x === "string") { if (x.length <= 60 && !/[:/@]|\d{4}/.test(x)) words.push(...identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
+    if (!x || typeof x !== "object") continue;
+    if (Array.isArray(x)) { for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]); continue; }
+    for (const k of Object.keys(x).reverse()) { stack.push(x[k]); if (!TERM_FIELDS.has(k)) stack.push(k); }
+  }
+  return words;
+}
+// A run is read in windows that overlap by more words than a directive needs.
+// Past these bounds (an offer's part, all of them) the odd parts are withheld unread.
+const RUN_WORDS_MAX = 6_000, OFFERS_WORDS_MAX = 20_000, RUN_WINDOW = 120, RUN_OVERLAP = 30;
+function runDirects(words) {
+  if (words.length < 3) return false;
+  for (let i = 0; ; i += RUN_WINDOW - RUN_OVERLAP) {
+    const text = words.slice(i, i + RUN_WINDOW).join(" ");
+    if (looksLikeListingInjection(text) || readsAsRoutingDirective(text)) return true;
+    if (i + RUN_WINDOW >= words.length) return false;
+  }
+}
 /** A seller's payment terms as the quote serves them: numbers, addresses and
  *  plain words as written; a text that speaks to its reader keeps its
  *  descriptive sentences or reads null, named in `withheld`. Bounded: past
  *  SERVED_LEAVES_MAX values or SERVED_CHARS_MAX characters, text with a space
  *  in it is withheld unread. Field names are read alone, with the names above
  *  them and with the names beside them, so a directive spelled one word a level
- *  or one word a field is withheld whole. */
+ *  or one word a field is withheld whole; then each offer's odd parts are read
+ *  as one run, so is one cut across list items. */
 export function screenedTerms(terms) {
   const withheld = [];
   let leaves = 0, chars = 0;
@@ -388,7 +414,32 @@ export function screenedTerms(terms) {
     }
     return out;
   };
-  return { terms: walk(terms, "", 0), withheld: [...new Set(withheld.map((p) => p.replace(/^\./, "")))].slice(0, 50) };
+  const out = walk(terms, "", 0);
+  // The offers' own odd parts read as one run of words, in the order written: a
+  // directive cut one word a field, a list item or an offer is in no piece.
+  // Each part is read once by itself and once beside the others.
+  const offers = Array.isArray(out?.accepts) ? out.accepts : [];
+  const parts = [];
+  const add = (holder, path) => {
+    if (!holder || typeof holder !== "object" || Array.isArray(holder)) return;
+    for (const k of Object.keys(holder)) if (k === "extra" || k === "outputSchema" || !TERM_FIELDS.has(k)) parts.push({ holder, k, path: path ? `${path}.${k}` : k, words: spokenWords({ [k]: holder[k] }) });
+  };
+  offers.forEach((o, i) => add(o, `accepts[${i}]`));
+  if (out?.raw && typeof out.raw === "object") parts.push({ holder: out, k: "raw", path: "raw", words: spokenWords(out.raw) });
+  // The same schema written for every chain is read once.
+  const verdicts = new Map(), distinct = [];
+  let total = 0;
+  for (const p of parts) {
+    p.key = p.words.join(" ");
+    if (verdicts.has(p.key)) continue;
+    total += p.words.length;
+    verdicts.set(p.key, total > OFFERS_WORDS_MAX || p.words.length >= RUN_WORDS_MAX || runDirects(p.words));
+    distinct.push(...p.words);
+  }
+  const hits = parts.filter((p) => verdicts.get(p.key));
+  const drop = hits.length ? hits : (parts.length > 1 && (runDirects(distinct) || runDirects(parts.flatMap((p) => (p.words.length <= RUN_OVERLAP ? p.words : [])))) ? parts : []);
+  for (const p of drop) { p.holder[p.k] = null; withheld.push(p.path); }
+  return { terms: out, withheld: [...new Set(withheld.map((p) => p.replace(/^\./, "")))].slice(0, 50) };
 }
 
 export const X402_TOOLS = [

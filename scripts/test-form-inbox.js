@@ -29,7 +29,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createPrivateKey, createPublicKey } from "node:crypto";
 import { join } from "node:path";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -795,6 +795,28 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
     ["phrase, one other word between every two", { a: `so ${w.join(" the ")} ok` }, { a: `so ${P} ok` }],
     ["characters past U+FFFF before the parts", { a: "\u{1F600}\u{1F600} card 4111 1111 \u{1F600}", b: "\u{1D4D0} 1111 1111 \u{1F600}" }, { a: `\u{1F600}\u{1F600} card ${C} \u{1F600}`, b: `\u{1D4D0} ${C} \u{1F600}` }],
   ];
+  // A real keypair (the seed, then its public key) and 64 bytes that are none,
+  // in two halves and in pieces, with separators and words between.
+  const pairSeed = createHash("sha256").update("split keypair").digest();
+  const pub = createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), pairSeed]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32);
+  const pair = b58(Buffer.concat([pairSeed, pub]));
+  for (const sep of [", ", " / ", " and then ", "; the rest is ", " + "]) {
+    for (const cut of [30, 43, 44, 45, 60]) cases.push([`base58 keypair cut at ${cut}, joined by ${JSON.stringify(sep)}`, { a: `my key ${pair.slice(0, cut)}${sep}${pair.slice(cut)} ok` }, { a: `my key ${K}${sep}${K} ok` }]);
+    cases.push([`base58 key, two uneven halves joined by ${JSON.stringify(sep)}`, { a: `${sk.slice(0, 40)}${sep}${sk.slice(40)}` }, { a: `${K}${sep}${K}` }]);
+  }
+  cases.push(["base58 keypair in four pieces with commas", { a: pair.match(/.{1,22}/g).join(", ") }, { a: pair.match(/.{1,22}/g).map(() => K).join(", ") }]);
+  // What people write that looks like a part of one: addresses, ids, orders, long words.
+  const addr = (n) => b58(createHash("sha256").update(`address ${n}`).digest());
+  const id = (n, len) => b58(createHash("sha512").update(`id ${n}`).digest()).slice(0, len);
+  const keptOnes = [
+    ...Array.from({ length: 12 }, (_, i) => `Sent from ${addr(i)} to ${addr(i + 20)} yesterday.`),
+    `My wallet is ${addr(50)}, please refund there.`, `Wallets: ${addr(51)}, ${addr(52)} and ${addr(53)}`, `Old address ${addr(54)} / new address ${addr(55)}`,
+    `Orders ${id(1, 22)}, ${id(2, 22)}, ${id(3, 22)}, ${id(4, 22)} have not arrived.`, `Tracking ${id(5, 24)} and ${id(6, 24)}`, `Refs: ${id(7, 28)}, ${id(8, 28)}, ${id(9, 28)}`,
+    "Order 1Z999AA10123456784, then 1Z999AA10123456795 and 9400111899223197428490.", "We need a counterrevolutionaries poster and an uncharacteristicness essay, then characteristicness.",
+    "Donaudampfschifffahrtsgesellschaft und Rechtsschutzversicherungsgesellschaften", "Invoice INV-2026-000123456789, PO 4500012345, SKU ABCDEFGHJKMNPQRSTUVW", `Contract ${addr(60)} on Solana, token ${id(10, 20)}`,
+  ];
+  const masked = keptOnes.filter((t) => screen({ a: t }).fields.a !== t);
+  ok(masked.length === 0, `control: addresses, order and tracking numbers, ids and long words in one field are kept (${keptOnes.length}; masked: ${masked.slice(0, 3).join(" | ") || "none"})`);
   const got = cases.map(([label, body, want]) => { let r = null; try { r = screen(body).fields; } catch { /* a refusal is a miss */ } return [label, JSON.stringify(r) === JSON.stringify(want), r]; });
   ok(got.every((g) => g[1]), `a split value is masked whatever text stands beside its parts, and only the parts are (${cases.length}; wrong: ${got.filter((g) => !g[1]).map((g) => `${g[0]} ${JSON.stringify(g[2])}`).join(" | ") || "none"})`);
 

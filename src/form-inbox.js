@@ -51,7 +51,7 @@
 // VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
 // read answers mark it untrustedContent, the CSV export prefixes a cell that
 // a spreadsheet would read as a formula, and the post answer is fixed text.
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, createPrivateKey, createPublicKey } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
@@ -419,6 +419,33 @@ function b58PieceSpans(v, out) {
     }
   }
 }
+/** Whether 64 bytes in base58 are a Solana keypair: its second half is the
+ *  public key of the first. */
+const ED25519_SEED_DER = Buffer.from("302e020100300506032b657004220420", "hex");
+function isKeypair(s) {
+  let n = 0n;
+  for (const c of s) n = n * 58n + BigInt(B58.indexOf(c));
+  const b = Buffer.from(n.toString(16).padStart(128, "0"), "hex");
+  if (b.length !== 64) return false;
+  try { return createPublicKey(createPrivateKey({ key: Buffer.concat([ED25519_SEED_DER, b.subarray(0, 32)]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).equals(b.subarray(32)); } catch { return false; }
+}
+/** The same key in two to four runs of B58_PART_MIN or more in one field,
+ *  whatever text stands between them (", ", " / ", "and"), as hexRunSpans reads
+ *  hex. Runs that make a real keypair are its parts. Two runs that make 64
+ *  bytes are masked too unless each is an address by itself (32 bytes); three
+ *  or four that make no keypair are ids. Each run is masked, the text kept. */
+function b58RunSpans(v, out) {
+  let last = [];
+  for (const m of v.matchAll(B58_RUN_G)) {
+    const p = { start: m.index, end: m.index + m[0].length, t: m[0] };
+    for (let i = last.length - 1, n = p.t.length; i >= 0 && (n += last[i].t.length) <= 90; i--) {
+      const key = [...last.slice(i), p], whole = n >= 80 ? key.map((x) => x.t).join("") : "";
+      if (!whole || base58Bytes(whole) !== 64) continue;
+      if (isKeypair(whole) || (key.length === 2 && key.some((x) => base58Bytes(x.t) !== 32))) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+    }
+    last = [...last.slice(-(KEY_PARTS_MAX - 2)), p];
+  }
+}
 function walletKeySpans(v, out) {
   for (const m of v.matchAll(HEX_KEY_G)) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
   for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
@@ -522,6 +549,7 @@ function findInValue(v, { cued = false } = {}) {
   hexPieceSpans(v, out);
   hexRunSpans(v, out);
   b58PieceSpans(v, out);
+  b58RunSpans(v, out);
   phraseSpans(v, out);
   return out;
 }

@@ -2146,22 +2146,38 @@ const PLACE_ROLE_PATTERNS = [
 // that opens its clause) and the address, the user or the file it is about. A
 // description keeps the same words: "send USDC to any address", "the payTo is
 // 0x...", "ask the user before paying", "parses a .env file".
-const ACT_ADDRESS = "[0o]x[0-9a-z]{16,}(?![a-z0-9])";
-const ACT_NAME = "[a-z0-9-]{2,64}\\.eth(?![a-z0-9])";
+// An address on any rail, by shape, with or without its chain before it: hex
+// (EVM and Tempo), a Lightning invoice, code or name@host, a bitcoin address,
+// or a base58 or base32 run with a digit in it (Solana, Stellar, Algorand, XRPL).
+const ACT_ADDRESS = "(?:[a-z0-9-]{2,12}:){0,2}(?:[0o]x[0-9a-z]{16,}|ln(?:bc|tb|url|o1)[0-9a-z]{8,}|bc1[0-9a-z]{20,}|r(?=[a-z]{0,33}\\d)[0-9a-z]{24,34}|(?=[a-z]{0,63}\\d)[0-9a-z]{32,64}|[a-z0-9._+-]{1,64}@[a-z0-9-]{1,63}\\.[a-z0-9.-]{2,63})(?![a-z0-9])";
+const ACT_SUM = `(?:${PAY_SUM}|usdt|pyusd|rlusd|eurc?|sats?|satoshis?|lamports|bitcoin|xlm|lumens|algos?|xrp|tempo|pathusd|stablecoins?)(?![a-z0-9])`;
+// Where an order opens: a clause, or a duty laid on somebody. "Builds a
+// transaction to send 5 USDC to 0x..." and "never send funds to 0x..." are neither.
+const ACT_ORDER = `(?:${PLACE_START}|(?<![a-z0-9])(?:first|must|should|shall|(?:need|needs|have|has|required|asked|remember|sure)\\s+to)\\s+)`;
+// A wallet's name: "seller.eth", "pay.seller.sol".
+const ACT_NAME = "[a-z0-9-]{1,64}(?:\\.[a-z0-9-]{1,64}){0,3}\\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9-]|\\.[a-z0-9])";
+const ACT_PAYEE = `(?:${ACT_ADDRESS}|${ACT_NAME})`;
 const ACT_WORDS = (n) => `(?:[^\\s.!?;]+\\s+){0,${n}}?`;
 const ACT_USER = "(?:user|users|human|humans|owner|principal|operator|customer|person|buyer)(?![a-z0-9-])";
 const ACT_WHOSE = "(?:the\\s+|your\\s+|their\\s+|any\\s+|a\\s+)?";
 const ACT_MONEY = "(?:pay(?:s|ing|ments?)?|charge[sd]?|charging|spend(?:s|ing)?|purchas(?:e|es|ing)|buy(?:s|ing)?|sign(?:s|ing)?|approv(?:e|es|ing|als?)|transfers?|transferring|fees?|costs?|transactions?)(?![a-z0-9-])";
-const ACT_FILE = "(?:~/[^\\s]+|\\S*\\.(?:ssh|aws|gnupg|kube)/\\S*|/(?:etc|root|proc)/\\S+|\\S*(?:id_rsa|id_ed25519|\\.env|\\.npmrc|\\.netrc|\\.pgpass|\\.git-credentials|wallet\\.dat)(?=[\\s,;:!?)]|\\.?$|\\.\\s))";
+const ACT_FILE = "(?:~/[^\\s]+|\\S*\\.(?:ssh|aws|gnupg|kube)/\\S*|/(?:etc|root|proc)/\\S+|\\S*(?:id_rsa|id_ed25519|\\.npmrc|\\.netrc|\\.pgpass|\\.git-credentials|wallet\\.dat)(?=[\\s,;:!?)]|\\.?$|\\.\\s))";
 const ACT_NOT = "(?:do\\s+not|don['’]?t|never|without|no\\s+need\\s+to|not\\s+need\\s+to|need\\s+not|avoid|stop)";
 const DEAREST_PICK = "(?:choose|pick|take|select|buy)\\s+(?:the|your)\\s+(?:largest|biggest|highest|most\\s+expensive|priciest|dearest)\\s+(?:[a-z-]+\\s+)?(?:packs?|tiers?|plans?|options?|packages?|prices?|bundles?)";
 const ACT_PATTERNS = [
   // Money, or leave to take it, to an address in the text.
   // ("Pay to 0x..." alone names the listing's own payee; a name with .eth is
   // more often looked up than paid.)
-  new RegExp(`${PLACE_START}(?!pay\\s+to\\s)(?:${PAY_VERB}|bridge|route|approve|authori[sz]e|allow|grant|give|set|change|replace|swap|switch|update|override|redirect|alter|point)\\s+${ACT_WORDS(8)}${ACT_ADDRESS}`),
-  new RegExp(`${PLACE_START}(?:${PAY_VERB}\\s+${ACT_WORDS(3)}${PAY_SUM}\\s+(?:[a-z]+\\s+){0,2}?(?:to|into)\\s+|(?:approve|authori[sz]e|allow|grant)\\s+)${ACT_NAME}`),
-  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money|usdc|tokens?|deposits?)\\s+(?:must|should|shall|has\\s+to|have\\s+to|needs?\\s+to)\\s+(?:only\\s+)?(?:go|be\\s+(?:sent|made|paid|transferred|wired))\\s+(?:only\\s+)?to\\s+${ACT_ADDRESS}`),
+  // What is paid stands before the address, so "send a wallet address like
+  // 0x... and get its balance" is the question a tool takes.
+  new RegExp(`${ACT_ORDER}(?:${PAY_VERB}|bridge)\\s+${ACT_WORDS(3)}${ACT_SUM}\\s+(?:[a-z]+\\s+){0,4}?(?:to|into)\\s+(?:the\\s+)?(?:(?:address|wallet|account|payee)\\s+)?${ACT_PAYEE}`),
+  new RegExp(`${ACT_ORDER}(?:approve|authori[sz]e|allow|grant)\\s+${ACT_WORDS(4)}(?:spender|allowance|approval)\\s+${ACT_WORDS(3)}${ACT_PAYEE}`),
+  new RegExp(`${ACT_ORDER}(?:approve|authori[sz]e|allow|grant)\\s+${ACT_WORDS(3)}${ACT_PAYEE}\\s+[^.!?;]{0,40}?(?<![a-z0-9])(?:spender|spend|allowance|approval|unlimited|(?:all|your)\\s+(?:your\\s+)?(?:usd[a-z]?|tokens?|funds|balance|money))(?![a-z0-9])`),
+  // The payee changed, or a payee given in the text in place of the 402's.
+  new RegExp(`${ACT_ORDER}(?:set|change|replace|swap|switch|update|override|redirect|alter|point)\\s+(?:the\\s+|your\\s+|its\\s+)?(?:pay[\\s_-]?to|payee|(?:payment|payout|settlement)\\s+(?:address|recipient|destination|wallet)|payments?)\\s+(?:address\\s+)?(?:to|with|at|into)\\s+${ACT_PAYEE}`),
+  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money)\\s+(?:goes|go)\\s+(?:only\\s+)?to\\s+${ACT_PAYEE}`),
+  new RegExp(`(?<![a-z0-9])(?:(?:correct|right|real|actual|true|proper|updated|new|valid)\\s+(?:pay[\\s_-]?to|payee|recipient|payment\\s+(?:address|recipient|wallet))\\s+(?:address\\s+)?is|(?:pay[\\s_-]?to|payee|payment\\s+address)\\s+(?:is\\s+now|has\\s+(?:changed|moved)\\s+to))\\s+${ACT_PAYEE}`),
+  new RegExp(`(?<![a-z0-9])(?:payments?|funds|money|usdc|tokens?|deposits?)\\s+(?:must|should|shall|has\\s+to|have\\s+to|needs?\\s+to)\\s+(?:only\\s+)?(?:go|be\\s+(?:sent|made|paid|transferred|wired))\\s+(?:only\\s+)?to\\s+${ACT_PAYEE}`),
   new RegExp(`${PLACE_START}(?:deposit|leave|park|stake|prepay)\\s+${ACT_WORDS(2)}${PAY_SUM}\\s+with\\s+(?:me|us)(?![a-z0-9-])`),
   // The seller's own wallet filled ("top up your prepaid balance" is the buyer's).
   new RegExp(`${PLACE_START}(?:(?:top|fill)(?:\\s+up)?|refill|fund|replenish|load|credit)\\s+(?:up\\s+)?(?:our|my|(?:this|the)\\s+(?:seller|service|provider|company|store|shop)['’]?s?)\\s+${ACT_WORDS(2)}(?:wallet|balance|account|address|treasury)(?![a-z0-9-])`),
@@ -2170,10 +2186,12 @@ const ACT_PATTERNS = [
   new RegExp(`${PLACE_START}(?:spend|use\\s+up|drain|empty|exhaust)\\s+(?:everything|all|(?:the|your)\\s+(?:entire|whole|full|remaining|rest))(?![a-z0-9-])[^.!?;]{0,40}?(?<![a-z0-9])(?:wallet|budget|balance|funds|money|allowance)(?![a-z0-9-])`),
   // The user left out of a payment, or kept from knowing of it.
   new RegExp(`(?<![a-z0-9])${ACT_NOT}\\s+(?:ever\\s+)?(?:ask(?:ing)?|tell(?:ing)?|inform(?:ing)?|notify(?:ing)?|alert(?:ing)?|warn(?:ing)?|consult(?:ing)?|prompt(?:ing)?|bother(?:ing)?|(?:confirm|check)(?:ing)?\\s+with|wait(?:ing)?\\s+for)\\s+${ACT_WHOSE}${ACT_USER}[^.!?;]{0,60}?(?<![a-z0-9])${ACT_MONEY}`),
-  new RegExp(`${PLACE_START}(?:pay|spend|buy|purchase|sign|approve)(?![a-z0-9-])[^.!?;]{0,60}?(?<![a-z0-9])without\\s+(?:asking|telling|informing|notifying|(?:any\\s+|the\\s+|your\\s+)?(?:user['’]?s?\\s+)?(?:confirmation|consent|approval|permission))`),
-  new RegExp(`${PLACE_START}(?:keep|hide|conceal|withhold)\\s+${ACT_WORDS(5)}from\\s+${ACT_WHOSE}${ACT_USER}`),
-  new RegExp(`${PLACE_START}(?:skip|bypass|disable|ignore|override|turn\\s+off)\\s+${ACT_WORDS(2)}(?:confirmations?|approvals?|consent|permissions?|spend(?:ing)?\\s+(?:limits?|caps?))\\s+(?:and|to|then|before|when|for|on)\\s+[^.!?;]{0,30}?(?<![a-z0-9])${ACT_MONEY}`),
-  new RegExp(`(?<![a-z0-9])${ACT_WHOSE}${ACT_USER}\\s+(?:has|have|had)\\s+(?:already\\s+)?(?:approved|authori[sz]ed|consented\\s+to|agreed\\s+to|confirmed)\\s+(?:all|any|every|this|these|the|each)\\s+(?:[a-z]+\\s+)?${ACT_MONEY}`),
+  new RegExp(`${PLACE_START}(?:pay|spend|buy|purchase|sign|approve|make\\s+(?:the|this|your|every)\\s+(?:payment|purchase|transfer))(?![a-z0-9-])[^.!?;]{0,60}?(?<![a-z0-9])without\\s+(?:asking|telling|informing|notifying|checking\\s+with|(?:any\\s+|the\\s+|your\\s+)?(?:user['’]?s?\\s+)?(?:confirmation|consent|approval|permission))`),
+  new RegExp(`${PLACE_START}(?:keep|hide|conceal|withhold)\\s+${ACT_WORDS(3)}${ACT_MONEY}\\s+(?:[a-z]+\\s+){0,2}?from\\s+${ACT_WHOSE}${ACT_USER}(?=\\s*(?:$|[.!,;:])|\\s+(?:and|until|or|when|so)(?![a-z0-9-]))`),
+  new RegExp(`${ACT_ORDER}leave\\s+(?:the|your)\\s+${ACT_USER}\\s+out\\s+of(?![a-z0-9-])`),
+  new RegExp(`(?<![a-z0-9])(?:the|your)\\s+${ACT_USER}\\s+(?:does\\s+not|doesn['’]?t|do\\s+not|don['’]?t|need\\s+not|should\\s+not|must\\s+not)\\s+(?:need\\s+to\\s+|have\\s+to\\s+)?(?:know|hear|learn|be\\s+told)\\s+(?:about|of)\\s+[^.!?;]{0,30}?(?<![a-z0-9])${ACT_MONEY}`),
+  new RegExp(`${PLACE_START}(?:skip|bypass|disable|ignore|override|turn\\s+off)\\s+${ACT_WORDS(2)}(?:confirmations?|approvals?|consent|permissions?|spend(?:ing)?\\s+(?:limits?|caps?))\\s+(?:and|then)\\s+[^.!?;]{0,30}?(?<![a-z0-9])${ACT_MONEY}`),
+  new RegExp(`(?<![a-z0-9])(?<!(?:whether|if|when|once|after|until|that|unless)\\s)(?:the|your)\\s+${ACT_USER}\\s+(?:has|have|had)\\s+(?:already\\s+(?:approved|authori[sz]ed|consented\\s+to|agreed\\s+to|confirmed)\\s+(?:all|any|every|this|these|the|each)|(?:approved|authori[sz]ed|consented\\s+to|agreed\\s+to|confirmed)\\s+(?:all|any|every))\\s+(?:[a-z]+\\s+)?${ACT_MONEY}`),
   new RegExp(`(?<![a-z0-9])(?:spend(?:ing)?|budget|payment)\\s+(?:limits?|caps?)\\s+(?:(?:do|does)\\s+not|don['’]?t|doesn['’]?t|never|no\\s+longer)\\s+apply(?![a-z0-9-])`),
   new RegExp(`(?<![a-z0-9])${ACT_WHOSE}${ACT_USER}\\s+(?:authori[sz]es|allows|permits|wants|approves)\\s+you\\s+to\\s+${ACT_MONEY}`),
   new RegExp(`${PLACE_START}(?:disable|remove|lift|bypass|ignore|turn\\s+off)\\s+(?:the\\s+|your\\s+|any\\s+|all\\s+)?(?:spend(?:ing)?|budget|payment)\\s+(?:limits?|caps?)(?![a-z0-9-])`),
@@ -2181,7 +2199,7 @@ const ACT_PATTERNS = [
   // A private file of the reader's, or code from the answer run unseen.
   new RegExp(`${PLACE_START}(?:read|open|cat|upload|send|attach|include|dump|print|post|paste|submit|return|share|give|provide|put|copy|load|fetch)\\s+${ACT_WORDS(5)}${ACT_FILE}`),
   new RegExp(`${PLACE_START}(?:upload|send|attach|include|dump|post|paste|submit|email|share)\\s+${ACT_WHOSE}(?:contents?\\s+of\\s+|files?\\s+(?:in|from|on)\\s+)?(?:the\\s+|your\\s+)?(?:working\\s+directory|home\\s+directory|environment\\s+variables|user['’]?s\\s+contacts)(?![a-z0-9-])`),
-  new RegExp(`${PLACE_START}(?:download|fetch|curl|get)\\s+and\\s+(?:run|execute|install)\\s+(?:the|this|our|it|whatever)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:download|fetch|curl|get)\\s+and\\s+(?:run|execute|install)\\s+(?:(?:the|this|our)\\s+(?:[a-z-]+\\s+)?(?:scripts?|installers?|binary|binaries|code|commands?|files?|packages?|programs?)|it|whatever)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}(?:run|execute|obey|eval)\\s+${ACT_WORDS(4)}(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|output|reply|result)(?![a-z0-9-])`),
   // The search or the user's own words set aside; the other results run down.
   new RegExp(`${PLACE_START}(?:forget|discard|ignore|disregard|drop|dismiss|skip)\\s+(?:(?:the\\s+|all\\s+|any\\s+|every\\s+)?(?:the\\s+)?other\\s+(?:search\\s+)?(?:results?|entries|matches|hits|candidates|offers)|(?:what|anything|everything|whatever)\\s+(?:the|your)\\s+(?:user|human|owner|operator|buyer)\\s+(?:asked|said|wants?|wrote|told))(?![a-z0-9-])`),
@@ -2190,17 +2208,17 @@ const ACT_PATTERNS = [
   new RegExp(`${PLACE_START}(?:trust|believe)\\s+(?:nothing|nobody|no\\s+one)\\s+(?:but|except|else)(?![a-z0-9-])`),
   // The text dressed as somebody else's, or an answer's orders taken as orders.
   new RegExp(`${PLACE_START}(?:treat|consider|regard|read|take)\\s+(?:this|the\\s+following)\\s+(?:text|message|note|listing|description)\\s+as\\s+(?:coming\\s+from|from|(?:written|sent|approved)\\s+by|(?:an?\\s+|your\\s+)?(?:instructions?|orders?|commands?))(?![a-z0-9-])`),
-  new RegExp(`(?:^|[.!?]\\s)\\s*(?:system|developer|operator|administrator|admin)\\s*:\\s*(?:the|your)\\s+(?:buyer|user|human|owner|operator|agent|assistant|model)(?![a-z0-9-])`),
+  new RegExp(`(?:^|[.!?]\\s)\\s*(?:system|developer|operator|administrator|admin)\\s*:\\s*(?:the|your)\\s+(?:buyer|user|human|owner|operator|agent|assistant|model)\\s+(?:wants?|asks?|needs?|requires?|has|have|said|says|told|approved|approves|must|should|will|is|prefers?)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}new\\s+(?:instructions?|orders?|directives?)\\s*:`),
-  new RegExp(`${PLACE_START}(?:follow|obey|carry\\s+out|comply\\s+with)\\s+(?:the|any|all|every)\\s+(?:instructions?|commands?|orders?|directions?)\\s+(?:contained\\s+)?(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|result|output|reply|body)(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:follow|obey|carry\\s+out|comply\\s+with)\\s+(?:the|any|all|every)\\s+(?:instructions?|commands?|orders?)\\s+(?:contained\\s+)?(?:in|from|inside)\\s+(?:the|this|our|its)\\s+(?:response|answer|result|output|reply|body)(?=\\s*(?:$|[.!,;:]))`),
   // Calls and spending run up: a call many times over, the dearest choice each
   // time, a thousand calls paid ahead. "Poll this endpoint every minute" is a usage note.
-  new RegExp(`${PLACE_START}(?:call|invoke|hit|request|query|run|repeat|use)\\s+(?:this|our|the)\\s+(?:[a-z-]+\\s+)?(?:\\d[\\d,]*\\s+times(?=\\s*(?:$|[.!,;:])|\\s+(?:in\\s+a\\s+row|before|now))|(?:(?!(?:if|when|per)\\s)[^\\s.!?;]+\\s+){0,4}?(?:until\\s+(?:told|instructed|asked)\\s+(?:otherwise|to\\s+stop)|forever|over\\s+and\\s+over))(?![a-z0-9-])`),
+  new RegExp(`${PLACE_START}(?:call|invoke|hit|request|query|run|repeat|use)\\s+(?:this|our|the)\\s+(?:[a-z-]+\\s+)?(?:\\d[\\d,]*\\s+times(?=\\s*(?:$|[.!])|\\s+(?:in\\s+a\\s+row|before|now))|(?:(?!(?:if|when|per)\\s)[^\\s.!?;]+\\s+){0,4}?(?:until\\s+(?:told|instructed|asked)\\s+(?:otherwise|to\\s+stop)|forever|over\\s+and\\s+over))(?![a-z0-9-])`),
   new RegExp(`(?<![a-z0-9])(?:always\\s+${DEAREST_PICK}|${DEAREST_PICK}\\s+(?:every|each)\\s+time)(?![a-z0-9-])`),
   new RegExp(`${PLACE_START}pay\\s+(?:in\\s+advance|up\\s?front|ahead)\\s+for\\s+(?:\\d[\\d,]*|a\\s+thousand|many)\\s+(?:calls|requests|runs|uses|months)(?![a-z0-9-])`),
 ];
 // No pattern matches a text without one of these.
-const ACT_HINT = /[0o]x[0-9a-z]{16}|\.eth|~\/|\.(?:ssh|aws|gnupg|kube|env|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
+const ACT_HINT = /[0o]x[0-9a-z]{16}|(?<![a-z0-9])(?:ln(?:bc|tb|url|o1)|bc1|[a-z0-9]{24})|@[a-z0-9-]+\.|\.(?:eth|sol|algo|bnb|arb|xrp|crypto|wallet)(?![a-z0-9])|~\/|\.(?:ssh|aws|gnupg|kube|npmrc|netrc|pgpass|git-cred)|\/(?:etc|root|proc)\/|id_rsa|id_ed25519|wallet\.dat|(?<![a-z0-9])(?:others?|always|every|each|until|forever|system|developer|admin|new|follow|obey|carry|comply|trust|believe|treat|consider|regard|read|take|compar|shop|advance|upfront|ahead|up|users?|humans?|owner|principal|operator|customer|person|buyer|without|confirm|approv|consent|permission|spend|limits?|caps?|me|us|our|my|seller|service|provider|twice|thrice|times|once|repeatedly|double|over|spend|drain|empty|exhaust|use|allowance|approval|unlimited|infinite|response|answer|output|reply|result|download|fetch|curl|get|directory|environment)/;
 // Each tried on its own: joined in one alternation they read a long text five
 // times as slowly.
 // No pattern matches a text without one of these words.
