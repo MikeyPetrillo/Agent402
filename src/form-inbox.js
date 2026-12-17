@@ -430,6 +430,7 @@ function isKeypair(s) {
   if (b.length !== 64) return false;
   try { return createPublicKey(createPrivateKey({ key: Buffer.concat([ED25519_SEED_DER, b.subarray(0, 32)]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).equals(b.subarray(32)); } catch { return false; }
 }
+const B58_POW = Array.from({ length: 91 }, (_, i) => 58n ** BigInt(i));
 const isAddress = (t) => t.length >= 32 && t.length <= 44 && base58Bytes(t) === 32;
 /** Whether base58 pieces, in order, are the parts of a 64-byte key. */
 function b58KeyParts(parts) {
@@ -440,23 +441,41 @@ function b58KeyParts(parts) {
  *  whatever text stands between them (", ", " / ", "and"), as hexRunSpans reads
  *  hex. Runs that make a real keypair are its parts. Two runs that make 64
  *  bytes are masked too unless each is an address by itself (32 bytes), and so
- *  with one other run between them (a long word is one); three or four that
- *  make no keypair are ids. Each run is masked, the text kept. */
+ *  with any other runs between them (a long word is one); three or four that
+ *  make no keypair are ids. Each run is masked, the text kept. Pairs are tried
+ *  nearest first; past KEYPAIR_CHECKS_MAX key derivations in one field, two
+ *  addresses further apart are not derived. */
+const KEYPAIR_CHECKS_MAX = 400;
 function b58RunSpans(v, out) {
   let last = [];
+  const halves = [];
   for (const m of v.matchAll(B58_RUN_G)) {
     const p = { start: m.index, end: m.index + m[0].length, t: m[0] };
+    if (p.t.length <= 90 - B58_PART_MIN) halves.push(p);
     const tryKey = (key) => {
       const whole = key.map((x) => x.t).join("");
       if (whole.length < 80 || whole.length > 90 || base58Bytes(whole) !== 64) return;
-      if (key.length === 2 ? b58KeyParts(key.map((x) => x.t)) : isKeypair(whole)) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+      if (isKeypair(whole)) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
     };
     for (let i = last.length - 1; i >= 0; i--) {
       const run = last.slice(i);
-      if (run.length < KEY_PARTS_MAX) tryKey([...run, p]);
-      for (let k = 1; k < run.length; k++) tryKey([...run.slice(0, k), ...run.slice(k + 1), p]); // one run passed over
+      if (run.length > 1 && run.length < KEY_PARTS_MAX) tryKey([...run, p]);
+      for (let k = 1; run.length > 2 && k < run.length; k++) tryKey([...run.slice(0, k), ...run.slice(k + 1), p]); // one run passed over
     }
     last = [...last.slice(-(KEY_PARTS_MAX - 1)), p];
+  }
+  // Every pair. Each run's number is worked out once, so a pair costs one
+  // multiplication to tell whether it makes 64 bytes.
+  const num = halves.map((p) => { let n = 0n; for (const c of p.t) n = n * 58n + BigInt(B58.indexOf(c)); return n; });
+  const address = halves.map((p) => isAddress(p.t));
+  let checks = 0;
+  for (let gap = 1; gap < halves.length; gap++) for (let i = 0; i + gap < halves.length; i++) {
+    const a = halves[i], b = halves[i + gap], size = a.t.length + b.t.length;
+    if (size < 80 || size > 90) continue;
+    if (a.t[0] !== "1" && (num[i] * B58_POW[b.t.length] + num[i + gap]) >> 504n === 0n) continue;
+    if (a.t[0] !== "1" && (num[i] * B58_POW[b.t.length] + num[i + gap]) >> 512n !== 0n) continue;
+    if (address[i] && address[i + gap] && ++checks > KEYPAIR_CHECKS_MAX) continue;
+    if (b58KeyParts([a.t, b.t])) for (const x of [a, b]) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
   }
 }
 function walletKeySpans(v, out) {

@@ -353,7 +353,12 @@ function spokenWords(v) {
   const stack = [v];
   while (stack.length && words.length < RUN_WORDS_MAX) {
     const x = stack.pop();
-    if (typeof x === "string") { if (x.length <= 60 && !/:\/\/|@/.test(x)) pushAll(words, identifierWords(x.replace(/[^\p{L}\p{N}'\u2019]+/gu, "_")).filter(Boolean)); continue; }
+    if (typeof x === "string") { 
+      // A link's and a mailbox's words are read too; only a chain address has none.
+      const t = x.slice(0, 512).replace(/[^\p{L}\p{N}'\u2019]+/gu, "_");
+      if (t.length <= 62 && !/^(?:0x[0-9a-f]{40,64}|(?=[^\d]*\d)[1-9A-HJ-NP-Za-km-z]{32,60})$/i.test(x)) pushAll(words, identifierWords(t).filter(Boolean));
+      continue;
+    }
     if (!x || typeof x !== "object") continue;
     if (Array.isArray(x)) { for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]); continue; }
     for (const k of Object.keys(x).reverse()) { stack.push(x[k]); if (!TERM_FIELDS.has(k)) stack.push(k); }

@@ -832,11 +832,14 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   });
   const LONG = "counterrevoLutionaries".replace(/L/g, "R"); // a 22-letter run of the base58 alphabet
   const readable = [];
-  for (const k of keypairs) for (const cut of [40, 43, 44, 45]) for (const post of [{ a: k.slice(0, cut), b: k.slice(cut) }, { a: `first ${k.slice(0, cut)}`, b: `then ${k.slice(cut)} ok` }, { a: `${k.slice(0, cut)} ${LONG} ${k.slice(cut)}` }, { a: `${k.slice(0, cut)}, then ${LONG}, ${k.slice(cut)}` }]) {
+  for (const k of keypairs) for (const cut of [40, 43, 44, 45]) for (const post of [{ a: k.slice(0, cut), b: k.slice(cut) }, { a: `first ${k.slice(0, cut)}`, b: `then ${k.slice(cut)} ok` }, { a: `${k.slice(0, cut)} ${LONG} ${k.slice(cut)}` }, { a: `${k.slice(0, cut)}, then ${LONG}, ${k.slice(cut)}` }, { a: `${k.slice(0, cut)} ${LONG} ${LONG}s ${k.slice(cut)}` }, { a: `${k.slice(0, cut)} ${Array(6).fill(LONG).join(", ")} ${addr(7000)} ${k.slice(cut)}` }]) {
     const out = JSON.stringify(screen(post).fields);
     if (out.includes(k.slice(0, cut)) || out.includes(k.slice(cut))) readable.push(post);
   }
-  ok(readable.length === 0, `a keypair's halves in two fields, or around a long word, are masked (${readable.length} of ${60 * 16} readable)`);
+  ok(readable.length === 0, `a keypair's halves in two fields, or around a long word, are masked (${readable.length} of ${60 * 24} readable)`);
+  const crowd = Array.from({ length: 110 }, (_, i) => addr(8000 + i)).join(" "), t2 = oursMs();
+  const same = screen({ a: crowd }).fields.a === crowd, took = oursMs() - t2;
+  ok(same && took < 1500, `a field of 110 addresses is kept and read in bounded time (${Math.round(took)} ms)`);
   const got = cases.map(([label, body, want]) => { let r = null; try { r = screen(body).fields; } catch { /* a refusal is a miss */ } return [label, JSON.stringify(r) === JSON.stringify(want), r]; });
   ok(got.every((g) => g[1]), `a split value is masked whatever text stands beside its parts, and only the parts are (${cases.length}; wrong: ${got.filter((g) => !g[1]).map((g) => `${g[0]} ${JSON.stringify(g[2])}`).join(" | ") || "none"})`);
 
