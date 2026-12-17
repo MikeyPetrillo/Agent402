@@ -475,7 +475,8 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   const port = server.address().port, hdr = { "content-type": "application/json", authorization: "Bearer a402_ck_largeanswerkey0000000000", "idempotency-key": "stall" };
   const call = (ip) => fetch(`http://127.0.0.1:${port}/api/big`, { method: "POST", headers: { ...hdr, "x-forwarded-for": ip }, body: '{"q":1}' });
   const socks = [];
-  const until = async (f) => { for (let k = 0; k < 400 && !f(); k++) await new Promise((r) => setTimeout(r, 25)); return f(); };
+  const { waitUntil } = await import("./lib/wait-until.js");
+  const until = async (f) => { await waitUntil(f, { deadlineMs: 20_000, stepMs: 25 }); return f(); };
   try {
     await (await call("198.51.100.1")).arrayBuffer();
     await until(() => st.largeAnswers().kept > 0);
