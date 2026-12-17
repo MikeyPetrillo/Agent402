@@ -18,7 +18,7 @@ import { proseHtml } from "./prose-html.js";
 export const REFUNDS_PATH = "/refunds";
 export const SUPPORT_PATH = "/support";
 
-const P = `font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 var(--sp-3h);`;
+const P = `font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);`;
 const LINK = `font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--control);padding-bottom:var(--sp-0h);`;
 const header = (crumbNav, h1, lede) => `
 <header style="border-bottom:1px solid var(--hairline);">
@@ -39,7 +39,7 @@ const section = (h, inner, links = []) => `
   </div>
 </section>`;
 const HELP_CSS = `@media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
-.hp-form{display:flex;gap:var(--sp-2);flex-wrap:wrap;max-width:820px;margin:0 0 var(--sp-3h);}
+.hp-form{display:flex;gap:var(--sp-2);flex-wrap:wrap;max-width:var(--measure);margin:0 0 var(--sp-3h);}
 .hp-form input{flex:1 1 320px;min-width:0;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);background:var(--card);color:var(--ink);}
 .hp-form label{flex:1 0 100%;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);}`;
 

@@ -333,8 +333,8 @@ html { overflow-x: clip; }
      trail to h1, h1 to lede, lede to the first section). */
   --container: 1180px;
   --gutter: var(--sp-6);
-  /* One reading measure in one unit: every prose block ends at the same x, whatever its type size. */
-  --measure: 44rem;
+  /* Prose takes its section's full width: the measure is the container's content width, so text ends where the cards and tables do. */
+  --measure: 70rem;
   --section-gap: var(--sp-8);
   --head-top: var(--sp-5);
   --crumb-gap: var(--sp-4);
@@ -530,17 +530,15 @@ body { transition: background-color var(--dur-fast) ease, color var(--dur-fast) 
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
-/* Line breaks (DESIGN.md "Wrap"): every text block, whatever its tag (a div or span
-   caption included), wraps with text-wrap-style: pretty, inherited from the body, so
-   no block ends on a lone word; headings, table cells and short labels balance their
-   lines, so a two-line title, label or cell splits evenly. The longhand leaves a nowrap label on one
-   line. The shorthand line first is for browsers without the longhand. */
-p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: pretty; }
-h1, h2, h3 { text-wrap: balance; }
+/* Line breaks (DESIGN.md "Wrap"): prose fills its line. A word moves down only when it does not fit, so no line
+   stops short beside empty space; site-chrome.js holds a lone last word to the word before it and changes nothing
+   else. Page titles and short labels balance, so a two-line title splits evenly. */
+p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: wrap; }
+h1 { text-wrap: balance; }
 /* No heading draws at line height normal (DESIGN.md "One h1 scale"): a heading a module leaves unset takes 1.25. */
 h1, h2, h3, h4 { line-height: 1.25; }
-body { text-wrap-style: pretty; }
-h1, h2, h3, h4, h5, h6, dt, th, td, label, legend, summary, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="label"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
+body { text-wrap-style: auto; }
+h1, th, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
    reading measure instead of a narrow pixel cap beside empty space; a short
    label, chip or link never breaks inside itself; a row of links or tags wraps
@@ -552,6 +550,8 @@ body { overflow-wrap: break-word; }
    default is a different face on each system, so a line holding a code name would break differently on each. */
 :where(code, kbd, samp) { font-family: var(--font-mono); }
 .ml-measure { max-width: var(--measure); }
+/* Long-form pages (terms, privacy, blog posts) sit in the same column as every other page. */
+.tm-wrap.tm-wrap, .pv-wrap.pv-wrap, .bp-wrap.bp-wrap { max-width: var(--container); }
 /* One reading measure for prose (DESIGN.md "Wrap"): a paragraph or list that flows in a section, a lede and a
    FAQ answer end at --measure, the same x for every type size. A paragraph that is a cell of a row or a card
    (its parent lays it out) keeps its cell's width. */

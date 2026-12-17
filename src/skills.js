@@ -3044,7 +3044,7 @@ ${sepRowCss(".sk-buy-unit", 8, { balance: true })}
 .sk-wf li::before { content:counter(step); position:absolute; left:14px; top:10px; width:26px; height:26px; background:var(--panel); color:var(--accent-lit); font-family:var(--font-mono); font-weight:700; font-size:var(--fs-sm); display:flex; align-items:center; justify-content:center; }
 /* A step is one or two sentences: on a phone it is balanced and its number sits closer to the edge, so a tool name, its
    marking or its argument never sits alone on the last line. */
-@media (max-width:600px){ .sk-wf li { text-wrap:balance; text-wrap-style:balance; padding:var(--sp-2) var(--sp-2) var(--sp-2) calc(var(--sp-6) + var(--sp-2)); } .sk-wf li::before { left:var(--sp-1); } }
+@media (max-width:600px){ .sk-wf li {   padding:var(--sp-2) var(--sp-2) var(--sp-2) calc(var(--sp-6) + var(--sp-2)); } .sk-wf li::before { left:var(--sp-1); } }
 `;
 
 

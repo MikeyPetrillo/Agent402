@@ -147,7 +147,8 @@ try {
     ok(CallToolResultSchema.safeParse(view).success && view.content[0].text.length > 2 && !Object.hasOwn(view.content[0], STORED_TEXT_OF), `${label}: this tree's own tasks/get answers the text, without the marker`);
   }
   const bare = { ...shapes[0][1], content: [{ type: "text", [STORED_TEXT_OF]: "" }] };
-  ok(!CallToolResultSchema.safeParse(JSON.parse(JSON.stringify(baseTasks.detailedTask(recOf(bare)).result))).success, "control: a stored block with no text is refused by the client's schema on the base build");
+  // Read as stored, never through the base build: a base that knows the marker writes the text back before it answers.
+  ok(!CallToolResultSchema.safeParse(JSON.parse(JSON.stringify(bare))).success, "control: a stored block with no text is refused by the client's schema");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

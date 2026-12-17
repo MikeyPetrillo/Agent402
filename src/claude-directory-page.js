@@ -30,7 +30,7 @@ export { CLAUDE_DIRECTORY_DOCS_PATH };
 export const CLAUDE_DIRECTORY_DOCS_ROBOTS = "noindex, follow";
 
 const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-3);color:var(--ink);"';
-const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:760px;"';
+const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:var(--measure);"';
 const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 const TH = 'style="text-align:left;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);font-weight:500;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline);"';
@@ -57,18 +57,18 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   const models = rows.filter((r) => r.modelBacked).map((r) => r.name);
   const capMax = usd(creditsBalanceMaxCents() / 100);
   const help = COMPANY_MAILBOXES.operator;
-  const table = `<div style="overflow-x:auto;max-width:760px;"><table style="border-collapse:collapse;width:100%;margin:0 0 var(--sp-3h);">
+  const table = `<div style="overflow-x:auto;max-width:var(--measure);"><table style="border-collapse:collapse;width:100%;margin:0 0 var(--sp-3h);">
     <thead><tr><th scope="col" ${TH}>Tool</th><th scope="col" ${TH}>What it does</th><th scope="col" ${TH}>Price per call</th></tr></thead>
     <tbody>${rows.map((r) => `<tr><td ${TD}>${code(r.name)}</td><td ${TD}>${esc(r.title)}${r.modelBacked ? " (AI model)" : ""}</td><td ${TD}>${esc(r.price)}</td></tr>`).join("")}</tbody>
   </table></div>`;
   const body = `
-<div class="wrap ml-col" style="padding-top:var(--sp-6);max-width:860px;">
+<div class="wrap ml-col" style="padding-top:var(--sp-6);max-width:var(--measure);">
   <h1 class="ml-h1">Using Agent402 in Claude</h1>
   <p ${P}>Live weather, PDFs, web pages, transcripts, US Treasury yields, exchange rates and SEC filings as tools Claude can call, each one named for its job. Live data comes straight from its source, with the time it was read. Paid tools draw on your prepaid Agent402 credits under a daily cap you set when you sign in.</p>
 
   <h2 ${H2} id="connect">Connect and sign in</h2>
   <p ${P}>In Claude's connector settings, add a custom connector with the address ${code(connector)}. Claude then opens the Agent402 sign-in page:</p>
-  <ol style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:760px;">
+  <ol style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:var(--measure);">
     <li ${LI}>Enter your email. A six-digit code is sent to it.</li>
     <li ${LI}>Enter the code.</li>
     <li ${LI}>Pick the credits balance this app pays from, or buy one there by ${esc(creditsPayPhrase({ noCrypto: true }))}.</li>
@@ -77,7 +77,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   <p ${P}>Claude gets permission to spend from that balance under the cap, and credits.balance shows it the balance and today's spend. It never receives your credits key.</p>
 
   <h2 ${H2} id="credits">Credits and the daily cap</h2>
-  <ul style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:760px;">
+  <ul style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:var(--measure);">
     <li ${LI}>Credits are a prepaid balance, bought by ${esc(creditsPayPhrase({ noCrypto: true }))} at ${link("/credits", "agent402.tools/credits")} ${esc(creditsUsePhrase())}.</li>
     <li ${LI}>Each paid call is debited at its listed price only when it succeeds, and each answer says what it charged.</li>
     <li ${LI}>The app cannot spend more than its cap in one day, or more than the balance holds. A call that would pass either is refused and nothing is charged to your credits.</li>

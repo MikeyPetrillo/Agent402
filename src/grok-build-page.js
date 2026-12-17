@@ -43,11 +43,11 @@ export const grokBuildHostedJson = (hostedUrl) => `{ "mcpServers": { "agent402":
 
 export const GROK_BUILD_CSS = `
 .cu-wrap{max-width:980px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
-.cu-notice{color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:760px;}
+.cu-notice{color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:var(--measure);}
 .cu-lead{color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);}
 .cu-sec{margin-bottom:var(--sp-6);}
 .cu-h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);}
-.cu-p{color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:760px;}
+.cu-p{color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:var(--measure);}
 .cu-list{list-style:none;padding:0;margin:0;}
 .cu-li{color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);}
 .cu-a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);}

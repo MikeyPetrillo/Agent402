@@ -72,7 +72,7 @@ export const REPORTS_CSS = `
   .samples-list a{color:var(--ink);text-decoration:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @media (max-width:600px){.samples-list a{white-space:normal}}.samples-list a:hover{color:var(--accent)}.samples-list b{font-weight:600}
   .hero{padding:var(--sp-8) 0 var(--sp-4h)}.hero h1 em{font-style:normal;color:var(--faint)}
-  .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:var(--measure);margin:var(--sp-4) 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}.lede>span{display:block}.lede-a{text-wrap:balance}
+  .lede{font-size:var(--fs-lg);line-height:1.5;color:var(--muted);max-width:var(--measure);margin:var(--sp-4) 0 0;font-weight:300}.lede b{color:var(--ink);font-weight:500}.lede>span{display:block}.lede-a{}
   .products{margin-top:var(--sp-2)}
   /* Two columns of one-line samples only where each line has the room; one column below. */
   @media (max-width:1023px){.samples-list{grid-template-columns:minmax(0,1fr)}}
@@ -106,7 +106,7 @@ export const REPORTS_CSS = `
   .trust{display:flex;gap:var(--sp-4h);flex-wrap:wrap;color:var(--muted);font-size:var(--fs-md);margin-top:var(--sp-4)}
   .trust span{display:inline-flex;gap:var(--sp-2);align-items:center;white-space:nowrap}
   .mon-offer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3) var(--sp-4h);margin-top:var(--sp-4h);padding:var(--sp-3h) var(--sp-4h);border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}
-  .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);text-wrap:balance}
+  .mon-offer p{flex:1 1 380px;margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted);}
   .note-items{display:block;text-wrap:balance}.note-items>span{white-space:nowrap}${sepRowCss(".note-items", 8, { balance: true })}@media (max-width:600px){.note-items>span{display:block;white-space:normal;margin:0;padding-left:0}.note-items>span::before{content:none}.note-items>span>a.ml-tap{display:inline-flex;align-items:center;min-height:24px;padding-block:0;margin-block:0}}.mon-offer b{color:var(--ink);font-weight:600}.dot{width:5px;height:5px;border-radius:50%;background:var(--accent)}
   .report{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-6) var(--sp-7);margin-top:var(--sp-5)}
   .report h1{font-weight:800;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.02em;margin:0 0 var(--sp-1);color:var(--ink)}.report h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-6) 0 var(--sp-2);color:var(--ink)}.report h3{font-weight:600;font-size:var(--fs-lg);margin:var(--sp-4h) 0 var(--sp-1);color:var(--ink)}

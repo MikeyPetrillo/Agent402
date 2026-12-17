@@ -9,6 +9,12 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-16
 
+### 2026-12-16 (Text fills its line)
+Site:
+- Paragraphs, lists and table text fill the full page width: a word moves to
+  the next line only when it does not fit. The 2026-12-15 change to line wraps
+  had left many lines ending early.
+
 ### 2026-12-16 (Final review fixes)
 API:
 - A compressed request body to `/v1/metered` is refused with 415, as on the
