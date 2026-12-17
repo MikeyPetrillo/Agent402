@@ -320,7 +320,7 @@ lower counts; no count may exceed main's copy).
   with a pixel to spare, and the page is measured once `<html data-wrap-passes="done">` says the
   site-chrome.js passes have finished (a page that never says so fails at the page deadline).
 - **Prose fills its line**: a word moves to the next line only when it does not fit (`text-wrap: wrap`).
-  Page titles, section headings (`h1`, `h2`), column heads, buttons, chips and kickers balance. Nothing
+  Page titles (`h1`), column heads, buttons, chips and kickers balance. Nothing
   narrows a block to lift its last line.
 - **No lone last word**: `assets/js/site-chrome.js` holds one last word to the word before it, and keeps the
   hold only when it mends the block. A short last line of two words or more is ordinary prose.

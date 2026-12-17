@@ -532,13 +532,13 @@ html, body { margin: 0; padding: 0; }
 body { background: var(--paper); font-family: var(--font-body); color: var(--ink); -webkit-font-smoothing: antialiased; }
 /* Line breaks (DESIGN.md "Wrap"): prose fills its line. A word moves down only when it does not fit, so no line
    stops short beside empty space; site-chrome.js holds a lone last word to the word before it and changes nothing
-   else. Headings and short labels balance, so a two-line title splits evenly. */
+   else. Page titles and short labels balance, so a two-line title splits evenly. */
 p, li, dd, blockquote, figcaption, td, .lead, .tp-lead, .ml-lead { text-wrap: wrap; }
-h1, h2 { text-wrap: balance; }
+h1 { text-wrap: balance; }
 /* No heading draws at line height normal (DESIGN.md "One h1 scale"): a heading a module leaves unset takes 1.25. */
 h1, h2, h3, h4 { line-height: 1.25; }
 body { text-wrap-style: auto; }
-h1, h2, th, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
+h1, th, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
    reading measure instead of a narrow pixel cap beside empty space; a short
    label, chip or link never breaks inside itself; a row of links or tags wraps

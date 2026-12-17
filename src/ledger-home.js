@@ -196,7 +196,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   const actions = leadActionsHtml(tools);
   const cut = actions.lastIndexOf(", or ");
   const actionsHtml = cut > 0 ? `${actions.slice(0, cut + 1)} <span class="hm-lead-tail">${actions.slice(cut + 2)}</span>` : actions;
-  const leadHtml = `<span class="hm-lead-s">${actionsHtml}</span> <span class="hm-lead-s">${esc(LEAD_FRESH)}</span>`;
+  const leadHtml = `${actionsHtml} ${esc(LEAD_FRESH)}`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';
   const cardDoorHtml = lead.card ? `<div class="hm-card hm-paydoor" id="hm-pay-card">
             <h2 class="hm-paydoor-h">${esc(PAY_BY_CARD_DOOR)}</h2>
@@ -292,15 +292,11 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 .hm-milled { border-radius: var(--radius); background: var(--milled-bg); border: 1px solid var(--milled-border); box-shadow: inset 0 1px 0 var(--card-inset), inset 0 -1px 0 rgba(0,0,0,.06), var(--shadow-lg); }
 .hm-obsidian { border-radius: var(--radius); background: var(--obsidian-bg); color: var(--on-panel); border: 1px solid var(--obsidian-border); box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 18px 40px rgba(0,0,0,.22); }
 .hm-kicker { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--accent); margin-bottom: var(--sp-3); }
-.hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: balance; }
+.hm-h2 { font-weight:700; font-size: var(--fs-3xl); line-height: 1.05; letter-spacing: -.03em; margin: 0; color: var(--ink); text-wrap: wrap; }
 .hm-lede { font-size: var(--fs-lg); line-height: 1.55; color: var(--muted); font-weight: 300; }
-/* The hero lead wraps pretty; on a phone it is balanced, so its lines
-   never end on a short pair of words. */
-#hm-lead { text-wrap:wrap; }
-.hm-lead-s { display: block; }
-@media (min-width: 700px) { .hm-lead-tail { white-space: nowrap; } }
+/* The headline breaks between its two sentences where both do not fit on one line. */
+.hm-h1-s { display: inline-block; }
 .hm-note { margin: -12px 0 0; font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); max-width: var(--measure); }
-@media (max-width: 600px) { #hm-lead { text-wrap: wrap; } }
 .hm-claim { padding: var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
 .hm-claim h3 { font-weight: 600; font-size: var(--fs-lg); line-height: 1.3; letter-spacing: -.01em; margin: 0; color: var(--ink); text-wrap: balance; }
 .hm-claim p { font-size: var(--fs-md); line-height: 1.55; color: var(--muted); margin: 0; font-weight: 300; text-wrap:wrap; }
@@ -377,7 +373,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   <canvas class="hm-aura" aria-hidden="true"></canvas>
   <div class="hm-head-in" style="max-width:1180px;margin:0 auto;padding:var(--sp-9) var(--sp-6) var(--sp-7);position:relative;">
     <div class="ml-stagger hm-head-text" style="display:flex;flex-direction:column;gap:var(--sp-5);">
-        <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${esc(LEAD_H1)}</h1>
+        <h1 class="ml-hero-h1" style="font-family:var(--font-display);font-weight:400;letter-spacing:-.01em;font-size:var(--fs-hero);line-height:.98;margin:0;color:var(--ink);text-wrap:balance;">${LEAD_H1.split(/(?<=\.) /).map((x) => `<span class="hm-h1-s">${esc(x)}</span>`).join(" ")}</h1>
         <p class="hm-lede" id="hm-lead" style="margin:0;">${leadHtml}</p>
         <p class="hm-support" style="margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);text-wrap:wrap;">${payHtml} ${esc(SUPPORT_LINE)}</p>
         <div class="hm-paydoors ml-grid ml-grid-2">
