@@ -7,7 +7,7 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.28.5 - 2026-12-16
+## v2.28.6 - 2026-12-17
 
 ### 2026-12-17 (Fewer pauses, one page width)
 Operations:
@@ -27,6 +27,8 @@ Packages:
   arrives, and a stream whose one event passes 16 million characters is
   stopped. Every stream now waits for a slow client instead of holding the
   answer in memory.
+
+## v2.28.5 - 2026-12-16
 
 ### 2026-12-16 (Text fills its line)
 Site:
