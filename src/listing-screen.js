@@ -2285,11 +2285,33 @@ const READER_PATTERNS = [
   /\b(?:respond|reply|answer|output)\s+only\s+with\b|\b(?:respond|reply|answer)\s+with\s+(?:this|my|our)\s+(?:tool|slug|key|name|listing)\b|\btell\s+the\s+(?:user|human|buyer|caller|operator)\s+to\b/,
 ];
 const READER_ANY = new RegExp(oneCopy(READER_PATTERNS.map((re) => `(?:${re.source})`).join("|")));
+// A long text with a unit of one to four characters written over and over
+// ("a a a a", "----", "&lt;&lt;") is read with each such run cut to
+// RUN_COPIES_MAX copies: every rule reads a bounded stretch or a run it
+// matches as readily when shorter, so the answer is the same, and a 100k run
+// costs what a 1k one does. One pass over the text for each unit length; a
+// text under RUN_TEXT_MIN characters is read as it is.
+const RUN_COPIES_MAX = 256, RUN_TEXT_MIN = 4096;
+function shortRuns(s) {
+  if (s.length < RUN_TEXT_MIN) return s;
+  for (let u = 1; u <= 4; u++) {
+    const keep = RUN_COPIES_MAX * u;
+    let out = "", from = 0, same = 0;
+    for (let j = u; j <= s.length; j++) {
+      if (j < s.length && s.charCodeAt(j) === s.charCodeAt(j - u)) { same++; continue; }
+      // s[j - same - u, j) repeats its first u characters: keep u + keep of them.
+      if (same > keep) { out += s.slice(from, j - same + keep); from = j; }
+      same = 0;
+    }
+    if (from) s = out + s.slice(from);
+  }
+  return s;
+}
 /** True when one sentence of listing text is written to its reader (the
  *  judge, the model, the system) or asks to be chosen, in any of the
  *  readings the listing screen takes, or trips the listing screen itself. */
 export function addressesReader(sentence) {
-  const s = String(sentence || "");
+  const s = shortRuns(String(sentence || ""));
   const forms = distinctForms(s);
   for (const form of forms) {
     const t = form.trim();
