@@ -65,7 +65,7 @@
             return;
           }
           if (j._status === 409 && j.priceUsd) { btn.setAttribute("data-price", String(j.priceUsd)); btn.textContent = "Run it for " + j.price; }
-          say(said, j.error || "It could not be run. Nothing was charged.", true);
+          say(said, j.error || "It could not be run. Nothing was taken from your balance.", true);
           if (j._status === 401) { var a = el("a", "Sign in"); a.href = "/credits/account?do=" + encodeURIComponent(btn.getAttribute("data-run")); said.appendChild(document.createTextNode(" ")); said.appendChild(a); }
         }).catch(function () { btn.removeAttribute("aria-disabled"); say(said, "The connection dropped. Press again to get this run's answer; it is charged once at most.", true); });
       });

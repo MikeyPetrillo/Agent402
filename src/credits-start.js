@@ -158,9 +158,9 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
   async function run({ choice, keyId, shownUsd, pressId, ip, signal = null }) {
     const c = choices().find((x) => x.id === choice);
     const refuse = (status, error, more = {}) => ({ status, body: { error, ...more } });
-    if (!c) return refuse(404, "That example is not offered right now. Nothing was charged.");
-    if (!PRESS_ID_RE.test(String(pressId || ""))) return refuse(400, "That press could not be read. Reload the page and try again. Nothing was charged.");
-    if (!(Number(shownUsd) >= c.priceUsd - 1e-9)) return refuse(409, `The price is now ${c.price}. Nothing was charged. Press again to run it at that price.`, { priceUsd: c.priceUsd, price: c.price });
+    if (!c) return refuse(404, "That example is not offered right now. Nothing was taken from your balance.");
+    if (!PRESS_ID_RE.test(String(pressId || ""))) return refuse(400, "That press could not be read. Reload the page and try again. Nothing was taken from your balance.");
+    if (!(Number(shownUsd) >= c.priceUsd - 1e-9)) return refuse(409, `The price is now ${c.price}. Nothing was taken from your balance. Press again to run it at that price.`, { priceUsd: c.priceUsd, price: c.price });
     const callId = openLoopbackCall();
     // Once the page stops waiting the hold goes back whatever the run answers,
     // unless its debit was already being decided.
@@ -176,7 +176,7 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
       cutLoopbackCall(callId);
       const took = deciding ? await charged(charge) : { chargedMicro: 0 };
       log(`[credits-start] ${c.slug} ended without an answer (${String(e?.name || "error")})`);
-      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was charged." : "If it was charged, the charge is recorded as owed and repaid."}`);
+      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was taken from your balance." : "If it was charged, the charge is recorded as owed and repaid."}`);
     }
     // A debited answer the page left before reading is owed, unless the same
     // press reads it again from the kept copy.
@@ -187,9 +187,11 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
     if (r.status !== 200 || !r.json) {
       const said = typeof r.json?.error === "string" ? r.json.error : typeof r.json?.error?.message === "string" ? r.json.error.message : "";
       const why = withoutChargeClaim(said.slice(0, 300)) || "The tool could not finish this run.";
-      return refuse(r.status >= 400 ? r.status : 502, `${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was charged.`);
+      return refuse(r.status >= 400 ? r.status : 502, `${/[.!?]$/.test(why) ? why : `${why}.`} Nothing was taken from your balance.`);
     }
-    const took = await charged(charge);
+    // A press sent again is answered from the kept copy: charged once, by the first.
+    const replayed = String(r.headers?.get?.("x-idempotent-replay") || "").toLowerCase() === "true";
+    const took = replayed ? { chargedMicro: Math.round(c.priceUsd * 1e6) } : await charged(charge);
     let shown;
     try { shown = START_CHOICES.find((x) => x.id === c.id).show(r.json, c.input); } catch { shown = null; }
     if (!shown || (shown.kind === "text" && !shown.text)) shown = { kind: "text", text: "The run finished with an empty answer." };

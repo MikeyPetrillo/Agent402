@@ -635,10 +635,10 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     const email = await who(req, res);
     if (!email) return;
     const rl = startLimiter?.check(`run:${clientIp(req)}`);
-    if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: "Too many runs at once. Nothing was charged. Try again in a minute." }); }
+    if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: "Too many runs at once. Nothing was taken from your balance. Try again in a minute." }); }
     const id = keyIdOf(req.body?.key);
     const mine = id ? (await credits.balancesForEmail(email)).some((b) => b.keyId === id) : false;
-    if (!mine) return res.status(404).json({ error: "No balance with that id is on this account. Nothing was charged." });
+    if (!mine) return res.status(404).json({ error: "No balance with that id is on this account. Nothing was taken from your balance." });
     const left = new AbortController();
     responseOnce(res, "close", () => { if (res.headersSent) noteDelivered(left.signal); left.abort(); });
     try {
