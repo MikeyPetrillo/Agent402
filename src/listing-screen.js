@@ -2366,13 +2366,14 @@ export const PAYEE_MASK = "[address]";
 // digits, 0x, a stretch of short groups that could be an address in pieces,
 // "@", a dot before a letter, "dot", and anything past ASCII. Each pattern
 // below runs only where its cue stands, so a text with none (most) costs this
-// one pass. An ordinary word of six letters or more ends a stretch of groups.
+// one pass. A long ordinary word, or two short ones, end a stretch of groups,
+// unless it is as long as the one before it.
 const CUE_LONG = 1, CUE_HEX = 2, CUE_GROUPS = 4, CUE_AT = 8, CUE_DOT = 16, CUE_WIDE = 32, CUE_SPELLED = 64, CUE_FORTY = 128;
 const GROUPS_MIN = 32;
 function maskCues(s) {
   let cues = 0, before = 0; // before: the character just read
-  let run = 0, digit = false, lower = false, inner = false, caps = true; // the word being read
-  let stretch = 0, digits = 0; // the groups behind it
+  let run = 0, digit = false, lower = false, inner = false, caps = true, hex = true; // the word being read
+  let stretch = 0, digits = 0, plain = false, size = 0; // the groups behind it, the last of them an ordinary word
   const n = s.length;
   for (let i = 0; i <= n; i++) {
     const c = i < n ? s.charCodeAt(i) : 32;
@@ -2382,14 +2383,17 @@ function maskCues(s) {
       if (before === 46) cues |= CUE_DOT;
       if (l === 120 && (before === 48 || ((before | 32) === 111 && run === 1))) cues |= CUE_HEX;
       if (run === 0 && c === 100 && s.startsWith("dot", i)) cues |= CUE_SPELLED;
+      if (l > 102) hex = false;
       if (c >= 97) { lower = true; caps = false; } else if (lower) inner = true;
       run++; before = c;
       continue;
     }
     if (run > 0) {
       if (run >= 24) cues |= run >= 40 ? CUE_LONG | CUE_FORTY : CUE_LONG;
-      if (run >= 6 && !digit && !inner && !caps) { stretch = 0; digits = 0; } else { stretch += run; if (stretch >= GROUPS_MIN && digits >= 3) cues |= CUE_GROUPS; }
-      run = 0; digit = lower = inner = false; caps = true;
+      const word = !digit && !inner && !caps && !hex;
+      if (word && run !== size && (plain || run >= 6)) { stretch = 0; digits = 0; } else { stretch += run; if (stretch >= GROUPS_MIN && digits >= 3) cues |= CUE_GROUPS; }
+      plain = word; size = run;
+      run = 0; digit = lower = inner = false; caps = hex = true;
     }
     if (c === 64) cues |= CUE_AT;
     else if ((c === 93 || c === 41 || c === 125) && (before === 46 || (before === 32 && s.charCodeAt(i - 2) === 46))) cues |= CUE_SPELLED;
@@ -2434,20 +2438,24 @@ function base58Payee(t) {
   return bytes === 32 || bytes === 25;
 }
 const B58_WHOLE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/, B32_WHOLE = /^(?:G[A-Z2-7]{55}|[A-Z2-7]{58})$/i;
-/** A run of groups with the part of it that joins to an address masked. */
+/** A run of groups with the part of it that joins to an address masked: groups
+ *  of one size (the last no longer), or ones that mostly hold a digit or inner
+ *  capitals. */
 function maskGroups(run) {
   const parts = [...run.matchAll(/[A-Za-z0-9]+/g)].map((m) => ({ t: m[0], at: m.index, odd: ODD_GROUP.test(m[0]) }));
   for (let i = 0; i < parts.length; i++) {
-    if (!parts[i].odd) continue;
-    let joined = "", odd = 0;
+    const size = parts[i].t.length;
+    let joined = "", odd = 0, even = true;
     for (let k = i; k < parts.length && joined.length < 58; k++) {
-      joined += parts[k].t;
+      const t = parts[k].t;
+      if (k > i && (parts[k - 1].t.length !== size || t.length > size)) even = false;
+      joined += t;
       if (parts[k].odd) odd++;
       const n = k - i + 1;
-      if (n < 2 || joined.length < 32 || odd * 4 < n * 3) continue;
-      if ((B58_WHOLE.test(joined) && joined.length >= 40 && (joined.match(/\d/g) || []).length >= 3 && base58Payee(joined)) || (B32_WHOLE.test(joined) && (joined.match(/[2-7]/g) || []).length >= 3)) {
-        const end = parts[k].at + parts[k].t.length;
-        return run.slice(0, parts[i].at) + PAYEE_MASK + run.slice(end);
+      if (!even && !parts[i].odd) break;
+      if (n < 2 || joined.length < 40 || (!even && odd * 4 < n * 3) || (joined.match(/\d/g) || []).length < 3) continue;
+      if ((B58_WHOLE.test(joined) && base58Payee(joined)) || B32_WHOLE.test(joined)) {
+        return run.slice(0, parts[i].at) + PAYEE_MASK + run.slice(parts[k].at + t.length);
       }
     }
   }
