@@ -1737,7 +1737,7 @@ stage here takes every offered chain, over x402 or MPP.
 | x402 exact on an EVM chain | after the tool answers, only for a response under 400 | not charged |
 | x402 exact on Solana | after the tool answers, only for a response under 400 | not charged |
 | MPP \`evm\` charge | the same x402 settlement underneath | not charged |
-| MPP Tempo pull (a signed transaction) | broadcast after the tool answers, only for a response under 400 | not charged on Tempo pull: the transaction is never broadcast. ${SETTLE_FIRST_SENTENCE} |
+| MPP Tempo pull (a signed transaction) | broadcast after the tool answers, only for a response under 400 | not charged on Tempo pull: the transaction is not broadcast. ${SETTLE_FIRST_SENTENCE} |
 | MPP Tempo push (a transfer already sent) | final before the call runs | the transfer is booked as a refund owed to the paying wallet, repaid after on-chain proof |
 
 ${SETTLE_FIRST_SENTENCE}

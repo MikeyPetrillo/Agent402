@@ -562,6 +562,44 @@ async function listen(app) {
   delete process.env.TEMPO_LATE_CONFIRM_MAX_WATCHES;
 }
 
+// A pull taken BEFORE its run, then the process is killed: the next process's
+// sweep books it as owed, unless its sale is on the books. A run that ends
+// takes its own entry off.
+{
+  const { configureTempoLateWatches } = await import("../src/mpp-tempo.js");
+  const { createLateWatchLedger, LATE_WATCH_GRACE_MS } = await import("../src/tempo-late-watches.js");
+  const { createJsonDocument } = await import("../src/json-document.js");
+  const doc = createJsonDocument({ name: "tempo-taken-before-run-test", log: () => {} });
+  const left = async () => Object.values((await doc.read()).body?.watches || {});
+  const booked = []; let sold = false;
+  const gate = createTempoGate({ ...GATE, validate: async () => ({ ok: true, validation: {} }), broadcast: async () => ({ ok: true, receipt: { method: "tempo", status: "success", reference: REAL_TXID, timestamp: new Date().toISOString() } }),
+    confirmSettlement: async () => ({ txId: REAL_TXID, amountAtomic: 1000n }), onPushNotClaimed: async (_q, info) => { booked.push(info.hash); return true; }, pushSaleOf: async () => (sold ? { tx: REAL_TXID } : null), pushRowOf: () => null });
+  const app = express();
+  let finish = null;
+  app.use(gate);
+  app.get("/paid", async (req, res) => { await req.mppTempoSettleFirst.settle(); finish = () => res.status(200).json({ ok: true }); if (req.query.end) finish(); });
+  const { server, url } = await listen(app);
+  configureTempoLateWatches(createLateWatchLedger({ doc, log: () => {} }));
+  const done = await fetch(`${url}/paid?end=1`, { headers: { Authorization: buildCredential() } });
+  ok(done.status === 200 && await waitUntil(async () => (await left()).length === 0, { deadlineMs: 5000 }), "taken before its run: a run that ends leaves nothing on record");
+  const hung = fetch(`${url}/paid`, { headers: { Authorization: buildCredential() } }).catch(() => null);
+  ok(await waitUntil(async () => (await left()).length === 1, { deadlineMs: 5000 }), "taken before its run: on record while the run goes on");
+  // Another process on the same document, after the first was killed.
+  let clock = Date.now();
+  configureTempoLateWatches(createLateWatchLedger({ doc, now: () => clock, log: () => {} }));
+  await gate.sweepLateWatches();
+  ok(booked.length === 0, "taken before its run: a run that may still be going is not booked");
+  const kept = (await doc.read()).body;
+  clock += 30 * 60_000 + LATE_WATCH_GRACE_MS + 1000;
+  sold = true; await gate.sweepLateWatches();
+  ok(booked.length === 0 && (await left()).length === 0, "taken before its run: one whose sale is on the books is not owed");
+  await doc.update(() => kept, { fallback: { watches: {} } });
+  sold = false; await gate.sweepLateWatches();
+  ok(booked.length === 1 && booked[0] === REAL_TXID.toLowerCase() && (await left()).length === 0, "taken before its run: one its process never finished is booked as owed, once");
+  finish(); await hung; server.close();
+  configureTempoLateWatches(null);
+}
+
 // Durable late-landing watches (src/tempo-late-watches.js): a watch past the
 // per-process bound is not lost but left to the sweep, which books a landed
 // transaction once through the same path, with the stored request; a new

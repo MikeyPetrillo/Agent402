@@ -63,6 +63,20 @@ const ok = async (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else a
   const other = createCutRuns({ now: () => t, limits });
   for (let k = 0; k < CUT_RUNS_MAX; k++) await other.cut("c", 10);
   await ok(await runs.due("c", 10) === true, "one count for every replica");
+  // A failing model is not the buyer's doing.
+  const f = createCutRuns({ now: () => t, limits: createMemoryLimits() });
+  for (let k = 0; k < 12; k++) await f.cut("d", 10, "m");
+  const before = await f.due("d", 10, "m");
+  await f.failed("d", 10, "m");
+  await ok(before === true && await f.due("d", 10, "m") === false, "one failure after a payment clears an account's cut runs");
+  for (let k = 0; k < 12; k++) await f.cut("d", 10, "m");
+  await f.failed("d", 10, "m");
+  await ok(await f.due("d", 10, "m") === true, "a second in the window clears one run only, so failures a buyer causes buy no second burst");
+  await f.failed("e", null, "m");
+  await ok(await f.due("d", 10, "m") === false && await f.due("d", 10, "n") === true, "while a model fails two accounts and serves nobody, nobody settles first for it; another model is judged as ever");
+  for (let k = 0; k < 12; k++) await f.cut("g", 10, "m");
+  f.served("m");
+  await ok(await f.due("g", 10, "m") === false && await f.due("d", 10, "m") === true, "runs cut meanwhile are nobody's, and one served call ends it");
   await ok(await createCutRuns({ limits: { windowReadMany: async () => ({ ok: false }) } }).due("c", 10) === false, "a store that does not answer changes nothing");
 }
 
@@ -181,7 +195,10 @@ await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.ou
   const honest = await funded();
   const unpaidOf = (w, c0) => rig.st.completions - c0 - rig.outcomesOf(w).settled;
   {
-    const rs = (rig.st.llmDelayMs = 1500, await atOnce(await funded(), 180));
+    const w = await funded();
+    rig.st.llmDelayMs = 4000;
+    // Connects 15 ms apart (a listen backlog is 128); all are in flight together.
+    const rs = await Promise.all(Array.from({ length: 180 }, async (_, i) => { await sleep(i * 15); return rig.pay(w, CHAT); }));
     await ok(tally(rs)[200] === 180, `honest: 180 at once from an account with no cut run: ${JSON.stringify(tally(rs))}`);
   }
   {
@@ -190,6 +207,13 @@ await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.ou
     rig.st.llmDelayMs = 1500;
     const rs = await atOnce(honest, 24);
     await ok(one.status === 504 && tally(rs)[200] === 24, `honest: one long call cut, then 24 short calls at once: ${JSON.stringify(tally(rs))}`);
+  }
+  {
+    // The chain read that checks an account's own key is slow (our load, or the RPC's): still an ordinary buyer.
+    rig.st.codeReadDelayMs = 60_000; rig.st.llmDelayMs = 1500;
+    const rs = await atOnce(await funded(), 24);
+    rig.st.codeReadDelayMs = 0;
+    await ok(tally(rs)[200] === 24, `honest: 24 at once while the account's key read never answers: ${JSON.stringify(tally(rs))}`);
   }
   // Past a few cut runs the payment settles first, and the slow call, longer than any pull lives, is served.
   {
@@ -206,25 +230,51 @@ await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.ou
     const rs = await atOnce(w, 10), o = rig.outcomesOf(w);
     await ok(tally(rs)[200] === 10 && o.attempts === 38 && o.settled === 38 && unpaidOf(w, c0) === 9 - 24, `honest: then 10 short calls at once: ${JSON.stringify(tally(rs))}; every served call settled once (${JSON.stringify(o)})`);
   }
-  // Paid first, then the model fails: the answer says so, the debt is booked once, the credential buys nothing more.
+  // Paid first, then the model fails: owed once, and the same payment sent again runs it free, once.
   {
-    const w = await funded();
+    const w = await funded(), statusOf = async (tx) => (await (await fetch(`${rig.url}/api/refunds/lookup?tx=${tx}`)).json().catch(() => ({})));
     rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
     rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
-    const cred = await rig.credentialFor(w, CHAT), r = await rig.send(CHAT, cred);
+    const cred = await rig.credentialFor(w, CHAT), r = await rig.send(CHAT, cred), tx = r.json?.transaction;
+    await ok(r.status >= 500 && r.json?.charged === true && r.json.refundOwed === true && r.json.retry === "same-payment" && !/not charged|nothing was charged/i.test(r.text), `a run that fails after its payment says it is owed, and free with the same payment (${r.status} ${r.text.slice(0, 160)})`);
+    await ok(/^0x[0-9a-f]{64}$/.test(tx) && !!await waitUntil(async () => /owed/.test(JSON.stringify(await statusOf(tx))), { deadlineMs: 10_000, stepMs: 50 }), "and the debt is on the books, under its own transaction");
+    const other = await rig.send({ ...CHAT, body: { ...CHAT.body, max_tokens: 17 } }, cred);
+    const bad = await rig.send(CHAT, cred);
     rig.st.llmStatus = 0;
-    const c1 = rig.st.completions, again = await rig.send(CHAT, cred);
-    await ok(r.status >= 500 && r.json?.charged === true && r.json.refundOwed === true && !("retry" in r.json) && !/not charged|nothing was charged/i.test(r.text) && /refund owed/.test(r.json.payment), `a run that fails after its payment says it is owed back (${r.status} ${r.text.slice(0, 160)})`);
-    { const { failedRunSummary } = await import("../src/async-jobs.js"); const said = failedRunSummary(r.status, r.json); await ok(/refund owed to the paying wallet/.test(said) && !/not charged|same payment/i.test(said), `a job says the same (${said.slice(0, 120)})`); }
-    await ok(again.status === 402 && rig.st.completions === c1 && rig.outcomesOf(w).settled === 1, `its credential is spent: sent again it runs nothing and takes nothing (${again.status})`);
-    const tx = r.json.transaction;
-    const owed = tx ? await waitUntil(async () => { const x = await (await fetch(`${rig.url}/api/refunds/lookup?tx=${tx}`)).text().catch(() => ""); return /owed/.test(x); }, { deadlineMs: 10_000 }) : false;
-    await ok(owed === true && /^0x[0-9a-f]{64}$/.test(tx), "and the debt is on the books, under its own transaction");
+    const c1 = rig.st.completions, [x, y] = await Promise.all([rig.send(CHAT, cred), rig.send(CHAT, cred)]), served = [x, y].find((q) => q.status === 200);
+    await ok(other.status === 402 && bad.status >= 500 && bad.json?.refundOwed === true, `the payment runs no other request, and a resend that fails again is still owed (${other.status}, ${bad.status})`);
+    await ok(!!served && [x, y].filter((q) => q.status === 200).length === 1 && !!served.headers.get("payment-receipt") && rig.st.completions - c1 === 1 && rig.outcomesOf(w).settled === 1, `sent twice at once it is served once, free: ${x.status}, ${y.status}, ${rig.outcomesOf(w).settled} payment taken`);
+    await ok(!!await waitUntil(async () => !/"owed"/.test(JSON.stringify(await statusOf(tx))), { deadlineMs: 10_000, stepMs: 50 }), `and nothing is owed any more (${JSON.stringify(await statusOf(tx)).slice(0, 160)})`);
+    const c2b = rig.st.completions, spent = await rig.send(CHAT, cred);
+    await ok(spent.status === 402 && spent.json?.charged !== false && rig.st.completions === c2b && rig.outcomesOf(w).settled === 1, `a served payment buys nothing more (${spent.status})`);
     // A payment that does not settle there runs nothing.
-    rig.st.llmDelayMs = 0; rig.fund(w, 10_000_000n);
-    const c2 = rig.st.completions, cr = await rig.credentialFor(w, CHAT); rig.fund(w, 0n, { shown: 10_000_000n });
+    const p = await funded(); rig.st.llmDelayMs = 30_000; await atOnce(p, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.fund(p, 10_000_000n);
+    const c2 = rig.st.completions, cr = await rig.credentialFor(p, CHAT); rig.fund(p, 0n, { shown: 10_000_000n });
     const poor = await rig.send(CHAT, cr);
     await ok(poor.status === 402 && rig.st.completions === c2 && /problems\//.test(poor.text) && /method="tempo"/.test(poor.headers.get("www-authenticate") || ""), `a payment that does not settle first runs nothing, and the 402 carries a fresh challenge (${poor.status})`);
+  }
+  // Hang-ups on runs paid first: owed each time, and held for review once they repeat.
+  {
+    const { isRepeatHangup } = await import("./refund-run.js");
+    const w = await funded(), rowsOf = async () => ((await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || []).filter((q) => String(q.payer).toLowerCase() === String(w.address).toLowerCase() && q.httpStatus === 499).reverse();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 2500;
+    for (let k = 0; k < 4; k++) { const ac = new AbortController(), t = setTimeout(() => ac.abort(), 1500); await rig.send(CHAT, await rig.credentialFor(w, CHAT), { signal: ac.signal }).catch(() => null); clearTimeout(t); await waitUntil(async () => (await rowsOf()).length > k, { deadlineMs: 10_000, stepMs: 100 }); }
+    const rows = await rowsOf();
+    await ok(rows.length === 4 && rows.filter(isRepeatHangup).length === 3, `four hang-ups on paid runs are four debts, the repeats held for review (${rows.map((q) => q.hangupReason).join(", ")})`);
+  }
+  // An outage: the first failure after a payment puts the account back to paying after the work.
+  {
+    const w = await funded(), other = await funded();
+    rig.st.llmDelayMs = 30_000; await Promise.all([atOnce(w, 12), atOnce(other, 6)]);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 503;
+    const desk = async (who, ms) => { const s0 = rig.outcomesOf(who).settled, seen = [], until = Date.now() + ms; await Promise.all(Array.from({ length: 12 }, async () => { while (Date.now() < until) seen.push(await rig.pay(who, CHAT)); })); return { calls: seen.length, taken: rig.outcomesOf(who).settled - s0, refused: seen.filter((q) => q.status === 429).length }; };
+    const a = await desk(w, 20_000), b = await desk(other, 3000);
+    rig.st.llmStatus = 0;
+    const s0 = rig.outcomesOf(w).settled, after = await atOnce(w, 12);
+    await ok(a.calls > 100 && a.taken <= 12 && b.taken <= 12 && a.refused === 0, `honest: twelve workers through 20 s of upstream 503: ${a.calls} calls, ${a.taken} payments taken (was one a call), then a second account: ${b.calls}, ${b.taken}`);
+    await ok(tally(after)[200] === 12 && rig.outcomesOf(w).settled - s0 === 12, `honest: after the outage the next calls are served, one payment each (${JSON.stringify(tally(after))})`);
   }
   // Two desks: eight workers on a slow and a fast model, and a wide one.
   for (const [name, workers, slowShare, ms] of [["a desk of 12 on slow and fast models", 12, 2, 45_000], ["a wide desk of 60, one call in six slow", 60, 6, 30_000]]) {

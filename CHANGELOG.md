@@ -31,7 +31,8 @@ Payments:
   a payment that is live, unused and covered by the wallet's balance goes on
   whatever was refused before it.
 - A Tempo account whose runs keep outliving their payments pays before the
-  run, so slow calls finish.
+  run, so slow calls finish; if that run fails, the same payment sent again runs
+  it free, or the amount is recorded as a refund owed.
 - A wallet topped up right after paying is no longer refused on an old
   balance.
 - A payment already taken gets its kept answer, and a wallet that just

@@ -4,7 +4,7 @@
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { createHash } from "node:crypto";
 import { bodyDigestOf } from "./body-digest.js";
-import { paymentHeaderOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
+import { paymentHeaderOf, tempoPullCredentialOf, paymentIdentifierOf, paymentNonceIdentityOf } from "./payer.js";
 import { IDEM_MAX_BODY_BYTES, IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
 import { createIdempotencyStore, IDEM_TTL_MS, INFLIGHT_RENEW_MS, INFLIGHT_MAX_MS } from "./idempotency-store.js";
 import { withLargeAnswers, isLargeBusy, answerFieldsOf, sendAnswer } from "./idempotency-large.js";
@@ -517,7 +517,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
         if (!(status >= 400)) return;
         const c = settledFirstCredit(req, status);
         if (!c || typeof c.tx !== "string" || !c.tx) return;
-        const rec = { [CREDIT]: 1, sig, body: settledFirstCreditBodyOf(req), tx: c.tx, network: c.network ?? null, wire: c.wire ?? null, note: typeof c.note === "string" ? c.note : null, receipt: typeof c.receipt === "string" ? c.receipt : null, at: Date.now() };
+        const rec = { [CREDIT]: 1, sig, body: settledFirstCreditBodyOf(req), tx: c.tx, network: c.network ?? null, wire: c.wire ?? null, note: typeof c.note === "string" ? c.note : null, receipt: typeof c.receipt === "string" ? c.receipt : null, payer: typeof c.payer === "string" ? c.payer : null, at: Date.now() };
         const bytes = Buffer.byteLength(JSON.stringify(rec), "utf8");
         if (bytes > keptMaxOf(req)) return;
         store.set(cKey, rec, bytes, { ttlMs: CREDIT_TTL_MS }).catch(() => {});
@@ -560,7 +560,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     }
     // The record keeps every field the lookup reads (the body it is bound to
     // included), so a counted credit is still found on the next resend.
-    const recOf = (n) => ({ [CREDIT]: 1, sig: credit.sig, body: credit.body, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, note: typeof credit.note === "string" ? credit.note : null, receipt: typeof credit.receipt === "string" ? credit.receipt : null, at: Number(credit.at) || Date.now(), resends: n });
+    const recOf = (n) => ({ [CREDIT]: 1, sig: credit.sig, body: credit.body, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, note: typeof credit.note === "string" ? credit.note : null, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: typeof credit.payer === "string" ? credit.payer : null, at: Number(credit.at) || Date.now(), resends: n });
     const keepCount = async (n) => { const rec = recOf(n); await store.set(cKey, rec, Buffer.byteLength(JSON.stringify(rec), "utf8"), { ttlMs: CREDIT_TTL_MS }); };
     try { await keepCount(resends + 1); } catch {
       store.release(cKey).catch(() => {});
@@ -600,19 +600,23 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
   };
   // Whether this request's payment was taken for an earlier run that settled
   // first (its own signature only): read, never spent or claimed.
-  if (typeof onCreditReader === "function") onCreditReader(async (req) => {
-    const cred = paymentHeaderOf(req);
+  // `live`: only a credit that still runs this request again.
+  if (typeof onCreditReader === "function") onCreditReader(async (req, { live = false } = {}) => {
+    const cred = paymentHeaderOf(req) || tempoPullCredentialOf(req);
     if (!cred || typeof settledFirstCredit !== "function") return false;
     const { hit } = await readUnder(settledFirstCreditKeyOf(req, cred), settledFirstCreditKeyOf(req, cred, { asSent: true }));
-    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred));
+    return Boolean(hit && typeof hit === "object" && hit[CREDIT] === 1 && hit.sig === unconfirmedSignatureOf(req, cred) && (!live || (!hit.spent && hit.body === settledFirstCreditBodyOf(req))));
   });
   return async (req, res, next) => {
     if (!isCatalogRoute(req)) return next();
     const cred = freeMode ? null : paymentHeaderOf(req);
     let uKey = cred ? unconfirmedKeyOf(req, cred) : null;
-    let cKey = cred && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, cred) : null;
+    // A settle-first credit is kept for a Tempo pull too: its whole credential,
+    // which no chain data can rebuild, is its identity. Nothing else here reads one.
+    const paidWith = cred || (freeMode ? null : tempoPullCredentialOf(req));
+    let cKey = paidWith && typeof settledFirstCredit === "function" ? settledFirstCreditKeyOf(req, paidWith) : null;
     const bound = idemHashKey(req);
-    if (!bound && !uKey) return next();
+    if (!bound && !uKey && !cKey) return next();
     // A large answer is sent from its file: what its replay holds is given
     // back when this response ends, however it ends.
     const reading = { who: provenCallerKeysOf(req), onOpen: (close) => {
@@ -623,7 +627,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     const [uRead, read0, cRead] = await Promise.all([
       uKey ? readUnder(uKey, unconfirmedKeyOf(req, cred, { asSent: true }), reading).catch(() => null) : null,
       bound ? readUnder(bound.key, bound.implicit ? idemHashKey(req, { asSent: true }).key : bound.key, reading).catch(() => null) : null,
-      cKey ? readUnder(cKey, settledFirstCreditKeyOf(req, cred, { asSent: true })).catch(() => null) : null,
+      cKey ? readUnder(cKey, settledFirstCreditKeyOf(req, paidWith, { asSent: true })).catch(() => null) : null,
     ]);
     const uHit = uRead?.hit, hit0 = read0?.hit, cHit = cRead?.hit;
     // An older record keeps its own key, so what is written back lands on it.
@@ -637,7 +641,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       res.setHeader("Retry-After", "5");
       return res.status(503).json({ error: "idempotent_replay_busy", retryAfterSeconds: 5, hint: "This call's answer is kept and is being read for other requests right now. Retry shortly with the same request to receive it; this request ran nothing." });
     }
-    const uSig = uKey ? unconfirmedSignatureOf(req, cred) : null;
+    const uSig = uKey || cKey ? unconfirmedSignatureOf(req, paidWith) : null;
     const uStored = Boolean(uHit && typeof uHit === "object" && uHit[UNCONFIRMED] === 1 && uHit.body && typeof uHit.body === "object");
     // Only the payer's own signature gets its answer back; any other header
     // naming the same payment takes the normal path (verify refuses it), and

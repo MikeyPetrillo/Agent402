@@ -16,7 +16,7 @@ import { siteOrgRef } from "./site-org.js";
 import { mppMethodsSummary } from "./mpp-offers.js";
 import { mppFlagshipRows, mppFlagshipSnippet, MPP_FLAGSHIP_SNIPPET_SLUG } from "./mpp-flagship.js";
 import { mppSessionOfferPublic, mppSessionsConfigured, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
-import { OWED_REFUND_REVIEW_DAYS } from "./settle-first-copy.js";
+import { OWED_REFUND_REVIEW_DAYS, SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export const TEMPO_PAGE_PATH = "/tempo";
@@ -63,7 +63,7 @@ export function tempoPage(baseUrl, catalog = {}) {
     ${snippet ? codeBlock(snippet, { label: `mppx: ${snipRow.method} ${snipRow.path}`, name: "the mppx client" }) : ""}`)}
 
   ${section(`${H2("failed", "When a call fails")}
-    ${P(`A Tempo charge is broadcast only after the tool answers below 400; on a 4xx or 5xx answer nothing is broadcast. A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or does not reach you, the amount is booked as owed to your wallet in the refund ledger. An owed refund is reviewed within ${OWED_REFUND_REVIEW_DAYS} days.`)}`)}
+    ${P(`A Tempo charge is broadcast only after the tool answers below 400; on a 4xx or 5xx answer nothing is broadcast. ${SETTLE_FIRST_SENTENCE} A Tempo push payment is a transfer your client already sent: it is finalized before the tool runs, and if the answer then fails or does not reach you, the amount is booked as owed to your wallet in the refund ledger. An owed refund is reviewed within ${OWED_REFUND_REVIEW_DAYS} days.`)}`)}
 
   ${session ? section(`${H2("many", "Many calls")}
     ${P(`An MPP session takes one deposit in ${esc(listOr(session.currencies))} on Tempo into a payment channel; each later call sends a signed voucher, counted only on ${SUCCESS_ANSWER}. ${mppSessionsConfigured() ? `<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}" ${A}>How MPP sessions work</a>.` : ""}`)}`) : ""}

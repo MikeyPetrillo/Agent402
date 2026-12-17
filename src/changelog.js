@@ -115,7 +115,7 @@ const ENTRIES = [
       "Payments: A Solana call settled before its run is no longer ended by the blockhash window.",
       "Payments: Extract, meta, render, screenshot, pdf and memory check a short-lived payment before the run.",
       "Payments: Copies of a wallet's old payments no longer count against that wallet, and a payment that is live, unused and covered by the wallet's balance goes on whatever was refused before it.",
-      "Payments: A Tempo account whose runs keep outliving their payments pays before the run, so slow calls finish.",
+      "Payments: A Tempo account whose runs keep outliving their payments pays before the run, so slow calls finish; if that run fails, the same payment sent again runs it free, or the amount is recorded as a refund owed.",
       "Payments: A wallet topped up right after paying is no longer refused on an old balance.",
       "Payments: A payment already taken gets its kept answer, and a wallet that just settled does not queue behind its own calls.",
       "Payments: A Solana run ends inside what its blockhash has left, read from the chain.",

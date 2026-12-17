@@ -73,6 +73,18 @@ export function paymentHeaderOf(req) {
   } catch { return null; }
 }
 
+/** The Authorization text of a Tempo PULL credential on a request with no x402
+ *  payment, or null. Read only to find what is kept under that exact text
+ *  (src/idempotency.js): it proves nothing about who sent it. */
+export function tempoPullCredentialOf(req) {
+  try {
+    const auth = paymentHeaderOf(req) ? null : req?.headers?.authorization;
+    const m = typeof auth === "string" ? /^payment\s+([\w+/=-]+)\s*$/i.exec(auth) : null;
+    const c = m ? JSON.parse(Buffer.from(m[1], "base64url").toString("utf8")) : null;
+    return (c?.challenge?.method === "tempo" && c?.payload?.type === "transaction") ? auth : null;
+  } catch { return null; }
+}
+
 export function payerFromRequest(req) {
   // Read exactly what the middleware settles from — see paymentHeaderOf().
   const header = paymentHeaderOf(req);

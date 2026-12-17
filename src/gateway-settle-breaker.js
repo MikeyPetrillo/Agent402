@@ -195,7 +195,7 @@ import { hasPaidRecord, notePaidSettlement } from "./paid-record.js";
 import { toolFailureMonitor } from "./tool-failure-monitor.js";
 import { positiveNum as num } from "./env-num.js";
 import { limiterKey } from "./rate-limit.js";
-import { settleFirstBudgetMode, settleFirstMeterStatus, settleFirstMeterRead } from "./settle-first-meter.js";
+import { settleFirstBudgetMode, settleFirstMeterStatus, settleFirstMeterRead, unsettledCostLastHour } from "./settle-first-meter.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { exactRequiredOf, settledFirstResendOf } from "./settle-first.js";
 
@@ -1418,17 +1418,19 @@ export function gatewaySettleBreakerStatus(now = Date.now()) {
 /** The settleFailures word for /api/gateway-status: ok, or burst for one
  *  window after GLOBAL_MAX_FAILS distinct buyers failed to settle /v1 calls
  *  inside a window, or one payer's /v1 failures read refusing on
- *  MULTI_NETWORK_MIN networks (on any replica, through the shared flag). The word only
+ *  MULTI_NETWORK_MIN networks (on any replica, through the shared flag), or while the
+ *  unsettled runs of the last hour, over every account, cost the settle-first budget. The word only
  *  publicly; the operator read adds the counts. Never a key. */
 export async function gatewaySettleFailuresStatus({ full = false, now = Date.now() } = {}) {
   const g = SHARED ? await sharedGlobalAlarm(now) : gatewaySettleBreakerGlobalAlarm(now);
-  const status = g.alarm ? "burst" : "ok";
+  const cost = unsettledCostLastHour(now);
+  const status = g.alarm || cost.reached ? "burst" : "ok";
   if (!full) return { status };
   // The operator view reads the settle-first meter itself (bounded) rather
   // than report the word a decision would read before any request made one.
   await settleFirstMeterRead({ now });
   const s = gatewaySettleBreakerStatus(now);
-  return { status, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
+  return { status, unsettledCostLastHourUsd: cost.usd, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
 }
 
 /** Test-only. With a shared store it returns a promise that settles once

@@ -12194,6 +12194,7 @@ if (!FREE_MODE) {
     confirmSettlement: confirmTempoSettlement,
     // A run its payment's life cut off: its upstream cost is on the settle-first budget meter.
     onCutRun: (req) => noteUnpaidRun(req),
+    heldCredit: (req) => settledFirstHeld(req, { live: true }),
     // Off unless TEMPO_EARLY_CONFIRM=on. Measured 2026-10-08: a receipt is
     // readable about 0.7 s after its block's timestamp and the relay answers
     // at that same moment, so reading the chain alongside it gains nothing.
@@ -12515,11 +12516,15 @@ markGateMounted("idempotency");
  *  credit it ran under. */
 function settledFirstCreditFor(req, status) {
   const again = settledFirstResendOf(req);
-  if (again) return { tx: again.tx, network: again.network, wire: again.wire, note: again.note, receipt: again.receipt };
+  if (again) return { tx: again.tx, network: again.network, wire: again.wire, note: again.note, receipt: again.receipt, payer: again.payer };
   const sf = settledFirstOf(req);
   const tx = typeof sf?.result?.transaction === "string" ? sf.result.transaction : null;
   if (!tx) return null;
   let receipt = null;
+  if (req.tempoSettled === true) {
+    try { receipt = String(req.res.getHeader("Payment-Receipt") || "") || null; } catch { receipt = null; }
+    return { tx, network: "tempo", wire: "mpp-tempo", note: settleFirstFailedNote(status), receipt, payer: tempoLedgerPayer(req) };
+  }
   try { const h = req.res?.getHeader?.("PAYMENT-RESPONSE"); receipt = typeof h === "string" ? h : null; } catch { receipt = null; }
   return { tx, network: sf.requirements?.network || sf.result?.network || null, wire: x402WireOf(req), note: settleFirstFailedNote(status), receipt };
 }
@@ -12573,7 +12578,9 @@ async function settledFirstResend(req, credit) {
     } };
   }
   const note = isSettleFirstFailedRefund({ note: priorNote }) ? priorNote : typeof credit.note === "string" && isSettleFirstFailedRefund({ note: credit.note }) ? credit.note : settleFirstFailedNote(502);
-  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null });
+  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
+  const onTempo = credit.wire === "mpp-tempo";
+  if (onTempo) req.mppTempoSender = req.mppTempoLedgerPayer = credit.payer ?? null;
   // A resend is paid for already: a helper that reads no request sees it here.
   { const scope = currentRequestScope(); if (scope) scope.settledFirstResend = true; }
   noteSettleFirst("resent");
@@ -12583,7 +12590,11 @@ async function settledFirstResend(req, credit) {
   if (typeof credit.receipt === "string" && credit.receipt) {
     const writeHead = res.writeHead;
     res.writeHead = function resendWriteHead(statusCode, ...rest) {
-      try { if (Number(statusCode) < 400 && !res.getHeader("PAYMENT-RESPONSE")) res.setHeader("PAYMENT-RESPONSE", credit.receipt); } catch { /* the answer goes out without it */ }
+      try {
+        if (Number(statusCode) >= 400) { /* owed back: no receipt */ }
+        else if (onTempo) { res.setHeader("Payment-Receipt", credit.receipt); req.tempoSettled = true; }
+        else if (!res.getHeader("PAYMENT-RESPONSE")) res.setHeader("PAYMENT-RESPONSE", credit.receipt);
+      } catch { /* the answer goes out without it */ }
       return writeHead.call(this, statusCode, ...rest);
     };
   }
@@ -13779,10 +13790,13 @@ if (!FREE_MODE) {
     // (recordHangupDebt, hungUpBatchCall), outside the refund ledger and its
     // caps, so the run is recorded as abandoned and the budget bounds the
     // credit as it bounds every withheld charge.
+    // A run paid before it started (src/settle-first.js) counts too, so repeated
+    // hang-ups on such runs are held for review like any others; not one that
+    // ended in a 5xx, which is our failure and not the buyer's leaving.
     // An MPP session call (src/mpp-sessions.js) never marks a settlement as
     // sent (its hold is on a channel), so it reads abandoned here whenever its
     // buyer left before the first byte, and the budget bounds its credit too.
-    const settle = () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) && (!settleSentWhileConnected(req) || isBatchSettlementRequest(req)) });
+    const settle = () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) && (!settleSentWhileConnected(req) || isBatchSettlementRequest(req) || (!!settledFirstOf(req) && res.statusCode < 500)) });
     // The ticket is settled once the response's outcome is known (the gate
     // ended it, or it finished), not at the close: a close that lands while
     // the settle path still waits (the authorization claim's store wait,
@@ -14262,7 +14276,7 @@ async function settlePaymentBeforeRun(req, res, def, reason) {
 }
 /** The same for a Tempo pull: its gate broadcasts it once, marks the request
  *  settled and puts the receipt on the response. A run that then fails is booked
- *  owed on that transaction, and its credential is spent, so no resend is offered. */
+ *  owed on that transaction, and the same credential sent again runs it free. */
 async function settleTempoBeforeRun(req, res, def, reason, tempo) {
   const t0 = Date.now();
   const out = await tempo.settle();
@@ -14271,7 +14285,7 @@ async function settleTempoBeforeRun(req, res, def, reason, tempo) {
     throw settleFirstRefusal({ status: 402, headers: { "Content-Type": PROBLEM_CONTENT_TYPE, "Cache-Control": "no-store" }, body: out.problem });
   }
   markSettledFirst(req, { result: { transaction: out.transaction }, requirements: null, paymentPayload: null, at: Date.now() });
-  installSettledFirstBody(req, res, { transaction: out.transaction, origin: BASE_URL, resend: false });
+  installSettledFirstBody(req, res, { transaction: out.transaction, origin: BASE_URL });
   noteSettleFirst("settled", { req, reason, slug: def.slug, ms: Date.now() - t0 });
 }
 // A short-lived x402 payment (Solana, Algorand) that would expire before the

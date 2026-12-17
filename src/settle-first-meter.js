@@ -145,6 +145,14 @@ export function noteUnsettledRunCost(usd, now = Date.now()) {
   }
 }
 
+/** This process's unsettled cost in the last hour, in USD, and whether it has
+ *  reached the budget: what the settleFailures word pages the operator on. */
+export function unsettledCostLastHour(now = Date.now(), env = process.env) {
+  let m = 0;
+  for (const [min, v] of ownCost) if (min > minuteOf(now - HOUR_MS)) m += v;
+  return { usd: m / 1e6, reached: m >= micro(settleFirstBudgetUsd(env)) && m > 0 };
+}
+
 /**
  * A run from a wallet that has never settled is served first: its price is
  * at risk until it ends. Returns the release (call it once, when the run

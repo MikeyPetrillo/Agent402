@@ -1096,11 +1096,11 @@ async function listen(app) {
     r = await get("/spend", TX_PLAIN);
     ok(r.status === 503 && Number(r.retryAfter) > 0 && r.body.details?.charged === false, `T: unreadable: a spending route answers 503 with Retry-After, uncharged (${r.status})`);
     r = await get("/plain", TX_PLAIN);
-    ok(r.status === 200 && r.body.sender === null && r.body.pullLedger === "unverified", `T: unreadable: an ordinary route serves it with no verified sender, booked as unverified (${JSON.stringify(r.body)})`);
+    ok(r.status === 200 && r.body.sender === acct && !r.body.pullLedger, `T: unreadable: an ordinary route books it on the account whose own key signed it, never as unverified (${JSON.stringify(r.body)})`);
     ownAnswer = async () => new Promise(() => {});
     const t0 = Date.now();
     r = await get("/plain", TX_PLAIN);
-    ok(r.status === 200 && r.body.sender === null && Date.now() - t0 < 6000, `T: a read that never answers is bounded and leaves the sender unverified (${Date.now() - t0} ms)`);
+    ok(r.status === 200 && r.body.sender === acct && Date.now() - t0 < 6000, `T: a read that never answers is bounded and changes nothing for the buyer (${Date.now() - t0} ms)`);
     // A keychain envelope signed by an access key: no original-key read (the
     // key is checked on chain); its first use with the account's inline
     // authorization needs both reads to vouch.

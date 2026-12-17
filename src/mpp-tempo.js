@@ -1838,6 +1838,8 @@ function lateConfirmMaxWatches(env = process.env) {
 }
 let lateWatches = 0;
 let lateLedger = null;
+/** A late-watch entry for a pull taken before its run (recordTaken), and the longest such a run can take. */
+const TAKEN_BEFORE_RUN_KIND = "taken-before-run", TAKEN_RUN_MAX_MS = 30 * 60_000;
 /** The durable record of late-landing watches (src/tempo-late-watches.js); null for none. */
 export function configureTempoLateWatches(ledger) { lateLedger = ledger || null; }
 export function watchLateTempoLanding(auth, { confirm, onLanded, delays = lateConfirmDelays(), log = console.warn, record = null } = {}) {
@@ -2060,7 +2062,7 @@ function setRefusalHeaders(res, headers) {
  *  free handler executions before Tempo's relay rejects the (N-1) duplicate
  *  broadcasts at settlement time — the same "Five Attacks on x402" Attack II
  *  class replay-guard.js documents, just unguarded on this second path. */
-export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false, now = Date.now, cutRuns = createCutRuns(), onCutRun = () => {} } = {}) {
+export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false, now = Date.now, heldCredit = null, cutRuns = createCutRuns(), onCutRun = () => {} } = {}) {
   if (!tempoConfigured()) return null;
   // Fail CLOSED on the binding inputs: a gate that cannot verify "we minted
   // this challenge for this price" must not exist, because its existence is
@@ -2188,18 +2190,29 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       },
       book: async (e, found) => {
         if (e?.kind === PUSH_SENDER_UNREAD_KIND) return bookUnreadPush(e, found);
+        if (e?.kind === TAKEN_BEFORE_RUN_KIND && typeof pushSaleOf === "function" && await pushSaleOf(String(found.txId).toLowerCase())) return true;
         // The stored request, as the booking reads it: the route (slug), the
         // ledger payer and whether it was our own synthetic traffic.
         const stub = { method: e.method, path: e.path, originalUrl: e.path, headers: {}, header: () => undefined, mppTempoLedgerPayer: e.payer || null, __lateWatchSynthetic: !!e.synthetic };
         const amountAtomic = String(found.amountAtomic ?? e.amountAtomic);
         let owed = false;
         try { owed = (await onPushNotClaimed(stub, { hash: String(found.txId).toLowerCase(), payer: e.payer || null, amountAtomic, amountUsd: Number(amountAtomic) / 10 ** envDecimals(), cls: LATE_LANDED_CLASS })) === true; } catch { owed = false; }
-        console.warn(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: a pull transaction landed after its 402 (${e.method} ${e.path} tx=${found.txId}, found by the late-watch sweep) - ${owed ? "recorded as owed in the refund ledger" : "NOT recorded"}`);
+        console.warn(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: ${e?.kind === TAKEN_BEFORE_RUN_KIND ? "a payment taken before a run that never ended" : "a pull transaction landed after its 402"} (${e.method} ${e.path} tx=${found.txId}, found by the late-watch sweep) - ${owed ? "recorded as owed in the refund ledger" : "NOT recorded"}`);
         return owed || await lateRowExists(found.txId);
       },
     });
   }
   tempoGate.sweepLateWatches = sweepLateWatches;
+  // A pull taken BEFORE its run is on the durable record until the run ends: a
+  // process killed in between leaves it to the sweep, which books it as owed
+  // unless its sale or its debt is on the books.
+  function recordTaken(req, res, auth, amountAtomic) {
+    if (!lateLedger || typeof onPushNotClaimed !== "function") return;
+    const ledger = lateLedger, key = lateWatchKey(auth);
+    ledger.own(key);
+    const stored = ledger.record(key, { auth, startedAt: Date.now(), lastDelayMs: TAKEN_RUN_MAX_MS, kind: TAKEN_BEFORE_RUN_KIND, method: req.method, path: req.path, payer: req.mppTempoLedgerPayer || null, amountAtomic: String(amountAtomic), synthetic: !!syntheticOf(req) });
+    onResponseEnd(req, res, () => { void stored.then(() => ledger.remove(key)).catch(() => {}).finally(() => ledger.release(key)); });
+  }
   // A push the relay confirmed whose sender read failed (payer-unreadable):
   // on record until its challenge expires, so a transfer no retry claims is
   // booked by the sweep. True when the record holds it.
@@ -2240,6 +2253,14 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     // to a fresh 402 exactly like an invalid evm credential.
     // `now` is the clock the binding reads (a test holding a signed
     // transaction from the chain reads it at that transaction's own time).
+    const judge = () => judgeCredential(req, res, next, auth, tStart);
+    // A pull already taken for an earlier run of this very request, which then
+    // failed (src/idempotency.js, the settle-first credit): nothing to check or
+    // settle here, and the credit runs it again further on.
+    if (typeof heldCredit !== "function" || pushHashOf(auth)) return judge();
+    return void Promise.resolve().then(() => heldCredit(req)).catch(() => false).then((held) => (held === true ? next() : judge())).catch(next);
+  }
+  function judgeCredential(req, res, next, auth, tStart) {
     const binding = checkTempoCredentialBinding(auth, { secretKey, realm, priceFor, method: req.method, path: req.path, req, now: now() });
     if (!binding.ok) {
       // Not a tempo credential at all -> not our verdict to give (the evm
@@ -2510,8 +2531,11 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       }
       // A sender resting on its own key: retired on Tempo, refused here
       // (that key can no longer move the account's funds), before any claim,
-      // nothing charged. Unreadable: not verified, so its bounds stay on the
-      // client address (a route that spends first already waited above).
+      // nothing charged. Unreadable (a slow or failed chain read, ours): the
+      // signature is the account's own and only a retired key could make it
+      // worth nothing, which the chain then refuses, so the run is booked on
+      // that account like any other, never on the few at a time an envelope
+      // that proves nothing gets (a route that spends first waited above).
       if (ownKeySigned) {
         const own = await ownKeyRead;
         if (own === null) {
@@ -2520,7 +2544,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           markMppProblem(req, res, mppProblem(TEMPO_ORIGINAL_KEY_RETIRED.kind, TEMPO_ORIGINAL_KEY_RETIRED.detail, { hint: TEMPO_ORIGINAL_KEY_RETIRED.hint, details: { reason: "original-key-retired", charged: false } }));
           return next();
         }
-        if (lcAddress(own)) signedSender = lcAddress(own);
+        signedSender = lcAddress(own) || senderInfo.verified;
       }
 
       // Whose runs its payments' lives cut off unpaid (src/tempo-cut-runs.js):
@@ -2587,7 +2611,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
           // Spec shape for a spent/in-flight credential: 402 + fresh challenge
           // (the outbound tempo hook appends one at writeHead) + problem+json
           // invalid-challenge - not a bare 409 an MPP client cannot act on.
-          return sendMppProblem(res, mppProblem("invalid-challenge", `Challenge is invalid: this credential was already used or is in flight (${verdict}).`, { hint: TEMPO_REFUSAL_CLASSES.replay.hint, details: { reason: "replay", charged: false } }));
+          return sendMppProblem(res, mppProblem("invalid-challenge", `Challenge is invalid: this credential was already used or is in flight (${verdict}).`, { hint: TEMPO_REFUSAL_CLASSES.replay.hint, details: { reason: "replay" } }));
         }
       }
       const releaseReplay = () => { if (replayGuard && replayKey) replayGuard.release(replayKey).catch(() => {}); };
@@ -2975,12 +2999,16 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         req.mppTempoPaidTo = paidToOfChallenge(binding.challenge);
         return { ok: true, transaction: b.receipt?.reference || null };
       };
-      const settleFirst = { due: () => cutRuns.due(cutKey, price), settle: () => (taking ||= settlePull({ before: true }).catch((e) => {
+      const where = () => `${req.method} ${req.path} ${String(req.body?.model ?? "").slice(0, 100)}`;
+      const settleFirst = { due: () => cutRuns.due(cutKey, price, where()), settle: () => (taking ||= settlePull({ before: true }).catch((e) => {
         // Sent or not is unknown: never sent again, and the credential stays spent.
         console.error(`[mpp-tempo] settlement before the run threw (${req.method} ${req.path}): ${String(e?.message || e).slice(0, 200)}`);
         settleReplay();
         return req.tempoSettled === true ? { ok: true, transaction: null } : { ok: false, problem: mppProblem("verification-failed", TEMPO_REFUSAL_CLASSES.unknown.detail, { hint: TEMPO_REFUSAL_CLASSES.unknown.hint, details: { reason: "unknown" } }) };
-      }).then((out) => (taken = out))) };
+      }).then((out) => {
+        if (out.ok) recordTaken(req, res, auth, binding.amountAtomic);
+        return (taken = out);
+      })) };
       Object.defineProperty(req, "mppTempoSettleFirst", { value: settleFirst, enumerable: false, configurable: true });
 
       try {
@@ -3002,7 +3030,10 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // ceiling SETTLE_MARGIN_SECONDS (4 s).
         // A run settled first is none of these: its answer goes out as it is,
         // the credential spent (its failure is booked as owed, server.js).
-        if (!taken && cutKey && res.statusCode >= 500 && runEndsAt - now() <= CUT_AT_WINDOW_MS) { await cutRuns.cut(cutKey, price); onCutRun(req); }
+        if (cutKey && res.statusCode >= 500 && taken?.ok !== false) {
+          if (!taken && runEndsAt - now() <= CUT_AT_WINDOW_MS) { await cutRuns.cut(cutKey, price, where()); onCutRun(req); }
+          else await cutRuns.failed(cutKey, taken ? price : null, where());
+        }
         restore();
         replay();
         if (!taken) releaseReplay();
@@ -3033,6 +3064,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       const out = taken || await settlePull();
       restore();
       if (!out.ok) { bufferedCalls = []; return void sendMppProblem(res, out.problem); }
+      cutRuns.served(where());
       try {
         replay();
       } catch (err) {

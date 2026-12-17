@@ -70,7 +70,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -126,6 +126,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       }
       if (path === "/tempo-rpc" && j.method === "eth_getCode") {
         st.codeReads++;
+        if (st.codeReadDelayMs > 0) await sleep(st.codeReadDelayMs);
         return reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: st.tempoCodes.get(String(j?.params?.[0] || "").toLowerCase()) ?? "0x" });
       }
       if (path === "/tempo-rpc" && j.method === "eth_call" && String(j?.params?.[0]?.to || "").toLowerCase() === viemTempo.Addresses.accountKeychain.toLowerCase()) {

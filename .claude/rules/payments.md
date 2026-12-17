@@ -622,7 +622,11 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   come to `CUT_RUNS_MAX` (3) runs of the price asked for beyond what that account's runs settled after the work
   paid, its Tempo pulls settle FIRST (`settleFirstPlanFor`, the routes with a settle point): the gate broadcasts
   at the settle point and never again, the run is bound by no payment's life, and a run that then fails is booked
-  owed (`settle-first-failed`), with no free resend, since a pull credential is spent. A never-settled Tempo wallet
+  owed (`settle-first-failed`) and runs free when the same credential is sent again (the settle-first credit in
+  `src/idempotency.js`, keyed on the whole credential; the gate passes it on, `heldCredit`). The first 5xx after
+  such a payment clears the account's cut runs for the window, a later one clears one run's price, and while a
+  model has failed two accounts and served nobody, cut runs on it are nobody's. A payment taken before its run is
+  on the late-watch record until the run ends (`recordTaken`), so a killed process's is booked by the sweep. A never-settled Tempo wallet
   settles first in the budget mode like an x402 one, and a cut run's cost is on that meter. Nobody is refused or
   made to wait for cut runs. `GATEWAY_SETTLE_FIRST=off` turns this off too. A
   pull that reaches the broadcast and fails (funds moved, nonce spent, expired) is the breaker's, as a buyer
