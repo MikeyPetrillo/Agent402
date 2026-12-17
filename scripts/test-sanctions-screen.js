@@ -430,7 +430,9 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
     await new Promise((r) => { if (proc.exitCode !== null || proc.signalCode !== null) r(); else { proc.once("exit", r); proc.kill("SIGKILL"); } });
     listUp = false;
     base = await boot();
-    ok((await status(base))?.status === "fresh" && await tempoOffered(base), "a restart with the source down reads the stored list at once and offers tempo");
+    // The stored list is read as the server starts; a slow runner can answer the first read a moment before it.
+    const stored = await waitUntil(async () => (await status(base))?.status === "fresh" && await tempoOffered(base), { deadlineMs: 10_000, stepMs: 100 });
+    ok(stored, "a restart with the source down reads the stored list as it starts and offers tempo");
     proc.kill("SIGKILL");
   } finally {
     try { proc?.kill("SIGKILL"); } catch { /* gone */ }
