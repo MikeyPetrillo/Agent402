@@ -393,6 +393,9 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
       if (balanced && greedy() < lines.length) out.push({ rule: "early: a balanced block uses more lines than its words need", path: pathOf(el), text: snippet(el), lines: lines.map((x) => `${x.w}px/${x.words}w`).join(" ") });
       for (let i = 0; i < lines.length - 1 && !balanced; i++) {
         const l = lines[i], nx = lines[i + 1];
+        // The last word is held to the word before it (DESIGN.md "No lone last word"): the line above a
+        // two-word last line may end one word early.
+        if (i === lines.length - 2 && nx.words <= 2) continue;
         if (l.w + space + nx.firstW < cw - 8 && nx.firstW < cw * 0.9) {
           out.push({ rule: "early: a line breaks early although the next word fits", path: pathOf(el), text: snippet(el), lines: lines.map((x) => `${x.w}px/${x.words}w`).join(" ") });
           break;

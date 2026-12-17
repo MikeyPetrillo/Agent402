@@ -371,7 +371,7 @@ var a402FixRags=function(root){var els=null,i=0;
      word) is not kept. */
   var shape=function(el){var L=lines(el);if(L.length<2)return null;var w=0;for(var k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
     var short=0;for(var k=0;k<L.length-1;k++)if(L[k].r-L[k].l<0.6*w)short++;var last=L[L.length-1],tk=tokens(el);
-    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);var nw=(el.textContent.match(/[\p{L}\p{N}]\S*/gu)||[]).length;return {rag:last.r-last.l<0.27*w||one,short:short,n:L.length,first:nw>=4?(L[0].r-L[0].l)/(w||1):1};};
+    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);var nw=(el.textContent.match(/[\p{L}\p{N}]\S*/gu)||[]).length;return {rag:one,short:short,n:L.length,first:nw>=4?(L[0].r-L[0].l)/(w||1):1};};
   /* The edits that make the gap between token b (earlier) and token a (later) a no-break: every space in the text
      between them, when that text holds no letter or digit (spaces, a bracket, an arrow) and at least one space. */
   var gap=function(el,b,a){var segs=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),on=false;
