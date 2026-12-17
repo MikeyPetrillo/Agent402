@@ -208,6 +208,8 @@ if (runsSoloChecks(SHARD)) {
     descriptiveSentences: (s) => screen.descriptiveSentences(s),
     // Every reading of a text, as the seller-name rule reads a name in each.
     distinctForms: (s) => screen.distinctForms(s),
+    // A seller's words with the payment addresses in them masked.
+    maskPayees: (s) => screen.maskPayees(s),
     fieldsAtEdges: (s) => screen.fieldsAtEdges(s, s, s),
     // Two fields read as one word where they meet, then as a directive.
     fieldsGlued: (s) => screen.readsAsRoutingDirective(screen.fieldsGlued(s, s)),
