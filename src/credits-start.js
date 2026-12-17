@@ -223,7 +223,7 @@ export function createCreditsStart({ catalog, baseUrl, loopback, balanceOf = asy
       cutLoopbackCall(callId);
       const took = deciding ? await charged(charge) : { chargedMicro: 0 };
       log(`[credits-start] ${c.slug} ended without an answer (${String(e?.name || "error")})`);
-      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was taken from your balance." : "If it was charged, the charge is recorded as owed and repaid."}`);
+      return refuse(504, `It did not finish in time. ${took?.chargedMicro === 0 ? "Nothing was taken from your balance." : "If it was charged, the amount is owed back to you and reviewed within 7 days."}`);
     }
     // A debited answer the page left before reading is owed, unless the same
     // press reads it again from the kept copy.

@@ -625,7 +625,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     const id = String(req.body?.choice || "");
-    if (!startLimiter?.check(`press:${clientIp(req)}`)?.limited && start.choices().some((c) => c.id === id)) noteCreditsOps(pressedEvent(id));
+    if (!startLimiter?.check(`press:${limiterKey(clientIp(req))}`)?.limited && start.choices().some((c) => c.id === id)) noteCreditsOps(pressedEvent(id));
     res.status(204).end();
   });
   app.post(`${ACCOUNT_PATH}/start/run`, async (req, res, next) => {
@@ -634,7 +634,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (refuseCross(req, res)) return;
     const email = await who(req, res);
     if (!email) return;
-    const rl = startLimiter?.check(`run:${clientIp(req)}`);
+    const rl = startLimiter?.check(`run:${limiterKey(clientIp(req))}`);
     if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: "Too many runs at once. Nothing was taken from your balance. Try again in a minute." }); }
     const id = keyIdOf(req.body?.key);
     const mine = id ? (await credits.balancesForEmail(email)).some((b) => b.keyId === id) : false;
@@ -646,7 +646,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
       if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
     } catch (e) {
       log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
-      if (!res.headersSent) res.status(500).json({ error: "It could not be run right now. If it was charged, the charge is recorded as owed and repaid." });
+      if (!res.headersSent) res.status(500).json({ error: "It could not be run right now. If it was charged, the amount is owed back to you and reviewed within 7 days." });
     }
   });
 

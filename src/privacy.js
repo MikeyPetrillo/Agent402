@@ -508,11 +508,11 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   User-Agent; a call to a retired route carries the first word of the User-Agent, the host name of the
   Referer (no path or query) and which kind of payment header was present (not its value); a count of the
   price quotes we answered, including those that refused a payment, says whether the User-Agent looks like an uptime, health
-  or trust checker's (yes or no, never the header).${creditsSalesEnabled() ? " On the credits pages we count, per day, which of the example buttons was pressed; the count names no account, key, address or time of day." : ""} These events are kept in a
+  or trust checker's (yes or no, never the header). These events are kept in a
   server-side analytics tool (PostHog). This is used to run
   the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
   (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
-  only: no email, key or address. It does not include tool inputs,
+  only: no email, key or address.${creditsSalesEnabled() ? " On the credits pages we count, per day, in our own database, for 400 days, which of the example buttons was pressed; the count names no account, key, address or time of day." : ""} These events do not include tool inputs,
   prompts, outputs, cookies, or browser fingerprints, with these exceptions: a tool call can carry a keyed
   hash of one declared input field (for example the ticker), so repeat use is countable without the value;
   a refused payment carries the resource URL the payment names and a coarse balance bucket for the paying

@@ -392,5 +392,11 @@ try {
   await srv.stop();
 }
 
+// One home network is one caller: the press and run limits fold an IPv6 address to its /64.
+{
+  const src = (await import("node:fs")).readFileSync(new URL("../src/credits-account.js", import.meta.url), "utf8");
+  ok((src.match(/startLimiter\?\.check\(`(?:press|run):\$\{limiterKey\(clientIp\(req\)\)\}`\)/g) || []).length === 2 && !/startLimiter\?\.check\(`\w+:\$\{clientIp/.test(src), "both limits read the address through limiterKey");
+}
+
 console.log(`\ntest-credits-start: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
