@@ -15,7 +15,7 @@
 // digits, dots, slashes and hyphens), never the full User-Agent, never an
 // address. Rows recorded before the column existed read "unknown".
 import { isMcpLoopback } from "./unpaid-quote-budget.js";
-import { loopbackRunKeyOf } from "./mcp-loopback.js";
+import { loopbackRunKeyOf, grantCallVia } from "./mcp-loopback.js";
 import { isX402McpRequest, MCP_X402_SALE_PATH } from "./mcp-x402-routes.js";
 import { indexerFor } from "./traffic-classifier.js";
 
@@ -72,7 +72,7 @@ export function clientTokenOf(userAgent) {
 export function salePathOf(req) {
   try {
     if (isX402McpRequest(req)) return MCP_X402_SALE_PATH;
-    if (isMcpLoopback(req)) return "mcp";
+    if (isMcpLoopback(req)) return grantCallVia(req) || "mcp";
     const ua = req?.headers?.["user-agent"];
     return clientTokenOf(ua) || (isBazaarUa(ua) ? BAZAAR_SALE_PATH : "http");
   } catch { return "http"; }

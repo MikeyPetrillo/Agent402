@@ -323,6 +323,17 @@
       bind(wrap);
     }).catch(function () {});
   }
+  // The balance the start examples run on (src/credits-start.js): the one just
+  // topped up, else the newest open one with few calls; a link that names an
+  // example takes any open one.
+  var justAdded = "";
+  function startOn(balances) {
+    var S = window.a402CreditsStart;
+    if (!S) return null;
+    var open = balances.filter(function (b) { return !b.disabled && !b.refund && b.balanceUsd > 0; }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+    var b = open.filter(function (x) { return justAdded && x.keyId === justAdded; })[0] || open.filter(function (x) { return (x.calls || 0) < S.few(); })[0] || (S.asked() ? open[0] : null);
+    return b ? { keyId: b.keyId, open: S.asked(), many: open.length > 1, name: balanceName(b) } : null;
+  }
   function render(s) {
     root.textContent = "";
     var head = h("div", { class: "acct-head" }, [
@@ -335,7 +346,7 @@
       var note = h("p", { class: "acct-msg", "aria-live": "polite", text: "Adding your top-up..." });
       root.appendChild(note);
       fetch("/api/credits/claim?session=" + encodeURIComponent(topup)).then(function (r) { return r.json(); }).then(function (c) {
-        if (c.status === "topped_up") { note.textContent = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; history.replaceState(null, "", location.pathname); load(); return; }
+        if (c.status === "topped_up") { justAdded = c.keyId || ""; note.textContent = usd(c.addedUsd) + " added. Balance now " + usdFine(c.balanceUsd) + "."; history.replaceState(null, "", location.pathname); load(); return; }
         note.className = "acct-msg bad";
         note.textContent = c.status === "over_balance_cap" ? "The top-up did not fit under the cap and was refunded in full." : c.status === "topup_refused" ? "This balance could not take the top-up, so it was refunded in full." : c.status === "over_limit" ? "The daily purchase limit was reached, so the top-up was refunded in full." : c.status === "not_completed" ? (c.error || "This purchase can't be completed right now.") + " The top-up was refunded in full." : "The top-up has not been confirmed yet. Reload in a moment.";
       }).catch(function () {});
@@ -344,6 +355,14 @@
     // Connected apps sit above the balances, so an app user sees first what
     // pays for their app (the section is absent while the connector is off).
     var apps = h("div");
+    var on = s.continuePack ? null : startOn(allBalances);
+    if (on) {
+      var sec = window.a402CreditsStart.mount(root, { keyId: on.keyId, open: on.open, onRun: function (j) {
+        var amt = root.querySelector('[data-key="' + on.keyId + '"] .acct-amt');
+        if (amt && j.balanceUsd != null) amt.textContent = usdFine(j.balanceUsd);
+      } });
+      if (sec && on.many) sec.insertBefore(h("p", { text: "Runs are paid from: " + on.name + "." }), sec.querySelector(".st-choices"));
+    }
     root.appendChild(apps);
     connectedApps(apps);
     var buy = buyBlock(s.packs || [], s.continuePack || "", s.useNote);

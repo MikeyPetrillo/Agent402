@@ -3416,6 +3416,9 @@ jobs:
       - name: Keyboard shortcuts and the credits key panel (/ and Ctrl-K search, ? sheet, focus trap, Escape, never while typing; a pasted key stays in the page; real browser, own port-0 boot)
         run: node scripts/test-site-keys-browser.js
 
+      - name: What do you want to get done? (after a credits purchase and on the balance page; the press pays the price shown, by keyboard, 360 to 1440 px, both themes; real browser, stub tools)
+        run: node scripts/test-credits-start.js
+
       - name: Copied text carries no word joiner or no-break space the widow pass put in (real browser copy event)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-copy-joiners.js
 

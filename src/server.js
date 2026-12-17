@@ -600,6 +600,7 @@ import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
 import { creditsAccountPage, creditsVerifyPage, creditsNoticePage, creditsNoticeOffPage } from "./credits-account-page.js";
 import { mountCreditsSpend } from "./credits-spend.js";
+import { createCreditsStart, startLinks } from "./credits-start.js";
 import { sendMonitorEmail, emailSendStatus, emailEnabled, subscriptionPriceText } from "./email.js";
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
@@ -4576,6 +4577,8 @@ try {
     // (src/mcp-oauth.js), and the sign-in record keeps the revocation.
     onRevoked: ({ keyId }) => { noteSignInEvent("credits-key-revoked", { subject: `key:${keyId}` }); return _mcpOAuth?.revokeForKey(keyId); },
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
+    // The purchase email's six links, read when it is sent.
+    startLinks: () => (FREE_MODE ? [] : startLinks(CATALOG, BASE_URL)),
     // Stripe-facing tags are keyed digests (never an email or an address).
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
@@ -6746,12 +6749,16 @@ registerEntityPages(app, { BASE_URL, _mppSubs, clientIp });
 setCoverageReadiness((slug) => {
   if (slug === "image-gen") return openAiRoutes(IMAGE_GEN_TIERS["image-gen"]?.model).length > 0;
   if (slug === "transcribe") return Boolean(String(process.env.OPENROUTER_API_KEY || "").trim());
+  if (slug === "answer") return Boolean(String(process.env.BRAVE_ANSWERS_API_KEY || process.env.BRAVE_API_KEY || "").trim());
   return true;
 });
 // A picker answer (?jobs=&pace=) is drawn on the page, so a browser with no
 // script gets it too (src/credits-coverage.js); only its known ids are read.
 app.get("/credits", (req, res) => res.set("Cache-Control", "public, max-age=120").type("html").send(creditsPage(BASE_URL, creditsSalesEnabled(), CATALOG, { query: req.query })));
-app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL)));
+// The six ready examples after a purchase (src/credits-start.js). FREE_MODE has
+// no credits gate, so nothing to run from a balance.
+const creditsStart = !FREE_MODE && _credits && _creditsAccount ? createCreditsStart({ catalog: () => CATALOG, baseUrl: BASE_URL, loopback: createMcpMppLoopback({ port: () => loopbackPort }), balanceOf: async (keyId) => (await _credits.grantAccount(keyId, "balance-page"))?.balanceUsd ?? null }) : null;
+app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL, { start: creditsStart && creditsSalesEnabled() ? creditsStart.choices() : [] })));
 if (_credits) {
   app.post("/api/credits/checkout", async (req, res) => {
     // Sales off: refuse before Stripe is touched, so no session is created and
@@ -6825,11 +6832,12 @@ if (_credits) {
   const creditsAccountPacks = () => (creditsSalesEnabled() ? Object.entries(sellablePacks()).map(([id, p]) => ({ id, usd: p.cents / 100 })) : []);
   if (_creditsAccount) mountCreditsAccount(app, {
     express, account: _creditsAccount, credits: _credits, baseUrl: BASE_URL, salesOn: creditsHoldersServed, buyOn: creditsSalesEnabled, clientIp,
-    page: { account: () => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase() }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
+    page: { account: () => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase(), start: creditsStart ? creditsStart.choices() : [] }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
     writeLimiter: creditsRefundLimiter,
     packs: creditsAccountPacks,
     capUsd: () => creditsBalanceMaxCents() / 100,
     callsLeftOf: (usd, used) => creditsCallsLeft(CATALOG, usd, used),
+    start: creditsStart, startLimiter: createRateLimiter("credits-start", { perMin: 20, perHour: 200 }),
   });
   // @inline src/server/operator-credits.js
 registerOperatorCredits(app, { _credits, operatorAuthed, operatorNotFound, operatorActorOf: (req) => operatorActorOf(req), creditsAccountOf: () => _creditsAccount, mcpOAuthOf: () => _mcpOAuth });

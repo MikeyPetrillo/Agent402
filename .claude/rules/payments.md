@@ -139,6 +139,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
   `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
   (`scripts/test-credits-sales-gate.js`).
+- **Start choices:** `src/credits-start.js` (and `assets/js/credits-start.js`) draws "What do you want to get done?" on
+  `/credits/thanks` and, while a balance has few calls, `/credits/account`: six fixed examples, each dropped when its tool
+  is not listed, configured or credits-paid at a fixed price. A run (`POST /credits/account/start/run`, session and
+  same-origin) goes through the credits gate by key id over the loopback, at most at the price the button showed, once per
+  press id, booked `http`. `/start/pressed` counts the button per day and reads no session. The purchase email links the
+  six; a link runs nothing (`scripts/test-credits-start.js`).
 - **What a credits pack covers:** `src/credits-coverage.js` counts each pack's lines, the `/credits` picker's answer
   (a GET form answered in the page, the same answer `assets/js/credits.js` gives as boxes change) and a balance's
   calls left from the catalog's list prices. A job's representative is its first candidate that the catalog lists

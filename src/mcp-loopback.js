@@ -150,10 +150,12 @@ function takeGrantHandle(h) {
  *  header, so no caller can state a charge and no answer carries one:
  *  `onHold({ heldMicro })` once the price is held, `onCharge({ chargedMicro })`
  *  once the hold is decided. `voided()` answering true gives the hold back
- *  whatever the run answers (a job past its own time, src/credits-jobs.js). */
-export function openGrantHandle(grant, { onHold = null, onCharge = null, voided = null } = {}) {
+ *  whatever the run answers (a job past its own time, src/credits-jobs.js).
+ *  `via`: the sale path a run that is not the connector's is booked on
+ *  (src/credits-start.js). */
+export function openGrantHandle(grant, { onHold = null, onCharge = null, voided = null, via = null } = {}) {
   const h = randomBytes(24).toString("hex");
-  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }), onHold, onCharge, voided });
+  grantHandles.set(h, { at: Date.now(), grant: Object.freeze({ id: String(grant.id), keyId: String(grant.keyId), capUsd: Number(grant.capUsd) }), onHold, onCharge, voided, via });
   const now = Date.now();
   for (const [k, e] of grantHandles) {
     if (grantHandles.size <= GRANT_HANDLES_MAX && now - e.at < GRANT_HANDLE_TTL_MS) break;
@@ -167,6 +169,10 @@ export function loopbackGrantOf(req) {
   return grantOfReq.get(req) || null;
 }
 
+/** The sale path the replay's handle names, or null (the connector's own). */
+export function grantCallVia(req) {
+  return isMcpLoopback(req) ? grantCallOf.get(req)?.via || null : null;
+}
 /** The credits gate took `charge` ({ chargedMicro }) for this replay (0: the
  *  hold went back). Told to the connector that opened the handle, once. */
 export function noteGrantCharge(req, charge) {

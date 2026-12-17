@@ -54,6 +54,9 @@ import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
 import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
 import { noteSignInEvent } from "./sign-in-record.js";
+import { noteCreditsOps, pressedEvent } from "./credits-ops-counts.js";
+import { noteDelivered } from "./mcp-loopback.js";
+import { responseOnce } from "./response-events.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
@@ -584,7 +587,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -614,6 +617,38 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     res.status(429).json({ error: "Too many requests, please slow down. Nothing moved." });
     return true;
   };
+
+  // "What do you want to get done?" (src/credits-start.js). The count reads no
+  // session: which button, and nothing about who pressed it.
+  app.post(`${ACCOUNT_PATH}/start/pressed`, (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const id = String(req.body?.choice || "");
+    if (!startLimiter?.check(`press:${clientIp(req)}`)?.limited && start.choices().some((c) => c.id === id)) noteCreditsOps(pressedEvent(id));
+    res.status(204).end();
+  });
+  app.post(`${ACCOUNT_PATH}/start/run`, async (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const email = await who(req, res);
+    if (!email) return;
+    const rl = startLimiter?.check(`run:${clientIp(req)}`);
+    if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: "Too many runs at once. Nothing was charged. Try again in a minute." }); }
+    const id = keyIdOf(req.body?.key);
+    const mine = id ? (await credits.balancesForEmail(email)).some((b) => b.keyId === id) : false;
+    if (!mine) return res.status(404).json({ error: "No balance with that id is on this account. Nothing was charged." });
+    const left = new AbortController();
+    responseOnce(res, "close", () => { if (res.headersSent) noteDelivered(left.signal); left.abort(); });
+    try {
+      const r = await start.run({ choice: String(req.body?.choice || ""), keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
+      if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
+    } catch (e) {
+      log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
+      if (!res.headersSent) res.status(500).json({ error: "It could not be run right now. If it was charged, the charge is recorded as owed and repaid." });
+    }
+  });
 
   app.get(`${ACCOUNT_PATH}/app.js`, (req, res, next) => {
     if (!salesOn()) return next();

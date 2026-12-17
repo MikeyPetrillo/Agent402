@@ -20,6 +20,8 @@
         '</div>';
       var b = document.getElementById("copy-key");
       if (b) b.addEventListener("click", function () { try { navigator.clipboard.writeText(s.key); b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); } catch (e) {} });
+      // What to do with it (src/credits-start.js): runs name the key id, never the key.
+      if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });
       return;
     }
     if (s.status === "claimed") {

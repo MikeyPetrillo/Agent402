@@ -34,7 +34,8 @@ export const COVERAGE_JOBS = Object.freeze([
 // server.js registers its reading at boot; unregistered, every listed tool is.
 let readiness = () => true;
 export function setCoverageReadiness(fn) { readiness = typeof fn === "function" ? fn : () => true; }
-const ready = (slug) => { try { return readiness(slug) !== false; } catch { return false; } };
+/** Whether this server is configured to serve a slug. */
+export const coverageReady = (slug) => { try { return readiness(slug) !== false; } catch { return false; } };
 /** The jobs a pack's own lines name (the rest are the picker's). */
 export const PACK_LINE_JOBS = Object.freeze(["weather", "pages", "pdfs"]);
 /** The picker's paces: calls a day across the jobs picked. */
@@ -70,7 +71,7 @@ const repCache = new WeakMap();
 /** Each job's representative tool: [{ id, label, noun, slug, name, priceUsd }]. */
 export function coverageJobs(catalog) {
   const idx = slugIndex(catalog);
-  const sig = COVERAGE_JOBS.map((j) => j.slugs.map((s) => `${s}=${idx.get(s)?.price ?? ""}:${ready(s) ? 1 : 0}`).join(",")).join(";");
+  const sig = COVERAGE_JOBS.map((j) => j.slugs.map((s) => `${s}=${idx.get(s)?.price ?? ""}:${coverageReady(s) ? 1 : 0}`).join(",")).join(";");
   const hit = catalog && typeof catalog === "object" ? repCache.get(catalog) : null;
   if (hit && hit.sig === sig) return hit.jobs;
   const jobs = [];
@@ -78,7 +79,7 @@ export function coverageJobs(catalog) {
     for (const slug of j.slugs) {
       const def = idx.get(slug);
       const priceUsd = fixedPriceUsd(def);
-      if (!def || priceUsd == null || !creditsPay(def) || !ready(slug)) continue;
+      if (!def || priceUsd == null || !creditsPay(def) || !coverageReady(slug)) continue;
       jobs.push(Object.freeze({ id: j.id, label: j.label, noun: j.noun, slug, name: def.name || slug, priceUsd }));
       break;
     }
