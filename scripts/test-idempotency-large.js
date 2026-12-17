@@ -488,6 +488,8 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
     const held = st.largeAnswers().replays.heldBytes, grew = (process.memoryUsage().arrayBuffers - base) / (1024 * 1024);
     ok(busy === 4 && held === 8 * 1024 * 1024, `one caller's twelve stalled replays take eight places, the rest are told to retry (${busy} busy, ${held / 1048576} MB held)`);
     ok(grew < 100, `eight stalled replays of a 24 MB answer hold slices, not the answer (${grew.toFixed(0)} MB)`);
+    const near = await call("203.0.113.8"); await near.arrayBuffer();
+    ok(near.status === 200, "an address beside it in the same network has places of its own");
     const r = await call("198.51.100.2"), j = await r.json();
     ok(r.status === 200 && r.headers.get("x-idempotent-replay") === "true" && j.data.length === 24 * 1024 * 1024 && runs === 1, "another caller's replay is sent whole meanwhile");
     for (const s of socks) s.destroy();

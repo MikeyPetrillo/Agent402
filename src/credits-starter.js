@@ -241,6 +241,11 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
     }, { fallback: {} }).catch(() => null);
     return Boolean(r?.ok);
   }
+  /** Whether the day has a grant left to give (a read; the claim decides). */
+  async function open() {
+    const t = await today();
+    return t.givenUsd * 100 + STARTER_CENTS <= STARTER_DAY_MAX_CENTS;
+  }
   /** Today's figures for the operator: grants given and cents given (counts only). */
   async function today() {
     const r = await store.read().catch(() => null);
@@ -264,5 +269,5 @@ export function createStarterGrants({ store, secret, now = () => Date.now(), swe
     const t = setInterval(() => { sweep().catch((e) => log(`[credits-starter] sweep failed: ${String(e?.message || e).slice(0, 160)}`)); }, sweepEveryMs);
     t.unref?.();
   }
-  return { claim, release, today, sweep };
+  return { claim, release, today, open, sweep };
 }

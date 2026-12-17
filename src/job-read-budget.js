@@ -115,7 +115,7 @@ const ANONYMOUS = "anonymous";
  * once; a second call does nothing) or null when the budget cannot hold `n`
  * more now. The first read is always admitted.
  */
-export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
+export function createReadBudget({ keysOf = holdKeysOf, maxBytes = maxBytesFromEnv(), hardBytes = 2 * maxBytes, shareBytes = Math.floor(maxBytes / 4), slowMarkMs = JOB_READ_SLOW_MARK_MS, loadDeadlineMs = JOB_READ_LOAD_DEADLINE_MS, now = () => Date.now() } = {}) {
   let held = 0, peak = 0;
   const counts = { admitted: 0, busy: 0, busyShare: 0, joined: 0, markedSlow: 0, provisional: 0, loadsTimedOut: 0, loadsPinned: 0 };
   const slowUntil = new Map(); // a key -> when its slow mark ends
@@ -213,6 +213,7 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
   };
   function leave(e) { if (--e.refs <= 0) drop(e); }
   return {
+    keysOf,
     /** Join the live hold of job `id`, if any (a read of the same job). */
     join(id) {
       const e = id ? entries.get(id) : null;
@@ -222,7 +223,7 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
     },
     /** A new hold of `n` bytes for `id` (or none) by the caller `who` (its keys, own key first), or null. */
     open(id, who, n) {
-      const e = { id: id || null, keys: holdKeysOf(who), bytes: 0, refs: 1, value: null, memo: new Map() };
+      const e = { id: id || null, keys: keysOf(who), bytes: 0, refs: 1, value: null, memo: new Map() };
       if (!grow(e, n)) return null;
       counts.admitted++;
       if (e.id) entries.set(e.id, e);
@@ -233,7 +234,7 @@ export function createReadBudget({ maxBytes = maxBytesFromEnv(), hardBytes = 2 *
      *  under the caller's keys or against its share, until fit (or grow)
      *  sets it to the record's own size, which then meets the share. */
     openProvisional(id, who, n) {
-      const e = { id: id || null, keys: holdKeysOf(who), bytes: 0, refs: 1, value: null, memo: new Map(), provisional: true };
+      const e = { id: id || null, keys: keysOf(who), bytes: 0, refs: 1, value: null, memo: new Map(), provisional: true };
       if (!admits(e.keys, 0, n, { share: false })) { counts.busy++; return null; }
       held += n; e.bytes = n;
       peak = Math.max(peak, held);
@@ -291,13 +292,13 @@ const PROVEN_KEY_RE = /^(?:ip:|credits:)\S/;
  *  paywall verified) counts nothing here and is left out, so a made-up key
  *  never opens a share of its own, and a caller's address bounds it whatever
  *  else it names. */
-export function holdKeysOf(who) {
+export function holdKeysOf(who, { networks = true } = {}) {
   const out = [];
   const add = (k) => { if (!out.includes(k)) out.push(k); };
   for (const k of Array.isArray(who) ? who : [who]) {
     if (typeof k !== "string" || !PROVEN_KEY_RE.test(k)) continue;
     add(k);
-    for (const n of networkGroupKeys(k)) add(n);
+    if (networks) for (const n of networkGroupKeys(k)) add(n);
   }
   return out.length ? out : [ANONYMOUS];
 }
@@ -383,7 +384,7 @@ export function sendReadBusy(res, body) {
  * reads. `release()` leaves the hold (once).
  */
 export function readHold(budget = jobReadBudget, { id = null, who = null } = {}) {
-  const keys = holdKeysOf(who);
+  const keys = typeof budget.keysOf === "function" ? budget.keysOf(who) : holdKeysOf(who);
   let entry = null, done = false;
   const tryJoin = () => { if (!entry && id && !done) entry = budget.join?.(id) || null; return entry; };
   const sizeOf = (bytes) => Math.max(0, Math.ceil(Number(bytes) || 0));

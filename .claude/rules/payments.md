@@ -107,7 +107,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `IDEM_INLINE_MAX_BYTES` (1 MiB) it is a private file on the serving container's disk and the store holds a
   reference (`src/idempotency-large.js`: files under `IDEM_LARGE_DIR`, default `agent402-idempotency-answer-cache`
   under the data root (`src/data-root.js`), whose name keeps "cache" so the file backup leaves it out;
-  `IDEM_LARGE_DISK_MAX_MB` 2048, `IDEM_LARGE_MEMORY_MAX_MB` 96 in flight; a
+  `IDEM_LARGE_DISK_MAX_MB` 2048, `IDEM_LARGE_MEMORY_MAX_MB` 96 in flight for writes; a replay is sent from its
+  file in slices under `REPLAYS_HELD_MAX_BYTES`, at most a quarter of it per client address; a
   read past that answers 503 `idempotent_replay_busy`, never a second run; another container finds no file and
   takes the normal path). The reference is kept under the answer's key plus `:large`, never the answer's own
   key, so a build without large answers (a rollback, a deploy's overlap) finds a miss, never the reference as a

@@ -176,9 +176,13 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const calls = Array.from({ length: 2 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 5; i++) await read(async () => doc(20), 20 * MB); await gate; return "ok"; }));
   await new Promise((r) => setTimeout(r, 50));
   if (pdfInputsHeld() !== PDF_INPUTS_HELD_MAX_BYTES / 2) fail(`two full calls hold their inputs while they run (${pdfInputsHeld() / MB} MB)`);
-  const own = await refusal(withPdfInputs((read) => read(async () => doc(1), 20 * MB)));
+  const own = await refusal(withPdfInputs((read) => read(async () => doc(1), 20 * MB), { waitMs: 50 }));
+  const waited = withPdfInputs((read) => read(async () => doc(1), 20 * MB));
   if (own?.statusCode !== 503 || own.shed !== true) fail(`a caller holding its share is answered busy (${own?.statusCode})`);
   open();
+  if ((await waited).length !== MB) fail("a read that finds no room is served once there is some");
+  const small = await Promise.all(Array.from({ length: 40 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 2; i++) await read(async () => { await new Promise((r) => setTimeout(r, 5)); return { length: 1024 }; }, 20 * MB); return "ok"; })));
+  if (small.some((x) => x !== "ok")) fail("forty small merges at once are all served");
   if ((await Promise.all(calls)).some((x) => x !== "ok") || pdfInputsHeld() !== 0) fail("the bytes are given back when the calls end");
   const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
   if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");

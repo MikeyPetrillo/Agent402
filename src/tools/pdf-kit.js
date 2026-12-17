@@ -71,7 +71,7 @@ export const PDF_TOOLS = [
     discovery: {
       bodyType: "json",
       input: { urls: ["https://agent402.tools/fixtures/sample-invoice.pdf", "https://agent402.tools/fixtures/sample-invoice.pdf"] },
-      inputSchema: { properties: { urls: { type: "array", description: "2–20 public PDF URLs, merged in order" } }, required: ["urls"] },
+      inputSchema: { properties: { urls: { type: "array", description: "2–20 public PDF URLs, merged in order, up to 100 MB together" } }, required: ["urls"] },
       output: { example: { pages: 2, bytes: 944, pdfBase64: "JVBERi0xLjcK…" } },
     },
     handler: async (i) => {
@@ -135,7 +135,7 @@ export const PDF_TOOLS = [
       inputSchema: {
         properties: {
           urls: { type: "array", description: `1–20 public ${HEIC_ON ? "PNG/JPEG/HEIC" : "PNG/JPEG"} image URLs (a data: URL in the list is read inline and never fetched)` },
-          images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all; a direct HTTP call takes a 13 MB body.` },
+          images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all, 100 MB together; a direct HTTP call takes a 13 MB body.` },
         },
       },
       output: { example: { pages: 2, bytes: 16753, pdfBase64: "JVBERi0xLjcK…" } },

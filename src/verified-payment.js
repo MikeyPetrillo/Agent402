@@ -10,8 +10,7 @@ const VERIFIED_PAYMENT = Symbol("a402.verifiedPayment");
 
 /** Keep `value` ({ paymentPayload, requirements, ... }) on `req`. Never throws. */
 export function stashVerifiedPayment(req, value) {
-  for (const fn of VERIFIED_LISTENERS.get(req) || []) { try { fn(); } catch { /* a listener never fails a payment */ } }
-  VERIFIED_LISTENERS.delete(req);
+  notePaymentVerified(req);
   try {
     if (!req || typeof req !== "object" || !value || typeof value !== "object") return false;
     Object.defineProperty(req, VERIFIED_PAYMENT, { value, enumerable: false, configurable: true });
@@ -41,6 +40,12 @@ export function verifiedPayerOf(req) {
   return typeof from === "string" && EVM.test(from) ? from.toLowerCase() : null;
 }
 
+/** A payment on `req` verified: its listeners are called, once. */
+export function notePaymentVerified(req) {
+  const fns = VERIFIED_LISTENERS.get(req) || [];
+  VERIFIED_LISTENERS.delete(req);
+  for (const fn of fns) { try { fn(); } catch { /* a listener never fails a payment */ } }
+}
 /** Call `fn` once when a payment on `req` verifies (src/refused-credential-gate.js: its place at verify is given back). */
 export function onPaymentVerified(req, fn) {
   const l = VERIFIED_LISTENERS.get(req);

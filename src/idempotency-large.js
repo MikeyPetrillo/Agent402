@@ -38,7 +38,9 @@
 // 2048; the soonest to expire go first to make room), and the bytes being
 // written or read at once to IDEM_LARGE_MEMORY_MAX_MB (default 96, one answer
 // at the replay bound; each byte is held about three times while it is read
-// or written: src/job-result-ceiling.js has the heap arithmetic). A write
+// or written: src/job-result-ceiling.js has the heap arithmetic). A replay
+// the middleware sends is read from its file a slice at a time, under a budget
+// of its own (REPLAYS_HELD_MAX_BYTES). A write
 // past it is not kept (the call is answered as it always was; only its
 // replay is lost, as before), and a read past it answers busy, so the request
 // is told to retry shortly and is never run, or charged, a second time.
@@ -51,7 +53,7 @@ import { readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { dataRoot } from "./data-root.js";
 import { readSync } from "node:fs";
-import { createReadBudget, readHold, sendFileBytes } from "./job-read-budget.js";
+import { createReadBudget, holdKeysOf, readHold, sendFileBytes } from "./job-read-budget.js";
 import { ensurePrivateDirAsync, privateOpenAsync, privateReadFileAsync, privateWriteAtomicAsync } from "./private-file.js";
 import { IDEM_INLINE_MAX_BYTES, IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -226,7 +228,7 @@ export function withLargeAnswers(store, {
   const timer = setInterval(() => { sweep().catch(() => {}); }, sweepEveryMs);
   timer.unref?.();
 
-  const replays = createReadBudget({ maxBytes: REPLAYS_HELD_MAX_BYTES });
+  const replays = createReadBudget({ maxBytes: REPLAYS_HELD_MAX_BYTES, keysOf: (who) => holdKeysOf(who, { networks: false }) });
   const take = (n) => { if (held + n > memoryMaxBytes && held > 0) return false; held += n; return true; };
   const give = (n) => { held = Math.max(0, held - n); };
 

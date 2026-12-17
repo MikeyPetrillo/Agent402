@@ -14,19 +14,18 @@ API:
 - A compressed request body to `/v1/metered` is refused with 415, as on the
   other routes that take a large body.
 - Refused payments signed by the wallet they name are also counted per client
-  address, with twice the budget of other refused credentials. A wallet whose
-  payment settled here within the hour is never held by that count, and
-  neither is a run whose payment verified.
+  address. Past that count, a signed payment from the address goes on when its
+  wallet's balance covers it. Payments sent at once wait their turn to be
+  checked, and a run that is paid for takes no turn.
 - A large answer sent again for the same payment is read from disk as it is
   sent. One client address holds at most eight of these replays at once, and a
   reader that takes less than 64 KiB a second on average after its first 30
   seconds is cut off.
 - An idempotency key made only of white space counts as no key on the MCP
   connector, as it does on the HTTP routes.
-- The starter balance: spellings of one inbox at Yahoo's regional domains, or
-  with a trailing dot, count as one inbox; an inbox that holds a balance under
-  another spelling is not given one; and each day keeps its last two for free
-  mail addresses on networks with none yet.
+- The starter balance: more spellings of one inbox count as one, an inbox that
+  holds a balance under another spelling is not given one, and each day's
+  allowance is shared more evenly.
 Tools:
 - `pdf-merge` and `images-to-pdf` refuse a call whose documents together pass
   100 MB (413) before reading more of them.
@@ -37,8 +36,9 @@ Tools:
   or DELETE whose range ends in any other text that starts with a digit
   (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads
   as an end of the day, now gets a warning that its bound is not proven, where
-  some of these passed before. Use a bound parameter or an unquoted number for
-  such a range.
+  some of these passed before: ranges of UUIDs, IP addresses, version numbers
+  and bare months (`'2024-01'`) are among them. Use a bound parameter or an
+  unquoted number for such a range.
 - `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of
   the ones that describe objects, this session or server-wide counters, and
   blocks the rest, such as the progress views, `pg_blocking_pids` and
@@ -138,21 +138,22 @@ Security:
   fail, or that is not valid yet, is answered the route's 402 with the reason
   as its hint and counted against its address, and past that address's budget
   such a payment answers 429 with Retry-After. A payment that passes these
-  checks and is signed by the wallet it names is never refused for its
-  address, and a closed window is not a reason to refuse it here. One whose
-  signature is not that wallet's own may be a contract wallet's and goes to
-  the settlement provider as before; when the settlement provider refuses it
-  for a reason the buyer caused, it is counted against the address that sent
-  it, never against the wallet it names, and past that address's budget such
-  a payment answers 429. A wallet that settled a payment here within the last
-  hour is not refused for the address it sends from, while refused payments
-  naming it stay under a budget of their own. One signed by its own wallet
-  that the settlement provider then refuses for a reason the buyer caused (its
-  signature, its balance, a used authorization, a closed window) is counted
-  against that wallet, and past the wallet's budget its next payment answers
-  429. A settlement provider that does not answer or answers in a form we
-  cannot read, a settlement that fails and any other refusal are never
-  counted. A request with no payment is a price check as before.
+  checks and is signed by the wallet it names is refused for its address only
+  past that address's count of refused ones and when the wallet's balance does
+  not cover it, and a closed window is not a reason to refuse it here. One
+  whose signature is not that wallet's own may be a contract wallet's and goes
+  to the settlement provider as before; when the settlement provider refuses
+  it for a reason the buyer caused, it is counted against the address that
+  sent it, never against the wallet it names, and past that address's budget
+  such a payment answers 429. A wallet that settled a payment here within the
+  last hour is not refused for the address it sends from, while refused
+  payments naming it stay under a budget of their own. One signed by its own
+  wallet that the settlement provider then refuses for a reason the buyer
+  caused (its signature, its balance, a used authorization, a closed window)
+  is counted against that wallet, and past the wallet's budget its next
+  payment answers 429. A settlement provider that does not answer or answers
+  in a form we cannot read, a settlement that fails and any other refusal are
+  never counted. A request with no payment is a price check as before.
 - The operator credential budgets and the operator sign-in form's budget are
   kept in the shared store: an address that spent one on one server, or before
   a restart, is held on every server; a server whose store does not answer

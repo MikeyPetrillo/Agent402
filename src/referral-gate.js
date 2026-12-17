@@ -91,6 +91,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { USDC_DOMAIN_BY_NETWORK } from "./evm-usdc-domain.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { handlerInputOf, withIgnoredParams } from "./handler-input.js";
+import { notePaymentVerified } from "./verified-payment.js";
 import { notCallersInput } from "./tool-error-fields.js";
 import { withLoopTimeout } from "./loop-deadline.js";
 import { binaryTypesOf } from "./tool-media-type.js";
@@ -1043,7 +1044,7 @@ export function createLineSampler({ perMinute = 20, now = Date.now, print = () =
  * @param {{limited, note, payerLimited?, notePayer?}} [o.credentialLimiter]  the refused-credential limiter:
  *   limited/note on the client address for credentials that fail a local check,
  *   payerLimited/notePayer on the payer wallet for signed payments refused at the facilitator,
- *   signedLimited(req, payer) on the client address for those, and noteSettled(payer) once one settled
+ *   admitSigned(req, res, payer, terms) on the client address for those (src/refused-credential-gate.js), and noteSettled(payer) once one settled
  * @param {() => ({active: boolean, leftMs: number})} [o.draining]
  * @param {(tx, payer, slug) => number} [o.saleBooked]  how many sales stand for this payer and slug under this transaction
  * @param {(req) => void} [o.onSettledSale]    a settled sale by this client (paid-client allowance)
@@ -2792,7 +2793,10 @@ export function createReferralGate({
       return res.status(429).json({ error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 });
     }
     // A key costs nothing to make, so refusals of signed payments are bounded per client address too.
-    if (credentialLimiter?.signedLimited?.(req, payer)) {
+    const admitted = typeof credentialLimiter?.admitSigned === "function" ? await credentialLimiter.admitSigned(req, res, payer, { network: REFERRAL_NETWORK, asset: requirement.asset, amount: auth.value }) : true;
+    if (admitted === "gone") return undefined;
+    if (admitted === "busy") return refusePayment(res, "busy", { status: 503, retryable: true, retryAfter: 5 });
+    if (admitted === "over") {
       res.setHeader("Retry-After", "60");
       return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
     }
@@ -3055,6 +3059,7 @@ export function createReferralGate({
       }
       noteAnswered("verify");
       verifyAccepted();
+      notePaymentVerified(req);
       if (clientGone()) { release(); return undefined; }
       // A run slot, now that the payment verified: past the bound nothing runs.
       if (inflight >= config.maxInflight) { release(); counters.busy++; return refusePayment(res, "busy", { status: 503, retryable: true, retryAfter: 5 }); }

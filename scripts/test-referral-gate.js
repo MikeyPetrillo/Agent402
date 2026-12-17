@@ -793,7 +793,7 @@ function mount(envOverride = {}, depOverride = {}) {
     isolate: settleBreakerOtherLane,
     presentWindow: (req, at) => presentRunWindow(req, at),
     withCeiling: withBudgetCeiling,
-    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: (_payer, req) => { limiter.payerNotes++; if (!req?.headers) throw new Error("notePayer needs the request"); }, signedLimited: (req) => limiter.signedLimited.has(req.headers["x-test-ip"] || "local"), noteSettled: (payer) => { limiter.settled.push(String(payer).toLowerCase()); } },
+    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: (_payer, req) => { limiter.payerNotes++; if (!req?.headers) throw new Error("notePayer needs the request"); }, admitSigned: async (req, res, payer, terms) => { if (!res?.setHeader || !/^0x[0-9a-f]{40}$/.test(payer) || terms?.network !== "eip155:8453" || !/^0x/.test(terms.asset) || !(Number(terms.amount) > 0)) throw new Error("admitSigned terms"); return limiter.signedLimited.has(req.headers["x-test-ip"] || "local") ? "over" : true; }, noteSettled: (payer) => { limiter.settled.push(String(payer).toLowerCase()); } },
     clientKey: (req) => String(req.headers["x-test-ip"] || "local"),
     onSettledSale: (req) => trusted.push(req.headers["x-test-ip"] || "local"),
     warmQuote: async (def) => { warmed.push(def.slug); },

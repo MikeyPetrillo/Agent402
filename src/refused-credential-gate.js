@@ -32,9 +32,13 @@
 //              429: one wallet's unfunded retries are slowed and nobody
 //              else's. A key costs nothing to make, so the same refusal is
 //              also counted against the client address, under a budget of its
-//              own and a higher one (signedAddressLimiter); past it a signed
-//              payment from that address reads 429 unless its payer settled
-//              here within the last hour. A settle that failed, a facilitator that did not answer
+//              own and a higher one (signedAddressLimiter). Past it, a signed
+//              payment from that address goes on when its wallet's balance
+//              covers it (coversPayment, read one at a time per address) or
+//              its payer settled here within the last hour, and reads 429
+//              when the balance does not cover it: a made-up wallet holds
+//              nothing, and a funded one is never held up by its neighbors.
+//              A settle that failed, a facilitator that did not answer
 //              or answered an error, our own hooks, the settle-first answers
 //              and any reason not named there are never counted.
 //   foreign    an authorization that passes every local check but whose
@@ -62,9 +66,11 @@
 //              settled wallets held are bounded (SETTLED_PAYERS_MAX).
 // A count made when a refusal is answered says nothing about the requests
 // still at verify, so each budget also counts those: a request whose key
-// already has as many in flight as its budget has room for reads 429
-// (inFlight), and its place is given back when its payment verifies, or else
-// when its answer ends: a run that is paid for holds none.
+// already has as many at verify as its budget has room for waits its turn
+// (enter), and is refused only if the budget is then spent. A place is given
+// back when its payment verifies, or else when its answer ends, so a run that
+// is paid for holds none. A wait past PLACE_WAIT_MS answers 503 with a short
+// Retry-After: nothing was refused and nothing counted.
 //
 //   unchecked  every other credential: rails with no local signature check
 //              here (Solana, Algorand, Stellar and Lightning payments, MPP
@@ -90,7 +96,7 @@ import { x402PaymentNetwork } from "./payment-attempt.js";
 import { provenX402Signer } from "./gateway-cache-scope.js";
 import { markPaymentRefusal, paymentRefusalMarkOf } from "./refusal-mark.js";
 import { rememberHint } from "./verify-hint.js";
-import { responseOnce } from "./response-events.js";
+import { responseOnce, responseOff } from "./response-events.js";
 import { onPaymentVerified } from "./verified-payment.js";
 import { limiterKey } from "./rate-limit.js";
 import { isBuyerSettleVerdict } from "./settle-verdict.js";
@@ -252,6 +258,12 @@ export function createSettledPayers({ ttlMs = SETTLED_PAYER_TTL_MS, max = SETTLE
 }
 const settledHere = (res) => Boolean(res.getHeader("payment-response") || res.getHeader("x-payment-response"));
 
+/** The longest a request waits for a place at verify, and the most that wait under one key. */
+export const PLACE_WAIT_MS = 25_000;
+export const PLACE_WAITING_MAX = 2_000;
+/** How long a wallet whose balance covered a payment is not read again. */
+export const COVERED_PAYER_TTL_MS = 60_000;
+const CHECKS_BUSY = { error: "Many payments from this address are being checked right now. Nothing was refused or charged; send this one again shortly.", reason: "payment_checks_busy", retryAfterSeconds: 5 };
 /** The 429 bodies. */
 const ADDRESS_BUSY = { error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down.", retryAfterSeconds: 60 };
 const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 };
@@ -270,30 +282,100 @@ const PAYER_BUSY = { error: "Too many refused payments from this wallet; fund it
  *   `from` (lower case); without it no `from` is exempt from the address count
  * @param {{peek, check}} [o.signedAddressLimiter]  keyed on the client address: verify refusals of payments
  *   signed by the wallet they name, under a higher budget than addressLimiter's
+ * @param {(terms) => Promise<boolean|null>} [o.coversPayment]  whether the balance of `payer` covers `amount` of
+ *   `asset` on `network` (null: not read); asked only past signedAddressLimiter's budget
+ * @param {number} [o.placeWaitMs]  the longest a request waits for a place at verify
  * @param {{has, add}} [o.settledPayers]  the wallets that settled recently (createSettledPayers)
  */
-export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn(), settledPayerLimiter = null, settledExemptAddressLimiter = null, signedAddressLimiter = null, settledPayers = createSettledPayers() }) {
-  // Requests past a budget's check and not yet answered, per budget and key.
-  const atVerify = new Map();
-  /** Whether `key` has room in `limiter` for one more request, the ones in flight counted. */
-  const hasRoom = (limiter, key) => {
+export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clientIp, looksLikePayment, payToFor, checkSignature = localSignatureCheckOn(), settledPayerLimiter = null, settledExemptAddressLimiter = null, signedAddressLimiter = null, coversPayment = null, placeWaitMs = PLACE_WAIT_MS, settledPayers = createSettledPayers() }) {
+  // Requests at verify, and those waiting for a place there, per budget and key.
+  const atVerify = new Map(), waiting = new Map();
+  const mapOf = (root, limiter) => { let m = root.get(limiter); if (!m) root.set(limiter, (m = new Map())); return m; };
+  /** "room", "full" (every place it has left is taken) or "over" (its budget is spent). */
+  const stateOf = (limiter, key) => {
     const r = limiter.peek(key);
-    return !r.limited && !(Number.isFinite(r.remaining) && (atVerify.get(limiter)?.get(limiterKey(key)) || 0) >= r.remaining);
+    if (r.limited) return "over";
+    return Number.isFinite(r.remaining) && (atVerify.get(limiter)?.get(key) || 0) >= r.remaining ? "full" : "room";
   };
-  /** Count this request in flight under `key` in `limiter` until its answer ends. */
+  const hasRoom = (limiter, key) => stateOf(limiter, limiterKey(key)) === "room";
+  /** The next request waiting on `key` looks again; one that takes no place lets the one behind it look. */
+  const wake = (limiter, key) => {
+    const m = waiting.get(limiter), q = m?.get(key);
+    while (q?.length) {
+      const st = stateOf(limiter, key);
+      if (st === "full") return;
+      const w = q.shift();
+      if (!q.length) m.delete(key);
+      w(st);
+      if (st === "room") return;
+    }
+  };
+  /** Take a place under `rawKey` in `limiter` until the payment verifies or the answer ends; answers the function that gives it back. */
   const inFlight = (req, res, limiter, rawKey) => {
-    const key = limiterKey(rawKey);
-    let m = atVerify.get(limiter);
-    if (!m) atVerify.set(limiter, (m = new Map()));
+    const key = limiterKey(rawKey), m = mapOf(atVerify, limiter);
     m.set(key, (m.get(key) || 0) + 1);
     let done = false;
-    const end = () => { if (done) return; done = true; const n = (m.get(key) || 1) - 1; if (n > 0) m.set(key, n); else m.delete(key); };
+    const end = () => { if (done) return; done = true; const n = (m.get(key) || 1) - 1; if (n > 0) m.set(key, n); else m.delete(key); wake(limiter, key); };
     // After the count a refusal makes on "finish" (registered later), so a
     // place is never given back before its refusal is counted.
     onPaymentVerified(req, end);
     responseOnce(res, "finish", () => queueMicrotask(end));
     responseOnce(res, "close", () => queueMicrotask(end));
+    return end;
   };
+  /**
+   * A place under `rawKey` in `limiter`: at once when there is room (no
+   * promise), else when one frees. Answers { end } once taken, "over" when the
+   * budget is spent, "busy" when none freed in time, "gone" when the caller left.
+   */
+  const enter = (req, res, limiter, rawKey) => {
+    const key = limiterKey(rawKey), st = stateOf(limiter, key);
+    if (st === "over") return "over";
+    const m = mapOf(waiting, limiter);
+    if (st === "room" && !m.has(key)) return { end: inFlight(req, res, limiter, rawKey) };
+    const q = m.get(key) || [];
+    if (q.length >= PLACE_WAITING_MAX) return "busy";
+    m.set(key, q);
+    return new Promise((resolve) => {
+      let timer = null;
+      const settle = (v) => { clearTimeout(timer); responseOff(res, "close", left); resolve(v); };
+      const w = (state) => settle(state === "room" ? { end: inFlight(req, res, limiter, rawKey) } : "over");
+      const drop = (v) => { const i = q.indexOf(w); if (i < 0) return; q.splice(i, 1); if (!q.length && m.get(key) === q) m.delete(key); settle(v); };
+      const left = () => drop("gone");
+      timer = setTimeout(() => drop("busy"), placeWaitMs);
+      timer.unref?.();
+      responseOnce(res, "close", left);
+      q.push(w);
+      wake(limiter, key);
+    });
+  };
+  // One balance read at a time per address past its signed count.
+  const oneAtATime = { peek: () => ({ limited: false, remaining: 1 }) };
+  const covered = createSettledPayers({ ttlMs: COVERED_PAYER_TTL_MS });
+  /**
+   * Whether a payment signed by `payer` (lower case) may go on to verify from
+   * `ip`: true, or "over", "busy" or "gone". `terms`: { network, asset, amount }.
+   */
+  function admitSigned(req, res, ip, payer, terms) {
+    // Its own signature proves the payer, so one that settled here is never held by its address.
+    if (!signedAddressLimiter || settledPayers.has(payer) || covered.has(payer)) return true;
+    const place = enter(req, res, signedAddressLimiter, ip);
+    const past = async () => {
+      if (typeof coversPayment !== "function") return "over";
+      const lane = await enter(req, res, oneAtATime, ip);
+      if (typeof lane === "string") return lane;
+      let covers = null;
+      try { covers = await coversPayment({ ...terms, payer }); } catch { covers = null; }
+      // Not read: on to verify, holding the one place until the facilitator answers.
+      if (covers === null) return true;
+      lane.end();
+      if (covers !== true) return "over";
+      covered.add(payer);
+      return true;
+    };
+    const then = (p) => (p === "over" ? past() : typeof p === "string" ? p : true);
+    return typeof place.then === "function" ? place.then(then) : then(place);
+  }
   const busy = (res, body) => { res.set("Retry-After", "60"); return res.status(429).json(body); };
   const countOnRefusal = (res, fn) => responseOnce(res, "finish", () => { if (res.statusCode === 401 || res.statusCode === 402) fn(); });
   /** Read the request's x402 header, when it carries one: a result, or a promise of one when its signature is left to read. */
@@ -322,6 +404,13 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
     return (req, res, next) => {
       if (!looksLikePayment(req.headers) || !isPriced(req)) return next();
       const ip = clientIp(req);
+      // On with the request once its place is taken, or its refusal.
+      const goOn = (r) => {
+        if (r && typeof r.then === "function") return void r.then(goOn, () => next());
+        if (r === "gone") return undefined;
+        if (r === "busy") { res.set("Retry-After", String(CHECKS_BUSY.retryAfterSeconds)); return res.status(503).json(CHECKS_BUSY); }
+        return r === "over" ? busy(res, ADDRESS_BUSY) : next();
+      };
       const decide = (c) => {
         if (c.kind === "invalid") {
           if (addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
@@ -332,18 +421,16 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         }
         if (c.kind === "valid") {
           if (payerLimiter.peek(c.payer).limited) return busy(res, PAYER_BUSY);
-          // Its own signature proves the payer, so one that settled here is never held by its address.
-          const bound = signedAddressLimiter && !settledPayers.has(c.payer);
-          if (bound && !hasRoom(signedAddressLimiter, ip)) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          if (bound) inFlight(req, res, signedAddressLimiter, ip);
           responseOnce(res, "finish", () => {
             if (res.statusCode === 200 && settledHere(res)) { settledPayers.add(c.payer); return; }
             if ((res.statusCode !== 401 && res.statusCode !== 402) || !buyerCausedRefusal(req, res)) return;
             payerLimiter.check(c.payer);
             signedAddressLimiter?.check(ip);
           });
-          return next();
+          let terms = null;
+          try { terms = decodeB64Json(String(req.headers[c.name]))?.accepted; } catch { /* no terms: the balance reads as not read */ }
+          return goOn(admitSigned(req, res, ip, c.payer, { network: terms?.network, asset: terms?.asset, amount: terms?.amount }));
         }
         // A `from` that settled here recently is not refused by the address
         // count while its own exemption budget holds (see the header).
@@ -353,9 +440,10 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         const exempt = named && hasRoom(settledPayerLimiter, c.from)
           && !(settledExemptAddressLimiter && !hasRoom(settledExemptAddressLimiter, ip));
         const holdForeign = () => {
-          if (!exempt) return inFlight(req, res, addressLimiter, ip);
+          if (!exempt) return enter(req, res, addressLimiter, ip);
           inFlight(req, res, settledPayerLimiter, c.from);
           if (settledExemptAddressLimiter) inFlight(req, res, settledExemptAddressLimiter, ip);
+          return true;
         };
         const watchForeign = (counts) => responseOnce(res, "finish", () => {
           if (res.statusCode === 200 && settledHere(res)) { if (settledPayerLimiter) settledPayers.add(c.from); return; }
@@ -367,17 +455,16 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
         if (c.kind === "foreign" && !legacyAddressCount(req)) {
           // Counted against the sender's address, never `from`, and only on a
           // refusal the buyer caused: a wallet that settles is never counted.
-          if (!exempt && !hasRoom(addressLimiter, ip)) return busy(res, ADDRESS_BUSY);
+          if (!exempt && addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
           watchForeign((buyers) => buyers);
-          holdForeign();
-          return next();
+          return goOn(holdForeign());
         }
         if (legacyAddressCount(req)) {
-          if (!exempt && (c.kind === "foreign" ? !hasRoom(addressLimiter, ip) : addressLimiter.peek(ip).limited)) return busy(res, ADDRESS_BUSY);
+          if (!exempt && addressLimiter.peek(ip).limited) return busy(res, ADDRESS_BUSY);
           req.__a402RefusedCredentialWatched = true;
-          if (c.kind === "foreign") { watchForeign(() => true); holdForeign(); }
-          else countOnRefusal(res, () => addressLimiter.check(ip));
+          if (c.kind === "foreign") { watchForeign(() => true); return goOn(holdForeign()); }
+          countOnRefusal(res, () => addressLimiter.check(ip));
         }
         return next();
       };
@@ -387,5 +474,5 @@ export function createRefusedCredentialGate({ addressLimiter, payerLimiter, clie
       return decide(c);
     };
   }
-  return { middleware, classifyX402Payment };
+  return { middleware, classifyX402Payment, admitSigned };
 }

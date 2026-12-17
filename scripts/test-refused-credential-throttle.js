@@ -343,7 +343,9 @@ try {
     const limiter = (max) => { const n = new Map(); return { n, peek: (k) => { const c = n.get(k) || 0; return { limited: c >= max, remaining: Math.max(0, max - c) }; }, check: (k) => { n.set(k, (n.get(k) || 0) + 1); } }; };
     const { stashVerifiedPayment } = await import("../src/verified-payment.js");
     const addr = limiter(5), payer = limiter(5), signed = limiter(10), settled = createSettledPayers();
-    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: signed, settledPayers: settled, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
+    const funded = new Set(); let reads = 0, unread = false;
+    const coversPayment = async ({ payer: who, network, amount }) => { reads++; await new Promise((r) => setTimeout(r, 5)); return unread || network !== "eip155:8453" || !(Number(amount) > 0) ? null : funded.has(who); };
+    const gate = createRefusedCredentialGate({ addressLimiter: addr, payerLimiter: payer, signedAddressLimiter: signed, settledPayers: settled, coversPayment, placeWaitMs: 4000, clientIp: (req) => String(req.headers["x-test-ip"]), looksLikePayment: () => true, payToFor: () => accept.payTo, checkSignature: true });
     const mw = gate.middleware({ isPriced: () => true });
     let atVerify = 0, release = null, held = Promise.resolve();
     const app = createServer((req, res) => {
@@ -355,6 +357,7 @@ try {
         const mode = String(req.headers["x-test-mode"] || "refuse");
         if (mode === "run") { stashVerifiedPayment(req, { paymentPayload: {} }); }
         if (mode !== "refuse") await held;
+        if (mode === "verify") { await new Promise((r) => setTimeout(r, 40)); stashVerifiedPayment(req, { paymentPayload: {} }); await new Promise((r) => setTimeout(r, 400)); res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
         if (mode === "settle" || mode === "run") { res.setHeader("payment-response", "e30="); res.statusCode = 200; return res.end("{}"); }
         res.setHeader("payment-required", Buffer.from(JSON.stringify({ x402Version: 2, error: "insufficient_funds", accepts: [] })).toString("base64"));
         res.statusCode = 402; return res.end("{}");
@@ -373,12 +376,29 @@ try {
       ok(keys.slice(0, 10).every((c) => c === 402) && keys.slice(10).every((c) => c === 429) && !addr.n.get("192.0.2.102"), `payments each signed by a key of its own and refused count the address under the signed budget, 429 past it (${keys.join(",")})`);
       const paying = wallet(); settled.add(paying.address);
       ok((await hit("192.0.2.102", await payment(paying), "settle")) === 200, "a payer that settled here is served from that address");
-      ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 429, "control: one that never settled is held by it");
+      const newcomer = wallet(); funded.add(newcomer.address.toLowerCase());
+      ok((await hit("192.0.2.102", await payment(newcomer), "settle")) === 200, "a funded wallet that never paid here is served from that address on its first call");
+      const r0 = reads;
+      ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 429 && reads === r0 + 1, "control: a wallet that holds nothing is held by it, on one balance read");
+      unread = true;
+      ok((await hit("192.0.2.102", await payment(wallet()), "settle")) === 200, "a balance that cannot be read sends the payment on to verify");
+      unread = false;
       hold(); atVerify = 0;
       const burst = Promise.all((await Promise.all(Array.from({ length: 20 }, () => forged()))).map((h) => hit("192.0.2.103", h, "slow")));
       await settleTurns(); const during = atVerify; release();
       const codes = await burst;
-      ok(during === 5 && codes.filter((c) => c === 429).length === 15, `twenty forged payments at once: as many reach verify as the budget has room for (${during}), the rest read 429`);
+      ok(during === 5 && atVerify === 5 && codes.filter((c) => c === 402).length === 5 && codes.filter((c) => c === 429).length === 15, `twenty forged payments at once: as many reach verify as the budget has room for (${during}, ${atVerify} in all), the rest wait and then read 429`);
+      held = Promise.resolve(); atVerify = 0;
+      const first = wallet();
+      const b1 = await Promise.all((await Promise.all(Array.from({ length: 60 }, () => payment(first)))).map((h) => hit("192.0.2.105", h, "verify")));
+      ok(b1.every((c) => c === 200) && atVerify === 60, `a new wallet's sixty calls at once, six times the places, are all served (${b1.filter((c) => c === 200).length})`);
+      const b2 = await Promise.all((await Promise.all(Array.from({ length: 40 }, () => payment(OTHER, { as: CONTRACT })))).map((h) => hit("192.0.2.106", h, "verify")));
+      ok(b2.every((c) => c === 200), `a contract wallet's forty at once, eight times the places, are all served (${b2.filter((c) => c === 200).length})`);
+      hold();
+      const stuck = Promise.all((await Promise.all(Array.from({ length: 7 }, () => forged()))).map(async (h) => { const r = await fetch(U, { headers: { "payment-signature": h, "x-test-ip": "192.0.2.107", "x-test-mode": "slow" } }); return { status: r.status, retry: r.headers.get("retry-after"), body: await r.text() }; }));
+      setTimeout(() => release(), 5000);
+      const late = (await stuck).filter((r) => r.status === 503);
+      ok(late.length === 2 && late.every((r) => r.retry === "5" && /Nothing was refused or charged/.test(r.body)), `a wait for a check that outlasts its bound answers 503 and says nothing was refused (${late.length})`);
       const runner = wallet();
       hold(); atVerify = 0;
       const runs = Promise.all((await Promise.all(Array.from({ length: 10 }, () => payment(runner)))).map((h) => hit("192.0.2.104", h, "run")));

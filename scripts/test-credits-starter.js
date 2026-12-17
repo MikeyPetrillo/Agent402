@@ -132,9 +132,11 @@ const T0 = Date.UTC(2026, 11, 14, 1, 0, 0);
   const got = [];
   for (let i = 0; i < n + 2; i++) got.push(await g.claim({ email: `dperson${i}@gmail.com`, ip: `10.${i}.0.1` }));
   ok(got.slice(0, n).every((x) => x.ok) && got.slice(n).every((x) => !x.ok && x.reason === "daily"), `the first ${n} claims of a day are granted and the next are refused (${got.map((x) => x.ok ? "ok" : x.reason).join(",")})`);
+  ok((await g.open()) === false, "a day whose total is given reads closed, before any balance is looked up");
   const t = await g.today();
   ok(t.grants === n && t.givenUsd === 2 && t.dayMaxUsd === 2, `the operator's day figures read the grants (${JSON.stringify(t)})`);
   clock.t = T0 + DAY;
+  ok((await g.open()) === true, "control: the next day reads open");
   ok((await g.claim({ email: "d-next@example99.org", ip: "10.99.0.1" })).ok === true, "control: the next UTC day starts a new total");
   // a refused day claim leaves nothing behind: the refused mailbox can claim tomorrow
   ok((await g.claim({ email: `dperson${n}@gmail.com`, ip: "10.98.0.1" })).ok === true, "a claim refused for the day total took no mailbox: it is granted the next day");

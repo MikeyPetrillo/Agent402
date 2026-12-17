@@ -931,7 +931,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   }
   /** Whether a key is held by any spelling of one inbox: `inboxOf` folds an
    *  email to its inbox, and every record's email is folded and compared here
-   *  (a starter grant asks this, at most a few times a day; nothing more is kept on a record). */
+   *  (a starter grant asks this, only while the day has one left; nothing more is kept on a record). */
   async function inboxHoldsKey(email, inboxOf) {
     const want = inboxOf(email);
     if (!want) return false;

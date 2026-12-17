@@ -629,7 +629,7 @@ import { progressMiddleware, reportHandlerStarted, admitJobRunStart } from "./jo
 import { JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { jobNotifyStops, STOP_PATH as JOB_NOTIFY_STOP_PATH } from "./job-notify-stops.js";
 import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
-import { admitCoveredRun, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
+import { admitCoveredRun, readTokenBalance, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
 import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
@@ -1754,7 +1754,7 @@ const CATALOG = {
       input: { query: "why did the deployment break", k: 3 },
       inputSchema: {
         properties: {
-          query: { type: "string", description: "Natural-language query" },
+          query: { type: "string", maxLength: 8192, description: "Natural-language query, up to 8,192 characters" },
           k: { type: "number", description: "How many matches (1-50, default 5)" },
           owner: { type: "string", description: "Optional 0x namespace (requires a grant)" },
         },
@@ -4862,8 +4862,9 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // ahead) is removed before any gate reads it (the paywall answers its 402,
 // no facilitator is asked) and counted against the client address, which
 // past its budget reads 429 for such headers only; one that passes every
-// local check is never refused by the address count, and a verify refusal
-// the buyer caused is counted against its payer wallet instead (never a
+// local check is refused for its address only when that address sent many
+// refused ones and the wallet's balance does not cover it, and a verify refusal
+// the buyer caused is counted against its payer wallet and that count (never a
 // settle failure, an outage or a reason the buyer did not cause); one whose
 // signature does not recover to the wallet it names (a contract wallet's, or
 // junk) goes to verify, and a verify refusal the buyer caused is counted
@@ -4877,11 +4878,17 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 const refusedPaymentPayerLimiter = createRateLimiter("refused-payment-payer", { perMin: METERED_UNPAID_QUOTES_PER_MIN, perHour: METERED_UNPAID_QUOTES_PER_HOUR });
 // A key costs nothing to make, so payments signed by the wallet they name and
 // refused at verify are also counted per client address, at twice the plain
-// figure; a payer that settled here within the hour is never held by it.
+// figure; past it, one goes on when its wallet's balance covers it, or when its
+// payer settled here within the hour.
 const refusedSignedAddressLimiter = createRateLimiter("refused-payment-signed-address", { perMin: 2 * METERED_UNPAID_QUOTES_PER_MIN, perHour: 2 * METERED_UNPAID_QUOTES_PER_HOUR });
 const settledPaymentPayers = createSettledPayers();
+const signedPaymentCovered = async ({ network, asset, amount, payer }) => {
+  const balance = await readTokenBalance({ network, asset, payer });
+  return balance === null || !/^\d{1,78}$/.test(String(amount)) ? null : balance >= BigInt(amount);
+};
 const REFUSED_CREDENTIALS = createRefusedCredentialGate({
   signedAddressLimiter: refusedSignedAddressLimiter,
+  coversPayment: signedPaymentCovered,
   settledPayers: settledPaymentPayers,
   // The metered tier's count (meteredUnverifiedLimiter, below): one per-address budget for every priced route.
   addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
@@ -11589,8 +11596,8 @@ if (REFERRAL_ROUTES) {
         note: (req) => { if (req.__a402RefusedCredentialWatched !== true) meteredUnverifiedLimiter.check(clientIp(req)); },
         // A payment whose signature checked and the facilitator refused: its payer's count, as on the direct routes.
         payerLimited: (payer) => refusedPaymentPayerLimiter.peek(String(payer || "").toLowerCase()).limited,
-        // Its address's count too, unless the payer settled here within the hour.
-        signedLimited: (req, payer) => !settledPaymentPayers.has(payer) && refusedSignedAddressLimiter.peek(clientIp(req)).limited,
+        // Its address's count too, by the direct routes' rule (a place at verify, then the wallet's balance).
+        admitSigned: (req, res, payer, terms) => REFUSED_CREDENTIALS.admitSigned(req, res, clientIp(req), payer, terms),
         notePayer: (payer, req) => { refusedPaymentPayerLimiter.check(String(payer || "").toLowerCase()); refusedSignedAddressLimiter.check(clientIp(req)); },
         noteSettled: (payer) => { settledPaymentPayers.add(payer); },
       },
@@ -15061,7 +15068,7 @@ app.use((err, req, res, _next) => {
     // A 413 on a flat LLM tier is an agent with a big prompt (one client hit
     // it five times in 30 minutes, 2026-08-28): say where big bodies go.
     // A bounded parser's refusal (src/json-structure-bound.js) says why in its own words.
-    const tooLarge = (status === 413 && err?.type === TOO_MANY_ELEMENTS) || (status === 415 && err?.type === "charset.unsupported") ? { hint: err.message } : status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
+    const tooLarge = status === 415 && err?.type === "encoding.unsupported" ? { hint: "Send this body uncompressed: this route does not accept a Content-Encoding." } : (status === 413 && err?.type === TOO_MANY_ELEMENTS) || (status === 415 && err?.type === "charset.unsupported") ? { hint: err.message } : status === 413 ? { hint: `Body over the ${req.path.startsWith("/v1/") ? "100 KB" : "size"} limit for ${req.path}. ${req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? "The metered tier accepts 1 MB and prices from the body: POST /v1/metered/chat/completions (or /messages, /responses)." : "Split the input or use the route's documented size cap."}`, ...(req.path.startsWith("/v1/") && !req.path.startsWith("/v1/metered") ? { metered: `${BASE_URL}/v1/metered/chat/completions` } : {}) } : {};
     res.status(status).json({ ok: false, error: status === 400 ? "bad-request" : status === 413 ? "payload-too-large" : status === 415 ? "unsupported-media-type" : status === 429 ? "rate-limited" : "internal", ...tooLarge, ...errorCodeField(status) });
   } else {
     res.status(status).type("html").send(errorPageHtml(status));

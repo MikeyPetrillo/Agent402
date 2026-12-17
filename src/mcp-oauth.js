@@ -648,6 +648,7 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
     if (sanctionedCountry(saleLocationOf(req).buyerCountry)) return false;
     const held = await credits.balancesForEmail(email);
     if (!Array.isArray(held) || held.length) return false;
+    if (typeof starter.open === "function" && !(await starter.open())) return false;
     // Nor one held under another spelling of the same inbox (a tag, a dot, an alias domain).
     if (typeof credits.inboxHoldsKey === "function" && await credits.inboxHoldsKey(email, starterMailboxKey)) return false;
     const c = await starter.claim({ email, ip });

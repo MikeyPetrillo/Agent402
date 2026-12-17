@@ -665,7 +665,7 @@ holds it.
 | `IDEM_INFLIGHT_MAX_MS` | Idem inflight maximum, in milliseconds. |  | `src/idempotency-store.js` |
 | `IDEM_LARGE_DIR` | Directory for replay answers past the inline bound, kept by reference as private files on this process's disk (default agent402-idempotency-answer-cache under the data root: AGENT402_DATA_DIR, else /data when mounted, else /tmp); keep "cache" in its name so the file backup leaves it out. |  | `src/idempotency-large.js` |
 | `IDEM_LARGE_DISK_MAX_MB` | Most megabytes of large replay answers kept on disk at once (default 2048). |  | `src/idempotency-large.js` |
-| `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written or read at once (default 96, one answer at the replay bound). |  | `src/idempotency-large.js` |
+| `IDEM_LARGE_MEMORY_MAX_MB` | Most megabytes of large replay answers being written, or read whole, at once (default 96, one answer at the replay bound). A replay sent from its file holds a slice and is not counted here. |  | `src/idempotency-large.js` |
 | `IDEM_TTL_MS` | Idem lifetime, in milliseconds. |  | `src/idempotency-store.js` |
 
 ## INDEX

@@ -77,30 +77,43 @@ export function pdfPoolState() { return { running, waiting: waiting.length, call
 // while its worker runs, so they are counted from the first read: one call
 // holds at most PDF_INPUTS_MAX_BYTES (413), one caller's calls at most half of
 // PDF_INPUTS_HELD_MAX_BYTES and every call together at most all of it (503,
-// nothing charged). Each read counts its largest size until it is in.
+// nothing charged). Each read counts its largest size until it is in, so a
+// read that finds no room waits up to PDF_INPUTS_WAIT_MS for one.
 export const PDF_INPUTS_MAX_BYTES = 100 * 1024 * 1024;
 export const PDF_INPUTS_HELD_MAX_BYTES = 400 * 1024 * 1024;
+export const PDF_INPUTS_WAIT_MS = 10_000;
 let inputsHeld = 0;
+const inputsWaiting = new Set(); // functions that look for room again
+const inputsMoved = () => { for (const f of [...inputsWaiting]) f(); };
+/** Resolves true once `fits()` holds, or false after `ms`. */
+const roomFor = (fits, ms) => (fits() ? Promise.resolve(true) : new Promise((resolve) => {
+  const end = (v) => { clearTimeout(timer); inputsWaiting.delete(look); resolve(v); };
+  const look = () => { if (fits()) end(true); };
+  const timer = setTimeout(() => end(false), ms);
+  inputsWaiting.add(look);
+}));
 const inputsByCaller = new Map();
 /** Bytes of multi-document inputs held now, for tests and status. */
 export const pdfInputsHeld = () => inputsHeld;
 /** Run `fn(read)`, `read(load, maxBytes)` reading one input under the bounds above; what it held is given back when `fn` ends. */
-export async function withPdfInputs(fn) {
+export async function withPdfInputs(fn, { waitMs = PDF_INPUTS_WAIT_MS } = {}) {
   const who = poolCaller()[0]; // the caller's own key
   let mine = 0;
   const move = (d) => {
     mine += d; inputsHeld += d;
     const n = (inputsByCaller.get(who) || 0) + d;
     if (n > 0) inputsByCaller.set(who, n); else inputsByCaller.delete(who);
+    if (d < 0) inputsMoved();
   };
   const tooLarge = () => Object.assign(new Error(`The documents together are over ${PDF_INPUTS_MAX_BYTES / 1048576} MB, the most one call reads; send fewer or smaller ones`), { statusCode: 413 });
   const read = async (load, maxBytes) => {
     const room = PDF_INPUTS_MAX_BYTES - mine;
     if (room <= 0) throw tooLarge();
     const most = Math.min(maxBytes, room);
-    if (inputsHeld + most > PDF_INPUTS_HELD_MAX_BYTES) throw busy();
-    if ((inputsByCaller.get(who) || 0) + most > PDF_INPUTS_HELD_MAX_BYTES / 2) throw busyOwn();
-    move(most);
+    const all = () => inputsHeld + most <= PDF_INPUTS_HELD_MAX_BYTES, own = () => (inputsByCaller.get(who) || 0) + most <= PDF_INPUTS_HELD_MAX_BYTES / 2;
+    // The room is taken in the turn it is found (`take` runs inside the look).
+    let took = false;
+    if (!(await roomFor(() => { if (took) return true; if (!all() || !own()) return false; took = true; move(most); return true; }, waitMs))) throw own() ? busy() : busyOwn();
     let buffer = null;
     try { buffer = await load(); } finally { move((buffer?.length || 0) - most); }
     if (mine > PDF_INPUTS_MAX_BYTES) throw tooLarge();
