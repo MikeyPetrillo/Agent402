@@ -9,6 +9,14 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.28.5 - 2026-12-16
 
+### 2026-12-17 (Bounded answers in the model provider)
+Packages:
+- agent402-model-provider 0.9.5 bounds two reads of the local proxy on the
+  Responses wire with custom tools: a JSON answer past 96 MB is refused as it
+  arrives, and a stream whose one event passes 16 million characters is
+  stopped. Every stream now waits for a slow client instead of holding the
+  answer in memory.
+
 ### 2026-12-16 (Text fills its line)
 Site:
 - Paragraphs, lists and table text fill the full page width: a word moves to

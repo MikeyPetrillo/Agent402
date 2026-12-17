@@ -201,6 +201,17 @@ function readBody(req, limit = MAX_BODY) {
 const OFFER_KEYS = ["x402Version", "resource", "accepts", "extensions"];
 const text = (v) => (typeof v === "string" && v.trim() ? v : null);
 
+// A write that waits for a slow client: the next read of the upstream starts
+// only once the socket has drained (or closed), so nothing piles up here.
+function writeOut(res, data) {
+  if (res.destroyed || res.write(data) !== false) return undefined;
+  return new Promise((resolve) => {
+    const done = () => { res.off("drain", done); res.off("close", done); resolve(); };
+    res.once("drain", done);
+    res.once("close", done);
+  });
+}
+
 /** An upstream error body that carries an x402 offer (a numeric x402Version),
  *  as an OpenAI-shaped error: the explanation (a problem's detail, else the
  *  hint, else the error sentence) as error.message, the retry class or reason as
@@ -356,13 +367,23 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
         const dec = new TextDecoder();
         const reader = up.body.getReader();
         req.on("close", () => { reader.cancel().catch(() => {}); });
-        for (;;) { const { done, value } = await reader.read(); if (done) break; const out = tr.push(dec.decode(value, { stream: true })); if (out) res.write(out); }
-        const tail = tr.push(dec.decode()) + tr.end();
-        if (tail) res.write(tail);
+        // An event with no end in sight stops the read and breaks the client's
+        // stream (its headers are gone): a cut answer never reads as a whole one.
+        try {
+          for (;;) { const { done, value } = await reader.read(); if (done) break; const out = tr.push(dec.decode(value, { stream: true })); if (out) await writeOut(res, out); }
+          const tail = tr.push(dec.decode()) + tr.end();
+          if (tail) await writeOut(res, tail);
+        } catch (e) {
+          reader.cancel().catch(() => {});
+          if (e?.code !== "STREAM_EVENT_TOO_LARGE") throw e;
+          stats.errors++;
+          log(`[agent402-model-provider] ${endpoint}: ${e.message}`);
+          return res.destroy();
+        }
         return res.end();
       }
       if (/json/i.test(passthrough["content-type"] || "")) {
-        const raw = await up.text();
+        const raw = await bodyTextOf(up);
         let doc = null;
         try { doc = JSON.parse(raw); } catch { /* relayed as sent */ }
         res.writeHead(up.status, passthrough);
@@ -373,7 +394,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
     if (!up.body) return res.end();
     const reader = up.body.getReader();
     req.on("close", () => { reader.cancel().catch(() => {}); });
-    for (;;) { const { done, value } = await reader.read(); if (done) break; res.write(Buffer.from(value)); }
+    for (;;) { const { done, value } = await reader.read(); if (done) break; await writeOut(res, Buffer.from(value)); }
     return res.end();
   }
 

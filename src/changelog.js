@@ -103,6 +103,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-17",
+    title: "Bounded answers in the model provider",
+    items: [
+      "Packages: agent402-model-provider 0.9.5 bounds two reads of the local proxy on the Responses wire with custom tools: a JSON answer past 96 MB is refused as it arrives, and a stream whose one event passes 16 million characters is stopped. Every stream now waits for a slow client instead of holding the answer in memory.",
+    ],
+  },
+  {
     date: "2026-12-16",
     title: "Text fills its line",
     items: [

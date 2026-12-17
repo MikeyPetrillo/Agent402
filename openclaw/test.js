@@ -27,7 +27,7 @@ const run = (cliArgs, env) => new Promise((resolve) => {
   child.on("error", (e) => resolve({ status: -1, stdout, stderr: `${stderr}spawn failed: ${e.code || e.message}` }));
   child.on("close", (status) => resolve({ status, stdout, stderr }));
 });
-import { startProxy } from "./proxy.js";
+import { startProxy, loadRoutes } from "./proxy.js";
 import { routesFromCatalog, openclawModels, AUTO_ID, defaultPrimary, METERED_MAX_INPUT_CHARS, METERED_MAX_TOKENS } from "./models.js";
 import plugin, { resolveCreditsKey, resolveWalletKey, resolvePayFetch, selectAccept, uptoReady, PERMIT2_READY_MIN, maxPerCallUsd, maxPerCallProblem, uncappedAcknowledged, uncappedRefused, acceptUsd, DEFAULT_MAX_PER_CALL_USD } from "./index.js";
 
@@ -930,6 +930,40 @@ if (process.platform !== "win32") {
     ok(r3.status === 200 && seen[before + 2]?.url === "/v1/nano/responses", "a flat-tier model goes to its tier's Responses route");
     const r4 = await fetch(`${rp.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "nope/model", input: "hi" }) });
     ok(r4.status === 400 && (await r4.json()).error?.code === "model_not_found" && seen.length === before + 3, "an unknown model on the Responses wire is refused before anything is forwarded");
+
+    // An answer with no end in sight (./proxy.js forward, ./responses-tools.js).
+    // One streamed event past its ceiling stops the stream and breaks the
+    // client's; a JSON answer past 96 MB is refused as it arrives.
+    {
+      const { createResponsesStreamTranslator, STREAM_EVENT_MAX_CHARS } = await import("./responses-tools.js");
+      const tr = createResponsesStreamTranslator(new Set(["t"]), { maxEventChars: 1000 });
+      const ev = (n) => `data: {"type":"x","n":"${"a".repeat(n)}"}`;
+      ok(tr.push(`${ev(900)}\r\n\r`) === "" && tr.push(`\n${ev(10)}\n\n`) === `${ev(900)}\n\n${ev(10)}\n\n`, "events under the ceiling pass, a separator split across chunks included");
+      let cut = null;
+      try { for (let i = 0; i < 20; i++) tr.push("a".repeat(100)); } catch (e) { cut = e; }
+      ok(cut?.code === "STREAM_EVENT_TOO_LARGE", "an event that never ends is refused at the ceiling");
+      let pulled = 0;
+      const MB = "a".repeat(1024 * 1024);
+      const endless = createServer((q, r) => {
+        q.resume();
+        const sse = q.url.startsWith("/sse");
+        r.writeHead(200, { "content-type": sse ? "text/event-stream" : "application/json" });
+        pulled = 0;
+        const more = () => { while (!r.destroyed) { pulled++; if (!r.write(MB)) { r.once("drain", more); return; } } };
+        more();
+      });
+      await new Promise((r) => endless.listen(0, "127.0.0.1", r));
+      const base = `http://127.0.0.1:${endless.address().port}`;
+      for (const kind of ["sse", "json"]) {
+        const ep = await startProxy({ upstream: `${base}/${kind}`, creditsKey: key, port: 0, routes: await loadRoutes(upstream), log: () => {} });
+        let broke = null, got = null;
+        try { const a = await fetch(`${ep.baseUrl}/v1/responses`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-5", input: "x", stream: kind === "sse", tools: [{ type: "custom", name: "t" }] }) }); got = a.status; await a.text(); } catch (e) { broke = e; }
+        const most = kind === "sse" ? STREAM_EVENT_MAX_CHARS / MB.length : 96;
+        ok((kind === "sse" ? !!broke : got === 502) && pulled < most + 24, `an endless ${kind} answer is stopped at its ceiling (${pulled} MB sent, ${kind === "sse" ? "stream broken" : got})`);
+        await ep.close?.();
+      }
+      endless.closeAllConnections?.(); endless.close();
+    }
 
     // Tool types beyond functions (./responses-tools.js). A custom (freeform)
     // tool is served: it goes up as a one-string function, and its call comes
