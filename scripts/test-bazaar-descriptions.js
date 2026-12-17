@@ -312,6 +312,35 @@ ok(bazaarCapDescription("Series data. ?id=GDPC1&units=pc1. This product is not e
     ok(isExamplePointer(regrown.slim.output.example) && regrown.description === sentences && regrown.bytes <= budget,
       `budget: after the sample output gives way the description regrows into the room it left (${regrown.description.length} of ${sentences.length} chars)`);
   }
+  // The input side gives way before the description is cut, and the cut can
+  // free more room than the input needed (text-hygiene: a 499-character
+  // description cut at a sentence left its "text" field with no description).
+  // Once the description is cut and regrown, the input takes back what now
+  // fits; the description is never shortened for it and the budget holds.
+  {
+    const lead = "Cleans a raw text dump so an agent can read it: strips control characters, folds runs of spaces and blank lines, repairs common mojibake, normalizes quotes and dashes, and removes zero-width and bidi marks. It reports what it changed, field by field, so nothing is silently rewritten.";
+    const description = `${lead} Returns the cleaned text with counts per fix, the bytes before and after, and a list of the classes of change it made, in the order it made them, for a caller that keeps a record of every edit.`;
+    const fieldText = "The raw text dump to clean (max 500KB)";
+    const shaped = (field) => ({ input: { text: "Caf\u00c3\u00a9  menu" }, inputSchema: { type: "object", properties: { text: field }, required: ["text"] }, output: { type: "json", example: { text: "Cafe menu", fixes: { mojibake: 1 } } } });
+    const withField = shaped({ type: "string", description: fieldText });
+    const plainField = shaped({ type: "string" });
+    const bareBytes = JSON.stringify(declare(plainField)).length;
+    ok(description.length <= BAZAAR_DESCRIPTION_MAX && description.length > CHALLENGE_SHORT_DESCRIPTION_MAX, `restore: the shape's description is a full listing text over the short cut (${description.length} chars)`);
+    // Over by one byte with the field's description dropped: the description is cut, then regrows to its first sentences.
+    const max = bareBytes + description.length - 1;
+    const freed = fitChallenge(withField, description, declare, max);
+    const without = fitChallenge(plainField, description, declare, max);
+    ok(freed.slim.inputSchema.properties.text.description === fieldText && freed.trimmed.join() === "description" && freed.bytes <= max,
+      `restore: a description cut that frees room gives the field its description back, inside the budget (${freed.trimmed.join()}; ${freed.bytes} of ${max} bytes)`);
+    ok(freed.description === without.description && freed.description === lead,
+      `restore: the description is the one a listing with no field description gets, never shorter for the restore (${freed.description.length} chars)`);
+    // Control: the cut frees less room than the field's description needs, so it stays dropped.
+    const tight = bareBytes + lead.length + 20;
+    const kept = fitChallenge(withField, description, declare, tight);
+    const keptWithout = fitChallenge(plainField, description, declare, tight);
+    ok(!("description" in kept.slim.inputSchema.properties.text) && kept.trimmed.includes("input-descriptions") && kept.bytes <= tight && kept.description === keptWithout.description,
+      `restore: where giving it back would overflow, the field's description stays dropped and the description is unchanged (${kept.trimmed.join()}; ${kept.bytes} of ${tight} bytes)`);
+  }
   // A tool's own sample output can carry a "truncated" field (a paged list): it is still trimmed.
   const paged = { ...block, output: { type: "json", example: { truncated: true, results: Array.from({ length: 60 }, (_, i) => ({ id: i })) } } };
   ok(isExamplePointer(fitChallenge(paged, "short", declare, 200).slim.output.example), "budget: a sample output with its own truncated field is still replaced by the pointer");
@@ -465,6 +494,67 @@ ok(live.length > 0, "catalog descriptions readable");
     ok(/expected = await expectedServiceNamesByPath\(/.test(src.slice(src.indexOf("async function loadStaleRoutes"))), "the stale scan reads expectedServiceNamesByPath");
   }
   ok(x402ServiceNames(["Chat completions - metered (pay what the call costs)"]).get("Chat completions - metered (pay what the call costs)") === "Chat completions - metered", "a name with no sibling keeps its whole-clause cut");
+  // Bazaar-only titles (BAZAAR_SERVICE_NAMES): each a real slug, valid and
+  // within the ceiling, distinct from every other listing's serviceName, and
+  // only those slugs list under a title other than their settled name.
+  {
+    const { BAZAAR_SERVICE_NAMES, BAZAAR_TAG_LEADS, bazaarTagsFor } = await import("../src/payments.js");
+    const eps = (res?.endpoints || []).filter((e) => e?.slug && typeof e.name === "string");
+    const listedName = catalogServiceNameFor(eps);
+    const keys = Object.keys(BAZAAR_SERVICE_NAMES);
+    ok(keys.join() === "extract,v1-chat-metered,weather-current,weather-daily", `the Bazaar titles are the four named slugs (${keys.join()})`);
+    for (const [slug, title] of Object.entries(BAZAAR_SERVICE_NAMES)) {
+      const e = eps.find((x) => x.slug === slug);
+      ok(!!e, `Bazaar title key "${slug}" is a real catalog slug`);
+      ok(ResourceInfoSchema.safeParse({ url: "https://x.test/a", serviceName: title }).success && title.length <= SERVICE_NAME_MAX && x402ServiceName(title) === title, `${slug}: "${title}" is a valid serviceName within ${SERVICE_NAME_MAX} chars (${title.length})`);
+      ok(!/[\u2013\u2014]/.test(title) && !/\s-\s/.test(title), `${slug}: no dash in the title`);
+      ok(e && listedName(e) === title && listedName(e) !== catalogNames.get(e.name), `${slug}: lists under its Bazaar title, not its settled name (${e && catalogNames.get(e.name)} -> ${e && listedName(e)})`);
+    }
+    // Unique across every listing, and every other slug keeps its settled name.
+    const bySn = new Map();
+    for (const e of eps) { const sn = listedName(e); bySn.set(sn, [...new Set([...(bySn.get(sn) || []), e.name])]); }
+    const shared = [...bySn].filter(([, n]) => n.length > 1).map(([sn, n]) => `${sn} <- ${n.join(" / ")}`);
+    ok(shared.length === 0, `no two catalog names share a listed serviceName with the Bazaar titles in (${shared.length}: ${shared.slice(0, 3).join(" | ")})`);
+    const moved = eps.filter((e) => !Object.hasOwn(BAZAAR_SERVICE_NAMES, e.slug) && listedName(e) !== catalogNames.get(e.name)).map((e) => e.slug);
+    ok(moved.length === 0, `every other slug keeps its settled serviceName (${moved.length}: ${moved.slice(0, 5).join(", ")})`);
+    // Control: a named slug outside the map keeps its own name, and an
+    // item with a Bazaar-title slug but no catalog name still takes the title.
+    const wh = eps.find((e) => e.slug === "weather-hourly");
+    ok(wh && listedName(wh) === "Hourly weather forecast (global)" && listedName(wh) === catalogNames.get(wh.name), `control: weather-hourly, a sibling of a retitled tool, keeps its own title (${wh && listedName(wh)})`);
+    ok(listedName({ slug: "extract" }) === "Scrape URL to markdown" && listedName({ name: "", slug: "not-a-tool" }) === "Agent402.tools", "the title is read by slug; an unnamed, unmapped item keeps the host name");
+    // Tag leads: after the category, ahead of the tool's own tags; a slug
+    // outside the map gets the same tags as before.
+    ok(Object.keys(BAZAAR_TAG_LEADS).every((k) => slugs.has(k)), "every Bazaar tag lead key is a real catalog slug");
+    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract" })) === JSON.stringify(["web", "scrape url to markdown", "url to markdown", "scraping", "markdown"]), "tags: the extract listing leads its own tags with the searched phrases");
+    ok(JSON.stringify(bazaarTagsFor({ category: "data", tags: ["weather", "current", "temperature", "wind", "global"], slug: "weather-current" })) === JSON.stringify(["data", "current weather", "weather", "current", "temperature"]), "tags: the current weather listing leads with its searched phrase");
+    ok(JSON.stringify(bazaarTagsFor({ category: "data", tags: ["weather-forecast", "weather", "forecast", "daily", "global"], slug: "weather-daily" })) === JSON.stringify(["data", "weather forecast", "weather-forecast", "weather", "forecast"]), "tags: the daily forecast listing leads with its searched phrase");
+    ok(JSON.stringify(bazaarTagsFor({ category: "web", tags: ["scraping", "markdown", "content-extraction"], slug: "extract-x" })) === JSON.stringify(["web", "scraping", "markdown", "content-extraction", "extract-x"]), "control: tags of a slug outside the map are unchanged");
+  }
+  // Written listing output schemas (BAZAAR_OUTPUT_SCHEMAS): the four named
+  // slugs, each a real slug, within the 402's schema budget, an object schema
+  // whose fields are the published example's (the contract sweep validates
+  // the whole example and holds the required list to the 402 sample).
+  {
+    const { BAZAAR_OUTPUT_SCHEMAS, BAZAAR_SCHEMA_MAX_BYTES } = await import("../src/payments.js");
+    const openapi = await fetch(`${process.env.TARGET_URL || "http://127.0.0.1:3000"}/openapi.json`).then((r) => r.json()).catch(() => null);
+    const keys = Object.keys(BAZAAR_OUTPUT_SCHEMAS);
+    ok(keys.join() === "weather-current,weather-daily,weather-hourly,extract", `the written output schemas are the four named slugs (${keys.join()})`);
+    for (const [slug, schema] of Object.entries(BAZAAR_OUTPUT_SCHEMAS)) {
+      const bytes = JSON.stringify(schema).length;
+      ok(slugs.has(slug), `written schema key "${slug}" is a real catalog slug`);
+      ok(bytes <= BAZAAR_SCHEMA_MAX_BYTES, `${slug}: written schema is ${bytes} bytes, within ${BAZAAR_SCHEMA_MAX_BYTES}`);
+      const ep = (res?.endpoints || []).find((e) => e?.slug === slug);
+      const op = openapi?.paths?.[ep?.path]?.[String(ep?.method || "GET").toLowerCase()];
+      const ex = op?.responses?.["200"]?.content?.["application/json"]?.example;
+      const present = ex && typeof ex === "object" ? Object.keys(ex).filter((k) => ex[k] !== null && ex[k] !== undefined).sort() : null;
+      // The 402 sample leaves out the license and read-time fields every
+      // answer carries, so the exact required list is held to that sample in
+      // the contract sweep; here every listed and required field is one the
+      // published answer holds.
+      ok(schema.type === "object" && present && (schema.required || []).every((k) => present.includes(k)) && Object.keys(schema.properties || {}).every((k) => k in ex), `${slug}: every listed and required field is in the published example (${present && present.join(",")})`);
+      ok(!/[\u2013\u2014]/.test(JSON.stringify(schema)), `${slug}: no dash in the written schema`);
+    }
+  }
 }
 // The catalog differs with RUGCHECK_TOOLS (the token brief, a slow route with
 // a source credit, is listed only when it is on), and this run read one state.

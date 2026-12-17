@@ -83,7 +83,7 @@ const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector:
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;
 
 const apps = startApps(ORIGIN);
-ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Cursor,Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
+ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Grok Build (formerly Cursor),Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
 {
   // The phone path, in both switch states, from the same list the page renders.
   const offHtml = startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false });
@@ -214,7 +214,7 @@ ok(allOn.includes("Pay from a wallet") && allOn.includes("Buy USDC on Base") && 
   ok(w.setup === `${install.npm} setup` && allOn.includes(w.setup) && allOff.includes(w.setup), `the wallet section gives the setup command (${w.setup})`);
   ok(/Node\.js/.test(allOff) && /keychain/.test(allOff), "it says the npm server needs Node.js and keeps the key in the keychain");
   ok(cfg.command === "npx" && cfg.args.join(" ").includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !cfg.env, "the Claude desktop wallet config runs the pinned npm server and carries no key");
-  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Codex,Cursor,OpenCode" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
+  ok(w.apps.map((a) => a.name).sort().join() === "Claude Code,Claude desktop,Codex,Grok Build (formerly Cursor),OpenCode" && w.apps.every((a) => allOff.includes(a.copy.split("\n")[0].trim())), "every app the page names has a wallet setup on the page");
   ok(w.apps.find((a) => a.id === "wallet-claude-code").copy === install.claudeCodeNpm, "Claude Code's wallet line is the install hints' npm line");
   ok(w.apps.find((a) => a.id === "wallet-codex").copy === install.codexNpmToml && install.codexNpmToml.includes(`agent402-mcp@${AGENT402_MCP_VERSION}`) && !/AGENT_KEY/.test(install.codexNpmToml), "Codex's wallet config is the install hints' pinned table and carries no key");
   const ocWallet = JSON.parse(`{${w.apps.find((a) => a.id === "wallet-opencode").copy}}`).agent402;
@@ -412,13 +412,13 @@ try {
   const html = startPage("https://agent402.tools", {});
   const title = (html.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
   const desc = (html.match(/<meta name="description" content="([^"]*)"/) || [])[1] || "";
-  for (const name of ["Claude", "Codex", "Cursor", "OpenCode"]) {
+  for (const name of ["Claude", "Codex", "Grok Build", "OpenCode"]) {
     ok(title.includes(name) && desc.includes(name), `/start's title and description name ${name} ("${title}")`);
   }
   const { llmsTxt } = await import("../src/seo.js");
   const llms = llmsTxt("https://agent402.tools", {});
   const line = llms.split("\n").find((l) => l.startsWith("- [Start here]")) || "";
-  ok(["Claude Code", "Codex", "Cursor", "OpenCode"].every((n) => line.includes(n)), `/llms.txt's Start here line names every client (${line})`);
+  ok(["Claude Code", "Codex", "Grok Build", "OpenCode"].every((n) => line.includes(n)), `/llms.txt's Start here line names every client (${line})`);
   ok(llms.includes("OpenCode: https://agent402.tools/start#opencode") && !/OpenCode: \/start/.test(llms), "/llms.txt links the OpenCode card absolutely");
 }
 

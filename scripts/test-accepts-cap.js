@@ -85,12 +85,18 @@ for (const [name, rails] of [["production's rails", prodRails], ["the widest rai
   const chat = acceptsForItem(defs.find((d) => d.slug === "v1-chat"), prodRails);
   ok(chat.length === 14 && chat.some((a) => a.scheme === "upto" && a.network === BASE), `a /v1 chat route keeps upto on Base (${chat.length}: ${chat.map(label).join(" ")})`);
   ok(chat.filter((a) => a.extra?.name === "GatewayWalletBatched").length === 2, "and keeps both Gateway batched accepts (Base and Arc)");
-  // The drop-first mechanism stays (CAP_DROP_FIRST is empty since
-  // 2026-12-14): a list over the cap gives up a named plain accept first,
-  // keeps a Gateway accept on the same network, then cuts the tail.
+  // The drop order: a list over the cap gives up a named accept first, keeps
+  // a Gateway accept on the same network, then cuts the tail. Its one entry
+  // (2026-12-14) is the Base channel: a route with upto, the channel, CASHCAT
+  // and the Lightning entry announces 17, and the channel gives way while
+  // Base's exact and upto accepts stay.
   {
     const { capAccepts, CAP_DROP_FIRST } = await import("../src/accepts-cap.js");
-    ok(Array.isArray(CAP_DROP_FIRST) && CAP_DROP_FIRST.length === 0, "CAP_DROP_FIRST is empty");
+    ok(JSON.stringify(CAP_DROP_FIRST) === JSON.stringify([{ scheme: "batch-settlement", network: BASE }]), `CAP_DROP_FIRST names the Base channel alone (${JSON.stringify(CAP_DROP_FIRST)})`);
+    const lnA = { scheme: "exact", network: "lnbtc:000000000019d6689c085ae165831e93" };
+    const seventeen = [...Array.from({ length: 13 }, (_, i) => ({ scheme: "exact", network: i === 0 ? BASE : `eip155:${910000 + i}` })), { scheme: "upto", network: BASE }, { scheme: "batch-settlement", network: BASE, extra: { receiverAuthorizer: "0x0" } }, { scheme: "exact", network: "eip155:4663", asset: "cashcat" }, lnA];
+    const cut = capAccepts(seventeen);
+    ok(cut.length === 16 && !cut.some((a) => a.scheme === "batch-settlement") && cut.some((a) => a.scheme === "upto" && a.network === BASE) && cut.some((a) => a.scheme === "exact" && a.network === BASE) && cut.some((a) => a.asset === "cashcat") && cut[15] === lnA, "17 accepts: the Base channel goes, Base exact and upto, CASHCAT and the Lightning entry stay");
     const filler = Array.from({ length: 15 }, (_, i) => ({ scheme: "exact", network: `eip155:${900000 + i}` }));
     const named = { scheme: "exact", network: "eip155:900003" };
     const list = [...filler, { scheme: "exact", network: "eip155:900003", extra: { verifyingContract: "0xbe" } }, { scheme: "exact", network: "tail:1" }];
@@ -280,7 +286,7 @@ if (srv) {
     const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
     const routes = (pricing.endpoints || pricing.tools || Object.values(pricing).find(Array.isArray) || []).filter((t) => t.path && t.method);
     ok(routes.length >= 400, `/api/pricing lists the catalog (${routes.length})`);
-    const over = [], read = [], fixedUpto = [];
+    const over = [], read = [], fixedUpto = [], markOff = [];
     let i = 0;
     await Promise.all(Array.from({ length: 12 }, async () => {
       while (i < routes.length) {
@@ -290,12 +296,16 @@ if (srv) {
         if (!accepts) continue;
         read.push(t.slug);
         if (accepts.length > MAX_ACCEPTS_PER_402) over.push(`${t.slug}=${accepts.length}`);
+        // The row's upto mark (read by the presence check's card reading,
+        // scripts/lib/card-drift.js) says exactly what the route's 402 offers.
+        if (accepts.some((a) => a.scheme === "upto") !== (t.upto === true)) markOff.push(`${t.slug}=${t.upto === true ? "marked" : "unmarked"}`);
         if (accepts.some((a) => a.scheme === "upto") && !t.quoted && !/^v1-chat|^embed|^transcribe|^v1-audio-transcriptions|^tts|^onchain-sql$|^onchain-sql-v2$|^funding-screener$|^decide-execute$|^room-types-batch$|^image-describe$|^site-crawl-large$/.test(t.slug)) fixedUpto.push(t.slug);
       }
     }));
     ok(read.length >= 400, `read ${read.length} unpaid 402s`);
     ok(over.length === 0, `every 402 holds at most ${MAX_ACCEPTS_PER_402} accepts${over.length ? ` (${over.slice(0, 10).join(", ")})` : ""}`);
     ok(fixedUpto.length === 0, `no fixed-price route's 402 offers upto${fixedUpto.length ? ` (${fixedUpto.slice(0, 10).join(", ")})` : ""}`);
+    ok(markOff.length === 0 && routes.filter((t) => t.upto === true).length >= 5, `/api/pricing marks upto on exactly the routes whose 402 offers it (${routes.filter((t) => t.upto === true).length} marked${markOff.length ? `; off: ${markOff.slice(0, 10).join(", ")}` : ""})`);
 
     // Nothing is cut and the removed networks are nowhere: the variable
     // still lists them, the boot drops them by code and says so.

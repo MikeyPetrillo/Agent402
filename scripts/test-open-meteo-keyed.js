@@ -108,15 +108,36 @@ for (const keyed of [false, true]) {
 
 // --- 2b. Copernicus credits (src/data-attribution.js) ---
 {
-  const { ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, attributionTailOf } = await import("../src/data-attribution.js");
+  const { ATTRIBUTIONS, CAMS_CREDIT, C3S_CREDIT, CAMS_NOTICE, C3S_NOTICE, REWORDED_ATTRIBUTIONS, attributionTailOf } = await import("../src/data-attribution.js");
   const DISCLAIMER = "Neither the European Commission nor ECMWF is responsible for any use that may be made of the Copernicus information or data it contains.";
-  ok(CAMS_CREDIT === `Contains modified Copernicus Atmosphere Monitoring Service information (CAMS ENSEMBLE data provider). ${DISCLAIMER}`, "air quality credit: modified CAMS information, the CAMS ENSEMBLE data provider, the clause 5.1.3 disclaimer");
-  ok(C3S_CREDIT === `Contains modified Copernicus Climate Change Service information. ${DISCLAIMER}`, "archive credit: modified C3S information, the clause 5.1.3 disclaimer");
-  ok(ATTRIBUTIONS["open-meteo-cams"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${CAMS_CREDIT}` && ATTRIBUTIONS["open-meteo-c3s"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${C3S_CREDIT}`, "both combined credits end with the disclaimer");
+  // The license's notice carries a year (clause 5.1.2, "information [Year]"): the year the data is served in.
+  const YEAR = new Date().getUTCFullYear();
+  ok(CAMS_CREDIT === `Contains modified Copernicus Atmosphere Monitoring Service information ${YEAR} (CAMS ENSEMBLE data provider). ${DISCLAIMER}`, "air quality credit: modified CAMS information with the year, the CAMS ENSEMBLE data provider, the clause 5.1.3 disclaimer");
+  ok(C3S_CREDIT === `Contains modified Copernicus Climate Change Service information ${YEAR}. ${DISCLAIMER}`, "archive credit: modified C3S information with the year, the clause 5.1.3 disclaimer");
+  // The catalog text names the data and serves none: its notice carries no
+  // year (the license's "or any similar notice"), so a description and its
+  // fingerprint stay the same when the year turns.
+  ok(Object.values(ATTRIBUTIONS).filter((v) => /Contains modified Copernicus/.test(v)).every((v) => /Contains modified Copernicus [A-Za-z0-9 ]+ information[ .]/.test(v) && !/information \d{4}/.test(v)), "every modified-Copernicus notice in the catalog text carries no year");
+  ok(ATTRIBUTIONS["open-meteo-cams"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${CAMS_NOTICE} ${DISCLAIMER}` && ATTRIBUTIONS["open-meteo-c3s"] === `Weather data by Open-Meteo.com (CC BY 4.0). ${C3S_NOTICE} ${DISCLAIMER}`, "both combined credits end with the disclaimer");
+  {
+    // The clock set to a January: the catalog's sentences are the same, the
+    // answers' credit names the new year.
+    const RealDate = globalThis.Date;
+    const JAN = RealDate.UTC(YEAR + 1, 0, 2, 3, 0, 0);
+    globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(JAN); } static now() { return JAN; } };
+    let jan;
+    try { jan = await import("../src/data-attribution.js?january"); } finally { globalThis.Date = RealDate; }
+    ok(JSON.stringify(jan.ATTRIBUTIONS) === JSON.stringify(ATTRIBUTIONS) && JSON.stringify(jan.ATTRIBUTION_TAILS) === JSON.stringify((await import("../src/data-attribution.js")).ATTRIBUTION_TAILS),
+      "with the clock in a January, every catalog sentence (and so every description built from it) is unchanged");
+    ok(jan.CAMS_CREDIT.includes(`information ${YEAR + 1} `) && CAMS_CREDIT.includes(`information ${YEAR} `), "control: the answers' credit names the year it is served in");
+    const reword = (t) => { let x = t; for (const [was, now] of REWORDED_ATTRIBUTIONS) x = x.split(was).join(now); return x; };
+    const yearForm = `Weather data by Open-Meteo.com (CC BY 4.0). ${CAMS_CREDIT}`;
+    ok(reword(yearForm) === ATTRIBUTIONS["open-meteo-cams"], "a listing with the earlier wording (the notice with the year) reads as the current one");
+  }
   ok(/from 1940 to the most recent days/.test(tool("weather-history").description) && !/5 days ago/.test(tool("weather-history").description), "weather-history: the archive range reaches the most recent days");
   for (const [slug, key, credit] of [["weather-air-quality", "open-meteo-cams", CAMS_CREDIT], ["weather-history", "open-meteo-c3s", C3S_CREDIT]]) {
     const t = tool(slug);
-    ok(t.attribution === key && attributionTailOf(t.description) === ATTRIBUTIONS[key] && t.description.endsWith(`Open-Meteo.com (CC BY 4.0). ${credit}`), `${slug}: attribution ${key}, description ends with the Open-Meteo and Copernicus credits`);
+    ok(t.attribution === key && attributionTailOf(t.description) === ATTRIBUTIONS[key] && t.description.endsWith(ATTRIBUTIONS[key]) && !/information \d{4}/.test(t.description), `${slug}: attribution ${key}, description ends with the Open-Meteo and Copernicus credits, with no year`);
     const out = await t.handler(t.discovery.input);
     ok(out.credit === credit && t.discovery.output.example.credit === credit, `${slug}: the answer and its published example carry the Copernicus credit`);
   }

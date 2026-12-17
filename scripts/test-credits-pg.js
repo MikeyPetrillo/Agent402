@@ -8,6 +8,7 @@
 // ends and the history names the debit's id; a key the webhook minted first
 // for a checkout bound to a browser's reveal nonce is shown once, to two
 // concurrent reads with that nonce from two containers, and never without it.
+// A starter balance's row is written once with no payment and books no sale.
 // Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { looseCreditsChecks } from "./lib/credits-loose-checks.js"; // wide purchase checks (see the file)
@@ -699,6 +700,30 @@ try {
     let owed;
     try { owed = await R.refusalsToRefund(); } finally { Date.now = realNow; }
     ok(!!ev && inDb === 1 && refs.has("cs_pgheld") && !owed.includes("cs_pgheld") && owed.includes("cs_pgctl"), `on the database, a session its held-refusal event names is never listed owed after a restart, and another pending one is (${inDb} row; ${owed.filter((x) => x.startsWith("cs_pg")).join(", ")})`);
+  }
+  // ---- (10) a starter balance on the database (src/credits-starter.js) ----
+  // issueStarter writes one row with the starter mark and no payment; a fresh
+  // instance (another replica) reads it; a debit on it books no sale; a
+  // refund answers promotional; a top-up checkout is refused.
+  {
+    const S1 = mk(); await S1.ready();
+    const before = debits.length;
+    const made = await S1.issueStarter({ email: "pg-starter@example.com", cents: 25 });
+    const rows = (await sdb.stateQuery(`SELECT body FROM ${sdb.stateDbSchema()}.records WHERE collection = 'credits' AND body->>'keyId' = $1`, [made.keyId])).rows;
+    ok(made.status === "issued" && rows.length === 1 && rows[0].body.starter?.micro === 250000 && rows[0].body.balanceMicro === 250000 && rows[0].body.loadedMicro === 0 && (rows[0].body.paymentIntents || []).length === 0, "on the database, issueStarter writes one row: $0.25 promotional, nothing loaded, no payment");
+    const S2 = mk(); await S2.ready();
+    const listed = await S2.balancesForEmail("pg-starter@example.com");
+    ok(listed.length === 1 && listed[0].starter === true && listed[0].roomUsd === 0, "another instance reads it as a starter balance with no room to top up");
+    const key = (await S2.issueNewKey(made.keyId, "pg-starter@example.com")).key;
+    const a = await S2.authorize(key, 0.01);
+    ok(a.ok && a.starter === true, "a starter key authorizes on the database, marked starter");
+    await S2.settle(a.hash, a.heldMicro, "weather-current");
+    ok(debits.length === before && (await S2.balance(key)).balanceUsd === 0.24, "its debit lands on the row and books no sale");
+    ok((await S2.requestRefund(key)).status === "promotional", "a refund answers promotional");
+    let topErr = null; try { await S2.createTopupCheckout(made.keyId, "pg-starter@example.com", "credits-20"); } catch (e) { topErr = e; }
+    ok(/starter balance cannot be topped up/.test(topErr?.message || ""), "a top-up checkout is refused");
+    const st = await S2.status();
+    ok(st.starterKeys === 1 && st.starterOutstandingUsd === 0.24, `the operator status counts it apart (${st.starterKeys}, ${st.starterOutstandingUsd})`);
   }
 } finally {
   await sdb.__dropStateSchema().catch(() => {});

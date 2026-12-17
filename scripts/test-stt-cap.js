@@ -501,14 +501,23 @@ const reject = (p) => p.then(() => null, (e) => e);
         const adts = gen("p.aac", ["-c:a", "aac", "-f", "adts"]);
         const mp3 = gen("p.mp3", ["-c:a", "libmp3lame", "-f", "mp3"]);
         const ogg = gen("p.ogg", ["-c:a", "libopus", "-f", "ogg"]);
+        // AMR-NB (a phone voice memo): a container the header parse has no
+        // reader for, so it declares nothing (headerless) and only the decoder
+        // reads it: 300 frames of 20 ms at 4.75 kbps (a 1-byte frame header,
+        // 12 bytes of payload), built here since the encoder is optional.
+        const amr = Buffer.concat([Buffer.from("#!AMR\n", "latin1"), Buffer.concat(Array.from({ length: 300 }, () => Buffer.from([0x04, ...new Array(12).fill(0)])))]);
         const id3 = (body, n = 1000) => { const h = Buffer.alloc(10 + n); h.write("ID3", 0); h[3] = 4; h[6] = (n >> 21) & 127; h[7] = (n >> 14) & 127; h[8] = (n >> 7) & 127; h[9] = n & 127; return Buffer.concat([h, body]); };
-        const cases = [["ADTS AAC behind an ID3 tag", id3(adts), "audio.aac", "flac"], ["an MP3 behind 3000 zero bytes", Buffer.concat([Buffer.alloc(3000), mp3]), "audio.mp3", "as-is"], ["ADTS AAC behind 3000 zero bytes (no sniff; a fallback demuxer reads it)", Buffer.concat([Buffer.alloc(3000), adts]), "audio.aac", "flac"], ["Ogg behind an ID3 tag and 3000 zero bytes (sniffed as mp3; only the ogg fallback reads it)", id3(Buffer.concat([Buffer.alloc(3000), ogg])), "audio.mp3", "flac"], ["an Ogg file named .m4a (its header parse declares nothing; the decoder reads it)", ogg, "audio.m4a", "flac"], ["an Ogg file named .flac (its header parse declares nothing; the decoder reads it)", ogg, "audio.flac", "flac"]];
+        const cases = [["ADTS AAC behind an ID3 tag", id3(adts), "audio.aac", "flac"], ["an MP3 behind 3000 zero bytes", Buffer.concat([Buffer.alloc(3000), mp3]), "audio.mp3", "as-is"], ["ADTS AAC behind 3000 zero bytes (no sniff; a fallback demuxer reads it)", Buffer.concat([Buffer.alloc(3000), adts]), "audio.aac", "flac"], ["Ogg behind an ID3 tag and 3000 zero bytes (sniffed as mp3; only the ogg fallback reads it)", id3(Buffer.concat([Buffer.alloc(3000), ogg])), "audio.mp3", "flac"], ["an Ogg file named .m4a (the header parse reads its signature, not its name)", ogg, "audio.m4a", "renamed"], ["an Ogg file named .flac (the header parse reads its signature, not its name)", ogg, "audio.flac", "renamed"], ["an AMR file named .m4a (its header parse declares nothing; the decoder reads it)", amr, "audio.m4a", "flac"]];
         for (const [label, b, name, how] of cases) {
           for (const slug of ["transcribe", "transcribe-pro"]) {
             let p = null, err = null;
             try { p = await prepareAudioWithinCap(b, name, slug, { headers: {} }); } catch (e) { err = e; }
-            const sent = how === "as-is" ? p?.buf === b : p?.filename === "audio.flac" && p.buf?.subarray(0, 4).toString("latin1") === "fLaC";
-            ok(!err && sent && Math.abs(p.durationSec - 6) < 0.3 && !("trimmedToCapSeconds" in p), `${slug}: ${label} is measured and served ${how === "as-is" ? "as it came" : "as FLAC"} (${err ? `${err.statusCode}: ${err.message}` : `${p?.filename}, ${p?.durationSec}s`})`);
+            // "renamed": music-metadata (12.8.2 on) picks its parser by the
+            // bytes' signature before the name, so a misnamed Ogg declares its
+            // one track and length; it goes as it came, under the name of the
+            // container that was measured, never the buyer's wrong extension.
+            const sent = how === "as-is" ? p?.buf === b : how === "renamed" ? p?.buf === b && p.filename === "audio.ogg" : p?.filename === "audio.flac" && p.buf?.subarray(0, 4).toString("latin1") === "fLaC";
+            ok(!err && sent && Math.abs(p.durationSec - 6) < 0.3 && !("trimmedToCapSeconds" in p), `${slug}: ${label} is measured and served ${how === "as-is" ? "as it came" : how === "renamed" ? "as it came, named audio.ogg" : "as FLAC"} (${err ? `${err.statusCode}: ${err.message}` : `${p?.filename}, ${p?.durationSec}s`})`);
           }
         }
       }

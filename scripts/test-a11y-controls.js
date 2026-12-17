@@ -426,14 +426,20 @@ try {
 
   // Tab stops in the shared header (the spec's keyboard budget): from a fresh
   // load, raw Tab presses reach a focusable element in main in fewer than 15,
-  // skip link aside, at desktop width where every header link shows.
+  // skip link aside, at desktop width where every header link shows. The
+  // budget holds with every switch on, as production runs: a bar word that a
+  // switch adds (Decide while its tools are live, Credits while credits are
+  // on sale) and that this server leaves off counts as one more press.
   {
+    const SWITCHED = ["/decide", "/credits"];
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await ctx.newPage();
     await page.goto(`${BASE}/pricing`, { waitUntil: "load" });
+    const absent = await page.evaluate((hrefs) => hrefs.filter((h) => !document.querySelector(`.ml-nav-links a.ml-nav-link[href="${h}"]`)), SWITCHED);
     let presses = 0, inMain = false;
     while (presses < 40 && !inMain) { await page.keyboard.press("Tab"); presses++; inMain = await page.evaluate(() => !!document.activeElement && !!document.activeElement.closest("main")); }
-    ok(inMain && presses < 15, `header: Tab reaches main on /pricing in ${presses} presses (fewer than 15)`);
+    const worst = presses + absent.length;
+    ok(inMain && worst < 15, `header: Tab reaches main on /pricing in ${presses} presses here, ${worst} with every switch on (fewer than 15; off here: ${absent.join(", ") || "none"})`);
     await ctx.close();
   }
 

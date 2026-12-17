@@ -25,13 +25,13 @@ export function whyWikiMarkdown() {
   const n = WHY_POINTS.length;
   const head = `# Why pay here
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 ${cap(count(n))} things that are different about paying here. Every claim links to the surface that proves it: what the server does, measured on the server, on the open protocols anyone can build on, x402 and MPP. The live version is ${SITE}/docs#why; this page is generated from the same list (\`src/why.js\`) by \`scripts/why-wiki.js\`.
 `;
   const points = WHY_POINTS.map((w) => {
     const links = [...(w.links || []), ...(w.more || [])].map(([href, label]) => `- ${cap(label)}: ${abs(href)}`).join("\n");
-    return `## ${titleKicker(w.kicker)} - ${w.h}\n\n${w.p}\n${links ? `\n${links}\n` : ""}`;
+    return `## ${titleKicker(w.kicker)}: ${w.h}\n\n${w.p}\n${links ? `\n${links}\n` : ""}`;
   }).join("\n");
   const tail = `## Start with one call
 

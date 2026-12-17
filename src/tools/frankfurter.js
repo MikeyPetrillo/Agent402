@@ -1,4 +1,5 @@
 import { notChargedHere } from "../not-charged.js";
+import { markIfSourceOutage } from "../source-outage.js";
 // Frankfurter v2 adapter: ECB reference rates in the shapes the FX tools
 // already serve.
 //
@@ -103,8 +104,11 @@ export function isUnknownCurrency(e) {
 export function fxSourceUnavailable(cause) {
   const sc = cause?.statusCode;
   if (sc && sc < 500 && cause?.upstreamStatus === undefined) return cause;
-  return Object.assign(
+  // The rates host's own failure (its 5xx or 429, no answer, no connection)
+  // is marked sourceOutage (src/source-outage.js); an unusable answer or a
+  // host refusing us is not.
+  return markIfSourceOutage(Object.assign(
     new Error(`The European Central Bank reference rates could not be read right now.${notChargedHere()} Retry in a few minutes.`),
     { statusCode: 503, retryAfter: 300, attribution: "upstream" },
-  );
+  ), cause);
 }

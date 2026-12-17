@@ -23,6 +23,8 @@
 //    nothing, or what was debited is owed, once;
 //  - a call repeated with its idempotency key runs and is charged once, and only
 //    under the grant that made it.
+//  - a run's link (its task id) reads the run for anyone who holds it, and
+//    only a grant on the balance that started it may cancel it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/credits-loose-checks.js"; // wide purchase checks: this suite tests paid calls, not them
 process.env.AGENT402_MCP_MAX_PER_MIN = "1000000";
@@ -96,6 +98,10 @@ const CATALOG = Object.fromEntries([
   def("slow-dossier", "$0.10", async () => { await sleep(400); return { dossier: "# Facts\n\nRevenue rose [1].\n\n| Year | **Revenue** |\n|---|---|\n| 2025 | <b>5</b> |", sources: [{ n: 1, title: "10-K", url: "https://s.example/k" }], aiGenerated: true }; }, SLOW),
   def("slow-report", "$0.10", async () => { await sleep(400); return { report: "# Title\n\nA line <script>x</script> [1].", sources: [{ n: 1, title: "S", url: "https://s.example/a" }], aiGenerated: true }; }, SLOW),
   def("paid-big", "$0.03", async () => ({ text: "x".repeat(3_000_000) })),
+  // A body just under the replay store's inline bound that names its model: the
+  // store keeps it wrapped with that header (src/idempotency.js), which is past
+  // the bound, so it is not kept for a replay.
+  def("paid-model-edge", "$0.03", async (_i, res) => { res.setHeader("X-Agent402-Model", "test/model-edge"); return { text: "x".repeat(1024 * 1024 - 11 - 16) }; }),
   def("image-gen", "$0.030", async (i) => ({ image: PNG.toString("base64"), filter: i.moderation ?? null }), { discovery: { inputSchema: { properties: { prompt: { type: "string" }, moderation: { type: "string" } } }, input: { prompt: "x" }, output: { example: { image: "x" } } } }), // listed to a signed-in app (image.create)
   def("second-opinion", "$0.02", async (i) => ({ answer: `Both say ${i.question}` }), { discovery: { inputSchema: { properties: { question: { type: "string" } } }, input: { question: "x" }, output: { example: { answer: "x" } } } }),
   def("base64", "$0.001", async () => ({ result: "aGk=" })),
@@ -380,7 +386,14 @@ async function leave(slug, params, afterMs, headers = {}) {
   before = bal(); n = runs;
   const [x, y] = await Promise.all([call("slow-video", { prompt: "i" }, { meta }), call("slow-video", { prompt: "i" }, { meta })]);
   await untilDone(linkOf(x));
-  const z = await call("slow-video", { prompt: "i" }, { meta });
+  // The repeat is handed the prior job's link from its state, read without its result.
+  const realGet = jobStore.get, realMeta = jobStore.getMeta;
+  let gets = 0, metas = 0;
+  jobStore.get = (...a) => { gets++; return realGet(...a); };
+  jobStore.getMeta = (...a) => { metas++; return realMeta(...a); };
+  let z;
+  try { z = await call("slow-video", { prompt: "i" }, { meta }); } finally { jobStore.get = realGet; jobStore.getMeta = realMeta; }
+  ok(gets === 0 && metas >= 1, `a repeat reads the prior job's state without its result (${metas} state reads, ${gets} whole reads)`);
   ok(runs === n + 1 && near(before - bal(), 0.25) && linkOf(x) && [linkOf(y), linkOf(z)].every((l) => l === linkOf(x)) && /already made with the same idempotency key/.test(texts(z)[0]), "a repeated long call is handed the same link, charged once");
   // The first caller leaves while a repeat is being handed the same link: the run goes on.
   const k2 = { meta: { "org.agent402/idempotency-key": "k-2" } };
@@ -398,8 +411,12 @@ async function leave(slug, params, afterMs, headers = {}) {
   // a run of its own.
   // The last row leaves 5 ms in: the connector's read of the big answer is cut
   // mid-body after its headers left, which must still be owed.
-  for (const [slug, params, usd, kept, leaveMs = 200] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5]]) {
-    const k = { meta: { "org.agent402/idempotency-key": `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
+  // The model-edge row's bare body is within the inline bound and its stored
+  // record (the body with the model header it keeps) is not: the connector
+  // reads it with the store's own measure (keptAnswerBytes), so it is owed.
+  // A key of white space alone is no key to the route, so nothing is kept under it.
+  for (const [slug, params, usd, kept, leaveMs = 200, blank = null] of [["paid-json", { q: "keyed" }, 0.03, true], ["paid-image", { q: "keyed" }, 0.03, false], ["paid-big", { q: "keyed" }, 0.03, false], ["slow-video", { prompt: "keyed", wait: 20 }, 0.25, false], ["paid-big", { q: "keyed-early" }, 0.03, false, 5], ["paid-model-edge", { q: "keyed" }, 0.03, false], ["paid-json", { q: "blank-key" }, 0.03, false, 200, " \t "]]) {
+    const k = { meta: { "org.agent402/idempotency-key": blank ?? `k-left-${slug}-${leaveMs}` } }, b0 = bal(), o0 = owed.length;
     await call(slug, params, { ...k, headers: { "x-test-late": "400" }, signal: AbortSignal.timeout(leaveMs) }).catch(() => null);
     await sleep(1300);
     const again = await call(slug, params, k);
@@ -410,6 +427,74 @@ async function leave(slug, params, afterMs, headers = {}) {
   const w = await call("slow-video", { prompt: "i" }, { meta, headers: { authorization: "Bearer t2" } });
   ok(linkOf(w) && linkOf(w) !== linkOf(x), "and another grant a run of its own");
   await untilDone(linkOf(w));
+}
+// ---- who may cancel a run: only the balance that started it ------------------------
+// The result link's id is the run's task id. Anyone holding the link reads the
+// run (tasks/get, as the page shows it); a cancel with no sign-in, or from a
+// grant on another balance, is refused and the run goes on; the starting
+// grant's cancel ends it.
+{
+  const KB = await credits.claim("cs_two");
+  GRANTS["Bearer tB"] = { id: "gB", keyId: KB.keyId, capUsd: 20 };
+  const rpcAs = async (auth, method, params) => (await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) })).json());
+  const before = bal(), beforeB = credits.balance(KB.key).balanceUsd;
+  const started = await call("slow-video", { prompt: "cancel-me", wait: 1300 });
+  const tid = (linkOf(started) || "").split("/").at(-1);
+  ok(/^[0-9a-f]{48}$/.test(tid) && near(before - bal(), 0.25), "a long run is started from the first balance, its price held");
+  const anon = await rpcAs(null, "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(anon.error?.code === -32602 && !anon.result, `a cancel with no sign-in is refused (${JSON.stringify(anon.error || anon.result).slice(0, 120)})`);
+  const other = await rpcAs("Bearer tB", "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(other.error?.code === -32602 && !other.result && !/key|balance/i.test(other.error?.message || ""), `a cancel from a grant on another balance is refused, naming no key or balance (${JSON.stringify(other.error || other.result).slice(0, 120)})`);
+  const seen = await rpcAs(null, "tasks/get", { taskId: tid, _meta: CAPS });
+  ok(seen.result?.status === "working", `tasks/get stays readable by id with no sign-in, and the run goes on (${seen.result?.status})`);
+  ok(near(credits.balance(KB.key).balanceUsd, beforeB), "the other balance is untouched");
+  const mine = await rpcAs("Bearer t", "tasks/cancel", { taskId: tid, _meta: CAPS });
+  ok(mine.result?.resultType === "complete" && !mine.error, `control: the starting grant's cancel is honored (${JSON.stringify(mine.result || mine.error).slice(0, 120)})`);
+  let g;
+  await waitUntil(async () => (g = await rpcAs(null, "tasks/get", { taskId: tid, _meta: CAPS })).result?.status !== "working", { stepMs: 50 });
+  ok(g.result?.status === "cancelled", `the run is canceled (${g.result?.status})`);
+  await sleep(1500); // the run's handler ends; what the cancel does to its price is the task store's rule, unchanged here
+}
+// ---- a task read is counted under what its request proves ----------------------------
+// No paywall stands before tasks/get, so a payer a Payment-Signature header
+// names is unverified there. Before: the read's hold was counted under that
+// payer (admissionCallerOf), so a made-up payer per poll had a share of its
+// own. Now: under the balance key of the sign-in the request carried (verified
+// by the sign-in), and its address; never the header's payer. Here the job
+// store cannot tell the size (as when its size read fails), so the read takes
+// a provisional hold, and the hold opens.
+{
+  const { jobReadBudget, holdKeysOf } = await import("../src/job-read-budget.js");
+  const seen = [];
+  const open0 = jobReadBudget.open, prov0 = jobReadBudget.openProvisional;
+  jobReadBudget.open = function (hid, who, n) { seen.push(holdKeysOf(who)); return open0.call(this, hid, who, n); };
+  jobReadBudget.openProvisional = function (hid, who, n) { seen.push(holdKeysOf(who)); return prov0.call(this, hid, who, n); };
+  const size0 = jobStore.resultSizeOf;
+  jobStore.resultSizeOf = () => null;
+  try {
+    const from = `0x${"ab".repeat(20)}`;
+    const forged = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453" }, payload: { authorization: { from } } })).toString("base64");
+    const ask = async (auth) => (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "payment-signature": forged, ...(auth ? { authorization: auth } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tasks/get", params: { taskId: "f".repeat(48), _meta: CAPS } }) })).json();
+    const a = await ask("Bearer t");
+    const signed = seen.at(-1) || [];
+    ok(/not found/i.test(a.error?.message || "") && signed[0] === `credits:${K.keyId}` && signed.some((k) => k.startsWith("ip:")) && !signed.some((k) => k.startsWith("payer:")), `a signed-in tasks/get is counted under its balance's key and its address, never the payer a header names (${signed.join(" ")})`);
+    // tasks/cancel needs the task's state, never its answer: it reads the
+    // record without its result and opens no hold.
+    const realGet = jobStore.get, realMeta = jobStore.getMeta;
+    let gets = 0, metas = 0;
+    jobStore.get = (...x) => { gets++; return realGet(...x); };
+    jobStore.getMeta = (...x) => { metas++; return realMeta(...x); };
+    const held0 = seen.length;
+    let c;
+    try {
+      c = await (await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer t" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "tasks/cancel", params: { taskId: videoLink.split("/").at(-1), _meta: CAPS } }) })).json();
+    } finally { jobStore.get = realGet; jobStore.getMeta = realMeta; }
+    ok((c.result || c.error) && gets === 0 && metas >= 1 && seen.length === held0, `a tasks/cancel of a finished task reads its state without its result and holds nothing (${metas} state reads, ${gets} whole reads)`);
+    const n = seen.length;
+    const b = await ask(null);
+    const plain = seen.at(-1) || [];
+    ok(/not found/i.test(b.error?.message || "") && seen.length === n + 1 && plain[0]?.startsWith("ip:") && !plain.some((k) => k.startsWith("payer:") || k.startsWith("credits:")), `with no sign-in, its address only (${plain.join(" ")})`);
+  } finally { jobReadBudget.open = open0; jobReadBudget.openProvisional = prov0; jobStore.resultSizeOf = size0; }
 }
 {
   clock = 61 * 60_000;

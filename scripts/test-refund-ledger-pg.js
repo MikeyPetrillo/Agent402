@@ -481,6 +481,20 @@ try {
     ok(after.includes(`"Index Name":"${lcIndex}"`) && !after.includes(`"Index Name":"${pkey}"`), `the write's lookup uses the lower(evidence) index, never the primary key walk (${after.match(/"Index Name":"[^"]+"/g)?.join(", ")})`);
     await sdb.stateQuery(`DROP TABLE ${P}`);
   }
+  // ---- a served claim's void row owed again at the part not delivered --------
+  // (owePartOfVoid: a push transfer whose served answer was a stream this
+  // server's time limit cut; the transfer's evidence already holds the row).
+  {
+    const ev = "0x" + "c7".repeat(32);
+    ok((await rl.recordRefundOwed({ slug: "v1-chat", network: "tempo", payer: "0x5555555555555555555555555555555555555555", priceUsd: 0.05, tx: ev, httpStatus: 400, wire: "mpp-tempo" })) === true, "owe-part setup: a push debt is booked");
+    ok((await rl.voidOwedOnClaim(ev, "held; served")) === true, "owe-part setup: and voided by a served claim");
+    ok((await rl.owePartOfVoid(ev, { from: "reviewed", priceUsd: 0.03, note: "cut" })) === false && rl.refundByEvidence(ev)?.status === "void", "CONTROL: a void row whose note is not the served claim's is left as it is");
+    ok((await rl.owePartOfVoid(ev.toUpperCase().replace("0X", "0x"), { from: "held; served", priceUsd: 0.03, note: "stream cut: the part not delivered" })) === true, "the part not delivered is owed on that row (any spelling of the hash)");
+    const [r] = await pgRows("evidence = $1", [ev]);
+    ok(r && r.status === "owed" && Number(r.price_usd) === 0.03 && Number(r.http_status) === 200 && r.note === "stream cut: the part not delivered" && rl.refundByEvidence(ev)?.status === "owed", `the row is owed at the part in Postgres and the mirror (${r && JSON.stringify({ s: r.status, p: r.price_usd, n: r.note })})`);
+    ok((await rl.owePartOfVoid(ev, { from: "held; served", priceUsd: 0.03, note: "again" })) === false && (await pgRows("evidence = $1", [ev])).length === 1, "a second booking changes nothing: owed exactly once");
+    ok((await rl.claimRefundForSend(Number(r.id), "refund-run")) === true, "its mark is owed again, so a refund send can claim it");
+  }
 } finally {
   await sdb.__dropStateSchema();
   await sdb.closeStateDb();

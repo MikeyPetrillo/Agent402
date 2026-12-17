@@ -50,7 +50,6 @@
 // in-scope, and a planted Brave slug must be out-of-scope — vacuous green is
 // refused (floor on in-scope count).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realpathSync, readFileSync } from "node:fs";
@@ -59,9 +58,11 @@ import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 import { missingDocumentedKeys, emptyPromisedArrays } from "./sweep-shape.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = Number(process.env.NON_METERED_PORT) || 3143;
 const EXTERNAL = Boolean(process.env.TARGET_URL);
-const TARGET = process.env.TARGET_URL || `http://127.0.0.1:${PORT}`;
+// Without TARGET_URL the sweep boots its own server on port 0 and reads the
+// address back from the child's own listening line (bootServer, in boot()):
+// a fixed port is answered by whatever else already holds it.
+let TARGET = process.env.TARGET_URL || "";
 // Keep concurrency modest — many in-scope tools share free-public upstreams
 // (CoinGecko keyless, data.gov DEMO_KEY) and a thundering herd just rate-limits.
 const CONCURRENCY = Number(process.env.NON_METERED_CONCURRENCY) || 3;
@@ -297,12 +298,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // (/api/reliability); re-exported here for the scripts that import it.
 import { METERED_SLUGS, meteredPackSlugs } from "../src/metered-slugs.js";
 import { isFredMaintenancePage, fredMaintenanceError } from "../src/tools/macro-kit.js";
-import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin } from "./lib/upstream-outage.js";
+import { dnsSourceVerdict, packOutageVerdict, upstreamOutageVerdict, bundleOutageVerdict, upstreamFailureLogPath, failuresBetween, directReadStatus, hollowAnswerVerdict, sourceAllowanceVerdict, declaredSourceVerdict, directReadAnswer, directReadWithin, pairedReadUrls, pairedReadWithin, busyPairEntries, directMarkedReadAnswer, isBusyMarkedOutage } from "./lib/upstream-outage.js";
 import { CG_API_HOSTS } from "../src/tools/coingecko-endpoint.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
 import { ratesUrl } from "../src/tools/frankfurter.js";
 import { ECB_READ_MS } from "../src/tools/crypto-markets-kit.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 // WHICH TOOLS HAVE AN UPSTREAM. WALLET_ONLY_SLUGS (src/pow.js) is the egress
 // set: a tool outside it is graded below as pure computation, where a 429 or
@@ -676,10 +678,24 @@ async function callExample(path, method, op, slug) {
   // beside every attempt (pairedReadUrls): a timeout is graded by the read
   // made at the same moment, not by one made after the call.
   const pairUrls = isSkill ? [] : pairedReadUrls(slug);
+  // A declared source that is busy one moment and answers the next (a marked
+  // read with a `busy` rule, busyPairEntries): read beside every attempt and
+  // once more after an attempt that answered it busy, the reads kept per host
+  // (`busyReads`) for the verdict on the last attempt.
+  const busyEntries = isSkill ? [] : busyPairEntries(slug);
   const attempt = async () => {
     lastStart = Date.now();
     const pairs = pairUrls.map((u) => directReadWithin(u, timeout).then((p) => [u, p]));
-    const withPairs = async (out) => (pairs.length ? { ...out, paired: new Map(await Promise.all(pairs)) } : out);
+    const besideBusy = busyEntries.map(([h, e]) => directMarkedReadAnswer(e).then((p) => [h, p]));
+    const withBusy = async (out) => {
+      if (!busyEntries.length) return out;
+      const beside = await Promise.all(besideBusy);
+      const after = isBusyMarkedOutage(out.status, out.body) ? await Promise.all(busyEntries.map(([h, e]) => directMarkedReadAnswer(e).then((p) => [h, p]))) : [];
+      const busyReads = new Map();
+      for (const [h, p] of [...beside, ...after]) { if (!busyReads.has(h)) busyReads.set(h, []); busyReads.get(h).push(p); }
+      return { ...out, busyReads };
+    };
+    const withPairs = async (out) => withBusy(pairs.length ? { ...out, paired: new Map(await Promise.all(pairs)) } : out);
     return withPairs(await (async () => { try {
       const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
       const ct = res.headers.get("content-type") || "";
@@ -776,18 +792,18 @@ async function boot() {
     "DATA_GOV_API_KEY",
   ];
   const env = {
-    ...process.env,
     FREE_MODE: "true",
-    PORT: String(PORT),
     X402_INDEX_CRAWL: "off",
     AGENT402_MCP_MAX_PER_MIN: "999999",
     AGENT402_MCP_MAX_PER_HOUR: "9999999",
   };
-  for (const k of strip) delete env[k];
 
   // Examples that fetch this server's own /samples/ and /fixtures/ files are
   // answered by this server, never production (the CI boot loads the same).
-  srv = spawn(process.execPath, ["--import", "./scripts/lib/own-examples-preload.js", "--import", "./scripts/lib/upstream-failure-log-preload.js", "src/server.js"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+  const booted = await bootServer({ stores: false, readyPath: null, unset: strip, env, args: ["--import", "./scripts/lib/own-examples-preload.js", "--import", "./scripts/lib/upstream-failure-log-preload.js"] });
+  srv = booted.child;
+  TARGET = booted.url;
+  srvLog = booted.log().slice(-100_000);
   srv.stdout.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
   srv.stderr.on("data", (d) => { srvLog += d; if (srvLog.length > 200_000) srvLog = srvLog.slice(-100_000); });
   const up = await waitUntil(async () => {
@@ -1310,7 +1326,7 @@ export async function runBundleStubControls() {
 
 async function main() {
   runControls();
-  console.log(`[non-metered] target=${TARGET} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
+  console.log(`[non-metered] target=${TARGET || "(own boot on port 0)"} external=${EXTERNAL} concurrency=${CONCURRENCY}`);
   // The words only, never a key: keyed or keyless for each source.
   console.log(`[non-metered] CoinGecko: ${CG_MODE || "unknown"} (${CG_LIVE.size} of ${COINGECKO_SLUGS.size} live this commit); Open-Meteo: ${OM_MODE || "unknown"}`);
   if (process.env.CI && EXTERNAL) {
@@ -1550,7 +1566,7 @@ async function main() {
     // server's preload, and the runner's direct read of that same request
     // failing too. An access refusal (401/403/429) is excused only when the
     // runner's direct read gets that same status. Otherwise this fails below.
-    const outage = await upstreamOutageVerdict({ slug: t.slug, status: r.status, body: r.body, t0: r.t0, t1: r.t1 });
+    const outage = await upstreamOutageVerdict({ slug: t.slug, status: r.status, body: r.body, t0: r.t0, t1: r.t1, ...(r.busyReads ? { busyReads: r.busyReads } : {}) });
     if (outage.verdict === "upstream") {
       skippedRunnerUnreachable++;
       console.log(`\nskip - ${t.slug}: ${outage.evidence} (upstream, not our defect)`);

@@ -1033,6 +1033,16 @@ Auto-closes when nothing is owed.`,
     body: () => "/api/gateway-status reports brokenListings.status=widespread: inside the last 15 minutes the seller listings of many distinct origins (past a floor and a share of the indexed origins) threw while they were read and were dropped, which one seller's bad data does not do; a code bug in how listings are read is emptying external routing while the process stays up. The origins and counts are on the operator endpoint, /__operator/perf.json (brokenListings, operator token). Auto-closes after two ok reads in a row.",
   },
   {
+    // A seller's record differs from the documents the crawl holds for it,
+    // on two checks of that seller in a row (sellerEye, src/seller-eye.js):
+    // attention pages, ok and off clear, idle and unknown do neither. The
+    // sellers, rules and routes are on the operator route only; this text
+    // names none of them. Title matches heartbeat.yml's.
+    title: "Scheduled check needs review: seller-eye",
+    verdict: ({ gateway: b }) => wordVerdict(b.sellerEye?.status, ["attention"], ["ok", "off"]),
+    body: () => "/api/gateway-status reports sellerEye.status=attention: the seller's-eye check read at least one seller's record (as GET /api/index?seller= serves it) differing from the documents the crawl already holds for that seller, on two checks of it in a row. The sellers, rules and example routes are on the operator endpoint, /__operator/seller-eye.json (operator token). Fix the cause in the index, or name a rule in SELLER_EYE_RULES_OFF if it misreads. Auto-closes when the word is ok or off.",
+  },
+  {
     // A top outside payer's verified paid calls are failing
     // (topBuyerFailures, src/top-buyer-failures.js): alert pages, ok clears,
     // unknown and off do neither. The payer, the tools and our error text are
@@ -1075,8 +1085,10 @@ While either lasts the money journals stay on each container's local disk (LEDGE
   },
   {
     // The nightly offsite backup (backup on /api/gateway-status,
-    // src/backup.js). held, failed, stale, unencrypted and unconfigured (no
-    // bucket in production with a state database) page; ok clears; off (no
+    // src/backup.js). held, failed, stale, unencrypted, unconfigured (no
+    // bucket in production with a state database), not-expiring (a lifecycle
+    // rule that keeps the published retention is missing) and unproven (the
+    // protected copy or its monthly restore drill is not current) page; ok clears; off (no
     // bucket on a boot that is not production or has no state database) and
     // unknown do neither. Title matches heartbeat.yml's.
     title: "Scheduled check needs review: offsite-backup",
@@ -1089,11 +1101,13 @@ While either lasts the money journals stay on each container's local disk (LEDGE
       const w = BACKUP_BAD.has(b.backup?.status) ? b.backup.status : "unknown";
       return `/api/gateway-status reports backup.status=${w}.
 
-- held: the last run left a state table, or the whole database snapshot, without an offsite copy (older days are kept, not pruned, while this lasts).
+- held: the last run left a state table, or the whole database snapshot, without an offsite copy (no night's manifest is written, so the vault job does not copy it).
 - failed: the last run threw (bucket unreachable, bill guard, unreadable data dir, or a BACKUP_ENCRYPTION_KEY that is set but does not parse).
 - stale: no successful run in 26 h while configured.
 - unencrypted: BACKUP_ENCRYPTION_KEY is unset in production, so objects go up as plain gzip.
 - unconfigured: the BACKUP_S3_* bucket variables are unset in production with a state database, so no backup runs at all. Set them on the service again.
+- not-expiring: a night older than the retention period plus two days is still stored in the backup bucket or in the vault, so the lifecycle rule on that bucket's backups/ folder is missing (backup bucket: BACKUP_KEEP_DAYS; vault: BACKUP_KEEP_DAYS minus the two-day copy window). The operator read of /api/gateway-status names which (backup.retention, backup.vault.retention).
+- unproven: the vault job (scripts/backup-vault.js, its own service) has not written its status object in time, the newest night in the vault is more than two days old, its last restore drill failed, no drill passed in 35 days, the vault could not be read, or the server's vault credential can write. The operator read of /api/gateway-status names which (backup.vault).
 
 Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backup] log line; POST /__operator/backup/run retries. Auto-closes when the word is ok.`;
     },
@@ -1143,6 +1157,28 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     verdict: ({ gateway: b }) => wordVerdict(b.capDropped?.status, ["tail-cut"], ["none", "by-order", "off"]),
     body: () =>
       "/api/gateway-status reports capDropped.status=tail-cut: at least one route's 402 would carry more than 16 payment options, and the cap removed an option from the end of its list that no owner order names (src/accepts-cap.js CAP_DROP_FIRST is the order; ACCEPTED_TAIL_CUTS lists accepted cuts). A buyer who pays only on that option is turned away on that route. The routes and options cut are on the operator view of /api/gateway-status (capDropped, operator token) and in the boot log line. Turn off a rail, add it to the drop order, or accept the cut in code. Auto-closes when the word reads none or by-order.",
+  },
+  {
+    title: "Scheduled check needs review: payment-options-withheld",
+    // What the listing budget leaves off (src/accepts-cap.js
+    // summarizeWithheld): withheld means a payment option switched on here is
+    // missing from some route's 402, so a buyer who pays only that way is
+    // turned away there. none clears; off is FREE_MODE (no paywall).
+    verdict: ({ gateway: b }) => wordVerdict(b.acceptsWithheld?.status, ["withheld"], ["none", "off"]),
+    body: () =>
+      "/api/gateway-status reports acceptsWithheld.status=withheld: a payment option switched on here is left off some routes' 402 for the listing's room. The operator view of /api/gateway-status names the kinds and their route counts, and the boot log's withheld clause names them too (src/accepts-cap.js summarizeWithheld). Every other way to pay is still offered on those routes.",
+  },
+  {
+    title: "Scheduled check needs review: payment-rail-watch",
+    // The rail watch (src/rail-watch.js): every facilitator's /supported is
+    // read on a schedule. dropped: a configured payment network is out of the
+    // offer because no facilitator confirms it now (it rejoins by itself when
+    // one does), or one lists it again and this process can take it back only
+    // at a restart (Arc outside the boot offer). unread (one round reached no facilitator; nothing changed)
+    // and unknown do neither; ok and off clear.
+    verdict: ({ gateway: b }) => wordVerdict(b.railWatch?.status, ["dropped"], ["ok", "off"]),
+    body: () =>
+      "/api/gateway-status reports railWatch.status=dropped: a configured payment network is not offered because no facilitator's /supported lists it now. /api/rails names the network and its reason word (not-advertised or read-failed); the boot and watch log lines name the facilitator. No 402 offers it meanwhile. The network rejoins every 402 without a restart once a facilitator lists it again, except where the watch log says it may return only at the next restart (Arc outside the boot offer, for one): then restart the service; if the facilitator has stopped supporting it, remove it from PAYMENT_NETWORKS. Auto-closes when the word reads ok or off.",
   },
   {
     title: "Scheduled check needs review: router-spend",
@@ -1487,7 +1523,7 @@ This observer cannot dispatch the canary itself (it holds an issues-only credent
 ];
 
 const TWEET_QUEUE_BAD = new Set(["halted", "no_credentials", "refused", "held", "lost", "in_doubt"]);
-const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured"]);
+const BACKUP_BAD = new Set(["held", "failed", "stale", "unencrypted", "unconfigured", "not-expiring", "unproven"]);
 const REDIS_PERSISTENCE_BAD = new Set(["off", "degraded"]);
 const DB_WORDS = new Set(["ok", "unreachable", "unconfigured", "unknown"]);
 // src/mpp-reconcile.js CATEGORIES: an issue body names only these.

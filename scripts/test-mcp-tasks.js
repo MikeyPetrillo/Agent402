@@ -16,6 +16,7 @@
 //  - the 600+ fast tools and paid non-composites are untouched;
 //  - a task is never minted for a call that has not cleared the paywall.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 const TASK_GATE_MS_TEST = 150;
 process.env.AGENT402_MCP_TASK_GATE_MS = String(TASK_GATE_MS_TEST); // keep the gate window short
 process.env.AGENT402_MCP_TASK_POLL_MS = "50";
@@ -28,6 +29,9 @@ process.env.X402_SYNC_ON_START = "false";
 // Small enough that one test's result cannot be retained (every other result
 // here is a few hundred bytes).
 process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES = "4096";
+// A read budget sized near one large result (src/job-read-budget.js): section 5c reads a
+// 50 MB result; every other result here is far under the 1 MiB the budget counts.
+process.env.JOB_READ_MEMORY_MAX_MB = "80";
 
 import express from "express";
 import { mkdtempSync, mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,7 +43,7 @@ const TMP = mkdtempSync(join(tmpdir(), "a402-mcp-tasks-"));
 process.env.REFUND_DB_DIR = TMP;
 
 const { mountMcp, TASK_PROGRESS_META } = await import("../src/mcp-http.js");
-const { PROGRESS_HEADER, progressMiddleware, reportProgress } = await import("../src/job-progress.js");
+const { PROGRESS_HEADER, progressMiddleware, reportProgress, reportHandlerStarted, admitJobRunStart } = await import("../src/job-progress.js");
 const {
   createTaskStore, clientDeclaresTasks, mcpTasksEnabled, detailedTask, createTaskResult,
   TASKS_EXTENSION, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, isTaskMethod, newTaskId,
@@ -78,6 +82,8 @@ const CATALOG = {
   // An identity-bound route (src/payments.js isIdentityBoundRoute): its 402
   // never offers Tempo, so no Tempo transfer can reach it.
   "GET /api/my-usage": def("my-usage", "GET /api/my-usage", "$0.001"),
+  // A media route whose answer is tens of megabytes (src/job-result-ceiling.js).
+  "POST /v1/videos": def("v1-videos", "POST /v1/videos", "$0.75", { asyncProfile: { slow: true, expectedSeconds: 60, maxSeconds: 240, basisSeconds: 60 } }),
   // uuid is free AND deliberately slow: the free path must stay blocking
   // regardless of how long it runs.
   "GET /api/uuid": def("uuid", "GET /api/uuid", "$0.001", { handler: async () => { await new Promise((r) => setTimeout(r, 600)); return { ok: true, slug: "uuid", slow: true }; } }),
@@ -109,6 +115,21 @@ async function stubLoopback({ def: d, params, signal, timeoutMs, progressKey, cr
   const rec = { slug: d.slug, params, signal, timeoutMs, aborted: false, progressKey, credentialHeader, runKey };
   calls.push(rec);
   const p = plan[d.slug] || { delayMs: 0, res: jsonRes(200, { ok: true, slug: d.slug }) };
+  // A plan with `route` answers as src/server.js's paid route does: the gate
+  // verifies the payment (`verifyMs`), then the job's admission
+  // (admitJobRunStart) is asked before the handler; refused, the route
+  // answers 503 with Retry-After and nothing runs or settles.
+  if (p.route) {
+    await new Promise((r) => setTimeout(r, p.route.verifyMs || 0));
+    const fakeReq = { headers: { [PROGRESS_HEADER]: progressKey } };
+    progressMiddleware()(fakeReq, {}, () => {});
+    if (!admitJobRunStart(fakeReq)) { p.route.refused++; return jsonRes(503, { error: "Too many large results are being prepared right now; nothing ran. Retry after 30 seconds.", tool: d.slug }, { "retry-after": "30" }); }
+    reportHandlerStarted(fakeReq);
+    p.route.upstream++;
+    await new Promise((r) => setTimeout(r, p.delayMs || 0));
+    p.route.settled++;
+    return p.res;
+  }
   // What the real paid route does with the progress key: the middleware finds
   // the task's sink and the handler reports its stages through it.
   if (p.progress) {
@@ -671,6 +692,152 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
   ok(undeclared?.result && !undeclared.result.task && undeclared.result.resultType !== "task", `in the same batch, the call that did not declare tasks is answered blocking (${JSON.stringify(undeclared).slice(0, 160)})`);
 }
 
+// ------------------------------------- 5c. a large paid result, kept once
+// The connector keeps a task's CallToolResult, whose text block repeats its
+// structuredContent: kept as written, a clip over half its route's ceiling was
+// twice the ceiling and refunded instead of delivered. The record keeps the
+// answer once and tasks/get writes the text from it.
+{
+  const { listRefunds, refundLedgerFlush } = await import("../src/refund-ledger.js");
+  const { jobResultCeilingBytes } = await import("../src/job-result-ceiling.js");
+  const ceiling = jobResultCeilingBytes("v1-videos");
+  const clipOf = (n) => ({ created: 1, model: "m", data: [{ b64_json: "V".repeat(n), media_type: "video/mp4" }] });
+  const settleOf = (tx) => Buffer.from(JSON.stringify({ success: true, transaction: tx, network: "eip155:8453", payer: `0x${"9c".repeat(20)}` })).toString("base64");
+  const until = async (taskId) => {
+    let g = null;
+    const done = await waitUntil(async () => {
+      g = await rpc("tasks/get", { taskId, _meta: CLIENT_CAPS });
+      return g.result?.status !== "working";
+    }, { deadlineMs: 30_000, stepMs: 50 });
+    return done ? g : null;
+  };
+  const clip = clipOf(Math.floor(ceiling * 0.75));
+  const one = Buffer.byteLength(JSON.stringify(clip));
+  ok(one > ceiling / 2 && one < ceiling, `fixture: the clip's answer is between half the ceiling and the ceiling (${one} of ${ceiling})`);
+  const tx = `0x${"5a".repeat(32)}`;
+  plan = { "v1-videos": { delayMs: 400, res: jsonRes(200, clip, { "payment-response": settleOf(tx) }) } };
+  const h = (await callComposite("v1-videos")).result;
+  ok(h?.resultType === "task", "a paid clip run is handed back as a task");
+  const got = await until(h.taskId);
+  ok(got?.result?.status === "completed", `the clip is delivered, not refunded (${got?.result?.status}: ${got?.result?.statusMessage || ""})`);
+  const r0 = got?.result?.result;
+  ok(r0?.content?.[0]?.type === "text" && r0.content[0].text === JSON.stringify(clip, null, 2), "the task's result is the blocking call's: the text block is the pretty JSON of the answer");
+  ok(r0?.structuredContent?.slug === "v1-videos" && r0.structuredContent.result?.data?.[0]?.b64_json?.length === clip.data[0].b64_json.length, "structuredContent carries the whole clip");
+  ok(!JSON.stringify(r0 || {}).includes("org.agent402/textOf"), "the stored marker never reaches the wire");
+  const file = readFileSync(join(STORE_DIR, `${h.taskId}.json`), "utf8");
+  ok(file.length < one + 64 * 1024, `the record keeps the answer once (${file.length} bytes for a ${one}-byte answer)`);
+  await refundLedgerFlush();
+  ok(!listRefunds({ status: "all", limit: 500 }).some((r) => r.evidence === tx || r.tx === tx), "the charged clip was delivered, so nothing is owed for it");
+  // Polls of a large result read under the read budget: polls of one task
+  // sent at once share one hold and are all read; a poll the budget cannot
+  // hold (another read holds it) is told to retry (503, Retry-After, a
+  // JSON-RPC error).
+  {
+    const { JOB_READ_BUSY_RETRY_SECONDS, jobReadBudget } = await import("../src/job-read-budget.js");
+    const body = (id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tasks/get", params: { taskId: h.taskId, _meta: CLIENT_CAPS } });
+    const joined0 = jobReadBudget.view().joined;
+    const polls = await Promise.all([1, 2, 3, 4].map((i) => fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: body(i) })));
+    const st = polls.map((r) => r.status);
+    ok(st.every((x) => x === 200) && jobReadBudget.view().joined - joined0 === 3, `four tasks/get of one task at once share one hold and are all read (${st.join(",")}; joined ${jobReadBudget.view().joined - joined0})`);
+    for (const r of polls) {
+      const j = await r.json();
+      ok(j.result?.status === "completed" && j.result.result?.content?.[0]?.text === JSON.stringify(clip, null, 2) && !r.headers.get("content-length"), "each tasks/get delivers the whole result, written in slices");
+    }
+    const hog = jobReadBudget.take(100_000 * 1024 * 1024);
+    const busy = await fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: body(5) });
+    const bj = await busy.json();
+    hog?.();
+    ok(busy.status === 503 && busy.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj?.error?.code === -32000 && /Retry after/.test(bj?.error?.message || ""), "a tasks/get the budget cannot hold is a 503 with Retry-After and a JSON-RPC error saying to retry");
+    const after = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS });
+    ok(after.result?.status === "completed", "the result stays for the next poll");
+    // A task that finished between its size read (working: nothing to hold)
+    // and its load: its result is held once read, against the budget and the
+    // caller's share, before the answer is sent.
+    const raceStore = createTaskStore({ dir: join(TMP, "race"), log: () => {}, chargeOf: () => null });
+    const rt = raceStore.create({ slug: "v1-videos" });
+    raceStore.complete(rt.taskId, { content: [{ type: "text", text: "R".repeat(2 * 1024 * 1024) }] });
+    let raceLoads = 0, heldAtLoad = -1;
+    const racing = { ...raceStore, resultBytesHint: () => 0, resultSizeOf: () => 0, get: (tid) => { raceLoads++; heldAtLoad = jobReadBudget.view().heldBytes; return raceStore.get(tid); } };
+    const app2 = express();
+    app2.use(express.json({ limit: "1mb" }));
+    mountMcp(app2, CATALOG, { baseUrl: "http://localhost", isComputePayable: () => false, mppLoopback: stubLoopback, taskStore: racing });
+    const server2 = app2.listen(0, "127.0.0.1");
+    await new Promise((r) => server2.once("listening", r));
+    const opened = [];
+    const open0 = jobReadBudget.open;
+    jobReadBudget.open = function (hid, who, n) { const e = open0.call(this, hid, who, n); opened.push({ n, keys: e?.keys || null }); return e; };
+    try {
+      const get2 = () => fetch(`http://127.0.0.1:${server2.address().port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tasks/get", params: { taskId: rt.taskId, _meta: CLIENT_CAPS } }) });
+      const held0 = jobReadBudget.view().heldBytes;
+      const c = await get2();
+      const cj = await c.json();
+      ok(c.status === 200 && cj.result?.status === "completed" && heldAtLoad === held0 && opened.at(-1)?.n >= 2 * 1024 * 1024, `control: a tasks/get whose size read said working loads with no hold, then holds the result's size before it answers (${opened.at(-1)?.n} bytes)`);
+      const keys = opened.at(-1)?.keys || [];
+      const hog2 = jobReadBudget.take(100_000 * 1024 * 1024);
+      const loads0 = raceLoads;
+      const b1 = await get2();
+      const bj1 = await b1.json();
+      hog2?.();
+      ok(b1.status === 503 && b1.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj1.error?.code === -32000 && !bj1.result && raceLoads === loads0 + 1, "with the budget spent, that tasks/get is refused once the record is read: 503 with Retry-After, no result sent");
+      const share = jobReadBudget.view().shareBytes;
+      const mine = jobReadBudget.open("task:mine", keys, share - 1024 * 1024);
+      const busyShare0 = jobReadBudget.view().busyShare;
+      const b2 = await get2();
+      const bj2 = await b2.json();
+      ok(mine && b2.status === 503 && b2.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && !bj2.result && jobReadBudget.view().busyShare > busyShare0, `with its caller's share held (${keys.join(" ")}), that tasks/get is refused for its share: 503 with Retry-After`);
+      if (mine) jobReadBudget.leave(mine);
+    } finally { jobReadBudget.open = open0; server2.close(); }
+  }
+  // Control: an answer whose one copy is past the ceiling (its route refuses
+  // such a clip before settlement, so no receipt) is refused uncharged.
+  plan = { "v1-videos": { delayMs: 400, res: jsonRes(200, clipOf(ceiling + 1024)) } };
+  const h2 = (await callComposite("v1-videos")).result;
+  const got2 = await until(h2.taskId);
+  ok(got2?.result?.status === "failed" && !/refund|settled/i.test(got2.result.statusMessage || "") && got2.result.error?.data?.charged === undefined, `control: an answer past the ceiling is refused, uncharged and nothing owed (${got2?.result?.status})`);
+}
+
+// ------------------------------------- 5d. connector tasks made together
+// Tasks made together are each checked while nothing is reserved; their
+// large-result reservations are taken when their routes start. Before, every
+// started run reserved, so a burst passed the budget (1929 MB for ten
+// v1-videos runs against 1024 MB). Now a run past the budget is refused 503
+// at its start, before its handler: it never reaches the upstream, settles
+// nothing and is owed nothing; the runs the budget holds run and are delivered.
+{
+  const C = await import("../src/job-result-ceiling.js");
+  const { listRefunds, refundLedgerFlush } = await import("../src/refund-ledger.js");
+  await waitUntil(() => C.jobResultReserved() === 0, { deadlineMs: 15_000, stepMs: 50 });
+  const want = C.jobResultHeapBytes("v1-videos", { q: "hello" });
+  const budget = C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB * 1048576;
+  const fits = Math.floor(budget / want);
+  // Every task is made while the first payments are still being verified,
+  // and no started run ends before the last one is admitted.
+  const route = { verifyMs: 400, refused: 0, upstream: 0, settled: 0 };
+  const tx = `0x${"7d".repeat(32)}`;
+  const settleOf = Buffer.from(JSON.stringify({ success: true, transaction: tx, network: "eip155:8453", payer: `0x${"9d".repeat(20)}` })).toString("base64");
+  plan = { "v1-videos": { route, delayMs: 2000, res: jsonRes(200, { ok: true, slug: "v1-videos" }, { "payment-response": settleOf }) } };
+  const N = fits + 3;
+  const handles = (await Promise.all(Array.from({ length: N }, () => callComposite("v1-videos")))).map((r) => r.result);
+  ok(handles.every((h) => h?.resultType === "task"), `${N} connector tasks made together are all made (${handles.map((h) => h?.resultType || "refused").join(",")})`);
+  const finals = [];
+  for (const h of handles) {
+    let g = null;
+    await waitUntil(async () => ((g = await rpc("tasks/get", { taskId: h.taskId, _meta: CLIENT_CAPS })).result?.status !== "working"), { deadlineMs: 30_000, stepMs: 50 });
+    finals.push(g?.result);
+  }
+  const textOf = (t) => t?.result?.content?.[0]?.text || "";
+  const refused = finals.filter((t) => /HTTP 503/.test(textOf(t)));
+  const delivered = finals.filter((t) => t?.status === "completed" && t.result?.structuredContent?.result?.ok === true);
+  ok(route.upstream === fits && route.refused === N - fits && delivered.length === fits && refused.length === N - fits, `only the runs the budget holds start (${route.upstream} started and delivered, ${route.refused} refused at their start, of ${N}; ${fits} fit)`);
+  ok(route.settled === fits, `nothing settles for a refused run (${route.settled} settled)`);
+  ok(refused.every((t) => !t.payment && t.result?.isError === true && /not charged/.test(textOf(t)) && /nothing ran/.test(textOf(t))), `a refused task says nothing ran and it was not charged (${textOf(refused[0]).slice(0, 140)})`);
+  await refundLedgerFlush();
+  ok(!listRefunds({ status: "all", limit: 500 }).some((r) => r.evidence === tx || r.tx === tx), "and the refund ledger books nothing for the burst");
+  await waitUntil(() => C.jobResultReserved() === 0, { deadlineMs: 15_000, stepMs: 50 });
+  ok(C.jobResultReserved() === 0, "control: the runs that started give their reservations back");
+  plan = {};
+}
+
 // ---------------------------------------------------------------- teardown
 
 server.close();
@@ -719,6 +886,29 @@ rmSync(TMP, { recursive: true, force: true });
   const { readFileSync: rf } = await import("node:fs");
   const src = rf(new URL("../src/mcp-tasks.js", import.meta.url), "utf8");
   ok(/ORPHAN_MESSAGE = `[^`]*No charge for it is on our books[^`]*\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_ERROR[^\n]*no charge on our books\$\{PUSH_EXCEPTION\}/.test(src) && /ORPHAN_UNREAD_MESSAGE = `[^`]*\$\{PUSH_EXCEPTION\}/.test(src), "the restart-orphan messages carry the Tempo push exception");
+}
+
+// The file store's live count is kept in memory, records go when their life ends
+// with no restart, and a full store gives up its oldest failed record first.
+{
+  let t = Date.now();
+  const dir = join(TMP, "known"), st = createTaskStore({ dir, now: () => t, limits: { maxRecords: 4, maxActive: 2 } });
+  const made = st.create({ slug: "a" }), other = st.create({ slug: "b" });
+  ok(st.activeCount() === 2 && st.atCapacity(), "two working records fill a store of two");
+  const reads = st.metaStats();
+  for (let i = 0; i < 50; i++) st.atCapacity();
+  ok(JSON.stringify(st.metaStats()) === JSON.stringify(reads), "the count reads no file");
+  st.fail(made.taskId, { httpStatus: 402 }); st.complete(other.taskId, { httpStatus: 200 });
+  ok(st.activeCount() === 0 && !st.atCapacity(), "finished records leave the count");
+  const c = st.create({ slug: "c" }), d = st.create({ slug: "d" });
+  const e = st.create({ slug: "e" });
+  ok(e && st.records() === 4 && st.get(made.taskId) === null && st.get(other.taskId)?.status === "completed" && st.get(c.taskId) && st.get(d.taskId), "past the record bound the oldest failed record gives way, never a finished answer or a running one");
+  st.fail(c.taskId, { httpStatus: 504 }); st.cancel(d.taskId);
+  ok(st.create({ slug: "f" }) === null && st.get(c.taskId)?.status === "failed" && st.get(d.taskId)?.status === "cancelled", "a store of records that may not go refuses another");
+  t += st.TTL_MS + 1000;
+  ok(st.pruneExpired() === 4 && st.records() === 0 && readdirSync(dir).length === 0, `expired records are removed with no restart (${readdirSync(dir).length} files left)`);
+  ok(st.create({ slug: "g" }) !== null, "and a new one is taken");
+  st.close();
 }
 
 console.log(`\ntest-mcp-tasks: ${pass} passed, ${fail} failed`);

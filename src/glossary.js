@@ -91,7 +91,7 @@ export const GLOSSARY = [
     def: "The open standard AI assistants use to discover and call tools. Agent402 exposes its catalog as a hosted MCP connector and an npm stdio server, paid over x402 or MPP or with a proof-of-work solve on the free tier.",
     see: [["/docs#add", "add to Claude"], ["/blog/building-with-mcp", "building with MCP"]] },
   { id: "tempo", name: "Tempo", alt: ["tempo method", "Tempo chain"],
-    def: "The payments-focused chain that is MPP's native settlement method (chain id 4217, TIP-20 tokens such as PathUSD and USDC.e). Its tempo/charge credentials are validated and broadcast through Tempo's own relay, so accepting one needs no signing key on the server.",
+    def: "The payments-focused chain that is MPP's native settlement method (chain id 4217, TIP-20 tokens such as pathUSD and USDC.e). Its tempo/charge credentials are validated and broadcast through Tempo's own relay, so accepting one needs no signing key on the server.",
     see: [["/what-is-x402#compare", "MPP settlement methods"], ["/mpp-marketplace", "sellers on the MPP wire"]] },
 ];
 
@@ -118,7 +118,7 @@ export function glossaryPage(baseUrl) {
   const pageLd = { "@type": "WebPage", "@id": `${canonical}#page`, url: canonical, name: title, description, isPartOf: { "@id": `${baseUrl}/#website` }, mainEntity: { "@id": `${canonical}#set` }, publisher: { "@id": `${baseUrl}/#organization` } };
 
   const extraCss = `
-.gl-index a{display:inline-block;padding:6px 11px;border:1px solid var(--hairline);text-decoration:none;color:var(--ink);font-size:var(--fs-sm);margin:0 6px 6px 0;}
+.gl-index a{display:inline-block;padding:var(--sp-1) var(--sp-3);border:1px solid var(--hairline);text-decoration:none;color:var(--ink);font-size:var(--fs-sm);margin:0 var(--sp-1) var(--sp-1) 0;}
 .gl-index a:hover{border-color:var(--ink);}
 .gl-term:target{background:var(--card);outline:1.5px solid var(--accent);outline-offset:0;}
 .gl-term{scroll-margin-top:24px}
@@ -128,44 +128,44 @@ export function glossaryPage(baseUrl) {
   const indexHtml = GLOSSARY.map((t) => `<a href="#${esc(t.id)}">${esc(t.name)}</a>`).join("");
 
   const termsHtml = GLOSSARY.map((t) => {
-    const alt = t.alt?.length ? `<div class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 12px;">${t.alt.map((a, i) => `<span>${i ? "" : "also: "}${esc(a)}</span>`).join("")}</div>` : "";
+    const alt = t.alt?.length ? `<div class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 var(--sp-3);">${t.alt.map((a, i) => `<span>${i ? "" : "also: "}${esc(a)}</span>`).join("")}</div>` : "";
     const learn = LEARN_BY_GLOSSARY_ID[t.id] ? learnBySlug(LEARN_BY_GLOSSARY_ID[t.id]) : null;
     const seeList = [...(learn ? [[`/learn/${learn.slug}`, `${learn.term}, explained`]] : []), ...(t.see || [])];
-    const see = seeList.length ? `<div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:14px;">${seeList.map(([href, label]) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(label)}&nbsp;→</a>`).join("")}</div>` : "";
-    return `<article id="${esc(t.id)}" class="gl-term gl-row" style="display:grid;grid-template-columns:300px 1fr;gap:28px;padding:26px 24px;border-bottom:1px solid var(--hairline);">
-      <div><h2 style="font-weight:700;font-size:var(--fs-xl);line-height:1.15;margin:0 0 8px;color:var(--ink);"><dfn style="font-style:normal;">${esc(t.name)}</dfn></h2>${alt}<a href="#${esc(t.id)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-decoration:none;">#${esc(t.id)}</a></div>
+    const see = seeList.length ? `<div class="ml-items" style="font-family:var(--font-mono);font-size:var(--fs-sm);margin-top:var(--sp-3h);">${seeList.map(([href, label]) => `<a href="${esc(href)}" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">${esc(label)}&nbsp;→</a>`).join("")}</div>` : "";
+    return `<article id="${esc(t.id)}" class="gl-term gl-row" style="display:grid;grid-template-columns:300px 1fr;gap:var(--sp-6);padding:var(--sp-5) var(--sp-5);border-bottom:1px solid var(--hairline);">
+      <div><h2 style="font-weight:700;font-size:var(--fs-xl);line-height:1.15;margin:0 0 var(--sp-2);color:var(--ink);"><dfn style="font-style:normal;">${esc(t.name)}</dfn></h2>${alt}<a href="#${esc(t.id)}" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-decoration:none;">#${esc(t.id)}</a></div>
       <div><p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);margin:0;">${esc(resolveRailCountTokens(t.def))}</p>${see}</div>
     </article>`;
   }).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="gl-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="gl-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">The <span style="color:var(--accent);">Agentic Finance</span> glossary</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every term the agentic-finance stack uses, defined once.</strong></p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);"><strong style="color:var(--ink);font-weight:700;">Every term the agentic-finance stack uses, defined once.</strong></p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">Start with <a href="/agentic-finance" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">what Agentic Finance (AIFI) is</a>, then the two wires: <a href="/what-is-x402" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">x402</a> and <a href="/what-is-mpp" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">MPP</a>. Longer explainers with real headers are in <a href="/learn" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">Learn</a>.</p>
       </div>
-      <div style="border:1px solid var(--hairline);background:var(--card);padding:16px 18px 12px;border-radius:var(--radius);">
-        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--faint);margin-bottom:12px;">${GLOSSARY.length} TERMS</div>
+      <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-4) var(--sp-4h) var(--sp-3);border-radius:var(--radius);">
+        <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--faint);margin-bottom:var(--sp-3);">${GLOSSARY.length} TERMS</div>
         <nav class="gl-index" aria-label="Glossary terms">${indexHtml}</nav>
       </div>
     </div>
   </div>
 </header>
 
-<section style="max-width:1180px;margin:0 auto;padding:48px 30px 0;">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
   <div style="border:1px solid var(--hairline);background:var(--paper);border-radius:var(--radius);">${termsHtml}</div>
 </section>
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
-      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 16px;color:var(--on-panel);">Now see it settle.</h2>
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:560px;">Give your agent 500+ tools it can pay for over x402 or MPP, or put a price on your own API.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-4);color:var(--on-panel);">Now see it settle.</h2>
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:560px;">Give your agent 500+ tools it can pay for over x402 or MPP, or put a price on your own API.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/start">Add to your agent →</a>
         <a class="btn btn-secondary on-panel" href="/agentic-finance">What is agentic finance?</a>
       </div>

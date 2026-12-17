@@ -380,7 +380,7 @@ export function createOwnRelayerClient({ key, network, asset, payTo, rpcUrl, set
       if (paymentPayload?.accepted?.network && paymentPayload.accepted.network !== network) return refuse("own_relayer_refused", "payload names another network", payer);
       // A sale under the minimum is never ours to pay gas for: nothing is
       // read or sent, and the caller's earlier refusal stands.
-      if (!covers(requirements)) return refuse("own_relayer_below_minimum", `the sale's price is under the own relayer's minimum (${isP2Token(requirements?.asset) ? "ROBINHOOD_CASHCAT_MIN_PRICE_USD" : chain.minVar})`, payer);
+      if (!covers(requirements)) return refuse("own_relayer_below_minimum", "the sale's price is under the own relayer's minimum", payer);
       // A payer on the sanctions list is never submitted: nothing is read or
       // sent, and the refusal is final (src/settle-compliance.js).
       let listed = false;

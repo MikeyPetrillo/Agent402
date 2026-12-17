@@ -41,11 +41,16 @@ const selfDeclared = new Set([...TERMINAL_CSS.matchAll(/(--[a-z0-9-]+)\s*:/g)].m
 const used = [...new Set([...TERMINAL_CSS.matchAll(/var\((--[a-z0-9-]+)/g)].map((m) => m[1]))];
 ok(used.length >= 15, `the stylesheet is actually token-driven (${used.length} distinct tokens referenced)`);
 
-// Typography, the type scale and radius are theme-independent by design and live only on the default
-// root - the same carve-out scripts/test-theme.js makes.
-const needsBothThemes = used.filter((v) => !/^--(font|fs|radius)(-|$)/.test(v) && !selfDeclared.has(v));
+// Typography, the type scale, radius and the spacing steps (DESIGN.md "spacing") are
+// theme-independent by design and live only on the default root - the same carve-out
+// scripts/test-theme.js makes. Each one the terminal reads must be defined there.
+const themeIndependent = (v) => /^--(font|fs|radius|sp)(-|$)/.test(v);
+const needsBothThemes = used.filter((v) => !themeIndependent(v) && !selfDeclared.has(v));
 const unresolved = needsBothThemes.filter((v) => !light.includes(`${v}:`) || !dark.includes(`${v}:`));
 ok(unresolved.length === 0, `every themed token the terminal uses is defined in BOTH themes${unresolved.length ? ` - MISSING: ${unresolved.join(", ")}` : ""}`);
+const rootOnly = used.filter((v) => themeIndependent(v) && !selfDeclared.has(v));
+const unrooted = rootOnly.filter((v) => !light.includes(`${v}:`));
+ok(rootOnly.some((v) => v.startsWith("--sp-")) && unrooted.length === 0, `every theme-independent token the terminal uses is defined on the default root (${rootOnly.length} read${unrooted.length ? `; MISSING: ${unrooted.join(", ")}` : ""})`);
 
 // --- contrast --------------------------------------------------------------
 function relLum(hex) {

@@ -91,7 +91,7 @@ export function routerLanes({ toolVerdicts = [], unprovenMaxUsd = 0, unprovenSel
   else if (proven.eligible || provenAny.length) reason = "this seller clears the Base settlement floor, so the router pays it as a proven seller; the Base unproven lane serves sellers below that floor";
   else if (!paid.length) reason = "no paid resource is indexed for this origin";
   else if (!onBase.length) reason = "this lane summary reads Base, and this seller has no Base route the router can pay";
-  else if (floorOnly.length) reason = `every Base route held back only by the floor is priced above the ${usdFigure(ceiling)} unproven ceiling (cheapest ${usdFigure(cheapest(floorOnly))})`;
+  else if (floorOnly.length) reason = `every Base route held back only by the floor is priced above the unproven ceiling (cheapest ${usdFigure(cheapest(floorOnly))}; the ceiling is maxUsd)`;
   else reason = `every Base route is held back by something other than the settlement floor: ${[...new Set(onBase.map((t) => reasonLine(t.base.reason, t.base.detail)))].join("; ")}`;
   const sellerDaily = Number(unprovenSellerDailyMaxUsd) > 0 ? Number(unprovenSellerDailyMaxUsd) : null;
   const laneDaily = Number(unprovenLaneDailyMaxUsd) > 0 ? Number(unprovenLaneDailyMaxUsd) : null;
@@ -105,20 +105,18 @@ export function routerLanes({ toolVerdicts = [], unprovenMaxUsd = 0, unprovenSel
     // The lane is bounded by its own ceiling; this names the cheapest tier a
     // buyer can call to reach its cheapest route.
     cheapestTier: ceiling && tiered.length ? (tierFor(cheapest(tiered))?.slug || null) : null,
-    note: unprovenLaneNote({ ceiling, sellerDaily, laneDaily }),
+    note: unprovenLaneNote({ sellerDaily, laneDaily }),
     ...(reason ? { reason } : {}),
   };
   return { proven, unproven };
 }
 
-// The lane's sentence with its figures: the terms name only the caps that are
-// on, and the parenthesis quotes the same caps, each through usdFigure.
-function unprovenLaneNote({ ceiling, sellerDaily, laneDaily }) {
+// The lane's sentence: the terms name only the caps that are on, and never a
+// figure (the ceiling and the per-seller cap ride as numbers in maxUsd and
+// sellerDailyMaxUsd; text never quotes them).
+function unprovenLaneNote({ sellerDaily, laneDaily }) {
   const terms = unprovenLaneTerms({ sellerDailyUsd: sellerDaily, laneDailyUsd: laneDaily });
-  const figures = ceiling
-    ? ` (${[`${usdFigure(ceiling)} per call`, sellerDaily ? `at most ${usdFigure(sellerDaily)} a day per seller` : "", laneDaily ? `${usdFigure(laneDaily)} a day in all` : ""].filter(Boolean).join(", ")})`
-    : "";
-  return `${terms[0].toUpperCase()}${terms.slice(1)}${figures}.`;
+  return `${terms[0].toUpperCase()}${terms.slice(1)}.`;
 }
 
 /**

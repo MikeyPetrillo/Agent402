@@ -377,7 +377,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_PAID_CANARY || secrets.AGENT402_OPERATOR_TOKEN }}
           RESULT: ${{ steps.canary.outputs.result }}
           RAILS: ${{ steps.canary.outputs.rails }}
           RAIL_STATUS: ${{ steps.canary.outputs.rail_status }}

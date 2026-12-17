@@ -42,7 +42,7 @@ jobs:
           ENABLED: ${{ vars.WISH_ISSUES_ENABLED }}
           # Read the TOKEN-GATED detailed feed, never the now-aggregate-only
           # public /api/wishes. Secret unset -> the fetch 404s -> no-op.
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_WISH_ISSUES || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           set -e
           if [ "$ENABLED" != "true" ]; then

@@ -57,7 +57,7 @@
   // or a subject someone typed (a monitor link's ?target=). A bearer path
   // (every section of src/bearer-paths.js: report, answer, alert, follow-up,
   // manage and digest links) keeps its section and redacts the rest.
-  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
+  var BEARER_PATH = /^\/(r|m|reports\/public|answers|alerts(?=\/)|followups|credits\/thanks|credits\/low-balance|credits\/account\/verify|notify\/stop|monitors\/manage|monitors\/thanks|digest|__operator)(\/|$)/i;
   var URL_KEY = /(url|referrer|pathname)$/i;
   function clean(v) {
     if (typeof v !== "string" || !v) return v;
@@ -84,8 +84,26 @@
       }
     });
   }
+  // An error a browser reports as "Script error." came from a script of
+  // another origin (a browser extension, a host the page does not load with
+  // CORS): the browser withholds its message, file and line, so the event
+  // names nothing on this site that could be traced or fixed. It is dropped
+  // here; every other exception is sent as before.
+  function opaqueScriptError(event) {
+    if (!event || event.event !== "$exception" || !event.properties) return false;
+    var list = event.properties.$exception_list;
+    if (Object.prototype.toString.call(list) !== "[object Array]" || list.length === 0) return /^Script error\.?$/.test(String(event.properties.$exception_message || ""));
+    for (var i = 0; i < list.length; i++) {
+      var x = list[i] || {};
+      var frames = x.stacktrace && x.stacktrace.frames;
+      if (!/^Script error\.?$/.test(String(x.value || ""))) return false;
+      if (frames && frames.length) for (var j = 0; j < frames.length; j++) if (frames[j] && (frames[j].filename || frames[j].lineno)) return false;
+    }
+    return true;
+  }
   cfg.before_send = function (event) {
     if (withdrawn) return null;
+    if (opaqueScriptError(event)) return null;
     if (event) { scrub(event.properties, 0); scrub(event.$set, 0); scrub(event.$set_once, 0); }
     return event;
   };

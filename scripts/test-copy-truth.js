@@ -62,7 +62,7 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
   const check = (label) => {
     const j = taskRetentionPublic(), h = oneHopPublicBounds();
     const p = flat(privacyPage("https://agent402.test")), t = flat(termsPage("https://agent402.test"));
-    ok(p.includes(`keeps its result (up to ${j.maxSize})`) && p.includes(`the record is deleted ${j.keptFor} after the job was created`) && /nightly backup made inside that time copies it/.test(p),
+    ok(p.includes(`keeps its result (up to ${j.maxSize}, or ${j.mediaMaxSize} for a generated video or image)`) && p.includes(`the record is deleted ${j.keptFor} after the job was created`) && /nightly backup made inside that time copies it/.test(p),
       `/privacy ${label}: job and task results, ${j.maxSize}, deleted after ${j.keptFor}, copied by a backup`);
     ok(p.includes(`result is deleted ${j.keptFor} after the job was created, and a wallet's funding-screen result after ${h.ttlDays} days`), `/privacy ${label}: the Retention section repeats both figures`);
     ok(p.includes(`inbound transfers (up to ${h.maxTransfers}, from the last ${h.lookbackDays} days)`) && p.includes(`is kept under the wallet address for ${h.ttlDays} days`),
@@ -198,8 +198,8 @@ const flat = (s) => { let out = "", inTag = false; for (const ch of s) { if (inT
   const { LEADERBOARD_DEFAULT_REFRESH_MS, cadenceWords } = await import("../src/refresh-cadence.js");
   // One line stays on the README's first screen; the index section's line
   // moved with that section to the wiki's x402-Index-and-Router page.
-  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index - Find"))}`;
-  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index - Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
+  const readme = `${read("README.md")}\n${read("wiki/x402-Index-and-Router.md").slice(read("wiki/x402-Index-and-Router.md").indexOf("## x402 Index: Find"))}`;
+  ok(read("README.md").split("\n").some((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l)) && read("wiki/x402-Index-and-Router.md").includes("## x402 Index: Find"), "the README's first screen and the wiki's index section each carry a leaderboard line");
   const words = cadenceWords(LEADERBOARD_DEFAULT_REFRESH_MS);
   const lines = readme.split("\n").filter((l) => l.includes("/api/leaderboard") && /snapshot/i.test(l));
   ok(lines.length >= 2 && lines.every((l) => l.includes(`The snapshot refreshes ${words}`)), `README's leaderboard lines say the snapshot refreshes ${words} (${lines.length} lines)`);

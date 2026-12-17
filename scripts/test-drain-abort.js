@@ -77,7 +77,11 @@ const f = installDrainAwareFetch({ fetchImpl: async (url, init) => { seen.push({
 // 6. source pins: the scope wraps composites at BOTH doors, shutdown aborts, the error maps to 503
 {
   const src = serverSource();
-  ok(/isExpensiveCompositeSlug\(tool\.slug\)\s*\?\s*await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\)(, \{ signal: clientGoneCtl\.signal \})?\)/.test(src), "the dispatcher runs a composite slug inside the abortable scope");
+  // The route runner is the handler under its run-window ceiling, and a report
+  // under its deadline too; whichever runs, a composite runs it in the scope.
+  ok(/const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/.test(src)
+    && /const runRoute = REPORT_DEADLINE_SLUGS\.has\(tool\.slug\) \? \(\) => withReportDeadline\(req, tool\.slug, runHandler\) : runHandler;/.test(src)
+    && /isExpensiveCompositeSlug\(tool\.slug\)\s*\?\s*await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(runRoute\)\), \{ signal: clientGoneCtl\.signal \}\)/.test(src), "the dispatcher runs a composite slug inside the abortable scope");
   ok(/runInAbortableScope\(\(\) => withCompositeContext\(\{ rail: ctx\?\.rail \|\| "card"/.test(src), "the card/monitor generator runs inside the abortable scope too");
   const sd = src.slice(src.indexOf("function shutdown("), src.indexOf("process.on(\"SIGTERM\""));
   ok(/abortInFlightComposites\(signal\)/.test(sd) && sd.indexOf("draining = true") < sd.indexOf("abortInFlightComposites(signal)"), "shutdown() aborts in-flight composites right after it starts draining");

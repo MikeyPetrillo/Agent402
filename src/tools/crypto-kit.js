@@ -28,7 +28,7 @@ import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET
 const CRYPTO_READ_MS = 10_000;
 const CRYPTO_RETRY_READ_MS = 12_000;
 import { cgTake, cgRefusal, isCoinGeckoHost, cgScopeAll, cgNoteUnknownId, cgUnknownIdOfPath } from "./coingecko-rate.js";
-import { cgBase, cgKeyHeaders } from "./coingecko-endpoint.js";
+import { cgBase, cgKeyHeaders, CG_API_HOSTS } from "./coingecko-endpoint.js";
 import { attribute, creditAnswers, addCredit, COINGECKO_CREDIT, HYPERLIQUID_ATTRIBUTION } from "../data-attribution.js";
 import { markResaleBarred, markResaleComputed, MARKET_DATA_RESALE_REASON, markResaleCleared, MARKET_DATA_CLEARANCE } from "../resale-terms.js";
 import { round, sharePct, medianOf, percentileOf, sum, moveBand, MOVE_SCALE, turnoverBand, sizeBand, capTier, athBand, agreementOf, METHOD_MOVE, METHOD_TURNOVER, METHOD_SIZE, METHOD_TIER, METHOD_ATH, METHOD_HHI, METHOD_AGREEMENT } from "./market-computed.js";
@@ -39,6 +39,7 @@ import { hlSharedInfo } from "./hyperliquid-shared.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamErrorText } from "./redact.js";
 import { notChargedHere } from "../not-charged.js";
+import { markSourceOutage, markIfSourceOutage } from "../source-outage.js";
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
@@ -183,14 +184,17 @@ async function jsonLoad(safeUrl, host, { isCg }) {
       },
     }, { label: host, step: "query", timeoutMs: timeout, tag: "[crypto]" });
   const mayRetry = async () => !isCg || (await cgTake(Date.now())) === null;
+  // The source's own failure (no answer, no connection, its 5xx or 429) is
+  // marked sourceOutage (src/source-outage.js); our own budget refusal, a
+  // 4xx or an unreadable body is not.
   let res;
   try {
     res = await attempt(CRYPTO_READ_MS);
   } catch (e) {
     // Single retry on a deadline or transport failure (same pattern as
     // finance-kit), only while the budget can hold another read.
-    if (!(await mayRetry()) || budgetSpent(currentBudget(), 2_000)) throw e;
-    res = await attempt(CRYPTO_RETRY_READ_MS);
+    if (!(await mayRetry()) || budgetSpent(currentBudget(), 2_000)) throw markIfSourceOutage(e);
+    try { res = await attempt(CRYPTO_RETRY_READ_MS); } catch (e2) { throw markIfSourceOutage(e2); }
   }
   // Retry once on 429/5xx after a short backoff. CoinGecko burst-limits per
   // IP; a chained skill pack (crypto-dossier: price → history → trending →
@@ -215,8 +219,8 @@ async function jsonLoad(safeUrl, host, { isCg }) {
       if (named) cgNoteUnknownId(named.kind, named.id);
       throw bad(`${host} returned 404 - unknown coin or market`, 422);
     }
-    if (s === 429) throw bad(`${host} rate-limited the request - retry shortly`, 503);
-    if (s >= 500) throw bad(`${host} upstream HTTP ${s} - try again later`, 502);
+    if (s === 429) throw markSourceOutage(bad(`${host} rate-limited the request - retry shortly`, 503));
+    if (s >= 500) throw markSourceOutage(bad(`${host} upstream HTTP ${s} - try again later`, 502));
     if (isCg && (s === 401 || s === 403) && !CG_PLAN_CODES.has(cgErrorCode(text))) {
       throw bad(`${host} is not configured on this deployment.${notChargedHere()}`, 503);
     }
@@ -483,6 +487,10 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/crypto-price",
     name: "Crypto price",
     slug: "crypto-price",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts) and the
+    // Hyperliquid reference check: a sweep reads a marked CoinGecko outage by its
+    // own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     category: "data",
     price: "$0.001",
     description:
@@ -552,6 +560,9 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/crypto-market",
     name: "Crypto market board",
     slug: "crypto-market",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts): a sweep reads
+    // its marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: CG_API_HOSTS,
     category: "data",
     price: "$0.003",
     description:
@@ -640,6 +651,9 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/crypto-history",
     name: "Crypto price history statistics",
     slug: "crypto-history",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts): a sweep reads
+    // its marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: CG_API_HOSTS,
     category: "data",
     price: "$0.015",
     description:
@@ -693,6 +707,9 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/crypto-trending",
     name: "Crypto trending attention board",
     slug: "crypto-trending",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts): a sweep reads
+    // its marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: CG_API_HOSTS,
     category: "data",
     price: "$0.001",
     description:
@@ -753,6 +770,9 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/crypto-global",
     name: "Crypto global market structure",
     slug: "crypto-global",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts): a sweep reads
+    // its marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: CG_API_HOSTS,
     category: "data",
     price: "$0.003",
     description:
@@ -840,6 +860,9 @@ export const CRYPTO_TOOLS = [
     route: "GET /api/stablecoin-peg",
     name: "Stablecoin peg monitor",
     slug: "stablecoin-peg",
+    // CoinGecko (src/tools/coingecko-endpoint.js names its hosts): a sweep reads
+    // its marked outage by its own read (scripts/lib/upstream-outage.js).
+    upstreamHosts: CG_API_HOSTS,
     category: "crypto",
     price: "$0.003",
     description:

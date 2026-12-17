@@ -340,5 +340,96 @@ ok(applyInputAliases({ domain: "x" }, { discovery: {} }).length === 0, "a tool w
   ok(!(requiredFieldAliasesOf(animate).image || []).includes("images") && applyShapeAliases(ctl, animate).length === 0 && ctl.image === undefined, "control: another tool that requires image gets no images alias");
 }
 
+// --- a URL past the cap is the caller's 400, in every tool (src/url-input-cap.js)
+{
+  const { shapeRefusal } = await import("../src/input-aliases.js");
+  const { URL_INPUT_MAX_CHARS: MAX, isUrlField } = await import("../src/url-input-cap.js");
+  const PACK = { slug: "skill-content-extraction" }, PARSE = { slug: "url-parse" };
+  const long = "http://a.example/" + "a.".repeat(49_000);
+  const atCap = "http://a.example/" + "x".repeat(MAX - "http://a.example/".length);
+  const m = shapeRefusal({ urls: ["https://ok.example/", long] }, PACK);
+  ok(typeof m === "string" && m.startsWith('"urls[1]" is ') && m.includes(MAX.toLocaleString("en-US")), `a list entry past the cap is refused with the field named (${m?.slice(0, 60)})`);
+  ok(/^"url" is /.test(shapeRefusal({ url: long }, PARSE) || "") && /^"imageUrl" is /.test(shapeRefusal({ imageUrl: long }, { slug: "x" }) || "") && /^"callback_url" is /.test(shapeRefusal({ callback_url: long }, {}) || ""),
+    "a single URL field past the cap is refused in any tool, whatever its URL-named field (url, imageUrl, callback_url)");
+  // Controls: at the cap, a data: URL of any length, and a long value in a
+  // field that does not name a URL are all answered as before.
+  ok(atCap.length === MAX && shapeRefusal({ url: atCap }, PARSE) === null && shapeRefusal({ urls: [atCap] }, PACK) === null, `control: a URL of exactly ${MAX} characters is not refused`);
+  ok(shapeRefusal({ url: "data:image/png;base64," + "A".repeat(200_000) }, { slug: "image-ocr" }) === null, "control: a data: URL (a picture's bytes) is left to the tool's own size rule");
+  ok(shapeRefusal({ text: long, html: long, curl: long }, PARSE) === null && !isUrlField("curl") && !isUrlField("hurl") && isUrlField("pageUrls"), "control: a long value in a field that names no URL is not read");
+  ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/"] }, { slug: "extract" })?.includes("reads one per call"), "control: the one-URL tools' list refusal still answers");
+  // A plural field's string is the documented newline- or comma-separated
+  // list: each URL in it is held to the cap, never the list's whole length.
+  const list = Array.from({ length: 120 }, (_, i) => `https://example.com/articles/2026/12/some-long-article-slug-number-${i}`);
+  for (const [sep, name] of [["\n", "newline"], [",", "comma"], [", ", "comma and space"], ["\u3000", "ideographic space"]]) {
+    const joined = list.join(sep);
+    ok(joined.length > MAX && shapeRefusal({ urls: joined }, PACK) === null, `a ${joined.length}-character ${name}-separated list of 120 URLs is not refused`);
+  }
+  const nineK = "https://a.example/" + "a".repeat(9000 - "https://a.example/".length);
+  for (const [v, name] of [[nineK, "alone"], [`https://b.example/\n${nineK}`, "after a short one"], [`${list.slice(0, 3).join(",")},${nineK},https://c.example/`, "inside a comma list"], ["https://a.example/" + "a\u0001".repeat(4600), "joined by a control character the packs do not split on"]]) {
+    const m = shapeRefusal({ urls: v }, PACK);
+    ok(typeof m === "string" && m.startsWith('"urls" holds a URL ') && m.includes(MAX.toLocaleString("en-US")), `control: one URL past the cap in a list string is still refused, ${name} (${m?.slice(0, 50)})`);
+  }
+  // The list's whole length is bounded first, in constant time: a body of
+  // megabytes in a plural field is refused before any part of it is walked.
+  {
+    const { URL_LIST_MAX_CHARS } = await import("../src/url-input-cap.js");
+    const huge = "https://a.example/ " + "a\u00a0".repeat(2_000_000);
+    const { oursMs } = await import("./lib/ours-clock.js");
+    const t0 = oursMs();
+    const m = shapeRefusal({ urls: huge }, PACK);
+    const ms = oursMs() - t0;
+    ok(typeof m === "string" && m.includes("a list of URLs sent as one string may be at most") && ms < 20, `a ${huge.length}-character list string is refused whole without a walk (${ms.toFixed(1)} ms: ${m?.slice(0, 60)})`);
+    const atList = Array.from({ length: Math.floor(URL_LIST_MAX_CHARS / 100) }, (_, i) => `https://example.com/${String(i).padStart(78, "p")}`).join("\n").slice(0, URL_LIST_MAX_CHARS);
+    ok(atList.length <= URL_LIST_MAX_CHARS && shapeRefusal({ urls: atList }, PACK) === null, `control: a ${atList.length}-character list at the bound is read part by part and not refused`);
+  }
+  // An entry of a URL list is a string: any other kind (a list inside the
+  // list, an object, a number, null) is the caller's 400 naming the entry, at
+  // the first one and in constant time, never turned to text or walked.
+  {
+    const nested = shapeRefusal({ urls: [[nineK]] }, PACK);
+    ok(nested === '"urls[0]" must be a URL string', `a URL past the cap inside a nested list is refused (${nested?.slice(0, 50)})`);
+    ok(shapeRefusal({ urls: [["https://a.example/", "https://b.example/"]] }, PACK) === '"urls[0]" must be a URL string', "a nested list of short URLs is refused, naming the entry");
+    for (const [v, name] of [[5, "a number"], [null, "null"], [{ href: "https://a.example/" }, "an object"], [true, "a boolean"]]) {
+      ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/", "https://c.example/", v, 7] }, PACK) === '"urls[3]" must be a URL string', `an entry that is ${name} is refused at the first one, naming it`);
+    }
+    ok(shapeRefusal({ imageUrls: ["https://a.example/x.png", {}] }, { slug: "image-describe" }) === '"imageUrls[1]" must be a URL string', "any URL list field is read the same way (imageUrls)");
+    // 12 MB of nested empty lists (60 deep, as a body inside the depth bound
+    // parses) is refused at its first entry, with no join and no walk.
+    const deep = "[".repeat(60) + "]".repeat(60);
+    const body = `{"urls":[${Array.from({ length: Math.floor(12 * 1048576 / (deep.length + 1)) }, () => deep).join(",")}]}`;
+    const input = JSON.parse(body);
+    const { oursMs } = await import("./lib/ours-clock.js");
+    const t0 = oursMs();
+    const m = shapeRefusal(input, PACK);
+    const ms = oursMs() - t0;
+    ok(body.length > 12_000_000 && m === '"urls[0]" must be a URL string' && ms < 5, `a ${(body.length / 1048576).toFixed(1)} MB body of nested empty lists is refused at its first entry (${ms.toFixed(2)} ms)`);
+    // Controls: a list of URL strings, a long list of short URL strings and a
+    // URL string list with a data: URL are answered as before.
+    ok(shapeRefusal({ urls: ["https://a.example/", "https://b.example/"] }, PACK) === null, "control: a list of URL strings is not refused");
+    const many = Array.from({ length: 20_000 }, (_, i) => `https://example.com/p/${i}`);
+    const t1 = oursMs();
+    const manyAnswer = shapeRefusal({ urls: many }, PACK);
+    ok(manyAnswer === null && oursMs() - t1 < 20, "control: a list of 20,000 short URL strings is not refused");
+    ok(shapeRefusal({ urls: ["https://a.example/x.png", "data:image/png;base64," + "A".repeat(20_000)] }, { slug: "images-to-pdf" }) === null, "control: a data: URL string in a URL list is left to the tool's own size rule");
+    ok(shapeRefusal({ urls: list.join("\n") }, PACK) === null && shapeRefusal({ url: { href: "x" } }, PARSE) === null, "control: a list string, and a URL field that is not a list or a string, are left to the tool");
+  }
+  ok(/^"url" is 8,409 /.test(shapeRefusal({ url: list.join("\n") }, PARSE) || ""), "control: a singular URL field is read whole, list separators and all");
+  ok(shapeRefusal({ urls: "https://x.example/ data:image/png;base64," + "A,".repeat(9000) }, PACK) === null, "control: a data: URL in a list string, commas and all, is left to the tool's own size rule");
+  // The cap is stated where a caller reads the schema (/openapi.json): on a
+  // URL field that takes no data: URL, on each item of a URL list, and never
+  // on a list string, a field that takes a data: URL or a field named for no URL.
+  const { urlCapSchema, urlCapProperties } = await import("../src/url-input-cap.js");
+  const { openapiRequestBody } = await import("../src/openapi-request.js");
+  const plain = { type: "string", description: "Public http(s) URL" };
+  ok(urlCapSchema("url", plain).maxLength === MAX && plain.maxLength === undefined && urlCapSchema("imageUrl", plain).maxLength === MAX, "a URL field states the cap, and the input schema is not changed");
+  ok(urlCapSchema("url", { ...plain, maxLength: 2048 }).maxLength === 2048 && urlCapSchema("url", { ...plain, maxLength: 20_000 }).maxLength === MAX, "a tighter stated cap is kept; a looser one reads the cap");
+  ok(urlCapSchema("urls", { type: "array", items: { type: "string" } }).items.maxLength === MAX && urlCapSchema("urls", { type: "array" }).items.maxLength === MAX, "a list of URLs states the cap on each item");
+  const ctlSchemas = [["url", { type: "string", description: "public image URL, or a data: URL, read inline" }], ["urls", { type: "array", description: "image URLs (a data: URL in the list is read inline)" }], ["urls", { type: "string", description: "Newline- or comma-separated list of URLs" }], ["text", { type: "string" }], ["url", { type: "object" }], ["urls", { type: "array", items: { type: "object" } }]];
+  ok(ctlSchemas.every(([k, v]) => urlCapSchema(k, v) === v), "control: a field that takes a data: URL, a list string, a field named for no URL and a URL field of another type state nothing");
+  const body = openapiRequestBody({ inputSchema: { properties: { url: plain, text: { type: "string" } }, required: ["url"] }, input: { url: "https://example.com" } });
+  const props = body.content["application/json"].schema.properties;
+  ok(props.url.maxLength === MAX && props.text.maxLength === undefined && body.content["application/json"].example.url === "https://example.com" && urlCapProperties(null) === null, "the published request body states the cap on its URL field, with its example unchanged");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

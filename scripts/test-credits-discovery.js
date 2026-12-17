@@ -67,7 +67,7 @@ async function read(B) {
 
 // The hero's action row: its one primary button and any link beside it.
 // The home hero's pay doors (src/ledger-home.js): the card door only while credits are on sale.
-const heroActions = (html) => { const s = String(html); const a = s.indexOf('<div class="hm-paydoors"'); return a < 0 ? "" : s.slice(a, s.indexOf("</header>", a)); };
+const heroActions = (html) => { const s = String(html); const a = s.indexOf('<div class="hm-paydoors'); return a < 0 ? "" : s.slice(a, s.indexOf("</header>", a)); };
 const CREDITS_URL = `${BASE_URL}/credits`;
 
 let srv = null;
@@ -87,7 +87,7 @@ try {
     // A credits key is a bearer key bought with an emailed code: "no signup, no API key" is the wallet path's, said of it alone.
     ok(!/No signup, no API key/i.test(r.paidAccess) && /Paying from a wallet needs no signup and no API key/.test(r.paidAccess), `${tag}: server.describe scopes "no signup, no API key" to paying from a wallet`);
     // The eyebrow fits one line at phone width in either state ("issued keys", never the longer "for existing keys").
-    const eyebrow = (r.credits.match(/<div class="eyebrow">([^<]*)<\/div>/) || [])[1];
+    const eyebrow = (r.credits.match(/<div class="(?:[\w-]+ )*eyebrow">([^<]*)<\/div>/) || [])[1];
     ok(eyebrow === (sales ? "Prepaid credits · no wallet" : "Prepaid credits · issued keys"), `${tag}: the /credits eyebrow reads ${JSON.stringify(eyebrow)}`);
     if (sales) {
       // Attributes in any order: the doors carry their own data-a402-door mark.

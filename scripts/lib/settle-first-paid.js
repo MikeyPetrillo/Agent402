@@ -404,11 +404,14 @@ export async function run({ ok, parts, setRig }) {
       }
 
       // ---- a wallet with history whose settlements fail on OUR side -------------
-      // A facilitator's failure is not the buyer's: it never moves the wallet
-      // to pay first (src/gateway-settle-breaker.js, WHO IS COUNTED).
+      // A facilitator's failure that proves nothing was sent (here our own
+      // credentials refused, a 401) is not the buyer's: it never moves the
+      // wallet to pay first (src/gateway-settle-breaker.js, WHO IS COUNTED).
+      // A primary's 5xx is not such a failure: it may have broadcast, so it
+      // ends unconfirmed (the case after this one).
       {
         const w = await withHistory();
-        rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
+        rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 401, body: { error: "unauthorized" } } : null);
         const seen = [];
         const cFrom = rig.st.completions;
         for (let i = 0; i < 7; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}`); }
@@ -419,6 +422,25 @@ export async function run({ ok, parts, setRig }) {
         const from = mark();
         const good = await rig.pay(w, CHAT);
         await ok(good.status === 200 && orderOf(w, from) === "upstream-first", `once the facilitator answers again its next payment is served handler first and settles (${good.status}, ${orderOf(w, from)})`);
+      }
+      // ---- a primary's ambiguous 5xx: unconfirmed, booked, counted ---------------
+      // An HTTP 500 from the primary does not show whether the transfer was
+      // sent: the run ends settlement-unconfirmed with the authorization booked
+      // (src/payments.js primaryAmbiguousStopApplies), and an unconfirmed settle
+      // counts toward settling the wallet's next runs first like a buyer-caused
+      // one (SETTLE_FIRST_COUNTED_CODES, src/settle-fault.js), never toward
+      // refusing it: two runs are served, then the payment settles first and
+      // runs nothing, and nobody is refused.
+      {
+        const w = await withHistory();
+        rig.st.settleAnswer = ({ id }) => (id === w.id ? { status: 500, body: { error: "facilitator unavailable" } } : null);
+        const seen = [];
+        const cFrom = rig.st.completions;
+        for (let i = 0; i < 3; i++) { const from = mark(); const r = await rig.pay(w, CHAT); seen.push(`${r.status}:${orderOf(w, from)}:${r.json?.reason || ""}`); }
+        const served = rig.st.completions - cFrom;
+        rig.st.settleAnswer = null;
+        await ok(served === 2 && !seen.some((s) => s.startsWith("429")) && seen.slice(0, 2).every((s) => /^402:upstream-first:settlement-unconfirmed$/.test(s)) && /^402:settle-only/.test(seen[2]),
+          `a wallet with history whose primary settle answers 500: two runs are served and answered settlement-unconfirmed, the third settles first and runs nothing, none refused (${seen.join(" ")})`);
       }
       // ---- control: a wallet with history whose settlements fail for the BUYER's reason ----
       // The facilitator answers insufficient_funds (an underfunded wallet): two

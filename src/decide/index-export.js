@@ -12,7 +12,8 @@
 // Unset DECIDE_INTERNAL_TOKEN = not mounted (404), the same "key present =
 // feature on" rule as every rollout.
 
-import { timingSafeEqual, createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 import { markWarming } from "../request-timing.js";
 import { localToolRow, remoteToolRow } from "./tool-rows.js";
 import { routableRemoteEntriesSliced, looksLikeListingInjection, servedFieldsReadAsInstruction, rowReadsAsInstruction, liveProofAt, mppDualStackOrigins, indexReadiness } from "../x402-index.js";
@@ -46,8 +47,7 @@ export function decideTokenOk(req, token = process.env.DECIDE_INTERNAL_TOKEN) {
   const want = String(token || "");
   if (want.length < 24) return false;
   const got = String(req.headers?.authorization || "").replace(/^Bearer\s+/i, "");
-  const a = Buffer.from(got), b = Buffer.from(want);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return secretEqual(got, want);
 }
 
 /** True only for a request that did not come through the public edge: a

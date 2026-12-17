@@ -6,6 +6,8 @@
 export const creditCentsOf = (pay) => Number(pay?.creditCents ?? pay?.cents) || 0;
 /** The share of a key's credits that was paid for (null: all of it, no discounted payment). A debit's sale is booked at that share. */
 export const paidShareOf = (rec) => {
+  // A starter balance (src/credits-starter.js) is promotional credit: none of it was paid for.
+  if (rec?.starter) return 0;
   const pays = Array.isArray(rec?.payments) ? rec.payments : [];
   if (!pays.some((p) => p && p.creditCents != null)) return null;
   const credit = pays.reduce((a, p) => a + creditCentsOf(p), 0);
@@ -13,8 +15,9 @@ export const paidShareOf = (rec) => {
   return credit > 0 ? Math.min(1, paid / credit) : null;
 };
 /** The cash value (micro-USD) of a key's unspent balance: the share of it
- *  that was paid for. Credits loaded free under a promotion code have none,
- *  so they are never reported or remitted as unclaimed property. */
+ *  that was paid for. Credits loaded free under a promotion code, and a
+ *  starter balance, have none, so they are never reported or remitted as
+ *  unclaimed property. */
 export const cashValueMicroOf = (rec) => {
   const bal = Number(rec?.balanceMicro) || 0;
   const share = paidShareOf(rec);

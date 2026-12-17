@@ -35,8 +35,68 @@ ok(dispatchable({ slug: "x", handler: () => ({}), ownOriginOnly: true }).ok === 
 }
 ok(ownOriginOnlyKey("/API/Onramp-Link/") === "/api/onramp-link", "a path is judged lower-cased without its trailing slash");
 
+
+// --- every path that runs a handler by slug -------------------------------------------
+// The settlement-accounting review's F2: /api/batch ran an own-origin-only
+// tool for a page on another site, since only the tool's own path was
+// guarded. Every file under src/ that calls a tool definition's handler is
+// named here: either it runs a slug a caller chose and must read the mark
+// (ownOriginOnly, ownOriginOnlyRefusalOf, dispatchable, inheritedDefFields
+// or the path set), or it runs a fixed leg, wraps a definition's own handler
+// in place, or is not a tool handler at all. A new file fails until it is
+// named, so a new way to run a tool by slug cannot skip the check.
+{
+  const { readFileSync, readdirSync, statSync } = await import("node:fs");
+  const { join, relative } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const ROOT = fileURLToPath(new URL("..", import.meta.url));
+  const CALLER_CHOSEN = {
+    "src/server.js": "the dispatcher's path guard (OWN_ORIGIN_ONLY_PATHS) on every catalog route and /ref copy",
+    "src/mcp-http.js": "catalog.call and the flagships refuse the mark for a page on another site",
+    "src/aws-marketplace-gate.js": "the /aws front door refuses the mark (awsIneligibility)",
+    "src/referral-gate.js": "the /ref gate refuses the mark (referralIneligibility) beside the path guard",
+    "src/tools/batch-kit.js": "the batch refuses the mark (batchRefusalOf)",
+    "src/tools/route-execute.js": "the router dispatches only what dispatchable allows",
+    "src/tools/decide-kit.js": "a plan runs only what dispatchable allows",
+    "src/tools/skill-runner.js": "a pack inherits the mark of any step (inheritedDefFields)",
+  };
+  const OTHER = {
+    // Wrap a definition's own handler in place: the route is the tool's own.
+    "src/ai-generated.js": "wraps", "src/ai-voice.js": "wraps", "src/data-attribution.js": "wraps", "src/upstream-deadline.js": "wraps",
+    "src/tools/crawl-kit.js": "wraps", "src/tools/gov-kit.js": "wraps", "src/tools/provenance.js": "wraps", "src/tools/solana-intel-kit.js": "wraps", "src/tools/x-data-kit.js": "wraps",
+    // A fixed leg: a tool named in code, never a caller's slug.
+    "src/selfcheck.js": "fixed list of keyed tools", "src/tools/bundle-kit.js": "fixed legs of each bundle", "src/tools/cdp-kit.js": "onchain-sql for its own reads",
+    "src/tools/domain-audit-kit.js": "fixed legs", "src/tools/dossier-kit.js": "fixed legs", "src/tools/dub-kit.js": "the chat tier", "src/tools/html-kit.js": "the HTML tools for the worker pool",
+    "src/tools/hyperliquid-shared.js": "fixed legs", "src/tools/image-describe-kit.js": "the chat tier", "src/tools/ipo-report-kit.js": "fixed legs", "src/tools/launch-check-kit.js": "fixed legs",
+    "src/tools/llm-gemini-kit.js": "the chat tier", "src/tools/pdf-summarize-kit.js": "the chat tier", "src/tools/recall-report-kit.js": "fixed legs", "src/tools/redact-chat-kit.js": "the chat tier",
+    "src/tools/signal-feed-kit.js": "fixed legs", "src/tools/summarize-kit.js": "the chat tier", "src/tools/token-brief-kit.js": "fixed legs", "src/tools/token-risk-kit.js": "fixed legs",
+    "src/tools/weather-report-kit.js": "fixed legs",
+    // Not a tool definition's handler.
+    "src/payments.js": "a facilitator note's handler label",
+  };
+  const MARK = /ownOriginOnly|dispatchable\(|inheritedDefFields|OWN_ORIGIN_ONLY|ownOriginOnlyPaths/;
+  const files = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== "generated") walk(p); } else if (n.endsWith(".js")) files.push(p); } };
+  walk(join(ROOT, "src"));
+  const invokers = new Map();
+  for (const f of files) {
+    const src = readFileSync(f, "utf8");
+    const code = src.split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l));
+    if (code.some((l) => /\.handler(?![\w$])/.test(l) && !/typeof\s+[\w.?]*\.handler/.test(l))) invokers.set(relative(ROOT, f), src);
+  }
+  const unnamed = [...invokers.keys()].filter((f) => !Object.hasOwn(CALLER_CHOSEN, f) && !Object.hasOwn(OTHER, f));
+  ok(unnamed.length === 0, `every file that runs a tool's handler is named (${unnamed.join(", ") || "none unnamed"})`);
+  const unguarded = Object.keys(CALLER_CHOSEN).filter((f) => !MARK.test(invokers.get(f) || ""));
+  ok(unguarded.length === 0, `every path that runs a caller's slug reads the own-origin mark (${unguarded.join(", ") || "all read it"})`);
+  const stale = [...Object.keys(CALLER_CHOSEN), ...Object.keys(OTHER)].filter((f) => !invokers.has(f));
+  ok(stale.length === 0, `every named file still runs a handler (${stale.join(", ") || "none stale"})`);
+  const { batchRefusalOf } = await import("../src/tools/batch-kit.js");
+  const { ownOriginOnlyRefusalOf } = await import("../src/own-origin-only.js");
+  ok(/one-time link/.test(batchRefusalOf({ slug: "onramp-link", price: "$0.001", ownOriginOnly: true, handler: () => ({}) }) || "") && ownOriginOnlyRefusalOf({ slug: "hash" }) === null, "the batch refuses an own-origin-only tool (CONTROL: a tool without the mark reads no refusal)");
+}
+
 // --- booted --------------------------------------------------------------------------
-const srv = await bootServer({ stores: "own-origin-only", env: { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off" } });
+const srv = await bootServer({ stores: "own-origin-only", env: { FREE_MODE: "true", NODE_ENV: "test", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", BATCH_JOBS: "on" } });
 try {
   const pricing = await (await fetch(`${srv.url}/api/pricing`)).json();
   const slugs = new Set((pricing.endpoints || []).map((t) => t?.slug).filter(Boolean));
@@ -74,6 +134,21 @@ try {
     ok(r.status === 403 && j?.id === 7 && /other sites/.test(j?.error?.message || ""), `connector: catalog.call ${slug} from another site is refused (${r.status})`);
     const own = await call(slug, {});
     ok(own.status !== 403, `CONTROL: connector: catalog.call ${slug} from a server is not refused (${own.status})`);
+  }
+  // The batch from another site: the tool and the pack that runs it are refused
+  // before any input runs; a tool without the mark is batched as before.
+  for (const slug of ["onramp-link", "skill-wallet-readiness"]) {
+    const r = await fetch(`${srv.url}/api/batch`, { method: "POST", headers: XS, body: JSON.stringify({ slug, inputs: [{ address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base" }, { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base" }] }) });
+    const j = await r.json().catch(() => ({}));
+    ok(r.status === 400 && /cannot run as a batch/.test(String(j.error || "")) && !JSON.stringify(j).includes("onrampUrl"), `batch: ${slug} from another site is refused, nothing minted (${r.status} ${String(j.error || "").slice(0, 70)})`);
+  }
+  {
+    // unshorten-url is batchable and reaches the network, so its inputs are
+    // left without the required url: the batch accepts the tool and answers
+    // its own input check (nothing is fetched).
+    const r = await fetch(`${srv.url}/api/batch`, { method: "POST", headers: XS, body: JSON.stringify({ slug: "unshorten-url", inputs: [{}, {}] }) });
+    const j = await r.json().catch(() => ({}));
+    ok(r.status === 400 && /would be refused by unshorten-url/.test(String(j.error || "")) && !/cannot run as a batch/.test(JSON.stringify(j)), `CONTROL: batch: a tool without the mark is taken from another site, to its own input check (${r.status} ${String(j.error || "").slice(0, 60)})`);
   }
   const other = await call("hash", { origin: "https://other.example", "sec-fetch-site": "cross-site" });
   ok(other.status !== 403, `CONTROL: connector: another tool from another site is not refused (${other.status})`);

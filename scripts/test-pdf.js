@@ -5,7 +5,7 @@ import { PDFDocument } from "pdf-lib";
 import { oursMs } from "./lib/ours-clock.js";
 import zlib from "node:zlib";
 import { pdfInfo, mergePdfs, extractPages, rotatePdf, imagesToPdf, parsePages } from "../src/tools/pdf-kit.js";
-import { runPdfOp, pdfPoolState, PDF_WORKERS_MAX, PDF_QUEUE_MAX } from "../src/tools/pdf-offthread.js";
+import { withPdfInputs, pdfInputsHeld, PDF_INPUTS_MAX_BYTES, PDF_INPUTS_HELD_MAX_BYTES, runPdfOp, pdfPoolState, PDF_WORKERS_MAX, PDF_QUEUE_MAX } from "../src/tools/pdf-offthread.js";
 import { serverSource } from "./lib/server-source.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
@@ -61,6 +61,55 @@ const i2p = await imagesToPdf([png1x1, png1x1]);
 if (i2p.pages !== 2) fail(`images-to-pdf wrong: ${i2p.pages}`);
 console.log("images-to-pdf ✓ (2 PNGs → 2 pages)");
 
+// images-to-pdf holds a call's PNG pixels together to IMAGES_TO_PDF_MAX_PNG_PIXELS.
+// Twenty 40 MP PNGs of zeros (154 KB each) were decoded one after another,
+// about 750 MB held, until the 20 s deadline answered 422. The bound sits just
+// above what finishes inside the deadline, so the call is refused 413 from the
+// headers, before any decode, in the handler and again in the transform.
+{
+  // A w x h RGBA PNG of zeros, deflated a row at a time (the raw picture is never held).
+  const pngOf = async (w, h) => {
+    const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+    const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => { const td = Buffer.concat([Buffer.from(type, "latin1"), data]); const out = Buffer.alloc(12 + data.length); out.writeUInt32BE(data.length, 0); td.copy(out, 4); out.writeUInt32BE(crc(td), 8 + data.length); return out; };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+    const def = zlib.createDeflate({ level: 9 });
+    const z = [];
+    def.on("data", (d) => z.push(d));
+    const ended = new Promise((r) => def.on("end", r));
+    const row = Buffer.alloc(1 + w * 4);
+    for (let y = 0; y < h; y++) if (!def.write(row)) await new Promise((r) => def.once("drain", r));
+    def.end();
+    await ended;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", Buffer.concat(z)), chunk("IEND", Buffer.alloc(0))]);
+  };
+  const big = await pngOf(6300, 6300);
+  const tool = (await import("../src/tools/pdf-kit.js")).PDF_TOOLS.find((t) => t.slug === "images-to-pdf");
+  const attempt = async (fn) => { const t0 = performance.now(); try { const r = await fn(); return { r, ms: performance.now() - t0 }; } catch (e) { return { e, ms: performance.now() - t0 }; } };
+  // The transform: twenty 40 MP pages, a short deadline so the old code is cut off quickly.
+  const viaOp = await attempt(() => runPdfOp("imagesToPdf", Array.from({ length: 20 }, () => big), [], { timeoutMs: 3000 }));
+  if (viaOp.e?.statusCode !== 413 || !/million pixels together/.test(viaOp.e.message) || viaOp.ms > 2500) fail(`images-to-pdf transform: 20 PNGs of 40 MP should be refused 413 before decoding (got ${viaOp.e ? `${viaOp.e.statusCode} ${viaOp.e.message}` : "an answer"} in ${Math.round(viaOp.ms)} ms)`);
+  const { IMAGES_TO_PDF_MAX_PNG_PIXELS: CAP, assertImagesToPdfPixels } = await import("../src/tools/pdf-ops.js");
+  if (!(CAP > 0 && Number.isFinite(CAP))) fail(`images-to-pdf: a finite PNG pixel bound (${CAP})`);
+  // The route's handler, inline images: just past the bound, refused before the transform.
+  const overCount = Math.floor(CAP / (6300 * 6300)) + 1;
+  const inline = Array.from({ length: Math.min(20, overCount) }, () => `data:image/png;base64,${big.toString("base64")}`);
+  const viaRoute = await attempt(() => tool.handler({ images: inline }));
+  if (viaRoute.e?.statusCode !== 413 || !/million pixels together/.test(viaRoute.e.message) || viaRoute.ms > 2500) fail(`images-to-pdf: ${inline.length} inline 40 MP PNGs (${(inline.length * 6300 * 6300 / 1e6).toFixed(0)} MP) should be refused 413 up front (got ${viaRoute.e ? `${viaRoute.e.statusCode} ${viaRoute.e.message}` : "an answer"} in ${Math.round(viaRoute.ms)} ms)`);
+  // Controls: ten 12 MP phone-size PNGs are inside the bound (headers only),
+  // ten 2 MP screenshots convert, and JPEG pages are never counted.
+  const head1 = (await pngOf(1, 1)).subarray(0, 33);
+  const twelve = Array.from({ length: 10 }, () => Buffer.from(head1));
+  for (const b of twelve) { b.writeUInt32BE(4000, 16); b.writeUInt32BE(3000, 20); }
+  if (assertImagesToPdfPixels(twelve) !== 120_000_000) fail("images-to-pdf: ten 12 MP PNGs are counted at 120 million pixels and admitted");
+  const jpegHead = Buffer.from("ffd8ffe000104a46494600010100000100010000", "hex");
+  if (assertImagesToPdfPixels([...twelve, ...Array.from({ length: 20 }, () => jpegHead)]) !== 120_000_000) fail("images-to-pdf: JPEG pages are not counted");
+  const shot = await pngOf(1920, 1080);
+  const ten = await attempt(() => tool.handler({ images: Array.from({ length: 10 }, () => shot.toString("base64")) }));
+  if (ten.r?.pages !== 10) fail(`images-to-pdf: ten 1920x1080 PNG screenshots should convert (got ${ten.e ? `${ten.e.statusCode} ${ten.e.message}` : JSON.stringify(ten.r).slice(0, 80)})`);
+  console.log(`images-to-pdf ✓ (PNG pixels per call bounded at ${CAP / 1e6} million: 20x40 MP refused 413 in ${Math.round(viaOp.ms)} ms, ${inline.length} inline in ${Math.round(viaRoute.ms)} ms; ten screenshots convert in ${Math.round(ten.ms)} ms)`);
+}
+
 // parsePages + validation
 if (JSON.stringify(parsePages("1-3,5", 10)) !== JSON.stringify([0, 1, 2, 4])) fail("parsePages wrong");
 let threw = false;
@@ -115,6 +164,49 @@ console.log("bounds ✓ (inflation bomb refused off-thread, deadline enforced)")
   const after = pdfPoolState();
   if (after.running !== 0 || after.waiting !== 0) fail(`slots not returned: ${JSON.stringify(after)}`);
   console.log(`pool ✓ (${PDF_WORKERS_MAX} running, ${PDF_QUEUE_MAX} queued, the rest 503; slots returned)`);
+}
+// The inputs of a call that reads several documents are counted from the first read.
+{
+  const MB = 1024 * 1024, doc = (mb) => ({ length: mb * MB }); // the count reads a length only
+  const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
+  let loads = 0;
+  const over = await refusal(withPdfInputs(async (read) => { for (let i = 0; i < 20; i++) await read(async () => { loads++; return doc(20); }, 20 * MB); }));
+  if (over?.statusCode !== 413 || loads !== PDF_INPUTS_MAX_BYTES / (20 * MB) || pdfInputsHeld() !== 0) fail(`twenty 20 MB inputs are refused 413 before the sixth read (${over?.statusCode}, ${loads} reads, ${pdfInputsHeld()} held)`);
+  let open; const gate = new Promise((r) => { open = r; });
+  const calls = Array.from({ length: 2 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 5; i++) await read(async () => doc(20), 20 * MB); await gate; return "ok"; }));
+  await new Promise((r) => setTimeout(r, 50));
+  if (pdfInputsHeld() !== PDF_INPUTS_HELD_MAX_BYTES / 2) fail(`two full calls hold their inputs while they run (${pdfInputsHeld() / MB} MB)`);
+  const own = await refusal(withPdfInputs((read) => read(async () => doc(1), 20 * MB), { waitMs: 50 }));
+  const waited = withPdfInputs((read) => read(async () => doc(1), 20 * MB));
+  if (own?.statusCode !== 503 || own.shed !== true) fail(`a caller holding its share is answered busy (${own?.statusCode})`);
+  open();
+  if ((await waited).length !== MB) fail("a read that finds no room is served once there is some");
+  const small = await Promise.all(Array.from({ length: 40 }, () => withPdfInputs(async (read) => { for (let i = 0; i < 2; i++) await read(async () => { await new Promise((r) => setTimeout(r, 5)); return { length: 1024 }; }, 20 * MB); return "ok"; })));
+  if (small.some((x) => x !== "ok")) fail("forty small merges at once are all served");
+  if ((await Promise.all(calls)).some((x) => x !== "ok") || pdfInputsHeld() !== 0) fail("the bytes are given back when the calls end");
+  // Bytes the call holds already are counted, and every key its caller carries.
+  let seen = 0;
+  const heldBig = await refusal(withPdfInputs(async (read) => { await read.hold(60 * MB); seen = pdfInputsHeld(); await read.hold(50 * MB); }));
+  if (seen !== 60 * MB || heldBig?.statusCode !== 413 || pdfInputsHeld() !== 0) fail("bytes a call holds already count against its bound");
+  const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+  const as = (wallet, fn) => runAsCallerOf({ headers: { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "eip155:8453", scheme: "exact" }, payload: { authorization: { from: wallet } } })).toString("base64") }, ip: "198.51.100.9" }, fn);
+  let free; const until = new Promise((r) => { free = r; });
+  const full = (w) => as(w, () => withPdfInputs(async (read) => { for (let i = 0; i < 5; i++) await read(async () => doc(20), 20 * MB); await until; }));
+  const two = [full(`0x${"a1".repeat(20)}`), full(`0x${"a2".repeat(20)}`)];
+  await new Promise((r) => setTimeout(r, 50));
+  const third = await refusal(as(`0x${"a3".repeat(20)}`, () => withPdfInputs((read) => read(async () => doc(1), 20 * MB), { waitMs: 50 })));
+  if (third?.statusCode !== 503) fail(`a third wallet on one address finds its address's share taken (${third?.statusCode})`);
+  free(); await Promise.all(two);
+  const { withPdfPixels, pdfPixelsHeld, PDF_PIXELS_HELD_MAX } = await import("../src/tools/pdf-offthread.js");
+  let go; const goes = new Promise((r) => { go = r; });
+  const big = withPdfPixels(300e6, () => goes), tiny = withPdfPixels(10e6, async () => "ok");
+  const second = await refusal(withPdfPixels(300e6, async () => "ok", { waitMs: 50 })), queued = withPdfPixels(300e6, async () => "ok");
+  if (second?.statusCode !== 503 || (await tiny) !== "ok" || pdfPixelsHeld() > PDF_PIXELS_HELD_MAX) fail("two calls at the pixel bound never decode together, and a small one still runs");
+  go(); await big;
+  if ((await queued) !== "ok" || pdfPixelsHeld() !== 0) fail("a call waiting for pixel room runs once there is some");
+  const broke = await refusal(withPdfInputs((read) => read(async () => { throw new Error("no such host"); }, 20 * MB)));
+  if (broke?.message !== "no such host" || pdfInputsHeld() !== 0) fail("a read that fails gives its bytes back");
+  console.log("multi-document inputs ✓ (413 over the call's bound, 503 over the caller's share, given back)");
 }
 console.log("\nPDF toolkit: all assertions passed");
 process.exit(0);

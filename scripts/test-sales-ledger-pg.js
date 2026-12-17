@@ -387,6 +387,37 @@ try {
     ok(r.w.sales === 1 && r.w.payer === SOL && r.w.bySlug[0]?.slug === "op-view" && r.w.byRail[0]?.network?.startsWith("solana:"), "per wallet from the table: the Solana payer in its own case only");
     ok(r.e.sales > 0 && r.e.bySlug.length > 0, `an EVM payer in another case reads its sales (${r.e.sales})`);
   }
+  // ---- the operator's sales range, from a fresh process reading the table ----
+  {
+    const SOL = "So1AbCdEfGhJkLmNoPqRsTuVwXyZ123456789abcdEF";
+    const SOL2 = SOL.replace("AbCdEf", "aBcDeF");
+    const src = `
+      const sl = await import(${JSON.stringify(join(ROOT, "src/sales-ledger.js"))});
+      const sdb = await import(${JSON.stringify(join(ROOT, "src/state-db.js"))});
+      await sl.salesLedgerReady();
+      const W = { from: String(Date.now() - 86400000), to: String(Date.now() + 60000) };
+      const before = (await sdb.stateQuery("SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM " + sdb.stateDbSchema() + ".sales")).rows[0];
+      const slug = await sl.operatorSalesRangeAsync({ ...W, slug: "op-view" });
+      const sol = await sl.operatorSalesRangeAsync({ ...W, payer: ${JSON.stringify(SOL)} });
+      const folded = await sl.operatorSalesRangeAsync({ ...W, payer: ${JSON.stringify(SOL.toLowerCase())} });
+      const evm = await sl.operatorSalesRangeAsync({ ...W, payer: ${JSON.stringify(BUYER.toUpperCase().replace("0X", "0x"))}, limit: "1000" });
+      const evmLower = await sl.operatorSalesRangeAsync({ ...W, payer: ${JSON.stringify(BUYER)}, limit: "1000" });
+      const groups = await sl.operatorSalesRangeAsync({ ...W, groupByPayer: "1", count: "1", sumUsd: "0.04" });
+      const p1 = await sl.operatorSalesRangeAsync({ ...W, slug: "op-view", limit: "1" });
+      const p2 = await sl.operatorSalesRangeAsync({ ...W, slug: "op-view", limit: "1", cursor: p1.nextCursor });
+      let bad = null; try { await sl.operatorSalesRangeAsync({ ...W, slug: "x' OR '1'='1" }); } catch (e) { bad = e.statusCode; }
+      const after = (await sdb.stateQuery("SELECT COUNT(*) AS n, MAX(updated_at) AS u FROM " + sdb.stateDbSchema() + ".sales")).rows[0];
+      console.log(JSON.stringify({ slug, sol, folded, evm, evmLower, groups, p1, p2, bad, same: before.n === after.n && String(before.u) === String(after.u) }));
+      await sdb.closeStateDb(); process.exit(0);
+    `;
+    const r = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent-range", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
+    ok(r.slug.rows.length === 2 && r.slug.rows.map((x) => x.tx).sort().join() === "solsig-op-1,solsig-op-2" && r.slug.rows.every((x) => x.priceUsd === 0.04), `the range reads the table's rows with their tx, our own sale left out (${JSON.stringify(r.slug.rows.map((x) => x.tx))})`);
+    ok(r.sol.rows.length === 1 && r.sol.rows[0].payer === SOL && r.folded.rows.length === 0 && !r.slug.rows.some((x) => x.payer === SOL.toLowerCase()) && r.slug.rows.some((x) => x.payer === SOL2), "a Solana payer reads only its own case from the table");
+    ok(r.evm.rows.length > 0 && JSON.stringify(r.evm.rows) === JSON.stringify(r.evmLower.rows), `an EVM payer in another case reads the same rows (${r.evm.rows.length})`);
+    ok(r.groups.groups.map((g) => g.payer).sort().join() === [SOL, SOL2].sort().join(), "the group read finds each one-sale $0.04 payer");
+    ok(r.p1.rows.length === 1 && r.p2.rows.length === 1 && r.p1.rows[0].id !== r.p2.rows[0].id && typeof r.p1.nextCursor === "string", "the cursor pages over the table's rows");
+    ok(r.bad === 400 && r.same === true, "an injection attempt is refused and the reads wrote nothing to the table");
+  }
   // ---- an own AWS buy marked internal lands in the table, not only the mirror ----
   {
     ok((await sl.recordSale({ slug: "echo", priceUsd: 0.001, quoteUsd: 0.001, rail: "aws", network: "aws:base", payer: null, tx: "awspay-pg-own-1", wire: "aws" })) === true, "the aws sale lands");
@@ -492,6 +523,19 @@ try {
     `;
     const fresh = childJson(execFileSync(process.execPath, ["--input-type=module", "-e", src], { env: { ...process.env, SALES_LEDGER_DB: join(DIR, "absent8", "agent402-sales.db") }, cwd: ROOT, encoding: "utf8" }));
     ok(fresh.allTimeCount === c0.allTimeCount + 1 && Math.abs(fresh.allTimeUsd - c0.allTimeUsd - 4) < 1e-9, `a fresh process reads the marks from the table: the refunded pack out, the invoice back (${JSON.stringify(fresh)})`);
+  }
+
+  // ---- where the buyer came from (src/buyer-origin.js): a label only ----
+  {
+    ok((await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xorig1", wire: "x402", buyerOrigin: "dir-one" })) === true
+      && (await sl.recordSale({ slug: "tts", priceUsd: 0.05, rail: "usdc", network: "base", payer: BUYER, tx: "0xorig2", wire: "x402", buyerOrigin: "aws" })) === true, "two sales with an origin land");
+    const rows = await q(`SELECT tx, buyer_origin FROM ${S}.sales WHERE tx IN ('0xorig1', '0xorig2', '0xfile2') ORDER BY tx`);
+    const o1 = rows.find((r) => r.tx === "0xorig1"), o2 = rows.find((r) => r.tx === "0xorig2"), old = rows.find((r) => r.tx === "0xfile2");
+    ok(o1?.buyer_origin === "dir-one", `Postgres keeps the label (${JSON.stringify(o1)})`);
+    ok(o2 && o2.buyer_origin === null, "a reserved word is never stored as a label (NULL)");
+    ok(old && old.buyer_origin === null, "an imported row from before the column reads NULL");
+    const v = await sl.operatorSalesByOriginAsync({ days: 1 });
+    ok(v.origins.find((x) => x.origin === "dir-one")?.sales >= 1, "the mirror the operator view reads carries the label");
   }
 
   // ---- the buyer's country and region for tax records (src/buyer-location.js) ----

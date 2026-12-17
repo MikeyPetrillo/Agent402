@@ -25,7 +25,9 @@ import { Session } from "mppx/tempo";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { sessionEnv, clientOn, makeBuyer, makeApp, createFakeTempo, TREASURY, SECRET } from "./lib/mpp-session-rig.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { randomUUID } from "node:crypto";
 import { oursMs } from "./lib/ours-clock.js";
+import { pushAll } from "./lib/spread-safe.js";
 
 const SUITE_STORE = String(process.env.MPP_SESSION_SUITE_STORE || "memory");
 const { env, operatorKey } = sessionEnv(SUITE_STORE === "memory" ? { MPP_SESSION_STORE: "memory" } : {});
@@ -47,6 +49,10 @@ async function cleanHolds() {
   holdsStore ??= createSessionStore({ mode: "pg" });
   for (const h of await holdsStore.holds.list()) await holdsStore.holds.remove(h.id);
   assert.deepEqual(await holdsStore.holds.list(), [], "a check starts from a clean hold list");
+  // And from no acceptance records: one check's record (a check that failed
+  // before its sweep) is never another check's sweep count.
+  for (const a of await holdsStore.accepts.list()) await holdsStore.accepts.remove(a.id);
+  assert.deepEqual(await holdsStore.accepts.list(), [], "a check starts from no acceptance records");
 }
 async function test(name, fn) {
   try { await cleanHolds(); await fn(); passed++; console.log(`ok   ${name}`); }
@@ -260,6 +266,38 @@ await test("a call is charged only on a final 200: a 500 gives the hold back and
   // Settlement collects spend, not the accepted voucher.
   assert.equal(await sessions.settleMppSessionChannel(id), "settled");
   assert.equal(s.chain.paidTo(TREASURY), U(0.01));
+  await s.app.close();
+});
+
+await test("a call is kept only on a final 200: a 302 or a 304 gives the hold back, carries no receipt and is no sale; a 200 is kept (control)", async () => {
+  // The sale booking (server.js) books a final 200 only, so a session hold
+  // kept on any other success would be a charge no book reads.
+  const verdicts = [];
+  const probe = (req, res) => res.once("finish", () => setImmediate(() => verdicts.push({ path: req.path, session: !!sessions.mppSessionCallOf(req), kept: sessions.mppSessionCallKept(req, res), status: res.statusCode })));
+  const s = await scene({ app: { probe } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  assert.ok(a.res.headers.get("payment-receipt"), "control: the 200 carries its receipt");
+  const id = a.payload.channelId;
+  const r = await s.buyer.pay(`${s.app.base}/api/redirect`, { redirect: "manual" });
+  assert.equal(r.res.status, 302);
+  assert.equal(r.res.headers.get("payment-receipt"), null, "a 302 carries no receipt");
+  const n = await s.buyer.pay(`${s.app.base}/api/notmod`);
+  assert.equal(n.res.status, 304);
+  assert.equal(n.res.headers.get("payment-receipt"), null, "a 304 carries no receipt");
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await waitUntil(() => ["/api/ok", "/api/redirect", "/api/notmod"].every((p) => verdicts.some((v) => v.session && v.path === p)), { deadlineMs: 15_000 });
+  const by = (p) => verdicts.find((v) => v.session && v.path === p);
+  assert.equal(by("/api/ok")?.kept, true, "control: a 200 is kept, one sale");
+  assert.equal(by("/api/redirect")?.kept, false, "a 302 is not kept: no sale");
+  assert.equal(by("/api/notmod")?.kept, false, "a 304 is not kept: no sale");
+  assert.deepEqual(s.app.served, ["/api/ok", "/api/redirect", "/api/notmod"], "every route ran");
+  const ch = await channelOf(s, id);
+  assert.equal(ch.spent, U(0.01), "only the 200 is counted");
+  assert.equal(s.charged.length, 1, "one call charged: the 200");
+  assert.equal(s.refused.length, 0);
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  assert.equal(s.chain.paidTo(TREASURY), U(0.01), "settlement collects the 200 only");
   await s.app.close();
 });
 
@@ -710,6 +748,28 @@ async function hangUpOn(s) {
   await waitUntil(() => s.app.earlyCloses.length > closes && (s.app.hangupAt === "end" || s.app.slowEnds.length > ends), { deadlineMs: 15_000 });
 }
 
+await test("a forgiven hang-up the channel cannot take back is booked owed once, and no sweep books it again", async () => {
+  const refusals = [];
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500, hangupAt: "end", hangup: () => ({ forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" }, onCreditRefused: (row, how) => refusals.push({ tx: row.tx, how }) }) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await hangUpOn(s);
+  const [h] = await s.store.holds.list();
+  // The abandoned call's spend settles before its recorder decides.
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+  assert.equal(await s.app.hangups[0].decision.outcome, "declined");
+  assert.deepEqual(refusals, [{ tx: `mpp-session-credit:${h.id}`, how: "declined" }], "owed once, under the evidence every refusal is booked under");
+  assert.ok((await s.store.get(id)).a402GiveBacks[h.id].booked > 0);
+  const owed = [];
+  await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row) => owed.push(row), now: Date.now() + 26 * 3_600_000 });
+  assert.deepEqual(owed, []);
+  assert.equal(refusals.length, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await s.app.close();
+});
+
 await test("a buyer gone before the first byte: credited on a forgiven ticket, owed otherwise, decided once", async () => {
   let verdict = { forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" } };
   const credited = [], refusals = [];
@@ -852,12 +912,47 @@ await test("a hold the channel cannot take back is handed on to be booked as owe
   await s2.app.close();
 });
 
+await test("a stale hold whose decline is already booked or served is listed off and booked no more; one nobody decided is booked once no answer can still come", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const o = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = o.payload.channelId.toLowerCase();
+  assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+  const hold = (callId) => s.store.holds.add(callId, { channel: id, amount: String(U(0.01)), at: Date.now() - 5_000, owner: "a-process-gone", leaseUntil: 0 });
+  const declined = async (mark) => {
+    const call = { channelId: id, callId: `${mark}-${randomUUID()}`, amountAtomic: U(0.01) };
+    assert.equal(await sessions.creditMppSessionCall(call), "declined");
+    assert.equal(await sessions.__markMppSessionDeclineForTests(call, mark), "claimed");
+    assert.equal(await sessions.__markMppSessionDeclineForTests(call, mark === "booked" ? "served" : "booked"), mark, "the other mark cannot follow");
+    await hold(call.callId);
+    return call;
+  };
+  await declined("booked");
+  await declined("served");
+  const fresh = `fresh-${randomUUID()}`;
+  await hold(fresh);
+  const owed = [];
+  const onCreditRefused = (row, how) => owed.push({ tx: row.tx, how });
+  let pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused });
+  assert.equal(pass.holdsReturned, 2, "the booked and the served one are listed off");
+  assert.deepEqual(owed, [], "neither is booked again");
+  assert.deepEqual((await s.store.holds.list()).map((h) => h.id), [fresh], "the undecided one waits: its call may still answer 200");
+  // Past the age any call may still answer: booked, once.
+  const later = Date.now() + 26 * 3_600_000;
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused, now: later });
+  assert.deepEqual(owed, [{ tx: `mpp-session-credit:${fresh}`, how: "declined" }]);
+  assert.deepEqual(await s.store.holds.list(), []);
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused, now: later });
+  assert.equal(owed.length, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  await s.app.close();
+});
+
 // The lost acknowledgement. A store that lands an update and then loses the
 // answer to it (a connection reset after the commit), a store that cannot be
 // read at the moment of the refusal, and a process that stops between the
 // acceptance and the hold. `faults` arms each once.
 function faultyStore(st) {
-  const faults = { loseAck: false, failAcceptRead: false, hangHold: false };
+  const faults = { loseAck: false, failAcceptRead: false, hangHold: false, failAcceptRemove: false, failReturnedMark: false, holdGate: null };
   const store = {
     ...st,
     async update(key, fn, opts) {
@@ -865,8 +960,29 @@ function faultyStore(st) {
       if (opts && faults.loseAck) { faults.loseAck = false; throw new Error("connection reset after commit"); }
       return out;
     },
-    accepts: { ...st.accepts, async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); } },
-    holds: { ...st.holds, async add(id, meta) { if (faults.hangHold) { faults.hangHold = false; return new Promise(() => {}); } return st.holds.add(id, meta); } },
+    accepts: {
+      ...st.accepts,
+      async get(id) { if (faults.failAcceptRead) { faults.failAcceptRead = false; throw new Error("store unreachable"); } return st.accepts.get(id); },
+      // Armed with true (every record) or a Set of call ids (those only).
+      async remove(id) { if (faults.failAcceptRemove === true || faults.failAcceptRemove?.has?.(id)) throw new Error("store unreachable"); return st.accepts.remove(id); },
+      // The write that marks a record's give-back decided does not land.
+      async update(id, fn) {
+        return st.accepts.update(id, (cur) => {
+          const change = fn(cur);
+          if ((faults.failReturnedMark === true || faults.failReturnedMark?.has?.(id)) && change?.op === "set" && change.value?.returned && !cur?.returned) throw new Error("store unreachable");
+          return change;
+        });
+      },
+    },
+    holds: {
+      ...st.holds,
+      async add(id, meta) {
+        if (faults.hangHold) { faults.hangHold = false; return new Promise(() => {}); }
+        // A process that stalls between the acceptance and the hold, then goes on.
+        if (faults.holdGate) { const gate = faults.holdGate; faults.holdGate = null; await gate; }
+        return st.holds.add(id, meta);
+      },
+    },
   };
   return { store, faults };
 }
@@ -1032,10 +1148,12 @@ await test("a 200 that ends while a sweep's reclaimed mark is still on its hold 
 // store that answers nothing else wrong). Each step is told apart by what it
 // does to a hold that is listed.
 function stepFaultStore(st) {
-  const faults = { blockRenew: false, failTake: false };
+  const faults = { blockRenew: false, failTake: false, failChannel: false };
   const kind = (fn) => { try { const r = fn({ channel: "probe", amount: "1", at: 0, leaseUntil: 0 }); return r?.op === "delete" ? "take" : r?.op === "set" && r.value && !r.value.reclaimed && Number(r.value.leaseUntil) > 0 ? "renew" : "other"; } catch { return "other"; } };
   const store = {
     ...st,
+    // While armed, no write to a channel's record lands (a credit included).
+    async update(key, fn, opts) { if (faults.failChannel) throw new Error("store unreachable"); return st.update(key, fn, opts); },
     holds: {
       ...st.holds,
       async update(id, fn) {
@@ -1048,6 +1166,90 @@ function stepFaultStore(st) {
   return { store, faults };
 }
 const OWED_VERDICT = { forgiven: false, spent: false, row: { priceUsd: 0.01, network: "tempo" } };
+
+await test("a hung-up call whose hold a sweep took but could not credit: the recorder that decides the decline books it, once", async () => {
+  // "taken": the recorder's keep finds the hold taken; "reclaimed": a renewal saw it taken first.
+  for (const branch of ["taken", "reclaimed"]) {
+    const f = stepFaultStore(freshStore());
+    const owed = [];
+    const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 4000, hangupAt: "end", hangup: () => ({ ...OWED_VERDICT, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }) }) } });
+    const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+    const id = a.payload.channelId.toLowerCase();
+    await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+    f.faults.blockRenew = true;
+    await hangUpOn(s);
+    const [h] = await f.store.holds.list();
+    assert.ok(h, `${branch}: the hung-up call's hold is listed`);
+    // Its spend settles on chain: the channel can no longer take it back.
+    assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+    await new Promise((r) => setTimeout(r, 1100));
+    // The sweep takes the lapsed hold; its credit does not land.
+    const sweepOwed = [];
+    f.faults.failChannel = true;
+    let pass;
+    try { pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => sweepOwed.push({ tx: row.tx, how }) }); } finally { f.faults.failChannel = false; }
+    assert.equal(pass.holdsReturned, 0, `${branch}: the sweep's credit did not land`);
+    assert.equal((await f.store.holds.list())[0]?.reclaimed > 0, true, `${branch}: the hold is marked taken`);
+    if (branch === "reclaimed") { f.faults.blockRenew = false; await new Promise((r) => setTimeout(r, 700)); }
+    await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+    const first = s.app.hangups[0].decision;
+    assert.equal(Boolean(first.deferred), branch === "taken", `${branch}: decided on that branch`);
+    const d = first.decided ? await first.decided : first;
+    assert.equal(d.row, undefined, `${branch}: no hang-up owed row`);
+    assert.equal(await d.outcome, "declined", `${branch}: the recorder decides the decline`);
+    f.faults.blockRenew = false;
+    assert.deepEqual(owed, [{ tx: `mpp-session-credit:${h.id}`, how: "declined" }], `${branch}: booked once by the ask that decided it`);
+    // The sweep's next pass reads the decision back and books nothing more.
+    await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+    pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => sweepOwed.push({ tx: row.tx, how }), now: Date.now() + 120_000 });
+    assert.deepEqual(sweepOwed, [], `${branch}: no second owed row`);
+    assert.equal((await channelOf(s, id)).spent, U(0.02), `${branch}: nothing credited`);
+    await s.app.close();
+  }
+});
+
+await test("a sweep that declines a lapsed hold first: the call that then ends 200 is charged once and owed nothing; one that ends 500 is owed once", async () => {
+  for (const route of ["slow", "slowfail"]) {
+    const f = stepFaultStore(freshStore());
+    const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 3000 } });
+    const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+    const id = a.payload.channelId.toLowerCase();
+    await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+    const unrecovered = sessions.mppSessionStatus({ full: true }).unrecovered;
+    // The serving process stops renewing while the route runs on.
+    f.faults.blockRenew = true;
+    const running = s.buyer.pay(`${s.app.base}/api/${route}`);
+    await waitUntil(async () => (await f.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+    const [h] = await f.store.holds.list();
+    // Its spend settles on chain: the channel can no longer take it back.
+    assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+    await new Promise((r) => setTimeout(r, 1100));
+    const owed = [];
+    const onCreditRefused = (row, how) => owed.push({ tx: row.tx, how });
+    let pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused });
+    assert.equal(pass.holdsReturned, 0, `${route}: declined, and left listed while its call may answer`);
+    assert.deepEqual(owed, [], `${route}: not booked by the sweep`);
+    const done = await running;
+    f.faults.blockRenew = false;
+    assert.equal(done.res.status, route === "slow" ? 200 : 500);
+    await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+    const entry = (await f.store.get(id)).a402GiveBacks[h.id];
+    if (route === "slow") {
+      assert.ok(entry.served > 0 && !(entry.booked > 0), "the 200 marks the decline served");
+      assert.deepEqual(s.refused, [], "the served call is owed nothing");
+      assert.equal(sessions.mppSessionStatus({ full: true }).unrecovered, unrecovered, "and is not counted unrecovered");
+    } else {
+      assert.ok(entry.booked > 0 && !(entry.served > 0));
+      assert.deepEqual(s.refused.map((r) => [r.row.tx, r.how]), [[`mpp-session-credit:${h.id}`, "declined"]], "the 500 is owed once");
+    }
+    assert.equal((await channelOf(s, id)).spent, U(0.02), `${route}: the channel kept the price`);
+    // No later pass books it either.
+    pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused, now: Date.now() + 26 * 3_600_000 });
+    assert.deepEqual(owed, []);
+    assert.equal(s.refused.length, route === "slow" ? 0 : 1);
+    await s.app.close();
+  }
+});
 
 await test("a buyer gone before the first byte whose route outlives the stale age: the recorder at the answer's end decides once, the sweep gives nothing back", async () => {
   let verdict = OWED_VERDICT;
@@ -1218,6 +1420,8 @@ await test("a lost acknowledgement the gate cannot read back is given back by th
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  // The kept call's record leaves after its response ends: wait for it.
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
   f.faults.loseAck = true;
   f.faults.failAcceptRead = true;
   const lost = await s.buyer.pay(`${s.app.base}/api/ok`);
@@ -1244,6 +1448,7 @@ await test("a restart between the acceptance and the hold: the sweep of the next
   const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { hangup: () => null } });
   const a = await s.buyer.pay(`${s.app.base}/api/ok`);
   const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
   f.faults.hangHold = true; // the process stops here, as far as the call knows
   const c = await s.buyer.credentialFor(`${s.app.base}/api/ok`);
   await s.buyer.send(`${s.app.base}/api/ok`, c.credential, { signal: AbortSignal.timeout(400) }).catch(() => null);
@@ -1255,6 +1460,267 @@ await test("a restart between the acceptance and the hold: the sweep of the next
   assert.equal(pass.acceptsReturned, 1);
   assert.equal((await channelOf(s, id)).spent, U(0.01));
   assert.equal(s.app.served.length, 1, "nothing ran for the call that stopped");
+  await s.app.close();
+});
+
+await test("a give-back whose record could not be removed is never credited again, even once the channel's credit marker has expired", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  // The give-back lands; its record cannot leave the books.
+  f.faults.failAcceptRemove = true;
+  let pass;
+  try { pass = await sessions.runMppSessionSweep({ log: () => {} }); } finally { f.faults.failAcceptRemove = false; }
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back");
+  const [left] = await acceptsOf(f.store, id);
+  assert.ok(left && left.returned === "credited", "the record carries its decided give-back");
+  // The channel's credit marker expires (a day on): only the record can say it was given back.
+  await f.store.update(id.toLowerCase(), (cur) => ({ op: "set", value: { ...cur, idempotencyMarkers: {} }, result: true }));
+  sessions.__resetMppSessionsForTests();
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0, "not reported again");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once");
+  assert.deepEqual(await acceptsOf(f.store, id), [], "and the record leaves");
+  assert.equal(await sessions.reconcileMppSessionAcceptance(left.id), "missing");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  // CONTROL: a record never given back is still given back on its age.
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  await s.app.close();
+});
+
+await test("a give-back whose decided mark and removal both fail: the next pass finds the channel's decision, credits nothing more and books no second owed row", async () => {
+  // Both outcomes: one the channel takes back (credited), one it cannot (declined: owed).
+  for (const outcome of ["credited", "declined"]) {
+    const f = faultyStore(freshStore());
+    const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+    const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+    const id = a.payload.channelId.toLowerCase();
+    await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+    f.faults.loseAck = true;
+    f.faults.failAcceptRead = true;
+    assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+    assert.equal((await channelOf(s, id)).spent, U(0.02));
+    // Declined: the lost voucher's spend settles on chain first, so the channel cannot take it back.
+    if (outcome === "declined") assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+    await new Promise((r) => setTimeout(r, 1100));
+    const owed = [];
+    const onCreditRefused = (row, how) => owed.push({ tx: row.tx, how });
+    f.faults.failReturnedMark = true;
+    f.faults.failAcceptRemove = true;
+    let pass;
+    try { pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused }); } finally { f.faults.failReturnedMark = false; f.faults.failAcceptRemove = false; }
+    assert.equal(pass.acceptsReturned, 1, `${outcome}: given back once`);
+    const want = outcome === "credited" ? U(0.01) : U(0.02);
+    assert.equal((await channelOf(s, id)).spent, want);
+    const [left] = await acceptsOf(f.store, id);
+    assert.ok(left && !left.returned && left.returning, `${outcome}: the record is left claimed, its decision unmarked`);
+    assert.equal(owed.length, outcome === "declined" ? 1 : 0, `${outcome}: owed once at most`);
+    // A day on: the channel's own credit marker has expired.
+    await f.store.update(id, (cur) => ({ op: "set", value: { ...cur, idempotencyMarkers: {} }, result: true }));
+    sessions.__resetMppSessionsForTests();
+    for (let i = 0; i < 2; i++) {
+      pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused });
+      assert.equal(pass.acceptsReturned, 0, `${outcome}: not given back again`);
+    }
+    assert.equal(await sessions.reconcileMppSessionAcceptance(left.id, { onCreditRefused }), "missing", `${outcome}: the record left the books`);
+    assert.equal((await channelOf(s, id)).spent, want, `${outcome}: one credit, whatever the marker`);
+    assert.deepEqual(await acceptsOf(f.store, id), []);
+    assert.equal(owed.length, outcome === "declined" ? 1 : 0, `${outcome}: no second owed row`);
+    assert.equal(new Set(owed.map((o) => o.tx)).size, owed.length);
+    await s.app.close();
+  }
+});
+
+await test("a decision whose removal never landed outlives any number of newer give-backs; only settled ones age out, and none is credited twice", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  await new Promise((r) => setTimeout(r, 1100));
+  // Decided, and its mark and removal both fail: unsettled.
+  f.faults.failReturnedMark = true;
+  f.faults.failAcceptRemove = true;
+  let pass;
+  try { pass = await sessions.runMppSessionSweep({ log: () => {} }); } finally { f.faults.failReturnedMark = false; f.faults.failAcceptRemove = false; }
+  assert.equal(pass.acceptsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  const [left] = await acceptsOf(f.store, id);
+  const book = async () => (await f.store.get(id)).a402GiveBacks || {};
+  assert.ok((await book())[left.id] && !((await book())[left.id].settledAt > 0), "its decision is on the channel, unsettled");
+  // Far past the cap a payer could once fill: 2100 newer give-backs, settled
+  // long ago, and 2100 settled just now, on the channel's own record.
+  const old = Date.now() - 3 * 86_400_000;
+  await f.store.update(id, (cur) => {
+    const g = { ...(cur.a402GiveBacks || {}) };
+    for (let i = 0; i < 2100; i++) g[`aged-${i}`] = { outcome: "credited", at: old + i, settledAt: old + i };
+    for (let i = 0; i < 2100; i++) g[`fresh-${i}`] = { outcome: "credited", at: Date.now(), settledAt: Date.now() };
+    return { op: "set", value: { ...cur, a402GiveBacks: g }, result: true };
+  });
+  // The channel's credit markers expire before the unsettled one is asked again.
+  await f.store.update(id, (cur) => ({ op: "set", value: { ...cur, idempotencyMarkers: {} }, result: true }));
+  // The unsettled one's mark and removal keep failing from here.
+  f.faults.failReturnedMark = new Set([left.id]);
+  f.faults.failAcceptRemove = new Set([left.id]);
+  // A newer give-back writes the record (and prunes it): a lost voucher given
+  // back, in the same pass that asks for the unsettled one again.
+  sessions.__resetMppSessionsForTests(); // past the store fault's hold on the offer
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  await new Promise((r) => setTimeout(r, 1100));
+  sessions.__resetMppSessionsForTests();
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1, "the newer one is given back; the unsettled one is not given back again");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "one credit each, whatever the count or the markers");
+  const g = await book();
+  assert.ok(g[left.id], "the unsettled decision stays, past 4200 newer ones");
+  assert.equal(Object.keys(g).filter((k) => k.startsWith("aged-")).length, 0, "settled entries past their keep age leave");
+  assert.equal(Object.keys(g).filter((k) => k.startsWith("fresh-")).length, 2100, "settled entries inside it stay");
+  const newer = Object.keys(g).filter((k) => k !== left.id && !k.startsWith("aged-") && !k.startsWith("fresh-"));
+  assert.equal(newer.length, 1);
+  assert.ok(g[newer[0]].settledAt > 0, "a give-back whose record and hold left is settled");
+  assert.ok(!((g[left.id].settledAt) > 0), "still unsettled: its record is still on the books");
+  // Passes after the prune ask for it again: its decision is still read.
+  for (let i = 0; i < 2; i++) {
+    pass = await sessions.runMppSessionSweep({ log: () => {} });
+    assert.equal(pass.acceptsReturned, 0, "not given back again");
+  }
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "one credit each, whatever the count");
+  assert.equal((await acceptsOf(f.store, id)).length, 1);
+  // The store recovers: the record leaves and the decision settles.
+  f.faults.failReturnedMark = false;
+  f.faults.failAcceptRemove = false;
+  pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 0);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.deepEqual(await acceptsOf(f.store, id), []);
+  assert.ok((await book())[left.id].settledAt > 0, "and once its record left, it settles");
+  await s.app.close();
+});
+
+await test("a call never asks for its own credit past a decision's keep age, and a sweep never credits a hold whose record left with no recorded decision", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  const before = sessions.mppSessionStatus({ full: true }).unrecovered;
+  // A request object older than a day: left to the sweep.
+  const ancient = { channelId: id, callId: `ancient-${randomUUID()}`, amountAtomic: U(0.01), startedAt: Date.now() - 2 * 86_400_000 };
+  assert.equal(await sessions.creditMppSessionCall(ancient), "unknown");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "nothing credited");
+  // CONTROL: a young one is credited.
+  const young = { channelId: id, callId: `young-${randomUUID()}`, amountAtomic: U(0.01), startedAt: Date.now() };
+  assert.equal(await sessions.creditMppSessionCall(young), "credited");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  // Holds with no acceptance record, for calls accepted two days ago.
+  const twoDays = Date.now() - 2 * 86_400_000;
+  const known = `known-${randomUUID()}`, unknown = `unknown-${randomUUID()}`;
+  await s.store.update(id, (cur) => ({ op: "set", value: { ...cur, a402GiveBacks: { ...(cur.a402GiveBacks || {}), [known]: { outcome: "credited", at: twoDays } } }, result: true }));
+  for (const h of [known, unknown]) await s.store.holds.add(h, { channel: id, amount: String(U(0.01)), at: Date.now() - 5_000, acceptedAt: twoDays, owner: "gone", leaseUntil: 0 });
+  const owed = [];
+  const pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row) => owed.push(row) });
+  assert.equal(pass.holdsReturned, 0, "neither is credited");
+  assert.deepEqual(await s.store.holds.list(), [], "both are listed off");
+  assert.deepEqual(owed, []);
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  assert.equal(sessions.mppSessionStatus({ full: true }).unrecovered, before + 2, "the old request and the hold with no recorded decision are named");
+  await s.app.close();
+});
+
+await test("a record a late hold marked running is the hold's to decide: a give-back leaves it alone until the mark is older than a hold can be young", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  f.faults.loseAck = true;
+  f.faults.failAcceptRead = true;
+  assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
+  const [rec] = await acceptsOf(f.store, id);
+  await f.store.accepts.update(rec.id, (cur) => ({ op: "set", value: { ...cur, running: Date.now() }, result: true }));
+  assert.equal(await sessions.reconcileMppSessionAcceptance(rec.id), "running");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "nothing given back");
+  // CONTROL: once the mark is older than the stale age, it is given back.
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal(await sessions.reconcileMppSessionAcceptance(rec.id), "credited");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  await s.app.close();
+});
+
+await test("a hold written after half the stale age marks its record running before its call runs; a quicker one does not need to", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  let release;
+  f.faults.holdGate = new Promise((r) => { release = r; });
+  const slow = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 1, { deadlineMs: 15_000 });
+  await new Promise((r) => setTimeout(r, 600));
+  release();
+  await waitUntil(() => s.app.served.length === 2, { deadlineMs: 15_000 });
+  const [rec] = await acceptsOf(f.store, id);
+  assert.ok(rec && rec.running > 0, "marked running before the route ran");
+  assert.equal((await slow).res.status, 200);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "charged once");
+  // CONTROL: an unstalled call runs without the mark.
+  const quick = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(() => s.app.served.length === 3, { deadlineMs: 15_000 });
+  const [q] = await acceptsOf(f.store, id);
+  assert.ok(q && !(q.running > 0));
+  assert.equal((await quick).res.status, 200);
+  await s.app.close();
+});
+
+await test("a process that stalls past the stale age between the acceptance and its hold: the sweep gives it back, and the stalled call runs nothing and charges nothing", async () => {
+  const f = faultyStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId;
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
+  let release;
+  f.faults.holdGate = new Promise((r) => { release = r; });
+  const late = s.buyer.pay(`${s.app.base}/api/ok`);
+  await waitUntil(async () => (await acceptsOf(f.store, id)).length === 1, { deadlineMs: 15_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.acceptsReturned, 1, "no hold names it: the sweep gives it back");
+  assert.equal((await channelOf(s, id)).spent, U(0.01));
+  release();
+  const done = await late;
+  assert.equal(done.res.status, 503, "the stalled call finds its acceptance given back");
+  assert.equal(s.app.served.length, 1, "and runs nothing");
+  assert.deepEqual(await f.store.holds.list(), [], "its late hold leaves the books");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "charged nothing");
+  assert.deepEqual(await acceptsOf(f.store, id), []);
+  // CONTROL: the buyer's next call pays and runs.
+  sessions.__resetMppSessionsForTests();
+  const next = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(next.res.status, 200);
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
   await s.app.close();
 });
 
@@ -1270,6 +1736,7 @@ await test("two replicas: both sweeps reach one stale record, the channel takes 
   try {
     const a = await s.buyer.pay(`${s.app.base}/api/ok`);
     const id = a.payload.channelId;
+    await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
     f.faults.loseAck = true;
     f.faults.failAcceptRead = true;
     assert.equal((await s.buyer.pay(`${s.app.base}/api/ok`)).res.status, 503);
@@ -1279,9 +1746,10 @@ await test("two replicas: both sweeps reach one stale record, the channel takes 
     const slow = s.buyer.pay(`${s.app.base}/api/slow`);
     await new Promise((r) => setTimeout(r, 300));
     const [p1, p2] = await Promise.all([sessions.runMppSessionSweep({ log: () => {} }), replica.runMppSessionSweep({ log: () => {} })]);
-    assert.equal(p1.acceptsReturned + p2.acceptsReturned >= 1, true);
+    assert.equal(p1.acceptsReturned + p2.acceptsReturned, 1, "both reach it; one reports the give-back");
     assert.equal((await slow).res.status, 200, "the running call ends 200");
-    await new Promise((r) => setTimeout(r, 200));
+    // The running call's record leaves after its response ends: wait for it.
+    await waitUntil(async () => (await acceptsOf(f.store, id)).length === 0, { deadlineMs: 15_000 });
     assert.equal((await channelOf(s, id)).spent, U(0.02), "the lost one given back once, the running one kept");
     assert.deepEqual(await acceptsOf(f.store, id), []);
   } finally { replica.__resetMppSessionsForTests(); replica.__setMppSessionStoreForTests(null); }
@@ -1323,7 +1791,9 @@ await test("red team: forged, altered and replayed acceptance records, and concu
     sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id), sessions.reconcileMppSessionAcceptance(recs[0].id),
     sessions.runMppSessionSweep({ log: () => {} }), sessions.runMppSessionSweep({ log: () => {} }),
   ]);
-  assert.ok(outs.slice(0, 3).every((o) => ["credited", "missing"].includes(o)), JSON.stringify(outs.slice(0, 3)));
+  assert.ok(outs.slice(0, 3).every((o) => ["credited", "missing", "returned"].includes(o)), JSON.stringify(outs.slice(0, 3)));
+  // One asker reports the give-back: the outcome is written once on the record.
+  assert.equal(outs.slice(0, 3).filter((o) => o === "credited").length + outs[3].acceptsReturned + outs[4].acceptsReturned, 1, "one give-back reported");
   assert.equal((await channelOf(s, id)).spent, U(0.02), "six askers, one credit");
   // The same record put back (a replayed row): its credit key is spent, so nothing moves.
   await f.store.accepts.add(recs[0].id, { channel: recs[0].channel, amount: recs[0].amount, at: recs[0].at, mac: recs[0].mac });
@@ -1528,6 +1998,533 @@ await test("the operator's low word reads its fee token, never the session curre
   await sessions.runMppSessionSweep({ log: () => {} });
   assert.deepEqual(sessions.mppSessionStatus({ full: true }).reasons, ["operator-low"], "...and with that preference, PathUSD alone does not keep it quiet");
   await s.app.close();
+});
+
+// ---------------------------------------------------------------------------
+// One outcome per credit attempt, one helper that decides the hold
+// (decideHold), the channel's credit-marker room, and a sweep that answers
+// close requests before its books and walks them on a time budget.
+// ---------------------------------------------------------------------------
+// The marker room (src/mpp-sessions.js): a content call is accepted only
+// while its channel's live credit markers plus its holds in flight are under
+// ACCEPT_MARKER_LIMIT (CREDIT_MARKER_CAP there), and a credit is refused past
+// CREDIT_MARKER_MAX (the cap plus the recharge slack).
+const ACCEPT_MARKER_LIMIT = 1024, CREDIT_MARKER_MAX = 1024 + 64;
+// A channel holding `n` live credit markers, as `n` give-backs in a day leave it.
+async function fillMarkers(st, id, n) {
+  const exp = Date.now() + 86_400_000;
+  await st.update(String(id).toLowerCase(), (cur) => {
+    const m = {};
+    for (let i = 0; i < n; i++) m[`credit:filler-${i}`] = { amount: 1n, expiresAt: exp, outcome: "credited" };
+    return { op: "set", value: { ...cur, idempotencyMarkers: m }, result: true };
+  });
+}
+// A kept 200 gives its room back after its hold leaves: keepHold takes the
+// hold, then removes the record, then the channel's entry, all after the
+// answer. A check of the room waits for that last step, not for the hold
+// list alone: until every entry left is one a hold still accounts for.
+async function keepsReleased(s, id) {
+  const done = await waitUntil(async () => {
+    const holds = new Set((await s.store.holds.list()).map((h) => h.id));
+    return Object.keys((await channelOf(s, id))?.a402Held || {}).every((k) => holds.has(k));
+  }, { deadlineMs: 15_000 });
+  assert.ok(done, "every kept call gave its room back");
+}
+// A store that counts the channel writes a credit makes and can refuse the
+// first write that newly sets a decline mark (`faults.failMark`: "booking"
+// or "booked"), as a store write may fail.
+function markFaultStore(st) {
+  const faults = { failMark: null, creditSteps: 0 };
+  const store = {
+    ...st,
+    async update(key, fn, opts) {
+      return st.update(key, (cur) => {
+        const change = fn(cur);
+        const before = cur?.a402GiveBacks || {};
+        const after = change?.op === "set" ? change.value?.a402GiveBacks || {} : {};
+        const mark = faults.failMark;
+        if (mark && Object.entries(after).some(([k, v]) => v?.[mark] && !before[k]?.[mark])) { faults.failMark = null; throw new Error("store write failed"); }
+        if (change?.result === "capacity" || (change?.op === "set" && Object.keys(change.value?.idempotencyMarkers || {}).length > Object.keys(cur?.idempotencyMarkers || {}).length)) faults.creditSteps++;
+        return change;
+      }, opts);
+    },
+  };
+  return { store, faults };
+}
+
+await test("a channel with no room to give a call back refuses the next call before anything is held; the offer and the status word are untouched", async () => {
+  const s = await scene();
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(a.res.status, 200);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
+  // CONTROL: one marker under the room, a call is accepted and served.
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 1);
+  const c = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(c.res.status, 200, "under the room: served");
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT);
+  const runs = s.app.served.length;
+  const r = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(r.payload?.channelId?.toLowerCase(), id, "the voucher is on the full channel");
+  assert.equal(r.res.status, 402, "answered as an over-limit session: the route's own 402");
+  assert.equal(s.app.served.length, runs, "nothing ran");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "nothing was accepted or held");
+  assert.deepEqual(await s.store.holds.list(), []);
+  assert.deepEqual(await acceptsOf(s.store, id), []);
+  assert.equal(sessions.mppSessionsOffered(), true, "the session offer stays up for every other buyer");
+  assert.equal(sessions.mppSessionStatus().status, "ok", "the status word does not move");
+  await s.app.close();
+});
+
+await test("a give-back the channel has no marker room for is the capacity outcome: asked once, never a store fault, booked owed once", async () => {
+  // At the gate: a call that ends 500 while its channel filled up.
+  const f = markFaultStore(freshStore());
+  const s = await scene({ store: f.store, app: { slowMs: 1500 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const p = s.buyer.pay(`${s.app.base}/api/slowfail`);
+  await waitUntil(async () => (await f.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+  const [h] = await f.store.holds.list();
+  await fillMarkers(f.store, id, CREDIT_MARKER_MAX);
+  f.faults.creditSteps = 0;
+  assert.equal((await p).res.status, 500);
+  await waitUntil(() => s.refused.length === 1, { deadlineMs: 15_000 });
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  assert.deepEqual(s.refused.map((x) => [x.row.tx, x.how]), [[`mpp-session-credit:${h.id}`, "capacity"]], "not served: owed once");
+  assert.equal(f.faults.creditSteps, 1, "one credit attempt, no retries");
+  assert.equal((await channelOf(s, id)).a402GiveBacks[h.id].outcome, "capacity", "the refusal is written on the channel");
+  assert.equal((await channelOf(s, id)).spent, U(0.02), "the channel kept the price; the row gives it back");
+  assert.equal(sessions.mppSessionsOffered(), true, "no offer pause");
+  assert.equal(sessions.mppSessionStatus().status, "ok", "no store fault");
+  // Asked again under the same key: the recorded refusal, nothing more.
+  assert.equal(await sessions.creditMppSessionCall({ channelId: id, callId: h.id, amountAtomic: U(0.01) }), "capacity");
+  await s.app.close();
+  // In the sweep: a stale hold of a stopped process on a full channel.
+  const s2 = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const b = await s2.buyer.pay(`${s2.app.base}/api/ok`);
+  const id2 = b.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s2.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await fillMarkers(s2.store, id2, CREDIT_MARKER_MAX);
+  const stale = `stale-${randomUUID()}`;
+  await s2.store.holds.add(stale, { channel: id2, amount: String(U(0.01)), at: Date.now() - 5_000, owner: "a-process-gone", leaseUntil: 0 });
+  const owed = [];
+  const onCreditRefused = (row, how) => owed.push({ tx: row.tx, how });
+  const t0 = Date.now();
+  let pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused });
+  assert.ok(Date.now() - t0 < 2_000, "no retries and no back-off on a full channel");
+  assert.equal(pass.holdsLeft, 1, "its call may still answer 200: it waits");
+  assert.deepEqual(owed, []);
+  assert.equal(sessions.mppSessionStatus().status, "ok");
+  const later = Date.now() + 26 * 3_600_000;
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused, now: later });
+  assert.deepEqual(owed, [{ tx: `mpp-session-credit:${stale}`, how: "capacity" }], "booked once no answer can still come");
+  assert.deepEqual(await s2.store.holds.list(), []);
+  await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused, now: later });
+  assert.equal(owed.length, 1);
+  assert.equal((await channelOf(s2, id2)).spent, U(0.01), "never credited");
+  await s2.app.close();
+});
+
+await test("a forgiven hang-up whose credit the store did not answer books nothing and leaves its hold: the sweep gives it back once, and nothing is owed", async () => {
+  const f = stepFaultStore(freshStore());
+  const refusals = [], credited = [];
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500, hangupAt: "end", hangup: () => ({ forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" }, onCredited: () => credited.push(1), onCreditRefused: (row, how) => refusals.push({ tx: row.tx, how }) }) } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await hangUpOn(s);
+  f.faults.failChannel = true;
+  await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+  assert.equal(await s.app.hangups[0].decision.outcome, "unknown");
+  f.faults.failChannel = false;
+  assert.deepEqual(refusals, [], "an unknown outcome books nothing");
+  assert.equal((await f.store.holds.list()).length, 1, "the hold is left to the sweep");
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  await new Promise((r) => setTimeout(r, 1100));
+  const owed = [];
+  let pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }) });
+  assert.equal(pass.holdsReturned, 1);
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once");
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }), now: Date.now() + 26 * 3_600_000 });
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "and only once");
+  assert.deepEqual(owed, []);
+  assert.deepEqual(refusals, [], "owed nothing: it was given back");
+  assert.deepEqual(await f.store.holds.list(), []);
+  await s.app.close();
+});
+
+await test("a refusal whose booking mark does not land keeps its hold until a later ask books it: owed once, under one evidence", async () => {
+  for (const which of ["booking", "booked"]) {
+    const f = markFaultStore(freshStore());
+    const refusals = [];
+    const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 1500, hangupAt: "end", hangup: () => ({ forgiven: true, spent: true, row: { priceUsd: 0.01, network: "tempo" }, onCreditRefused: (row, how) => refusals.push({ tx: row.tx, how }) }) } });
+    const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+    const id = a.payload.channelId.toLowerCase();
+    await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+    await hangUpOn(s);
+    const [h] = await f.store.holds.list();
+    // The abandoned call's spend settles before its recorder decides.
+    assert.equal(await sessions.settleMppSessionChannel(id), "settled");
+    f.faults.failMark = which;
+    await waitUntil(() => s.app.hangups.length === 1, { deadlineMs: 15_000 });
+    assert.equal(await s.app.hangups[0].decision.outcome, "declined");
+    assert.equal(f.faults.failMark, null, `${which}: the one fault fired`);
+    assert.deepEqual((await f.store.holds.list()).map((x) => x.id), [h.id], `${which}: the hold stays listed`);
+    assert.equal(refusals.length, which === "booking" ? 0 : 1, `${which}: booked only past its claim`);
+    const owed = [];
+    for (const skewH of [2, 26, 50]) await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }), now: Date.now() + skewH * 3_600_000 });
+    const all = [...refusals, ...owed];
+    assert.ok(all.length >= 1, `${which}: booked`);
+    assert.deepEqual([...new Set(all.map((x) => x.tx))], [`mpp-session-credit:${h.id}`], `${which}: one evidence, so one ledger row`);
+    assert.deepEqual(await f.store.holds.list(), [], `${which}: decided`);
+    assert.ok((await channelOf(s, id)).a402GiveBacks[h.id].booked > 0);
+    const n = all.length;
+    await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: (row, how) => owed.push({ tx: row.tx, how }), now: Date.now() + 80 * 3_600_000 });
+    assert.equal(refusals.length + owed.length, n, `${which}: never booked again once marked`);
+    await s.app.close();
+  }
+});
+
+await test("a sweep answers close requests before its books, and walks the books a page at a time on a time budget, resuming where it stopped", async () => {
+  let t = Math.floor(Date.now() / 1000);
+  const base = freshStore();
+  const events = [];
+  const failRemove = new Set();
+  const store = {
+    ...base,
+    open: { ...base.open, async list(o) { events.push("supervise"); return base.open.list(o); } },
+    accepts: { ...base.accepts, async get(id) { events.push(`hold:${id}`); await new Promise((r) => setTimeout(r, 40)); return base.accepts.get(id); } },
+    // Decided holds stay listed (their removal never lands), so every pass
+    // walks the same list and a walk that does not resume is seen.
+    holds: { ...base.holds, async remove(id) { if (failRemove.has(id)) throw new Error("store unreachable"); return base.holds.remove(id); } },
+  };
+  const s = await scene({ store, now: () => t, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await base.holds.list()).length === 0, { deadlineMs: 15_000 });
+  // Twelve holds whose calls were kept (served): each costs the walk one record read.
+  const ids = Array.from({ length: 12 }, (_, i) => `kept-${String(i).padStart(2, "0")}-${randomUUID()}`).sort();
+  for (const h of ids) {
+    await base.accepts.add(h, { channel: id, amount: String(U(0.01)), at: Date.now() - 5_000, kept: Date.now() });
+    await base.holds.add(h, { channel: id, amount: String(U(0.01)), at: Date.now() - 5_000, owner: "a-process-gone", leaseUntil: 0 });
+    failRemove.add(h);
+  }
+  // The payer asks to close: the escrow's grace starts now.
+  await Session.Precompile.Chain.requestCloseOnChain(clientOn(s.chain)(s.buyer.account), (await channelOf(s, id)).descriptor, sessions.SESSION_ESCROW, { account: s.buyer.account });
+  sessions.__setMppSessionSweepBudgetForTests(150);
+  sessions.__setMppSessionSweepPageForTests(5);
+  t += 60;
+  events.length = 0;
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(events[0], "supervise", "close supervision runs before the books");
+  assert.equal(pass.closed, 1, "the close is answered in this pass");
+  assert.equal(pass.booksComplete, false, "the books stopped at the budget");
+  const seen = () => events.filter((e) => e.startsWith("hold:")).map((e) => e.slice(5));
+  const first = seen();
+  assert.ok(first.length >= 1 && first.length < ids.length, `a part of the walk (${first.length})`);
+  // The walk resumes where it stopped, in id order, until it has seen every hold once.
+  const order = [...first];
+  for (let i = 0; i < 20 && order.length < ids.length; i++) {
+    events.length = 0;
+    await sessions.runMppSessionSweep({ log: () => {} });
+    pushAll(order, seen());
+  }
+  assert.deepEqual(order.slice(0, ids.length), ids, "every hold reached once, in order, across passes");
+  sessions.__setMppSessionSweepBudgetForTests(null);
+  sessions.__setMppSessionSweepPageForTests(null);
+  for (const h of ids) { failRemove.delete(h); await base.holds.remove(h); await base.accepts.remove(h); }
+  await s.app.close();
+});
+
+await test("a stale acceptance record whose hold lies past any one page of the hold list is never given back while that call runs", async () => {
+  const { createHmac } = await import("node:crypto");
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const old = Date.now() - 5_000;
+  const record = (rid) => s.store.accepts.add(rid, { channel: id, amount: "10000", at: old, mac: createHmac("sha256", SECRET).update(`a402-mpp-session-accept\n${rid}\n${id}\n10000\n${old}`).digest("hex") });
+  // Six calls still running (their leases live), listed past the first page.
+  const running = Array.from({ length: 6 }, (_, i) => `running-${i}-${randomUUID()}`);
+  for (const rid of running) {
+    await record(rid);
+    await s.store.holds.add(rid, { channel: id, amount: "10000", at: old, owner: "a-live-process", leaseUntil: Date.now() + 3_600_000 });
+  }
+  // CONTROL: one record no hold accounts for is given back.
+  const lost = `lost-${randomUUID()}`;
+  await record(lost);
+  sessions.__setMppSessionSweepPageForTests(2);
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  sessions.__setMppSessionSweepPageForTests(null);
+  assert.equal(pass.acceptsReturned, 1, "only the record no hold accounts for");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "given back once: the lost one");
+  assert.deepEqual((await s.store.accepts.list()).map((r) => r.id).sort(), [...running].sort(), "every running call's record stays");
+  for (const rid of running) { await s.store.holds.remove(rid); await s.store.accepts.remove(rid); }
+  await s.app.close();
+});
+
+await test("holds in flight count against the channel's give-back room in the acceptance's own step: concurrent calls past it are refused, and every one accepted is given back", async () => {
+  const s = await scene({ app: { slowMs: 1500 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [], "a kept 200 gave its room back");
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 4);
+  // Ten vouchers in order, each sent once the one before was decided at the gate.
+  const challenge = s.buyer.sessionChallengeOf(await fetch(`${s.app.base}/api/slowfail`));
+  const sent = [];
+  for (let i = 0; i < 10; i++) {
+    const credential = await s.buyer.method.createCredential({ challenge, context: {} });
+    const runs = s.app.served.length;
+    let done = false;
+    const p = s.buyer.send(`${s.app.base}/api/slowfail`, credential).then(async (r) => { await r.arrayBuffer(); done = true; return r.status; });
+    sent.push(p);
+    await waitUntil(() => s.app.served.length > runs || done, { deadlineMs: 15_000 });
+  }
+  const statuses = await Promise.all(sent);
+  assert.equal(statuses.filter((x) => x === 500).length, 4, `exactly the room's four ran (${statuses})`);
+  assert.equal(statuses.filter((x) => x === 402).length, 6, "the rest were refused before acceptance");
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const ch = await channelOf(s, id);
+  assert.deepEqual(s.refused, [], "no give-back read capacity: nothing owed");
+  assert.equal(Object.values(ch.a402GiveBacks || {}).filter((g) => g.outcome === "credited").length, 4, "all four given back");
+  assert.equal(ch.spent, U(0.01), "only the kept call stays charged");
+  assert.deepEqual(Object.keys(ch.a402Held || {}), [], "every hold's room was traded for its marker");
+  assert.equal(sessions.mppSessionStatus().status, "ok");
+  await s.app.close();
+});
+
+await test("a hold-in-flight entry a stopped process left is recounted by the sweep, so the channel is never held short of room; a running call's entry stays", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
+  await fillMarkers(s.store, id, ACCEPT_MARKER_LIMIT - 2);
+  const ghost = `ghost-${randomUUID()}`, live = `live-${randomUUID()}`;
+  const old = Date.now() - 5_000;
+  await s.store.update(id, (cur) => ({ op: "set", value: { ...cur, a402Held: { [ghost]: old, [live]: old } }, result: true }));
+  await s.store.holds.add(live, { channel: id, amount: "10000", at: old, owner: "a-live-process", leaseUntil: Date.now() + 3_600_000 });
+  const before = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(before.res.status, 402, "no room while the stopped call's entry stands");
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live], "the ended call's entry left; the running call's stayed");
+  const after = await s.buyer.pay(`${s.app.base}/api/ok`);
+  assert.equal(after.res.status, 200, "room again");
+  await waitUntil(async () => (await s.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+  await keepsReleased(s, id);
+  assert.deepEqual(Object.keys((await channelOf(s, id)).a402Held || {}), [live], "the kept call gave its room back; the running call's entry stays");
+  await s.store.holds.remove(live);
+  await s.app.close();
+});
+
+await test("the sweep supervises every open channel, the open list read in full a page at a time", async () => {
+  const s = await scene();
+  for (let i = 0; i < 5; i++) { const b = makeBuyer(s.chain); const r = await b.pay(`${s.app.base}/api/ok`); assert.equal(r.res.status, 200); }
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  sessions.__setMppSessionSweepPageForTests(2);
+  const pass = await sessions.runMppSessionSweep({ log: () => {} });
+  sessions.__setMppSessionSweepPageForTests(null);
+  assert.equal(pass.supervised, 6, "past the first page");
+  await s.app.close();
+});
+
+await test("a 200 whose credit the store did not answer after a sweep took its hold: the hold stays, marked served, and the sweep decides it as served", async () => {
+  const f = stepFaultStore(freshStore());
+  const s = await scene({ store: f.store, envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" }, app: { slowMs: 4000 } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await f.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  f.faults.blockRenew = true;
+  const slow = s.buyer.pay(`${s.app.base}/api/slow`);
+  await waitUntil(async () => (await f.store.holds.list()).length === 1, { deadlineMs: 15_000 });
+  const [h] = await f.store.holds.list();
+  await new Promise((r) => setTimeout(r, 1600));
+  f.faults.failChannel = true;
+  let pass = await sessions.runMppSessionSweep({ log: () => {} });
+  assert.equal(pass.holdsLeft, 1, "the sweep's credit went unanswered: left");
+  f.faults.blockRenew = false;
+  assert.equal((await slow).res.status, 200, "the call was still running and ends 200");
+  await waitUntil(async () => Boolean((await f.store.holds.get(h.id))?.served), { deadlineMs: 20_000 });
+  assert.deepEqual((await f.store.holds.list()).map((x) => x.id), [h.id], "unknown is never final: the hold stays");
+  f.faults.failChannel = false;
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  pass = await sessions.runMppSessionSweep({ log: () => {}, onCreditRefused: () => assert.fail("a served call is never owed") });
+  const ch = await channelOf(s, id);
+  assert.equal(ch.a402GiveBacks[h.id].outcome, "credited", "decided as the 200 would: credited...");
+  assert.equal(ch.spent, U(0.02), "...then charged again: the served call is charged once");
+  assert.deepEqual(await f.store.holds.list(), []);
+  await sessions.runMppSessionSweep({ log: () => {}, now: Date.now() + 26 * 3_600_000, onCreditRefused: () => assert.fail("never owed") });
+  assert.equal((await channelOf(s, id)).spent, U(0.02));
+  assert.deepEqual(s.refused, []);
+  await s.app.close();
+});
+
+await test("a give-back the sweep decides from the channel's entry alone settles that entry, so it can age out", async () => {
+  const s = await scene({ envOver: { MPP_SESSION_HOLD_STALE_SECONDS: "1", MPP_SESSION_SETTLE_MIN_USD: "5" } });
+  const a = await s.buyer.pay(`${s.app.base}/api/ok`);
+  await s.buyer.pay(`${s.app.base}/api/ok`);
+  const id = a.payload.channelId.toLowerCase();
+  await waitUntil(async () => (await s.store.holds.list()).length === 0, { deadlineMs: 15_000 });
+  const callId = `decided-${randomUUID()}`;
+  assert.equal(await sessions.creditMppSessionCall({ channelId: id, callId, amountAtomic: U(0.01) }), "credited");
+  assert.ok(!((await channelOf(s, id)).a402GiveBacks[callId].settledAt > 0));
+  const twoDays = Date.now() - 2 * 86_400_000;
+  await s.store.holds.add(callId, { channel: id, amount: String(U(0.01)), at: twoDays, acceptedAt: twoDays, owner: "a-process-gone", leaseUntil: 0 });
+  await sessions.runMppSessionSweep({ log: () => {} });
+  assert.deepEqual(await s.store.holds.list(), []);
+  assert.ok((await channelOf(s, id)).a402GiveBacks[callId].settledAt > 0, "settled");
+  assert.equal((await channelOf(s, id)).spent, U(0.01), "credited once");
+  await s.app.close();
+});
+
+await test(`the store (${SUITE_STORE}): a list is read in id order a page at a time, each page bounded by the page`, async () => {
+  const st = freshStore();
+  const ids = Array.from({ length: 7 }, () => `pg-${randomUUID()}`);
+  for (const id of ids) await st.holds.add(id, { at: 1 });
+  const read = [];
+  let after = "";
+  for (;;) { const page = await st.holds.list({ limit: 3, after }); assert.ok(page.length <= 3); for (const r of page) read.push(r.id); if (page.length < 3) break; after = page[page.length - 1].id; }
+  const mine = read.filter((x) => ids.includes(x));
+  assert.deepEqual(mine, [...ids].sort(), "every id once, in order");
+  await st.holds.remove(ids[3]);
+  assert.ok(!(await st.holds.list()).some((r) => r.id === ids[3]), "a removed id leaves the pages");
+  if (SUITE_STORE === "redis") {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const calls = [];
+    const spy = new Proxy(real, { get(t, p) { const v = Reflect.get(t, p, t); if (typeof v !== "function") return v; return (...args) => { calls.push(String(p)); return v.apply(t, args); }; } });
+    const prefix = `a402-mpps-suite-${process.pid}-page-${++seq}:`;
+    const spied = createSessionStore({ mode: "redis", prefix, getClient: async () => spy });
+    for (const id of ids) await spied.holds.add(id, { at: 1 });
+    calls.length = 0;
+    const page = await spied.holds.list({ limit: 2, after: "" });
+    assert.equal(page.length, 2);
+    assert.ok(!calls.some((c) => /hgetall|hkeys|hvals|hscan/i.test(c)), `a page never reads the whole hash (${calls})`);
+    // An index lost (or written before it existed) is rebuilt from the hash once.
+    await real.del(`${prefix}holds:ix`);
+    assert.deepEqual((await spied.holds.list()).map((r) => r.id), [...ids].sort());
+    for (const id of ids) await spied.holds.remove(id);
+    assert.deepEqual(await spied.holds.list(), []);
+  }
+  for (const id of ids) await st.holds.remove(id);
+});
+
+if (SUITE_STORE === "redis") {
+  // A build from before the index, still running in a deploy's overlap,
+  // writes the hash alone: these are its writes, made on the hash directly.
+  await test("the store (redis): a page reads past an id another writer removed, stays full, and rebuilds the index for an id it added even when the counts are equal", async () => {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const prefix = `a402-mpps-suite-${process.pid}-drift-${++seq}:`;
+    const st = freshStore(prefix);
+    const H = `${prefix}holds`, IX = `${prefix}holds:ix`;
+    const ids = Array.from({ length: 10 }, () => `pg-${randomUUID()}`).sort();
+    for (const id of ids) await st.holds.add(id, { at: 1 });
+    const walk = async () => { const pages = []; let after = ""; for (;;) { const page = await st.holds.list({ limit: 3, after }); pages.push(page); for (const r of page) after = r.id; if (page.length < 3) return pages; } };
+    // CONTROL: no drift, no rebuild.
+    assert.ok(!(await walk()).some((p) => p.reindexed));
+    // A removed id at the last place of the first page, and an added id inside
+    // that page: equal counts, so only the page's own read can see them.
+    const V = `${ids[0]}~`;
+    await real.hDel(H, ids[2]);
+    await real.hSet(H, V, JSON.stringify({ at: 1 }));
+    assert.equal(await real.zCard(IX), await real.hLen(H), "counts equal");
+    let pages = await walk();
+    assert.deepEqual(pages[0].map((r) => r.id), [ids[0], V, ids[1]], "the page met the removed id, rebuilt, and read itself again: full, the added id in its place");
+    assert.equal(pages[0].reindexed, true, "and says so");
+    assert.deepEqual(pages.flat().map((r) => r.id), [ids[0], V, ...ids.slice(1).filter((x) => x !== ids[2])], "the walk is not cut short");
+    assert.equal(await real.zCard(IX), await real.hLen(H), "the removed id left the index");
+    // One add before the walk's place and one removal past it: equal counts.
+    const Z = `aa-${randomUUID()}`;
+    await real.hSet(H, Z, JSON.stringify({ at: 1 }));
+    await real.hDel(H, ids[4]);
+    assert.equal(await real.zCard(IX), await real.hLen(H), "counts equal: a count alone cannot see it");
+    pages = await walk();
+    assert.equal(pages[0].reindexed, undefined);
+    assert.equal(pages[1].reindexed, true, "the page that met the removed id rebuilt the index and says so");
+    assert.deepEqual(pages[1].map((r) => r.id), [ids[3], ids[5], ids[6]], "and stays full");
+    const left = [Z, V, ...ids.filter((_, i) => i !== 2 && i !== 4)].sort();
+    assert.deepEqual((await walk()).flat().map((r) => r.id), left, "the added id is listed from then on");
+    assert.equal(await real.zCard(IX), await real.hLen(H));
+    for (const id of left) await st.holds.remove(id);
+  });
+
+  await test("the sweep (redis): a walk whose page rebuilt the index walks again from the start, so an id another writer added before its place is reached in the same pass", async () => {
+    const { getSharedRedisClient } = await import("../src/shared-limit.js");
+    const real = await getSharedRedisClient();
+    const prefix = `a402-mpps-suite-${process.pid}-redrift-${++seq}:`;
+    const st = freshStore(prefix);
+    const s = await scene({ store: st });
+    for (let i = 0; i < 5; i++) { const b = makeBuyer(s.chain); const r = await b.pay(`${s.app.base}/api/ok`); assert.equal(r.res.status, 200); }
+    await waitUntil(async () => (await st.holds.list()).length === 0, { deadlineMs: 15_000 });
+    const now = Date.now();
+    const stale = Array.from({ length: 6 }, () => randomUUID()).sort();
+    for (const h of stale) await st.holds.add(h, { channel: "0x" + "ab".repeat(32), amount: "10000", at: now - 3_600_000, acceptedAt: now - 3_600_000, owner: "gone", leaseUntil: now - 3_000_000 });
+    // Each list: its first id as another writer added it (no index entry), and
+    // an index entry past the first page whose id that writer removed.
+    const drift = async (list) => {
+      const ix = `${prefix}${list}:ix`;
+      const all = await real.zRange(ix, 0, -1);
+      await real.zRem(ix, all[0]);
+      await real.zAdd(ix, { score: 0, value: `${all[2]}~` });
+      assert.equal(await real.zCard(ix), await real.hLen(`${prefix}${list}`), `${list}: counts equal`);
+      return all[0];
+    };
+    await drift("open");
+    const firstHold = await drift("holds");
+    sessions.__setMppSessionSweepPageForTests(2);
+    const pass = await sessions.runMppSessionSweep({ log: () => {} });
+    sessions.__setMppSessionSweepPageForTests(null);
+    assert.equal(pass.supervised, 5, "every open channel, the one added before the walk's place included");
+    for (const h of stale) { const rec = await st.holds.get(h); assert.ok(!rec || rec.reclaimed, `hold ${h === firstHold ? "added before the walk's place" : h} reached`); }
+    assert.equal(pass.booksComplete, true);
+    await s.app.close();
+  });
+}
+
+await test("source guard: a hold leaves the books only through decideHold (or a 200's own atomic take)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/mpp-sessions.js", import.meta.url), "utf8");
+  // The span of a named function's body, by its braces.
+  const spanOf = (name) => {
+    const at = src.search(new RegExp(`(async )?function ${name}\\(`));
+    assert.ok(at >= 0, `${name} is defined`);
+    const open = src.indexOf("{", src.indexOf(")", at));
+    let depth = 0;
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}" && --depth === 0) return [at, i];
+    }
+    throw new Error(`${name} has no end`);
+  };
+  const within = (i, [a, b]) => i >= a && i <= b;
+  const all = (re) => [...src.matchAll(re)].map((m) => m.index);
+  const remove = spanOf("removeHold"), decide = spanOf("decideHold"), keep = spanOf("keepHold");
+  const removals = all(/\.holds\.remove\(/g);
+  assert.ok(removals.length >= 1, "the removal exists");
+  for (const i of removals) assert.ok(within(i, remove), `a hold removed outside removeHold, at ${src.slice(0, i).split("\n").length}`);
+  // The paired record removal: only beside the hold's, or for a record with no hold to decide (kept or malformed, in the reconcile).
+  const calls = all(/removeHold\(/g).filter((i) => !within(i, remove));
+  assert.ok(calls.length >= 1);
+  for (const i of calls) assert.ok(within(i, decide), `removeHold called outside decideHold, at ${src.slice(0, i).split("\n").length}`);
+  // A hold row deleted in an atomic update: only the 200's own take.
+  for (const i of all(/\.holds\.update\(/g)) {
+    const body = src.slice(i, src.indexOf(");", i) + 2);
+    if (/op: "delete"/.test(body)) assert.ok(within(i, keep), `a hold deleted by update outside keepHold, at ${src.slice(0, i).split("\n").length}`);
+  }
+  // No other path settles a refusal's booking: the booking mark is set only in decideHold.
+  for (const i of all(/markDecline\(call, "booking"\)/g)) assert.ok(within(i, decide), "a refusal booked outside decideHold");
+  // No hold leaves the books on a credit outcome read outside the helper (the old pattern).
+  assert.doesNotMatch(src, /how !== "unknown"[^\n]*(remove|drop)/);
+  assert.doesNotMatch(src, /dropHold|bookDeclineOnce/);
 });
 
 for (const k of Object.keys(process.env)) if (!(k in savedEnv)) delete process.env[k];

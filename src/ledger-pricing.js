@@ -18,10 +18,12 @@ import { lightningListing } from "./lightning-pay-copy.js";
 // exactly this class only inspected meta descriptions, not page bodies.
 import { reportLadderProse } from "./report-tiers.js";
 import { meteredTimeoutSentence } from "./metered-lead.js";
-import { creditsKeyQualifier, creditsSalesEnabled } from "./credits-sales.js";
+import { creditsKeyQualifier, creditsSalesEnabled, creditsPayShort } from "./credits-sales.js";
+import { OWN_SURFACE_SOURCES, creditsUrlFrom } from "./sale-source.js";
 import { MONITOR_PRODUCTS } from "./stripe-subscriptions.js";
 import { leadForSurface, FOLD_MARKER } from "./positioning.js";
 import { awsPresence } from "./aws-presence.js";
+import { manyCallsOptions, firstCallLine, returningWalletLine } from "./buyer-offers-copy.js";
 const MONITOR_MONTHLY = reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "see /monitors";
 
 const priceNum = (t) => Number(String(t?.price ?? "").replace(/[^0-9.]/g, ""));
@@ -52,61 +54,70 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // Lightning (src/lightning-pay-copy.js) beside the chains while any of its
   // wires is on; null, and the page names no Lightning option, while all are off.
   const lightning = lightningListing();
+  // Many calls on one payment, and the wallet's lower prices (src/buyer-offers-copy.js).
+  const manyCalls = manyCallsOptions({ credits }).filter((r) => r.key !== "permit2");
+  const walletPerks = [["first-call", firstCallLine(catalog)], ["returning-wallet", returningWalletLine()]].filter(([, line]) => line);
 
   // The lead's third sentence (src/positioning.js): card only while credits are
   // on sale, "by card" linked to /credits; MPP named only while this instance
   // sends MPP challenges (the home page reads the same switch).
   const wires = mpp ? "x402 or MPP" : "x402";
-  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", '<a id="pricing-card-path" href="/credits" style="color:var(--ink);">by card</a>');
+  const payHtml = esc(leadForSurface({ cards: credits, mpp }).pay).replace("by card", `<a id="pricing-card-path" href="${creditsUrlFrom("", OWN_SURFACE_SOURCES.pricing)}" style="color:var(--ink);">by card</a>`);
 
   const canonical = baseUrl + "/pricing";
-  const title = `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
+  // The card path is in the title only while credits are on sale (worded by
+  // creditsPayShort: crypto only while CREDITS_CRYPTO is on).
+  const title = credits
+    ? `Pricing - pay per call by ${creditsPayShort()} or x402, ${fmtNum(totalCount)} tools | Agent402`
+    : `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
   const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   // On the dark paid card the tick is --accent-lit: panels never take the page accent.
   const check = (text, onPanel = false) =>
-    `<div style="display:flex;gap:9px;"><span style="color:var(${onPanel ? "--accent-lit" : "--accent"});font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
+    `<div style="display:flex;gap:var(--sp-2);"><span style="color:var(${onPanel ? "--accent-lit" : "--accent"});font-family:var(--font-mono);font-weight:700;">\u2713</span> ${esc(text)}</div>`;
   const dim = (text) =>
-    `<div style="display:flex;gap:9px;"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
+    `<div style="display:flex;gap:var(--sp-2);"><span style="color:var(--faint);font-family:var(--font-mono);font-weight:700;">\u00b7</span> <span style="color:var(--faint);">${esc(text)}</span></div>`;
 
   // -- price-by-category receipt rows ----------------------------------------
-  // "Name - what it covers": the name, then the note; on a phone the note takes
-  // a muted line of its own under the name instead of wrapping into it.
+  // "Name: what it covers": the name, then the note; on a phone the note takes
+  // a muted line of its own under the name instead of wrapping into it. A
+  // name that is a route reads as code.
   const rowLabel = (label) => {
-    const at = label.indexOf(" - ");
-    return at < 0 ? esc(label) : `${esc(label.slice(0, at))}<span class="pr-note"><span class="pr-sep"> - </span>${esc(label.slice(at + 3))}</span>`;
+    const at = label.indexOf(": ");
+    const name = (n) => (n.startsWith("/") ? `<code>${esc(n)}</code>` : esc(n));
+    return at < 0 ? name(label) : `${name(label.slice(0, at))}<span class="pr-note"><span class="pr-sep">: </span>${esc(label.slice(at + 2))}</span>`;
   };
   const receiptRow = (label, price, isLast) =>
-    `<div class="pr-row" style="display:flex;align-items:baseline;gap:8px;padding:12px 18px;${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
+    `<div class="pr-row" style="display:flex;align-items:baseline;gap:var(--sp-2);padding:var(--sp-3) var(--sp-4h);${isLast ? "" : "border-bottom:1px solid var(--hairline);"}"><span>${rowLabel(label)}</span><span style="flex:1;border-bottom:1.5px dotted var(--dash);transform:translateY(-4px);"></span><span style="font-weight:700;color:var(--accent);">${esc(price)}</span></div>`;
 
   const CHEAP_CATEGORIES = new Set(["text", "math", "encoding", "time", "validation", "conversion"]);
   const receiptRows = [
-    ["Most tools - text, math, encoding, time, validation, convert", priceLabel(tools, (t) => CHEAP_CATEGORIES.has(t.category))],
-    ["Agent memory - write, recall, grant, audit", priceLabel(tools, (t) => t.category === "memory")],
-    ["Payments & x402 - decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
-    ["Article extract - clean markdown out", priceLabel(tools, (t) => t.slug === "extract")],
-    ["Headless browser - render & screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot")],
-    ["Web search & cited answers - search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug))],
-    [`Market data - ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
-    ["Text to speech - three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug))],
-    ["Transcription - audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug))],
+    ["Most tools: text, math, encoding, time, validation, convert", priceLabel(tools, (t) => CHEAP_CATEGORIES.has(t.category))],
+    ["Agent memory: write, recall, grant, audit", priceLabel(tools, (t) => t.category === "memory")],
+    ["Payments and x402: decode, verify, quote, audit", priceLabel(tools, (t) => t.category === "payments" || t.category === "x402")],
+    ["Article extract: clean markdown out", priceLabel(tools, (t) => t.slug === "extract")],
+    ["Headless browser: render and screenshot (real Chromium)", priceLabel(tools, (t) => t.slug === "render" || t.slug === "screenshot")],
+    ["Web search and cited answers: search, news, answer", priceLabel(tools, (t) => ["search", "search-news", "answer"].includes(t.slug))],
+    [`Market data: ${tools.some((t) => t.slug === "stock-quote") ? "stock and " : ""}crypto quotes, perp funding`, priceLabel(tools, (t) => ["stock-quote", "crypto-price", "perp-funding", "perp-basis"].includes(t.slug))],
+    ["Text to speech: three voice tiers", priceLabel(tools, (t) => ["tts-lite", "tts", "tts-hd"].includes(t.slug))],
+    ["Transcription: audio to text", priceLabel(tools, (t) => ["transcribe", "transcribe-pro"].includes(t.slug))],
   ].filter((r) => r[1]);
 
   // Prices read from the route itself; the metered route's catalog price is
   // its floor (the real price is quoted per request), hence "from".
   const gatewayPrice = (path, prefix = "") => { const p = priceLabel(tools, (t) => t.path === path); return p ? `${prefix}${p}` : null; };
   const gatewayRows = [
-    ["/v1/metered/chat/completions - quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
-    ["/v1/metered/messages - Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
-    ["/v1/embeddings - default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
-    ["/v1/nano/chat/completions - high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
-    ["/v1/auto/chat/completions - model optional, eval-ranked routing", gatewayPrice("/v1/auto/chat/completions")],
-    ["/v1/chat/completions - budget/mid models", gatewayPrice("/v1/chat/completions")],
-    ["/v1/images/generations - one image per call", gatewayPrice("/v1/images/generations")],
-    ["/v1/audio/speech - OpenAI TTS wire, mp3/pcm bytes out", gatewayPrice("/v1/audio/speech")],
-    ["/v1/pro/chat/completions - frontier models", gatewayPrice("/v1/pro/chat/completions")],
-    ["/v1/premium/chat/completions - the largest models", gatewayPrice("/v1/premium/chat/completions")],
+    ["/v1/metered/chat/completions: quoted per request; upto settles actual usage plus the quote's fixed part", gatewayPrice("/v1/metered/chat/completions", "from ")],
+    ["/v1/metered/messages: Anthropic Messages wire, quoted per request", gatewayPrice("/v1/metered/messages", "from ")],
+    ["/v1/embeddings: default-on cache, same payer's repeat free", gatewayPrice("/v1/embeddings")],
+    ["/v1/nano/chat/completions: high-frequency agent loops", gatewayPrice("/v1/nano/chat/completions")],
+    ["/v1/auto/chat/completions: model optional, eval-ranked routing", gatewayPrice("/v1/auto/chat/completions")],
+    ["/v1/chat/completions: budget/mid models", gatewayPrice("/v1/chat/completions")],
+    ["/v1/images/generations: one image per call", gatewayPrice("/v1/images/generations")],
+    ["/v1/audio/speech: OpenAI TTS wire, mp3/pcm bytes out", gatewayPrice("/v1/audio/speech")],
+    ["/v1/pro/chat/completions: frontier models", gatewayPrice("/v1/pro/chat/completions")],
+    ["/v1/premium/chat/completions: the largest models", gatewayPrice("/v1/premium/chat/completions")],
   ].filter((r) => r[1]);
 
   const extraCss = `
@@ -130,26 +141,26 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
 
   const body = `
   <!-- HEAD -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 30px;">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:14px;">$ GET /pricing</div>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-6);">
+    <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3h);">$ <code>GET /pricing</code></div>
     <h1 class="ml-h1-display">Pricing</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:76ch;margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
-    <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:14px 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">${payHtml} A wallet settles micro-amounts per call in <a href="#chains" style="color:var(--ink);">${esc(RAILS_COUNT)}</a>, and the free tools take a proof-of-work puzzle instead. No minimum; ${credits ? "" : "card welcome at "}<a href="/reports" style="color:var(--ink);">${credits ? "finished reports by card" : "/reports"}</a>${monitorSalesEnabled() ? `, and monitors are the one subscription (${MONITOR_MONTHLY}, cancel anytime)` : ""}.</p>${awsPresence() ? `
+    <p id="pricing-aws" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:var(--sp-3h) 0 0;">Agent402 tools are also sold in AWS Marketplace at the same per-call prices, paid on your AWS bill through Amazon Bedrock AgentCore Payments: <a href="${esc(awsPresence().guidePath)}" style="color:var(--ink);">setup guide</a>.</p>` : ""}
   </section>
   ${FOLD_MARKER}
 
   <!-- TWO PLANS -->
-  <section data-reveal-eager style="max-width:1180px;margin:0 auto;padding:0 30px;">
+  <section data-reveal-eager style="max-width:1180px;margin:0 auto;padding:0 var(--sp-6);">
     <div class="ml-pricing-plans receipt" style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--hairline);">
       <!-- FREE -->
-      <div style="padding:30px;border-right:1px solid var(--hairline);background:var(--card);">
-        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);letter-spacing:.08em;margin-bottom:12px;">FREE \u00b7 PROOF-OF-WORK</div>
-        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:6px;">
+      <div style="padding:var(--sp-6);border-right:1px solid var(--hairline);background:var(--card);">
+        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--muted);letter-spacing:.08em;margin-bottom:var(--sp-3);">FREE \u00b7 PROOF-OF-WORK</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-2);margin-bottom:var(--sp-1);">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;">$0.00</span>
           <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">/ call</span>
         </div>
-        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);margin:0 0 20px;">Solve a short sha256 puzzle - ${esc(powCostPhrase())} - instead of paying. No wallet at all.</p>
-        <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);border-top:1px solid var(--hairline);padding-top:18px;">
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);">Solve a short sha256 puzzle (${esc(powCostPhrase())}) instead of paying. No wallet at all.</p>
+        <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);border-top:1px solid var(--hairline);padding-top:var(--sp-4h);">
           ${check(`${fmtNum(freeCount)} pure-CPU tools`)}
           ${check("Nothing to fund")}
           ${check("Hosted MCP connector runs these free")}
@@ -157,23 +168,23 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         </div>
       </div>
       <!-- USDC -->
-      <div style="padding:30px;background:var(--panel);position:relative;">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:12px;">
+      <div style="padding:var(--sp-6);background:var(--panel);position:relative;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-2) var(--sp-3);margin-bottom:var(--sp-3);">
           <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-dim);letter-spacing:.08em;white-space:nowrap;">PAID \u00b7 STABLECOIN OVER ${mpp ? "x402 OR MPP" : "x402"}</div>
-          <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent-lit);border:1.5px solid var(--accent-lit);padding:3px 8px;">x402</div>
+          <div style="font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;color:var(--accent-lit);border:1.5px solid var(--accent-lit);padding:var(--sp-0h) var(--sp-2);">x402</div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-bottom:6px;">
+        <div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-2);margin-bottom:var(--sp-1);">
           <span style="font-family:var(--font-body);font-weight:900;font-size:var(--fs-5xl);letter-spacing:-.03em;color:var(--on-panel);">${esc(floor)}</span>
-          <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call &amp; up</span>
+          <span style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--on-panel-dim);white-space:nowrap;">/ call and up</span>
         </div>
-        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 12px;">An ${esc(wires)} client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
-        <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
-        <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 20px;">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
-        <div style="display:flex;flex-direction:column;gap:10px;font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:18px;">
-          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser & memory`, true)}
+        <p style="font-size:var(--fs-base);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-3);">An ${esc(wires)} client signs the stablecoin payment from the agent's own wallet and retries, settling in seconds.</p>
+        <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
+        <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
+        <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:var(--sp-4h);">
+          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser and memory`, true)}
           ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
           ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
-          ${check("Non-custodial on this rail - you sign, we hold no balance", true)}
+          ${check("Non-custodial on this rail: you sign, we hold no balance", true)}
           ${check("Spend caps refuse a runaway model before paying", true)}
         </div>
       </div>
@@ -181,48 +192,59 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   </section>
 
   <!-- PRICE BY CATEGORY -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 22px;">What each call costs.</h2>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-5);">What each call costs.</h2>
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
       ${receiptRows.map((r, i) => receiptRow(r[0], r[1], i === receiptRows.length - 1)).join("\n      ")}
     </div>
-    <div class="ml-meta" style="font-size:var(--fs-xs);margin-top:12px;"><span>live machine-readable prices</span><span>GET /api/pricing</span><span>GET /openapi.json</span></div>
+    <div class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-3);"><span>live machine-readable prices</span><span>GET /api/pricing</span><span>GET /openapi.json</span></div>
   </section>
 
   <!-- LLM GATEWAY -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;">The /v1 LLM gateway.</h2>
-    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> and every request is quoted from its own body before payment, then settled at what the call actually used, under that quote. ${esc(meteredTimeoutSentence())} The flat tiers below stay for callers that want one fixed price; omit the model on the auto tier and the gateway picks one for the prompt.</p>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-3);">The <code>/v1</code> LLM gateway.</h2>
+    <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">Point any OpenAI SDK at <code>base_url https://agent402.tools/v1/metered</code> and every request is quoted from its own body before payment, then settled at what the call actually used, under that quote. ${esc(meteredTimeoutSentence())} The flat tiers below stay for callers that want one fixed price; omit the model on the auto tier and the gateway picks one for the prompt.</p>
     <div style="border:1px solid var(--hairline);background:var(--card);font-family:var(--font-mono);font-size:var(--fs-md);border-radius:var(--radius);">
       ${gatewayRows.map((r, i) => receiptRow(r[0], r[1], i === gatewayRows.length - 1)).join("\n      ")}
     </div>
-    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:12px;">full wire format: <a href="/docs#gateway" class="ml-tap" style="color:var(--faint);">/docs</a></div>
-    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
+    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-3);">full wire format: <a href="/docs#gateway" class="ml-tap" style="color:var(--faint);">/docs</a></div>
+    <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">A credits key${creditsKeyQualifier()} also works as the API key.${credits ? ' <a id="pricing-credits" href="/credits" style="color:var(--ink);">Prepaid credits, bought by card</a> pay this gateway and most paid tools with no wallet.' : ""}</p>
   </section>
 
   <!-- The volume path: an x402 exact payment is one authorization signed and
-       one settlement waited on per call; a one-time approval on the metered
-       gateway turns each quote into a ceiling instead. -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:28px 30px;border-radius:var(--radius);">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 10px;">Paying for many calls</h2>
-      <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:76ch;margin:0 0 22px;">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. On the metered gateway one approval turns each quote into a ceiling, still priced per request and settled only on a 200.</p>
+       one settlement waited on per call. Every way one payment covers many
+       calls is listed, each row only while its offer is on
+       (src/buyer-offers-copy.js); the free first call and the returning-wallet
+       price follow, each only while its switch is on. -->
+  <section id="many-calls" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-6) var(--sp-6);border-radius:var(--radius);">
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-2);">Paying for many calls</h2>
+      <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">Paying exact over x402 signs one authorization and waits on one settlement per request: fine for ten calls, the wrong shape for ten thousand. Each way below covers many calls with one deposit, key or approval, and charges only the answers that succeed.</p>
+      ${manyCalls.length ? `<ul style="list-style:none;padding:0;margin:0 0 var(--sp-5);max-width:var(--measure);">
+        ${manyCalls.map((r) => `<li data-many-calls="${esc(r.key)}" style="margin:0 0 var(--sp-3h);font-size:var(--fs-base);line-height:1.55;color:var(--muted);"><strong style="color:var(--ink);font-weight:600;">${esc(r.title)}.</strong> ${esc(r.text)} <a href="${esc(r.href)}" class="ml-tap" style="color:var(--ink);">${esc(r.label)}</a></li>`).join("\n        ")}
+      </ul>` : ""}
       <div>
-          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;margin-bottom:6px;">Keep the wallet &middot; approve once</div>
-          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 10px;">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
+          <div style="font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;margin-bottom:var(--sp-1);">Keep the wallet &middot; approve once</div>
+          <p style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-2);">A one-time Permit2 approval for USDC on Base (one on-chain transaction, which needs a little ETH on Base for gas) lets the gateway settle actual usage plus the per-request fixed part the quote carries, under each quote, with no fixed tier to overpay into. Non-custodial on this rail, and the approval is yours to revoke.</p>
           <div style="overflow-x:auto;"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);white-space:nowrap;background:transparent;">npx agent402-model-provider permit2-approve</code></div>
-          <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:8px 0 0;">The approval belongs to the wallet, so it applies to any client that pays from it, not only OpenClaw.</p>
+          <p style="font-size:var(--fs-sm);line-height:1.5;color:var(--faint);margin:var(--sp-2) 0 0;">The approval belongs to the wallet, so it applies to any client that pays from it, not only OpenClaw.</p>
         </div>
     </div>
   </section>
-
+${walletPerks.length ? `
+  <!-- What a wallet pays less for, each line only while its switch is on. -->
+  <section id="wallet-prices" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-3);">Lower prices for a wallet</h2>
+    ${walletPerks.map(([key, line]) => `<p data-wallet-price="${key}" style="font-size:var(--fs-base);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-2);">${esc(line)}</p>`).join("\n    ")}
+  </section>
+` : ""}
   <!-- CTA -->
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div style="border:1px solid var(--hairline);background:var(--panel);padding:32px 30px;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;border-radius:var(--radius);">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+    <div style="border:1px solid var(--hairline);background:var(--panel);padding:var(--sp-6) var(--sp-6);display:flex;align-items:center;justify-content:space-between;gap:var(--sp-5);flex-wrap:wrap;border-radius:var(--radius);">
       <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);line-height:1;letter-spacing:-.02em;margin:0;color:var(--on-panel);">Start on the free tier</h2>
-      <div style="display:flex;flex-wrap:wrap;gap:11px;">
+      <div style="display:flex;flex-wrap:wrap;gap:var(--sp-3);">
         <a class="btn btn-secondary on-panel" href="/docs">Quickstart \u2192</a>
-        <a href="/tools" style="white-space:nowrap;background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:12px 20px;">Browse tools</a>
+        <a href="/tools" style="white-space:nowrap;background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:var(--sp-3) var(--sp-4h);">Browse tools</a>
       </div>
     </div>
   </section>

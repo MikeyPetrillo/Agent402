@@ -46,13 +46,13 @@ export function pluginGetsX402Alone(env = process.env) {
   return withheldUserAgentPrefixes(env).some((p) => ua.startsWith(p));
 }
 
-const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;"';
-const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:22px 0 10px;"';
-const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 14px;max-width:760px;"';
-const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 8px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);"';
+const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-2);"';
+const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-3h);max-width:760px;"';
+const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 const code = (s) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(s)}</code>`;
-const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 14px" });
+const pre = (text) => codeBlock(`<code>${esc(text)}</code>`, { html: true, style: "margin:0 0 var(--sp-3h)" });
 
 /**
  * The page. `catalog` resolves the tool cards. `tempo` and `env` default to
@@ -79,9 +79,9 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       ? `<p ${P}>To get the MPP challenges instead, send ${code(`${OFFER_REQUEST_HEADER}: mpp`)} with the request: the 402 then carries them as every other client gets them. ${tempoFunds}</p>${tempoConfig}`
       : `<p ${P}>The same 402 carries the MPP challenges. ${tempoFunds}</p>${tempoConfig}`;
 
-  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
-      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
+  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" class="ml-card" style="gap:var(--sp-1);padding:var(--sp-3h) var(--sp-4);">
+      <div style="display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
+      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-1);"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`).join("\n");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Integrations", "/integrations"], [AGENTCORE_NAME, "/integrations/agentcore"]]);
@@ -98,10 +98,10 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
   <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Agent402 with ${esc(AGENTCORE_NAME)}</h1>
-    <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 18px;max-width:760px;">${esc(AWS_MARK_NOTICE)}</p>
-    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">Agent402 serves an AgentCore agent two things: a tool catalog to add as an AgentCore Gateway target, and an x402 offer on every paid call. The sample on this page pays that offer through AgentCore Payments.</p>
+    <p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-4h);max-width:var(--measure);">${esc(AWS_MARK_NOTICE)}</p>
+    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);">Agent402 serves an AgentCore agent two things: a tool catalog to add as an AgentCore Gateway target, and an x402 offer on every paid call. The sample on this page pays that offer through AgentCore Payments.</p>
 
-    <section id="setup" style="margin-bottom:34px;">
+    <section id="setup" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Set up the tools</h2>
       <p ${P}>Add one Gateway target; this server offers two sources for it. The commands are from <a href="${esc(gatewaySample)}" rel="noopener" ${A}>${esc(GATEWAY_DIR)}</a>, whose MCP server target ran as written with ${code(GATEWAY_CLI_VERSION)}. Both start from a project and a gateway:</p>
       ${pre("agentcore create --project-name agent402gw --no-agent && cd agent402gw\nagentcore add gateway --name Agent402Gateway --protocol-type MCP --authorizer-type AWS_IAM")}
@@ -113,7 +113,7 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       <p ${P}>The connector takes no authentication. Its tools include ${code("pdf.markdown")}, ${code("weather.current")}, ${code("catalog.search")}, ${code("catalog.find")} and ${code("catalog.call")}, and ${code("catalog.call")} runs a catalog tool by slug. The pure-CPU tools run free on the connector, rate-limited per client.</p>
     </section>
 
-    <section id="pay" style="margin-bottom:34px;">
+    <section id="pay" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Pay for calls</h2>
       <p ${P}>This server answers an unpaid call to a paid route with 402, whether it arrives directly or through a Gateway target. In the sample on this page the agent pays. <a href="${esc(AWS_PAYMENTS_DOC)}" rel="noopener" ${A}>AWS's documentation</a> says AgentCore Payments handles the agent's side of a payment, from receiving the seller's payment request, through signing with the configured wallet provider, to returning the payment proof the agent sends back, and that each Payment Session has a budget limit and an expiry and denies further payment requests once either is reached.</p>
       <p ${P}>${x402Para}</p>
@@ -122,24 +122,24 @@ export function agentcorePage(baseUrl, catalog = {}, { tempo = tempoEnabled(), e
       <p ${P}>${esc(failedCallFootnote())}</p>
     </section>
 
-    <section id="sample" style="margin-bottom:34px;">
+    <section id="sample" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Run the sample</h2>
       <p ${P}><a href="${esc(sample)}" rel="noopener" ${A}>${esc(SAMPLE_DIR)}</a> is a runnable buyer with two entry points.</p>
-      <ul style="padding-left:20px;margin:0;">
+      <ul style="padding-left:var(--sp-4h);margin:0;">
         <li ${LI}>${code("direct_buy.py")}: fetch, 402, sign, retry, then check the paid sha256 answer against its own hash.</li>
         <li ${LI}>${code("agent_buy.py")}: a Strands agent with the Payments plugin lists a company's SEC filings, then its filed financials, each paid through the plugin.</li>
       </ul>
     </section>
 
-    ${tools.length ? `<section style="margin-bottom:34px;">
+    ${tools.length ? `<section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Tools to try first</h2>
-      <div class="ip-tools" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
+      <div class="ip-tools ml-grid">
 ${toolCards}
       </div>
-      <p style="color:var(--muted);font-size:var(--fs-md);margin:12px 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
+      <p style="color:var(--muted);font-size:var(--fs-md);margin:var(--sp-3) 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
     </section>` : ""}
 
-    <section style="margin-bottom:10px;">
+    <section style="margin-bottom:var(--sp-2);">
       <h2 ${H2}>Links</h2>
       <ul style="list-style:none;padding:0;margin:0;">
         <li ${LI}><a href="${esc(AWS_PAYMENTS_DOC)}" rel="noopener" ${A}>AgentCore Payments in the AWS documentation</a></li>
@@ -152,6 +152,6 @@ ${toolCards}
   </div>
   ${ledgerFooterCompact()}`;
 
-  const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = "";
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "__none__", jsonLd: [crumbs.ld, pageLd], extraCss, body, article: articleDates("/integrations/agentcore") });
 }

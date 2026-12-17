@@ -13,7 +13,8 @@
 // The L402 challenge goes FIRST in WWW-Authenticate: an MPP client splits the
 // header at each `Payment ` and reads to the next one, so a scheme placed
 // after a Payment challenge would be read into it.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { l402Enabled } from "./lightning-config.js";
 
 export const L402_SERVICE = "agent402";
@@ -76,7 +77,7 @@ export function verifyL402Macaroon(b64, { rootKey = l402RootKey(), now = Date.no
   if (m.identifier.length !== 66 || m.identifier[0] !== 0 || m.identifier[1] !== 0) return { ok: false, reason: "not an L402 version 0 identifier" };
   let sig = hmac(hmac(KEYGEN, rootKey), m.identifier);
   for (const c of m.caveats) sig = hmac(sig, c);
-  if (!timingSafeEqual(sig, m.signature)) return { ok: false, reason: "the macaroon was not issued by this server" };
+  if (!secretEqual(sig, m.signature)) return { ok: false, reason: "the macaroon was not issued by this server" };
   for (const c of m.caveats.map((x) => x.toString("utf8"))) {
     const [k, v] = [c.slice(0, c.indexOf("=")), c.slice(c.indexOf("=") + 1)];
     if (k === "services") { if (!v.split(",").some((s) => s.split(":")[0].trim() === L402_SERVICE)) return { ok: false, reason: "the macaroon is for another service" }; }

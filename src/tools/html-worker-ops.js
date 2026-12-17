@@ -8,6 +8,18 @@ import { feedFromXml, xmlToJsonText, checkSelector } from "./xml-dom-ops.js";
 import { htmlNestingDepth, nestingRefusal, htmlOfJob, HTML_MAX_NESTING } from "./html-nesting.js";
 
 let toolHandlers = null;
+const loadToolHandlers = async () => (toolHandlers ||= (await import("./html-kit.js")).HTML_TOOL_HANDLERS);
+
+/**
+ * Load every module a job can run (jsdom and the html-kit tools' handlers), so
+ * the HTML worker can say a job has started only once its loads are done
+ * (./html-pool.js counts the job's time limit from then). A failed load is left
+ * for the job's own run to report.
+ */
+export async function loadHtmlOps() {
+  const { loadJsdom } = await import("./lazy-deps.js");
+  await Promise.allSettled([loadJsdom(), loadToolHandlers()]);
+}
 
 /**
  * Run one operation. Markup nested past the bound the tools read is refused
@@ -21,7 +33,7 @@ export async function runOp(op, p = {}) {
 
 async function runOpUnchecked(op, p = {}) {
   switch (op) {
-    case "article": return articleFromHtml(p.html, p.url);
+    case "article": return articleFromHtml(p.html, p.url, { dates: p.dates === true });
     case "meta": return pageMetaFromHtml(p.html, p.url);
     case "pageContent": return pageContentFromHtml(p.html, p.url, p.format);
     case "markdown": return markdownFromHtml(p.text, p.mode);
@@ -32,8 +44,7 @@ async function runOpUnchecked(op, p = {}) {
     case "selector": return checkSelector(p.selector);
     case "tool": {
       // The html-kit tools' own handlers (the catalog entries wrap them in runHtml).
-      toolHandlers ||= (await import("./html-kit.js")).HTML_TOOL_HANDLERS;
-      const handler = toolHandlers[p.slug];
+      const handler = (await loadToolHandlers())[p.slug];
       if (!handler) throw Object.assign(new Error(`unknown HTML tool ${p.slug}`), { statusCode: 500 });
       return handler(p.input || {});
     }

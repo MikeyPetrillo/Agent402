@@ -2,8 +2,9 @@
   // The one analytics consent decision for both page counters (Google
   // Analytics, assets/js/ga-loader.js, and the first-party PostHog counter,
   // assets/js/posthog-loader.js). Rendered by src/ledger-chrome.js before
-  // both loaders whenever either island is on the page; deferred scripts run
-  // in document order, so the loaders find window.a402Consent ready.
+  // the loaders whenever either island, or the page-speed beacon's, is on the
+  // page; deferred scripts run in document order, so the loaders find
+  // window.a402Consent ready.
   //
   // Who is asked first: a visitor in the EU, the EEA, the UK or Switzerland.
   // The browser's time zone decides first (a European zone, or none at all,
@@ -15,9 +16,15 @@
   // Everyone else starts granted and can say no at any time.
   // Global Privacy Control: denied, never asked, the choices button hidden.
   // The choice is kept in localStorage (a402-analytics-consent).
+  // The CDN's page-speed beacon (assets/js/cdn-rum-loader.js, rendered with
+  // its #cdn-rum-config island) reads the same stored answer: a stored
+  // "No thanks" keeps it from loading. It never loads in the asked-first
+  // region, so it is named and offered here only outside it; a page with the
+  // beacon alone shows the choices button there, and asks nobody first.
   var gaEl = document.getElementById("ga-config");
   var phEl = document.getElementById("posthog-config");
-  if (!gaEl && !phEl) return;
+  var rumEl = document.getElementById("cdn-rum-config");
+  if (!gaEl && !phEl && !rumEl) return;
   var KEY = "a402-analytics-consent";
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -29,6 +36,9 @@
   // (and Asia/Famagusta), and the outermost regions sit in other zones.
   var EU_OTHER = ["Atlantic/Reykjavik", "Atlantic/Canary", "Atlantic/Madeira", "Atlantic/Azores", "Asia/Nicosia", "Asia/Famagusta", "America/Guadeloupe", "America/Martinique", "America/Cayenne", "America/Marigot", "Indian/Reunion", "Indian/Mayotte"];
   var tzAsks = !tz || /^Europe\//.test(tz) || EU_OTHER.indexOf(tz) !== -1;
+  // The asked-first region: a European or missing zone, or the server's
+  // answer naming a country in it (set when that answer arrives).
+  var regionAsks = tzAsks;
   var gpc = false;
   try { gpc = navigator.globalPrivacyControl === true; } catch (e) { /* no navigator */ }
 
@@ -70,21 +80,27 @@
     var n = [];
     if (gaEl) n.push("Google Analytics (a measurement cookie)");
     if (phEl) n.push("our own page counter (no cookie)");
-    return n.join(" and ");
+    if (rumEl && !regionAsks) n.push("Cloudflare Web Analytics (no cookie)");
+    return n.length > 2 ? n.slice(0, -1).join(", ") + " and " + n[n.length - 1] : n.join(" and ");
+  }
+  function question() {
+    var counts = !!(gaEl || phEl), speed = !!(rumEl && !regionAsks);
+    var why = counts && speed ? "to count page views and measure how fast pages load" : counts ? "to count page views" : "to measure how fast pages load";
+    return (counts ? "May we count this visit?" : "May we measure this visit?") + " We use " + names() + " " + why + ". ";
   }
   // `current` (reopened from "analytics choices"): the stored answer is
   // marked (aria-pressed), nothing is written until a button is pressed, and
   // Close leaves the stored choice as it was.
   function strip(current) {
-    if (open) return;
+    if (open || !names()) return;
     var bar = document.createElement("div");
     bar.setAttribute("role", "region");
     bar.setAttribute("aria-label", "Analytics choice");
     bar.setAttribute("aria-live", "polite");
-    bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:620px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:12px 14px;border-radius:var(--radius);background:var(--card);color:var(--ink);border:1px solid var(--hairline);box-shadow:0 10px 30px rgba(0,0,0,.35);font:var(--fs-md)/1.45 Geist,system-ui,sans-serif";
+    bar.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;max-width:620px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:var(--sp-2) var(--sp-3h);padding:var(--sp-3) var(--sp-3h);border-radius:var(--radius);background:var(--card);color:var(--ink);border:1px solid var(--hairline);box-shadow:0 10px 30px rgba(0,0,0,.35);font:var(--fs-md)/1.45 Geist,system-ui,sans-serif";
     var text = document.createElement("span");
     text.style.cssText = "flex:1 1 260px";
-    text.appendChild(document.createTextNode("May we count this visit? We use " + names() + " to count page views. "));
+    text.appendChild(document.createTextNode(question()));
     var more = document.createElement("a");
     more.href = "/privacy";
     more.textContent = "Privacy";
@@ -96,7 +112,7 @@
       b.type = "button";
       b.textContent = label;
       b.setAttribute("data-consent", value);
-      b.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:7px 14px;cursor:pointer;border:1px solid var(--ink);background:transparent;color:inherit;";
+      b.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:var(--sp-2) var(--sp-3h);cursor:pointer;border:1px solid var(--ink);background:transparent;color:inherit;";
       if (current === "granted" || current === "denied") {
         b.setAttribute("aria-pressed", current === value ? "true" : "false");
         if (current === value) b.style.boxShadow = "inset 0 0 0 1px var(--ink)";
@@ -117,7 +133,7 @@
       close.type = "button";
       close.textContent = "Close";
       close.setAttribute("data-consent-close", "");
-      close.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:7px 14px;cursor:pointer;border:0;background:transparent;color:inherit;text-decoration:underline;";
+      close.style.cssText = "font:500 var(--fs-sm) Geist,system-ui,sans-serif;border-radius:var(--radius);padding:var(--sp-2) var(--sp-3h);cursor:pointer;border:0;background:transparent;color:inherit;text-decoration:underline;";
       close.addEventListener("click", function () { bar.remove(); open = null; });
       bar.appendChild(close);
     }
@@ -133,7 +149,7 @@
     if (tzAsks) return ask();
     // Any other zone: the server reads the CDN's country for this request.
     var done = false;
-    function answer(asks) { if (done) return; done = true; if (asks) ask(); else grant(); }
+    function answer(asks) { if (done) return; done = true; if (asks) { regionAsks = true; showChoices(); ask(); } else grant(); }
     try {
       var x = new XMLHttpRequest();
       x.open("GET", "/api/consent-region", true);
@@ -149,10 +165,16 @@
   }
   decide();
 
+  // The choices button is shown only while there is something to choose
+  // (a counter, or the beacon outside the asked-first region).
+  function showChoices() {
+    var links = document.querySelectorAll("[data-analytics-choices]");
+    for (var i = 0; i < links.length; i++) links[i].hidden = !names();
+  }
   function ready() {
+    showChoices();
     var links = document.querySelectorAll("[data-analytics-choices]");
     for (var i = 0; i < links.length; i++) {
-      links[i].hidden = false;
       links[i].addEventListener("click", function () {
         // The stored choice stays until a button is pressed.
         strip(store.get(KEY));

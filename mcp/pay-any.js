@@ -57,6 +57,7 @@ import { readMppChallenges, isSession, tempoOption, cardOption, tempoCredentialP
 import { sessionOption, sessionChallengeProblem, sessionMode, canonicalEscrow, depositFor, sessionClient, credentialProblem, readChannelState, toUsd, toRaw, SESSION_LIFETIME_MS, SESSION_IDLE_MS, SESSION_MODE_ENV, createSessionStore } from "./mpp-session-pay.js";
 import { lockFile } from "./spend-ledger.js";
 import { ensureConfigDir } from "./config-dir.js";
+import { mintFundLink, FUND_NETWORKS } from "./fund-link.js";
 
 /**
  * pay.fetch's tool description: every way it pays, as this code pays it. x402
@@ -78,7 +79,6 @@ export const ANSWER_MAX_BYTES = 1_000_000;
 export const LINK_APPROVAL_TTL_MS = 30 * 60_000;
 /** How long an unconfirmed Tempo pull credential is held against the budget (mppx signs 25 s). */
 const TEMPO_HOLD_MS = 60_000;
-const FUND_NETWORKS = Object.freeze({ "eip155:8453": "base", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp": "solana" });
 const CALLER_HEADERS = new Set(["accept", "content-type", "accept-language"]);
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const sha256 = (v) => createHash("sha256").update(v).digest("hex");
@@ -170,7 +170,9 @@ const ADDRESS_SHAPE = (caip, a) => (caip.startsWith("eip155:") ? /^0x[0-9a-fA-F]
  * @param {(challenge: object, o: { recipient: string, amount: string }) => Promise<string>} [d.tempoCredential]
  *                                         mints a Tempo pull credential from the local EVM key (./mpp-pay.js)
  * @param {ReturnType<import("./link-pay.js").createLinkPayer>|null} [d.link]  set only when AGENT402_LINK_PAY=on
- * @param {(caip: string) => Promise<string|null>|string|null} [d.walletAddress]  this wallet's address on a network, for a funding link
+ * @param {(caip: string) => Promise<{address: string, signMessage: (text: string) => Promise<string>}|null>} [d.walletSigner]
+ *   this wallet on a network, for a funding link: the service makes one only
+ *   for a wallet that signs its challenge (./fund-link.js checks the message first)
  */
 export function createPayAny(d) {
   const base = String(d.base).replace(/\/$/, "");
@@ -215,9 +217,32 @@ export function createPayAny(d) {
     return d.fetchImpl(url, { method: req.method, headers: { ...req.headers, ...extra }, body: req.body, redirect: "manual" });
   }
 
+  // A seller's answer (its 402 included) is read to ANSWER_MAX_BYTES and the
+  // chunk that passes it, never whole: the stream stops there and the rest is
+  // canceled, so a seller cannot make this process hold more than that. The
+  // cancel is not awaited (a tee'd body settles it only once its other branch
+  // is read too). `size` is the declared Content-Length when the answer names
+  // one at least as large as what was read, else the bytes read (when cut, a
+  // floor). A response with no body stream (a stub) is read as before.
   async function readBody(res) {
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > ANSWER_MAX_BYTES ? { buf: buf.subarray(0, ANSWER_MAX_BYTES), cut: true, size: buf.length } : { buf, cut: false, size: buf.length };
+    const reader = res?.body && typeof res.body.getReader === "function" ? res.body.getReader() : null;
+    if (!reader) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      return buf.length > ANSWER_MAX_BYTES ? { buf: buf.subarray(0, ANSWER_MAX_BYTES), cut: true, size: buf.length } : { buf, cut: false, size: buf.length };
+    }
+    const chunks = [];
+    let got = 0;
+    while (got <= ANSWER_MAX_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+    }
+    const all = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)), got);
+    if (got <= ANSWER_MAX_BYTES) return { buf: all, cut: false, size: got };
+    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* already gone */ }
+    const declared = Number(res.headers?.get?.("content-length"));
+    return { buf: all.subarray(0, ANSWER_MAX_BYTES), cut: true, size: Number.isFinite(declared) && declared >= got ? declared : got };
   }
 
   function contentOf(res, { buf, cut, size }) {
@@ -300,25 +325,12 @@ export function createPayAny(d) {
   }
 
   /** A one-time link to buy USDC for this wallet, from the Agent402 service's
-   *  free onramp route; null when the service does not offer one (it is off
-   *  unless the service holds an Onramp key) or the network has none. */
+   *  onramp route (./fund-link.js); null when the service does not offer one
+   *  (it is off unless the service holds an Onramp key) or the network has none. */
   async function fundingLink(caip) {
-    const network = FUND_NETWORKS[caip];
-    let address = null;
-    try { address = network ? await d.walletAddress?.(caip) : null; } catch { address = null; }
-    if (!network || typeof address !== "string" || !address) return null;
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 6000);
-    try {
-      const r = await checkFetch(`${base}/api/onramp-session`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ address, network }), signal: ctl.signal, redirect: "error" });
-      if (r.status !== 200) return null;
-      const j = await r.json().catch(() => null);
-      const link = typeof j?.onrampUrl === "string" ? j.onrampUrl : "";
-      let u;
-      try { u = new URL(link); } catch { return null; }
-      if (u.protocol !== "https:" || u.hostname !== "pay.coinbase.com") return null;
-      return { onrampUrl: u.href, network, address, singleUse: true, note: "Opens Coinbase's own page to buy USDC for this wallet's address with a card; Coinbase sells it under its own terms. The link works once and expires within minutes." };
-    } catch { return null; } finally { clearTimeout(t); }
+    let signer = null;
+    try { signer = FUND_NETWORKS[caip] ? await d.walletSigner?.(caip) : null; } catch { signer = null; }
+    return mintFundLink({ base, caip, signer, fetchImpl: checkFetch });
   }
 
   /** True when a paid retry's refusal reads as the wallet holding too little. */
@@ -331,6 +343,16 @@ export function createPayAny(d) {
     return words.some((w) => /insufficient[ _-]?(funds|balance)/i.test(w));
   }
 
+  /** The asset an offer pays in, as a quote binds it: an x402 accept's token
+   *  address (an EVM address compared without case, a base58 mint exactly), an
+   *  MPP charge's currency. A quote approves one asset; an offer moved to another
+   *  token after the quote is refused, whatever its amount. */
+  const quoteAssetOf = (chosen) => {
+    const raw = chosen.kind === "x402" ? chosen.accept?.asset : chosen.challenge?.request?.currency;
+    if (typeof raw !== "string") return "";
+    return chosen.kind !== "x402" || String(chosen.caip || "").startsWith("eip155:") ? raw.toLowerCase() : raw;
+  };
+
   /** The one quote/approval gate for a wallet payment to an outside seller:
    *  { approved: true } or an answer to return as is. */
   async function approve({ args, url, req, chosen, check, host, textFinding, quoteView, elicit }) {
@@ -340,6 +362,7 @@ export function createPayAny(d) {
       if (!q || q.expires < now()) return refused("quote-expired", "That quote is unknown or expired (quotes last 120 seconds); call pay.fetch again without quoteId for a new one. Nothing was paid.");
       if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That quote was made for a different request (URL, method or body); nothing was paid.");
       if (q.payTo !== chosen.payTo || q.network !== chosen.caip) return refused("payto-changed", "The seller's payTo or network changed since the quote; nothing was paid.", quoteView);
+      if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment asset changed since the quote; nothing was paid.", quoteView);
       if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} quoted; nothing was paid.`, quoteView);
       return { approved: true };
     }
@@ -348,7 +371,7 @@ export function createPayAny(d) {
     if (asked === false) return { status: "declined", paid: false, message: "The payment was declined; nothing was paid.", ...quoteView };
     if (asked === true) return { approved: true };
     const quoteId = randomBytes(12).toString("hex");
-    quotes.set(quoteId, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
+    quotes.set(quoteId, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, network: chosen.caip, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + QUOTE_TTL_MS });
     for (const [k, q] of quotes) if (q.expires < now()) quotes.delete(k);
     return { status: "quote", paid: false, quoteId, expiresInSeconds: QUOTE_TTL_MS / 1000, ...quoteView, check: checkView(check), message: `Not paid yet. Show the user the price, host and check, and only with their approval call pay.fetch again with the same url, method and body and quoteId "${quoteId}" within 120 seconds. The user pays the seller directly; Agent402 is not a party to this sale.` };
   }
@@ -434,10 +457,12 @@ export function createPayAny(d) {
     try { first = await send(url, req); } catch { return refused("unreachable", "The seller could not be reached; nothing was paid."); }
     if (first.status >= 300 && first.status < 400) return refused("redirect", "The seller answered with a redirect, which pay.fetch does not follow; nothing was paid.");
     if (first.status !== 402 && first.status !== 401) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, await readBody(first)) };
-    const text = (await readBody(first)).buf.toString("utf8");
+    // Kept as read: the 401 branch shows it as the answer, cut mark and size included.
+    const firstBody = await readBody(first);
+    const text = firstBody.buf.toString("utf8");
     const offer = first.status === 402 ? readOffer(first, text) : null;
     const mpp = await readMppChallenges(first);
-    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, { buf: Buffer.from(text), cut: false, size: Buffer.byteLength(text) }) };
+    if (first.status === 401 && !mpp.length) return { status: "free", paid: false, message: "The seller answered without asking for payment; nothing was paid.", untrustedContent: contentOf(first, firstBody) };
     let escrow = null;
     if (mpp.length && d.sessions) { try { escrow = await canonicalEscrow(); } catch { escrow = null; } }
     const picked = chooseOption(offer, mpp, u.origin, escrow);
@@ -573,7 +598,7 @@ export function createPayAny(d) {
       const made = await d.link.create({ profile: chosen.payTo, cents: chosen.amount, context });
       if (made.error === "no-cli") return noCli();
       if (made.error) return refused("link-not-created", "Link did not create a spend request for this payment (is the Link CLI signed in with payment access?). Nothing was paid.", view);
-      linkRequests.set(made.id, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, amount: chosen.amount, usd: chosen.usd, expires: now() + LINK_APPROVAL_TTL_MS });
+      linkRequests.set(made.id, { url, method: req.method, bodyHash: req.bodyHash, payTo: chosen.payTo, asset: quoteAssetOf(chosen), amount: chosen.amount, usd: chosen.usd, expires: now() + LINK_APPROVAL_TTL_MS });
       for (const [k, q] of linkRequests) if (q.expires < now()) linkRequests.delete(k);
       return { status: "awaiting-approval", paid: false, ...view, linkSpendRequestId: made.id, ...(made.approvalUrl ? { approvalUrl: made.approvalUrl } : {}), ...(check ? { check: checkView(check) } : {}),
         message: `Not paid yet. The user approves this ${money(chosen.usd)} card payment in Link's own app${made.approvalUrl ? " or at approvalUrl" : ""}; Agent402 never sees the card. After approval, call pay.fetch again with the same url, method and body and linkSpendRequestId "${made.id}".` };
@@ -584,6 +609,7 @@ export function createPayAny(d) {
     if (!q || q.expires < now()) { linkRequests.delete(id); return refused("link-request-unknown", "That Link spend request was not made by this pay.fetch for a payment still waiting, or its approval window ended; call pay.fetch again without linkSpendRequestId. Nothing was paid.", view); }
     if (q.url !== url || q.method !== req.method || q.bodyHash !== req.bodyHash) return refused("quote-mismatch", "That Link spend request was made for a different request (URL, method or body); nothing was paid.", view);
     if (q.payTo !== chosen.payTo) return refused("payto-changed", "The seller's Stripe profile changed since the spend request was made; nothing was paid.", view);
+    if (q.asset !== quoteAssetOf(chosen)) return refused("asset-changed", "The seller's payment currency changed since the spend request was made; nothing was paid.", view);
     if (BigInt(chosen.amount) > BigInt(q.amount)) return refused("price-rose", `The seller now asks ${money(chosen.usd)}, more than the ${money(q.usd)} approved; nothing was paid.`, view);
     const st = await d.link.retrieve(id);
     if (st.error === "no-cli") return noCli();

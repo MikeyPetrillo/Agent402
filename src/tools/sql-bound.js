@@ -1,16 +1,23 @@
 // Which writes sql-judge.js may certify: only the ones this short list proves.
 //   UPDATE or DELETE of one table, with a top-level AND term that ties one of its
-//   columns to a value: =, IN (values), = ANY($1 or ARRAY[constants]), a range,
-//   BETWEEN, IS NULL, lower/upper/trim(col) = value, LIKE 'text%', or
-//   col ->> 'key' = value;
+//   columns to a value: =, IN (values), = ANY($1 or ARRAY[constants]), a range
+//   closed at both ends (BETWEEN, or a lower and an upper bound on one column),
+//   IS NULL, lower/upper/trim(col) = value, LIKE 'text%', or col ->> 'key' = value;
 //   INSERT ... VALUES, and an upsert of plain values.
 // Everything else is not proven, whatever it means. Two things the text cannot say
-// are taken at face value: a range or a text prefix leaves rows out, and so does a parameter.
+// are taken at face value: a closed range or a text prefix leaves rows out, and so
+// does a parameter. A range open at one end, or one whose end reaches an integer
+// type's limits, infinity or NaN, is every row's range on a key and is not proven.
+// A quoted end is read by a list of the forms it may take, never by a list of the ones
+// it may not (and an end's expression the same way: endForm): plain decimal text, a date with a four-digit year at most (and a time of
+// that day), a time inside the day, an interval of short counts, or text a number, date
+// or time type does not read. Any other spelling (0x, digits joined by _, a year BC or
+// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
 const COLUMN_FUNCTIONS = new Set(["lower", "upper", "btrim"]);
-const PLAIN_TYPE = /^(?:int[248]|numeric|float[48]|text|varchar|bpchar|uuid|date|timestamptz?|timetz?|interval|jsonb?)$/;
+const PLAIN_TYPE = /^(?:int[248]|numeric|float[48]|text|varchar|bpchar|uuid|date|timestamp(?:tz)?|time(?:tz)?|interval|jsonb?)$/;
 // System columns, and functions of a whole row (t.pg_typeof), that are the same for every row.
 const NOT_A_COLUMN = /^(?:tableoid|[cx]m(?:in|ax)|pg_.*|num_(?:non)?nulls)$/;
 
@@ -20,6 +27,89 @@ function ownName(parts = []) {
   return p.length === 1 || (p.length === 2 && p[0] === "pg_catalog") ? p.at(-1) : null;
 }
 const plainType = (t) => PLAIN_TYPE.test(ownName(t.names));
+
+// The ends of the integer types: int2's exactly, int4's and anything past them
+// (int8's included), since the column's type is not in the text.
+const INT4_EDGE = 2147483647;
+const INT2_EDGES = new Set([-32768, 32767]);
+const NUMBER_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+// Infinity, NaN and allballs as a word anywhere in the text: a date's reading skips the punctuation around one.
+const NO_END = /(?:^|[^a-z])(?:inf(?:inity)?|nan|allballs)(?:[^a-z]|$)/i;
+// Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
+// (hhmmss with more than six decimals rounds, 235959.9999999 to the day's end.)
+const DAY_END_DIGITS = /^\s*(?:(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?|\d{6}\.\d{7,})\s*$/;
+// Digits alone that a date column reads as a year past 9999: the year, then mmdd or .ddd.
+const LATE_YEAR_DIGITS = /^\s*\+?0*[1-9]\d{4,}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|\.(?:[0-2]\d\d|3[0-5]\d|36[0-6]))\s*$|^\s*\+?9999\.366\s*$/;
+
+// The date, time and interval forms a quoted end may take.
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const DATE = `(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{4}/\\d{1,2}/\\d{1,2}|\\d{1,2}([-/.])\\d{1,2}\\1\\d{4}|${MONTH} \\d{1,2},? \\d{4}|\\d{1,2}[ -]${MONTH}[ -]\\d{4}|\\d{4}-${MONTH}-\\d{1,2})`;
+const ZONE = "(?: ?(?:z|utc|gmt|[+-]\\d{1,2}(?::?\\d{2})?))?";
+const DATED = new RegExp(`^${DATE}(?:(?: |t)([\\d:.]+)${ZONE})?$`, "i");
+const TIMED = new RegExp(`^([\\d:.]+)( ?[ap]m)?${ZONE}$`, "i");
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d{1,6})?))?$/;
+const INTERVAL = /^[+-]?\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?(?:(?:,? | and )\d{1,4}(?:\.\d{1,6})? ?(?:microsecond|millisecond|ms|second|sec|s|minute|min|m|hour|hr|h|day|d|week|w|month|mon|year|yr|y)s?)*(?: ago)?$/i;
+// A short number and one letter that is no unit, zone or marker of a date or time: a text code (100-A).
+const LETTER_CODE = /^\d{1,4}[-_ ]?[abefgiklnopqruvx]$/i;
+// Text a date or time type may read though no digit leads it: a clock, a run of five
+// digits, a Julian day, an ISO time or a half of the day before digits, an era beside a
+// number, or either end of the day as bare digits (after a zone: UTC 2400).
+const MAYBE_TIME = /:|(?:^|\D)(?:0{4}|0{6}|24(?:00){1,2}|235960|12(?:00){1,2}(?:\.0*)?\W*am)(?:\D|$)|\d{5,}|^[^a-z0-9]*(?:j|jd|julian|t|[ap]m)\W*\d|\bb\W*c\b|\dbc\b/i;
+
+/** A clock's seconds into its day, or NaN for one past 23:59:59.999999. */
+function clockSeconds(text, half) {
+  const m = CLOCK.exec(text);
+  if (!m) return NaN;
+  let h = Number(m[1]);
+  const min = Number(m[2]), sec = Number(m[3] ?? 0);
+  if (half) { if (h < 1 || h > 12) return NaN; h = (h % 12) + (/p/i.test(half) ? 12 : 0); }
+  return h > 23 || min > 59 || sec >= 60 ? NaN : h * 3600 + min * 60 + sec;
+}
+
+/** A quoted end's number: its value when plain decimal, undefined for a date, time or
+ *  interval in a listed form and for text no such type reads, NaN for everything else. */
+function textNumber(text) {
+  if (NO_END.test(text) || DAY_END_DIGITS.test(text) || LATE_YEAR_DIGITS.test(text)) return NaN;
+  if (NUMBER_TEXT.test(text)) return Number(text);
+  const t = text.trim().replace(/\s+/g, " ");
+  if (!/\d/.test(t)) return undefined;
+  if (INTERVAL.test(t) || LETTER_CODE.test(t)) return undefined;
+  const dated = DATED.exec(t);
+  // Midnight of a dated time is an ordinary end; the end of the day (24:00, :60) is not.
+  if (dated) return dated[2] === undefined || clockSeconds(dated[2]) >= 0 ? undefined : NaN;
+  const timed = TIMED.exec(t);
+  if (timed) return clockSeconds(timed[1], timed[2]) > 0 ? undefined : NaN;
+  return /^[^a-z0-9]*\d/i.test(t) || MAYBE_TIME.test(t) ? NaN : undefined;
+}
+const atEdge = (v) => typeof v === "number" && (!Number.isFinite(v) || Math.abs(v) >= INT4_EDGE || INT2_EDGES.has(v));
+
+/** A bound's number: a numeric constant, numeric text, plain arithmetic over them,
+ *  NaN for an end that is not proven (infinity, NaN, a limit or a spelling read
+ *  another way), or undefined when it is not a number. */
+function numberOf(node) {
+  const type = node && Object.keys(node)[0], n = node?.[type];
+  if (type === "TypeCast") return plainType(n.typeName) ? numberOf(n.arg) : NaN;
+  if (type === "A_Const") {
+    if (n.ival) return n.ival.ival ?? 0;
+    if (n.fval) return Number(n.fval.fval);
+    if (n.bsval) return NaN;
+    const text = n.sval?.sval;
+    return typeof text === "string" ? textNumber(text) : undefined;
+  }
+  // lower, upper and btrim (the one with a second argument trims any characters) rewrite their text.
+  if (type === "FuncCall") return COLUMN_FUNCTIONS.has(ownName(n.funcname)) ? NaN : undefined;
+  if (type !== "A_Expr" || n.kind !== "AEXPR_OP") return undefined;
+  const op = ownName(n.name);
+  if (op === "||") return NaN;
+  const a = n.lexpr ? numberOf(n.lexpr) : 0, b = numberOf(n.rexpr);
+  if (a === undefined || b === undefined) return atEdge(a) || atEdge(b) ? NaN : undefined;
+  return { "+": a + b, "-": a - b, "*": a * b, "/": a / b }[op];
+}
+/** Does this bound reach an integer type's limits (or name no end at all)? */
+function reachesEnd(node) {
+  const v = numberOf(node);
+  return Number.isNaN(v) || atEdge(v);
+}
 
 /** One value that no row decides: a constant, a parameter, or plain arithmetic over them. */
 function isValue(node) {
@@ -55,24 +145,107 @@ function columnOf(node, table) {
   return mine ? f.at(-1) : null;
 }
 
+/** Does a range from `lo` to `hi` (numbers, or undefined) leave out some value of the smallest integer type? */
+const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
+const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
+const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
+// The forms a range's end may take. Anything else (arithmetic over numbers, a
+// boolean or a date made a number, one cast on another) can come out at a
+// type's limit in ways this does not work out, so it is not proven.
+const INT_TYPE = /^int[248]$/;
+// A cast with a precision (numeric(5,0), time(0)) or to float4 rounds its value, so it is none of the forms: its type reads as null.
+const castOf = (node) => {
+  const t = node?.TypeCast?.typeName;
+  if (!t) return null;
+  const name = ownName(t.names);
+  return { type: t.typmods?.length || name === "float4" ? null : name, arg: node.TypeCast.arg, array: Boolean(t.arrayBounds) };
+};
+const isNumber = (c) => Boolean(c && (c.ival || c.fval));
+/** A number, quoted text or a parameter, under one plain cast at most; a fraction is never cast to an integer (it rounds). */
+function simpleEnd(node) {
+  const cast = castOf(node), inner = cast ? cast.arg : node;
+  // (An interval is a step, not an end: a time column reads '1 day' as its whole day.)
+  if (cast && (cast.array || cast.type === "interval" || !PLAIN_TYPE.test(cast.type ?? ""))) return false;
+  if (inner?.ParamRef) return true;
+  if (inner?.A_Expr) { // -5, and -5::int as the parser reads it
+    const e = inner.A_Expr;
+    if (cast && INT_TYPE.test(cast.type) && !Number.isInteger(numberOf(inner))) return false;
+    return e.kind === "AEXPR_OP" && !e.lexpr && /^[+-]$/.test(ownName(e.name) ?? "") && isNumber((castOf(e.rexpr)?.arg ?? e.rexpr)?.A_Const) && (!castOf(e.rexpr) || simpleEnd(e.rexpr));
+  }
+  const c = inner?.A_Const;
+  if (!c || !(isNumber(c) || typeof c.sval?.sval === "string")) return false;
+  return !(cast && INT_TYPE.test(cast.type)) || Number.isInteger(Number(c.ival ? c.ival.ival ?? 0 : c.fval ? c.fval.fval : c.sval.sval));
+}
+const isNow = (node) => Boolean(node?.SQLValueFunction || (node?.FuncCall && /^(?:now|statement_timestamp|transaction_timestamp)$/.test(ownName(node.FuncCall.funcname) ?? "")));
+const nowEnd = (node) => { const c = castOf(node); return isNow(c ? c.arg : node) && (!c || (!c.array && PLAIN_TYPE.test(c.type ?? "") && !INT_TYPE.test(c.type))); };
+// An interval's length, in days: of a parameter 0 (taken at face value, as every parameter is).
+const UNIT_DAYS = [[/^y/i, 366], [/^mon/i, 31], [/^w/i, 7], [/^d/i, 1]];
+const INTERVAL_DAYS_MAX = 366 * 1000;
+function intervalDays(node) {
+  const c = castOf(node);
+  if (c && !c.array && c.type === "interval") {
+    if (c.arg.ParamRef) return 0;
+    const text = (c.arg.A_Const?.sval?.sval ?? "").trim().replace(/\s+/g, " ");
+    if (!INTERVAL.test(text)) return Infinity;
+    return [...text.matchAll(/(\d{1,4}(?:\.\d{1,6})?) ?([a-z]{1,12})/gi)].reduce((n, [, k, u]) => n + Number(k) * (UNIT_DAYS.find(([re]) => re.test(u))?.[1] ?? 1), 0);
+  }
+  const e = node?.A_Expr; // an interval times a whole number or a parameter
+  if (e?.kind !== "AEXPR_OP" || ownName(e.name) !== "*") return Infinity;
+  const [i, k] = castOf(e.lexpr)?.type === "interval" ? [e.lexpr, e.rexpr] : [e.rexpr, e.lexpr];
+  if (castOf(i)?.type !== "interval") return Infinity;
+  const times = k?.ParamRef || castOf(k)?.arg.ParamRef ? 1 : k?.A_Const?.ival ? Math.abs(k.A_Const.ival.ival ?? 0) : Infinity;
+  return intervalDays(i) * times;
+}
+/** A moment (now, a date, a parameter), or one plus or minus an interval of at most a thousand years. */
+function endForm(node) {
+  if (simpleEnd(node) || nowEnd(node)) return true;
+  const e = node?.A_Expr;
+  if (e?.kind !== "AEXPR_OP" || !e.lexpr || !/^[+-]$/.test(ownName(e.name) ?? "")) return false;
+  const moment = nowEnd(e.lexpr) || (simpleEnd(e.lexpr) && /^(?:date|timestamp(?:tz)?)$/.test(castOf(e.lexpr)?.type ?? "")) || Boolean(e.lexpr.ParamRef);
+  return moment && intervalDays(e.rexpr) <= INTERVAL_DAYS_MAX;
+}
+const rangeEnd = (v) => endForm(v) && isValue(v) && !booleans(v).length && !reachesEnd(v);
+
+/** One end of a range on a column of `table`: { column, end: "lower" | "upper" }, or null. */
+function rangeSide(node, table) {
+  const n = node?.A_Expr, op = n?.kind === "AEXPR_OP" ? ownName(n.name) : null;
+  if (!RANGE_OPS.has(op)) return null;
+  const flipped = isValue(n.lexpr), [col, value] = flipped ? [n.rexpr, n.lexpr] : [n.lexpr, n.rexpr];
+  const column = rangesOn(col, table);
+  if (!column || !rangeEnd(value)) return null;
+  return { column, end: (op[0] === ">") !== flipped ? "lower" : "upper", at: numberOf(value) };
+}
+
 /** Does a condition prove that a write to `table` leaves rows out? */
 function bounds(node, table) {
   const type = node && Object.keys(node)[0], n = node?.[type];
   const own = (x) => Boolean(columnOf(x, table));
-  const ranges = (x) => own(x) && columnOf(x, table) !== "ctid";
-  if (type === "BoolExpr") return n.boolop === "AND_EXPR" && n.args.some((a) => bounds(a, table));
+  const ranges = (x) => Boolean(rangesOn(x, table));
+  if (type === "BoolExpr") {
+    if (n.boolop !== "AND_EXPR") return false;
+    if (n.args.some((a) => bounds(a, table))) return true;
+    // A lower and an upper bound on one column close a range between them.
+    const ends = new Map();
+    for (const a of n.args) {
+      const side = rangeSide(a, table);
+      if (!side) continue;
+      const e = ends.get(side.column) ?? ends.set(side.column, { lower: [], upper: [] }).get(side.column);
+      e[side.end].push(side.at);
+    }
+    return [...ends.values()].some((e) => e.lower.some((lo) => e.upper.some((hi) => insideInt2(lo, hi))));
+  }
   if (type === "NullTest") return n.nulltesttype === "IS_NULL" && own(n.arg);
   if (type !== "A_Expr") return false;
 
   const op = ownName(n.name), l = n.lexpr, r = n.rexpr, items = r?.List?.items;
   if (n.kind === "AEXPR_IN") return op === "=" && own(l) && items.every(isValue) && new Set(items.flatMap((v) => booleans(v))).size < 2;
   if (n.kind === "AEXPR_OP_ANY") return op === "=" && own(l) && Boolean(r.ParamRef || castArray(r) || r.A_ArrayExpr?.elements?.every((v) => v.A_Const && !booleans(v).length));
-  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every((v) => isValue(v) && !booleans(v).length);
+  if (n.kind === "AEXPR_BETWEEN") return ranges(l) && items.every(rangeEnd) && insideInt2(...items.map(numberOf));
   if (n.kind === "AEXPR_LIKE" || n.kind === "AEXPR_ILIKE") return /^~~\*?$/.test(op) && own(l) && /^_*[^_%]/.test(r.A_Const?.sval?.sval ?? "");
   if (n.kind !== "AEXPR_OP") return false;
   const [col, value] = isValue(l) ? [r, l] : [l, r];
   if (!isValue(value)) return false;
-  if (op !== "=") return ["<", ">", "<=", ">="].includes(op) && ranges(col) && !booleans(value).length;
+  if (op !== "=") return false; // a range open at one end is every row's range on a key
   const call = col.FuncCall, get = col.A_Expr;
   return own(col)
     || Boolean(call && COLUMN_FUNCTIONS.has(ownName(call.funcname)) && call.args?.length === 1 && own(call.args[0]))

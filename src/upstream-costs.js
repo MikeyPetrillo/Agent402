@@ -18,10 +18,12 @@
 //     media: { model: { worstCaseUsd, listedMaxUsd } },       a video option row is { perSecondUsd } and a picture input row { perImageUsd }
 //     meter: { markup },
 //     vendor: { x: { postRead, userRead },
-//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev: USD per 1M input tokens; maxShare: largest share of the price a call may cost
+//               decisions: { luna, decisionOne, decisionOneSuccessor, gemini, jev, jevLongContext, maxShare }, luna, decisionOne, decisionOneSuccessor, gemini, jev, jevLongContext (Jev with its long-context header): USD per 1M input tokens; maxShare: largest share of the price a call may cost
 //               cdp: { sqlQuery },                                    USD per query sent to the SQL query service
 //               search: { webRequest, answersRequest, answersPerMTokens },  USD per web search request, USD per answer
 //                                                                     request, USD per 1M answer tokens (input and output)
+//               google: { gemini4CacheWriteFactor },                  multiple of base input a Gemini 4 cache write
+//                                                                     bills from 2027-01-12 (llm-gateway-kit.js cacheWriteFactor)
 //               direct: { minSaving? } } }                            optional: the price-guard margin, a fraction from 0
 //                                                                     to below 1, that the direct pricebook's per-call
 //                                                                     comparison applies (src/gateway-direct-pricebook.js;
@@ -55,6 +57,9 @@ const REQUIRED = [
   // The Decision-1 leg's successor model (src/decision-one.js): sent only
   // while DECISION_ONE_SUCCESSOR is on and this rate is present.
   ["vendor", "decisions", "decisionOneSuccessor"],
+  // Jev's long context (POST /v1/judge/long-context, src/tools/judge-kit.js):
+  // the route is listed and quoted only while this rate is present.
+  ["vendor", "decisions", "jevLongContext"],
   // The direct image models (USD per 1M tokens: prompt for text input,
   // completion for image output), which the spend meter prices from each row.
   ["openai", "gpt-image-2.6-flare"], ["openai", "gpt-image-2.6-sunburst"],
@@ -81,6 +86,9 @@ const REQUIRED = [
   ["sttPerMinute", "mistralai/voxtral-mini-transcribe-3-0"],
   ["sttPerMinute", "mistralai/voxtral-small-transcribe-3-0"],
   ["sttPerMinute", "microsoft/mai-transcribe-2"],
+  ["sttPerMinute", "microsoft/mai-transcribe-2.5"],
+  ["sttPerMinute", "cohere/transcribe-2"],
+  ["sttPerMinute", "cohere/transcribe-2-nano"],
   // The SQL query service, USD per query: every query cdp-kit.js's query run
   // sends for onchain-sql (the buyer's query and its recovery runs, at most
   // SQL_QUERY_BUDGET per call), which the margin test prices against the
@@ -98,6 +106,11 @@ const REQUIRED = [
   // (src/gateway-direct-pricebook.js minSavingFraction), read on the serving
   // path whenever the direct upstream is configured.
   ["vendor", "direct", "minSaving"],
+  // The multiple of base input a Gemini 4 cache write bills from 2027-01-12
+  // (llm-gateway-kit.js cacheWriteFactor, GEMINI4_CACHE_WRITE_FROM): the
+  // margin clamp and the metered quote price a Gemini 4 call's input at it
+  // from that day, and refuse the call (503) while it is missing.
+  ["vendor", "google", "gemini4CacheWriteFactor"],
 ];
 const NONEMPTY = ["speech", "embeddings", "openai", "sttPerMinute", "media"];
 // Model rows a serving path needs by their own prefix: a model admitted on a

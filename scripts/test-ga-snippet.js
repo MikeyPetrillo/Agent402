@@ -20,7 +20,12 @@ ok(!/<script src="https?:/.test(home), "the page itself carries no third-party s
 for (const p of ["/r/cs_abc", "/m/xyz", "/reports/public/rp_1", "/alerts/confirm", "/followups/stop", "/credits/thanks", "/monitors/manage", "/monitors/thanks", "/digest/confirm"]) {
   ok(gaSnippet(`${B}${p}`) === "", `no GA on the bearer-link page ${p}`);
 }
-for (const p of ["/reports", "/marketplace", "/tools/hash", "/revenue", "/privacy"]) ok(gaSnippet(`${B}${p}`) !== "", `GA on the public page ${p}`);
+for (const p of ["/reports", "/marketplace", "/tools/hash", "/revenue", "/privacy", "/alerts", "/alerts?kind=price"]) ok(gaSnippet(`${B}${p}`) !== "", `GA on the public page ${p}`);
+{
+  // /alerts is a public page; only the signed links under it are bearer pages.
+  const { BEARER_PAGE_PATH } = await import("../src/bearer-paths.js");
+  ok(!BEARER_PAGE_PATH.test("/alerts") && !BEARER_PAGE_PATH.test("/alertsfoo") && BEARER_PAGE_PATH.test("/alerts/confirm") && BEARER_PAGE_PATH.test("/ALERTS/unsubscribe") && BEARER_PAGE_PATH.test("/alerts/"), "the bearer pattern takes the links under /alerts, never the /alerts page");
+}
 delete process.env.GA_MEASUREMENT_ID;
 
 {
@@ -41,6 +46,19 @@ const consentJs = readFileSync(new URL("../assets/js/analytics-consent.js", impo
 ok(/consent\.whenGranted\(load\)/.test(loader) && /if \(!consent \|\| consent\.gpc\) return;/.test(loader) && /\^Europe\\\//.test(consentJs), "loader: Google's tag is requested only once the consent module grants it (Europe asked first)");
 ok(/traffic_type = "internal"/.test(loader), "loader: ?internal=1 browsers are tagged for the Internal Traffic filter");
 ok(!/innerHTML/.test(loader) && !/innerHTML/.test(consentJs), "loader and consent module: the strip is built without innerHTML");
+{
+  // The page-speed beacon alone (GA and PostHog unset) still renders the
+  // consent module, whose strip names it; neither switch renders nothing.
+  const { analyticsSnippets } = await import("../src/ledger-chrome.js");
+  const saved = { t: process.env.CF_WEB_ANALYTICS_TOKEN, ga: process.env.GA_MEASUREMENT_ID, ph: process.env.POSTHOG_API_KEY };
+  delete process.env.GA_MEASUREMENT_ID; delete process.env.POSTHOG_API_KEY; delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  ok(analyticsSnippets(B, `${B}/`) === "", "no counter and no beacon: no consent module (control state)");
+  process.env.CF_WEB_ANALYTICS_TOKEN = "0123456789abcdef0123456789abcdef";
+  const rumOnly = analyticsSnippets(B, `${B}/`);
+  ok(/analytics-consent\.js/.test(rumOnly) && !/ga-loader\.js|ga-config/.test(rumOnly), "beacon on, GA off: the consent module renders without GA");
+  ok(/getElementById\("cdn-rum-config"\)/.test(consentJs) && /Cloudflare Web Analytics/.test(consentJs), "consent module: reads the beacon's island and names Cloudflare Web Analytics in its strip");
+  for (const [k, v] of [["CF_WEB_ANALYTICS_TOKEN", saved.t], ["GA_MEASUREMENT_ID", saved.ga], ["POSTHOG_API_KEY", saved.ph]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+}
 ok(/"Asia\/Nicosia"/.test(consentJs) && /"Indian\/Reunion"/.test(consentJs), "consent module: EU states outside the Europe/ zone prefix (Cyprus, the outermost regions) are asked first too");
 {
   // Session replay skips exactly the paths GA skips.
@@ -66,8 +84,11 @@ const { contentSecurityPolicy, securityHeaders } = await import("../src/security
 const csp = contentSecurityPolicy();
 const cspGa = contentSecurityPolicy({ analytics: true });
 ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com;/.test(csp), "CSP: the site policy allows scripts from this origin and the CDN's page-speed beacon host only");
-ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com https:\/\/www\.googletagmanager\.com;/.test(cspGa) && cspGa.replace(" https://www.googletagmanager.com;", ";").replace(" https://*.google-analytics.com https://*.analytics.google.com;", ";") === csp, "CSP: the analytics policy adds exactly www.googletagmanager.com to script-src and the tag's two documented report host patterns to connect-src");
-ok(/connect-src [^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com;/.test(cspGa) && /img-src 'self' data: https:;/.test(cspGa), "CSP: the analytics policy names the tag's report hosts in connect-src; img-src is unchanged");
+ok(/script-src 'self' https:\/\/static\.cloudflareinsights\.com https:\/\/www\.googletagmanager\.com;/.test(cspGa) && cspGa.replace(" https://www.googletagmanager.com;", ";").replace(" https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com/td;", ";") === csp, "CSP: the analytics policy adds exactly www.googletagmanager.com to script-src and the tag's two documented report host patterns and its diagnostics path to connect-src");
+ok(/connect-src [^;]* https:\/\/\*\.google-analytics\.com https:\/\/\*\.analytics\.google\.com https:\/\/www\.googletagmanager\.com\/td;/.test(cspGa) && /img-src 'self' data: https:;/.test(cspGa), "CSP: the analytics policy names the tag's report hosts and its diagnostics path in connect-src; img-src is unchanged");
+// The tag's diagnostics (www.googletagmanager.com/td) are allowed by that one
+// path: connect-src never names the bare tag host or a wildcard over it.
+ok(!/connect-src[^;]* https:\/\/(\*\.|www\.)googletagmanager\.com(\/)?[ ;]/.test(cspGa), "CSP: connect-src names the tag's diagnostics path, never its whole host");
 ok(!/connect-src[^;]*google/.test(csp), "CSP: the site policy names no analytics host in connect-src");
 ok(![csp, cspGa].some((c) => /script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*)/.test(c)), "CSP: no unsafe-inline, unsafe-eval or wildcard in script-src");
 {
@@ -80,9 +101,21 @@ ok(![csp, cspGa].some((c) => /script-src[^;]*('unsafe-inline'|'unsafe-eval'|\*)/
     return h["content-security-policy"];
   };
   process.env.GA_MEASUREMENT_ID = "G-TEST1234";
-  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === cspGa, "a page whose body carries the GA loader gets the analytics policy");
-  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === csp, "a bearer page (no loader) keeps the site policy");
-  ok(answer("/", Buffer.from(`<html>${gaSnippet(`${B}/`)}</html>`)) === cspGa, "a Buffer body is read the same way");
+  // Page-speed beacon switch off (CF_WEB_ANALYTICS_TOKEN unset): no beacon host.
+  const savedRum = process.env.CF_WEB_ANALYTICS_TOKEN;
+  delete process.env.CF_WEB_ANALYTICS_TOKEN;
+  const offSite = contentSecurityPolicy({ rum: false });
+  const offGa = contentSecurityPolicy({ analytics: true, rum: false });
+  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === offGa, "a page whose body carries the GA loader gets the analytics policy");
+  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === offSite, "a bearer page (no loader) keeps the site policy");
+  ok(answer("/", Buffer.from(`<html>${gaSnippet(`${B}/`)}</html>`)) === offGa, "a Buffer body is read the same way");
+  // Switch on: the same rule over the policy that names the beacon hosts; a
+  // bearer page still names none.
+  process.env.CF_WEB_ANALYTICS_TOKEN = "0123456789abcdef0123456789abcdef";
+  ok(answer("/", `<html>${gaSnippet(`${B}/`)}</html>`) === cspGa, "beacon on: a page whose body carries the GA loader gets the analytics policy beside the beacon's hosts");
+  ok(answer("/pricing", "<html></html>") === csp, "beacon on: a page with no GA loader keeps the site policy with the beacon's hosts");
+  ok(answer("/r/cs_1", `<html>${gaSnippet(`${B}/r/cs_1`)}</html>`) === offSite, "beacon on: a bearer page names no beacon host");
+  if (savedRum === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = savedRum;
   delete process.env.GA_MEASUREMENT_ID;
 }
 

@@ -6,8 +6,8 @@
 // isolation); the handlers just fetch then delegate.
 import { safeFetch } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
-import { bad, parsePages } from "./pdf-ops.js";
-import { runPdfOp } from "./pdf-offthread.js";
+import { bad, parsePages, assertImagesToPdfPixels } from "./pdf-ops.js";
+import { runPdfOp, withPdfInputs, withPdfPixels } from "./pdf-offthread.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { heicCallBudget } from "./image-heif.js";
@@ -46,7 +46,7 @@ export const pdfInfo = (buffer) => runPdfOp("info", [buffer]);
 export const mergePdfs = (buffers) => runPdfOp("merge", buffers);
 export const extractPages = (buffer, spec) => runPdfOp("extract", [buffer], [spec]);
 export const rotatePdf = (buffer, deg, spec) => runPdfOp("rotate", [buffer], [deg, spec]);
-export const imagesToPdf = (buffers) => runPdfOp("imagesToPdf", buffers);
+export const imagesToPdf = async (buffers) => withPdfPixels(assertImagesToPdfPixels(buffers), () => runPdfOp("imagesToPdf", buffers));
 
 // ---- catalog tools (fetch + delegate) -------------------------------------
 export const PDF_TOOLS = [
@@ -71,16 +71,18 @@ export const PDF_TOOLS = [
     discovery: {
       bodyType: "json",
       input: { urls: ["https://agent402.tools/fixtures/sample-invoice.pdf", "https://agent402.tools/fixtures/sample-invoice.pdf"] },
-      inputSchema: { properties: { urls: { type: "array", description: "2–20 public PDF URLs, merged in order" } }, required: ["urls"] },
+      inputSchema: { properties: { urls: { type: "array", description: "2–20 public PDF URLs, merged in order, up to 100 MB together" } }, required: ["urls"] },
       output: { example: { pages: 2, bytes: 944, pdfBase64: "JVBERi0xLjcK…" } },
     },
     handler: async (i) => {
       const urls = i.urls;
       if (!Array.isArray(urls) || urls.length < 2) throw bad('"urls" must be an array of at least 2 PDF URLs');
       if (urls.length > MAX_INPUTS) throw bad(`At most ${MAX_INPUTS} PDFs per merge`);
-      const buffers = [];
-      for (const [idx, u] of urls.entries()) buffers.push(await fetchBuf(u, `urls[${idx}]`));
-      return mergePdfs(buffers);
+      return withPdfInputs(async (read) => {
+        const buffers = [];
+        for (const [idx, u] of urls.entries()) buffers.push(await read(() => fetchBuf(u, `urls[${idx}]`), MAX_PDF_BYTES));
+        return mergePdfs(buffers);
+      });
     },
   },
   {
@@ -133,7 +135,7 @@ export const PDF_TOOLS = [
       inputSchema: {
         properties: {
           urls: { type: "array", description: `1–20 public ${HEIC_ON ? "PNG/JPEG/HEIC" : "PNG/JPEG"} image URLs (a data: URL in the list is read inline and never fetched)` },
-          images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all; a direct HTTP call takes a 13 MB body.` },
+          images: { type: "array", items: { type: "string" }, description: `Instead of (or after) urls: inline images, one per page. ${inlineImageSchemaText(PDF_INLINE)} Up to 20 images in all, 100 MB together; a direct HTTP call takes a 13 MB body.` },
         },
       },
       output: { example: { pages: 2, bytes: 16753, pdfBase64: "JVBERi0xLjcK…" } },
@@ -154,9 +156,22 @@ export const PDF_TOOLS = [
       // The call's HEIC photos share one bound on decode slot time
       // (heicCallBudget), each decoded in turn behind other callers' jobs.
       const callBudget = heicCallBudget();
-      const buffers = [];
-      for (const p of plan) buffers.push(await pageImage(p.buf || await fetchBuf(p.url, p.label), p.label, callBudget));
-      return imagesToPdf(buffers);
+      // The PNG pixels the call holds together are counted as each image is
+      // read, so a call past the bound is refused before the next fetch and
+      // before any decode (pdf-ops.js, which counts them again first).
+      assertImagesToPdfPixels(plan.filter((p) => p.buf).map((p) => p.buf));
+      return withPdfInputs(async (read) => {
+        await read.hold(plan.reduce((n, p) => n + (p.buf?.length || 0), 0));
+        const buffers = [];
+        for (const p of plan) {
+          const raw = p.buf || await read(() => fetchBuf(p.url, p.label), MAX_PDF_BYTES);
+          const page = await pageImage(raw, p.label, callBudget);
+          if (page !== raw) await read.hold(page.length - raw.length);
+          buffers.push(page);
+          assertImagesToPdfPixels(buffers);
+        }
+        return imagesToPdf(buffers);
+      });
     },
   },
 ];

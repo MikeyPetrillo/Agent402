@@ -23,12 +23,12 @@ const msg = [{ role: "user", content: "hi" }];
 U.setUpstreamCostsForTest(null);
 ok(!U.upstreamCostsLoaded() && U.upstreamCosts().models.length === 0, "no env, no file: not loaded, empty table");
 ok(G.costFor("openai/gpt-4o") === null, "costFor answers null (flat tiers price at their max_price bound)");
-ok(status(() => G.validateRequest({ model: "openai/gpt-4o-mini", messages: msg }, "v1-chat-metered")) === 503, "metered tier refuses 503 before any charge");
+ok(status(() => G.validateRequest({ model: "openai/gpt-6-luna", messages: msg }, "v1-chat-metered")) === 503, "metered tier refuses 503 before any charge");
 ok(status(() => G.assertMeteredAvailable(G.TIERS["v1-chat-metered"])) === 503 && status(() => G.assertMeteredAvailable(G.TIERS["v1-chat"])) === 0, "assertMeteredAvailable gates the metered tier only");
-const flat = G.validateRequest({ model: "openai/gpt-4o-mini", messages: msg }, "v1-chat");
+const flat = G.validateRequest({ model: "openai/gpt-6-luna", messages: msg }, "v1-chat");
 ok(flat && flat.max_tokens > 0, "a flat tier still serves, clamped against its own bound");
 ok(G.TIERS["v1-chat-grounded"].fixedUpstreamUsd === null, "the grounded fee reads null, and reading it never throws");
-ok(status(() => G.worstCaseUpstreamCost({ model: "openai/gpt-4o-mini", messages: msg, max_tokens: 64 }, G.TIERS["v1-chat-grounded"])) === 503, "grounded pricing refuses 503 without its fee");
+ok(status(() => G.worstCaseUpstreamCost({ model: "openai/gpt-6-luna", messages: msg, max_tokens: 64 }, G.TIERS["v1-chat-grounded"])) === 503, "grounded pricing refuses 503 without its fee");
 ok(status(() => G.validateEmbeddingsRequest({ input: "hello" })) === 503, "embeddings refuse 503 without a rate");
 ok(I.linkBounds(I.IMAGE_TIERS["v1-images-fast"].chain[0]) === null && I.videosWorstCaseUsd() === null, "image links and video read no bounds");
 ok(I.linkRepriced(I.IMAGE_TIERS["v1-images-fast"].chain[0], [{ provider_tag: "black-forest-labs", pricing: [{ billable: "output_image", unit: "megapixel", cost_usd: 1 }] }]), "a link without bounds counts as repriced (skipped)");
@@ -61,9 +61,9 @@ ok(U.upstreamCostsStatus() === "partial", "a table missing required keys reads p
   ok(g.includes("fees.rerankPerUnit") && g.includes("meter.markup") && g.includes("vendor.x.userRead") && g.includes("models[bad/]"), "gaps name the missing keys and the dropped row");
   ok(!g.includes("fees.webSearchPerUse") && !g.includes("speech"), "gaps leave out what is present");
   // A model or media gap names an id, which may carry a dotted version (gpt-6.1-terra, veo-3.1-lite).
-  ok(g.every((x) => !/[0-9]\.[0-9]/.test(x.replace(/^models\[[^\]]*\]$/, "models[]").replace(/^openai\.gpt-[a-z0-9.-]+$/, "openai.id").replace(/^media\.[a-z0-9-]+\/[a-z0-9.:-]+$/, "media.id"))), "gaps carry names, never a value");
+  ok(g.every((x) => !/[0-9]\.[0-9]/.test(x.replace(/^models\[[^\]]*\]$/, "models[]").replace(/^openai\.gpt-[a-z0-9.-]+$/, "openai.id").replace(/^media\.[a-z0-9-]+\/[a-z0-9.:-]+$/, "media.id").replace(/^(speech|sttPerMinute)\.[a-z0-9-]+\/[a-z0-9.:-]+$/, "$1.id"))), "gaps carry names, never a value");
 }
-const FULL = { ...FAKE, models: [...FAKE.models.slice(0, 2), ...U.REQUIRED_MODEL_ROWS.map((p) => [p, { prompt: 1, completion: 2 }])], speech: { ...FAKE.speech, "mistralai/voxtral-mini-tts-3-0": 0.5, ...Object.fromEntries(ADDITION_COST_KEYS.filter(([sec]) => sec === "speech").map(([, k]) => [k, 0.5])) }, sttPerMinute: { ...FAKE.sttPerMinute, ...Object.fromEntries(ADDITION_COST_KEYS.filter(([sec]) => sec === "sttPerMinute").map(([, k]) => [k, 0.5])) }, openai: { ...FAKE.openai, "gpt-image-2": { completion: 9, prompt: 1 }, "gpt-image-2.6-flare": { completion: 9, prompt: 1 }, "gpt-image-2.6-sunburst": { completion: 9, prompt: 1 } }, media: { ...FAKE.media, "black-forest-labs/flux-3-image-klein": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "black-forest-labs/flux-3-1-image": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "microsoft/mai-image-2.7-flash": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "google/veo-3.1-lite:first-frame": { worstCaseUsd: 0.5 } }, fees: { ...FAKE.fees, rerankPerUnit: 5, settlementPerCall: 0.5 }, meter: { markup: 1.25 }, vendor: { x: { postRead: 0.5, userRead: 0.5 }, decisions: { luna: 0.5, decisionOne: 0.5, decisionOneSuccessor: 0.5, gemini: 0.5, jev: 0.5, maxShare: 0.5 }, cdp: { sqlQuery: 0.5 }, search: { webRequest: 0.5, answersRequest: 0.5, answersPerMTokens: 0.5 }, direct: { minSaving: 0.5 } } };
+const FULL = { ...FAKE, models: [...FAKE.models.slice(0, 2), ...U.REQUIRED_MODEL_ROWS.map((p) => [p, { prompt: 1, completion: 2 }])], speech: { ...FAKE.speech, "mistralai/voxtral-mini-tts-3-0": 0.5, ...Object.fromEntries(ADDITION_COST_KEYS.filter(([sec]) => sec === "speech").map(([, k]) => [k, 0.5])) }, sttPerMinute: { ...FAKE.sttPerMinute, ...Object.fromEntries(ADDITION_COST_KEYS.filter(([sec]) => sec === "sttPerMinute").map(([, k]) => [k, 0.5])) }, openai: { ...FAKE.openai, "gpt-image-2": { completion: 9, prompt: 1 }, "gpt-image-2.6-flare": { completion: 9, prompt: 1 }, "gpt-image-2.6-sunburst": { completion: 9, prompt: 1 } }, media: { ...FAKE.media, "black-forest-labs/flux-3-image-klein": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "black-forest-labs/flux-3-1-image": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "microsoft/mai-image-2.7-flash": { worstCaseUsd: 0.5, listedMaxUsd: 0.5 }, "google/veo-3.1-lite:first-frame": { worstCaseUsd: 0.5 } }, fees: { ...FAKE.fees, rerankPerUnit: 5, settlementPerCall: 0.5 }, meter: { markup: 1.25 }, vendor: { x: { postRead: 0.5, userRead: 0.5 }, decisions: { luna: 0.5, decisionOne: 0.5, decisionOneSuccessor: 0.5, gemini: 0.5, jev: 0.5, jevLongContext: 0.5, maxShare: 0.5 }, cdp: { sqlQuery: 0.5 }, search: { webRequest: 0.5, answersRequest: 0.5, answersPerMTokens: 0.5 }, google: { gemini4CacheWriteFactor: 1.5 }, direct: { minSaving: 0.5 } } };
 U.setUpstreamCostsForTest(FULL);
 ok(U.upstreamCostsStatus() === "ok" && U.upstreamCostsGaps().length === 0, "a complete table reads ok");
 {
@@ -71,6 +71,14 @@ ok(U.upstreamCostsStatus() === "ok" && U.upstreamCostsGaps().length === 0, "a co
   const { direct, ...rest } = FULL.vendor;
   U.setUpstreamCostsForTest({ ...FULL, vendor: rest });
   ok(U.upstreamCostsStatus() === "partial" && U.upstreamCostsGaps().join() === "vendor.direct.minSaving", "a table without vendor.direct.minSaving reads partial and names it");
+  U.setUpstreamCostsForTest(FULL);
+}
+{
+  // The Gemini 4 cache-write multiple is read on the serving path from
+  // 2027-01-12 (llm-gateway-kit.js cacheWriteFactor): a table without it is partial.
+  const { google, ...rest } = FULL.vendor;
+  U.setUpstreamCostsForTest({ ...FULL, vendor: rest });
+  ok(google !== undefined && U.upstreamCostsStatus() === "partial" && U.upstreamCostsGaps().join() === "vendor.google.gemini4CacheWriteFactor", "a table without vendor.google.gemini4CacheWriteFactor reads partial and names it");
   U.setUpstreamCostsForTest(FULL);
 }
 {
@@ -149,7 +157,7 @@ const T = (aboveTokens, prompt, completion) => ({ aboveTokens, prompt, completio
 
 // ---- long-context tiers: quote, bound and clamp at the boundary ----
 {
-  const model = "openai/gpt-4o-mini";
+  const model = "openai/gpt-6-luna";
   const metered = G.TIERS["v1-chat-metered"], flatSlug = "v1-chat", flatTier = G.TIERS[flatSlug];
   const long = [{ role: "user", content: "word ".repeat(3000) }];
   const body = (max_tokens = 64) => ({ model, messages: long, max_tokens });
@@ -320,6 +328,67 @@ U.setUpstreamCostsForTest(null);
   }
   ok(read > 100 && hits.length === 0, `no shipped file quotes the pricing rationale (${read} files read${hits.length ? `; found in ${hits.join(", ")}` : ""})`);
   ok(STRATEGY[0].test("held for a thin margin") && !STRATEGY[0].test("a thin, margin-free line"), "control: the phrase list reads the phrase and not its words apart");
+}
+
+// ---- Gemini 4 cache writes: the table's multiple, from 2027-01-12 UTC ----
+// Google bills a Gemini 4 cache write at a multiple of base input from that
+// day; the multiple is the table's vendor.google.gemini4CacheWriteFactor
+// (read here from the table, never typed). Either side of the date, with and
+// without the key, and controls that every other model is priced as before.
+{
+  const day = Date.parse(`${G.GEMINI4_CACHE_WRITE_FROM}T00:00:00Z`);
+  const before = day - 1, on = day, later = day + 86_400_000 * 40;
+  ok(G.GEMINI4_CACHE_WRITE_FROM === "2027-01-12", "the Gemini 4 cache-write date is 2027-01-12 (Google's changelog)");
+  U.setUpstreamCostsForTest(FULL);
+  const f = U.vendorRate("google", "gemini4CacheWriteFactor");
+  ok(f > 1, "the test table carries a multiple above 1");
+  const G4 = ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-4-hydrogen", "gemini-4-neon", "google/gemini-4-neon:nitro", "google/gemini-4-argon"];
+  ok(G4.every((m) => G.cacheWriteFactor(m, before) === 1), "before 2027-01-12 a Gemini 4 call is priced as before (no write multiple)");
+  ok(G4.every((m) => G.cacheWriteFactor(m, on) === f && G.cacheWriteFactor(m, later) === f), "from 2027-01-12 every Gemini 4 id (bare, variant, retired argon) takes the table's multiple");
+  const others = ["google/gemini-3.8-flash", "google/gemini-3.1-pro", "google/gemini-40-x", "openai/gpt-6-luna", "deepseek/deepseek-chat", "anthropic/claude-sonnet-5"];
+  ok(others.every((m) => G.cacheWriteFactor(m, on) === G.cacheWriteFactor(m, before)), "control: every other model's factor is the same either side of the date");
+  ok(others.slice(0, 5).every((m) => G.cacheWriteFactor(m, on) === 1), "control: other Google and non-Anthropic models stay at 1");
+  // A loaded table without the key refuses a Gemini 4 call from the date (503,
+  // never charged); before the date nothing reads it.
+  const { google, ...vendorRest } = FULL.vendor;
+  U.setUpstreamCostsForTest({ ...FULL, vendor: vendorRest });
+  ok(google && G.cacheWriteFactor("google/gemini-4-neon", before) === 1, "without the key a Gemini 4 call is priced as before until the date");
+  let e = null; try { G.cacheWriteFactor("google/gemini-4-neon", on); } catch (x) { e = x; }
+  ok(e?.statusCode === 503, `without the key a Gemini 4 call is refused (503) from the date (${e?.statusCode})`);
+  ok(G.cacheWriteFactor("google/gemini-3.8-flash", on) === 1, "control: without the key other models are served as before");
+  // A value below 1 never prices a write under list input.
+  U.setUpstreamCostsForTest({ ...FULL, vendor: { ...FULL.vendor, google: { gemini4CacheWriteFactor: f / 4 } } });
+  ok(G.cacheWriteFactor("google/gemini-4-neon", on) === 1, "a table multiple below 1 is read as 1");
+  // No table: the call is priced as every unlisted model is (unchanged).
+  U.setUpstreamCostsForTest(null);
+  const savedJ = process.env.UPSTREAM_COSTS_JSON, savedF = process.env.UPSTREAM_COSTS_FILE;
+  delete process.env.UPSTREAM_COSTS_JSON; delete process.env.UPSTREAM_COSTS_FILE;
+  ok(!U.upstreamCostsLoaded() && G.cacheWriteFactor("google/gemini-4-neon", on) === 1, "with no table at all the factor is 1 (the no-table path is unchanged)");
+  if (savedJ !== undefined) process.env.UPSTREAM_COSTS_JSON = savedJ;
+  if (savedF !== undefined) process.env.UPSTREAM_COSTS_FILE = savedF;
+  // The clamp and the metered quote read it: the worst-case input of the
+  // same body is the multiple higher on the date, and the flat clamp tightens.
+  const model = "google/gemini-4-neon";
+  U.setUpstreamCostsForTest({ ...FULL, models: [...FULL.models.filter(([p]) => p !== model), [model, R(6, 15)]] }); // the pro clamp binds on this row
+  const body = (max_tokens = 64) => ({ model, messages: [{ role: "user", content: "word ".repeat(3000) }], max_tokens });
+  const metered = G.TIERS["v1-chat-metered"];
+  try {
+    G.setCacheWriteClockForTest(() => before);
+    const wcBefore = G.worstCaseUpstreamCost(body(), metered);
+    const qBefore = G.meteredQuoteUsd(body()).usd;
+    const capBefore = G.validateRequest(body(100000), "v1-chat-pro").max_tokens;
+    G.setCacheWriteClockForTest(() => on);
+    const wcOn = G.worstCaseUpstreamCost(body(), metered);
+    ok(Math.abs(wcOn.inUsd - wcBefore.inUsd * f) < 1e-12 && wcOn.outUsd === wcBefore.outUsd, "from the date the worst-case input of a Gemini 4 call is the table's multiple of the day before; output unchanged");
+    ok(G.meteredQuoteUsd(body()).usd > qBefore, "and the metered quote rises with it");
+    const capOn = G.validateRequest(body(100000), "v1-chat-pro").max_tokens;
+    ok(capOn < capBefore, `and the pro tier's clamp leaves less output room (${capOn} < ${capBefore})`);
+    const ctl = { ...body(), model: "openai/gpt-6-luna" };
+    G.setCacheWriteClockForTest(() => before);
+    const ctlBefore = G.worstCaseUpstreamCost(ctl, metered).inUsd;
+    G.setCacheWriteClockForTest(() => on);
+    ok(G.worstCaseUpstreamCost(ctl, metered).inUsd === ctlBefore, "control: a non-Gemini 4 call's worst case is the same either side of the date");
+  } finally { G.setCacheWriteClockForTest(null); U.setUpstreamCostsForTest(FULL); }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

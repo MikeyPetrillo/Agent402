@@ -39,6 +39,8 @@ import { mppProblem, markMppProblem, sendMppProblem } from "./mpp-problem.js";
 import { chargeCancelledForClientGone, markSettleSent, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow } from "./challenge-life.js";
 import { mppChallengesSuppressed } from "./mpp-fallback.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
+import { cardCaptureCents } from "./stream-cap-cut.js";
 
 export const STRIPE_MIN_USD = 0.50; // SPT card minimum (docs.stripe.com/payments/machine)
 const CHALLENGE_TIMEOUT_SECONDS = 300;
@@ -104,6 +106,10 @@ function tracedClient(real) {
         const t = captureTrace.getStore();
         // Its own bound, not the SDK's 80 s (see STRIPE_CAPTURE_TIMEOUT_MS).
         const opts = { ...options, maxNetworkRetries: 0, timeout: t?.timeoutMs ?? STRIPE_CAPTURE_TIMEOUT_MS };
+        // A stream our own time limit cut captures only its delivered part
+        // (src/stream-cap-cut.js cardCaptureCents): a lower amount than the
+        // credential signed for, never a higher one.
+        if (t && Number.isInteger(t.amountCents) && t.amountCents > 0 && t.amountCents < Number(params?.amount)) params = { ...params, amount: t.amountCents };
         if (t) { t.sent = true; t.client = real; t.params = params; t.options = opts; }
         try {
           const r = await real.paymentIntents.create(params, opts);
@@ -347,8 +353,8 @@ export function scrubStripeErrorText(text) {
  *      the PaymentIntent) is unconfirmed too, with `replayed: true`, unless
  *      that PaymentIntent took no money.
  *  `reference` is the PaymentIntent id when Stripe named one. */
-export async function settleStripeCredential(authorizationHeader, { client = null, captureTimeoutMs = STRIPE_CAPTURE_TIMEOUT_MS, resendTimeoutMs = STRIPE_RESEND_TIMEOUT_MS } = {}) {
-  const trace = { sent: false, timeoutMs: captureTimeoutMs };
+export async function settleStripeCredential(authorizationHeader, { client = null, captureTimeoutMs = STRIPE_CAPTURE_TIMEOUT_MS, resendTimeoutMs = STRIPE_RESEND_TIMEOUT_MS, amountCents = null } = {}) {
+  const trace = { sent: false, timeoutMs: captureTimeoutMs, amountCents: Number.isInteger(amountCents) && amountCents > 0 ? amountCents : null };
   // 900, not 300: Stripe's permission errors put the fix ("Enabling X
   // permissions on this key would allow this request") past char 300, and
   // the first live buy's log cut it off. Operator log only - the buyer sees
@@ -576,7 +582,7 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
       try { next(); } catch (err) { restore(); releaseReplay(); return next(err); }
       await endPromise;
 
-      if (res.statusCode >= 400) {
+      if (!isChargeableAnswer(res.statusCode)) {
         // Handler failed — never charge the card, buyer keeps their money.
         restore();
         replay();
@@ -607,9 +613,15 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
         try { res.removeHeader("Content-Length"); res.statusCode = 499; res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ error: CLIENT_GONE_TEXT, charged: false })); } catch { /* socket already gone */ }
         return;
       }
+      // A stream our own time limit cut (src/stream-cap-cut.js): the capture
+      // takes only the delivered part, never under the card minimum, so no
+      // card row is ever booked owed for it (a card names no wallet to repay).
+      const capture = cardCaptureCents(req, binding.amountCents, usdToCents(STRIPE_MIN_USD));
+      const captureCents = Number.isInteger(capture) && capture > 0 && capture <= binding.amountCents ? capture : binding.amountCents;
+      const lowered = captureCents < binding.amountCents;
       // The charge leaves from here: a close after this did not withhold it.
       markSettleSent(req);
-      const b = await settle(auth);
+      const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);
       if (!b.ok && b.unconfirmed === true) {
         // The capture's outcome is not known: the card may have been charged.
         // The buyer is answered 402 and told so, never that nothing was
@@ -623,7 +635,7 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
         sendMppProblem(res, mppProblem("verification-failed", STRIPE_UNCONFIRMED_TEXT, { details: { reason: "capture-unconfirmed", charged: "unconfirmed" } }));
         settleReplay();
         if (typeof onUnconfirmed === "function") {
-          try { onUnconfirmed(req, res, { reference: b.reference || null, challengeId: b.challengeId || null, amountCents: binding.amountCents }); }
+          try { onUnconfirmed(req, res, { reference: b.reference || null, challengeId: b.challengeId || null, amountCents: captureCents }); }
           catch (e) { console.error(`[mpp-stripe] CAPTURE-UNCONFIRMED could not be booked (${req.method} ${req.path} pi=${b.reference || "?"}): ${String(e?.message || e).slice(0, 200)}`); }
         }
         return;
@@ -644,6 +656,9 @@ export function createStripeGate({ validate = validateStripeCredential, settle =
       const receiptHeader = stripeReceiptHeader(b.receipt);
       restore();
       if (receiptHeader) res.setHeader("Payment-Receipt", receiptHeader);
+      // The amount captured, when lower than signed: the books read it
+      // (meteredUsdOf, the sale's price) and the buyer sees it.
+      if (lowered) { req.__meteredUsageUsd = captureCents / 100; try { res.setHeader("X-Charged-Usd", (captureCents / 100).toFixed(6)); } catch { /* the books read the request */ } }
       settleReplay();
       req.stripeSettled = true;
       try {

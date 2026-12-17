@@ -48,22 +48,22 @@ function sparkline(series, { width = 720, height = 80 } = {}) {
 }
 
 const AN_EXTRA_CSS = `
-.an-wrap{max-width:1180px;margin:0 auto;padding:56px 30px}
-.an-sub{color:var(--muted);margin:0 0 22px;font-size:var(--fs-base);max-width:680px;line-height:1.55}
+.an-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.an-sub{color:var(--muted);margin:0 0 var(--sp-5);font-size:var(--fs-base);max-width:var(--measure);line-height:1.55}
 .an-sub b{color:var(--ink);font-weight:600}
-.an-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin:0 0 22px}
-.an-stat{background:var(--panel);border:1px solid var(--hairline);padding:18px;border-radius:var(--radius);}
+.an-grid{display:grid;gap:var(--sp-3);grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin:0 0 var(--sp-5)}
+.an-stat{background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-4h);border-radius:var(--radius);}
 .an-stat .an-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
-.an-stat .an-v{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--on-panel);margin-top:4px;word-break:break-word}
-.an-stat .an-s{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:3px}
-.an-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;margin-bottom:18px;border-radius:var(--radius);}
-.an-ph{padding:14px 18px;border-bottom:1px solid var(--panel-rule)}
+.an-stat .an-v{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--on-panel);margin-top:var(--sp-1);word-break:break-word}
+.an-stat .an-s{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:var(--sp-0h)}
+.an-panel{background:var(--panel);border:1px solid var(--hairline);overflow:hidden;margin-bottom:var(--sp-4h);border-radius:var(--radius);}
+.an-ph{padding:var(--sp-3h) var(--sp-4h);border-bottom:1px solid var(--panel-rule)}
 .an-ph h2{margin:0;font-size:var(--fs-lg);color:var(--accent);font-family:var(--font-body);font-weight:700}
-.an-ph .an-pn{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:2px}
+.an-ph .an-pn{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-xs);margin-top:var(--sp-0h)}
 table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
-th{text-align:left;color:var(--on-panel-dim);font-weight:500;font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;padding:10px 18px;border-bottom:1px solid var(--panel-rule)}
+th{text-align:left;color:var(--on-panel-dim);font-weight:500;font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.04em;padding:var(--sp-2) var(--sp-4h);border-bottom:1px solid var(--panel-rule)}
 th.num{text-align:right}
-td{padding:10px 18px;border-bottom:1px solid var(--panel-rule);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm)}
+td{padding:var(--sp-2) var(--sp-4h);border-bottom:1px solid var(--panel-rule);color:var(--on-panel);font-family:var(--font-mono);font-size:var(--fs-sm)}
 td.num{text-align:right}
 td.an-muted{color:var(--on-panel-dim)}
 td.an-warn{color:var(--on-panel-warn)}
@@ -74,12 +74,12 @@ td.an-danger{color:var(--on-panel-bad)}
 .an-stat.an-danger .an-v{color:var(--on-panel-bad)}
 td a{color:var(--on-panel);text-decoration:none;border-bottom:1px solid transparent}
 td a:hover{border-color:var(--accent)}
-code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1.5px solid var(--panel-rule)}
+code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1.5px solid var(--panel-rule)}
 .an-foot{color:var(--faint);font-size:var(--fs-sm)}
 .an-foot a{color:var(--accent);text-decoration:none}
 .an-foot a:hover{text-decoration:underline}
-.an-winbar{display:flex;gap:8px;margin:0 0 18px;flex-wrap:wrap}
-.an-winbar a{padding:6px 12px;border:1px solid var(--hairline);font-family:var(--font-mono);color:var(--faint);text-decoration:none;font-size:var(--fs-sm)}
+.an-winbar{display:flex;gap:var(--sp-2);margin:0 0 var(--sp-4h);flex-wrap:wrap}
+.an-winbar a{padding:var(--sp-1) var(--sp-3);border:1px solid var(--hairline);font-family:var(--font-mono);color:var(--faint);text-decoration:none;font-size:var(--fs-sm)}
 .an-winbar a.active{color:var(--accent);border-color:var(--accent)}
 .an-winbar a:hover{color:var(--ink)}
 `;
@@ -102,8 +102,8 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
       body: `
 <div class="an-panel">
   <div class="an-ph"><h2>Analytics not enabled on this instance</h2><div class="an-pn">No analytics DB configured.</div></div>
-  <div style="padding:16px 18px;">
-    <p class="an-foot" style="margin:0 0 10px;">The hosted instance turns this on by attaching a Postgres plugin and setting <code>ANALYTICS_DATABASE_URL</code> (or sharing the existing <code>DATABASE_URL</code>).</p>
+  <div style="padding:var(--sp-4) var(--sp-4h);">
+    <p class="an-foot" style="margin:0 0 var(--sp-2);">The hosted instance turns this on by attaching a Postgres plugin and setting <code>ANALYTICS_DATABASE_URL</code> (or sharing the existing <code>DATABASE_URL</code>).</p>
     <p class="an-foot" style="margin:0;">Once enabled, this page surfaces totals, latency percentiles, cache hit rate, and the top tools over a configurable window. JSON: <code>${esc(baseUrl)}/api/analytics?hours=24&amp;top=25</code></p>
   </div>
 </div>`,
@@ -167,7 +167,7 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
     })
     .join("");
 
-  const emptyRow = `<tr><td colspan="8" class="an-muted" style="text-align:center;padding:24px">No tool calls in the last ${esc(windowHuman)}. The dashboard starts filling as agents call tools.</td></tr>`;
+  const emptyRow = `<tr><td colspan="8" class="an-muted" style="text-align:center;padding:var(--sp-5)">No tool calls in the last ${esc(windowHuman)}. The dashboard starts filling as agents call tools.</td></tr>`;
 
   const errRows = errs
     .map((r, i) => {
@@ -187,7 +187,7 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
       </tr>`;
     })
     .join("");
-  const errEmpty = `<tr><td colspan="7" class="an-muted" style="text-align:center;padding:24px">No errors in the last ${esc(windowHuman)} - every tool call returned 2xx.</td></tr>`;
+  const errEmpty = `<tr><td colspan="7" class="an-muted" style="text-align:center;padding:var(--sp-5)">No errors in the last ${esc(windowHuman)} - every tool call returned 2xx.</td></tr>`;
 
   const clientErrClass = (Number(totals.client_errored || 0) > 0) ? "an-warn" : "";
   const serverErrClass = (Number(totals.server_errored || 0) > 0) ? "an-danger" : "";
@@ -208,7 +208,7 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
 
 <div class="an-panel">
   <div class="an-ph"><h2>Tool calls per hour (last ${esc(windowHuman)})</h2><div class="an-pn">Live, write-through from the dispatcher - every tool call is recorded after responding (no PII, no caller wallet, no IP).</div></div>
-  <div style="padding:14px 18px;">
+  <div style="padding:var(--sp-3h) var(--sp-4h);">
     ${sparkline(series)}
   </div>
 </div>
@@ -231,8 +231,8 @@ export function analyticsPage(data, { baseUrl, toolHrefFor = null } = {}) {
 
 <div class="an-panel">
   <div class="an-ph"><h2>What's recorded</h2><div class="an-pn">Privacy-by-default: aggregate counters only.</div></div>
-  <div style="padding:14px 18px;">
-    <p class="an-foot" style="margin:0 0 8px;">Each tool call records five fields after responding: <code>slug</code>, <code>latency_ms</code>, <code>cached</code> (Redis hit), <code>errored</code>, and the HTTP <code>status</code> (so 4xx caller errors and 5xx handler/upstream failures can be told apart). No caller identity, wallet, payment, input, output, or IP is logged. The dashboard reflects exactly what's in the table.</p>
+  <div style="padding:var(--sp-3h) var(--sp-4h);">
+    <p class="an-foot" style="margin:0 0 var(--sp-2);">Each tool call records five fields after responding: <code>slug</code>, <code>latency_ms</code>, <code>cached</code> (Redis hit), <code>errored</code>, and the HTTP <code>status</code> (so 4xx caller errors and 5xx handler/upstream failures can be told apart). No caller identity, wallet, payment, input, output, or IP is logged. The dashboard reflects exactly what's in the table.</p>
     ${codeBlock(`curl -s ${baseUrl}/api/analytics?hours=24&top=25`, { style: "margin:0" })}
   </div>
 </div>`;
@@ -255,10 +255,10 @@ function renderShell({ baseUrl, windowHuman, hours, includeSynthetic, syntheticH
     return `<a class="${h === hours ? "active" : ""}" href="/analytics?hours=${h}${winbarQs ? "&" + winbarQs : ""}">${h === 1 ? "1h" : h === 24 ? "24h" : h === 168 ? "7d" : "30d"}</a>`;
   }).join("")}
 </div>
-${(syntheticHidden > 0 || includeSynthetic) ? `<p class="an-foot" style="margin:6px 0 0;font-size:var(--fs-sm);">${includeSynthetic
+${(syntheticHidden > 0 || includeSynthetic) ? `<p class="an-foot" style="margin:var(--sp-1) 0 0;font-size:var(--fs-sm);">${includeSynthetic
     ? `Showing <b>all</b> calls (incl. synthetic test traffic). <a href="/analytics?hours=${hours}${includeProbes ? "&include_probes=1" : ""}">Hide synthetic</a>`
     : `<b>${esc(String(syntheticHidden))}</b> synthetic call${syntheticHidden === 1 ? "" : "s"} hidden (CI canary / heartbeat probe). <a href="/analytics?hours=${hours}&include_synthetic=1${includeProbes ? "&include_probes=1" : ""}">Show all</a>`}</p>` : ""}
-${(probesHidden > 0 || includeProbes) ? `<p class="an-foot" style="margin:6px 0 0;font-size:var(--fs-sm);">${includeProbes
+${(probesHidden > 0 || includeProbes) ? `<p class="an-foot" style="margin:var(--sp-1) 0 0;font-size:var(--fs-sm);">${includeProbes
     ? `Showing <b>probe</b> calls (empty-input scans). <a href="/analytics?hours=${hours}${includeSynthetic ? "&include_synthetic=1" : ""}">Hide probes</a>`
     : `<b>${esc(String(probesHidden))}</b> probe call${probesHidden === 1 ? "" : "s"} hidden (empty-input scans - not real errors). <a href="/analytics?hours=${hours}${includeSynthetic ? "&include_synthetic=1" : ""}&include_probes=1">Show all</a>`}</p>` : ""}
 </section>
@@ -268,7 +268,7 @@ ${body}
 </section>
 
 <section>
-<p class="an-foot" style="margin-top:24px;">Analytics is open-source - part of <a href="${REPO_URL}">Agent402</a>. Self-hosters get the same dashboard by attaching a Postgres instance.</p>
+<p class="an-foot" style="margin-top:var(--sp-5);">Analytics is open-source - part of <a href="${REPO_URL}">Agent402</a>. Self-hosters get the same dashboard by attaching a Postgres instance.</p>
 </section>
 
 </div>

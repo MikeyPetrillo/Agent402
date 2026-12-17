@@ -34,10 +34,13 @@ import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { gatewayOfferPublic } from "./gateway-nanopayments.js";
 import { smallHeaderLimitText } from "./payment-required-compact.js";
 import { listAnd, mono, eyebrow, h2, h3, p, link, code, pre, section, th, thead, td, row, table as sharedTable } from "./page-html.js";
-import { getWalletHtml } from "./get-a-wallet.js";
+import { getWalletHtml, WALLET_SETUP_COMMAND, CLAUDE_CODE_ADD_COMMAND } from "./get-a-wallet.js";
+import { creditsKeyCommand } from "./start-page.js";
 import { awsPresence, AWS_BILL_HEADING } from "./aws-presence.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
 import { lightningFacts, lightningWireRows, lightningSnippets, lightningClaimSnippet } from "./lightning-pay-copy.js";
+import { manyCallsOptions, returningWalletLine, firstCallLine } from "./buyer-offers-copy.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 const NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen"];
 const words = (n) => NUM_WORDS[n] || String(n);
@@ -49,6 +52,8 @@ const TOC = [
   ["#x402", "x402: a stablecoin from a wallet"],
   ["#mpp", "MPP: Tempo, EVM and card"],
   ["#lightning", "Lightning: bitcoin, paid first"],
+  ["#many", "Many calls on one payment"],
+  ["#wallet-prices", "Lower prices for a wallet"],
   ["#aws", "On your AWS bill"],
   ["#free", "Free with proof-of-work"],
   ["#mcp", "From an MCP host"],
@@ -128,24 +133,28 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   ] };
 
   const extraCss = `
-.hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 22px}
+/* A column head is a one-line label where the table has room for it. */
+@media (min-width:1024px){.hp-scroll thead th{white-space:nowrap}}
+.hp-scroll{overflow-x:auto;max-width:100%;margin:0 0 var(--sp-5)}
 .hp-scroll table{min-width:560px}
-.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 22px;max-width:820px;border-radius:var(--radius);}
-.hp-more>summary{cursor:pointer;padding:14px 18px;font-weight:600;font-size:var(--fs-base);color:var(--ink)}
+.hp-more{border:1px solid var(--hairline);background:var(--card);margin:0 0 var(--sp-5);max-width:820px;border-radius:var(--radius);}
+.hp-more>summary{cursor:pointer;padding:var(--sp-3h) var(--sp-4h);font-weight:600;font-size:var(--fs-base);color:var(--ink)}
 .hp-more[open]>summary{border-bottom:1px solid var(--hairline)}
-.hp-more>p{padding:14px 18px}
+.hp-more>p{padding:var(--sp-3h) var(--sp-4h)}
 @media (max-width:900px){.hp-2col{grid-template-columns:minmax(0,1fr)!important}}
 `;
 
   // AWS Marketplace: null until the public listing is named (src/aws-presence.js).
   const aws = awsPresence();
-  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws)).map(([href, label]) =>
-    `<a href="${href}" style="padding:11px 18px;border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
+  // The first-call and returning-wallet lines, each only while its switch is on.
+  const walletPrices = [firstCallLine(catalog), returningWalletLine()].filter(Boolean);
+  const tocHtml = TOC.filter(([href]) => (href !== "#lightning" || ln) && (href !== "#aws" || aws) && (href !== "#wallet-prices" || walletPrices.length)).map(([href, label]) =>
+    `<a href="${href}" style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule);text-decoration:none;color:var(--on-panel-soft);font-size:var(--fs-md);">${esc(label)}</a>`
   ).join("");
 
   // ---- rails table -----------------------------------------------------------
   const railsRows = rails.map((r) => row([
-    `<th scope="row" style="text-align:left;font-weight:700;padding:12px 18px;color:var(--ink);white-space:nowrap;">${esc(r.name)}</th>`,
+    `<th scope="row" style="text-align:left;font-weight:700;padding:var(--sp-3) var(--sp-4h);color:var(--ink);white-space:nowrap;">${esc(r.name)}</th>`,
     tdMono(esc(r.asset)),
     td(r.chainId ? "EVM: the facilitator sponsors gas, so the wallet needs only the stablecoin" : `${esc(r.name)} wallet and its own x402 scheme package`),
     tdMono(`<span style="color:var(--faint);">${esc(r.caip2)}</span>`),
@@ -155,7 +164,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   const mppMethodRows = [];
   if (mpp.tempo) mppMethodRows.push(row([tdMono("tempo"), td(`${esc(listOr(mpp.tempo.currencies.map((c) => c.label)))} on Tempo`), td("A key holding the stablecoin on Tempo. The challenge is settled natively through Tempo; withheld on identity-bound and long-running routes.")]));
   if (mpp.evm) mppMethodRows.push(row([tdMono("evm"), td(`USDC on ${esc(listOr(mpp.evm.rails.map((r) => r.chain)))}`), td("The same EVM key as x402: the credential is the same signed EIP-3009 authorization, settled by the same facilitator at the same price.")]));
-  if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td("A shared payment token issued by a card wallet your agent holds. The charge is captured only after a final 200.")]));
+  if (mpp.stripe) mppMethodRows.push(row([tdMono("stripe"), td(`card, on routes priced $${mpp.stripe.minUsd.toFixed(2)} or more`), td(`A shared payment token issued by a card wallet your agent holds. The charge is captured only after ${SUCCESS_ANSWER}.`)]));
   if (mpp.lightning && ln) mppMethodRows.push(row([tdMono("lightning"), td(`bitcoin in sats over Lightning, on routes priced ${esc(ln.floor)} or more`), td(`A Lightning wallet that pays a BOLT11 invoice and returns its preimage. Paid before the tool runs: ${link("#lightning", "Lightning")}, below.`)]));
   const mppTable = mppMethodRows.length
     ? table(["method", "pays with", "what you need"], mppMethodRows.join(""))
@@ -190,16 +199,17 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
-    <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:50px;align-items:start;">
+    <div class="hp-2col" style="display:grid;grid-template-columns:1.1fr .9fr;gap:var(--sp-8);align-items:start;">
       <div>
         <h1 class="ml-h1-display">How to pay for <span style="color:var(--accent);">one call</span></h1>
-        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 20px;"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong> Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
+        <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);"><strong style="color:var(--ink);font-weight:700;">Every paid route answers an unpaid request with a 402 naming the price and every way to pay it.</strong></p>
+<p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-5);">Pay with a stablecoin from a wallet over ${link("/what-is-x402", "x402")} or ${link("/what-is-mpp", "MPP")}${ln ? `, in bitcoin over ${link("#lightning", "Lightning")}` : ""}, with a card where the price allows it, with ${creditsOn ? "a prepaid key" : "a prepaid key bought earlier"}${aws ? `, on your ${link("#aws", "AWS bill")} through AWS Marketplace` : ""}, or with a solved puzzle on the pure-CPU tools. Same URL, same answer, same receipt.</p>
         <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:0;">New to x402 or MPP? ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)} explains both.</p>
       </div>
       <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-        <div style="padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
+        <div style="padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);${mono}font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">ON THIS PAGE</div>
         <nav aria-label="On this page" style="display:flex;flex-direction:column;">${tocHtml}</nav>
       </div>
     </div>
@@ -218,7 +228,7 @@ ${section("x402", `
   ${h2("x402: a stablecoin from your own wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
-  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound ones such as memory, and the long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks and its 402 offers only those.` : ""}`)}
+  ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound and long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks, and its 402 offers only those.` : ""}`)}
   ${p(getWalletHtml({ link, code }))}
   ${table(["chain", "asset", "wallet", "caip-2"], railsRows)}
   ${h3("See a quote, free")}
@@ -247,7 +257,7 @@ const res = await payFetch("${baseUrl}/api/extract", {
   body: JSON.stringify({ url: "https://example.com/article" }),
 });
 console.log(res.status, res.headers.get("payment-response"), await res.json());`)}
-  ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at ${priceTag(extract, "extract")} for ${code("/api/extract")} and the catalog price elsewhere. For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client. The buyer SDK wraps the same thing with spend caps and a stable idempotency key per call:`)}
+  ${p(`That one wrapped ${code("fetch")} pays every route on the EVM chains at ${priceTag(extract, "extract")} for ${code("/api/extract")} and the catalog price elsewhere.${nonEvmRails.length ? ` For ${esc(listAnd(nonEvmRails.map((r) => r.name)))}, register that chain's exact scheme on the same client.` : ""} The buyer SDK wraps the same thing with spend caps and a stable idempotency key per call:`)}
   ${pre("the buyer SDK, same fetch", `import { Agent402 } from "agent402-client";
 
 const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05, dailyLimitUsd: 2 });
@@ -273,8 +283,8 @@ ${section("mpp", `
   ${pre("a settled 200 over MPP", `HTTP/2 200
 Payment-Receipt: eyJtZXRob2QiOiJ0ZW1wbyIsInJlZmVyZW5jZSI6IjB4…
 # base64url JSON: {"method":"tempo","reference":"0x…","status":"success","timestamp":"2026-…"}`)}
-  ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method it is the same transaction an x402 receipt would carry). Tempo settlements are listed with their explorer links on ${link("/revenue", "/revenue")}.`)}
-  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent; the server finalizes it before the handler runs, and if the answer then fails or never reaches you, the amount is booked as owed to your wallet in the refund ledger.`)}
+  ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method, the same transaction as an x402 receipt).`)}
+  ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent, finalized before the handler runs; if the answer fails or never reaches you, the amount is booked as owed to your wallet.`)}
   ${cardHtml}
 `, true)}
 ${lnSection()}
@@ -291,23 +301,36 @@ ${section("credits", `
 # 200 with the answer, and X-Credits-Balance: <what is left>
 
 curl -H "Authorization: Bearer a402_YOUR_KEY" ${baseUrl}/api/credits/balance`)}
-  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on a final 200; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
+  ${p(`The gate authorizes before the handler runs (the balance must cover the route's list price), holds that amount, and debits it only on ${SUCCESS_ANSWER}; a 4xx or 5xx on credits releases the hold. The ${code("X-Credits-Balance")} header on every answer carries what is left; a refused call answers 402 with the balance, nothing debited. Credits never expire. ${CREDITS_INACTIVE_SENTENCE}`)}
   ${p(`Credits are refused on the identity-bound routes (memory, usage, attest, feedback), where the signed payer address is the identity; those take a wallet. The buyer SDK sends the key for you: pass it as ${code("creditsKey")} to ${code("new Agent402()")} and every wallet-only call carries the header.`)}
 `)}
+
+${section("many", `
+  ${eyebrow(`${num()} / MANY CALLS`)}
+  ${h2("Many calls on one payment.")}
+  ${p("At volume, one of these covers many calls and charges only the answers that succeed:")}
+  ${manyCallsOptions({ credits: creditsOn }).map((r) => p(`<strong style="color:var(--ink);font-weight:700;">${esc(r.title)}.</strong> ${esc(r.text)} ${link(r.href, esc(r.label))}`)).join("\n  ")}
+`)}
+
+${walletPrices.length ? section("wallet-prices", `
+  ${eyebrow(`${num()} / WALLET PRICES`)}
+  ${h2("Lower prices for a wallet.")}
+  ${walletPrices.map((line) => p(esc(line))).join("\n  ")}
+`) : ""}
 
 ${aws ? section("aws", `
   ${eyebrow(`${num()} / AWS MARKETPLACE`)}
   ${h2(`${AWS_BILL_HEADING}.`)}
   ${p(`Agent402 tools are also sold in AWS Marketplace. An agent on Amazon Bedrock AgentCore pays per call in US dollars through AgentCore Payments with the AWS Billing connector, and the charges arrive on your AWS invoice beside your other AWS charges. No wallet and no stablecoin.`)}
   ${p(`No subscription is needed: your agent pays for each call as it makes it. Connect the AWS Billing connector in AgentCore Payments and call the tools under ${code("/aws/<tool>")}: the first answer is a 402 with one offer in US dollars, AgentCore Payments pays it, and the same request sent again gets the answer. The ${link(aws.guidePath, "setup guide")} lists every tool sold there with its price, a first call, billing and refunds.`)}
-  <div style="display:flex;gap:11px;flex-wrap:wrap;margin:0 0 18px;"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
-  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:820px;margin:0;">${esc(AWS_MARK_NOTICE)}</p>
+  <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;margin:0 0 var(--sp-4h);"><a class="btn btn-primary" id="hp-aws-guide" href="${esc(aws.guidePath)}">Setup guide</a><a class="btn btn-secondary" id="hp-aws-listing" href="${esc(aws.listingUrl)}" rel="noopener">View on AWS Marketplace</a></div>
+  <p style="font-size:var(--fs-sm);line-height:1.55;color:var(--faint);max-width:var(--measure);margin:0;">${esc(AWS_MARK_NOTICE)}</p>
 `) : ""}
 
 ${section("free", `
   ${eyebrow(`${num()} / FREE TIER`)}
   ${h2("No wallet: pay the pure-CPU tools with proof-of-work.")}
-  ${p(`${freeCount ? `${freeCount} tools` : "The pure-CPU tools"} (hashing, encoding, JSON, dates, text, finance math and more) also accept a solved sha256 puzzle instead of money: ${esc(powCostPhrase())} at the current difficulty of ${POW_DIFFICULTY} bits. Each one is marked ${code("computePayable: true")} on ${link("/api/pricing", "/api/pricing")}, and the 402 of an eligible route names its challenge URL in ${code("X-Pow-Challenge")}.`)}
+  ${p(`${freeCount ? `${freeCount} tools` : "The pure-CPU tools"} also accept a solved sha256 puzzle instead of money: ${esc(powCostPhrase())} at the current difficulty of ${POW_DIFFICULTY} bits. Each one is marked ${code("computePayable: true")} on ${link("/api/pricing", "/api/pricing")}, and the 402 of an eligible route names its challenge URL in ${code("X-Pow-Challenge")}.`)}
   ${pre("curl: challenge, solve, send", `curl -s "${baseUrl}/api/pow/challenge?slug=hash"
 # { "challenge": "…", "difficulty": ${POW_DIFFICULTY}, "token": "…", "ttlSeconds": … }
 
@@ -327,7 +350,7 @@ const res = await fetch("${baseUrl}/api/hash", {
   headers: { "Content-Type": "application/json", "X-Pow-Solution": c.token + ":" + n },
   body: JSON.stringify({ text: "hello world" }),
 });`)}
-  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves the puzzle for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
+  ${p(`A solved call answers 200 with ${code("X-Pow-Accepted: true")}; a wrong or reused solution answers 402 with ${code("X-Pow-Error")} naming why. A challenge is single-use, scoped to one tool, and expires. The free tier is rate-limited (${esc(POW_LIMITS_LABEL)}); a limited call says so in ${code("X-Pow-Limits")}. The buyer SDK solves it for you: ${code("new Agent402()")} with no fetch pays every eligible tool this way.`)}
 `)}
 
 ${section("mcp", `
@@ -340,18 +363,18 @@ claude mcp add --transport http -s user agent402 ${baseUrl}/mcp
 # npm server with a funded EVM key: every paid tool over x402
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.23.4 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
+${WALLET_SETUP_COMMAND}
+${CLAUDE_CODE_ADD_COMMAND}
 
 # a credits key${creditsKeyQualifier()} works there too
-claude mcp add agent402 -s user -e AGENT402_CREDITS_KEY=a402_YOUR_KEY -- npx -y agent402-mcp@0.23.4`)}
-  ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}; ${link("/quickstart", "/quickstart")} has the same first call for curl, JavaScript and the model gateway.`)}
+${creditsKeyCommand()}`)}
+  ${p(`Every host's verified config block is in the ${link("/guides/agent-hosts", "agent-hosts guide")}.`)}
 `)}
 
 ${section("failed", `
   ${eyebrow(`${num()} / WHEN A CALL FAILS`)}
   ${h2("What happens to the money, rail by rail.")}
-  ${table(["rail", "a 4xx or 5xx", "a 200 whose settlement fails", "an answer that never reached you"], [
+  ${table(["rail", "a 4xx or 5xx", "a 200 not settled", "answer never arrived"], [
     row([tdMono("x402"), td("Not charged: the error cancels settlement before any facilitator call."), td("The result is withheld and you get a 402; nothing settled. A transfer that lands after a timed-out settle, a disconnect during settle, or a settle the facilitator answered as pending whose receipt was not read in time, is booked as a refund owed and repaid after on-chain proof."), td("Not charged while the hang-up budget holds (below); past it, the charge is booked as owed.")]),
     ...(gatewayOfferPublic() ? [row([tdMono("Gateway batched"), td("Not charged: the same settlement path as x402."), td("A 402 with Retry-After; resend the same payment to be served; a payment that settles and is never served is booked as owed."), td("Same budget rule as x402.")])] : []),
     row([tdMono("MPP evm"), td("Not charged: the same settlement path as x402."), td("Same as x402."), td("Same as x402.")]),
@@ -366,7 +389,7 @@ ${section("failed", `
   ${FAILED_CALL_SENTENCE ? p(FAILED_CALL_SENTENCE) : ""}
   <details class="hp-more"><summary>A hang-up before the first byte</summary>${p(`<strong style="color:var(--ink);font-weight:700;">The hang-up budget is bounded on purpose.</strong> A buyer whose connection closes before the first response byte is not settled while the service holds a forgiveness ticket for that request, priced at the charge, against a per-wallet, per-IP and service-wide budget that a paid success never refills. It never refuses service: once it is spent, the call settles as usual and the charge is booked as owed, repaid after on-chain proof. Routes whose effect outlives the answer (memory writes, attestations, purchases from outside sellers) never take a ticket.`, "margin:0;")}</details>
   <details class="hp-more"><summary>Retries with an Idempotency-Key</summary>${p(`<strong style="color:var(--ink);font-weight:700;">Retries.</strong> Send an ${code("Idempotency-Key")} header (or the x402 ${code("payment-identifier")} extension) and a repeat of the same credential, route and body within ${idemMinutes} minutes replays the settled 200 (answers up to ${esc(IDEM_MAX_BODY_LABEL)}) without a second settlement. On the x402 wallet path the key is bound to the exact signed authorization: a fresh signature is a fresh payment, so keep the signed request and resend it yourself, or use a credits key for the calls you retry. A request re-sent with the same signed EVM payment and no key is replayed the same way inside that window (${code("X-Replayed-Answer: 1")}); routes with a lasting effect and streamed calls are the exception.`, "margin:0;")}</details>
-  ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid from a separate, capped job after review; the server never holds a spending key.`)}
+  ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid by a capped job after review; the server never holds a spending key.`)}
 `, true)}
 
 ${section("check", `
@@ -374,7 +397,7 @@ ${section("check", `
   ${h2("Where to check.")}
   <ul class="ml-ticks" style="max-width:820px;font-size:var(--fs-base);">
     <li>${link("/api/pricing", "/api/pricing")}: each route's price, networks and ${code("computePayable")}.</li>
-    <li>${link("/.well-known/x402", "/.well-known/x402")}: the manifest, with this instance's chains and MPP methods.</li>
+    <li>${link("/.well-known/x402", "/.well-known/x402")}: the manifest of chains and MPP methods.</li>
     <li>${link("/x402-test", "/x402-test")}: why a client was refused on a real paid route.</li>
     <li>${link("/proof", "/proof")}: settled receipts beside their quotes.</li>
     <li>${link("/status", "/status")}: the paid path, measured from outside.</li>
@@ -382,12 +405,12 @@ ${section("check", `
   </ul>
 `)}
 
-<section style="max-width:1180px;margin:0 auto;padding:56px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:52px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-8) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       ${h2("Make the first call.", true)}
-      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 28px;max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
-      <div style="display:flex;gap:11px;flex-wrap:wrap;">
+      <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-6);max-width:540px;">Start on the free tier with no wallet, then fund a key on one chain and the same client pays 500+ tools.</p>
+      <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary on-panel" href="/quickstart">Quickstart →</a>
         <a class="btn btn-secondary on-panel" href="/api/pricing">See every price</a>
       </div>

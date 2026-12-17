@@ -90,6 +90,27 @@ for (const [status, want, why] of [[401, 503, "a refused key is OUR problem, a 5
   ok(e?.statusCode === want, `${why} (${status} -> ${e?.statusCode})`);
   ok(!e.message.includes(CANARY), `and the upstream body is NOT relayed to the buyer (${status})`);
 }
+// A Jev 429 that names a wait: the 503 carries it as Retry-After (the
+// route's error renderer, toolErrorRetryAfter, writes the header from it).
+{
+  const { upstreamRetryAfterSeconds, JUDGE_RETRY_AFTER_MAX_S } = await import("../src/decision-one.js");
+  const { toolErrorRetryAfter } = await import("../src/rate-limit.js");
+  const t0 = Date.parse("2026-12-13T12:00:00Z");
+  ok(upstreamRetryAfterSeconds("17") === 17 && upstreamRetryAfterSeconds("0.2") === 1 && upstreamRetryAfterSeconds("99999") === JUDGE_RETRY_AFTER_MAX_S, "Retry-After seconds are whole, at least 1, at most the cap");
+  ok(upstreamRetryAfterSeconds("Sun, 13 Dec 2026 12:00:42 GMT", t0) === 42 && upstreamRetryAfterSeconds("Sun, 13 Dec 2026 11:00:00 GMT", t0) === 1, "an HTTP-date Retry-After is read as the wait until it (a past date: 1 s)");
+  ok([undefined, "", "soon", "-5", "1e9", "12, 30", "x".repeat(80)].every((v) => upstreamRetryAfterSeconds(v, t0) === null), "an absent or unreadable Retry-After is no wait");
+  const throttle = (ra) => async () => ({ ok: false, status: 429, headers: { get: (k) => (String(k).toLowerCase() === "retry-after" ? ra : null) }, text: async () => CANARY });
+  const headersOf = (err) => { const h = {}; toolErrorRetryAfter({ set: (k, v) => { h[k] = v; } }, err, err.statusCode); return h; };
+  let e = null;
+  try { await judge(base, { fetchImpl: throttle("17") }); } catch (err) { e = err; }
+  ok(e?.statusCode === 503 && e.retryAfter === 17 && headersOf(e)["Retry-After"] === "17" && !e.message.includes(CANARY), `a throttled Jev's wait reaches the buyer as Retry-After: 17 (${e?.retryAfter})`);
+  e = null;
+  try { await judge(base, { fetchImpl: throttle(null) }); } catch (err) { e = err; }
+  ok(e?.statusCode === 503 && e.retryAfter === undefined && headersOf(e)["Retry-After"] === undefined, "control: a 429 that names no wait answers the 503 with no Retry-After, as before");
+  e = null;
+  try { await judge(base, { fetchImpl: stubStatus(503) }); } catch (err) { e = err; }
+  ok(e?.retryAfter === undefined, "control: an upstream 5xx carries no wait");
+}
 {
   let e = null;
   try { await judge(base, { fetchImpl: async () => ({ ok: true, status: 200, text: async () => "not json" }) }); } catch (err) { e = err; }
@@ -141,7 +162,7 @@ for (const [status, want, why] of [[401, 503, "a refused key is OUR problem, a 5
   const s = serverSource();
   const mb = s.slice(s.indexOf("const MODEL_BACKED_KITS = ["), s.indexOf("const MODEL_BACKED_KITS = [") + 400);
   ok(/JUDGE_TOOLS/.test(mb), "judge is in MODEL_BACKED_KITS, so /api/pricing publishes modelBacked:true and the manifest claim stays true");
-  ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS : \[\];/.test(s), "listing is gated on the key: a tool we cannot serve is not advertised (the preview routes too)");
+  ok(/const JUDGE_TOOLS_ENABLED = judgeEnabled\(\) \? JUDGE_TOOLS\.filter\(\(t\) => t\.slug !== JUDGE_LONG_SLUG \|\| judgeLongOffered\(\)\) : \[\];/.test(s), "listing is gated on the key: a tool we cannot serve is not advertised (the preview routes too; the long-context route on its own row and key)");
   ok(s.indexOf("const JUDGE_TOOLS_ENABLED") < s.indexOf("const ALL_KIT = ["),
     "and it is declared BEFORE ALL_KIT uses it (a const used above its declaration is a TDZ crash at boot, which node --check cannot see)");
   const pow = readFileSync(new URL("../src/pow.js", import.meta.url), "utf8");

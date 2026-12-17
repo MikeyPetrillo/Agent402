@@ -11,10 +11,10 @@ bought at `https://agent402.tools/credits`) for users without a wallet.
 If the user has not stated a client, ask. Otherwise pick the matching
 section below and apply the config.
 
-## One command (Claude Code, Codex, Cursor, OpenCode)
+## One command (Claude Code, Codex, Grok Build, OpenCode)
 
 ```bash
-npx -y agent402-mcp@0.23.4 init --yes
+npx -y agent402-mcp@0.23.5 init --yes
 ```
 
 It adds the server to every one of those clients it finds, backs up any file
@@ -28,7 +28,7 @@ free proof-of-work call to prove the setup. It makes no wallet unless
 Run once in the user's project directory:
 
 ```bash
-claude mcp add agent402 -- npx -y agent402-mcp@0.23.4
+claude mcp add agent402 -- npx -y agent402-mcp@0.23.5
 ```
 
 To use the hosted server instead of the npm package:
@@ -47,7 +47,7 @@ add to `mcpServers`:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"]
+      "args": ["-y", "agent402-mcp@0.23.5"]
     }
   }
 }
@@ -65,7 +65,7 @@ Open the Cline MCP Servers panel and add:
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"],
+      "args": ["-y", "agent402-mcp@0.23.5"],
       "disabled": false,
       "autoApprove": []
     }
@@ -73,16 +73,16 @@ Open the Cline MCP Servers panel and add:
 }
 ```
 
-## Cursor
+## Grok Build (formerly Cursor)
 
-Settings → MCP → Add new MCP server:
+Settings → MCP → Add new MCP server (it reads `~/.cursor/mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"]
+      "args": ["-y", "agent402-mcp@0.23.5"]
     }
   }
 }
@@ -93,7 +93,7 @@ Settings → MCP → Add new MCP server:
 Run once:
 
 ```bash
-codex mcp add agent402 -- npx -y agent402-mcp@0.23.4
+codex mcp add agent402 -- npx -y agent402-mcp@0.23.5
 ```
 
 Or add to `~/.codex/config.toml`:
@@ -101,7 +101,7 @@ Or add to `~/.codex/config.toml`:
 ```toml
 [mcp_servers.agent402]
 command = "npx"
-args = ["-y", "agent402-mcp@0.23.4"]
+args = ["-y", "agent402-mcp@0.23.5"]
 ```
 
 For the hosted server instead: `codex mcp add agent402 --url https://agent402.tools/mcp`.
@@ -115,7 +115,7 @@ Add to `~/.config/opencode/opencode.json`:
   "mcp": {
     "agent402": {
       "type": "local",
-      "command": ["npx", "-y", "agent402-mcp@0.23.4"],
+      "command": ["npx", "-y", "agent402-mcp@0.23.5"],
       "enabled": true
     }
   }
@@ -133,7 +133,7 @@ Add to `.vscode/mcp.json` in the workspace, or to the user-level `mcp.json`:
   "servers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"]
+      "args": ["-y", "agent402-mcp@0.23.5"]
     }
   }
 }
@@ -178,7 +178,7 @@ and USDG on Robinhood Chain), over MPP, or from a prepaid card credits key.
 Multi-tool skill packs cost the sum of the tools they run, less a bundle
 discount. The finished report products under `/v1` (deep research, company
 dossier, 13F fund report, domain audit, FDA recall, insider flow, SEC
-filings, Solana token brief, token risk) are the same reports people buy by
+filings, token risk) are the same reports people buy by
 card at `https://agent402.tools/reports`; the card price includes payment
 processing, so an agent paying per call pays less for the same report.
 `https://agent402.tools/api/pricing` has every current price.

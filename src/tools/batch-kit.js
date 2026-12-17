@@ -1,0 +1,329 @@
+// batch-kit - `POST /api/batch`: one catalog tool run on many inputs for one
+// payment. OFF unless BATCH_JOBS=on (exactly): unset, the tool is in no
+// listing and its route answers a free 503 not-offered ahead of every gate.
+//
+// THE PRICE is quoted up front from the body, before anything runs: the named
+// tool's own list price times the number of inputs, less the batch discount
+// (BATCH_DISCOUNT_BPS, default 1000 = 10%) when the call holds at least
+// BATCH_DISCOUNT_MIN_ITEMS inputs (default 10), rounded up to the tenth of a
+// cent like the bundle products and never above the undiscounted total. A
+// tool sold on the referral routes (REFERRAL_SLUGS, read by the one reader
+// the /ref gate uses, src/referral-slugs.js) is batched at list price, so its
+// marketplace copy is never undercut. The 402
+// quotes the total (`quote`); the paywall prices each network's accept from
+// it through `priceForNetwork` (the chain's premium and floor, as every
+// per-request price), and the paid request is priced again from the same
+// body, so a payment signed for less is a 402 at the true amount and nothing
+// runs. A body the handler cannot read is quoted the list price and refused
+// 400, uncharged. That includes an input the tool's own pre-payment check
+// refuses (src/handler-input.js preValidateInput: its required fields and its
+// pure validateInput): every input is checked before ANY input runs, so one
+// bad input never comes after upstream work that was done for nothing.
+//
+// WHAT IS CHARGED. A 200 carries every input's answer, complete. Any input
+// that fails fails the call, the way a bundle product does
+// (src/tools/bundle-kit.js): inputs the caller sent wrong answer one 422
+// naming each of them, a failure on the source's side answers 502 or 503.
+// Every rail settles only a final 200 (x402 runs the handler first and
+// cancels settlement on a status of 400 or above; credits debit on a final
+// 200; the card and Tempo pull gates capture after it), so an input that was
+// not delivered is never charged: there is no partial charge and so nothing
+// to refund. The answer as a whole is bounded (BATCH_MAX_ANSWER_BYTES): past
+// it the call is a 422 asking for fewer inputs, uncharged.
+//
+// WHICH TOOLS. Any catalog tool with one fixed price above zero that is not
+// free through proof of work (those stay free one call at a time), whose
+// answer is JSON (no `mimeType`), and that is none of: priced per request
+// (`quote`, `tierQuote`, metered), model-backed, settled first
+// (SETTLE_FIRST_SLUGS, handed over by server.js), a slow or async route
+// (`asyncProfileOf`) or long-running one, identity-bound, credits-only,
+// x402-EVM-only, refusing unsettled wallets, paying another seller, charged
+// for the share it reads, a skill pack (already priced as a bundle), or with
+// an effect that outlives the answer (`hasLastingEffect`), or served only to
+// this server's own pages (`ownOriginOnly`, src/own-origin-only.js: a batch
+// route answers every origin). The list is
+// decided once, when server.js hands over the catalog (`configureBatch`),
+// and `eligibleBatchSlugs()` reads it. scripts/test-pricing-margin.js holds
+// the discounted price of every batchable tool the cost table prices at or
+// above its worst case.
+//
+// HOW AN INPUT RUNS. Through the tool's own handler, in process (its own
+// validation, keys, pacing and source credits), as a step of the batch's
+// answer (`runAsStep`: its own refusal makes no charge claim; the batch's
+// refusal makes it once). At most BATCH_CONCURRENCY at once, all of them
+// under one ceiling (BATCH_CEILING_MS, `withBudgetCeiling`: every upstream
+// read is cut off by then). Once any input fails (a refusal, a source error,
+// a rate limit), no further input is started. Each handler gets a request of
+// its own with no payment on it (headers empty, the caller's address kept),
+// so no item can touch the batch's own settlement. A contracted tool's answer
+// (src/paid-answer-contract.js, while PAID_ANSWER_CONTRACT=on) is held to its
+// contract per input, the one rule a direct call meets: an input whose answer
+// misses it fails the batch 502, uncharged.
+//
+// UNPAID WORK. A batch that fails after its inputs ran did upstream work and
+// is not settled (a 4xx or 5xx), and the signed authorization stays usable.
+// The handler marks the request once the first input starts
+// (markSpentBeforeAnswer, src/composite-spend-guard.js), and the dispatcher
+// puts batch under the composite spend guard's per-buyer bound
+// (isSpendGuardedSlug): a buyer whose batches keep ending unsettled after
+// running is refused before the next one runs.
+import { mapLimit } from "./map-limit.js";
+import { withBudgetCeiling } from "../upstream-deadline.js";
+import { notChargedHere, runAsStep } from "../not-charged.js";
+import { isComputePayable } from "../pow.js";
+import { hasLastingEffect } from "../lasting-effect-slugs.js";
+import { asyncProfileOf } from "../slow-routes.js";
+import { isLongRunningSlug, spendsBeforeSettlement } from "../composite-spend-guard.js";
+import { paysThirdParty } from "../third-party-routes.js";
+import { x402EvmOnly } from "../rails.js";
+import { isUnreadShareSlug } from "./crawl-large-price.js";
+import { ceilMilli } from "../bundle-pricing.js";
+import { packStepsOf } from "../pack-step-guards.js";
+import { preValidateInput } from "../handler-input.js";
+import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
+import { referralSlugSet } from "../referral-slugs.js";
+import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
+import { paidAnswerContractEnabled, paidAnswerContractOf, unmetFields, CONTRACT_UNMET_STATUS, CONTRACT_UNMET_HINT } from "../paid-answer-contract.js";
+import { maxOf, minOf } from "../spread-safe.js";
+
+export const BATCH_SLUG = "batch";
+export const BATCH_ROUTE = "POST /api/batch";
+export const BATCH_CONCURRENCY = 3;
+export const BATCH_CEILING_MS = 45_000;
+export const BATCH_MAX_ANSWER_BYTES = 4 * 1024 * 1024;
+/** The most inputs one call takes: BATCH_MAX_ITEMS (whole number, 1 to BATCH_ITEMS_CEILING), default 20. */
+export const BATCH_ITEMS_DEFAULT = 20;
+export const BATCH_ITEMS_CEILING = 100;
+const LIST_PRICE = "$0.001";
+/** The discount: BATCH_DISCOUNT_BPS basis points (0 to BATCH_DISCOUNT_BPS_CEILING, default 1000) off a call of at least BATCH_DISCOUNT_MIN_ITEMS inputs (2 to BATCH_ITEMS_CEILING, default 10). */
+export const BATCH_DISCOUNT_BPS_DEFAULT = 1000;
+export const BATCH_DISCOUNT_BPS_CEILING = 5000;
+export const BATCH_DISCOUNT_MIN_ITEMS_DEFAULT = 10;
+export function batchDiscountBps(env = process.env) {
+  const raw = env.BATCH_DISCOUNT_BPS;
+  if (raw === undefined || String(raw).trim() === "") return BATCH_DISCOUNT_BPS_DEFAULT;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 && n <= BATCH_DISCOUNT_BPS_CEILING ? n : BATCH_DISCOUNT_BPS_DEFAULT;
+}
+export function batchDiscountMinItems(env = process.env) {
+  const n = Number(env.BATCH_DISCOUNT_MIN_ITEMS);
+  return Number.isInteger(n) && n >= 2 && n <= BATCH_ITEMS_CEILING ? n : BATCH_DISCOUNT_MIN_ITEMS_DEFAULT;
+}
+/** The slugs sold on the referral routes, as the /ref gate reads them (src/referral-slugs.js). */
+const referralSlugs = (env = process.env) => referralSlugSet(env);
+/** The discount in words, from the settings ("" when it is off). */
+export function batchDiscountText(env = process.env) {
+  const bps = batchDiscountBps(env), min = batchDiscountMinItems(env);
+  if (!bps || min > batchMaxItems(env)) return "";
+  const pct = String(Number((bps / 100).toFixed(2)));
+  return `${pct}% off each input when a call holds ${min} or more inputs`;
+}
+/** One call's price: { totalMicro, listMicro, discountBps } for `items` inputs of a tool at `unitMicro`. */
+export function batchPriceOf(slug, unitMicro, items, env = process.env) {
+  const listMicro = unitMicro * items;
+  const bps = batchDiscountBps(env);
+  if (!bps || items < batchDiscountMinItems(env) || referralSlugs(env).has(slug)) return { totalMicro: listMicro, listMicro, discountBps: 0 };
+  const discounted = Math.round(ceilMilli((listMicro * (10_000 - bps)) / 10_000 / 1e6) * 1e6);
+  const totalMicro = Math.min(listMicro, discounted);
+  return { totalMicro, listMicro, discountBps: totalMicro < listMicro ? bps : 0 };
+}
+
+/** True only for BATCH_JOBS=on exactly. */
+export function batchJobsEnabled(env = process.env) { return String(env.BATCH_JOBS || "") === "on"; }
+export function batchMaxItems(env = process.env) {
+  const n = Number(env.BATCH_MAX_ITEMS);
+  return Number.isInteger(n) && n >= 1 && n <= BATCH_ITEMS_CEILING ? n : BATCH_ITEMS_DEFAULT;
+}
+export function batchNotOffered() {
+  return Object.assign(new Error("This tool is not currently offered on this server."), { statusCode: 503, notOffered: true });
+}
+
+const bad = (message, statusCode = 400, extra = {}) => Object.assign(new Error(message), { statusCode, ...extra });
+const statusOf = (e) => (Number.isInteger(e?.statusCode) ? e.statusCode : 502);
+const microOf = (price) => { const n = Number(String(price ?? "").replace(/[^0-9.]/g, "")); return Number.isFinite(n) && n > 0 ? Math.round(n * 1e6) : 0; };
+const usdOfMicro = (m) => m / 1e6;
+
+/** Why a catalog def cannot be batched, or null when it can. `settleFirst`: the settle-first slugs. */
+export function batchRefusalOf(def, { settleFirst = new Set() } = {}) {
+  if (!def || typeof def !== "object" || typeof def.slug !== "string") return "not a tool";
+  if (def.slug === BATCH_SLUG) return "the batch itself";
+  if (packStepsOf(def.slug) || def.slug.startsWith("skill-")) return "a skill pack (already priced as a bundle)";
+  if (typeof def.handler !== "function") return "no handler";
+  if (typeof def.quote === "function" || typeof def.tierQuote === "function" || def.metered) return "priced per request";
+  if (!microOf(def.price)) return "no fixed price above zero";
+  if (isComputePayable(def)) return "free through proof of work: call it directly";
+  if (def.mimeType && !/json/i.test(String(def.mimeType))) return "answers bytes";
+  if (def.modelBacked) return "model-backed";
+  if (settleFirst.has(def.slug)) return "settled before its upstream work";
+  if (asyncProfileOf(def)) return "a slow route";
+  if (def.identityBound) return "identity-bound";
+  if (def.creditsOnly) return "credits only";
+  if (def.x402EvmOnly || x402EvmOnly(def)) return "x402 EVM only";
+  if (isLongRunningSlug(def.slug) || spendsBeforeSettlement(def)) return "a long-running route";
+  if (paysThirdParty(def)) return "pays another seller";
+  if (isUnreadShareSlug(def.slug)) return "charged for the share it reads";
+  if (def.refusesUnsettledWallet) return "refuses unsettled wallets";
+  if (hasLastingEffect(def.slug)) return "its effect outlives the answer";
+  const ownOrigin = ownOriginOnlyRefusalOf(def);
+  if (ownOrigin) return ownOrigin;
+  return null;
+}
+
+let eligible = new Map(); // slug -> def
+let refused = new Map(); // slug -> why it cannot be batched
+let maxUnitMicro = 0;
+
+/** server.js hands over the catalog once it is built (before the quote ranges are read). */
+export function configureBatch({ catalog, settleFirst = new Set(), extraRefusal = null } = {}) {
+  eligible = new Map();
+  refused = new Map();
+  for (const def of Object.values(catalog || {})) {
+    const why = batchRefusalOf(def, { settleFirst }) ?? (typeof extraRefusal === "function" ? extraRefusal(def) : null);
+    if (why === null) { if (!eligible.has(def.slug)) eligible.set(def.slug, def); } else if (typeof def?.slug === "string") refused.set(def.slug, why);
+  }
+  const units = [...eligible.values()].map((d) => microOf(d.price));
+  maxUnitMicro = units.length ? maxOf(units) : 0;
+  const minUnitMicro = units.length ? minOf(units) : microOf(LIST_PRICE);
+  for (const t of BATCH_TOOLS_ALL) {
+    t.quoteMinUsd = usdOfMicro(minUnitMicro);
+    t.quoteMaxUsd = usdOfMicro(maxUnitMicro * batchMaxItems());
+  }
+  return eligible.size;
+}
+export const eligibleBatchSlugs = () => [...eligible.keys()].sort();
+
+/** The batch a body names: { def, inputs, unitMicro, totalMicro } or a 400. */
+export function readBatch(body, { env = process.env, refusalOf = (slug) => refused.get(slug) || null } = {}) {
+  const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const slug = typeof b.slug === "string" ? b.slug.trim() : "";
+  if (!slug) throw bad('"slug" is required: the catalog tool to run on every input');
+  const def = eligible.get(slug);
+  if (!def) {
+    const why = typeof refusalOf === "function" ? refusalOf(slug) : null;
+    throw bad(`"${slug.slice(0, 80)}" cannot run as a batch${why ? ` (${why})` : ""}; a batch runs a tool with one fixed price that answers JSON`, 400, { error: "not_batchable" });
+  }
+  const max = batchMaxItems(env);
+  if (!Array.isArray(b.inputs) || !b.inputs.length) throw bad('"inputs" is required: a list of the inputs to run the tool on, each an object');
+  if (b.inputs.length > max) throw bad(`"inputs" holds at most ${max} inputs in one batch`);
+  for (const [i, x] of b.inputs.entries()) if (!x || typeof x !== "object" || Array.isArray(x)) throw bad(`"inputs[${i}]" must be an object of the tool's own input fields`);
+  // Every input's own pre-payment check, before any input runs.
+  const prepared = b.inputs.map((x) => itemInputOf(def, x));
+  const refusedInputs = prepared.map((p, index) => (p.refusal ? { index, error: p.refusal } : null)).filter(Boolean);
+  if (refusedInputs.length) {
+    const named = refusedInputs.slice(0, 10).map((r) => `inputs[${r.index}] (${String(r.error).slice(0, 200)})`).join("; ");
+    throw bad(`${refusedInputs.length} of ${b.inputs.length} input(s) would be refused by ${def.slug}: ${named}. Fix or remove them and send again; nothing ran.`, 400, { error: "invalid_inputs", tool: def.slug, failedInputs: refusedInputs.map((r) => r.index) });
+  }
+  const unitMicro = microOf(def.price);
+  return { def, inputs: b.inputs, prepared: prepared.map((p) => p.input), unitMicro, ...batchPriceOf(def.slug, unitMicro, b.inputs.length, env) };
+}
+
+/** One input as the tool's own route would serve it (src/handler-input.js:
+ *  envelopes unwrapped, accepted aliases filled), with the route's own
+ *  pre-payment refusal of it: { input, refusal } (refusal null, or its text). */
+function itemInputOf(def, one) {
+  const path = String(def.route || "").split(" ").pop() || `/api/${def.slug}`;
+  const fake = { method: "POST", path, headers: {}, query: {}, body: one };
+  let refusal = null;
+  try { refusal = preValidateInput(def, fake); }
+  catch (e) { refusal = { body: { error: String(e?.message || "invalid input") } }; }
+  if (refusal) return { input: null, refusal: String(refusal.body?.error || "invalid input") };
+  return { input: fake.__handlerInput || one, refusal: null };
+}
+
+/** The quote: inputs times the tool's list price; a body that cannot be read quotes the list price (the handler refuses it, uncharged). */
+export function batchQuote(body) {
+  try { return usdOfMicro(readBatch(body).totalMicro); } catch { return usdOfMicro(microOf(LIST_PRICE)); }
+}
+
+const itemRequestOf = (req) => ({ headers: {}, query: {}, ip: req && typeof req === "object" ? req.ip : undefined, batchItem: true });
+
+export function makeBatchHandler(deps = {}) {
+  const enabled = deps.enabled || batchJobsEnabled;
+  return async (input, req) => {
+    if (!enabled()) throw batchNotOffered();
+    const { def, inputs, prepared, unitMicro, totalMicro, listMicro, discountBps } = readBatch(input, deps.refusalOf ? { refusalOf: deps.refusalOf } : {});
+    const contract = (deps.contractEnabled || paidAnswerContractEnabled)() ? paidAnswerContractOf(def) : null;
+    // Any failure stops the batch: no further input is started after it.
+    let refusing = false;
+    const results = await withBudgetCeiling(deps.ceilingMs || BATCH_CEILING_MS, () => mapLimit(prepared, BATCH_CONCURRENCY, async (one, index) => {
+      if (refusing) return { ok: false, notStarted: true, index };
+      // From here this batch has done work a refusal leaves unpaid.
+      markSpentBeforeAnswer(req);
+      try {
+        const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
+        if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
+        const missing = unmetFields(contract, value);
+        if (missing.length) { refusing = true; return { ok: false, index, error: bad(`the answer did not hold what ${def.slug} promises before payment (${missing.join(", ")})`, CONTRACT_UNMET_STATUS, { hint: CONTRACT_UNMET_HINT, missing }) }; }
+        return { ok: true, index, value };
+      } catch (e) {
+        refusing = true;
+        return { ok: false, index, error: e };
+      }
+    }));
+    const notDone = results.filter((r) => !r.ok);
+    if (notDone.length) {
+      const failed = notDone.filter((r) => !r.notStarted);
+      const notStarted = notDone.length - failed.length;
+      const unstarted = notStarted ? ` ${notStarted} later input(s) were not started.` : "";
+      const callers = failed.filter((r) => statusOf(r.error) < 500 && statusOf(r.error) !== 429);
+      if (callers.length) {
+        const named = callers.slice(0, 10).map((r) => `inputs[${r.index}] (${String(r.error?.message || "refused").slice(0, 200)})`).join("; ");
+        throw bad(`${callers.length} of ${inputs.length} input(s) could not be run: ${named}.${unstarted} Fix or remove them and send again; a batch is answered whole or not at all.${notChargedHere()}`, 422, { attribution: "caller", failedInputs: callers.map((r) => r.index) });
+      }
+      const worst = failed.map((r) => statusOf(r.error)).sort((a, b) => b - a)[0] || 503;
+      const retryAfter = failed.map((r) => r.error?.retryAfter).filter(Number.isInteger).sort((a, b) => b - a)[0];
+      const unmet = failed.find((r) => r.error?.hint === CONTRACT_UNMET_HINT);
+      const why = unmet ? ` inputs[${unmet.index}]: ${String(unmet.error.message).slice(0, 200)}.` : "";
+      throw bad(`${notDone.length} of ${inputs.length} input(s) could not be completed on the source's side;${why} a batch is answered whole or not at all.${notChargedHere()} Retry later.`, worst === 429 ? 503 : worst >= 500 ? worst : 502, { attribution: "upstream", ...(unmet ? { hint: CONTRACT_UNMET_HINT, missing: unmet.error.missing } : {}), ...(Number.isInteger(retryAfter) ? { retryAfter } : {}) });
+    }
+    const answer = {
+      slug: def.slug,
+      items: inputs.length,
+      complete: true,
+      pricing: { perItemUsd: usdOfMicro(unitMicro), items: inputs.length, listUsd: usdOfMicro(listMicro), discountBps, priceUsd: usdOfMicro(totalMicro), rule: discountBps ? "the tool's list price times the inputs, less the batch discount" : "the tool's list price times the inputs" },
+      results: results.map((r) => ({ index: r.index, answer: r.value })),
+    };
+    if (Buffer.byteLength(JSON.stringify(answer), "utf8") > (deps.maxAnswerBytes || BATCH_MAX_ANSWER_BYTES)) {
+      throw bad(`The answers to these ${inputs.length} inputs are larger than one batch answer holds; send fewer inputs per batch.${notChargedHere()}`, 422, { error: "batch_answer_too_large" });
+    }
+    return answer;
+  };
+}
+
+const example = { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }, { url: "https://example.org" }] };
+
+const def = {
+  route: BATCH_ROUTE,
+  name: "Batch (one tool, many inputs)",
+  slug: BATCH_SLUG,
+  category: "agent",
+  price: LIST_PRICE,
+  quote: batchQuote,
+  quoteBasis: (body) => { try { const r = readBatch(body); return { tool: r.def.slug, items: r.inputs.length, discountBps: r.discountBps }; } catch { return null; } },
+  quoteFormula: "the named tool's list price times the number of inputs, less the batch discount on a large call",
+  // The gates that check input before payment (src/handler-input.js
+  // preValidateInput) refuse a body the handler would refuse, every input's
+  // own check included, before any payment is taken.
+  validateInput: (body) => { readBatch(body); },
+  description: `Run one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. Priced up front from the body: the tool's own list price times the number of inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, the total quoted in the 402 before anything runs. Every input is checked against the tool's own input rules before any input runs. Answered whole: every input's answer in input order, or, when any input fails, one error naming the failed inputs, with no partial answer and no further input started. For tools with one fixed price that answer JSON; tools free through proof of work, priced per request, model-backed or with a lasting effect are called one at a time.`,
+  tags: ["batch", "bulk", "many inputs", "one payment", "jobs"],
+  discovery: {
+    bodyType: "json",
+    inputSchema: {
+      type: "object",
+      required: ["slug", "inputs"],
+      properties: {
+        slug: { type: "string", description: "The catalog tool to run on every input (its slug, as /api/pricing lists it)." },
+        inputs: { type: "array", minItems: 1, maxItems: batchMaxItems(), items: { type: "object" }, description: "The inputs, each an object of the tool's own input fields." },
+      },
+    },
+    input: example,
+    example,
+    startingInput: { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }] },
+  },
+  handler: makeBatchHandler(),
+};
+
+export const BATCH_TOOLS_ALL = [def];
+/** The tools this server lists: none unless BATCH_JOBS=on. */
+export function batchToolsEnabled(env = process.env) { return batchJobsEnabled(env) ? BATCH_TOOLS_ALL : []; }

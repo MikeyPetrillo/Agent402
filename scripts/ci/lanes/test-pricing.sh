@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (114 scripts, one process each)
+# @step 1: Offline suites (120 scripts, one process each)
 # Moved here from test-unit-a (2026-08-25 rebalance): the pricing lane was
 # one 4.5-minute test; with that test bounded (see countTokensBounded in
 # llm-gateway-kit.js) it had four minutes of headroom.
@@ -33,6 +33,8 @@ t node scripts/test-mpp-evm-domain.js
 t node scripts/test-mpp-offer-gate.js
 # Report products' free probe stage + the pure handler helpers it feeds
 t node scripts/test-report-probes.js
+# Known-answer runner, offline against a stub (scoring, spend cap refusal, drop detection, 0600 state); the runner itself spends and never runs in CI
+t node scripts/test-known-answer-run.js
 # Checkout rate limit runs BEFORE the body parser (a malformed body used to 400 at the parser and be counted against nothing) - boots a server, offline
 t node scripts/test-checkout-limiter.js
 # Client address behind the CDN proxy: CF-Connecting-IP only from a CDN peer and only when valid, IPv4 and IPv6, a forged header never mints a limiter bucket (boots a server, offline)
@@ -65,6 +67,8 @@ t node scripts/test-messages-sdk-alias.js
 t node scripts/test-price-by-model.js
 # TTS quoted per request: the 402 on each chain, Tempo, settlement and the credits hold all read the quote for the text; over-cap refused before any spend; the price surfaces carry
 t node scripts/test-tts-quote-paid.js
+# Long-context judgment on a booted paid server: the 402 asks the body's quote, a short body's payment cannot pay for a long one, the header reaches the upstream on that route only (offline, stub facilitator)
+t node scripts/test-judge-long-context-paid.js
 # Every quoted route states one floor: /api/pricing, /openapi.json, /llms-full.txt and the 402's smallest quote agree (paid boot, stub facilitator).
 t node scripts/test-quoted-from-price.js
 # A quoted route's 402 speaks of the caller's own request: its price, what the quote read from the body, and a resend-this-request call with no example body; the Bazaar extension keeps the example (paid boot, stub facilitator).
@@ -75,6 +79,11 @@ t node scripts/test-image-input-tokens.js
 t node scripts/test-upstream-buyer-identity.js
 # Bundle products: price derived per unit from the leg tools by the pack rule, quote capped, inputs refused before any read, computed rows, no partial 200 (offline, legs stubbed)
 t node scripts/test-bundle-products.js
+t node scripts/test-batch-kit.js
+# REFERRAL_SLUGS has one reader, normalized like the /ref gate, and no file reads it directly (offline)
+t node scripts/test-referral-slugs.js
+# Every tool that reaches an effect sink (a faucet, a chain write, a kept store) is on the lasting-effect list or reviewed (offline)
+t node scripts/test-lasting-effect-guard.js
 # Wholesale surface: v1 fields and error codes pinned, reliability bounded and honest, prices are the public ones, no licensed data listed, errorCode on tool errors (boots FREE_MODE, offline)
 t node scripts/test-wholesale.js
 # The holiday data credit and the wholesale compute family source say what is held.
@@ -91,6 +100,8 @@ t node scripts/test-contractor-report-switch.js
 t node scripts/test-form-inbox.js
 # The form inbox switch on booted servers: off unlisted and 503 everywhere; on, its example answers; paid mode takes a credits key only (offline)
 t node scripts/test-form-inbox-switch.js
+# Form inbox webhooks: https only, the fetch guard at create and send, the price webhooks' signature, masks kept, retries by the sweep, 410 off, queue and in-flight bounds (offline)
+t node scripts/test-form-inbox-webhook.js
 # Free email alerts engine: double opt-in, signed links, change-only daily email, caps (offline)
 t node scripts/test-free-alerts.js
 t node scripts/test-free-alert-probes.js

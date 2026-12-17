@@ -233,7 +233,7 @@ export const ACTION_GATE_TOOLS = [
     category: "agent",
     price: "$0.010",
     description:
-      "Deterministic preflight check for a proposed AI agent action - a tool call, payment, fetch, or write - before it executes. Evaluates up to four independent checks (prompt-injection scan on action text/untrusted text, URL/hostname validation, a bounded JSON-schema check on a payload, and a spend proposal against a spend mandate) and returns ALLOW, REVIEW, or BLOCK with stable reason codes plus a SHA-256 request/receipt hash pair. Does not execute the proposed action, perform network I/O, or guarantee safety - deterministic static checks only, so ALLOW is not a safety guarantee. Every field is optional; only the checks with input present run - the rest are skipped, not assumed to pass.",
+      "Deterministic preflight check for a proposed AI agent action (a tool call, payment, fetch, or write) before it executes. Evaluates up to four independent checks (prompt-injection scan on action text/untrusted text, URL/hostname validation, a bounded JSON-schema check on a payload, and a spend proposal against a spend mandate) and returns ALLOW, REVIEW, or BLOCK with stable reason codes plus a SHA-256 request/receipt hash pair. Does not execute the proposed action, perform network I/O, or guarantee safety: deterministic static checks only, so ALLOW is not a safety guarantee. Every field is optional; only the checks with input present run: the rest are skipped, not assumed to pass.",
     tags: ["agent", "safety", "security", "preflight", "prompt-injection", "spend-mandate", "action-gate"],
     discovery: {
       bodyType: "json",

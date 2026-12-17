@@ -40,6 +40,7 @@ import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { PAYER_SCREEN_RAILS, x402ScreenKey } from "./payer-screen-rails.js";
 import { receiptsServed, SIGNED_RAILS, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, RECEIPT_VERIFY_PATH, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export { CONFORMANCE_PATH };
 export const CONFORMANCE_VERSION = 1;
@@ -254,7 +255,7 @@ function mppSessionRow(L) {
   return {
     id: "mpp:tempo:session", protocol: "mpp", scheme: "tempo", kind: "session", network: TEMPO_CAIP2, ...chainOf(TEMPO_CAIP2), offered: L.mppSession === true,
     features: {
-      settleAfterAnswer: cell(true, "Each call's price is held on the channel when its voucher is accepted and kept only on a final 200; any other answer gives the hold back to the channel. Kept spend is collected on chain in aggregate.", "src/mpp-sessions.js"),
+      settleAfterAnswer: cell(true, `Each call's price is held on the channel when its voucher is accepted and kept only on ${SUCCESS_ANSWER}; an error answer gives the hold back to the channel. Kept spend is collected on chain in aggregate.`, "src/mpp-sessions.js"),
       idempotencyKey: cell(true, "Idempotency-Key header, bound to the channel, route, query and body: a key already served, or still running, on that channel is refused (409) before anything is held, so a repeat holds nothing a second time. A call that did not end 200 frees its key.", "src/mpp-sessions.js"),
       paymentIdentifier: NA("An x402 extension; an MPP credential carries none."),
       replayGuard: cell(true, "A voucher must raise the channel's accepted total, so a credential sent twice buys once; the hold is one atomic store update per channel across replicas.", "src/mpp-session-store.js"),
@@ -311,7 +312,7 @@ function creditsRow(L) {
   return {
     id: "credits", protocol: "credits", scheme: "bearer-key", kind: "prepaid", network: null, chain: null, asset: "USD", offered: L.credits, onSale: creditsSalesEnabled(),
     features: {
-      settleAfterAnswer: cell(true, "The price is held when the call starts and debited only on a final 200; any other answer releases the hold.", "src/credits.js"),
+      settleAfterAnswer: cell(true, `The price is held when the call starts and debited only on ${SUCCESS_ANSWER}; an error answer releases the hold.`, "src/credits.js"),
       idempotencyKey: idempotencyCell(L, "credits"),
       paymentIdentifier: NA("An x402 extension; a credits call carries none."),
       replayGuard: NA("A credits key is reusable by design; each call holds its own price."),

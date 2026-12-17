@@ -51,8 +51,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { quoteOf, guardSigning, signedExpirySeconds, MAX_VALIDITY_SECONDS, knownAsset } from "./known-assets.js";
 import { sessionMode as sessionModeOf, otherServersHeld } from "./mpp-session-pay.js";
 import { exactBeforeUpto, unpayableSchemes, uptoClientOf, DEFAULT_BASE_RPC_URL, permit2ApprovalMissing, sponsoredPermitOf, signedSchemes, ownUptoUsd, receiptKeysLoader, OWN_RECEIPT_HEADER } from "./x402-schemes.js";
-import { parseNetworkPrefs, withNetworkPreference, distrustFetch } from "./networks.js";
-import { fetchDiscovery, discoveryFailure, getDiscoveryJson } from "./discovery.js";
+import { parseNetworkPrefs, withNetworkPreference, distrustFetch, networkHintOf, NETWORK_HINT_HEADER } from "./networks.js";
+import { fetchDiscovery, discoveryFailure, getDiscoveryJson, jsonOf, bodyTextOf } from "./discovery.js";
 import { awaitJob, shouldRequestAsync, AsyncJobPendingError, DEFAULT_ASYNC_TIMEOUT_MS, jobState } from "./async-job.js";
 import { solvePowAsync } from "./pow-solver.js";
 // The hosted connector's serve-time screen for seller-written names, shipped as
@@ -78,6 +78,7 @@ import { keyStoreKind, readStoredKey, keyFileProblem } from "./key-store.js";
 import { missingRequired, inputAliasesOf, inputSchemaOf, requiredCheckOf, servedInputOf } from "./required-fields.js";
 import { resolveLocalFiles, inputRoots, localFilesReport } from "./local-files.js";
 import { mediaInline, inlineImageMaxBytes, chooseOutputDir, plannedOutputDir, saveMedia, FOLDER_CHANGED, extractMediaFields, isBinaryBody, bareType, sniffType, savedLine } from "./media-output.js";
+import { mintFundLink, FUND_CAIP_BY_NETWORK } from "./fund-link.js";
 // MCP SDK v2 (@modelcontextprotocol/server, pinned exactly in package.json).
 // Handlers are registered by method name. The server answers the 2024-11-05
 // through 2025-11-25 revisions it did under SDK v1, and the SDK lifts every
@@ -125,7 +126,7 @@ const USAGE = `Usage: npx -y agent402-mcp@${AGENT402_MCP_VERSION} [command]
 With no command, runs the Agent402 MCP server over stdio for an MCP client.
 
 Commands:
-  init           set the server up for Claude Code, Codex, Cursor and OpenCode (init --help)
+  init           set the server up for Claude Code, Codex, Grok Build and OpenCode (init --help)
   upgrade        move the Claude config entry to this version, keeping its settings (upgrade --help)
   setup          store a wallet key and print the client config
   wallet new     make a new wallet key on this computer and store it (wallet --help)
@@ -166,7 +167,7 @@ if (process.argv[2] === "setup") {
   const { runSetup } = await import("./setup.js");
   process.exit(await runSetup());
 }
-// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Cursor
+// `npx agent402-mcp init` sets the package up for Claude Code, Codex, Grok Build
 // and OpenCode, makes a fresh wallet only when asked, and proves the setup
 // with one free proof-of-work call (./init.js); the server below never starts.
 if (process.argv[2] === "init") {
@@ -426,11 +427,13 @@ const otherServersHeldUsd = () => { let t = 0; try { for (const h of otherServer
 let heldFullWarned = false;
 const heldFull = () => {
   if (!HELD.full()) return false;
-  if (!heldFullWarned) { heldFullWarned = true; console.error(`[agent402-mcp] ${HELD_FULL_NOTE}`); }
+  if (!heldFullWarned) { heldFullWarned = true; console.error(`[agent402-mcp] ${heldFullNote()}`); }
   return true;
 };
-const HELD_FULL_NOTE = `the spend file (${joinPath(KEY_DIR, "spend.json")}) holds the most payments with no booked outcome it keeps, or cannot be read, so no new payment is sent until they expire (at most a day) or the file is fixed`;
-const capNote = () => (heldFull() ? ` Refused because ${HELD_FULL_NOTE}.` : "");
+const HELD_FULL_TEXT = `the spend file (${joinPath(KEY_DIR, "spend.json")}) holds the most payments with no booked outcome it keeps, or cannot be read, so no new payment is sent until they expire (at most a day) or the file is fixed`;
+// A spend file that went missing after it existed says how to start again.
+const heldFullNote = () => HELD.goneProblem() || HELD_FULL_TEXT;
+const capNote = () => (heldFull() ? ` Refused because ${heldFullNote()}.` : "");
 function signAllowance() {
   if (heldFull()) return 0;
   const own = signCtx.getStore() || null;
@@ -482,11 +485,7 @@ const PAY_ANY = createPayAny({
   } : null,
   // A card charge only through the user's own Link session, only when turned on (./link-pay.js).
   link: linkPayEnabled(process.env) ? createLinkPayer({ env: process.env }) : null,
-  walletAddress: async (caip) => {
-    if (caip.startsWith("eip155:") && AGENT_KEY) { const { privateKeyToAccount } = await import("viem/accounts"); return evmAccount(privateKeyToAccount).address; }
-    if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) return (await solanaSigner()).address;
-    return null;
-  },
+  walletSigner: (caip) => localWalletSigner(caip),
   generalAllowance: () => signAllowance(),
   // A pay.fetch payment is checked and entered in pendingSpend in one step
   // (no await between), like catalog.call's, so parallel calls of either kind
@@ -659,7 +658,7 @@ let uptoClient = null;
  *  from its body and its PAYMENT-REQUIRED header. */
 async function permit2Refused(res) {
   if (res.status !== 402 && res.status !== 412) return false;
-  if (permit2ApprovalMissing(await res.clone().text().catch(() => ""))) return true;
+  if (permit2ApprovalMissing(await bodyTextOf(res.clone()).catch(() => ""))) return true;
   const h = res.headers.get("payment-required");
   if (!h || h.length > 65536) return false;
   try { return permit2ApprovalMissing(Buffer.from(h, "base64").toString("utf8")); } catch { return false; }
@@ -705,6 +704,16 @@ async function walletHintHeaders(tool) {
     const signature = await account.signMessage({ message: walletProofMessage({ host: new URL(BASE).hostname, route, wallet: account.address, time }) });
     return { "X-Agent402-Wallet": account.address, "X-Agent402-Wallet-Proof": `${time}.${signature}` };
   } catch { return {}; }
+}
+
+// The network this buyer pays on, named on every paid call in the
+// X-Agent402-Network header (./networks.js networkHintOf: the first
+// AGENT402_NETWORKS entry, else Solana when that is the only wallet), so a
+// server that tailors its 402 leads with that network's accepts. A preference
+// only; never sent on a free call.
+function networkHintHeaders() {
+  const v = networkHintOf(process.env.AGENT402_NETWORKS, { evm: Boolean(AGENT_KEY), solana: Boolean(SOLANA_AGENT_KEY) });
+  return v ? { [NETWORK_HINT_HEADER]: v } : {};
 }
 
 /** The viem account for AGENT_KEY, or walletKeyError. */
@@ -801,7 +810,7 @@ async function unpaidQuote(url, init) {
       try { accepts = acceptsOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); q = quoteOf(accepts); } catch { q = null; }
     }
     if (!q) {
-      let body = null; try { body = await pre.json(); } catch { body = null; }
+      let body = null; try { body = await jsonOf(pre); } catch { body = null; }
       accepts = acceptsOf(body);
       q = quoteOf(accepts);
     }
@@ -821,7 +830,7 @@ async function unpaidQuote(url, init) {
  *  call ran (charged: true, retry: "same-payment"). Read from a copy. */
 async function settledFirstFailure(res) {
   try {
-    const body = typeof res?.clone === "function" ? await res.clone().json() : null;
+    const body = typeof res?.clone === "function" ? await jsonOf(res.clone()) : null;
     return !!body && typeof body === "object" && body.charged === true && body.retry === "same-payment";
   } catch { return false; }
 }
@@ -829,7 +838,7 @@ async function settledFirstFailure(res) {
  *  (charged: false). Read from a copy. */
 async function notChargedAnswer(res) {
   try {
-    const body = typeof res?.clone === "function" ? await res.clone().json() : null;
+    const body = typeof res?.clone === "function" ? await jsonOf(res.clone()) : null;
     return !!body && typeof body === "object" && body.charged === false;
   } catch { return false; }
 }
@@ -1067,7 +1076,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
     if (spentUsd + heldUsd + inFlight + price > BUDGET) {
       return { content: [{ type: "text", text: `Refused: session budget exhausted ($${spentUsd.toFixed(4)} of $${BUDGET} spent${heldUsd ? `, $${heldUsd.toFixed(4)} held for calls whose outcome is unknown` : ""}${inFlight ? `, $${inFlight.toFixed(4)} in flight` : ""}; "${tool.slug}" is quoted $${price} for this request). Raise AGENT402_BUDGET (or set it to off) on this MCP server to continue.` }], isError: true };
     }
-    if (heldFull()) return { content: [{ type: "text", text: `Refused without paying: ${HELD_FULL_NOTE}.` }], isError: true };
+    if (heldFull()) return { content: [{ type: "text", text: `Refused without paying: ${heldFullNote()}.` }], isError: true };
     // Other servers' held rows and open session deposits count against the
     // daily and monthly caps here as on the wallet path (signAllowance).
     const capRefusal = LEDGER.refusal(price, tool.slug, { otherUsd: heldUsd + inFlight + (Number.isFinite(ledgerLeft()) ? otherServersHeldUsd() : 0) });
@@ -1105,7 +1114,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       pendingSpend.delete(entry);
     }
     if (res.status === 402) {
-      let body = {}; try { body = await res.clone().json(); } catch { /* plain */ }
+      let body = {}; try { body = await jsonOf(res.clone()); } catch { /* plain */ }
       // The refusal carries a topup link only while the service sells credits;
       // otherwise its note says so and names where to pay per call instead.
       const sale = creditsSale();
@@ -1155,7 +1164,7 @@ async function sendCall(tool, args = {}, { onProgress = null } = {}) {
       let hintHeaders = {};
       try {
         const payFetch = await getPayFetch();
-        hintHeaders = await walletHintHeaders(tool);
+        hintHeaders = { ...(await walletHintHeaders(tool)), ...networkHintHeaders() };
         const first = await signCtx.run(entry, () => payFetch(url, { ...paidInit, headers: { ...init.headers, ...asyncHeaders, ...hintHeaders } }));
         if (isRedirect(first)) {
           // A signature already sent leaves that payment's outcome unknown, so
@@ -1385,9 +1394,13 @@ function bytesResult(tool, buf, contentType) {
 async function answerOf(tool, res, heldNote) {
   const contentType = bareType(res.headers.get("content-type"));
   if (res.status < 400 && isBinaryBody(contentType)) return bytesResult(tool, Buffer.from(await res.arrayBuffer()), contentType);
-  const text = await res.text();
+  // A failed answer (a busy server's 503 among them) is read under the
+  // ceiling; one past it is reported by its status alone.
+  let text;
+  if (res.status >= 400) { try { text = await bodyTextOf(res); } catch { text = ""; } } else text = await res.text();
   if (res.status >= 400) {
-    return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }], isError: true };
+    const fund = res.status === 402 ? await ownFundLink(text) : null;
+    return { content: [{ type: "text", text: failureText(res.status, text) + heldNote }, ...(fund ? [{ type: "text", text: fundLinkText(fund) }] : [])], isError: true };
   }
   let parsed;
   try { parsed = JSON.parse(text); } catch { parsed = { raw: text }; }
@@ -1409,6 +1422,46 @@ async function answerOf(tool, res, heldNote) {
     }
   }
   return { content: [{ type: "text", text }], structuredContent: structured };
+}
+
+/** This computer's wallet on one network as { address, signMessage(text) },
+ *  or null (no key for it): the signer the Buy USDC link's challenge is signed
+ *  with (./fund-link.js checks the message before it is signed). EIP-191 on
+ *  an EVM network; an Ed25519 signature of the UTF-8 bytes, in base58, on Solana. */
+async function localWalletSigner(caip) {
+  if (caip.startsWith("eip155:") && AGENT_KEY) {
+    const { privateKeyToAccount } = await import("viem/accounts");
+    const account = evmAccount(privateKeyToAccount);
+    return { address: account.address, signMessage: (message) => account.signMessage({ message }) };
+  }
+  if (caip.startsWith("solana:") && SOLANA_AGENT_KEY) {
+    const signer = await solanaSigner();
+    const { signBytes, getBase58Decoder } = await import("@solana/kit");
+    return { address: signer.address, signMessage: async (message) => getBase58Decoder().decode(await signBytes(signer.keyPair.privateKey, new TextEncoder().encode(message))) };
+  }
+  return null;
+}
+
+/** A refusal from the Agent402 service whose 402 says this computer's wallet
+ *  holds too little (nextStep.buyUsdc, sent only while the service offers the
+ *  link): a one-time link to buy USDC for it, asked for now (./fund-link.js).
+ *  Null for any other answer, a wallet that is not this computer's, or a
+ *  service that makes none. */
+async function ownFundLink(text) {
+  if (!HAS_WALLET || typeof text !== "string" || text.length > 64 * 1024) return null;
+  let body = null;
+  try { body = JSON.parse(text); } catch { return null; }
+  const ask = body?.nextStep?.buyUsdc?.body;
+  const caip = FUND_CAIP_BY_NETWORK[ask?.network];
+  if (!caip || typeof ask?.address !== "string") return null;
+  let signer = null;
+  try { signer = await localWalletSigner(caip); } catch { signer = null; }
+  const own = signer?.address;
+  if (typeof own !== "string" || (caip.startsWith("eip155:") ? own.toLowerCase() !== ask.address.toLowerCase() : own !== ask.address)) return null;
+  return mintFundLink({ base: BASE, caip, signer, fetchImpl: ownFetch });
+}
+function fundLinkText(fund) {
+  return `Short on USDC? A one-time link to buy it on Coinbase for this wallet (${fund.address} on ${fund.network}): ${fund.onrampUrl} ${fund.note} Once the USDC arrives, call the tool again.`;
 }
 
 /** The daily and monthly caps for payment.info ({} when neither is set). */
@@ -1614,7 +1667,7 @@ server.setRequestHandler("prompts/get", redacted(async (req) => {
   }
   const { res, attempts } = await fetchDiscovery(url);
   if (!res.ok) throw new Error(`Failed to render prompt "${name}" from ${BASE}: ${discoveryFailure(url, res, attempts)}`);
-  return await res.json();
+  return await jsonOf(res);
 }));
 
 let curated = [];
@@ -1734,7 +1787,7 @@ server.setRequestHandler("tools/list", redacted(withCatalog(async () => {
       name: META_MCP_NAMES.get_payment_info,
       title: "Payment and wallet setup",
       annotations: { title: "Payment and wallet setup", ...SAFE },
-      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Cursor / npm install one-liners.",
+      description: "How this MCP server is paying for Agent402 calls (USDC wallet vs proof-of-work), and what that unlocks. With calls, also what a list of calls would cost: nothing is run or paid. Includes Claude Code / Grok Build (formerly Cursor) / npm install one-liners.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1877,7 +1930,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `catalog.find failed against ${BASE}/api/find: ${discoveryFailure(url, res, attempts)}` }], isError: true };
       }
-      const body = await res.json();
+      const body = await jsonOf(res);
       const matches = (body.results || []).map((t) => ({
         slug: t.slug,
         name: t.name,
@@ -1927,6 +1980,9 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
         caps: capsReport(),
         outsideSellers: { tool: PAY_MCP_NAMES.fetch, caps: OUTSIDE_CAPS.status(), note: "pay.fetch pays an outside x402 seller, or an MPP seller's Tempo charge or session, directly from this computer's wallet; Agent402 is not a party to that sale and holds no funds. A session deposit sits in the channel escrow, is held against these caps while the channel is open, and its unspent part returns to the wallet when the channel closes. A credits key never pays an outside seller.", mppSessions: !AGENT_KEY ? "off (no EVM wallet)" : sessionModeOf(process.env) === "off" ? "off (AGENT402_OUTSIDE_SESSIONS=off)" : sessionModeOf(process.env) === "prefer" ? "on: a session is opened whenever a seller offers one" : "on as a fallback: a session is opened when the 402 offers nothing else this wallet pays, and an open channel is reused", cardThroughLink: linkPayEnabled(process.env) ? "on: a card seller is paid through your own Link account, approved in Link" : "off (AGENT402_LINK_PAY=on turns it on)" },
         solanaWallet: solanaAddress,
+        // Only while the service offers the link (its /api/pricing names
+        // payment.buyUsdc): how a short wallet is offered one (./fund-link.js).
+        ...(pricingInfo?.payment?.buyUsdc && (/^0x[0-9a-fA-F]{40}$/.test(String(address)) || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress))) ? { buyUsdc: { line: "Short on USDC? Get a one-time link to buy it on Coinbase.", how: "When a payment from this computer's wallet is refused because it holds too little USDC on Base or Solana, the answer carries a one-time link to Coinbase's own page to buy USDC for that wallet, asked for at that moment: the service makes one only for a wallet that signs its one-time message, and this computer's wallet signs it after checking it is the message for this service and this address. It works once and expires within minutes. Coinbase asks you to sign in to a Coinbase account, or to create one; Coinbase sells the USDC under its own terms and fees; whether you can buy, and how you pay, depend on where you live, and Coinbase's page decides that and any identity check it asks for.", networks: ["base", "solana"].filter((n) => (n === "base" ? /^0x[0-9a-fA-F]{40}$/.test(String(address)) : /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(solanaAddress)))) } } : {}),
         network: pricingInfo?.payment?.network ?? "base",
         networks: pricingInfo?.payment?.networks ?? undefined,
         tools: catalog.size,
@@ -2004,7 +2060,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `Failed to fetch the MPP leaderboard from ${BASE}: ${discoveryFailure(`${BASE}/api/mpp-leaderboard`, res, attempts)}` }], isError: true };
       }
-      const lb = await res.json();
+      const lb = await jsonOf(res);
       let board = (Array.isArray(lb.rows) ? lb.rows : []).filter((r) => r.transfers > 0 || (r.d30?.transfers || 0) > 0);
       if (include === "external") board = board.filter((r) => !r.self);
       board = board.slice().sort((a, b) => sort === "usd"
@@ -2063,7 +2119,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
       if (!res.ok) {
         return { content: [{ type: "text", text: `Failed to fetch leaderboard from ${BASE}: ${discoveryFailure(url, res, attempts)}` }], isError: true };
       }
-      const snap = await res.json();
+      const snap = await jsonOf(res);
       // Trim to the same compact row shape the hosted MCP connector returns,
       // cross-surface agents see one mental model. Full row (origins,
       // endpoints, scan metadata) stays accessible at /api/leaderboard.

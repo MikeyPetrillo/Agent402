@@ -137,6 +137,8 @@ export function replayedResponse(res) {
 export function settledResponse(req, res) {
   if (!(res.statusCode >= 200 && res.statusCode < 300)) return false;
   if (replayedResponse(res)) return false;
+  // A call a starter balance paid is promotional credit (src/credits-starter.js): no money moved.
+  if (req?.creditsStarter === true) return false;
   const g = (k) => { try { return res.getHeader(k); } catch { return null; } };
   return !!(g("payment-response") || g("x-payment-response") || g("payment-receipt") || g("x-credits-balance") || req?.creditsSettled === true || req?.tempoSettled === true || req?.stripeSettled === true || req?.lightningSettled === true);
 }
@@ -158,6 +160,9 @@ export function funnelEventOf(req, res, { ours = false, ownHost = "", reasonOf =
   // and whether the caller named a wallet (X-Agent402-Wallet), never which.
   const priced = typeof slug === "string" && /^[a-z0-9][a-z0-9._/-]{0,79}$/i.test(slug) ? slug : null;
   const hint = !!h["x-agent402-wallet"];
+  // A call a starter balance paid (src/credits-starter.js) moved no money:
+  // served, it is a free call, never an attempt answered without settlement.
+  if (req?.creditsStarter === true && status >= 200 && status < 300) return { arrival, outcome: "free", status };
   if (hadCredential(req)) {
     // A payment sent again and answered from the stored first answer is
     // counted apart (replays): it is neither a new attempt nor a settlement.

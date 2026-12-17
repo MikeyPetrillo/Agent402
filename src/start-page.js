@@ -5,7 +5,8 @@
 // same object the connector's own instructions print, so a new connector URL
 // or package version reaches this page with no edit here. Only apps with a
 // path this server's own docs give step by step are listed (Claude desktop,
-// Claude Code, Cursor), plus the phone path: the same custom connector, added
+// Claude Code, Grok Build (formerly Cursor), whose card keeps the #cursor
+// anchor so earlier links still land on it), plus the phone path: the same custom connector, added
 // from the phone's browser and used in the Claude app. Its steps follow the
 // app publisher's own connector documentation, and its first prompt runs a
 // free tool, so a phone user sees the connection work with no wallet.
@@ -14,12 +15,13 @@
 // the storefront is on (humanCheckoutEnabled), the credits line only while
 // credits are on sale (creditsSalesEnabled), and the credits connector address
 // only while credits are on sale and the connector sign-in is on
-// (creditsConnectorOn). Counts and prices come from the
+// (creditsConnectorOn), and the Lightning line only while a Lightning wire is on
+// (lightningFacts, src/lightning-pay-copy.js). Counts and prices come from the
 // catalog and the product table at render time.
 import { defaultPayerParagraph, LOCAL_WALLET_ID, TELEMETRY_OPT_OUT } from "./default-payer.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, jsSrc, ASSET_VERSION } from "./ledger-chrome.js";
 import { siteOrgRef } from "./site-org.js";
-import { mcpInstallHints } from "./mcp-flagship.js";
+import { mcpInstallHints, claudeCodeNpmCommand, AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 import { isComputePayable } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, CREDITS_CONNECTOR_PATH, creditsPayPhrase, creditsPayShort, creditsCryptoOn } from "./credits-sales.js";
 import { SPEND_PATH } from "./credits-spend.js";
@@ -27,11 +29,21 @@ import { HUMAN_PRODUCTS, humanCheckoutEnabled } from "./human-checkout.js";
 import { cardReportPriceRange } from "./report-tiers.js";
 import { BASE_NO_GAS_PLAIN } from "./base-no-gas.js";
 import { WALLET_NEW_COMMAND, RECEIPTS_COMMAND } from "./get-a-wallet.js";
+// The other chains and the first free call on the wallet path, each only while
+// its switch is on: Solana while the offer names it (publicNetworks), Tempo
+// while its MPP method is on (mppMethodsSummary), the first call while the
+// allowance is on (src/buyer-offers-copy.js).
+import { publicNetworks } from "./public-networks.js";
+import { mppMethodsSummary } from "./mpp-offers.js";
+import { firstCallLine } from "./buyer-offers-copy.js";
+import { buyUsdcHtml } from "./onramp-offer.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { qrSvg } from "./qr-svg.js";
 import { COMPANY_MAILBOXES } from "./company.js";
 import { createHash } from "node:crypto";
 import { FOR_YOU_LINE, PAY_BY_CARD_DOOR, CONNECTOR_SIGN_IN_LINE, FOLD_MARKER } from "./positioning.js";
+import { proseHtml } from "./prose-html.js";
+import { lightningFacts, LIGHTNING_PAGE_PATH } from "./lightning-pay-copy.js";
 
 // The config files the app steps name (shown as code on the page).
 const CURSOR_CONFIG = "~/.cursor/mcp.json";
@@ -40,9 +52,9 @@ const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
 export const START_PATH = "/start";
 export const START_TITLE = "Start here";
 
-const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 14px;"';
-const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 8px;"';
-const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 12px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3h);"';
+const H3 = 'style="font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-2);"';
+const P = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-3);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 const code = (s) => `<code style="font-family:var(--font-mono);font-size:var(--fs-code-inline);">${esc(s)}</code>`;
 // A config step says "add this agent402 entry under mcpServers", so its block is that entry alone.
@@ -129,7 +141,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
     { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
-    { id: "cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
+    { id: "cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
     // Codex and OpenCode take the hosted address with no sign-in step, so
     // their cards keep it whatever the credits connector says.
@@ -153,12 +165,48 @@ export function walletSetup(baseUrl) {
     apps: [
       { id: "wallet-claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: install.claudeCodeNpm },
       { id: "wallet-claude-desktop", name: "Claude desktop", step: "In Settings, open Developer, choose Edit Config, and add this agent402 entry under mcpServers in claude_desktop_config.json, then restart Claude:", copy: config },
-      { id: "wallet-cursor", name: "Cursor", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
+      { id: "wallet-cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: config },
       { id: "wallet-codex", name: "Codex", step: `In ${CODEX_CONFIG}, add:`, copy: install.codexNpmToml },
       { id: "wallet-opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeNpmJson.mcp.agent402) },
     ],
     warning: install.walletWarning,
   };
+}
+
+// The credits key setup panel (#credits-key, shown while credits are on sale):
+// step 1 copies the Claude Code line with the key's place marked, step 2 runs
+// it. A key pasted in the field fills that place in the page only
+// (/js/credits-setup.js reads no storage and makes no request), which the
+// panel's last line says.
+export const CREDITS_KEY_ENV = "AGENT402_CREDITS_KEY";
+export const CREDITS_KEY_PLACEHOLDER = "a402_YOUR_KEY";
+export const CREDITS_KEY_NEVER_LINE = "The key you paste stays in this page: it is never sent or saved.";
+export function creditsKeyCommand(key = CREDITS_KEY_PLACEHOLDER) {
+  return claudeCodeNpmCommand({ [CREDITS_KEY_ENV]: key });
+}
+function creditsKeyPanel() {
+  const cmd = creditsKeyCommand();
+  const row = (k, v, attr = "") => `<div><dt>${esc(k)}</dt><dd${attr}>${esc(v)}</dd></div>`;
+  return `<section id="credits-key" style="margin-bottom:var(--section-gap);">
+      <h2 ${H2}>Claude Code with a credits key</h2>
+      <ol class="st-setup">
+        <li class="st-step">
+          <h3 class="st-step-h">Copy the command</h3>
+          <div class="st-key-field"><label for="st-key">Your credits key</label><input id="st-key" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="a402_..." aria-describedby="st-key-err"><p id="st-key-err" class="st-key-err" aria-live="polite"></p></div>
+          <div data-st-cmd data-placeholder="${esc(CREDITS_KEY_PLACEHOLDER)}">${block(cmd, "the Claude Code command", "margin:0")}</div>
+        </li>
+        <li class="st-step">
+          <h3 class="st-step-h">Paste it in a terminal</h3>
+          <p ${P}>Run it, then start Claude Code.</p>
+        </li>
+      </ol>
+      <dl class="st-state">
+        ${row("Package", `agent402-mcp@${AGENT402_MCP_VERSION}`)}
+        ${row("Free tools", "Run with no key")}
+        ${row("Paid tools", "Need your key in the command", ' data-st-keystate data-on="Most are paid from your key"')}
+      </dl>
+      <p class="st-never">${esc(CREDITS_KEY_NEVER_LINE)}</p>
+    </section>`;
 }
 
 /**
@@ -168,9 +216,9 @@ export function walletSetup(baseUrl) {
  */
 export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled(), connector = creditsConnectorOn(), storefront = humanCheckoutEnabled() } = {}) {
   const canonical = `${baseUrl}${START_PATH}`;
-  const title = "Start here - add Agent402 to Claude, Codex, Cursor or OpenCode";
+  const title = "Start here - add Agent402 to Claude, Codex, Grok Build or OpenCode";
   // The card clause reads the same switches as the body's card offers.
-  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Cursor or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
+  const description = `Add Agent402 to Claude (desktop or phone), Claude Code, Codex, Grok Build or OpenCode. See what runs with no wallet, then pay ${storefront || credits ? "by card or " : ""}with USDC on Base.`;
   const tools = Object.values(catalog || {}).filter((d) => d && d.slug);
   const powCount = tools.filter(isComputePayable).length;
   const reportRange = storefront ? cardReportPriceRange(HUMAN_PRODUCTS) : null;
@@ -181,7 +229,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   const explorer = CHAIN_PAGES.base.explorerUrl;
   const hosted = mcpInstallHints(baseUrl).hostedUrl;
   const stepHtml = (a) => [CURSOR_CONFIG, CODEX_CONFIG, OPENCODE_CONFIG, "claude_desktop_config.json"].reduce((h, p) => h.replace(esc(p), code(p)), esc(a.step));
-  const CARD = 'class="st-card" style="display:flex;flex-direction:column;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);padding:18px 20px;"';
+  const CARD = 'class="st-card ml-card"';
   // An app card's block follows its sentence; a wallet card's block sits on the row's shared baseline.
   // The phone card: an install link, the address with a thumb-size copy
   // button (shown by start-phone.js; with no script the address is plain,
@@ -195,8 +243,8 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
             <div class="st-head">
               <div>
                 <p ${P}>${esc(a.step)}</p>
-                <p class="st-act" style="margin:0 0 16px;"><a class="btn btn-primary" href="${esc(a.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
-                ${a.plan ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 16px;">${esc(a.plan)}</p>` : ""}
+                <p class="st-act" style="margin:0 0 var(--sp-4);"><a class="btn btn-primary" href="${esc(a.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
+                ${a.plan ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-4);">${esc(a.plan)}</p>` : ""}
               </div>
               <figure class="st-qr" data-st-qr>${qrSvg(a.install, { label: "QR code that opens Add to Claude with the Agent402 address filled in" })}<figcaption>${esc(a.qr)}</figcaption></figure>
             </div>
@@ -206,8 +254,8 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
           </div>
           <div>
             <p ${P}>${a.after ? `<span data-st-after>${esc(a.after)}</span> ` : ""}${esc(a.then)}</p>
-            <p class="st-ask" style="color:var(--ink);font-size:var(--fs-base);font-weight:600;line-height:1.6;margin:0 0 8px;">${esc(a.promptLabel)}</p>
-            ${block(a.prompt, "the first prompt", "margin:0 0 12px")}
+            <p class="st-ask" style="color:var(--ink);font-size:var(--fs-base);font-weight:600;line-height:1.6;margin:0 0 var(--sp-2);">${esc(a.promptLabel)}</p>
+            ${block(a.prompt, "the first prompt", "margin:0 0 var(--sp-3)")}
             <p ${P} data-st-success>${esc(a.success)}</p>
             ${a.pay ? `<p ${P} data-pay-step>${esc(a.pay).replace("crypto wallet", `<a href="#fund" ${A}>crypto wallet</a>`)}</p>` : ""}
             ${a.spend ? `<p ${P} data-st-spend>${esc(START_SPEND_SENTENCE)} <a href="${SPEND_PATH}" ${A}>${SPEND_PATH}</a>.</p>` : ""}
@@ -241,27 +289,42 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     credits ? `<li><strong>Credits by ${creditsPayShort()}.</strong> Prepaid credits at <a href="/credits" ${A}>/credits</a>: ${viaCredits ? "the connector above pays from your balance after an email sign-in, and " : ""}a credits key pays for most paid tools with no wallet.</li>` : "",
   ].filter(Boolean).join("\n        ");
 
-  const walletSection = `<section id="fund" style="margin-bottom:24px;">
+  // Lightning, only while one of its wires is on (null otherwise).
+  const ln = lightningFacts();
+  // Solana, Tempo and the first free call, each only while its switch is on.
+  const tempoRail = mppMethodsSummary().tempo;
+  const firstCall = firstCallLine(catalog);
+  const otherWalletLines = [
+    firstCall ? `<p class="ml-measure" ${P} data-st-first-call>${esc(firstCall)}</p>` : "",
+    publicNetworks().includes("solana") ? `<p class="ml-measure" ${P} data-st-solana><strong>Holding USDC on Solana?</strong> Put a new Solana wallet's secret key in the npm server's ${code("env")} block as ${code("SOLANA_AGENT_KEY")}, in place of the setup command: it pays in USDC on Solana. More: <a href="/solana" ${A}>Solana</a>.</p>` : "",
+    tempoRail ? `<p class="ml-measure" ${P} data-st-tempo><strong>Holding ${esc(tempoRail.currencies.map((c) => c.label).join(" or "))} on Tempo?</strong> Pay over MPP from a script with the ${code("mppx")} client: <a href="/tempo" ${A}>pay over Tempo</a>.</p>` : "",
+  ].filter(Boolean).join("\n      ");
+  // The one-time Buy USDC line, only while its route is on (src/onramp-offer.js).
+  const buyLine = buyUsdcHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` });
+  const walletSection = `<section id="fund" style="margin-bottom:var(--sp-5);">
       <h2 ${H2}>Pay from a wallet</h2>
       <p class="ml-measure" ${P}>A wallet pays through the Agent402 npm server, which runs on your computer and needs Node.js. ${esc(wallet.warning)}</p>
       <p class="ml-measure" ${P}>No wallet yet? Run ${code(WALLET_NEW_COMMAND)} on your computer: it makes one, stores the key (never shown) and prints the address to fund.</p>
-      <ol class="ml-measure" style="padding-left:22px;margin:0 0 16px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
-        <li style="margin:0 0 8px;">Create a new wallet in a wallet app and copy its private key.</li>
-        <li style="margin:0 0 8px;">Buy USDC on Base and send it to that wallet's address. Where you buy it, choose Base as the network.</li>
-        <li style="margin:0 0 8px;">Check the balance: open ${code(`${explorer}/address/<your address>`)} and find USDC under the token holdings.</li>
-        <li style="margin:0 0 8px;">Run this once in a terminal. It asks for the key (the input is hidden), keeps it in your system's keychain, and prints the setup for each app:</li>
+      ${buyLine ? `<p class="ml-measure" ${P} data-buy-usdc>${buyLine}</p>` : ""}
+      <ol class="ml-measure" style="padding-left:var(--sp-5);margin:0 0 var(--sp-4);color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
+        <li style="margin:0 0 var(--sp-2);">Create a new wallet in a wallet app and copy its private key.</li>
+        <li style="margin:0 0 var(--sp-2);">Buy USDC on Base and send it to that wallet's address. Where you buy it, choose Base as the network.</li>
+        <li style="margin:0 0 var(--sp-2);">Check the balance: open ${code(`${explorer}/address/<your address>`)} and find USDC under the token holdings.</li>
+        <li style="margin:0 0 var(--sp-2);">Run this once in a terminal. It asks for the key (the input is hidden), keeps it in your system's keychain, and prints the setup for each app:</li>
       </ol>
       ${block(wallet.setup, "Wallet setup")}
-      <p class="ml-measure" ${P}>${esc(SETUP_DAY_CAP_SENTENCE)}</p>
-      <p class="ml-measure" style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 12px;">Then add the npm server to your app:</p>
-      <div class="st-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px;">
+      <p class="ml-measure" ${P}>${proseHtml(SETUP_DAY_CAP_SENTENCE, esc)}</p>
+      <p class="ml-measure" style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-4) 0 var(--sp-3);">Then add the npm server to your app:</p>
+      <div class="st-grid ml-grid" style="margin-bottom:var(--sp-4);">
       ${walletCards}
       </div>
       <p class="ml-measure" ${P}>${esc(BASE_NO_GAS_PLAIN)}</p>
-      <h3 id="${LOCAL_WALLET_ID}" style="font-size:var(--fs-lg);font-weight:600;margin:24px 0 8px;color:var(--ink);">Pay other x402 sellers from the same wallet</h3>
+      ${otherWalletLines}
+      <h3 id="${LOCAL_WALLET_ID}" style="font-size:var(--fs-lg);font-weight:600;margin:var(--sp-5) 0 var(--sp-2);color:var(--ink);">Pay other x402 sellers from the same wallet</h3>
       <p class="ml-measure" ${P}>${esc(defaultPayerParagraph({ credits }))}</p>
       <p class="ml-measure" ${P}>Every payment is logged on your computer, and this lists them. ${code(TELEMETRY_OPT_OUT)} turns off the anonymous install id.</p>
       ${block(RECEIPTS_COMMAND, "List local payments")}
+      ${ln ? `<p class="ml-measure" ${P} data-st-lightning><strong>Bitcoin over Lightning.</strong> Most of our own tools priced ${esc(ln.floor)} or more also take sats, paid before the tool runs: <a href="${LIGHTNING_PAGE_PATH}" ${A}>pay in bitcoin over Lightning</a>.</p>` : ""}
       <p class="ml-measure" ${P}>More on paying from a wallet: <a href="/how-to-pay" ${A}>how to pay</a>. From a script: <a href="/docs/scripts" ${A}>examples in curl, Python and Node</a>.</p>
     </section>`;
 
@@ -285,51 +348,53 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     step: [...apps, ...wallet.apps].map((a) => ({ "@type": "HowToStep", name: a.name, text: (a.prompt ? [a.step, a.manual, a.copy, a.after, a.then, a.promptLabel, a.prompt, a.success, a.pay, a.spend] : [a.step, a.copy]).filter(Boolean).join(" ") })) };
 
   const body = `
-  <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     <h1 class="ml-h1-display">${esc(START_TITLE)}</h1>
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:pretty;">${esc(FOR_YOU_LINE)}</p>
 
-    ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 32px;text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
+    ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-6);text-wrap:pretty;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
       ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
     </div>
     ${FOLD_MARKER}
 
-    <section id="${START_NEW_HERE_ID}" style="margin-bottom:56px;">
+    <section id="${START_NEW_HERE_ID}" style="margin-bottom:var(--sp-8);">
       <h2 ${H2}>New here?</h2>
-      <ol class="ml-measure st-steps" style="padding-left:22px;margin:0 0 12px;color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
-        ${newHere.steps.map((li) => `<li style="margin:0 0 8px;">${li}</li>`).join("\n        ")}
+      <ol class="ml-measure st-steps" style="padding-left:var(--sp-5);margin:0 0 var(--sp-3);color:var(--ink);font-size:var(--fs-base);line-height:1.6;">
+        ${newHere.steps.map((li) => `<li style="margin:0 0 var(--sp-2);">${li}</li>`).join("\n        ")}
       </ol>
       ${newHere.after.map((t) => `<p class="ml-measure" ${P}>${t}</p>`).join("\n      ")}
     </section>
 
-    <section id="apps" data-credits-connector="${viaCredits ? "on" : "off"}" style="margin-bottom:56px;">
+    <section id="apps" data-credits-connector="${viaCredits ? "on" : "off"}" style="margin-bottom:var(--sp-8);">
       <h2 ${H2}>${viaCredits ? `Add Agent402 and pay by ${creditsPayShort()}` : "Add Agent402 to your app"}</h2>
       ${appsLead}
-      <div class="st-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+      <div class="st-grid ml-grid ml-grid-2">
       ${appCards}
       </div>
     </section>
 
-    ${noWallet ? `<section id="no-wallet" style="margin-bottom:56px;">
+    ${noWallet ? `<section id="no-wallet" style="margin-bottom:var(--sp-8);">
       <h2 ${H2}>Without a wallet</h2>
       <ul class="ml-ticks ml-measure" style="font-size:var(--fs-base);line-height:1.6;">
         ${noWallet}
       </ul>
     </section>` : ""}
 
+    ${credits ? creditsKeyPanel() : ""}
+
     ${walletSection}
   </div>
   ${ledgerFooterCompact()}
-  <script src="${jsSrc("start-phone.js")}" defer></script>`;
+  <script src="${jsSrc("start-phone.js")}" defer></script>${credits ? `\n  <script src="${jsSrc("credits-setup.js")}" defer></script>` : ""}`;
 
   // The copy buttons are this page's only body buttons, and a newcomer taps them
   // on a phone: each is a 44px target, as is the phone card's Contact link. The phone card is the first row, its
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main [id]{scroll-margin-top:90px}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}@media (max-width:900px){.st-grid{grid-template-columns:minmax(0,1fr)!important}}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:76ch}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and
@@ -337,6 +402,8 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     // there the phone card's two columns stack at a reading measure: without
     // the QR the columns' heights part by more than a line (the sign-in step
     // of the credits connector made the second column two lines longer).
-    + `.st-url{display:flex;align-items:stretch;gap:8px;margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 12px;overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:12px;margin:0 0 40px}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:20px}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 16px}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:6px;white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}.st-url{margin-bottom:12px}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
-  return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss, body });
+    + `.st-url{display:flex;align-items:stretch;gap:var(--sp-2);margin:0}.st-url code{flex:1 1 auto;min-width:0;display:flex;align-items:center;font-family:var(--font-mono);font-size:var(--fs-md);color:var(--ink);background:var(--card-zebra);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-2) var(--sp-3);overflow-wrap:anywhere}.st-copy{min-height:48px;min-width:132px}.st-copy[hidden]{display:none}.st-copy.is-done{border-color:var(--accent);color:var(--accent)}.st-act .btn{min-height:48px}.st-first{display:none}@media (max-width:600px){.st-first{display:grid;gap:var(--sp-3);margin:0 0 var(--sp-7)}}.st-say{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.st-head{display:flex;align-items:flex-start;gap:var(--sp-4h)}.st-head>div{flex:1 1 auto;min-width:0}.st-qr{flex:0 0 132px;margin:0 0 var(--sp-4)}.st-qr svg{display:block;width:132px;height:132px;border-radius:var(--radius)}.st-qr figcaption{color:var(--muted);font-size:var(--fs-sm);line-height:1.4;margin-top:var(--sp-1);white-space:nowrap}@media (max-width:1100px){.st-qr{display:none}.st-url{margin-bottom:var(--sp-3)}}@media (max-width:600px){.st-url{flex-direction:column}.st-copy{width:100%}.st-act .btn{width:100%}}`;
+  // The credits key panel: two numbered steps, the state as label and value, the key's field above its command.
+  const setupCss = `.st-setup{list-style:none;counter-reset:st;margin:0 0 var(--sp-4);padding:0;display:grid;gap:var(--sp-3h);max-width:880px}.st-step{counter-increment:st;position:relative;padding:var(--sp-4h) var(--sp-5) var(--sp-4h) calc(var(--sp-8) + var(--sp-2));border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card)}.st-step::before{content:counter(st);position:absolute;left:var(--sp-5);top:var(--sp-4h);width:28px;height:28px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:var(--ink);color:var(--paper);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600}.st-step-h{font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);line-height:1.25;margin:var(--sp-1) 0 var(--sp-3);color:var(--ink)}.st-step p:last-child{margin-bottom:0}.st-key-field{display:flex;flex-direction:column;gap:var(--sp-2);margin:0 0 var(--sp-3);max-width:520px}.st-key-field label{font-size:var(--fs-sm);font-weight:500;color:var(--ink)}.st-key-field input{min-height:44px;font-family:var(--font-mono);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink)}.st-key-err{margin:0;font-size:var(--fs-sm);color:var(--bad)}.st-key-err:empty{display:none}.st-state{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--sp-3);margin:0 0 var(--sp-3);padding:0;max-width:880px}.st-state>div{border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3) var(--sp-3h);min-width:0}.st-state dt{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-1)}.st-state dd{margin:0;font-size:var(--fs-md);color:var(--ink)}.st-state dd.is-set{color:var(--ok)}.st-never{color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:0;max-width:76ch}@media (max-width:600px){.st-step{padding:var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-8)}.st-step::before{left:var(--sp-4);top:var(--sp-4)}.st-state{grid-template-columns:minmax(0,1fr)}}`;
+  return ledgerShell({ title, description, canonical, baseUrl, activePath: START_PATH, jsonLd: [pageLd], extraCss: extraCss + setupCss, body });
 }

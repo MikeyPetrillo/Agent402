@@ -28,6 +28,14 @@ const BOUND = TIER.maxPrice;
 // A model the pro tier admits by its own id, so the fixture row below is the
 // row the clamp reads for it (longest prefix: the exact id).
 const MODEL = "google/gemini-4-neon";
+// Gemini 4 cache writes bill at the private table's multiple from
+// GEMINI4_CACHE_WRITE_FROM, which this fixture does not carry (that day a
+// table without it refuses the call, 503). The clamp's output arithmetic is
+// the subject here, so the cache-write date is read the day before it, on
+// any day the suite runs (scripts/test-upstream-costs.js checks the date
+// itself).
+const dayBefore = Date.parse(`${G.GEMINI4_CACHE_WRITE_FROM}T00:00:00Z`) - 86_400_000;
+G.setCacheWriteClockForTest(() => dayBefore);
 ok(G.tierAllows(SLUG, MODEL) && BOUND.completion > 0 && BOUND.prompt > 0 && TIER.maxTokens > 0, `control: ${MODEL} is admitted on the pro tier, which has a price bound and an output cap`);
 
 // The fixture: one row for the model. Its prompt rate is half the tier's prompt
@@ -98,5 +106,6 @@ for (const factor of [1.0001, 2]) {
 }
 
 U.setUpstreamCostsForTest(null);
+G.setCacheWriteClockForTest(null);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

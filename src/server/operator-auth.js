@@ -13,6 +13,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { OP_SESSION_TTL_MS, opSessionIdleMs } from "../operator-session-limits.js";
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "../shared-limits.js";
 import { createLimiter as createRateLimiter } from "../rate-limit.js";
+import { noteOperatorAccess } from "../operator-access-record.js";
+import { OPERATOR_ATTEMPT_PER_MIN, OPERATOR_ATTEMPT_PER_HOUR, OPERATOR_ATTEMPT_ELEVATED_PER_MIN, OPERATOR_ATTEMPT_ELEVATED_PER_HOUR } from "../operator-attempt-limits.js";
+import { OP_SESSION_ID_RE, actorAllows, actorLabel, actorOfToken, legacyOperatorTokenAccepted, noteLegacyTokenUse, operatorActors, requestPath, sessionBindingOf, sessionIdFor } from "../operator-actors.js";
+import { passkeySessionLive, passkeysReady, passkeysRequired } from "../operator-passkeys.js";
+import { createSharedFailureBudget } from "../shared-failure-budget.js";
 
 export function createOperatorAuth(ctx) {
 const { BASE_URL, OPERATOR_COOKIE, OPERATOR_TOKEN, operatorTokenOk, readCookie } = ctx;
@@ -32,6 +37,47 @@ const getOperatorToken = (req, { headerOnly = false } = {}) => {
   if (typeof auth === "string" && auth.startsWith("Bearer ") && !auth.slice(7).startsWith(CREDITS_KEY_PREFIX)) return auth.slice(7);
   return "";
 };
+// Per-actor tokens (src/operator-actors.js). A presented token is the shared
+// one (while OPERATOR_LEGACY_TOKEN is not off), an actor's, or neither; an
+// actor's opens only the method and path (or capability) its rules name, and
+// a cookie session only what opened it allows. Outside that, the credential
+// is a wrong one. The credential that opened a request is kept for the access
+// record (operatorActorOf), never the token.
+const openedBy = new WeakMap(); // req -> actor label
+const readNoted = new WeakSet();
+function credentialOf(token) {
+  if (!token) return null;
+  if (operatorTokenOk(token)) return { kind: "legacy" };
+  const a = actorOfToken(operatorActors(), token);
+  return a ? { kind: "actor", actor: a.name, def: a } : null;
+}
+function credentialOpens(cred, req, capability = null) {
+  if (!cred) return false;
+  if (cred.kind === "legacy") return true;
+  return actorAllows(cred.def, { method: req.method, path: requestPath(req), capability });
+}
+function sessionOpens(sid, req, capability = null) {
+  const b = sessionBindingOf(sid);
+  if (!b || capability) return false;
+  if (b.kind === "passkey") return passkeySessionLive(b.credential);
+  // Once a passkey is registered only a passkey session opens anything.
+  if (passkeysRequired()) return false;
+  if (b.kind === "legacy") return legacyOperatorTokenAccepted() && Boolean(OPERATOR_TOKEN);
+  const a = operatorActors().get(b.actor);
+  return Boolean(a?.session) && actorAllows(a, { method: req.method, path: requestPath(req) });
+}
+function noteOpened(req, label, viaHeader) {
+  openedBy.set(req, label);
+  if (viaHeader && label === "legacy") noteLegacyTokenUse();
+  // One read row per request (the gate and the route both check); a write is
+  // kept by the gate with its route.
+  if ((req.method === "GET" || req.method === "HEAD") && !readNoted.has(req)) {
+    readNoted.add(req);
+    noteOperatorAccess("read", { ip: operatorAttemptIp(req), actor: label });
+  }
+}
+/** The actor name (or "legacy", "passkey") that opened this request, or null. */
+const operatorActorOf = (req) => openedBy.get(req) || null;
 // Opaque, revocable, expiring operator sessions (security audit R-12). The
 // login cookie used to carry the ROOT token itself — so cookie theft handed
 // over the long-lived root secret with no expiry or revocation. Now the cookie
@@ -57,16 +103,27 @@ const OP_SESSION_TOUCH_MS = Math.min(60_000, Math.floor(OP_SESSION_IDLE_MS / 4))
 // answer) and the cache the synchronous gate reads: syncOperatorSession
 // refreshes it from the store before any operator route runs.
 const OP_SESSION_SHARED = sharedLimitsEnabled();
-const OP_SID_RE = /^[0-9a-f]{64}$/;
-const opSessionKey = (sid) => createHash("sha256").update(OPERATOR_TOKEN).update("\0").update(String(sid)).digest("hex");
-const operatorSessions = new Map(); // sid -> { exp, idle, wroteIdle } (ms)
+// The id is 64 hex characters, with a suffix naming what opened it
+// (src/operator-actors.js sessionIdFor); the whole id is what is keyed.
+const OP_SID_RE = OP_SESSION_ID_RE;
+// An actor's session is keyed by its token's digest too, and this process's
+// entry keeps that digest: rotating the actor's token (a new digest) ends the
+// actor's sessions on every container, as rotating the shared token ends all.
+const opSessionBinding = (sid) => {
+  const b = sessionBindingOf(sid);
+  if (b?.kind !== "actor") return "";
+  const a = operatorActors().get(b.actor);
+  return a ? a.digest.toString("hex") : "none";
+};
+const opSessionKey = (sid) => createHash("sha256").update(OPERATOR_TOKEN).update("\0").update(opSessionBinding(sid)).update("\0").update(String(sid)).digest("hex");
+const operatorSessions = new Map(); // sid -> { exp, idle, wroteIdle, bound } (ms; bound: the actor digest it was opened under)
 const opSessionLive = (s, now) => Boolean(s) && now <= s.exp && now <= s.idle;
-async function newOperatorSession() {
-  const sid = randomBytes(32).toString("hex");
+async function newOperatorSession(via = { kind: "legacy" }) {
+  const sid = sessionIdFor(randomBytes(32).toString("hex"), via);
   const now = Date.now();
   const exp = now + OP_SESSION_TTL_MS;
   const idle = Math.min(exp, now + OP_SESSION_IDLE_MS);
-  operatorSessions.set(sid, { exp, idle, wroteIdle: now });
+  operatorSessions.set(sid, { exp, idle, wroteIdle: now, bound: opSessionBinding(sid) });
   // Awaited (bounded by the store's op timeout): the browser's next request
   // may land on the other container.
   if (OP_SESSION_SHARED) {
@@ -91,6 +148,15 @@ async function revokeOperatorSession(sid) {
  *  store. */
 async function syncOperatorSession(req) {
   if (!OP_SESSION_SHARED) return;
+  // A session another container minted is judged only once the passkey store
+  // was read (until then every non-passkey session is refused, fail closed).
+  await passkeysReady();
+  // The address's wrong-credential holds first (src/shared-failure-budget.js):
+  // a budget spent on another container, or before a restart, is read here,
+  // so the gate's peek below and every gate after it refuse it unread.
+  if (getOperatorToken(req) || readCookie(req, OPERATOR_COOKIE)) await refreshOperatorAttempts(operatorAttemptIp(req));
+  // The sign-in form's own budget, read before the form compares a token.
+  if (req.method === "POST" && req.path === "/login") await operatorLoginLimiter.refresh(operatorAttemptIp(req));
   const sid = readCookie(req, OPERATOR_COOKIE);
   if (!sid || !OP_SID_RE.test(sid)) return;
   if (operatorAttemptLimiter.peek(operatorAttemptIp(req)).limited) return;
@@ -102,7 +168,7 @@ async function syncOperatorSession(req) {
   if (!ri.ok) { noteSharedLimitsDegraded("operator-session", ri); return; }
   // A touch this process has not yet written may be later than the store's.
   const local = operatorSessions.get(sid);
-  const s = { exp: r.until, idle: Math.max(ri.until || 0, local?.idle || 0), wroteIdle: local?.wroteIdle || 0 };
+  const s = { exp: r.until, idle: Math.max(ri.until || 0, local?.idle || 0), wroteIdle: local?.wroteIdle || 0, bound: opSessionBinding(sid) };
   if (opSessionLive(s, now)) operatorSessions.set(sid, s); else operatorSessions.delete(sid);
 }
 /** A valid session's use moves its idle deadline forward (never past its
@@ -112,7 +178,7 @@ function operatorSessionValid(sid) {
   const s = operatorSessions.get(sid);
   if (!s) return false;
   const now = Date.now();
-  if (!opSessionLive(s, now)) { operatorSessions.delete(sid); return false; }
+  if (!opSessionLive(s, now) || s.bound !== opSessionBinding(sid)) { operatorSessions.delete(sid); return false; }
   s.idle = Math.min(s.exp, now + OP_SESSION_IDLE_MS);
   if (OP_SESSION_SHARED && now - s.wroteIdle >= OP_SESSION_TOUCH_MS) {
     s.wroteIdle = now;
@@ -149,7 +215,7 @@ function operatorWriteRefused(req) {
     // is not evaluated, so a right and a wrong one answer alike.
     const ip = operatorAttemptIp(req);
     if (operatorAttemptLimiter.peek(ip).limited) wrongToken = false;
-    else if (operatorTokenOk(headerToken)) return false;
+    else if (credentialOpens(credentialOf(headerToken), req)) return false;
     else wrongToken = true;
   }
   if (String(req.headers["sec-fetch-site"] || "").toLowerCase() === "same-origin") return false;
@@ -159,7 +225,7 @@ function operatorWriteRefused(req) {
   // here once, only while the address's budget accepts it (as at the gate):
   // past it, nothing moves the shared count. A write this check lets through
   // is left to the gate, so no request is charged twice.
-  if (refused && wrongToken && !operatorAttemptLimiter.check(operatorAttemptIp(req)).limited) noteOperatorAuthFailure();
+  if (refused && wrongToken && !operatorAttemptLimiter.check(operatorAttemptIp(req)).limited) noteOperatorAuthFailure(req, "fail-write");
   return refused;
 }
 // Operator auth: a raw token via header (curl/API), OR a valid session cookie
@@ -186,11 +252,56 @@ function operatorWriteRefused(req) {
 // cannot change the answer, because both paths already return false.
 //
 // So: peek (spend nothing) -> refuse outright if the budget is gone -> compare
-// -> charge only a wrong credential. A correct credential never spends budget,
-// which is why an operator with the right token is never throttled, and
+// -> charge only a wrong credential. A correct credential never spends budget
+// (it is refused, unread, only from an address that already spent it), and
 // anonymous traffic never reaches the limiter at all.
-const operatorAttemptLimiter = createRateLimiter("operator-attempt", { perMin: 10, perHour: 60 });
+//
+// GLOBAL SLOWDOWN. One address is held to the per-address budget below. While
+// the whole service sees many wrong credentials (the guessing pager's hour
+// count at or over OPERATOR_AUTH_FAIL_ALERT, from many addresses at once), an
+// address is held to a tighter budget too: OPERATOR_ATTEMPT_ELEVATED_PER_MIN
+// and _PER_HOUR wrong credentials. Both count wrong credentials only, so the
+// right token spends neither, however busy the guessing; an address that
+// guessed is slowed, and a correct sign-in at the sign-in form clears it.
+//
+// SHARED. Both budgets are kept in the shared store as well (Redis, through
+// src/shared-failure-budget.js): wrong credentials counted on one container,
+// or before a deploy, hold the address on every container after it. Each
+// container still counts on its own first, and decides on that count alone
+// while the store does not answer.
+const operatorAttemptBase = createSharedFailureBudget("opattempt", createRateLimiter("operator-attempt", { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR }), { perMin: OPERATOR_ATTEMPT_PER_MIN, perHour: OPERATOR_ATTEMPT_PER_HOUR, control: "operator-attempt" });
+const operatorAttemptTight = createSharedFailureBudget("opattempt-tight", createRateLimiter("operator-attempt-elevated", { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR }), { perMin: OPERATOR_ATTEMPT_ELEVATED_PER_MIN, perHour: OPERATOR_ATTEMPT_ELEVATED_PER_HOUR, control: "operator-attempt" });
+/** Read an address's shared holds into this process (a no-op without the store; never rejects). */
+const refreshOperatorAttempts = (ip) => Promise.all([operatorAttemptBase.refresh(ip), operatorAttemptTight.refresh(ip)]);
+const operatorGuessingElevated = () => operatorAuthStatus(false).status === "elevated";
+// The one budget every reader consults (peek), charges (check) and clears
+// (reset): the per-address one, and the tighter one while guessing is elevated.
+const operatorAttemptLimiter = {
+  peek(ip) {
+    const b = operatorAttemptBase.peek(ip);
+    if (b.limited || !operatorGuessingElevated()) return b;
+    const t = operatorAttemptTight.peek(ip);
+    return t.limited ? t : b;
+  },
+  check(ip) {
+    const b = operatorAttemptBase.check(ip);
+    const t = operatorAttemptTight.check(ip);
+    if (b.limited) return b;
+    return t.limited && operatorGuessingElevated() ? t : b;
+  },
+  reset(ip) { operatorAttemptBase.reset(ip); operatorAttemptTight.reset(ip); },
+};
 const operatorAttemptIp = (req) => req.ip || req.socket?.remoteAddress || "unknown";
+/** The budget's answer when this request presents an operator credential
+ *  (a header token, a Bearer or the session cookie) from an address whose
+ *  budget is spent, else null: the operator routes answer it as an unknown
+ *  path (the 404) instead of evaluating the credential. */
+function operatorAttemptSpent(req) {
+  const presented = Boolean(getOperatorToken(req)) || Boolean(readCookie(req, OPERATOR_COOKIE));
+  if (!presented) return null;
+  const p = operatorAttemptLimiter.peek(operatorAttemptIp(req));
+  return p.limited ? p : null;
+}
 
 // Global wrong-credential counter for the operator surfaces (rolling hour).
 // The per-IP limiter caps one source; a distributed guess never crossed a
@@ -207,8 +318,11 @@ const OP_AUTH_SHARED = sharedLimitsEnabled();
 let _opAuthShared = { count: 0, at: 0 };
 let _opAuthSeq = 0;
 const _opAuthProc = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
-function noteOperatorAuthFailure() {
+// `req` and `kind` (src/operator-access-record.js KINDS): the wrong credential
+// is also kept in the operator access record, under a digest of the address.
+function noteOperatorAuthFailure(req = null, kind = "fail-token", actor = null) {
   const now = Date.now();
+  if (req) noteOperatorAccess(kind, { ip: operatorAttemptIp(req), actor, now });
   _opAuthFails.push(now);
   while (_opAuthFails.length && now - _opAuthFails[0] > 3_600_000) _opAuthFails.shift();
   if (_opAuthFails.length > 5000) _opAuthFails.splice(0, _opAuthFails.length - 5000);
@@ -249,18 +363,23 @@ function operatorAuthStatus(full = false) {
     ? { status: n >= OPERATOR_AUTH_FAIL_ALERT ? "elevated" : "ok", failures1h: n, threshold: OPERATOR_AUTH_FAIL_ALERT }
     : { status: n >= OPERATOR_AUTH_FAIL_ALERT ? "elevated" : "ok" };
 }
-function operatorAuthed(req, { headerOnly = false } = {}) {
+// `capability` (src/operator-actors.js CAPABILITIES): the request asks for
+// that one power rather than its path (settle-via on a paid call).
+function operatorAuthed(req, { headerOnly = false, capability = null } = {}) {
   const token = getOperatorToken(req, { headerOnly });
   const presented = Boolean(token) || Boolean(readCookie(req, OPERATOR_COOKIE));
   if (!presented) return false;  // anonymous: nothing to brute-force, nothing to count
   const ip = operatorAttemptIp(req);
   // Budget already spent: refuse without looking at the credential at all.
   if (operatorAttemptLimiter.peek(ip).limited) return false;
-  if (operatorTokenOk(token)) return true;         // header token
-  if (operatorSessionValid(readCookie(req, OPERATOR_COOKIE))) return true; // browser session
-  // Only a WRONG credential consumes budget.
+  const cred = credentialOf(token);
+  if (credentialOpens(cred, req, capability)) { noteOpened(req, actorLabel(cred), true); return true; } // header token
+  const sid = readCookie(req, OPERATOR_COOKIE);
+  if (operatorSessionValid(sid) && sessionOpens(sid, req, capability)) { noteOpened(req, actorLabel(sessionBindingOf(sid)), false); return true; } // browser session
+  // Only a WRONG credential consumes budget. An actor's token outside its
+  // rules is a wrong credential (fail-scope, with the actor's name).
   operatorAttemptLimiter.check(ip);
-  noteOperatorAuthFailure();
+  noteOperatorAuthFailure(req, cred ? "fail-scope" : token ? "fail-token" : "fail-session", cred ? actorLabel(cred) : null);
   return false;
 }
 // The operator branch of a PUBLIC surface (/health, /api/gateway-status,
@@ -286,8 +405,11 @@ const reqIsHttps = (req) =>
 // check would say otherwise (audit R-12).
 const IS_PROD = process.env.NODE_ENV === "production";
 const operatorCookieSecure = (req) => reqIsHttps(req) || IS_PROD;
-// Rate-limit operator login so the root token can't be brute-forced.
-const operatorLoginLimiter = createRateLimiter("operator-login", { perMin: 5, perHour: 30 });
+// Rate-limit operator login so the root token can't be brute-forced. Only a
+// wrong token spends it (the form peeks, compares, then charges a miss), and
+// it is kept in the shared store like the attempt budgets above.
+const OPERATOR_LOGIN_PER_MIN = 5, OPERATOR_LOGIN_PER_HOUR = 30;
+const operatorLoginLimiter = createSharedFailureBudget("oplogin", createRateLimiter("operator-login", { perMin: 5, perHour: 30 }), { perMin: OPERATOR_LOGIN_PER_MIN, perHour: OPERATOR_LOGIN_PER_HOUR, control: "operator-login" });
 // @inline-end
-return { getOperatorToken, OP_SESSION_SHARED, newOperatorSession, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
+return { operatorActorOf, operatorAttemptSpent, getOperatorToken, OP_SESSION_SHARED, newOperatorSession, operatorSessionValid, revokeOperatorSession, syncOperatorSession, operatorWriteRefused, operatorAttemptLimiter, operatorAttemptIp, noteOperatorAuthFailure, refreshOperatorAuthShared, operatorAuthStatus, operatorAuthed, operatorElevated, operatorView, operatorCookieSecure, operatorLoginLimiter };
 }

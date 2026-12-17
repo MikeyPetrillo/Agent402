@@ -62,20 +62,20 @@ export const DISPATCH_REASONS = Object.freeze({
   crawl_failed: "the last crawl of this origin did not succeed, so nothing is routed to it",
   network_unknown: "the crawl learned no payment network (the paid route answered something other than a 402 to the unpaid probe), so the router cannot tell which chain to pay on",
   no_supported_route: "the seller advertises no chain this host holds a spending wallet for",
-  settlement_required: "on Base the router pays sellers with on-chain settlement history above the floor from enough distinct payers; a seller below it is tried only under the small unproven ceiling when its verdict carries unprovenTier",
+  settlement_required: "on Base the router pays sellers whose on-chain settlement history from outside payers it has verified; a seller without that history yet can still be paid under the small unproven ceiling when its verdict carries unprovenTier",
   settlement_self_funded: "on Base the router counts only settlement the seller did not fund itself: a payment made with USDC that the wallet it pays had sent the payer earlier is the seller's own money coming home and does not count, and without those payments this seller's history is below the floor; payments made with the payers' own money still count",
   settlement_checked_at_pay_time: "on this chain proven-ness is read from the chain at pay time (recent inbound USDC to the seller's own payTo); a thin history may still be tried under the small unproven allowance",
   price_unknown: "no seller price is known for this route, and the router never spends against an unknown price",
   route_malformed: "the route the index holds is not a usable path (the listing gave a value that is not text where the route belongs), so the router never spends against it",
   url_template: "the route is an unsubstituted path template; the router never spends against it",
-  gateway_rail_unsupported: "the seller's accept on this chain is signed under Circle Gateway's EIP-712 domain (extra.name \"GatewayWalletBatched\", extra.verifyingContract the GatewayWallet), not under the token's own, and settles through a batch facilitator - a deliberate, working rail that this router's stock x402 signer cannot produce a credential for; nothing for the seller to fix, and it becomes eligible the day the router speaks the rail",
-  payment_method_unsupported: "the seller's accept on this chain asks the buyer to send a transfer and prove it afterwards (extra.paymentMethod such as \"direct-transfer\"), which no stock x402 buyer does - this router signs an authorization for the facilitator to settle - so no buyer of ours can pay the route",
-  usdc_domain_mismatch: "the seller's USDC accept on this chain advertises an EIP-712 domain name that is not the token's own (Base USDC signs under \"USD Coin\"; Monad, Celo and Sei USDC under \"USDC\"), so a stock x402 buyer - this router included - signs an authorization the facilitator refuses and nothing settles; the seller has to fix the accept before anyone can pay it",
+  gateway_rail_unsupported: "the seller's accept on this chain is signed under Circle Gateway's EIP-712 domain (extra.name \"GatewayWalletBatched\", extra.verifyingContract the GatewayWallet), not under the token's own, and settles through a batch facilitator: a deliberate, working rail that this router's stock x402 signer cannot produce a credential for; nothing for the seller to fix, and it becomes eligible the day the router speaks the rail",
+  payment_method_unsupported: "the seller's accept on this chain asks the buyer to send a transfer and prove it afterwards (extra.paymentMethod such as \"direct-transfer\"), which no stock x402 buyer does (this router signs an authorization for the facilitator to settle), so no buyer of ours can pay the route",
+  usdc_domain_mismatch: "the seller's USDC accept on this chain advertises an EIP-712 domain name that is not the token's own (Base USDC signs under \"USD Coin\"; Monad, Celo and Sei USDC under \"USDC\"), so a stock x402 buyer, this router included, signs an authorization the facilitator refuses and nothing settles; the seller has to fix the accept before anyone can pay it",
   extension_unsupported: "this route's 402 requires an x402 extension (payment-identifier) in a shape this router's buyer cannot fill, so the router never signs a payment for it; a statement about what this router can pay, not about the seller, and nothing counts against the seller's record. A buyer that can fill the declaration can pay the route directly",
   listed_only: "the router lists this seller and does not buy from it; a buyer can pay it directly",
   category_excluded: "routes that sell personal data about individuals are listed but not bought by the router",
   people_data_delivered: "an answer the router bought from this seller held personal data about an individual, so the router lists this seller and does not buy from it; a buyer can pay it directly",
-  delivery_failing: "twice within the memo window, this router paid this seller on this chain for two different requests and the call did not deliver (a 5xx answer carrying no settle receipt, or an error answer after the seller took the payment), so it is skipped until that memo expires or a call to it succeeds. Settlement history is evidence about the past; this is what happened the last times someone actually paid",
+  delivery_failing: "within the memo window, this router paid this seller on this chain for different requests and the calls did not deliver (a 5xx answer carrying no settle receipt, or an error answer after the seller took the payment), so it is skipped until that memo expires or a call to it succeeds. Settlement history is evidence about the past; this is what happened the last times someone actually paid",
   eligible: "the router will buy from this seller",
   local_catalog: "this host's own tool; no external payment is involved",
 });
@@ -86,7 +86,7 @@ export const DISPATCH_REASONS = Object.freeze({
 // 0 as no cap), the way routingProofSentence (src/routing-proof.js) words them.
 export function unprovenLaneTerms({ sellerDailyUsd = baseUnprovenSellerDailyUsd(), laneDailyUsd = baseUnprovenLaneDailyUsd() } = {}) {
   const caps = [Number(sellerDailyUsd) > 0 ? "its daily cap per seller" : "", Number(laneDailyUsd) > 0 ? "the lane's daily total" : ""].filter(Boolean);
-  return `on Base the router may still pay the seller, but only after every proven seller for the task, only at the wallet its own live 402 names, never above that ceiling, ${caps.length ? `never past ${caps.join(" or ")}, ` : ""}and flagged unproven on the buyer's receipt`;
+  return `on Base the router may still pay the seller, but only at the wallet its own live 402 names, never above the lane's per-call ceiling, ${caps.length ? `never past ${caps.join(" or ")}, ` : ""}and flagged unproven on the buyer's receipt`;
 }
 /**
  * The unproven lane's verdict for one resolver candidate, read at the address
@@ -397,7 +397,7 @@ export function dispatchEligibility({ routable, networks = [], settled = 0, paye
       }
       // UNPROVEN TIER (src/base-unproven.js): below the floor and nothing
       // else wrong, at a price within the ceiling. Still not eligible - the
-      // router tries it only after every proven candidate - but the row says
+      // router may still try it in the unproven tier - and the row says
       // it can be tried, so a new seller reads the truth about its listing.
       // A detail naming a wallet problem (shared, mismatched, unverified)
       // is something else wrong, and so is a self-funded history.
@@ -444,7 +444,7 @@ export function dispatchLegend({ spendChains = ["base"], settlementNetting = sel
     networks: "chains the seller's own 402 challenges advertise; empty means the crawl could not learn any.",
     paymentNetworksKnown: "true when at least one payment network was learned from the seller's 402s.",
     networksInferred: "present and true on a route row that observed no accepts of its own and inherited the chains its seller advertises elsewhere (other routes, or the Bazaar's settled view); the router still pins the chain from the live 402 before it signs.",
-    routerDispatchEligible: "true when this host's Smart Order Router will buy from the seller right now as a PROVEN seller on at least one chain it holds a spending wallet for. A row that is false here can still be paid through the Base unproven tier, after every proven candidate: such a row carries executeViaCallableNow: true and executeViaLane: \"unproven\".",
+    routerDispatchEligible: "true when this host's Smart Order Router will buy from the seller right now as a PROVEN seller on at least one chain it holds a spending wallet for. A row that is false here can still be paid through the Base unproven tier: such a row carries executeViaCallableNow: true and executeViaLane: \"unproven\".",
     routerDispatchReason: DISPATCH_REASONS,
     "routerDispatchByChain.base.unprovenTier": `present and true on a Base verdict of settlement_required when the floor is the only thing in the way and this route's price is within unprovenMaxUsd: ${unprovenLaneTerms()}. Absent when the ceiling is switched off.`,
     // The same tier on each other EVM chain this host lists for it; absent
@@ -456,8 +456,8 @@ export function dispatchLegend({ spendChains = ["base"], settlementNetting = sel
     routerDispatchDetail: { ...DISPATCH_DETAILS, _note: "settlement_required may carry one of these in routerDispatchByChain.base.detail beside the gate's own sentence; settlement history is kept per wallet and counts for an origin only when the wallet its own 402 asks to be paid at clears the floor on that wallet's own history, which the router checks live before it signs and again on the payment it signs; a wallet this host lists as a settlement contract shared by many sellers credits its own history to none of them" },
     executeVia: "present only on a row the router will pay right now: the route-execute tier (and price) that runs it. Its absence on a priced row is deliberate.",
     executeViaWhenEligible: "the route-execute tier this row WOULD run under once its seller is dispatch-eligible; not callable through the router today.",
-    executeViaCallableNow: "true on rows carrying executeVia, false on rows carrying executeViaWhenEligible. A buyer agent should key on this, never on the presence of a tier name. A row in the Base unproven tier is callable now too and carries executeViaLane: \"unproven\" (tried after every proven seller for the task, within routerDispatchByChain.base.unprovenMaxUsd).",
+    executeViaCallableNow: "true on rows carrying executeVia, false on rows carrying executeViaWhenEligible. A buyer agent should key on this, never on the presence of a tier name. A row in the Base unproven tier is callable now too and carries executeViaLane: \"unproven\" (paid within routerDispatchByChain.base.unprovenMaxUsd).",
     executeViaLane: "\"unproven\" when the row is dispatched through the Base unproven tier rather than as a proven seller.",
-    "routerDispatchReason.delivery_failing": "this host paid this seller on this chain for two different requests within the memo window and neither call delivered, so we stopped routing to them until the memo expires or a call succeeds. The verdict is published because it is a statement about what WE do; the underlying observation (the status they answered, how long it took) is deliberately NOT published, because that is a specific adverse claim about a named third party and every other figure on these pages is a count or a gate verdict. A seller who wants to know what we saw can ask us.",
+    "routerDispatchReason.delivery_failing": "this host paid this seller on this chain for different requests within the memo window and those calls did not deliver, so we stopped routing to them until the memo expires or a call succeeds. The verdict is published because it is a statement about what WE do; the underlying observation (the status they answered, how long it took) is deliberately NOT published, because that is a specific adverse claim about a named third party and every other figure on these pages is a count or a gate verdict. A seller who wants to know what we saw can ask us.",
   };
 }

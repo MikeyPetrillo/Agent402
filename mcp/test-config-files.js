@@ -18,19 +18,23 @@
 //      nothing and its release leaves the new lock; a folder at the lock's
 //      name is refused at the wait's end; a hard link is refused like a link;
 //   4. two processes each recording 300 confirmed payments into one spend
-//      file, five times over, lose none.
+//      file, five times over, lose none;
+//   5. a config folder other users can write to, or another user owns, keeps
+//      nothing: the caps refuse to pay rather than read it, and no writer
+//      (held payments, install id, receipts, the key file) keeps a file there.
 // Offline: temp folders only.
 //
 //   node mcp/test-config-files.js   (also run by mcp/test.js)
-import { KEY_FILE_NAME, keyFileProblem } from "./key-store.js";
+import { KEY_FILE_NAME, keyFileProblem, storeKey } from "./key-store.js";
+import { configDirProblem, ensureConfigDir, CONFIG_DIR_SHARED } from "./config-dir.js";
 const keyFile = (dir) => join(dir, KEY_FILE_NAME);
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, linkSync, chmodSync, mkdirSync, utimesSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, symlinkSync, linkSync, chmodSync, mkdirSync, utimesSync, existsSync, readdirSync } from "node:fs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readOwnFile, appendOwnFile, lockBeside } from "./staged-write.js";
-import { SpendLedger, lockFile, lockStartOf, pendingChanges, flushSpendFile, updateSpendFile } from "./spend-ledger.js";
+import { SpendLedger, lockFile, lockStartOf, pendingChanges, flushSpendFile, updateSpendFile, dayKey } from "./spend-ledger.js";
 import { OutsideCaps } from "./outside-caps.js";
 import { createHeldPayments } from "./held-payments.js";
 import { otherServersHeld, createSessionStore, SESSIONS_FILE } from "./mpp-session-pay.js";
@@ -40,7 +44,7 @@ import { appendReceipt, readReceipts, RECEIPTS_FILE } from "./receipt-log.js";
 const SELF = fileURLToPath(import.meta.url);
 const RACE_N = 300;
 if (process.argv[2] === "racer") {
-  const l = new SpendLedger({ file: process.argv[3], dayCap: 1e9 });
+  const l = new SpendLedger({ file: process.argv[3], dayCap: 1e9, now: () => Number(process.argv[4]) });
   for (let i = 0; i < RACE_N; i++) l.record(0.01);
   process.exit(0); // records still waiting for the lock are written at exit
 }
@@ -58,7 +62,10 @@ if (process.platform === "win32") {
   const victimOf = (text = "victim\n") => { const v = join(tmp(), "victim.txt"); writeFileSync(v, text); chmodSync(v, 0o644); return v; };
   const untouched = (v, text = "victim\n") => readFileSync(v, "utf8") === text && mode(v) === 0o644;
   const timed = (fn) => { const t = Date.now(); let r, e = null; try { r = fn(); } catch (x) { e = x; } return { r, e, ms: Date.now() - t }; };
-  const SPEND_DOC = JSON.stringify({ version: 1, unit: "micro-USD", days: { [new Date().toISOString().slice(0, 10)]: 4_000_000 }, months: {}, held: [{ id: "h1", micro: 30000, until: Date.now() + 600_000, pid: 1 }] }) + "\n";
+  // One instant for every ledger here: a run that crosses UTC midnight books
+  // and reads the same day (a record belongs to the UTC day of its own time).
+  const T = Date.now();
+  const SPEND_DOC = JSON.stringify({ version: 1, unit: "micro-USD", days: { [dayKey(T)]: 4_000_000 }, months: {}, held: [{ id: "h1", micro: 30000, until: Date.now() + 600_000, pid: 1 }] }) + "\n";
 
   // Each kind of planted entry at a file's name, and the plain-file control.
   const plant = {
@@ -69,10 +76,10 @@ if (process.platform === "win32") {
   // 1. Every reader of a config-folder file.
   const readers = [
     { name: "daily caps (spend.json)", file: "spend.json", body: SPEND_DOC,
-      read: (d) => new SpendLedger({ file: join(d, "spend.json"), dayCap: 5 }).refusal(2, "x"),
+      read: (d) => new SpendLedger({ file: join(d, "spend.json"), dayCap: 5, now: () => T }).refusal(2, "x"),
       plain: (r) => r && /\$1\.0000 left today/.test(r), refused: (r) => /cannot be read/.test(String(r)) },
-    { name: "outside-seller caps (spend.json)", file: "spend.json", body: JSON.stringify({ outside: { day: new Date().toISOString().slice(0, 10), totalMicro: 70000, sellers: {} } }),
-      read: (d) => new OutsideCaps({ file: join(d, "spend.json"), env: {} }).status(),
+    { name: "outside-seller caps (spend.json)", file: "spend.json", body: JSON.stringify({ outside: { day: dayKey(T), totalMicro: 70000, sellers: {} } }),
+      read: (d) => new OutsideCaps({ file: join(d, "spend.json"), env: {}, now: () => T }).status(),
       plain: (r) => r?.perDay?.spentTodayUsd === 0.07, refused: (r) => /cannot be read/.test(String(r?.error)) },
     { name: "held payments (spend.json)", file: "spend.json", body: SPEND_DOC,
       read: (d) => createHeldPayments({ file: join(d, "spend.json"), alive: () => true }).othersUsd(),
@@ -173,7 +180,7 @@ if (process.platform === "win32") {
     const second = timed(() => lockFile(f, { waitMs: 200 }));
     ok(second.r === null && second.ms >= 200 && second.ms < 1_500, `a lock held past the wait is null, never a release that holds nothing (${second.ms} ms)`);
     // A confirmed record while another server holds the lock: kept, counted, not written.
-    const l = new SpendLedger({ file: f, dayCap: 1 });
+    const l = new SpendLedger({ file: f, dayCap: 1, now: () => T });
     const t0 = Date.now();
     const landed = l.record(0.4);
     ok(landed === false && pendingChanges(f) === 1 && Date.now() - t0 < 1_500, "a record made while the lock is held waits a short while, then is kept in this process");
@@ -198,14 +205,14 @@ if (process.platform === "win32") {
     const end = Date.now() + 3_000;
     while (pendingChanges(f) && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
     const doc = JSON.parse(readFileSync(f, "utf8"));
-    ok(pendingChanges(f) === 0 && Object.values(doc.days)[0] === 400000 && doc.held?.length === 1 && doc.outside?.totalMicro === 20000, `the waiting changes land once the lock is free (${JSON.stringify(doc).slice(0, 200)})`);
+    ok(pendingChanges(f) === 0 && doc.days[dayKey(T)] === 400000 && doc.held?.length === 1 && doc.outside?.totalMicro === 20000, `the waiting changes land once the lock is free (${JSON.stringify(doc).slice(0, 200)})`);
     ok(!existsSync(`${f}.lock`), "the lock is released after the retry");
     ok(flushSpendFile(f) === "written", "control: nothing more waits");
     // A stale lock (a writer that stopped) is taken over.
     writeFileSync(`${f}.lock`, "");
     const old = (Date.now() - 60_000) / 1000;
     utimesSync(`${f}.lock`, old, old);
-    ok(l.record(0.1) === true && Object.values(JSON.parse(readFileSync(f, "utf8")).days)[0] === 500000, "a stale lock is taken over and the record is written");
+    ok(l.record(0.1) === true && JSON.parse(readFileSync(f, "utf8")).days[dayKey(T)] === 500000, "a stale lock is taken over and the record is written");
     // The holder decides, never the age: a lock naming a live holder is kept
     // however long it is held (a paused server), one naming a stopped holder
     // is taken over at once, and the paused holder's own release and held()
@@ -264,11 +271,11 @@ if (process.platform === "win32") {
       utimesSync(`${pf}.lock`, old2, old2);
       ok(lockFile(pf, { waitMs: 200 }) === null && readFileSync(`${pf}.lock`, "utf8") === JSON.stringify(heldBy), "control: a live holder whose start time matches keeps a lock eleven minutes old");
       writeFileSync(`${pf}.lock`, JSON.stringify(heldBy));
-      const pl = new SpendLedger({ file: pf, dayCap: 10 });
+      const pl = new SpendLedger({ file: pf, dayCap: 10, now: () => T });
       ok(pl.record(0.2) === false && pendingChanges(pf) === 1, "a record waits for the paused holder's lock (kept in this process)");
       process.kill(child.pid, "SIGKILL");
       await new Promise((r) => child.on("exit", r));
-      ok(flushSpendFile(pf) === "written" && Object.values(JSON.parse(readFileSync(pf, "utf8")).days)[0] === 200000, "once the holder is gone its lock is taken over at once and the record lands");
+      ok(flushSpendFile(pf) === "written" && JSON.parse(readFileSync(pf, "utf8")).days[dayKey(T)] === 200000, "once the holder is gone its lock is taken over at once and the record lands");
       // A lock naming a stopped pid, and one naming no holder dated in the future.
       writeFileSync(`${pf}.lock`, JSON.stringify({ pid: 2 ** 31 - 2, run: "x", token: "y" }));
       ok(pl.record(0.1) === true, "a lock naming a stopped holder is taken over at once");
@@ -337,10 +344,66 @@ if (process.platform === "win32") {
   // 4. Two processes, one spend file.
   for (let run = 0; run < 5; run++) {
     const d = tmp(), f = join(d, "spend.json");
-    const racer = () => new Promise((r) => spawn(process.execPath, [SELF, "racer", f], { stdio: "inherit" }).on("exit", r));
+    const racer = () => new Promise((r) => spawn(process.execPath, [SELF, "racer", f, String(T)], { stdio: "inherit" }).on("exit", r));
     const codes = await Promise.all([racer(), racer()]);
-    const v = Object.values(JSON.parse(readFileSync(f, "utf8")).days)[0];
+    const v = JSON.parse(readFileSync(f, "utf8")).days[dayKey(T)];
     ok(codes.every((c) => c === 0) && v === 2 * RACE_N * 10000 && !existsSync(`${f}.lock`), `run ${run}: two processes recording ${RACE_N} confirmed $0.01 payments each lose none (${v / 1e6} USD of ${2 * RACE_N * 0.01})`);
+  }
+
+  // 5. A config folder other users can write to (group or other write bit,
+  // sticky or not) or that another user owns keeps nothing: in it, another
+  // user could remove the spend file (read as nothing spent) or plant a file
+  // under a name about to be used. Every writer refuses it, the caps refuse to
+  // pay rather than read it, and a private folder is the control.
+  {
+    const uid = process.getuid();
+    const own = tmp();
+    ok(configDirProblem(own) === null && configDirProblem(join(own, "not-yet")) === null, "control: a private folder of this user, and one not made yet, are fine");
+    const shared = tmp(); chmodSync(shared, 0o777);
+    const sticky = tmp(); chmodSync(sticky, 0o1777);
+    const group = tmp(); chmodSync(group, 0o770);
+    for (const [name, d] of [["world-writable", shared], ["world-writable with the sticky bit", sticky], ["group-writable", group]]) {
+      ok(/other users can write to the config folder/.test(configDirProblem(d) || ""), `a ${name} folder is refused (${configDirProblem(d)})`);
+    }
+    ok(/belongs to another user/.test(configDirProblem(own, { uid: uid + 1 }) || ""), "a folder another user owns is refused");
+    ok(configDirProblem(shared, { platform: "win32" }) === null, "control: Windows folders are not read by mode");
+    const filePlanted = join(own, "a-file"); writeFileSync(filePlanted, "x", { mode: 0o600 });
+    ok(/is not a folder/.test(configDirProblem(filePlanted) || ""), "a file where the folder should be is refused");
+
+    let thrown = null;
+    try { ensureConfigDir(shared); } catch (e) { thrown = e; }
+    ok(thrown?.code === CONFIG_DIR_SHARED && /keeps nothing there/.test(thrown.message) && /AGENT402_CONFIG_DIR/.test(thrown.message), `ensureConfigDir refuses a shared folder and says what to do (${thrown?.message})`);
+    const fresh = join(own, "made", "agent402");
+    ok(ensureConfigDir(fresh) === fresh && mode(fresh) === 0o700, "control: a folder ensureConfigDir makes is private and accepted");
+
+    // The daily and monthly caps refuse to pay rather than read a spend file
+    // another user could remove; the same ledger in a private folder pays.
+    const sharedLedger = new SpendLedger({ file: join(shared, "spend.json"), dayCap: 5 });
+    const r = sharedLedger.refusal(0.01, "weather");
+    ok(/^Refused without paying: the spend ledger at .* is not trusted, so the daily and monthly caps cannot be checked: other users can write to the config folder/.test(r || ""), `the caps refuse in a shared folder, naming why (${r})`);
+    ok(sharedLedger.leftUsd !== undefined && (() => { try { sharedLedger.leftUsd(); return false; } catch { return true; } })(), "the ledger's left amount is not read there either");
+    ok(new SpendLedger({ file: join(own, "spend.json"), dayCap: 5 }).refusal(0.01, "weather") === null, "control: the same ledger in a private folder pays");
+    ok(new SpendLedger({ file: join(shared, "spend.json") }).refusal(0.01, "weather") === null, "control: with no cap set nothing is read, as before");
+    const outsideShared = new OutsideCaps({ file: join(shared, "spend.json"), env: { AGENT402_OUTSIDE_MAX_PER_DAY: "5" } });
+    const or = outsideShared.refusal(0.01, { payTo: "0x" + "ab".repeat(20), host: "seller.example" });
+    ok(/^Refused without paying: the spend ledger at .* is not trusted, so the outside-seller caps cannot be checked/.test(or?.text || ""), `the outside-seller caps refuse in a shared folder (${or?.text})`);
+    ok(new OutsideCaps({ file: join(own, "spend.json"), env: { AGENT402_OUTSIDE_MAX_PER_DAY: "5" } }).refusal(0.01, { payTo: "0x" + "ab".repeat(20), host: "seller.example" }) === null, "control: the outside-seller caps pay from a private folder");
+
+    // The other writers keep nothing in it.
+    const warned = [];
+    const held = createHeldPayments({ file: join(shared, "spend.json"), warn: (m) => warned.push(m) });
+    held.add(0.5, Date.now() + 60_000);
+    ok(!existsSync(join(shared, "spend.json")) && /held in this process only/.test(warned[0] || ""), `a held payment is kept in this process only, not written to a shared folder (${warned[0]})`);
+    ok(installId({ dir: shared, env: {} }) === null && !existsSync(join(shared, "install-id")), "no install id is made in a shared folder");
+    const rw = [];
+    const line = appendReceipt(shared, { host: "seller.example", verdict: "confirmed", transaction: "0xbeef" }, { warn: (m) => rw.push(m) });
+    ok(line?.transaction === "0xbeef" && !existsSync(join(shared, RECEIPTS_FILE)) && /keeps nothing there/.test(rw[0] || ""), `a receipt is not written to a shared folder; the line is still returned (${rw[0]})`);
+    const ks = storeKey("0x" + "33".repeat(32), { kind: "file", dir: shared });
+    ok(ks.stored === false && /other users can write to the config folder/.test(ks.reason) && !existsSync(keyFile(shared)), `the key store keeps its own refusal text (${ks.reason})`);
+    ok(readdirSync(shared).length === 0 && readdirSync(sticky).length === 0, "nothing at all was written to the shared folders");
+    const ownHeld = createHeldPayments({ file: join(own, "spend.json") });
+    ownHeld.add(0.5, Date.now() + 60_000);
+    ok(existsSync(join(own, "spend.json")) && installId({ dir: own, env: {} }) !== null, "control: the same writers keep their files in a private folder");
   }
 
   for (const d of dirs) rmSync(d, { recursive: true, force: true });

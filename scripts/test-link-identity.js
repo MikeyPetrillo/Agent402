@@ -50,6 +50,14 @@ const verifier = new LinkVerifier({ origin: "https://agent402.test", fetchImpl: 
 const linkVerify = (v) => verifier.verifyAttestation(v);
 const mint = async (o) => (await fx.mint(o)).authorization;
 
+// One token in many spellings Link's parser accepts: the scheme's case,
+// spaces and a tab after it, a bare value, TOKEN=, spaces around =, added
+// auth-params before and after.
+const respellings = (tok) => {
+  const inner = /token="([^"]+)"/.exec(tok)[1];
+  return [tok, `privatetoken token="${inner}"`, `PrivateToken  token="${inner}"`, `PrivateToken\ttoken="${inner}"`, `PrivateToken token=${inner}`,
+    `PrivateToken TOKEN="${inner}"`, `PrivateToken token = "${inner}"`, `PrivateToken a=1, token="${inner}"`, `PrivateToken token="${inner}", b=2`, `PRIVATETOKEN x1=1, x2=2, token=${inner}`];
+};
 const reqWith = (auth, extra = {}) => {
   const values = auth == null ? [] : (Array.isArray(auth) ? auth : [auth]);
   const headers = { ...extra };
@@ -107,7 +115,20 @@ const reqWith = (auth, extra = {}) => {
   ok(vh.state === "unavailable" && Date.now() - t0 < 1_500, `a verifier that never answers reads unavailable inside the bound (${Date.now() - t0} ms)`);
   const iu = reqWith(await mint()); L.takeLinkAttestation(iu);
   ok((await L.linkAttestationOf(iu, { verify: async () => ({ valid: false, failures: [{ code: "issuer_unavailable" }] }) })).state === "unavailable", "the SDK's issuer_unavailable reads unavailable, not rejected");
-  ok(L.attestationDigest("x") === createHash("sha256").update("x").digest("hex"), "the digest is SHA-256 of the value");
+  // The digest is of the decoded token's signed input, so every spelling of
+  // one token is one mark and two tokens are two.
+  const tok = await mint();
+  const { parsePrivateTokenCredential, parseToken } = await import("@stripe/agent-identity");
+  const input = parseToken(parsePrivateTokenCredential(tok)).tokenInput;
+  ok(await L.attestationDigest(tok) === createHash("sha256").update(input).digest("hex"), "the digest is SHA-256 of the decoded token's signed input, not of the header text");
+  const spelled = respellings(tok);
+  const digests = new Set(await Promise.all(spelled.map((v) => L.attestationDigest(v))));
+  const valid = (await Promise.all(spelled.map((v) => linkVerify(v)))).filter((r) => r.valid === true).length;
+  ok(valid === spelled.length && digests.size === 1, `${spelled.length} spellings of one token all verify and have one digest (${valid} valid, ${digests.size} digests)`);
+  ok(await L.attestationDigest(await mint()) !== await L.attestationDigest(tok), "CONTROL: another token has another digest");
+  ok(await L.attestationDigest("x") === null && await L.attestationDigest('PrivateToken token="AAAA"') === null, "a value that holds no well-formed token has no digest");
+  const fake = reqWith('PrivateToken token="AAAA"'); L.takeLinkAttestation(fake);
+  ok((await L.linkAttestationOf(fake, { verify: async () => ({ valid: true }) })).state === "rejected", "a valid verdict on a value that holds no well-formed token is refused, never verified without a mark");
 }
 
 // ---- the allowance claim on REAL Redis ---------------------------------------
@@ -153,7 +174,7 @@ try {
     const withTok = call(tok);
     const a3 = await claim(withTok, ip);
     ok(a3.granted === true && a3.attested === true && /fca-ipa/.test(a3.keys.ip), `a verified token claims under its own per-address count (${a3.reason || "granted"})`);
-    const digest = L.attestationDigest(tok);
+    const digest = await L.attestationDigest(tok);
     const k = await spentKeyOf(digest);
     const ttl = k ? await redis.ttl(k) : -2;
     ok(!!k && ttl > 399 * 86_400 && ttl <= L.AAT_SPENT_TTL_SECONDS, `the token's digest is kept for the long TTL (${ttl}s)`);
@@ -171,6 +192,33 @@ try {
     const a6 = await claim(call(await mint()), ip, { verify: async () => { throw new Error("down"); } });
     ok(a6.granted === false && a6.reason === "address cap", `an unverifiable token earns nothing and refuses nothing more (${a6.reason})`);
     for (const c of [plain, withTok]) await finish(c);
+  }
+  // 3b. One token in many spellings claims once: each spelling verifies, and
+  // the spent mark is the decoded token's, so every spelling after the first
+  // is spent and the ordinary count (spent here) decides. Two different
+  // tokens each claim (the control).
+  {
+    process.env.LINK_IDENTITY_IP_PER_DAY = "20";
+    const ip = newIp();
+    const plain = call(null);
+    await claim(plain, ip);
+    const tok = await mint();
+    const spelled = respellings(tok);
+    const held = [];
+    let attestedN = 0;
+    for (const v of spelled) {
+      const c = call(v);
+      const r = await claim(c, ip);
+      if (r.attested === true) { attestedN++; held.push(c); }
+    }
+    ok(attestedN === 1, `one token in ${spelled.length} spellings from one address earns one attested grant (${attestedN})`);
+    const other1 = call(await mint()), other2 = call(await mint());
+    const o1 = await claim(other1, ip), o2 = await claim(other2, ip);
+    ok(o1.attested === true && o2.attested === true, "CONTROL: two different tokens from that address each claim an attested grant");
+    const elsewhere = await claim(call(spelled[4]), newIp());
+    ok(elsewhere.attested !== true, `a respelling from another address is spent too (${elsewhere.reason || "granted, not attested"})`);
+    delete process.env.LINK_IDENTITY_IP_PER_DAY;
+    for (const c of [plain, ...held, other1, other2]) await finish(c);
   }
   // 4. The attested count has its own cap; past it, the ordinary count decides.
   {
@@ -195,7 +243,7 @@ try {
     const short = call(tok);
     const c1 = await claim(short, ip, { balance: 1n });
     ok(c1.granted === false && c1.reason === "balance", `a short balance releases the claim (${c1.reason})`);
-    ok(!!(await spentKeyOf(L.attestationDigest(tok))), "the released claim's token stays spent");
+    ok(!!(await spentKeyOf(await L.attestationDigest(tok))), "the released claim's token stays spent");
     const fresh = call(await mint());
     const c2 = await claim(fresh, ip);
     ok(c2.granted === true && c2.attested === true, "the attested count was given back: a new token from that address claims it");
@@ -212,7 +260,7 @@ try {
     const t = call(tok);
     ok(t.req.headers.authorization === tok, "off: the Authorization header is still on the request");
     const d = await claim(t, ip);
-    ok(d.granted === false && d.reason === "address cap" && !(await spentKeyOf(L.attestationDigest(tok))), `off: a token earns nothing and nothing is kept (${d.reason})`);
+    ok(d.granted === false && d.reason === "address cap" && !(await spentKeyOf(await L.attestationDigest(tok))), `off: a token earns nothing and nothing is kept (${d.reason})`);
     await finish(p);
   }
 } finally {

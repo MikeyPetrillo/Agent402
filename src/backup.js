@@ -7,8 +7,12 @@
 // COST DISCIPLINE (the reason half this file exists):
 //   - Objects are date-keyed (backups/YYYY-MM-DD/<file>.gz): a same-day
 //     retry OVERWRITES, it never accumulates.
-//   - Retention prunes date prefixes older than BACKUP_KEEP_DAYS (14) after
-//     every successful run — storage is bounded at ~keepDays × nightly size.
+//   - Retention is the bucket's own lifecycle rule (the backups/ folder,
+//     BACKUP_KEEP_DAYS days), set by the operator: this process never deletes
+//     a backup, so its bucket credential can lose the delete right wherever the
+//     storage offers that, and a compromised server cannot prune its own
+//     history. The run reads whether anything older than the rule is still
+//     stored (`retention` on the operator view: expiring | not-expiring).
 //   - BACKUP_MAX_RUN_MB (512) caps compressed upload bytes per run; files
 //     over the remaining budget are HELD and named in the status report,
 //     never silently dropped.
@@ -38,11 +42,20 @@
 //   BACKUP_MAX_TOTAL_GB  default 20  (stored, bill guard)
 //   BACKUP_RETRY_MAX     default 6   (extra attempts per bucket request)
 //   BACKUP_RETRY_BASE_MS default 1000, BACKUP_RETRY_CAP_MS default 30000
+//   BACKUP_VAULT_S3_ENDPOINT / _BUCKET / _KEY_ID / _SECRET / _REGION
+//                        the protected copy's bucket, read with its READ-ONLY
+//                        credential: the vault job (scripts/backup-vault.js,
+//                        its own service) copies each complete night there and
+//                        restores the newest one into a throwaway database
+//                        every month; this process only reads the job's
+//                        status object (status/latest.json) to say whether
+//                        the copy and its restore drill are current
+//   BACKUP_VAULT_STALE_HOURS default 50, BACKUP_DRILL_STALE_DAYS default 35
 
 import { createHash, createHmac } from "node:crypto";
 import { createReadStream, statSync, readdirSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { ensurePrivateDir, privateWriteAtomic, privateWriteStream } from "./private-file.js";
-import { createGzip, gzipSync } from "node:zlib";
+import { createGzip, gzipSync, gunzipSync } from "node:zlib";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import { tmpdir } from "node:os";
@@ -129,7 +142,7 @@ const PRIORITY = ["agent402-refunds.db", "agent402-sales.db", "credits", "human-
 // plan skipped every directory, so prepaid credit balances and every purchased
 // report had NO offsite copy while the module said the volume was covered.
 const DIR_BUNDLE_MAX_FILES = 50_000;
-const EXCLUDE = [/cache/i, /\btmp\b|\.tmp$/i, /-wal$/, /-shm$/, /\.log$/i, /^backup-status\.json(\.rowmark)?$/]; // the status file and, on the database, its write-through mark
+const EXCLUDE = [/cache/i, /\btmp\b|\.tmp$/i, /-wal$/, /-shm$/, /\.log$/i, /^backup-status\.json(\.rowmark)?$/, /^_manifest\.json/]; // the status file, a name the manifest owns and, on the database, its write-through mark
 
 /** Inventory of /data: what a run would consider, with sizes and the
  *  exclude/include decision per file. Pure read — safe pre-bucket. */
@@ -229,8 +242,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let runRetries = 0;            // retries the current run needed (reported on the result and the status)
 let retryLog = () => {};       // the run's logger while a run is in progress
 
-async function s3(method, key, { body, contentLength, query = "" } = {}) {
-  const c = cfg();
+/** A bucket config ({ endpoint, bucket, keyId, secret, region }) with every part set. */
+export const bucketConfigured = (c) => Boolean(c && c.endpoint && c.bucket && c.keyId && c.secret);
+
+// This process's own bucket requests (PUT, GET and list on backups/, and the
+// one DELETE of the probe's own sentinel key below). No backup object is ever
+// deleted here: retention is the bucket's lifecycle rule.
+async function s3(method, key, opts = {}) {
+  return bucketRequest(cfg(), method, key, opts);
+}
+
+async function bucketRequest(c, method, key, { body, contentLength, query = "" } = {}) {
   const rc = retryCfg();
   for (let attempt = 0; ; attempt++) {
     let res = null, err = null;
@@ -277,14 +299,14 @@ async function s3Once(method, key, { body, contentLength, query = "", c } = {}) 
  *  proven against the live bucket before the first backup ran, and a second
  *  hand-rolled copy is a second thing to get subtly wrong. Body must be a
  *  Buffer: the length is signed, so a stream would have to be measured first. */
-export async function putObject(key, body) {
+export async function putObject(key, body, { bucket = null } = {}) {
   if (!Buffer.isBuffer(body)) throw new Error("putObject needs a Buffer body");
   // No explicit content-length: undici derives it from a Buffer and REFUSES a
   // caller-supplied one ("invalid content-length header", UND_ERR_INVALID_ARG).
   // The streaming upload below does pass it, correctly - a stream cannot be
   // measured, so undici requires the header there. That asymmetry is why the
   // proven backup path never hit this and the first draft of this one did.
-  const res = await s3("PUT", key, { body });
+  const res = await (bucket ? bucketRequest(bucket, "PUT", key, { body }) : s3("PUT", key, { body }));
   if (!res.ok) throw new Error(`PUT ${key}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return { key, bytes: body.length };
 }
@@ -293,8 +315,8 @@ export async function putObject(key, body) {
  *  out of the bucket to load into a warehouse. Returns null for a missing key
  *  so a caller can distinguish "no such day" from a transport failure, which
  *  still throws. */
-export async function getObject(key) {
-  const res = await s3("GET", key);
+export async function getObject(key, { bucket = null } = {}) {
+  const res = await (bucket ? bucketRequest(bucket, "GET", key) : s3("GET", key));
   if (res.status === 404 || res.status === 403) return null; // 403 = missing, on a credential without ListBucket at that path
   if (!res.ok) throw new Error(`GET ${key}: HTTP ${res.status}`);
   return Buffer.from(await res.arrayBuffer());
@@ -320,13 +342,13 @@ export async function objectExists(key) {
   return found.some((o) => o.key === key);
 }
 
-export async function listAll(prefix) {
+export async function listAll(prefix, { bucket = null } = {}) {
   // ListObjectsV2, paginated. Returns [{key, size}].
   const out = [];
   let token = "";
   for (let page = 0; page < 50; page++) {
     const q = `list-type=2&prefix=${encodeURIComponent(prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`;
-    const res = await s3("GET", "", { query: q });
+    const res = await (bucket ? bucketRequest(bucket, "GET", "", { query: q }) : s3("GET", "", { query: q }));
     if (!res.ok) throw new Error(`list failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     const xml = await res.text();
     for (const m of xml.matchAll(/<Contents>[\s\S]*?<Key>([^<]+)<\/Key>[\s\S]*?<Size>(\d+)<\/Size>[\s\S]*?<\/Contents>/g)) {
@@ -340,11 +362,200 @@ export async function listAll(prefix) {
 }
 
 // ---------------------------------------------------------------------------
+// The night's manifest, the retention reading and the credential probes.
+export const MANIFEST_FORMAT = "a402-backup-manifest-v1";
+/** backups/<day>/_manifest.json.gz, with .enc when the night was encrypted. */
+export const manifestKey = (day, encrypted) => `backups/${day}/_manifest.json.gz${encrypted ? ".enc" : ""}`;
+/** Read a manifest object's bytes (decrypt when .enc, then gunzip); throws on anything else. */
+export function readManifest(buf, key, { encrypted }) {
+  let b = buf;
+  if (encrypted) { if (!key) throw new Error("an encrypted manifest needs the backup encryption key"); b = decryptBackupBuffer(b, key); }
+  const doc = JSON.parse(gunzipSync(b).toString("utf8"));
+  if (doc?.format !== MANIFEST_FORMAT || !/^\d{4}-\d{2}-\d{2}$/.test(String(doc.day)) || !Array.isArray(doc.objects)) throw new Error("not an a402 backup manifest");
+  return doc;
+}
+async function fileSha256(file) {
+  const h = createHash("sha256");
+  for await (const chunk of createReadStream(file)) h.update(chunk);
+  return h.digest("hex");
+}
+
+/** Days past keepDays a night may still be stored before the retention word
+ *  reads not-expiring (the lifecycle rule runs at midnight UTC and can keep a
+ *  file a day past its age). /trust prints it. */
+export const RETENTION_GRACE_DAYS = 2;
+/** expiring | not-expiring, from a listing of backups/: not-expiring when a
+ *  day older than keepDays + RETENTION_GRACE_DAYS is still stored. Pure. */
+export function retentionWord(objects, { keepDays, now = Date.now() }) {
+  const cutoff = new Date(now - (keepDays + RETENTION_GRACE_DAYS) * 86_400_000).toISOString().slice(0, 10);
+  for (const o of objects || []) {
+    const m = /^backups\/(\d{4}-\d{2}-\d{2})\//.exec(String(o?.key || ""));
+    if (m && m[1] < cutoff) return "not-expiring";
+  }
+  return "expiring";
+}
+
+// The probes touch only their own sentinel keys, under prefixes no backup
+// uses, so a probe can never remove or replace a backup.
+export const DELETE_PROBE_KEY = "backup-probe/delete-check.txt";
+export const WRITE_PROBE_KEY = "probe/write-check.txt";
+const refusedStatus = (st) => st === 401 || st === 403 || st === 405 || st === 501;
+/** Is a DELETE refused to this credential? Writes the sentinel, then deletes
+ *  it: true (refused), false (allowed), null (unread: the sentinel could not
+ *  be written, or the bucket did not answer). */
+export async function probeDeleteRefused(bucket) {
+  try {
+    const put = await bucketRequest(bucket, "PUT", DELETE_PROBE_KEY, { body: Buffer.from("a402 delete probe\n") });
+    await put.text().catch(() => {});
+    if (!put.ok) return null;
+    const del = await bucketRequest(bucket, "DELETE", DELETE_PROBE_KEY);
+    await del.text().catch(() => {});
+    if (del.ok) return false;
+    return refusedStatus(del.status) ? true : null;
+  } catch { return null; }
+}
+/** Is a write refused to this credential (the server's copy of the vault's
+ *  read-only credential)? true (refused), false (accepted: the credential can
+ *  write, so it is not the read-only one), null (unread). */
+export async function probeWriteRefused(bucket) {
+  try {
+    const put = await bucketRequest(bucket, "PUT", WRITE_PROBE_KEY, { body: Buffer.from("a402 write probe\n") });
+    await put.text().catch(() => {});
+    if (put.ok) return false;
+    return refusedStatus(put.status) ? true : null;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------------------
+// The protected copy (the vault). The vault job (scripts/backup-vault.js) runs
+// as its own service with the backup bucket's READ-ONLY credential and the
+// vault's read and write one: it copies each complete night into the vault,
+// never deletes and never rewrites a night the vault holds, restores the newest
+// night into a throwaway database every BACKUP_DRILL_EVERY_DAYS, and writes
+// what it did to status/latest.json in the vault. This process holds only the
+// vault's read-only credential and reads that object at most hourly; the
+// backup word reads unproven when the copy or its drill is not current.
+export const VAULT_STATUS_KEY = "status/latest.json";
+export const VAULT_STATUS_FORMAT = "a402-backup-vault-status-v1";
+const VAULT_READ_EVERY_MS = 60 * 60_000;
+const VAULT_UNREAD_GRACE_MS = 6 * 3600_000;
+const vaultCfg = () => ({
+  endpoint: (process.env.BACKUP_VAULT_S3_ENDPOINT || "").trim().replace(/\/+$/, ""),
+  bucket: (process.env.BACKUP_VAULT_S3_BUCKET || "").trim(),
+  keyId: (process.env.BACKUP_VAULT_S3_KEY_ID || "").trim(),
+  secret: (process.env.BACKUP_VAULT_S3_SECRET || "").trim(),
+  region: (process.env.BACKUP_VAULT_S3_REGION || "auto").trim(),
+});
+export const vaultConfigured = () => bucketConfigured(vaultCfg());
+const vaultStaleHours = () => clampInt(process.env.BACKUP_VAULT_STALE_HOURS, 50, 2, 24 * 30);
+const drillStaleDays = () => clampInt(process.env.BACKUP_DRILL_STALE_DAYS, 35, 2, 365);
+const vault = { readAt: 0, lastOkAt: 0, error: null, doc: null, credential: null, since: Date.now() };
+let vaultReading = null;
+/** Reset the vault reading (tests). */
+export function resetVaultReading(now = Date.now()) { Object.assign(vault, { readAt: 0, lastOkAt: 0, error: null, doc: null, credential: null, since: now }); }
+
+/** The vault job's status object, kept only in the fields this process reads. */
+export function parseVaultStatus(raw) {
+  let doc;
+  try { doc = JSON.parse(String(raw)); } catch { return null; }
+  if (!doc || doc.format !== VAULT_STATUS_FORMAT) return null;
+  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? String(v) : null);
+  const time = (v) => (Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
+  const drill = doc.drill && typeof doc.drill === "object" ? doc.drill : null;
+  return {
+    at: time(doc.at),
+    newestDay: day(doc.newestDay),
+    oldestDay: day(doc.oldestDay),
+    copyErrors: Number.isFinite(doc.copyErrors) ? Math.max(0, Math.floor(doc.copyErrors)) : 0,
+    drill: drill ? { at: time(drill.at), day: day(drill.day), result: drill.result === "ok" ? "ok" : drill.result === "failed" ? "failed" : null } : null,
+    lastDrillPassAt: time(doc.lastDrillPassAt),
+  };
+}
+
+/** Read the vault's status object now (the scheduler calls this at most hourly). */
+export async function readVaultStatus({ now = Date.now(), force = false } = {}) {
+  if (!vaultConfigured()) return null;
+  if (vaultReading) return vaultReading;
+  if (!force && now - vault.readAt < VAULT_READ_EVERY_MS) return vault.doc;
+  vault.readAt = now;
+  vaultReading = (async () => {
+    const b = vaultCfg();
+    try {
+      const res = await bucketRequest(b, "GET", VAULT_STATUS_KEY);
+      if (res.status === 404 || res.status === 403) { await res.text().catch(() => {}); vault.doc = null; vault.error = "no status object"; vault.lastOkAt = now; }
+      else if (!res.ok) { await res.text().catch(() => {}); vault.error = `HTTP ${res.status}`; }
+      else {
+        const text = (await res.text()).slice(0, 64 * 1024);
+        const doc = parseVaultStatus(text);
+        vault.doc = doc; vault.error = doc ? null : "status object unreadable"; vault.lastOkAt = now;
+      }
+      // Once per process: the credential here must be the read-only one.
+      if (vault.credential === null) vault.credential = await probeWriteRefused(b);
+    } catch (e) { vault.error = String(e?.message || e).slice(0, 120); }
+    return vault.doc;
+  })().finally(() => { vaultReading = null; });
+  return vaultReading;
+}
+
+/** The vault as words: { copy, drill, credential, ... }. copy: off (no
+ *  vault credential here), unread (not read yet, inside the grace), ok, or a
+ *  fault: unreachable, missing (no status object), stale (the job has not
+ *  written within BACKUP_VAULT_STALE_HOURS, or the newest night it holds is
+ *  more than two days old or dated after today), writable (the credential
+ *  here can write). retention: expiring, or not-expiring while the oldest
+ *  night the vault holds is past the same period the backup bucket is read
+ *  against (the vault's own lifecycle rule is missing); absent while the
+ *  job's status names no oldest night.
+ *  drill: ok, failed (the last drill failed), overdue (no passing drill within
+ *  BACKUP_DRILL_STALE_DAYS), none. */
+export function vaultWords(now = Date.now()) {
+  if (!vaultConfigured()) return { copy: "off" };
+  const d = vault.doc;
+  const out = { credential: vault.credential === true ? "read-only" : vault.credential === false ? "writable" : "unknown" };
+  const drillWord = !d ? "none"
+    : d.drill?.result === "failed" ? "failed"
+    : (!d.lastDrillPassAt || now - Date.parse(d.lastDrillPassAt) > drillStaleDays() * 86_400_000) ? "overdue"
+    : "ok";
+  out.drill = drillWord;
+  if (d) Object.assign(out, { at: d.at, newestDay: d.newestDay, lastDrillPassAt: d.lastDrillPassAt });
+  // The vault's copies are written at most COPY_WINDOW_DAYS after their night
+  // and expire BACKUP_KEEP_DAYS minus that window after they are written, so
+  // a vault night is held to the backup bucket's own period.
+  if (d?.oldestDay) out.retention = retentionWord([{ key: `backups/${d.oldestDay}/` }], { keepDays: cfg().keepDays, now });
+  if (!vault.lastOkAt) {
+    out.copy = now - vault.since > VAULT_UNREAD_GRACE_MS ? "unreachable" : "unread";
+    return out;
+  }
+  if (now - vault.lastOkAt > VAULT_UNREAD_GRACE_MS) out.copy = "unreachable";
+  else if (!d) out.copy = "missing";
+  else if (vault.credential === false) out.copy = "writable";
+  else {
+    const twoDaysAgo = new Date(now - 2 * 86_400_000).toISOString().slice(0, 10);
+    const today = new Date(now).toISOString().slice(0, 10);
+    const jobStale = !d.at || now - Date.parse(d.at) > vaultStaleHours() * 3600_000;
+    // A newest night dated after today is no night the backup made: stale.
+    out.copy = jobStale || !d.newestDay || d.newestDay < twoDaysAgo || d.newestDay > today ? "stale" : "ok";
+  }
+  return out;
+}
+/** True when a vault is configured here and its copy or its drill is not current. */
+function vaultUnproven(now) {
+  const w = vaultWords(now);
+  if (w.copy === "off" || w.copy === "unread") return false;
+  return w.copy !== "ok" || w.drill !== "ok";
+}
+
+// ---------------------------------------------------------------------------
 // The run. Status is in-memory and served by the operator endpoint — a
 // backup that fails forever must be VISIBLE, not quietly absent.
 const status = {
   lastAttempt: null, lastSuccess: null, lastError: null,
-  lastUploaded: [], lastHeld: [], lastHeldState: [], lastPruned: 0, storedBytes: null,
+  lastUploaded: [], lastHeld: [], lastHeldState: [], storedBytes: null,
+  // Read by each run: expiring | not-expiring (the lifecycle rule is missing).
+  retention: null,
+  // Whether this process's credential was refused a DELETE (true), allowed one
+  // (false) or could not be read (null). Operator view only.
+  deleteRefused: null,
   // "ok" | "held" (a state table did not go up) | "failed" (the run threw).
   lastResult: null,
   // Bucket requests the last run had to repeat (pushback or transport).
@@ -415,10 +626,11 @@ function saveStatus() {
   if (statusUnread()) { statusDirty = true; return; } // saved once the stored status is read
   void statusStore().save(status); // best-effort; a failed save is re-sent by the document
 }
-export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...status, configured: backupConfigured(), encryptionKey: encKeyState() }; };
+export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...status, configured: backupConfigured(), encryptionKey: encKeyState(), vault: vaultWords() }; };
 
 // The backup alarm as one word, never a number (/api/gateway-status; the
-// heartbeat pages on held / failed / stale / unencrypted / unconfigured):
+// heartbeat pages on held / failed / stale / unencrypted / unconfigured /
+// not-expiring / unproven):
 //   off     BACKUP_S3_* not configured (a FREE_MODE boot, a self-host, any
 //           boot with no state database): nothing to page about
 //   unconfigured  BACKUP_S3_* not configured in production with a state
@@ -429,6 +641,16 @@ export const backupStatus = () => { loadStatus(); refreshStatus(); return { ...s
 //           window plus slack), including none at all since configured
 //   unencrypted  BACKUP_ENCRYPTION_KEY unset in production (backupProduction):
 //           the runs succeed but every object goes up as plain gzip
+//   not-expiring  a night older than BACKUP_KEEP_DAYS plus two days is still
+//           stored in the backup bucket (the last run's retention reading)
+//           or in the vault (its oldest night): the storage's lifecycle rule
+//           that keeps the published retention period is missing
+//   unproven a vault is configured (BACKUP_VAULT_S3_*) and its copy or its
+//           monthly restore drill is not current: the job's status object is
+//           missing, older than BACKUP_VAULT_STALE_HOURS or holds no night
+//           from the last two days, the last drill failed, no drill passed
+//           within BACKUP_DRILL_STALE_DAYS, the vault could not be read for
+//           six hours, or the credential here can write to the vault
 //   ok      the last run succeeded and is recent
 //   unknown the stored status has not been read yet (database unreachable)
 //           and this process has not run a backup: no page either way
@@ -458,7 +680,18 @@ export function backupAlarmStatus(now = Date.now()) {
   const last = Date.parse(status.lastSuccess || "");
   if (!Number.isFinite(last) || now - last > staleMs) return "stale";
   if (keyState === "unset" && backupProduction()) return "unencrypted";
+  if (status.retention === "not-expiring" || (vaultConfigured() && vaultWords(now).retention === "not-expiring")) return "not-expiring";
+  if (vaultUnproven(now)) return "unproven";
   return "ok";
+}
+
+/** The backup entry on /api/gateway-status: one word publicly; for the
+ *  operator, whether the lifecycle rule is in place, whether this process's
+ *  credential can delete, and the vault's words. */
+export function backupGatewayStatus({ full = false, now = Date.now() } = {}) {
+  const word = backupAlarmStatus(now);
+  if (!full) return { status: word };
+  return { status: word, retention: status.retention ?? null, deleteRefused: status.deleteRefused ?? null, vault: vaultWords(now) };
 }
 
 let running = false;
@@ -487,6 +720,7 @@ export async function runBackup({ log = console.log } = {}) {
 
     let budget = c.maxRunMb * 1024 * 1024;
     const uploaded = [], held = [];
+    const shipped = []; // what the manifest lists: key, bytes, sha256 of the stored bytes, rows of a state table
     // Encrypt (when a key is set), check the budget, upload. Returns false
     // when the object was held over budget.
     const ship = async (gz, objName, name, extra = {}) => {
@@ -504,10 +738,12 @@ export async function runBackup({ log = console.log } = {}) {
         return false;
       }
       const key = `backups/${day}/${objName}${suffix}`;
+      const sha256 = await fileSha256(up);
       const res = await s3("PUT", key, { body: () => createReadStream(up), contentLength: bytes });
       if (!res.ok) throw new Error(`upload ${key} failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
       budget -= bytes;
       uploaded.push({ name, gzBytes: bytes, encrypted: Boolean(c.encKey), ...extra });
+      shipped.push({ key, bytes, sha256, ...(extra.rows !== undefined ? { rows: extra.rows } : {}) });
       rmSync(up, { force: true });
       return true;
     };
@@ -557,31 +793,37 @@ export async function runBackup({ log = console.log } = {}) {
       await ship(gz, objName, f.name);
     }
 
-    // Retention: delete whole date prefixes older than keepDays. Dates sort
-    // lexicographically, so the cutoff is a string compare — no clock math
-    // on object timestamps.
-    const cutoff = new Date(Date.now() - c.keepDays * 86_400_000).toISOString().slice(0, 10);
-    let pruned = 0;
-    // A run that left the database without a complete offsite copy (the
-    // snapshot failed, or a state table was held) prunes NOTHING: the older
-    // days may hold the only good copy, and keepDays such nights in a row
-    // would otherwise delete every one of them.
-    for (const obj of heldState.length ? [] : existing) {
-      const m = /^backups\/(\d{4}-\d{2}-\d{2})\//.exec(obj.key);
-      if (m && m[1] < cutoff) {
-        const res = await s3("DELETE", obj.key);
-        if (res.ok || res.status === 404) pruned++;
-        else log(`[backup] prune ${obj.key} failed: HTTP ${res.status}`);
-      }
+    // Retention is the bucket's lifecycle rule, never a delete from here.
+    // What is read here is only whether that rule is in place: a day older
+    // than keepDays plus the rule's own slack (it runs at midnight UTC, and a
+    // day's objects are written in the nightly hour) still stored means it
+    // is not, and the operator view says so.
+    const retention = retentionWord(existing, { keepDays: c.keepDays, now: Date.now() });
+
+    // The manifest goes up LAST, and only for a night whose state tables all
+    // went up: its presence marks a complete night. The vault job copies a
+    // night only once its manifest is there, checks every object it lists
+    // against its digest, and the monthly restore drill holds each restored
+    // table to the row count the manifest records.
+    if (!heldState.length) {
+      const manifest = { format: MANIFEST_FORMAT, day, at: new Date().toISOString(), encrypted: Boolean(c.encKey), objects: shipped };
+      const plain = gzipSync(Buffer.from(JSON.stringify(manifest)));
+      const body = c.encKey ? encryptBackupBuffer(plain, c.encKey) : plain;
+      const res = await s3("PUT", manifestKey(day, Boolean(c.encKey)), { body });
+      if (!res.ok) throw new Error(`upload ${manifestKey(day, Boolean(c.encKey))} failed: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     }
+
+    // Whether this process's credential can delete: one sentinel object under
+    // its own prefix, written and then deleted. Never a backup key.
+    status.deleteRefused = await probeDeleteRefused(c);
 
     status.lastUploaded = uploaded;
     status.encrypted = Boolean(c.encKey);
     status.lastHeld = held;
     status.lastHeldState = heldState;
-    status.lastPruned = pruned;
+    status.retention = retention;
     status.lastRetries = runRetries;
-    const summary = `day=${day} uploaded=${uploaded.length} (${(uploaded.reduce((a, u) => a + u.gzBytes, 0) / 1e6).toFixed(1)}MB gz) held=${held.length} pruned=${pruned} stored=${(storedBytes / 1e6).toFixed(0)}MB${runRetries ? ` retries=${runRetries}` : ""}`;
+    const summary = `day=${day} uploaded=${uploaded.length} (${(uploaded.reduce((a, u) => a + u.gzBytes, 0) / 1e6).toFixed(1)}MB gz) held=${held.length} retention=${retention} stored=${(storedBytes / 1e6).toFixed(0)}MB${runRetries ? ` retries=${runRetries}` : ""}`;
     // A state table that did not go up leaves the database without an offsite
     // copy of it: that is a failed run, named, never a quiet success.
     if (heldState.length) {
@@ -589,13 +831,13 @@ export async function runBackup({ log = console.log } = {}) {
       status.lastError = `${new Date().toISOString()} ${error.slice(0, 300)}`;
       status.lastResult = "held";
       log(`[backup] INCOMPLETE ${summary} - ${error}`);
-      return { ok: false, error, day, uploaded, held, heldState, pruned, retries: runRetries };
+      return { ok: false, error, day, uploaded, held, heldState, retention, retries: runRetries };
     }
     status.lastSuccess = new Date().toISOString();
     status.lastError = null;
     status.lastResult = "ok";
     log(`[backup] OK ${summary}`);
-    return { ok: true, day, uploaded, held, heldState, pruned, retries: runRetries };
+    return { ok: true, day, uploaded, held, heldState, retention, manifest: manifestKey(day, Boolean(c.encKey)), retries: runRetries };
   } catch (e) {
     status.lastRetries = runRetries;
     status.lastError = `${new Date().toISOString()} ${String(e.message).slice(0, 260)}${credentialHint(e.message)}`;
@@ -820,9 +1062,10 @@ export function startBackupScheduler({ log = console.log } = {}) {
     if (String(status.lastAttempt || "").slice(0, 10) === day) return { skipped: "already attempted today" };
     await runBackup({ log }).catch((e) => log(`[backup] scheduler run threw: ${e.message}`));
   });
-  scheduledTick = () => { refreshStatus(); return nightly().catch(() => {}); };
+  scheduledTick = () => { refreshStatus(); void readVaultStatus().catch(() => {}); return nightly().catch(() => {}); };
   const timer = setInterval(scheduledTick, 10 * 60 * 1000);
   timer.unref?.(); // never keep the process alive for the backup timer
-  log(`[backup] nightly scheduler armed (UTC hour ${cfg().utcHour}, keep ${cfg().keepDays} days, run cap ${cfg().maxRunMb}MB, bill guard ${cfg().maxTotalGb}GB, ${cfg().encKey ? "AES-256-GCM client-side encryption ON" : encKeyState() === "invalid" ? `ERROR: ${ENC_KEY_INVALID}` : "WARNING: BACKUP_ENCRYPTION_KEY unset - objects upload as plain gzip"})`);
+  if (vaultConfigured()) void readVaultStatus({ force: true }).catch(() => {}); // the first reading, not ten minutes in
+  log(`[backup] nightly scheduler armed (UTC hour ${cfg().utcHour}, retention by the bucket lifecycle rule at ${cfg().keepDays} days, vault ${vaultConfigured() ? "read" : "off"}, run cap ${cfg().maxRunMb}MB, bill guard ${cfg().maxTotalGb}GB, ${cfg().encKey ? "AES-256-GCM client-side encryption ON" : encKeyState() === "invalid" ? `ERROR: ${ENC_KEY_INVALID}` : "WARNING: BACKUP_ENCRYPTION_KEY unset - objects upload as plain gzip"})`);
   return timer;
 }

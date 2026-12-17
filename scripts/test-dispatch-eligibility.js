@@ -231,8 +231,7 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
            `${c.name}: the ${surface} names exactly the caps that are on (${text.slice(text.indexOf("never above"), text.indexOf("flagged"))})`);
         ok(/flagged unproven on the buyer's receipt/.test(text) && !/, ,|never past ,|never past and/.test(text), `${c.name}: the ${surface} still reads as one clean sentence`);
       }
-      ok(/at most \$0\.25 a day per seller/.test(note) === c.wantSeller && new RegExp(`${usdFigure(BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD).replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} a day in all`).test(note) === c.wantLane,
-         `${c.name}: the lane note's figures quote the same caps (${note.slice(note.lastIndexOf("("))})`);
+      ok(!/\$\d|a day per seller|a day in all/.test(note), `${c.name}: the lane note quotes no figure; maxUsd and sellerDailyMaxUsd carry them (${note})`);
     }
     ok(BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD === 0.25 && usdFigure(BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD) === "$5.00", "the defaults the cases read are the shipped ones, printed in the shared figure format");
     for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -258,12 +257,12 @@ ok(dispatchEligibility({ local: true }).reason === "local_catalog" && dispatchEl
 }
 
 // Every lane figure prints through usdFigure: the floor-only reason quotes the
-// ceiling and the cheapest route, the proven blocker the tier's cap and the
-// cheapest route, each as "$0.05" / "$0.10" / "$1.00", never "$0.1" or "$1".
+// seller's own cheapest route and never the ceiling (maxUsd carries it), the
+// proven blocker the tier's cap and the cheapest route, each as "$0.05" / "$0.10" / "$1.00", never "$0.1" or "$1".
 {
   const floorRow = { price: 0.1, routerDispatchByChain: { base: { eligible: false, reason: "settlement_required" } } };
   const r1 = routerLanes({ toolVerdicts: [floorRow], unprovenMaxUsd: 0.05, execTiers: [{ slug: "route-execute", underlyingMaxUsd: 1 }] }).unproven.reason || "";
-  ok(r1.includes(`priced above the ${usdFigure(0.05)} unproven ceiling (cheapest ${usdFigure(0.1)})`) && r1.includes("(cheapest $0.10)") && !/\$0\.1\)/.test(r1), `the floor-only reason prints both figures through usdFigure (${r1})`);
+  ok(r1.includes(`priced above the unproven ceiling (cheapest ${usdFigure(0.1)};`) && r1.includes("(cheapest $0.10;") && !r1.includes(usdFigure(0.05)), `the floor-only reason prints the cheapest route through usdFigure and never the ceiling (${r1})`);
   const provenRow = { price: 2, routerDispatchByChain: { base: { eligible: true } } };
   const r2 = (routerLanes({ toolVerdicts: [provenRow], unprovenMaxUsd: 0.05, execTiers: [{ slug: "route-execute", underlyingMaxUsd: 1 }] }).proven.blockers || []).join(" ");
   ok(r2.includes("tier's $1.00 underlying cap (route-execute; cheapest route $2.00)"), `the proven blocker prints the tier cap and cheapest route through usdFigure (${r2})`);

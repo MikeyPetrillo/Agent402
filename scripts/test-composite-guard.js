@@ -130,7 +130,7 @@ ok(fast.some((a) => a.network.startsWith("solana:")) && fast.some((a) => a.netwo
   const server = serverSource();
   const from = server.indexOf("if (await compositeGuardBlocked(guardKey))");
   const listener = server.slice(from, server.indexOf("let cacheKey = null;", from));
-  ok(/else if \(st === 402 \|\| st >= 500\) recordCompositeSpendFailure\(guardKey, \{ global: !ownGlobalBound \}\);/.test(listener), "the composite finish listener counts every 402 and 5xx, billing refusals included");
+  ok(/else if \(st === 402 \|\| st >= 500 \|\| \(st >= 400 && spentBeforeAnswer\(req\)\)\) recordCompositeSpendFailure\(guardKey, \{ global: !ownGlobalBound \}\);/.test(listener), "the composite finish listener counts every 402 and 5xx, billing refusals included, and a 4xx after the run spent upstream (a batch input refused mid-run)");
   ok(!/compositeGuardGlobalPaused|compositeGuardGlobalAlarm\(|Premium report generation is briefly paused/.test(server), "the dispatcher consults no global pause or alarm and carries no pause message: no buyer is refused for other buyers' unsettled runs");
   ok(/unsettledReports: await compositeGuardAlarmStatus\(\{ full \}\)/.test(server), "the alarm is read by /api/gateway-status only");
   const guardSrc = readFileSync(new URL("../src/composite-spend-guard.js", import.meta.url), "utf8");

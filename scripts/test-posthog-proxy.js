@@ -14,16 +14,15 @@
 //
 //   node scripts/test-posthog-proxy.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { posthogProxyPathAllowed, posthogProxyTypeAllowed, POSTHOG_LIBRARY_PATHS, noteRefusedPosthogPath, _resetRefusedPosthogPathsForTest } from "../src/posthog-proxy.js";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const PORT = 3131;
 const CAP = 16;
 let pass = 0, fail = 0;
 const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - ${m}`); };
@@ -95,19 +94,20 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log(`${c ? "ok" : "FAIL"} - 
   ok(at("posthogProxyTypeAllowed(") > at("await fetch(upstream") && at("posthogProxyTypeAllowed(") < at("res.status(up.status)"), "the type check runs before any upstream byte or status is relayed");
 }
 
-const env = { ...process.env, FREE_MODE: "true", PORT: String(PORT), X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", POSTHOG_PROXY_MAX_PER_MIN: String(CAP), POSTHOG_API_KEY: "phc_thissitestoken", POSTHOG_FORCE: "" };
-delete env.X402_ECONOMY_DB;
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
-const log = [];
-proc.stdout.on("data", (d) => log.push(String(d)));
-proc.stderr.on("data", (d) => log.push(String(d)));
-let exited = false; proc.on("exit", () => { exited = true; });
+// On port 0, the port read back from the child's own listening line
+// (bootServer, which passes this environment on): a fixed port is answered by
+// whatever else already holds it.
+const srv = await bootServer({ stores: false, readyPath: null, unset: ["X402_ECONOMY_DB"], env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", POSTHOG_PROXY_MAX_PER_MIN: String(CAP), POSTHOG_API_KEY: "phc_thissitestoken", POSTHOG_FORCE: "" } });
+const proc = srv.child;
+const PORT = srv.port;
+const log = { join: () => srv.log() };
+const exitedNow = () => !!srv.exited();
 const status = async (path, opts) => (await fetch(`http://127.0.0.1:${PORT}${path}`, opts)).status;
 
 try {
   let up = false;
   await waitUntil(async () => {
-    if (exited) return true;
+    if (exitedNow()) return true;
     try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) { up = true; return true; } } catch { /* booting */ }
     return false;
   }, { deadlineMs: 120_000, stepMs: 500 });

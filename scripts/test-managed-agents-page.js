@@ -16,7 +16,9 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { JSDOM } from "jsdom";
 import assert from "node:assert/strict";
 import { bootServer } from "./lib/boot-server.js";
-import { managedAgentsPage, managedAgentsListed, agentDefinition, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl } from "../src/managed-agents-page.js";
+import { execFileSync } from "node:child_process";
+import * as MARK_NOTICES from "../src/mark-notices.js";
+import { managedAgentsPage, managedAgentsListed, agentDefinition, setupCommands, runCommands, ENVIRONMENT, MANAGED_AGENTS_SLUG, MANAGED_AGENTS_NAME, BETA_HEADER, DISCOVERY_TOOLS, PAID_TOOL_NAME, SERVER_NAME, connectorUrl, HOST_LOOP } from "../src/managed-agents-page.js";
 import { PLATFORM_INTEGRATIONS, listedPlatformIntegrations } from "../src/platform-integrations.js";
 import { integrationSlugs } from "../src/integration-pages.js";
 import { pageLastmod, PAGE_SOURCES } from "../src/page-dates.js";
@@ -49,9 +51,39 @@ const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Age
   const html = managedAgentsPage(BASE, CATALOG, { env: { MPP_SECRET_KEY: "k" } });
   const t = main(html);
   const def = agentDefinition(BASE);
+  // Every platform entry names a notice that exists, with no trademark symbol
+  // (Anthropic's guidelines: "Do not use a trademark symbol with the trademarks").
+  for (const p of PLATFORM_INTEGRATIONS) ok(typeof MARK_NOTICES[p.mark] === "string" && !/[\u2122\u00ae]/.test(MARK_NOTICES[p.mark]), `${p.slug} names its mark notice (${p.mark})`);
+  eq(PLATFORM_INTEGRATIONS.find((p) => p.slug === MANAGED_AGENTS_SLUG).mark, "CLAUDE_MARK_NOTICE", "the Managed Agents entry names the notice its page prints");
+  // Every command the page prints runs in bash as written: it parses, and each
+  // single-quoted request body is one quoted string (an apostrophe in a JSON
+  // value closed it in the 2026-12-13 live run) holding valid JSON.
+  for (const c of [...setupCommands(BASE), ...runCommands()]) {
+    let parsed = true;
+    try { execFileSync("bash", ["-n"], { input: c, stdio: ["pipe", "ignore", "ignore"] }); } catch { parsed = false; }
+    ok(parsed, `bash parses: ${c.split("\n")[0]}`);
+    const m = /-d '([\s\S]*)'\s*$/.exec(c);
+    if (!m) continue;
+    const body = m[1].replace(/'"\$(\w+)"'/g, "$1");
+    ok(!body.includes("'"), `no quote closes the body early: ${c.split("\n")[0]}`);
+    let json = true;
+    try { JSON.parse(body); } catch { json = false; }
+    ok(json, `the body is JSON: ${c.split("\n")[0]}`);
+  }
   // The agent definition: the connector on the plain-names URL, a matching toolset, plain names only.
   eq(def.mcp_servers[0].url, connectorUrl(BASE), "the agent names the connector's plain-names URL");
   ok(connectorUrl(BASE) === `${BASE}/mcp?tool_names=${PLAIN_TOOL_NAMES_VALUE}`, "the URL carries the connector's own query value");
+  // Least privilege: no agent toolset (no sandbox bash, file or web tools),
+  // only the connector's toolset and the host's paid-call tool; catalog_call
+  // keeps the always_ask default and only the discovery tools are allowed.
+  eq(JSON.stringify(def.tools.map((x) => x.type)), JSON.stringify(["mcp_toolset", "custom"]), "the agent declares only the connector toolset and the paid-call tool");
+  ok(!JSON.stringify(def).includes("agent_toolset"), "no agent toolset anywhere in the definition");
+  const tsLp = def.tools.find((x) => x.type === "mcp_toolset");
+  ok(tsLp.default_config?.enabled === false, "connector tools are off unless named");
+  const callCfg = tsLp.configs.find((c) => c.name === "catalog_call");
+  ok(callCfg && callCfg.enabled === true && !callCfg.permission_policy, "catalog_call stays behind approval (no allow override)");
+  ok(tsLp.configs.filter((c) => c.permission_policy?.type === "always_allow").every((c) => DISCOVERY_TOOLS.map(plainToolName).includes(c.name)), "only the discovery tools run without approval");
+  ok(/no bash, file or web tools/.test(t), "the page says the agent has no sandbox tools");
   const ts = def.tools.find((x) => x.type === "mcp_toolset");
   ok(ts && ts.mcp_server_name === SERVER_NAME && def.mcp_servers[0].name === SERVER_NAME, "the toolset references the declared server");
   const names = ts.configs.map((c) => c.name);
@@ -67,6 +99,38 @@ const PLAIN = /^[a-zA-Z0-9_-]{1,113}$/; // the tool name rule Claude Managed Age
   ok(pres.some((p) => p.includes(JSON.stringify(def, null, 2))), "the agent request body is the exported definition");
   ok(pres.some((p) => p.includes(`anthropic-beta: ${BETA_HEADER}`)), "the beta header is sent");
   ok(pres.some((p) => p.includes('"type": "user.tool_confirmation"')) && pres.some((p) => p.includes("agent.custom_tool_use")), "approval and custom tool steps are shown");
+  ok(pres.some((p) => p.includes(HOST_LOOP)), "the host loop is printed as exported");
+  // The host loop, run on a scripted session stream: an always_ask connector call (catalog_call)
+  // is answered (a live session on 2026-12-14 waited forever at requires_action without it),
+  // the paid-call tool is run on the host and answered, and the loop ends at end_turn.
+  {
+    const sent = [];
+    const calls = [];
+    const script = [
+      { type: "agent.mcp_tool_use", id: "sevt_ask", name: "catalog_call", evaluated_permission: "ask" },
+      { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: ["sevt_ask"] } },
+      { type: "agent.custom_tool_use", id: "sevt_paid", name: PAID_TOOL_NAME, input: { slug: "hash", params: { text: "hello world" } }, evaluated_permission: "allow" },
+      { type: "session.status_idle", stop_reason: { type: "requires_action", event_ids: ["sevt_paid"] } },
+      { type: "session.status_idle", stop_reason: { type: "end_turn" } },
+      { type: "agent.message", id: "sevt_after_end" },
+    ];
+    let pulled = 0;
+    class Anthropic { constructor() { this.beta = { sessions: { events: {
+      stream: async () => ({ async *[Symbol.asyncIterator]() { for (const e of script) { pulled++; yield e; } } }),
+      send: async (id, body) => { sent.push({ id, ...body.events[0] }); },
+    } } }; } }
+    class Agent402 { constructor(o) { calls.push({ opts: o }); } async call(slug, params) { calls.push({ slug, params }); return { hex: "b94d" }; } }
+    const body = HOST_LOOP.split("\n").filter((l) => !/^import /.test(l)).join("\n");
+    const AsyncFn = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFn("Anthropic", "Agent402", "payFetch", "payClient", "process", body)(Anthropic, Agent402, () => {}, {}, { env: { SESSION_ID: "sesn_test" } });
+    const ask = sent.find((e) => e.type === "user.tool_confirmation");
+    ok(ask && ask.tool_use_id === "sevt_ask" && ask.result === "deny" && ask.deny_message.includes(PAID_TOOL_NAME), "the loop answers an always_ask connector call, naming the host's tool");
+    const result = sent.find((e) => e.type === "user.custom_tool_result");
+    ok(result && result.custom_tool_use_id === "sevt_paid" && result.content[0].text === JSON.stringify({ hex: "b94d" }), "the paid-call tool runs on the host and its answer is sent back");
+    ok(calls.some((c) => c.slug === "hash" && c.params.text === "hello world") && calls[0].opts.maxPerCallUsd === 0.05, "the host calls the slug and params under its per-call cap");
+    eq(sent.every((e) => e.id === "sesn_test"), true, "every event goes to the session");
+    eq(pulled, 5, "the loop ends at end_turn");
+  }
   // Figures from the code.
   ok(t.includes(`${MAX_CALLS_PER_BURST} a minute and ${MAX_CALLS_PER_WINDOW} an hour`), "the free limits are the rate limiter's");
   ok(/\b2 pure-CPU tools run free on the connector/.test(t), "the free count is the catalog's free-tier count");
@@ -159,6 +223,8 @@ try {
   ok(t.includes("Attach the connector") && t.includes("Run a free tool") && t.includes("Pay for calls") && t.includes("Limits"), "the sections");
   ok(page.text.includes(`${srv.url.replace(/\/$/, "")}/mcp?tool_names=underscore`) || /\/mcp\?tool_names=underscore/.test(page.text), "the served page names the plain-names URL");
   ok(index.status === 200 && !index.text.includes(`/integrations/${MANAGED_AGENTS_SLUG}`) && index.text.includes('href="/integrations/agentcore"'), "unlisted: the integrations index does not link the page (agentcore still listed)");
+  const esc = (x) => x.replace(/&/g, "&amp;").replace(/'/g, "&#39;").replace(/"/g, "&quot;");
+  ok(!index.text.includes(esc(MARK_NOTICES.CLAUDE_MARK_NOTICE)) && index.text.includes(esc(MARK_NOTICES.AWS_MARK_NOTICE)) && index.text.includes(esc(MARK_NOTICES.CLAUDE_CODE_MARK_NOTICE)), "unlisted: the index prints no Managed Agents notice (the listed rows' notices still print)");
   for (const [sm, x] of Object.entries(sitemaps)) ok(x.status === 200 && !x.row && x.agentcore, `unlisted: ${sm} leaves the page out (agentcore still listed)`);
   for (const [f, x] of Object.entries(llms)) ok(x.status === 200 && !x.links && x.agentcore, `unlisted: ${f} does not link the page (agentcore still listed)`);
 
@@ -219,6 +285,7 @@ try {
   const { page, index, sitemaps, llms } = await listings(on);
   ok(page.status === 200 && !/noindex/.test(page.robots) && !/<meta name="robots" content="noindex/.test(page.text), "listed: no noindex on the page");
   ok(index.status === 200 && index.text.includes(`href="/integrations/${MANAGED_AGENTS_SLUG}"`), "listed: the integrations index links the page");
+  ok(index.text.includes(MARK_NOTICES.CLAUDE_MARK_NOTICE.replace(/'/g, "&#39;").replace(/"/g, "&quot;")), "listed: the integrations index prints the Claude Managed Agents notice beside the row");
   for (const [sm, x] of Object.entries(sitemaps)) ok(x.row && /<lastmod>\d{4}-\d{2}-\d{2}/.test(x.row), `listed: ${sm} lists and dates the page`);
   for (const [f, x] of Object.entries(llms)) ok(x.links, `listed: ${f} links the page`);
 } finally { await on.stop(); }

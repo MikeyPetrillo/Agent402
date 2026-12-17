@@ -583,7 +583,7 @@ jobs:
           ONLY: ${{ inputs.only || '' }}
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_SPEND || secrets.AGENT402_OPERATOR_TOKEN }}
           # Signs X-Heartbeat-Token so these self-buys are booked as ours.
           POW_SECRET: ${{ secrets.POW_SECRET }}
         run: |
@@ -864,7 +864,7 @@ jobs:
       - name: Sweep
         env:
           BURNER_KEY: ${{ secrets.BURNER_KEY }}
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_SPEND || secrets.AGENT402_OPERATOR_TOKEN }}
           SWEEP_LIMIT: ${{ inputs.limit || '50' }}
           SWEEP_OFFSET: ${{ inputs.offset || '0' }}
           SWEEP_MAX_USD: ${{ inputs.per_buy_usd || '0.02' }}

@@ -49,7 +49,7 @@ let svmBuyerPromise = null;
  *  JSON byte array. */
 export async function getUpstreamBuyerSvm() {
   const raw = (process.env.SOLANA_UPSTREAM_BUYER_KEY || "").trim();
-  if (!raw) throw bad("Solana upstream buyer wallet not configured (SOLANA_UPSTREAM_BUYER_KEY) - this path pays a Solana x402 seller and cannot run without a funded SVM spending wallet", 503);
+  if (!raw) throw bad("Solana upstream buyer wallet not configured on this server - this path pays a Solana x402 seller and cannot run without a funded SVM spending wallet", 503);
   svmBuyerPromise ??= (async () => {
     const [{ x402Client, x402HTTPClient }, { ExactSvmScheme }, kit] = await Promise.all([
       import("@x402/core/client"), import("@x402/svm/exact/client"), import("@solana/kit"),

@@ -106,7 +106,7 @@ const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++;
   // The figures lead: the hero comes before any explanatory paragraph.
   const m = mainOf(html);
   ok(m.indexOf('id="rvExternal"') > 0 && m.indexOf('id="rvExternal"') < m.indexOf("floor, not a lifetime total"), "/revenue leads with the figures, the scope sentences follow them");
-  ok(/read from the chain, plus card payments \(reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\) from our card processor's records/.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
+  ok(/is read from the chain\. Card payments come from our card processor's records: reports, monitor invoices and credit packs, each counted once and left out when refunded or disputed\./.test(html) && /floor, not a lifetime total/.test(html) && /THE MARKET WE INDEX/.test(html), "/revenue keeps its scope sentences and the standing band");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

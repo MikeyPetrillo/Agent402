@@ -12,7 +12,7 @@ import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
 const YEARS_WORD = { 7: "seven" };
 
 /** The date of the sponsored text on /terms, /privacy and the two pages. */
-export const SPONSORED_TERMS_DATE = "2026-12-10";
+export const SPONSORED_TERMS_DATE = "2026-12-14";
 
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */
 export function sponsoredToolSentence(env = process.env) {
@@ -39,7 +39,7 @@ export function sponsoredTermsItem(env = process.env) {
 /** The /privacy item. */
 export function sponsoredPrivacyItem(env = process.env) {
   if (!sponsoredListingsEnabled(env)) return "";
-  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference, as tax and accounting records, for ${YEARS_WORD[ADVERTISER_RECORD_KEEP_YEARS] || ADVERTISER_RECORD_KEEP_YEARS} years after its campaign ends; then they are deleted. Card data stays with the card processor.</li>\n`;
+  return `  <li><b>Offers from ads:</b> If you use an offer from an ad, we keep your wallet address with the tool and the offer you used for ${REDEMPTION_KEEP_MONTHS} months, so that wallet is not granted a second offer on that tool in that time and the sponsor's bill can be checked; then the record is deleted. To limit the offers one network can take in a day, we also count the offers used from each IP address (all addresses in one IPv6 /64 count as one), kept only as a keyed one-way digest and deleted within three days. Ads are chosen only from the words of your search; we do not use your wallet, location or history to choose them, and we never give a sponsor your search, wallet address, IP address or anything else about you: sponsors see daily totals only. For an advertiser we keep its legal name, country, website domain, VAT ID where one applies and the payment reference, as tax and accounting records, for ${YEARS_WORD[ADVERTISER_RECORD_KEEP_YEARS] || ADVERTISER_RECORD_KEEP_YEARS} years after its campaign ends; then they are deleted. Card data stays with the card processor.</li>\n`;
 }
 
 const DATE_LINE = /last updated (\d{4}-\d{2}-\d{2})\./;
@@ -50,14 +50,14 @@ export function withSponsoredDate(html, { env = process.env, today = new Date().
 }
 
 const CSS = `
-.sl-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.sl-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 14px;color:var(--ink)}
-.sl-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.sl-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.sl-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 var(--sp-3h);color:var(--ink)}
+.sl-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .sl-body p,.sl-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.sl-body p{margin:0 0 14px}
-.sl-body ul,.sl-body ol{margin:0 0 18px;padding:0 0 0 22px}
-.sl-body li{margin-bottom:8px}
-.sl-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:32px 0 12px;color:var(--ink)}
+.sl-body p{margin:0 0 var(--sp-3h)}
+.sl-body ul,.sl-body ol{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.sl-body li{margin-bottom:var(--sp-2)}
+.sl-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:var(--sp-6) 0 var(--sp-3);color:var(--ink)}
 .sl-body a{color:var(--accent)}
 .sl-body b{color:var(--ink);font-weight:600}
 .sl-body code{font-family:var(--font-mono);font-size:var(--fs-sm)}

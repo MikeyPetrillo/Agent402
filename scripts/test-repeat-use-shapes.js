@@ -15,33 +15,19 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync, writeFileSync } from "node:fs";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { repeatUseDefs, shapeOf, shapePinOf } from "./lib/repeat-use-defs.js";
 
 const FILE = new URL("./repeat-use-shapes.json", import.meta.url);
 const WRITE = process.argv.includes("--write");
 
-const kits = await Promise.all([
-  import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
-  import("../src/tools/signal-feed-kit.js").then((m) => m.SIGNAL_FEED_TOOLS),
-  import("../src/tools/cdp-kit.js").then((m) => m.CDP_TOOLS),
-  import("../src/tools/crypto-kit.js").then((m) => m.CRYPTO_TOOLS),
-  import("../src/tools/crypto-markets-kit.js").then((m) => m.CRYPTO_MARKETS_TOOLS),
-  import("../src/tools/solana-intel-kit.js").then((m) => m.SOLANA_INTEL_TOOLS),
-  import("../src/tools/llm-gateway-kit.js").then((m) => m.LLM_GATEWAY_TOOLS),
-]);
-const defs = kits.flat().filter((t) => t && typeof t.slug === "string" && typeof t.route === "string");
+// The kits that define the listed tools, plus any listed slug defined elsewhere
+// in src/tools/ (scripts/lib/repeat-use-defs.js).
+const defs = await repeatUseDefs(REPEAT_USE_SLUGS);
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
-const typeOf = (v) => (v === null ? "null" : Array.isArray(v) ? "array" : typeof v);
-/** { path: type } for every field of an example, arrays read by their first item. */
-export function shapeOf(v, p = "", out = {}) {
-  if (p) out[p] = typeOf(v);
-  if (Array.isArray(v)) { if (v.length) shapeOf(v[0], `${p}[]`, out); }
-  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) shapeOf(x, p ? `${p}.${k}` : k, out);
-  return out;
-}
-const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+export { shapeOf };
 
 const pinned = JSON.parse(readFileSync(FILE, "utf8"));
 const tools = pinned.tools || {};
@@ -52,7 +38,7 @@ for (const slug of REPEAT_USE_SLUGS) {
   const def = matches[0];
   const ex = def?.discovery?.output?.example;
   ok(ex && typeof ex === "object" && !Array.isArray(ex), `${slug}: a published example to pin`);
-  if (def && ex) current[slug] = { route: def.route, fields: sorted(shapeOf(ex)) };
+  if (def && ex) current[slug] = shapePinOf(def);
 }
 
 let added = 0;

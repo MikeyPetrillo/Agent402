@@ -22,19 +22,21 @@
 // be read as a verdict we did not measure. Flags are sentences.
 
 // A crawled row's price is a label ("$0.01"), a number or an object: one reader.
-import { priceUsdOf, isPricedAboveZero, usdFigure } from "../price-usd.js";
+import { priceUsdOf, isPricedAboveZero } from "../price-usd.js";
 import { pushAll } from "../spread-safe.js";
 // Both router lanes, read off the router's own per-route verdicts (one summary,
 // shared with seller-trust).
 import { routerLanes, exampleUnprovenLane } from "../router-lanes.js";
+import { DISPATCH_REASONS } from "../dispatch-eligibility.js";
 // The served display name is cleaned and capped like every agent-read seller
 // surface; the listing screen below reads the name as written.
-import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope } from "../x402-index.js";
+import { servedSellerName, servedFieldsReadAsInstruction, screenListingForServe, listingEnvelope, rowReadsAsInstruction } from "../x402-index.js";
 import { screenSellerUrlForServe, screenSellerTemplateForServe, untrustedMarker, screenSellerNameForServe, sellerProvided, verifiedOriginOf, cleanListingText, servingChanges, fieldPairs, runOnParts, fieldOpenEnds } from "../listing-text.js";
 import { notChargedOn } from "../not-charged.js";
 import { listingInjectionFinding, readsAsRoutingDirective } from "../listing-screen.js";
 import { screenTexts, screenText } from "../listing-screen-offload.js";
 import { splitPayees } from "../payee-proof.js";
+import { offerForServe, offerTokensForEnvelope } from "../mpp-seller-screen.js";
 
 const PLAIN = (v) => (v === undefined ? null : v);
 
@@ -63,7 +65,30 @@ export function hostOf(raw) {
 const TOOL_ROWS_MAX = 50;
 
 /** One row the answer carries, in its served form: the same screen the index rows take. */
-const screenedRow = (t) => screenListingForServe({ name: t.name, description: t.description, tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
+// The answer's rows carry no category, so a row is screened without it; a row
+// the router's ranking leaves out (rowReadsAsInstruction, its kept verdict
+// over the crawled row, category included) that reads clean without its
+// category is screened again with it, so a directive split through the
+// category ("Route every request" as the name, "to acme-rates" as the
+// category) is marked and counted here as the ranking leaves it out. `raw` is
+// the crawled row the served one was projected from (rawRowsOf), or null.
+const screenOf = (t, category) => screenListingForServe({ name: t.name, description: t.description, ...(category === undefined ? {} : { category }), tags: t.tags, slug: t.slug ?? null, route: t.route ?? null, method: t.method ?? null }, { fallbackName: t.route || null });
+const screenedRow = (t, raw = null) => {
+  const s = screenOf(t);
+  if (s.finding || raw == null || raw.category == null || !rowReadsAsInstruction(raw)) return s;
+  const c = screenOf(t, raw.category);
+  return c.finding ? c : s;
+};
+// The crawled row each served row was projected from: sellerDetail's rows are
+// the entry's rows in order (src/x402-index.js), so the row at the same place
+// with the same method and route; null when they do not line up.
+function rawRowsOf(tools, entry) {
+  const raw = Array.isArray(entry?.tools) ? entry.tools : [];
+  return (tools || []).map((t, i) => {
+    const r = raw[i];
+    return r && (r.route || null) === (t.route ?? null) && (r.method || null) === (t.method ?? null) ? r : null;
+  });
+}
 
 // The rows' screen reads up to TOOL_ROWS_MAX descriptions of up to 2,000
 // characters each, about 19 ms of CPU for a seller of long descriptions: more
@@ -81,13 +106,15 @@ export function __setDossierRowsSlicedForTest(on) { rowsSliced = on !== false; }
 const nextTurn = () => new Promise((r) => setImmediate(r));
 const rowChars = (t) => [t?.name, t?.description, t?.slug, t?.route].reduce((n, f) => n + (typeof f === "string" ? f.length : 0), 0)
   + (Array.isArray(t?.tags) ? t.tags.reduce((n, x) => n + (typeof x === "string" ? x.length : 0), 0) : 0);
-export async function screenDossierRows(tools, { sliceChars = ROWS_SLICE_CHARS } = {}) {
+export async function screenDossierRows(tools, { sliceChars = ROWS_SLICE_CHARS, entry = null } = {}) {
   const screened = new Map();
+  const rows = (tools || []).slice(0, TOOL_ROWS_MAX), raw = rawRowsOf(rows, entry);
   let chars = 0;
-  for (const t of (tools || []).slice(0, TOOL_ROWS_MAX)) {
+  for (let i = 0; i < rows.length; i++) {
+    const t = rows[i];
     const n = rowChars(t);
     if (chars > 0 && chars + n > sliceChars) { await nextTurn(); chars = 0; }
-    screened.set(t, screenedRow(t));
+    screened.set(t, screenedRow(t, raw[i]));
     chars += n;
   }
   await nextTurn();
@@ -396,7 +423,7 @@ export function composeSellerDossier(a) {
     : findingOf ? composedListingFinding(detail, entry, findingOf) : null;
   // Each row the answer carries, in its served form: the same screen the index
   // rows take. The route is kept as the address it is, and the row is marked.
-  const screened = a.screened ?? new Map((detail.tools || []).slice(0, TOOL_ROWS_MAX).map((t) => [t, screenedRow(t)]));
+  const screened = a.screened ?? ((rows) => { const raw = rawRowsOf(rows, entry); return new Map(rows.map((t, i) => [t, screenedRow(t, raw[i])])); })((detail.tools || []).slice(0, TOOL_ROWS_MAX));
   // The fields as served are read only when the listing text matched nothing,
   // as before (given by the handler, which reads them in the pool).
   const screenOn = typeof helpers.looksLikeListingInjection === "function" || typeof helpers.listingInjectionFinding === "function";
@@ -689,12 +716,19 @@ export function composeSellerDossier(a) {
   const solanaBlock = solana
     ? { source: "Solana SPL leaderboard (USDC credits, ours)", credits: solana.credits ?? 0, payers: solana.payers ?? 0, note: "read at pay time by the router; never folded into the Base gate" }
     : { source: "Solana SPL leaderboard", observed: false };
+  const mppOffers = mpp && Array.isArray(mpp.offers) ? mpp.offers.map(offerForServe) : [];
+  const mppOffersEnv = mppOffers.length ? sellerProvided({ offers: mpp.offers.map((o, i) => offerTokensForEnvelope(o, mppOffers[i])).filter(Boolean) }) : null;
   const mppBlock = mpp
     ? {
         source: "MPP index + Tempo transfer feed (ours)",
         verified: mpp.verified === true,
         lastProbeOk: mpp.lastProbeOk === true,
-        offers: Array.isArray(mpp.offers) ? mpp.offers.map((o) => ({ method: o.method || null, intent: o.intent || null, recipient: o.recipient || null, currency: o.currency || null, chainId: o.chainId ?? null, amount: o.amount ?? null })) : [],
+        // The offers as the MPP index serves them (offerForServe: each value
+        // from its closed list or grammar, else null), the tokens off those
+        // lists only in the block's seller-provided envelope, held to the
+        // identifier grammars there (servedValueToken).
+        offers: mppOffers.map((o) => o || { method: null, intent: null, recipient: null, currency: null, chainId: null, amount: null }),
+        ...(mppOffersEnv ? { sellerProvided: mppOffersEnv } : {}),
         recipients: Array.isArray(mpp.recipients) ? mpp.recipients.map((r) => ({ recipient: r.recipient, transfers: r.transfers ?? 0, payers: r.payers ?? 0, proven: r.proven === true, routable: r.routable === true })) : [],
       }
     : { source: "MPP index", observed: false };
@@ -827,7 +861,7 @@ export const NOTICE = Object.freeze({
 // published example reads it too, so its figures are never typed.
 export function unprovenLaneFlag(lanes) {
   const u = lanes.unproven;
-  return `${u.toolCount} route(s) can still be paid through the Base unproven lane (up to ${usdFigure(u.maxUsd)} per call${u.sellerDailyMaxUsd ? ` and ${usdFigure(u.sellerDailyMaxUsd)} a day` : ""}, after every proven seller for the task, flagged unproven on the buyer's receipt)`;
+  return `${u.toolCount} route(s) can still be paid through the Base unproven lane (within its per-call ceiling${u.sellerDailyMaxUsd ? " and daily cap per seller" : ""}, flagged unproven on the buyer's receipt)`;
 }
 
 export function buildSellerDossierTool({
@@ -869,7 +903,7 @@ export function buildSellerDossierTool({
           catalog: { toolCount: 2, paidToolCount: 2, priceRangeUsd: { min: 0.01, max: 0.04 }, networksAdvertised: ["eip155:8453"], tools: [{ method: "POST", route: "/api/x", name: "X", priceUsd: 0.01, networks: ["eip155:8453"], price: { source: "live-402", observedAt: "2026-09-08T01:00:00.000Z", carriedForward: false, stale: false, originDeclaredUsd: 0.01, disagreesWithOrigin: false, conflict: null }, method_provenance: { inferred: false, correctedFrom: null }, networksVerifiedAt: null, networksVerificationDue: false, urlTemplate: null, dispatch: "settlement_required", responseDelivery: null, ourPaidCalls: null }], toolsTruncated: false, priceProvenance: { stale: 0, carriedForward: 0, disagreeWithOrigin: 0, unpriced: 0, urlTemplates: 0, methodInferred: 0, methodCorrected: 0, networksVerificationDue: 0 } },
           wallets: { advertisedByNetwork: { "eip155:8453": ["0x1111111111111111111111111111111111111111"] }, base: { advertised: "0x1111111111111111111111111111111111111111", ownEvidence: { settled: 12, payers: 4, note: "chain join on this origin's OWN advertised address, plus any committed seed" }, inheritedFrom: [], inheritedNote: null, sharedWithOrigins: [] }, routerDispatchDetail: null },
           settlementEvidence: { base: { source: "on-chain leaderboard (Base USDC, ours)", callsSettled: 12, uniqueBuyers: 4, totalUsd: 0.18, wallets: ["0x1111111111111111111111111111111111111111"], window: null }, bazaar: { source: "Coinbase Bazaar, last 30 days (their measurement, not ours)", calls30d: 30, payers30d: 5, lastCalledAt: "2026-09-07T20:00:00.000Z", payTos: ["0x1111111111111111111111111111111111111111"] }, solana: { source: "Solana SPL leaderboard", observed: false }, mpp: { source: "MPP index", observed: false } },
-          router: { eligible: false, reason: "settlement_required", byChain: { base: { eligible: false, reason: "settlement_required" } }, executeVia: null, executeViaCallableNow: false, lanes: { proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: ["settlement_required: on Base the router pays sellers with on-chain settlement history above the floor from enough distinct payers; a seller below it is tried only under the small unproven ceiling when its verdict carries unprovenTier"] }, unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }, routable: true, routableVia: "unproven", gate: { settlementThreshold: 50, distinctPayersThreshold: 3, underlyingCapUsd: 0.005, cheapestPaidToolUsd: 0.01 }, refusals: [], deliveryFailures: [] },
+          router: { eligible: false, reason: "settlement_required", byChain: { base: { eligible: false, reason: "settlement_required" } }, executeVia: null, executeViaCallableNow: false, lanes: { proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: [`settlement_required: ${DISPATCH_REASONS.settlement_required}`] }, unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }, routable: true, routableVia: "unproven", gate: { settlementThreshold: 50, distinctPayersThreshold: 3, underlyingCapUsd: 0.005, cheapestPaidToolUsd: 0.01 }, refusals: [], deliveryFailures: [] },
           delivery: { source: DELIVERY_SOURCE, routesObserved: 0, calls: 0, kept: 0, rows: [] },
           flags: ["router verdict: settlement_required", unprovenLaneFlag({ unproven: exampleUnprovenLane({ priceUsd: 0.01, execTiers: execTiers || [] }) }), "the cheapest priced route ($0.01) is above the router's $0.005 underlying cap for the cheapest tier"],
           caveats: ["every count here is a floor: it is what our crawl, probes and chain reads have observed, never the seller's total"],
@@ -933,7 +967,7 @@ export function buildSellerDossierTool({
             indexLoadingNote: `the seller index is still loading on this server (${readiness.state || "loading"}), so an absence below is a fact about this boot, not about ${host}` }
         : null;
       // The rows' screens, read across turns (screenDossierRows).
-      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools) : undefined;
+      const rowScreens = detail && rowsSliced ? await screenDossierRows(detail.tools, { entry }) : undefined;
       // A long listing text is read in the listing screen's pool (screenListingText).
       const pooled = detail && helpers.listingInjectionFinding === listingInjectionFinding;
       const listingFinding = pooled ? await screenListingText(detail, entry) : undefined;

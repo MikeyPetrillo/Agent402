@@ -38,6 +38,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { referralSlugsOf } from "../src/referral-slugs.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const PROD_RATE_PER_SECOND = 2;
@@ -419,7 +420,7 @@ export function summaryLine({ failures, allowed, counts }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const base = process.env.TARGET_URL || "http://127.0.0.1:3000";
-  const refSlugs = String(process.env.REFERRAL_SLUGS || "").split(",").map((s) => s.trim()).filter((s) => /^[a-z0-9-]+$/.test(s));
+  const refSlugs = referralSlugsOf(process.env).filter((s) => /^[a-z0-9-]+$/.test(s));
   const res = await checkPublishedAddresses({ base, max: Number(process.env.PUBLISHED_MAX_REQUESTS) || 0, refSlugs });
   for (const f of res.failures) console.error(`FAIL ${f.method} ${f.path} (${f.kind}): ${f.status} [from ${f.source}]${f.detail ? ` ${f.detail}` : ""}`);
   console.log(summaryLine(res));

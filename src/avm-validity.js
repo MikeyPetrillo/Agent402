@@ -19,14 +19,14 @@ import { ALGORAND_ALGOD_BASES, getJsonAcross } from "./revenue-live.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { packRunSeconds } from "./pack-step-guards.js";
 
-const AVG_ROUND_SECONDS = 2.8;
+export const AVG_ROUND_SECONDS = 2.8;
 
 // Default requirement is deliberately UNDER the 10-round (~28s) default window
 // so default-configured buyers of normal tools always pass. Only tools whose
 // TYPICAL duration exceeds the default window get a per-slug entry — for those
 // the burn is deterministic, not occasional, so rejecting upfront is strictly
 // better for both sides.
-const DEFAULT_REQUIRED_SECONDS = 20;
+export const DEFAULT_REQUIRED_SECONDS = 20;
 export const SLOW_TOOL_SECONDS = {
   "image-gen-premium": 90, // medium quality at 1536: ~35-50s typical, 75s upstream cap
   // A decision is answered within its depth budget (at most 26s) plus the
@@ -82,7 +82,9 @@ export function lastValidFromPaymentHeader(headerValue) {
 /** lastValid (bigint) of the buyer's payment txn in a decoded x402 payload, or null. */
 export function lastValidFromPayload(payload) {
   try {
-    const network = String(payload?.network || "");
+    // The network the paywall verifies: `accepted.network` (v2), and a
+    // top-level one only when the payment names no other (v1).
+    const network = String(payload?.accepted?.network || payload?.network || "");
     if (network && !network.startsWith("algorand:")) return null;
     const group = payload?.payload?.paymentGroup;
     if (!Array.isArray(group) || group.length === 0) return null;

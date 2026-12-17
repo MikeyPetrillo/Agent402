@@ -80,6 +80,8 @@ const CALL_SITE = {
   "Google Analytics": "googletagmanager.com",
   PostHog: "posthog.com",
   "Circle Gateway": "gateway-api.circle.com",
+  // The page-speed beacon's host, which the pages' loader and policy name.
+  "Cloudflare Web Analytics": "static.cloudflareinsights.com",
   // The edge in front of the site: the server reads the client address it sets.
   Cloudflare: "CF-Connecting-IP",
   "direct inference provider": "DIRECT_UPSTREAM_URL",
@@ -137,6 +139,29 @@ ok(subs.some((s) => s.name === "Cloudflare") && /Cloudflare[\s\S]{0,200}IP addre
   for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   ok(!direct(), "control: the row leaves with the switch");
 }
+{
+  // The page-speed beacon: a row on /trust exactly while a valid site token
+  // turns it on (src/cdn-rum.js cdnRumOn), as /privacy describes it.
+  const { dpaPage } = await import("../src/dpa.js");
+  const saved = process.env.CF_WEB_ANALYTICS_TOKEN;
+  const rum = () => trustSubprocessors().find((s) => s.name === "Cloudflare Web Analytics");
+  const pages = () => ({ p: pageText(privacyPage(BASE)), t: pageText(trustPage(BASE)), d: pageText(dpaPage(BASE)) });
+  for (const [label, value] of [["unset", undefined], ["not a site token", "not-a-site-token"]]) {
+    if (value === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = value;
+    const { p, t, d } = pages();
+    ok(!rum() && ![p, t, d].some((x) => x.includes("Cloudflare Web Analytics")), `with the beacon's token ${label}, no page names Cloudflare Web Analytics`);
+  }
+  process.env.CF_WEB_ANALYTICS_TOKEN = "f".repeat(32);
+  {
+    const row = rum(), { p, t, d } = pages();
+    ok(Boolean(row) && t.includes(row.name) && t.includes(row.category) && p.includes(row.name) && srcAll.includes(CALL_SITE[row.name]), `with a site token, /trust lists the beacon and /privacy names it (${row?.category})`);
+    // We are the controller of what it measures (visits to our own site), so
+    // it is no sub-processor of the addendum (src/dpa.js dpaSubprocessors).
+    ok(row?.controllerOnly === true && !d.includes(row.name), "with a site token, /dpa does not list the beacon");
+    ok(/without cookies/.test(row?.gets || "") && /without cookies/.test(p) && /outside the EU, the EEA, the UK and Switzerland/.test(row?.gets || ""), "the beacon row says who loads it and that it sets no cookie, as /privacy does");
+  }
+  if (saved === undefined) delete process.env.CF_WEB_ANALYTICS_TOKEN; else process.env.CF_WEB_ANALYTICS_TOKEN = saved;
+}
 ok(!srcAll.includes("api.example-provider.invalid") && CALL_SITE.Stripe && srcAll.includes(CALL_SITE.Stripe), "control: the call-site scan finds a real host and not a made-up one");
 ok(/outside seller/.test(trust) && /outside seller/.test(privacy), "outside sellers are described by role, as in the privacy policy");
 
@@ -145,7 +170,17 @@ ok(trust.includes(`cached answers up to ${Math.round(IDEM_TTL_MS / 60000)} minut
 ok(/for one hour, or 24 hours for the per-client daily allowance/.test(privacy) && trust.includes("one hour, or 24 hours for the free trial's daily allowance"), "counter windows match the privacy policy");
 ok(/An entry is removed only\s*\n?\/\/ after its database write committed/.test(src("src/ledger-journal-redis.js")) && trust.includes("until its database write commits"), "a journaled money record lives until its database write commits (src/ledger-journal-redis.js)");
 ok(trust.includes(`A nightly copy of the state database ${backupKeepDays()} days`) || new RegExp(`nightly copy of the state database\\s+${backupKeepDays()} days`).test(trust), `backup retention on /trust is backupKeepDays() (${backupKeepDays()})`);
-ok(privacy.includes(`deleted after ${backupKeepDays()} days`), "the privacy policy states the same backup retention");
+ok(privacy.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`) && trust.includes(`deleted by the storage's retention rule after ${backupKeepDays()} days`), "the privacy policy states the same backup retention, kept by the storage's retention rule as /trust says");
+ok(!/deletes each copy|each copy is deleted\s+after/.test(trust + privacy), "neither page says the server itself deletes the backups (the storage's retention rule does)");
+ok(trust.includes(`not-expiring`) && /if \(status\.retention === "not-expiring"/.test(src("src/backup.js")), "/trust names the not-expiring word, which the backup word reads from the retention reading");
+{
+  // The word fires past the retention period plus its grace, and /trust says exactly that.
+  const { RETENTION_GRACE_DAYS, retentionWord } = await import("../src/backup.js");
+  const keep = backupKeepDays(), day = 86_400_000, now = Date.parse("2026-12-16T12:00:00Z");
+  const night = (ago) => [{ key: `backups/${new Date(now - ago * day).toISOString().slice(0, 10)}/x.gz` }];
+  ok(retentionWord(night(keep + RETENTION_GRACE_DAYS), { keepDays: keep, now }) === "expiring" && retentionWord(night(keep + RETENTION_GRACE_DAYS + 1), { keepDays: keep, now }) === "not-expiring", `not-expiring fires only past ${keep} days plus the ${RETENTION_GRACE_DAYS}-day grace`);
+  ok(trust.includes(`not-expiring when a copy is still stored more than ${RETENTION_GRACE_DAYS} days past those ${keep} days`) && !trust.includes(`older than ${keep} days is still stored`), "/trust states the grace the code runs, not the bare period");
+}
 
 ok(trust.includes("Backups (separate object storage)") && !/offsite/i.test(trust) && privacy.includes("object storage"), "backups are named as separate object storage, consistent with the hosting row and /privacy");
 
@@ -177,7 +212,7 @@ ok(/const staleMs = backupStaleHours\(\) \* 3600_000;/.test(src("src/backup.js")
 {
   const worker = src("workers/status-probe/src/index.js"), hb = src(".github/workflows/heartbeat.yml");
   const bad = (worker.match(/const BACKUP_BAD = new Set\(\[([^\]]*)\]\)/) || [])[1] || "";
-  for (const w of ["stale", "failed", "held", "unencrypted"]) {
+  for (const w of ["stale", "failed", "held", "unencrypted", "not-expiring"]) {
     ok(bad.includes(`"${w}"`) && new RegExp(`held\\|failed\\|stale\\|unencrypted`).test(hb), `both observers page on backup=${w}`);
   }
 }

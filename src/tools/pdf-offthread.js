@@ -27,6 +27,7 @@ import { threadEnv } from "./child-env.js";
 import { fileURLToPath } from "node:url";
 import { createPoolAdmission, poolCaller } from "../pool-admission.js";
 import { notChargedHere } from "../not-charged.js";
+import { PDF_DECODE_CAP_BYTES } from "./pdf-decode-cap.js";
 
 const PDF_WORKER = fileURLToPath(new URL("./pdf-worker.js", import.meta.url));
 const PDF_TEXT_WORKER = fileURLToPath(new URL("./pdf-text-worker.js", import.meta.url));
@@ -35,10 +36,12 @@ const PDF_WORKER_ENV = ["LAZY_DEPS_WARM_GAP_MS"];
 export const PDF_JOB_TIMEOUT_MS = 20_000;
 /** A text extraction's deadline, from the moment its worker takes it. */
 export const PDF_TEXT_TIMEOUT_MS = 30_000;
-// Decoded stream bytes one job may allocate (object and cross-reference
-// streams, which pdf-lib inflates while loading). Real documents use a tiny
-// fraction of this; a compressed stream that inflates past it is refused.
-export const PDF_DECODE_CAP_BYTES = 128 * 1024 * 1024;
+// Decoded stream bytes one job may allocate, in either pool: the transforms'
+// object and cross-reference streams (pdf-lib), and every stream text
+// extraction decodes (pdf.js: content streams, fonts). One cap, enforced at
+// one point in both workers (pdf-decode-cap.js); past it the job is refused
+// 422 like any document the pool cannot process.
+export { PDF_DECODE_CAP_BYTES };
 const HEAP_MB = 1024;
 const intEnv = (v, d) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : d; };
 export const PDF_WORKERS_MAX = intEnv(process.env.PDF_WORKERS_MAX, 2);
@@ -69,6 +72,76 @@ function release(who) {
 }
 /** Workers running and calls waiting, for tests and status. */
 export function pdfPoolState() { return { running, waiting: waiting.length, callers: admission.callers() }; }
+// The inputs of a call that reads several documents (a merge, images to one
+// PDF) are held on this thread from its first read to its answer, before and
+// while its worker runs, so they are counted from the first read: one call
+// holds at most PDF_INPUTS_MAX_BYTES (413), one caller's calls at most half of
+// PDF_INPUTS_HELD_MAX_BYTES and every call together at most all of it (503,
+// nothing charged). Each read counts its largest size until it is in, so a
+// read that finds no room waits up to PDF_INPUTS_WAIT_MS for one.
+export const PDF_INPUTS_MAX_BYTES = 100 * 1024 * 1024;
+export const PDF_INPUTS_HELD_MAX_BYTES = 400 * 1024 * 1024;
+export const PDF_INPUTS_WAIT_MS = 10_000;
+let inputsHeld = 0;
+const inputsWaiting = new Set(); // functions that look for room again
+const inputsMoved = () => { for (const f of [...inputsWaiting]) f(); };
+/** Resolves true once `fits()` holds, or false after `ms`. */
+const roomFor = (fits, ms) => (fits() ? Promise.resolve(true) : new Promise((resolve) => {
+  const end = (v) => { clearTimeout(timer); inputsWaiting.delete(look); resolve(v); };
+  const look = () => { if (fits()) end(true); };
+  const timer = setTimeout(() => end(false), ms);
+  inputsWaiting.add(look);
+}));
+const inputsByCaller = new Map();
+/** Bytes of multi-document inputs held now, for tests and status. */
+export const pdfInputsHeld = () => inputsHeld;
+/** Run `fn(read)`, `read(load, maxBytes)` reading one input under the bounds above; what it held is given back when `fn` ends. */
+export async function withPdfInputs(fn, { waitMs = PDF_INPUTS_WAIT_MS } = {}) {
+  const who = poolCaller(); // every key the caller carries: its wallet and its address each hold a share
+  let mine = 0;
+  const move = (d) => {
+    mine += d; inputsHeld += d;
+    for (const k of who) { const n = (inputsByCaller.get(k) || 0) + d; if (n > 0) inputsByCaller.set(k, n); else inputsByCaller.delete(k); }
+    if (d < 0) inputsMoved();
+  };
+  const tooLarge = () => Object.assign(new Error(`The documents together are over ${PDF_INPUTS_MAX_BYTES / 1048576} MB, the most one call reads; send fewer or smaller ones`), { statusCode: 413 });
+  const roomOf = async (most) => {
+    const all = () => inputsHeld + most <= PDF_INPUTS_HELD_MAX_BYTES, own = () => who.every((k) => (inputsByCaller.get(k) || 0) + most <= PDF_INPUTS_HELD_MAX_BYTES / 2);
+    // The room is taken in the turn it is found (`take` runs inside the look).
+    let took = false;
+    if (!(await roomFor(() => { if (took) return true; if (!all() || !own()) return false; took = true; move(most); return true; }, waitMs))) throw own() ? busy() : busyOwn();
+  };
+  const read = async (load, maxBytes) => {
+    const room = PDF_INPUTS_MAX_BYTES - mine;
+    if (room <= 0) throw tooLarge();
+    const most = Math.min(maxBytes, room);
+    await roomOf(most);
+    let buffer = null;
+    try { buffer = await load(); } finally { move((buffer?.length || 0) - most); }
+    if (mine > PDF_INPUTS_MAX_BYTES) throw tooLarge();
+    return buffer;
+  };
+  /** Count bytes the call holds already (an inline image), or `bytes` more or fewer once an input was decoded. */
+  read.hold = async (bytes) => {
+    if (mine + bytes > PDF_INPUTS_MAX_BYTES) throw tooLarge();
+    if (bytes > 0) await roomOf(bytes); else if (bytes < 0) move(bytes);
+  };
+  try { return await fn(read); } finally { move(-mine); }
+}
+// pdf-lib holds a PNG page decoded (four bytes a pixel) outside the worker's
+// heap limit until the PDF is written, so the decoded pixels of every call
+// running or waiting to run are held to PDF_PIXELS_HELD_MAX together: one call at
+// the per-call bound (pdf-ops.js IMAGES_TO_PDF_MAX_PNG_PIXELS), or several
+// smaller ones. A call that finds no room waits for it, then answers 503.
+export const PDF_PIXELS_HELD_MAX = 320_000_000;
+let pixelsHeld = 0;
+export const pdfPixelsHeld = () => pixelsHeld;
+export async function withPdfPixels(pixels, fn, { waitMs = PDF_JOB_TIMEOUT_MS } = {}) {
+  const n = Math.max(0, Number(pixels) || 0);
+  let took = false;
+  if (!(await roomFor(() => { if (took) return true; if (pixelsHeld > 0 && pixelsHeld + n > PDF_PIXELS_HELD_MAX) return false; took = true; pixelsHeld += n; return true; }, waitMs))) throw busy();
+  try { return await fn(); } finally { pixelsHeld -= n; inputsMoved(); }
+}
 let workerPath = PDF_WORKER;
 /** Tests: run jobs on another worker script (null restores the PDF worker). */
 export function __setPdfWorkerForTest(path) { workerPath = path || PDF_WORKER; }
@@ -191,7 +264,7 @@ function textStart(slot, job) {
     textPump();
   }, job.timeoutMs);
   try {
-    slot.worker.postMessage({ id: job.id, ab: job.ab }, [job.ab]);
+    slot.worker.postMessage({ id: job.id, ab: job.ab, decodeCapBytes: job.decodeCapBytes }, [job.ab]);
   } catch (e) {
     textRetire(slot);
     textFinish(slot, "reject", Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
@@ -211,13 +284,13 @@ function textPump() {
 
 /** Extract a PDF's text off the main thread: { pages, info, wordCount, text,
  *  truncated }. Every refusal of the document is a 422 whose message starts
- *  "Could not parse PDF: ", the deadline's and the heap limit's included; a
- *  full line is the pool's 503 busy refusal. */
-export function runPdfText(buffer, { timeoutMs = textTimeoutMs } = {}) {
+ *  "Could not parse PDF: ", the deadline's, the heap limit's and the decoded
+ *  stream cap's included; a full line is the pool's 503 busy refusal. */
+export function runPdfText(buffer, { timeoutMs = textTimeoutMs, decodeCapBytes = PDF_DECODE_CAP_BYTES } = {}) {
   const who = poolCaller();
   const bytes = Number(buffer?.length) || 0;
   return new Promise((resolve, reject) => {
-    const job = { id: ++textJobId, who, bytes, timeoutMs, ab: null, timer: null, resolve, reject };
+    const job = { id: ++textJobId, who, bytes, timeoutMs, decodeCapBytes, ab: null, timer: null, resolve, reject };
     let slot = null;
     if (textWaiting.length === 0) { try { slot = textFreeSlot(); } catch { slot = null; } }
     if (!slot) {

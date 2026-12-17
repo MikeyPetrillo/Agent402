@@ -19,7 +19,8 @@ import { dataRoot } from "./data-root.js";
 import { FREE_TIER_SLUGS } from "./free-tier.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "./private-file.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { stateDbEnabled, stateDbSchema, stateQuery, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
@@ -534,6 +535,7 @@ export const WALLET_ONLY_SLUGS = new Set([
   "feedback",
   // Typed judgment: a paid third-party model per call, so never PoW-payable.
   "judge",
+  "judge-long-context",
   "decisions",
   "loop-gate",     // sells the judge's model call per iteration
   "decide",
@@ -759,10 +761,7 @@ export function verifySolution(headerValue, slug) {
     : `${challenge}.${expStr}.${diffStr}.${tokSlug}`;
 
   // 1. Signature (constant-time).
-  const expected = sign(payload);
-  const a = Buffer.from(sig);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, reason: "bad signature" };
+  if (!secretEqual(String(sig), sign(payload))) return { ok: false, reason: "bad signature" };
 
   // 2. Expiry.
   const exp = parseInt(expStr, 10);
@@ -802,7 +801,7 @@ export function verifySolution(headerValue, slug) {
 //
 // Fix: the probe HMACs the current UTC minute with the same POW_SECRET, so a
 // caller has to know the secret to mint a valid token. A ±5 minute skew window
-// covers clock drift between the scheduler runner and prod, and timingSafeEqual
+// covers clock drift between the scheduler runner and prod, and secretEqual
 // avoids signature timing leaks.
 const HEARTBEAT_WINDOW_MS = 60_000;
 const HEARTBEAT_SKEW_WINDOWS = 5;
@@ -819,11 +818,9 @@ export function issueHeartbeatToken(nowMs = Date.now()) {
 /** Verify a header value against the rolling ±skew window. */
 export function verifyHeartbeatToken(headerValue, nowMs = Date.now()) {
   if (typeof headerValue !== "string" || !headerValue) return false;
-  const given = Buffer.from(headerValue);
   const minute = Math.floor(nowMs / HEARTBEAT_WINDOW_MS);
   for (let offset = -HEARTBEAT_SKEW_WINDOWS; offset <= HEARTBEAT_SKEW_WINDOWS; offset++) {
-    const expected = Buffer.from(heartbeatTokenForMinute(minute + offset));
-    if (given.length === expected.length && timingSafeEqual(given, expected)) return true;
+    if (secretEqual(headerValue, heartbeatTokenForMinute(minute + offset))) return true;
   }
   return false;
 }

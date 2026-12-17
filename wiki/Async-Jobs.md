@@ -4,7 +4,11 @@ How a slow route runs as a job: part of the [[API guide|API-Reference]]. Payment
 
 ## Async jobs (slow routes)
 
-Reports, video, the premium image and `/api/decide/execute` can take one to four minutes. Each slow route says so in machine-readable form: an `async` block on its `/api/pricing` row and its `/openapi.json` operation (`x-agent402-async`) with `expectedSeconds` (the typical measured run) and `maxSeconds` (the run budget), a "slow" marker on its `/llms.txt` line, and on its `402` an `X-Async-Recommended: respond-async; expected-seconds=…; max-seconds=…` header plus the same `async` block in the JSON body (the `PAYMENT-REQUIRED` header is unchanged). Send the **paid** call with `Prefer: respond-async` and it answers `202` at once with a job link instead of holding the connection. The route-execute tiers, `seller-payability` and the fast and pro image tiers accept the header too, without being advertised as slow:
+Reports, video, the premium image and `/api/decide/execute` can take one to four minutes.
+
+Each slow route says so in machine-readable form: an `async` block on its `/api/pricing` row and its `/openapi.json` operation (`x-agent402-async`) with `expectedSeconds` (the typical measured run) and `maxSeconds` (the run budget), a "slow" marker on its `/llms.txt` line, and on its `402` an `X-Async-Recommended: respond-async; expected-seconds=…; max-seconds=…` header plus the same `async` block in the JSON body (the `PAYMENT-REQUIRED` header is unchanged).
+
+Send the **paid** call with `Prefer: respond-async` and it answers `202` at once with a job link instead of holding the connection. The route-execute tiers, `seller-payability` and the fast and pro image tiers accept the header too, without being advertised as slow:
 
 ```bash
 curl -X POST https://agent402.tools/v1/research \

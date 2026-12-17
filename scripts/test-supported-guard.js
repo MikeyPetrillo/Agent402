@@ -34,9 +34,9 @@
 // The stubs never see a verify/settle — this is a 402-negotiation test, so no
 // signature machinery is needed and the whole thing runs with no egress.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const KINDS_BASE = [{ x402Version: 2, scheme: "exact", network: "eip155:8453" }];
@@ -52,8 +52,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A stub facilitator whose /supported behavior can be swapped between legs.
 // mode: array of kinds → 200 {kinds}; "die" → 500 (the incident shape).
-function stubFacilitator(port) {
-  const state = { mode: "die", hits: [] };
+// Each stub binds port 0 and keeps the address it was given in state.url.
+function stubFacilitator() {
+  const state = { mode: "die", hits: [], url: "" };
   const srv = createServer((req, res) => {
     state.hits.push(req.url);
     // Connection: close on every reply — the guard's probe and @x402's own
@@ -73,34 +74,37 @@ function stubFacilitator(port) {
     res.writeHead(404, { Connection: "close" }); res.end();
   });
   stubs.push(srv);
-  return new Promise((r) => srv.listen(port, () => r(state)));
+  return new Promise((r) => srv.listen(0, "127.0.0.1", () => { state.url = `http://127.0.0.1:${srv.address().port}`; r(state); }));
 }
 
-const payai = await stubFacilitator(3962);
-const celo = await stubFacilitator(3963);
+const payai = await stubFacilitator();
+const celo = await stubFacilitator();
 
-async function bootServer(port, extraEnv = {}) {
-  const log = { text: "" };
-  proc = spawn(process.execPath, ["src/server.js"], {
+// Each leg's server binds port 0 and its port is read back from the child's
+// own listening line (bootServer, which passes this environment on): a fixed
+// port is answered by whatever else already holds it.
+async function bootPaid(extraEnv = {}) {
+  const srv = await bootServer({
+    stores: false,
+    readyPath: null,
     env: {
-      ...process.env, PORT: String(port), FREE_MODE: "",
+      FREE_MODE: "",
       WALLET_ADDRESS: TREASURY, NETWORK: "base", PAYMENT_NETWORKS: "base,celo",
       CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", FACILITATOR_URL: "",
-      PAYAI_FACILITATOR_URL: "http://127.0.0.1:3962",
-      CELO_FACILITATOR_URL: "http://127.0.0.1:3963", CELO_FACILITATOR_KEY: "test-key",
+      PAYAI_FACILITATOR_URL: payai.url,
+      CELO_FACILITATOR_URL: celo.url, CELO_FACILITATOR_KEY: "test-key",
       // Hermetic boot: nothing below may add a client that probes a real host.
       PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "",
       PAYMENT_SETTLE_FALLBACK: "", X402_UPTO_NETWORKS: "", POSTHOG_API_KEY: "",
       X402_INDEX_CRAWL: "off",
       ...extraEnv,
     },
-    stdio: ["ignore", "pipe", "pipe"],
   });
-  proc.stdout.on("data", (c) => { log.text += c; });
-  proc.stderr.on("data", (c) => { log.text += c; });
-  const base = `http://127.0.0.1:${port}`;
+  proc = srv.child;
+  const log = { get text() { return srv.log(); } };
+  const base = srv.url;
   if (await waitUntil(async () => { try { return (await fetch(`${base}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 })) return { base, log };
-  fail(`server on :${port} never became healthy inside the 120 s deadline; log tail: ${log.text.slice(-800)}`);
+  fail(`server on :${srv.port} never became healthy inside the 120 s deadline; log tail: ${log.text.slice(-800)}`);
 }
 
 const acceptsNetworks = (prHeader) => {
@@ -112,7 +116,7 @@ const acceptsNetworks = (prHeader) => {
 payai.mode = KINDS_BASE;
 celo.mode = "die";
 {
-  const { base, log } = await bootServer(3964);
+  const { base, log } = await bootPaid();
   const r = await fetch(`${base}/api/uuid`);
   ok(r.status === 402, `dead Celo facilitator: unpaid catalog GET still 402s (got ${r.status})`);
   const nets = acceptsNetworks(r.headers.get("payment-required") || "");
@@ -127,7 +131,7 @@ celo.mode = "die";
 payai.mode = KINDS_BASE;
 celo.mode = KINDS_CELO;
 {
-  const { base } = await bootServer(3965);
+  const { base } = await bootPaid();
   const r = await fetch(`${base}/api/uuid`);
   ok(r.status === 402, `both facilitators healthy: 402 (got ${r.status})`);
   const nets = acceptsNetworks(r.headers.get("payment-required") || "");
@@ -140,7 +144,7 @@ celo.mode = KINDS_CELO;
 payai.mode = "die";
 celo.mode = "die";
 {
-  const { base, log } = await bootServer(3966);
+  const { base, log } = await bootPaid();
   ok(/REFUSING to filter/.test(log.text), "all-probes-dead boot logs the loud refusal");
   const h = await fetch(`${base}/health`);
   ok(h.ok, "free surfaces stay up when every facilitator is dead");
@@ -153,7 +157,7 @@ celo.mode = "die";
 payai.mode = KINDS_BASE;
 celo.mode = "die";
 {
-  const { base, log } = await bootServer(3967, { X402_SUPPORTED_GUARD: "off" });
+  const { base, log } = await bootPaid({ X402_SUPPORTED_GUARD: "off" });
   ok(!/dropping eip155:42220/.test(log.text), "guard off: nothing is dropped");
   const r = await fetch(`${base}/api/uuid`);
   ok(r.status >= 500, `guard off: the incident behavior returns (got ${r.status}) — the hatch really disables it`);
@@ -164,7 +168,7 @@ celo.mode = "die";
 payai.mode = KINDS_BASE;
 celo.mode = KINDS_CELO;
 {
-  const { base } = await bootServer(3968);
+  const { base } = await bootPaid();
   const before = await fetch(`${base}/api/uuid`);
   ok(before.status === 402, `healthy boot: 402 (got ${before.status})`);
   ok(acceptsNetworks(before.headers.get("payment-required") || "").has("eip155:42220"),
@@ -185,11 +189,11 @@ celo.mode = KINDS_CELO;
 // ---- 6/7. SOLVADOR_CELO_PRIMARY: the switch decides who verifies Celo ----
 // A Celo payment is verified by the facilitator that won the Celo route, so
 // the stub that sees /verify is the one that would settle it.
-const solvador = await stubFacilitator(3969);
+const solvador = await stubFacilitator();
 const KINDS_SOLVADOR = [...KINDS_BASE, ...KINDS_CELO];
-async function celoVerifiedBy(port, extraEnv) {
+async function celoVerifiedBy(extraEnv) {
   for (const s of [payai, celo, solvador]) s.hits.length = 0;
-  const { base, log } = await bootServer(port, { SOLVADOR_KEY: "test-solvador", SOLVADOR_FACILITATOR_URL: "http://127.0.0.1:3969", ...extraEnv });
+  const { base, log } = await bootPaid({ SOLVADOR_KEY: "test-solvador", SOLVADOR_FACILITATOR_URL: solvador.url, ...extraEnv });
   const r = await fetch(`${base}/api/uuid`);
   const env = JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8"));
   const accepted = (env.accepts || []).find((a) => a.network === "eip155:42220");
@@ -202,14 +206,14 @@ async function celoVerifiedBy(port, extraEnv) {
 }
 payai.mode = KINDS_BASE; celo.mode = KINDS_CELO; solvador.mode = KINDS_SOLVADOR;
 {
-  const on = await celoVerifiedBy(3970, { SOLVADOR_CELO_PRIMARY: "on" });
+  const on = await celoVerifiedBy({ SOLVADOR_CELO_PRIMARY: "on" });
   ok(on.accepted && on.status === 402, `switch on: Celo is offered and the refused payment answers 402 (got ${on.status})`);
   ok(on.solvador === 1 && on.celo === 0 && on.payai === 0, `switch on: Solvador verifies the Celo payment (solvador ${on.solvador}, celo ${on.celo}, payai ${on.payai})`);
   ok(/Solvador is primary/.test(on.log), "switch on: the boot log names Solvador as Celo's primary");
-  const off = await celoVerifiedBy(3971, {});
+  const off = await celoVerifiedBy({});
   ok(off.solvador === 0 && off.celo === 1, `switch off: the Celo facilitator verifies it (solvador ${off.solvador}, celo ${off.celo})`);
   celo.mode = "die";
-  const dead = await celoVerifiedBy(3972, { SOLVADOR_CELO_PRIMARY: "on" });
+  const dead = await celoVerifiedBy({ SOLVADOR_CELO_PRIMARY: "on" });
   ok(dead.accepted && dead.solvador === 1, "switch on: Celo stays offered through Solvador while the Celo facilitator is down");
 }
 

@@ -33,6 +33,15 @@
 //   5. the route index heap figure counts a posting at its 4-byte id.
 // Mutation-checked in a git-archive copy: the regex literal put back in the
 // per-character loop and the resolver's copy of every node each fail it.
+//
+// The reading itself (scripts/lib/gc-trace.js): V8's `allocated=` is an
+// unsigned difference that wraps when the heap shrank between two
+// collections (it does at every phase boundary, two full collections back to
+// back), and the phase markers must reach the parent in program order with
+// V8's own trace lines. Read as a Number and written through console.log, a
+// loaded machine once counted the boundary line in a phase: 2^64 bytes. Both
+// are pinned below, on a decreasing pair and on a slow reader; reverting
+// either the signed read or the synchronous marker fails them.
 // Offline.
 import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
@@ -42,6 +51,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childJson } from "./lib/child-json.js";
+import { gcLineAllocated, markerLine } from "./lib/gc-trace.js";
 
 const CYCLE_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CYCLE_KB || 48);
 // The readers' phase counts the directory rebuild a stale read starts (it is
@@ -57,10 +67,47 @@ const CLASSIFY_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CLASSIFY_KB || 90);
 
 let n = 0;
 const ok = (c, m) => { n++; assert.ok(c, m); console.log(`ok - ${m}`); };
+// Every marker and the result line a child writes go through this one writer.
+const say = (text) => markerLine(text);
+const GC_FLAGS = ["--expose-gc", "--trace-gc-nvp"];
+
+// ---- the ordering child: markers between pairs of full collections ----------
+if (process.env.CRAWL_ALLOC_CHILD === "order") {
+  let junk = [];
+  for (let i = 0; i < 300; i++) {
+    for (let j = 0; j < 2000; j++) junk.push({ j, s: `x${j}` });
+    if (i % 7 === 0) junk = [];
+    globalThis.gc(); say(`@@MARK ${i}`); globalThis.gc();
+  }
+  process.exit(0);
+}
 
 // ---- the parent: the measured run is a child with --trace-gc-nvp ------------
 if (process.env.CRAWL_ALLOC_CHILD !== "1") {
-  const flags = ["--expose-gc", "--trace-gc-nvp", "--max-semi-space-size=64", "--max-old-space-size=4096"];
+  // The reading: a heap that shrank between two collections is a wrapped
+  // unsigned difference in V8's line, read as no bytes, never as 2^64.
+  {
+    const wrapped = gcLineAllocated("pause=63.8 gc=mc start_object_size=427055584 end_object_size=427000000 allocated=18446744073709548984 promoted=0");
+    const plain = gcLineAllocated("pause=0.3 gc=s start_object_size=4937576 allocated=592288 promoted=626384");
+    const big = gcLineAllocated("gc=s allocated=9223372036854775807 promoted=0");
+    ok(wrapped.bytes === 0 && wrapped.shrank === true, "a decreasing pair (start 2,632 bytes under the last end, V8's allocated= wrapped) reads 0 bytes and is marked shrank");
+    ok(plain.bytes === 592288 && plain.shrank === false && big.bytes === 2 ** 63 - 1 && !big.shrank && gcLineAllocated("gc=s promoted=0").bytes === 0, "control: an ordinary allocated= reads its bytes, the largest signed value is not a wrap, and a line without one reads 0");
+  }
+  // The order: a slow reader (a loaded machine) still sees every marker whole
+  // and between the collections the child ran on either side of it.
+  {
+    const c = spawn(process.execPath, [...GC_FLAGS, fileURLToPath(import.meta.url)], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, CRAWL_ALLOC_CHILD: "order", NODE_OPTIONS: "" } });
+    let text = "";
+    c.stdout.on("data", (d) => { text += d; const t = Date.now(); while (Date.now() - t < 40) { /* a reader that falls behind */ } });
+    const code = await new Promise((r) => c.on("exit", (x, sig) => r(sig ? 1 : x)));
+    let markers = 0, gcs = 0, misplaced = 0, expected = 0;
+    for (const l of text.split("\n")) {
+      const m = /^@@MARK (\d+)$/.exec(l);
+      if (m) { if (Number(m[1]) !== expected++) misplaced++; if (markers++ && gcs < 2) misplaced++; gcs = 0; } else if (/ pause=/.test(l)) gcs++;
+    }
+    ok(code === 0 && markers === 300 && misplaced === 0, `a slow reader sees every marker whole, in order, with the child's own collections on each side (${markers} of 300, ${misplaced} misplaced)`);
+  }
+  const flags = [...GC_FLAGS, "--max-semi-space-size=64", "--max-old-space-size=4096"];
   const child = spawn(process.execPath, [...flags, fileURLToPath(import.meta.url)], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, CRAWL_ALLOC_CHILD: "1", NODE_OPTIONS: "" } });
   let buf = "", out = "", phase = null;
   const phases = {};
@@ -70,10 +117,12 @@ if (process.env.CRAWL_ALLOC_CHILD !== "1") {
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i); buf = buf.slice(i + 1);
       const m = /^@@PHASE (start|end) (.*)$/.exec(line);
-      if (m) { if (m[1] === "start") { phase = m[2]; phases[phase] = { bytes: 0, young: 0 }; } else phase = null; continue; }
+      if (m) { if (m[1] === "start") { phase = m[2]; phases[phase] = { bytes: 0, young: 0, shrank: 0 }; } else phase = null; continue; }
       if (/ pause=/.test(line)) {
         if (!phase) continue;
-        phases[phase].bytes += Number(/\ballocated=(\d+)/.exec(line)?.[1] || 0);
+        const a = gcLineAllocated(line);
+        phases[phase].bytes += a.bytes;
+        if (a.shrank) phases[phase].shrank++;
         if (/\bgc=(s|ms|mmc)\b/.test(line)) phases[phase].young++;
         continue;
       }
@@ -87,7 +136,7 @@ if (process.env.CRAWL_ALLOC_CHILD !== "1") {
   const r = childJson(out);
   const kb = (b) => b / 1024;
   const MB = 1048576;
-  for (const [k, p] of Object.entries(phases)) console.log(`# ${k}: ${(p.bytes / MB).toFixed(0)} MB allocated, ${p.young} young collections`);
+  for (const [k, p] of Object.entries(phases)) console.log(`# ${k}: ${(p.bytes / MB).toFixed(0)} MB allocated, ${p.young} young collections, ${p.shrank} intervals the heap shrank`);
   const changed = phases["cycle (every document changed)"], readers = phases["readers after the cycle"];
   ok(changed && changed.bytes > 0 && r.rows > 20_000, `control: the changed cycle was measured (${r.rows} stored rows)`);
   ok(kb(changed.bytes) / r.rows < CYCLE_KB_PER_ROW, `a crawl cycle whose every document changed allocates under ${CYCLE_KB_PER_ROW} KB a stored row (${(kb(changed.bytes) / r.rows).toFixed(1)} KB, ${changed.young} young collections)`);
@@ -116,7 +165,6 @@ const dir = mkdtempSync(join(tmpdir(), "crawl-cycle-alloc-"));
 process.env.REMOVED_ORIGINS_FILE = join(dir, "removed-origins.json");
 process.env.INDEX_CACHE_FILE = join(dir, "x402-index-cache.json");
 process.env.MPP_INDEX_CACHE_FILE = join(dir, "mpp-index-cache.json");
-const say = console.log;
 console.log = () => {}; console.warn = () => {};
 const idx = await import("../src/x402-index.js");
 const rc = await import("../src/route-category.js");

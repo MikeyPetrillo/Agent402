@@ -3,7 +3,8 @@
 // check: GitHub/Stripe/Shopify/Slack). All pure-CPU, no network, no LLM -
 // proof-of-work eligible. Covered by scripts/test-util-kit.js and
 // scripts/test-webhook-verify.js.
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 
 function bad(message) {
   const err = new Error(message);
@@ -27,9 +28,9 @@ const HS = { HS256: "sha256", HS384: "sha384", HS512: "sha512" };
 // webhook-verify: each provider signs the RAW request body with its own base
 // string + encoding. Getting the base string wrong fails silently, so this
 // tool encodes each scheme exactly. Final comparisons are constant-time
-// (timingSafeEqual after a length guard) and the secret is never echoed.
+// (secretEqual, src/secret-equal.js) and the secret is never echoed.
 const HEX_RE = /^[0-9a-f]+$/;
-const ctEqual = (a, b) => a.length === b.length && timingSafeEqual(a, b);
+const ctEqual = (a, b) => secretEqual(a, b);
 const ctEqualHex = (expectedHex, providedHex) => ctEqual(Buffer.from(expectedHex, "utf8"), Buffer.from(providedHex, "utf8"));
 const hmacHex = (algo, secret, data) => createHmac(algo, secret).update(data, "utf8").digest("hex");
 
@@ -168,7 +169,7 @@ export const UTIL_TOOLS = [
   {
     route: "POST /api/jwt-sign", name: "JWT sign", slug: "jwt-sign", category: "encoding", price: "$0.001",
     description:
-      "Mint a signed JSON Web Token (HMAC: HS256 default, HS384, HS512) from a payload + secret. Pairs with jwt-decode/jwt-verify to complete the trio. Deterministic - same payload, secret, and alg always produce the same token.",
+      "Mint a signed JSON Web Token (HMAC: HS256 default, HS384, HS512) from a payload + secret. Pairs with jwt-decode/jwt-verify to complete the trio. Deterministic: same payload, secret, and alg always produce the same token.",
     tags: ["jwt", "jws", "hmac", "token", "auth"],
     discovery: {
       bodyType: "json",
@@ -199,7 +200,7 @@ export const UTIL_TOOLS = [
   {
     route: "POST /api/webhook-verify", name: "Webhook signature verify", slug: "webhook-verify", category: "validation", price: "$0.001",
     description:
-      "Verify a webhook's HMAC signature against the correct per-provider scheme: GitHub (X-Hub-Signature-256, sha256=hex), Stripe (Stripe-Signature t/v1 over \"<t>.<body>\" with replay tolerance), Shopify (X-Shopify-Hmac-Sha256, base64), Slack (X-Slack-Signature, v0:<ts>:<body> with replay tolerance). Constant-time comparison; the secret is never echoed. Pass the RAW request body string - signatures are over the raw bytes. Deterministic.",
+      "Verify a webhook's HMAC signature against the correct per-provider scheme: GitHub (X-Hub-Signature-256, sha256=hex), Stripe (Stripe-Signature t/v1 over \"<t>.<body>\" with replay tolerance), Shopify (X-Shopify-Hmac-Sha256, base64), Slack (X-Slack-Signature, v0:<ts>:<body> with replay tolerance). Constant-time comparison; the secret is never echoed. Pass the RAW request body string: signatures are over the raw bytes. Deterministic.",
     tags: ["webhook", "hmac", "signature", "security", "github", "stripe", "shopify", "slack"],
     discovery: {
       bodyType: "json",

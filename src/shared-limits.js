@@ -173,6 +173,13 @@ export function createMemoryLimits({ keyCap = MEMORY_KEY_CAP, tallyFieldCap = ME
       if (until && until <= now) flags.delete(k);
       return { ok: true, until: until > now ? until : 0 };
     },
+    /** Read a flag and clear it in one step: the first caller reads it, every later one reads 0. */
+    async flagTake(name, key, { now = Date.now() } = {}) {
+      const k = keyOf(name, key);
+      const until = flags.get(k) || 0;
+      flags.delete(k);
+      return { ok: true, until: until > now ? until : 0 };
+    },
     async counterAdd(name, key, delta, ttlMs, { now = Date.now() } = {}) {
       const k = keyOf(name, key);
       let c = counters.get(k);
@@ -257,6 +264,12 @@ for i = 1, n do
   out[i] = summary(KEYS[i], tonumber(ARGV[n + 1]))
 end
 return out`;
+// KEYS[1] = flag. Read and delete in one step, so of two callers taking one
+// flag only the first reads its value.
+const FLAG_TAKE = `
+local v = redis.call('GET', KEYS[1])
+if v then redis.call('DEL', KEYS[1]) end
+return v`;
 // KEYS[1] = counter; ARGV: delta, ttlMs. The expiry is set when the key is
 // new, never refreshed, so a fixed window ends when it should.
 const COUNTER_ADD = `
@@ -358,6 +371,12 @@ export function createRedisLimits(getClient = getSharedRedisClient, { opTimeoutM
         return { ok: true, until: v > now ? v : 0 };
       });
     },
+    flagTake(name, key, { now = Date.now() } = {}) {
+      return run(async (c) => {
+        const v = Number(await evalScript(c, FLAG_TAKE, [keyOf(name, key)], [])) || 0;
+        return { ok: true, until: v > now ? v : 0 };
+      });
+    },
     counterAdd(name, key, delta, ttlMs) {
       return run(async (c) => {
         const v = await evalScript(c, COUNTER_ADD, [keyOf(name, key)], [Math.trunc(Number(delta) || 0), Math.max(1, Math.round(ttlMs))]);
@@ -420,6 +439,7 @@ export const shared = {
   windowClear: (...a) => impl.windowClear(...a),
   flagSet: (...a) => impl.flagSet(...a),
   flagGet: (...a) => impl.flagGet(...a),
+  flagTake: (...a) => impl.flagTake(...a),
   counterAdd: (...a) => impl.counterAdd(...a),
   counterGet: (...a) => impl.counterGet(...a),
   counterClear: (...a) => impl.counterClear(...a),

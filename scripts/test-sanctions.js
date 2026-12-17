@@ -130,7 +130,9 @@ const XML = SAMPLE.replace("</sdnList>", LONG.slice(LONG.indexOf("<sdnEntry>"), 
   const src = (await import("node:fs")).readFileSync(new URL("../src/tools/sanctions-kit.js", import.meta.url), "utf8");
   ok(/if \(!names\.length\) throw new Error/.test(src),
      "a parse yielding zero entries THROWS and keeps the previous good load - OFAC changing their export format must not silently turn every screen into a pass");
-  ok(/if \(!state\.fetchedAt\) throw bad\(SANCTIONS_VERDICTS\.lists_unavailable, 503\)/.test(src),
+  // The refusal is built in one place (listsUnavailable), which marks it the
+  // source's outage only when the list host itself failed.
+  ok(/if \(!state\.fetchedAt\) throw listsUnavailable\(\)/.test(src) && /function listsUnavailable\(\) \{\n\s*const err = bad\(SANCTIONS_VERDICTS\.lists_unavailable, 503\);/.test(src),
      "and with nothing cached the handler refuses 503 rather than answering from an empty map");
   ok(/notAClearance/.test(src), "the caveat rides in every response envelope, not in documentation nobody reads");
   // ...and it is VERDICT-AWARE. The first cut emitted the miss caveat

@@ -7,7 +7,7 @@
 // stubbing globalThis.fetch (the handler passes ssrfDispatcher, but the call is
 // the global fetch) — no network, deterministic.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage, CERT_LOG_UNFINISHED_MESSAGE } from "../src/tools/network-kit2.js";
+import { NETWORK_TOOLS2, CERTSPOTTER_HOURLY_MAX, takeCertspotterRead, resetCertspotterReads, CERT_LOG_WINDOW_MS, setCertLogTimingForTests, certLogTimeoutMessage, CERT_LOG_UNFINISHED_MESSAGE, CRT_MAX_READS, CRT_MINUTE_MAX, CRT_BUSY_DEFAULT_MS, resetCrtReads, crtBusyNow, takeCrtRepeatRead, noteCrtBusy, retryAfterMs } from "../src/tools/network-kit2.js";
 import { isUpstreamErrorShape } from "./lib/upstream-outage.js";
 import { HANDLER_BUDGET_MS } from "../src/upstream-deadline.js";
 import { CRTSH_ATTRIBUTION, CYMRU_ATTRIBUTION, withoutAnswerOnlyFields } from "../src/data-attribution.js";
@@ -19,7 +19,7 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log("ok -", m); } else { fail++; console.error("FAIL -", m); } };
 
 const jsonRes = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
-const errRes = (status) => ({ ok: false, status, text: async () => "upstream error" });
+const errRes = (status, headers = {}) => ({ ok: false, status, headers: new Headers(headers), text: async () => "upstream error" });
 
 const CRT_ROWS = [
   { id: 1, serial_number: "AA", issuer_name: "Let's Encrypt", common_name: "a.example.com",
@@ -31,11 +31,14 @@ const CS_ROWS = [
 ];
 
 let lastInit = null;
-const stub = (handler) => { globalThis.fetch = (url, init) => { if (String(url).includes("certspotter")) lastInit = init; return handler(String(url)); }; };
+const stub = (handler) => { resetCrtReads(); globalThis.fetch = (url, init) => { if (String(url).includes("certspotter")) lastInit = init; return handler(String(url)); }; };
 const restore = () => { globalThis.fetch = realFetch; };
 const never = () => new Promise(() => {}); // pending forever — simulates a hung crt.sh
 
 const KEY = "test-certspotter-key";
+// The pause between crt.sh reads runs on a short clock in the unscaled cases
+// (the scaled section below sets its own); the reads it spaces are the same.
+const restoreQuickPause = setCertLogTimingForTests({ pauseMs: 5 });
 try {
   // The hedge cases below run with a Cert Spotter key set.
   process.env.CERTSPOTTER_API_KEY = KEY;
@@ -124,7 +127,19 @@ try {
   stub((url) => { if (isHost(url, "crt.sh")) { crtCalls++; return Promise.resolve(errRes(502)); } csHit = true; return Promise.resolve(jsonRes(CS_ROWS)); });
   threw = null;
   try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
-  ok(threw?.statusCode === 502 && crtCalls === 2 && !csHit, `no key: two failures answer 502, never a third read (${crtCalls})`);
+  ok(CRT_MAX_READS === 5 && threw?.statusCode === 502 && /crt\.sh returned HTTP 502/.test(threw.message) && crtCalls === CRT_MAX_READS && !csHit, `no key: a failing log is asked at most ${CRT_MAX_READS} times, then its own failure is the 502 (${crtCalls} reads, ${threw?.message})`);
+  // A rate limit is never asked again.
+  crtCalls = 0;
+  stub((url) => { if (isHost(url, "crt.sh")) { crtCalls++; return Promise.resolve(errRes(429)); } csHit = true; return Promise.resolve(jsonRes(CS_ROWS)); });
+  threw = null;
+  try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
+  ok(threw?.statusCode === 502 && /HTTP 429/.test(threw.message) && crtCalls === 1, `no key: a 429 is a 502 after one read, never asked again (${crtCalls} reads)`);
+  // A client error (not the front end's mislabelled 404) is the caller's, after one read.
+  crtCalls = 0;
+  stub((url) => { if (isHost(url, "crt.sh")) { crtCalls++; return Promise.resolve(errRes(400)); } return Promise.reject(new Error("unexpected host")); });
+  threw = null;
+  try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
+  ok(threw?.statusCode === 422 && crtCalls === 1, `no key: a 400 from the log is a 422 after one read (${threw?.statusCode}, ${crtCalls} reads)`);
   stub((url) => {
     if (isHost(url, "crt.sh")) return new Promise((res) => setTimeout(() => res(jsonRes(CRT_ROWS)), 1700));
     if (url.includes("certspotter")) { csHit = true; return Promise.resolve(jsonRes(CS_ROWS)); }
@@ -196,7 +211,7 @@ try {
   let threw = null;
   try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
   ok(threw?.statusCode === 502, `crt.sh answering an object, not a list, is a 502, not an empty answer (${threw?.statusCode ?? "answered"})`);
-  ok(crtCalls === 2, `that failure is asked once more like any fast failure (${crtCalls} reads)`);
+  ok(crtCalls === CRT_MAX_READS, `that failure is asked again like any failure (${crtCalls} reads)`);
   crtCalls = 0;
   stub((url) => { if (isHost(url, "crt.sh")) { crtCalls++; return Promise.resolve(jsonRes([])); } return Promise.reject(new Error("unexpected host")); });
   const empty = await tool.handler({ domain: "example.com" });
@@ -207,12 +222,33 @@ try {
   stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve(jsonRes(++crtCalls === 1 ? [] : CRT_ROWS)); return Promise.reject(new Error("unexpected host")); });
   const recovered = await tool.handler({ domain: "example.com" });
   ok(recovered.count === 1 && recovered.subdomains.some((name) => name === "a.example.com") && crtCalls === 2, `an empty list then rows serves the rows (${crtCalls} reads, ${recovered.count} certs)`);
-  // An empty list then a failure is the failure's 502, never a third read.
+  // An empty list then failures is the unfinished list's 502, never "no certificates".
   crtCalls = 0;
   stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve(++crtCalls === 1 ? jsonRes([]) : errRes(502)); return Promise.reject(new Error("unexpected host")); });
   threw = null;
   try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
-  ok(threw?.statusCode === 502 && crtCalls === 2, `an empty list then a failure answers 502 after two reads (${threw?.statusCode ?? "answered"}, ${crtCalls} reads)`);
+  ok(threw?.statusCode === 502 && threw.message === CERT_LOG_UNFINISHED_MESSAGE && crtCalls === CRT_MAX_READS, `an empty list then failures answers the unfinished list's 502 after ${CRT_MAX_READS} reads (${threw?.message ?? "answered"}, ${crtCalls} reads)`);
+  // CI run 49733117538: the log answered the call 404, an empty list and 502
+  // while it answered the sweep's own read beside the call with 3 rows. The
+  // call asks again in its window, so the rows that follow serve.
+  for (const [label, seq] of [["404, [], 502, rows", [errRes(404), jsonRes([]), errRes(502), jsonRes(CRT_ROWS)]], ["404, 502, 502, 502, rows", [errRes(404), errRes(502), errRes(502), errRes(502), jsonRes(CRT_ROWS)]], ["[], 502, rows", [jsonRes([]), errRes(502), jsonRes(CRT_ROWS)]]]) {
+    crtCalls = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve(seq[Math.min(crtCalls++, seq.length - 1)]); return Promise.reject(new Error("unexpected host")); });
+    let served = null; threw = null;
+    try { served = await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
+    ok(served?.count === 1 && served.source === "crt.sh" && crtCalls === seq.length, `a log answering ${label}: the rows serve (${served ? `count ${served.count}` : threw?.message}, ${crtCalls} reads)`);
+  }
+  // Control: rows on the first read are one read.
+  crtCalls = 0;
+  stub((url) => { if (isHost(url, "crt.sh")) { crtCalls++; return Promise.resolve(jsonRes(CRT_ROWS)); } return Promise.reject(new Error("unexpected host")); });
+  const once = await tool.handler({ domain: "example.com" });
+  ok(once.count === 1 && crtCalls === 1, `control: rows on the first read are served after one read (${crtCalls})`);
+  // Control: rows one read past the read limit are never fetched; the call answers 502.
+  crtCalls = 0;
+  stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve(++crtCalls > CRT_MAX_READS ? jsonRes(CRT_ROWS) : errRes(502)); return Promise.reject(new Error("unexpected host")); });
+  threw = null;
+  try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
+  ok(threw?.statusCode === 502 && crtCalls === CRT_MAX_READS, `control: the reads stop at ${CRT_MAX_READS} (${crtCalls} reads)`);
   // With the key: an empty crt.sh list is checked against the second log.
   process.env.CERTSPOTTER_API_KEY = KEY;
   resetCertspotterReads();
@@ -235,7 +271,7 @@ try {
   threw = null;
   try { await tool.handler({ domain: "example.com" }); } catch (e) { threw = e; }
   ok(threw?.statusCode === 502, `certspotter answering an object while crt.sh fails is a 502, not an empty answer (${threw?.statusCode ?? "answered"})`);
-} finally { restore(); }
+} finally { restore(); restoreQuickPause(); }
 
 // A slow log is waited for. Every read of a call shares one window
 // (CERT_LOG_WINDOW_MS); the cases run on a clock scaled to a tenth, so the
@@ -244,12 +280,12 @@ try {
 // fetch does.
 {
   const SCALE = 10, win = CERT_LOG_WINDOW_MS / SCALE;
-  const restoreTiming = setCertLogTimingForTests({ windowMs: win, retryWithinMs: 300, hedgeMs: 150 });
+  const restoreTiming = setCertLogTimingForTests({ windowMs: win, retryWithinMs: 300, hedgeMs: 150, pauseMs: 500 / SCALE, minRoomMs: 1000 / SCALE });
   const slow = (ms, res) => (url, init) => new Promise((resolve, reject) => {
     const t = setTimeout(() => resolve(res()), ms);
     init?.signal?.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" })); }, { once: true });
   });
-  const slowStub = (crt, cs = null) => { globalThis.fetch = (url, init) => (isHost(String(url), "crt.sh") ? crt(url, init) : cs ? cs(url, init) : Promise.reject(new Error("unexpected host"))); };
+  const slowStub = (crt, cs = null) => { resetCrtReads(); globalThis.fetch = (url, init) => (isHost(String(url), "crt.sh") ? crt(url, init) : cs ? cs(url, init) : Promise.reject(new Error("unexpected host"))); };
   const timed = async () => { const t0 = Date.now(); try { const r = await tool.handler({ domain: "example.com" }); return { r, ms: Date.now() - t0 }; } catch (e) { return { e, ms: Date.now() - t0 }; } };
   try {
     delete process.env.CERTSPOTTER_API_KEY;
@@ -276,11 +312,16 @@ try {
     slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : slow(30000 / SCALE, () => jsonRes(CRT_ROWS))(url, init)));
     const bounded = await timed();
     ok(bounded.e?.statusCode === 502 && bounded.ms < win + 90 && reads === 2, `a fast failure, then a log that never answers in time: one window for both reads, never two (${bounded.e?.statusCode ?? "served"} at ${bounded.ms * SCALE} ms scaled)`);
-    // A slow first read is not asked again: nothing is left to wait in.
+    // A slow failure is asked again in what is left of the window; when that
+    // read cannot finish either, the log's own failure is the answer's.
     reads = 0;
     slowStub((url, init) => { reads++; return slow(9000 / SCALE, () => errRes(502))(url, init); });
     const slowFail = await timed();
-    ok(slowFail.e?.statusCode === 502 && reads === 1 && /crt\.sh returned HTTP 502/.test(slowFail.e.message), `a slow failure is the answer's 502 after one read (${reads} reads)`);
+    ok(slowFail.e?.statusCode === 502 && reads === 2 && slowFail.ms < win + 90 && /crt\.sh returned HTTP 502/.test(slowFail.e.message), `a slow failure, then a read the window ends: the log's own 502 at the window (${reads} reads, ${slowFail.e?.message})`);
+    reads = 0;
+    slowStub((url, init) => (++reads === 1 ? slow(9000 / SCALE, () => errRes(502))(url, init) : slow(4000 / SCALE, () => jsonRes(CRT_ROWS))(url, init)));
+    const slowFailRows = await timed();
+    ok(slowFailRows.r?.count === 1 && reads === 2, `a slow failure, then rows at 13.5 s: asked again and the rows serve (${slowFailRows.r ? `count ${slowFailRows.r.count}` : slowFailRows.e?.message}, ${reads} reads)`);
     // A slow EMPTY list is never sold as "no certificates": it is asked once
     // more in what is left of the window, and stands only as two quick ones.
     reads = 0;
@@ -290,16 +331,16 @@ try {
     reads = 0;
     slowStub((url, init) => { reads++; return slow(6000 / SCALE, () => jsonRes([]))(url, init); });
     const slowTwice = await timed();
-    ok(slowTwice.e?.statusCode === 502 && slowTwice.e.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 2 && isUpstreamErrorShape(502, { error: slowTwice.e.message }),
+    ok(slowTwice.e?.statusCode === 502 && slowTwice.e.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 3 && slowTwice.ms < win + 90 && isUpstreamErrorShape(502, { error: slowTwice.e.message }),
       `a slow empty list twice: a 502 saying the list may be unfinished, in the upstream-error shape (${slowTwice.e?.statusCode ?? `served count ${slowTwice.r?.count}`} ${slowTwice.e?.message ?? ""}, ${reads} reads)`);
     reads = 0;
     slowStub((url, init) => (++reads === 1 ? Promise.resolve(jsonRes([])) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
     const fastThenSlow = await timed();
-    ok(fastThenSlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 2, `a quick empty list, then a slow one: the unfinished list's 502 (${fastThenSlow.e?.message ?? `served count ${fastThenSlow.r?.count}`})`);
+    ok(fastThenSlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads >= 3 && fastThenSlow.ms < win + 90, `a quick empty list, then a slow one: the unfinished list's 502 (${fastThenSlow.e?.message ?? `served count ${fastThenSlow.r?.count}`})`);
     reads = 0;
     slowStub((url, init) => (++reads === 1 ? slow(17500 / SCALE, () => jsonRes([]))(url, init) : slow(6000 / SCALE, () => jsonRes(CRT_ROWS))(url, init)));
     const noRoom = await timed();
-    ok(noRoom.e?.statusCode === 502 && noRoom.e.message === CERT_LOG_UNFINISHED_MESSAGE && noRoom.ms < win + 90 && reads === 2, `a slow empty list with no room left for its second read: the unfinished list's 502 at the window, never "no certificates" (${noRoom.e?.message ?? `served count ${noRoom.r?.count}`} at ${noRoom.ms * SCALE} ms scaled)`);
+    ok(noRoom.e?.statusCode === 502 && noRoom.e.message === CERT_LOG_UNFINISHED_MESSAGE && noRoom.ms < win + 90 && reads === 1, `a slow empty list with no room left for a second read: the unfinished list's 502, no read started past the room, never "no certificates" (${noRoom.e?.message ?? `served count ${noRoom.r?.count}`} at ${noRoom.ms * SCALE} ms scaled)`);
     reads = 0;
     slowStub(() => { reads++; return Promise.resolve(jsonRes([])); });
     const fastTwice = await timed();
@@ -321,11 +362,17 @@ try {
     reads = 0;
     slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : reads === 2 ? Promise.resolve(jsonRes([])) : Promise.resolve(errRes(502))));
     const failEmptyFail = await timed();
-    ok(failEmptyFail.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 3, `a quick failure, a quick empty list, then a failure: the unfinished list's 502, never "no certificates" (${failEmptyFail.e?.message ?? `served count ${failEmptyFail.r?.count}`})`);
+    ok(failEmptyFail.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === CRT_MAX_READS, `a quick failure, a quick empty list, then a failure: the unfinished list's 502, never "no certificates" (${failEmptyFail.e?.message ?? `served count ${failEmptyFail.r?.count}`})`);
     reads = 0;
     slowStub((url, init) => (++reads === 1 ? Promise.resolve(errRes(404)) : reads === 2 ? Promise.resolve(jsonRes([])) : slow(6000 / SCALE, () => jsonRes([]))(url, init)));
     const failEmptySlow = await timed();
-    ok(failEmptySlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads === 3, `a quick failure, a quick empty list, then a slow one: the unfinished list's 502 (${failEmptySlow.e?.message ?? `served count ${failEmptySlow.r?.count}`})`);
+    ok(failEmptySlow.e?.message === CERT_LOG_UNFINISHED_MESSAGE && reads >= 3 && failEmptySlow.ms < win + 90, `a quick failure, a quick empty list, then a slow one: the unfinished list's 502 (${failEmptySlow.e?.message ?? `served count ${failEmptySlow.r?.count}`})`);
+    // The reads are spaced: each pause doubles (50, 100, 200, 400 ms scaled from 0.5, 1, 2, 4 s).
+    const at = [];
+    slowStub(() => { at.push(Date.now()); return Promise.resolve(errRes(502)); });
+    await timed();
+    const gaps = at.slice(1).map((t, i) => t - at[i]);
+    ok(at.length === CRT_MAX_READS && gaps.every((g, i) => g >= (50 << i) - 5 && g < (50 << i) + 60), `failing reads are spaced by doubling pauses, never a burst (${gaps.join(", ")} ms)`);
     // With the key: a slow empty crt.sh list stands only when the second log confirms it.
     process.env.CERTSPOTTER_API_KEY = KEY;
     resetCertspotterReads();
@@ -348,6 +395,116 @@ try {
     const keyed = await timed();
     ok(keyed.r?.source === "crt.sh", `key held, second log failing: crt.sh answering at 12 s is served (${keyed.r?.source ?? keyed.e?.statusCode})`);
   } finally { restoreTiming(); restore(); delete process.env.CERTSPOTTER_API_KEY; resetCertspotterReads(); }
+}
+
+// The crt.sh reads are paced across calls: a call's first read and its first
+// repeat read always go, uncounted; the reads after those share CRT_MINUTE_MAX
+// in any rolling minute with every other call, and the log saying it is busy
+// (Retry-After, a 429, a 503) ends the call's reads and holds every call's
+// repeat reads, the first repeat read included, until it passes.
+{
+  delete process.env.CERTSPOTTER_API_KEY;
+  const restorePause = setCertLogTimingForTests({ pauseMs: 5 });
+  let reads = 0;
+  try {
+    // The limiter alone, on a fixed clock.
+    resetCrtReads();
+    const t0 = Date.parse("2026-12-16T00:00:00Z");
+    let taken = 0;
+    for (let i = 1; i < 10; i++) if (takeCrtRepeatRead(t0 + i)) taken++;
+    ok(CRT_MINUTE_MAX === 5 && taken === CRT_MINUTE_MAX, `${taken} shared repeat reads fill the minute's ${CRT_MINUTE_MAX}`);
+    ok(!takeCrtRepeatRead(t0 + 30), "past the minute's reads no shared repeat read is granted");
+    ok(takeCrtRepeatRead(t0 + 60_000 + 25), "a minute after the reads, a repeat read is granted again");
+    resetCrtReads();
+    noteCrtBusy(null, t0);
+    ok(crtBusyNow(t0 + CRT_BUSY_DEFAULT_MS - 1) && !crtBusyNow(t0 + CRT_BUSY_DEFAULT_MS), `busy with no Retry-After: busy for ${CRT_BUSY_DEFAULT_MS} ms`);
+    ok(!takeCrtRepeatRead(t0 + CRT_BUSY_DEFAULT_MS - 1) && takeCrtRepeatRead(t0 + CRT_BUSY_DEFAULT_MS), `busy with no Retry-After: no repeat read for ${CRT_BUSY_DEFAULT_MS} ms, then one`);
+    resetCrtReads();
+    noteCrtBusy(retryAfterMs("7", t0), t0);
+    ok(!takeCrtRepeatRead(t0 + 6999) && takeCrtRepeatRead(t0 + 7000), "Retry-After in seconds is the wait");
+    ok(retryAfterMs(new Date(t0 + 12_000).toUTCString(), t0) === 12_000 && retryAfterMs("soon", t0) === null && retryAfterMs(undefined, t0) === null, "Retry-After as an HTTP date is read; an unreadable one is none");
+    resetCrtReads();
+
+    // Two calls whose reads fail fast, side by side: each makes its own two
+    // reads, and the reads past those share CRT_MINUTE_MAX between them.
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); });
+    const both = await Promise.allSettled([tool.handler({ domain: "example.com" }), tool.handler({ domain: "example.org" })]);
+    ok(reads === 2 * 2 + CRT_MINUTE_MAX && reads < 2 * CRT_MAX_READS && both.every((p) => p.status === "rejected" && p.reason?.statusCode === 502 && /crt\.sh returned HTTP 502/.test(p.reason.message)),
+      `two calls failing fast send their own two reads each and share ${CRT_MINUTE_MAX} more, each its own 502 (${reads} reads, under ${2 * CRT_MAX_READS})`);
+    // A third call in the same minute: its first read and its one repeat read
+    // go, and no shared read follows them.
+    reads = 0;
+    let third = null;
+    try { await tool.handler({ domain: "example.net" }); } catch (e) { third = e; }
+    ok(reads === 2 && third?.statusCode === 502, `a call after the minute's shared reads are spent still asks again once, and only once (${reads})`);
+    // Five failing calls (a failing call is not charged) then another
+    // caller's quick failure: its one repeat read still goes and serves its rows.
+    resetCrtReads();
+    let victimReads = 0;
+    reads = 0;
+    stub((url) => {
+      if (!isHost(url, "crt.sh")) return Promise.reject(new Error("unexpected host"));
+      if (decodeURIComponent(url).includes("victim.example")) return Promise.resolve(++victimReads === 1 ? errRes(502) : jsonRes(CRT_ROWS));
+      reads++; return Promise.resolve(errRes(502));
+    });
+    await Promise.allSettled(Array.from({ length: 5 }, (_, i) => tool.handler({ domain: `attacker${i}.example` })));
+    ok(reads === 5 * 2 + CRT_MINUTE_MAX, `five failing calls make their own two reads each and spend the minute's shared ${CRT_MINUTE_MAX} (${reads} reads)`);
+    let victim = null;
+    try { victim = await tool.handler({ domain: "victim.example" }); } catch { /* the failure below */ }
+    ok(victim?.count === 1 && victimReads === 2, `after them, another caller's quick failure still gets its one repeat read and serves its rows (${victimReads} reads)`);
+    // The control for the shared cap: a victim whose second read fails too
+    // stops there, its third read refused by the spent minute.
+    victimReads = 0;
+    globalThis.fetch = (url) => { if (isHost(String(url), "crt.sh")) { victimReads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); };
+    try { await tool.handler({ domain: "victim.example" }); } catch { /* 502 */ }
+    ok(victimReads === 2, `control: past its own repeat read, the spent minute refuses the victim a third (${victimReads} reads)`);
+    // Control: a lone call still asks again, up to CRT_MAX_READS.
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502)); } return Promise.reject(new Error("unexpected host")); });
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    ok(reads === CRT_MAX_READS, `control: a lone call still asks again, ${reads} reads`);
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve(++reads === 1 ? errRes(502) : jsonRes(CRT_ROWS)); return Promise.reject(new Error("unexpected host")); });
+    const lone = await tool.handler({ domain: "example.com" });
+    ok(lone.count === 1 && reads === 2, `control: a lone call's second read serves its rows (${reads} reads)`);
+
+    // A 503 with Retry-After ends the reads, and repeat reads stay off until it passes.
+    reads = 0;
+    let sent = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(++sent === 1 ? errRes(503, { "Retry-After": "1" }) : errRes(502)); } return Promise.reject(new Error("unexpected host")); });
+    let busy = null;
+    try { await tool.handler({ domain: "example.com" }); } catch (e) { busy = e; }
+    ok(reads === 1 && busy?.statusCode === 502 && /crt\.sh returned HTTP 503/.test(busy.message), `a 503 with Retry-After ends the call's reads after one (${reads} reads, ${busy?.message})`);
+    reads = 0;
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    ok(reads === 1, `inside its Retry-After, the next call reads once and does not ask again, not even its own one repeat read (${reads} reads)`);
+    await new Promise((r) => setTimeout(r, 1050));
+    reads = 0;
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    // The reads above were each call's own (none counted), so it asks again
+    // up to CRT_MAX_READS.
+    ok(reads === CRT_MAX_READS, `after its Retry-After, a call asks again, its own repeat read and the shared ones (${reads} reads)`);
+    // A 503 with no Retry-After ends the reads too.
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(503)); } return Promise.reject(new Error("unexpected host")); });
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    ok(reads === 1, `a 503 with no Retry-After ends the reads (${reads})`);
+    // Retry-After of any value on a failure ends the call's reads, even one that asks no wait.
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve(errRes(502, { "Retry-After": "0" })); } return Promise.reject(new Error("unexpected host")); });
+    try { await tool.handler({ domain: "example.com" }); } catch { /* 502 */ }
+    ok(reads === 1, `a failure carrying Retry-After: 0 ends the call's reads (${reads})`);
+    // Retry-After on an empty list ends the reads too: the unfinished list's 502.
+    reads = 0;
+    stub((url) => { if (isHost(url, "crt.sh")) { reads++; return Promise.resolve({ ...jsonRes([]), headers: new Headers({ "Retry-After": "30" }) }); } return Promise.reject(new Error("unexpected host")); });
+    let emptyBusy = null;
+    try { await tool.handler({ domain: "example.com" }); } catch (e) { emptyBusy = e; }
+    ok(reads === 1 && emptyBusy?.message === CERT_LOG_UNFINISHED_MESSAGE, `an empty list carrying Retry-After ends the reads, never "no certificates" (${reads} reads, ${emptyBusy?.message ?? "answered"})`);
+    // Rows carrying Retry-After still serve.
+    stub((url) => { if (isHost(url, "crt.sh")) return Promise.resolve({ ...jsonRes(CRT_ROWS), headers: new Headers({ "Retry-After": "30" }) }); return Promise.reject(new Error("unexpected host")); });
+    const rowsBusy = await tool.handler({ domain: "example.com" });
+    ok(rowsBusy.count === 1, "rows carrying Retry-After serve");
+  } finally { restore(); restorePause(); resetCrtReads(); }
 }
 
 ok(!/via crt\.sh|via certspotter/i.test(tool.description), "description does not attribute every answer to one CT search");

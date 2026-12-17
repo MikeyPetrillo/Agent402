@@ -21,13 +21,16 @@ import { mcpClientsSeenSinceBoot } from "../mcp-http.js";
 import { operatorLoginPage, operatorPage } from "../operator.js";
 import { operatorWishesPage } from "../operator-wishes.js";
 import { redactSecrets } from "../tools/redact.js";
+import { noteOperatorAccess } from "../operator-access-record.js";
 import { rerankEnabled, rerankMisses } from "../discovery-rerank.js";
 import { unattributedMerchants } from "../settlement-proof.js";
 import { x402EconomySnapshot } from "../x402-economy.js";
 import { checkLateBindings } from "../bind-late.js";
+import { actorOfToken, operatorActors } from "../operator-actors.js";
+import { createPasskeyLogin, passkeysReady, passkeysRequired, registerOperatorPasskeys, refreshPasskeys } from "../operator-passkeys.js";
 
 export function registerOperatorConsole(app, ctx) {
-const { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorTokenOk, readCookie, revokeOperatorSession } = ctx;
+const { BASE_URL, CATALOG, NETWORK, OPERATOR_COOKIE, PAID_SLUGS, POW_SLUGS, SOR_MIN_SETTLED_TX, TOOL_PRICES, WALLET_ADDRESS, clientIp, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorAuthed, operatorCookieSecure, operatorLoginLimiter, operatorNotFound, operatorSessionValid, operatorTokenOk, readCookie, revokeOperatorSession } = ctx;
 // Declared below the call in src/server.js; bound by bindLate() before the
 // server listens, and read only by request handlers.
 let wishServedScore;
@@ -44,11 +47,38 @@ let wishServedScore;
 app.get("/__operator/login", (_req, res) => {
   res.type("html").send(operatorLoginPage(BASE_URL));
 });
+// A body carrying `passkey` is the passkey sign-in (src/operator-passkeys.js):
+// its options, then its assertion. A token opens a session only while no
+// passkey is registered: the shared token, or an actor token marked session
+// (src/operator-actors.js). With a passkey registered every token sign-in is
+// answered alike, right or wrong, so the form says nothing of the token.
+const setSessionCookie = (req, res, sid) => {
+  const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=${8 * 3600}${operatorCookieSecure(req) ? "; Secure" : ""}`;
+  res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=${sid}; ${attrs}`);
+};
+const passkeyLogin = createPasskeyLogin({ BASE_URL, setSessionCookie, newOperatorSession, noteOperatorAuthFailure, operatorAttemptLimiter, operatorLoginLimiter });
+const loginCredentialOf = (token) => {
+  if (operatorTokenOk(token)) return { kind: "legacy", label: "legacy" };
+  const a = actorOfToken(operatorActors(), token);
+  return a?.session ? { kind: "actor", actor: a.name, label: a.name } : null;
+};
 app.post("/__operator/login", async (req, res) => {
   const ip = (req.ip || req.socket.remoteAddress || "?").trim();
-  if (limitedWithRetryAfter(res, operatorLoginLimiter.check(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
+  // Peek, compare, then charge a wrong token only: a correct token sign-in
+  // never spends the budget, and past it no credential is compared at all.
+  if (limitedWithRetryAfter(res, operatorLoginLimiter.peek(ip))) return res.status(429).json({ ok: false, error: "too many attempts, slow down" });
+  // A passkey request: only a refused assertion spends the budget (a correct
+  // sign-in spends nothing); the options it asks first have a rate of their own.
+  if (req.body && typeof req.body === "object" && Object.hasOwn(req.body, "passkey")) return passkeyLogin(req, res, ip);
   const token = typeof req.body?.token === "string" ? req.body.token : "";
-  if (!operatorTokenOk(token)) { noteOperatorAuthFailure(); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  const opened = loginCredentialOf(token);
+  await passkeysReady();
+  await refreshPasskeys();
+  // With a passkey registered a token is answered alike, right or wrong, and
+  // spends the budget alike, so neither the answer nor the count tells them apart.
+  if (passkeysRequired()) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login", opened?.label || null); return res.status(403).json({ ok: false, error: "sign in with a passkey", passkey: true }); }
+  if (!opened) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
+  noteOperatorAccess("sign-in", { ip, actor: opened.label });
   // A correct root token supersedes whatever failures this IP has accumulated.
   // Without this the operator can lock themselves out with no way back: an
   // EXPIRED session cookie is indistinguishable from a guessed one, so a browser
@@ -58,17 +88,21 @@ app.post("/__operator/login", async (req, res) => {
   // (tighter) limiter, so clearing here cannot be used to refill the budget.
   operatorAttemptLimiter.reset(ip);
   // Exchange the token for an opaque session id; the cookie never holds the token.
-  const sid = await newOperatorSession();
-  const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=${8 * 3600}${operatorCookieSecure(req) ? "; Secure" : ""}`;
-  res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=${sid}; ${attrs}`);
+  const sid = await newOperatorSession(opened.kind === "actor" ? { kind: "actor", actor: opened.actor } : { kind: "legacy" });
+  setSessionCookie(req, res, sid);
   res.json({ ok: true });
 });
+// The passkey list, enrollment and removal (src/operator-passkeys.js).
+registerOperatorPasskeys(app, { BASE_URL, OPERATOR_COOKIE, readCookie, operatorAuthed, operatorNotFound, operatorSessionValid });
 // Logout is a POST (no GET side effect) + SameSite=Strict cookie (CSRF-proof:
 // a cross-site page can't attach the cookie). It revokes the session
 // server-side, not just clears the cookie, on every container (the shared
 // store is cleared before the redirect).
 app.post("/__operator/logout", async (req, res) => {
   const sid = readCookie(req, OPERATOR_COOKIE);
+  // Only a live session's sign-out is kept: POST /logout is open, and a
+  // made-up cookie must not add rows to the operator access record.
+  if (sid && operatorSessionValid(sid)) noteOperatorAccess("sign-out", { ip: (req.ip || req.socket.remoteAddress || "?").trim() });
   await revokeOperatorSession(sid);
   const attrs = `Path=/__operator; HttpOnly; SameSite=Strict; Max-Age=0${operatorCookieSecure(req) ? "; Secure" : ""}`;
   res.setHeader("Set-Cookie", `${OPERATOR_COOKIE}=; ${attrs}`);

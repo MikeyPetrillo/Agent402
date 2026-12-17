@@ -193,6 +193,53 @@ const js = (f) => readFileSync(new URL(`../assets/js/${f}`, import.meta.url), "u
   ok(!/localStorage|sessionStorage|document\.cookie/.test(block), "the tag is never written to browser storage");
 }
 {
+  // Our own surfaces' links to the credits storefront: each tagged with its
+  // own listed name; a visit that arrived with a source keeps that one.
+  const { OWN_SURFACE_SOURCES, creditsUrlFrom } = await import("../src/sale-source.js");
+  for (const name of Object.values(OWN_SURFACE_SOURCES)) ok(cleanSaleSource(name) === name, `our own surface ${name} is a listed source`);
+  ok(creditsUrlFrom("https://h.test", "pricing") === "https://h.test/credits?utm_source=pricing" && creditsUrlFrom("", "newsletter") === "/credits", "the credits link is tagged with a listed source only (control: an unlisted one leaves it bare)");
+  const chrome = js("site-chrome.js");
+  const block = chrome.slice(chrome.indexOf("window.a402Source="));
+  const tagged = (search, hrefs) => {
+    const links = hrefs.map((h) => ({ h, getAttribute() { return this.h; }, setAttribute(_k, v) { this.h = v; } }));
+    const sandbox = { location: { search }, URLSearchParams, document: { readyState: "complete", addEventListener() {}, querySelectorAll: () => links } };
+    sandbox.window = sandbox;
+    vm.runInNewContext(block, sandbox, { filename: "site-chrome.js" });
+    return links.map((l) => l.h);
+  };
+  ok(JSON.stringify(tagged("?utm_source=ask402", ["/credits?utm_source=pricing", "/credits?pack=credits-5"])) === JSON.stringify(["/credits?utm_source=ask402", "/credits?pack=credits-5"]), "a visit's own source replaces the page's tag on its credits link");
+  ok(JSON.stringify(tagged("", ["/credits?utm_source=pricing"])) === JSON.stringify(["/credits?utm_source=pricing"]), "control: a visit with no source keeps the page's tag");
+
+  // The surfaces, with credits on sale and off, with the stablecoin switch on and off.
+  const saved = { sales: process.env.CREDITS_SALES, crypto: process.env.CREDITS_CRYPTO, oauth: process.env.MCP_OAUTH };
+  const set = (k, v) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  const { cardPaySentence } = await import("../src/front-door-copy.js");
+  const { frontDoor402Json } = await import("../src/front-door.js");
+  const { ledgerPricingPage } = await import("../src/ledger-pricing.js");
+  const titleOf = (html) => (html.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+  try {
+    set("MCP_OAUTH", undefined);
+    set("CREDITS_SALES", "on"); set("CREDITS_CRYPTO", undefined);
+    const fd = frontDoor402Json({}, "https://h.test");
+    ok(fd.card === "No wallet? Pay by card: buy prepaid credits at https://h.test/credits?utm_source=http-402 and send the key as Authorization: Bearer a402_<key>." && typeof fd.access === "string" && fd.guide, `the 402's front door names the card path, tagged as the 402's (${fd.card})`);
+    set("MCP_OAUTH", "on");
+    ok(frontDoor402Json({}, "https://h.test").card === fd.card, "the 402 names the /credits checkout also while the connector sign-in is on (a 402 reader is on HTTP)");
+    ok(/sign in at https:\/\/h\.test\/mcp\/credits/.test(cardPaySentence("https://h.test", { short: true, source: "llms-txt" })), "control: /llms.txt keeps the connector sign-in while it is on");
+    set("MCP_OAUTH", undefined);
+    ok(cardPaySentence("https://h.test", { short: true, source: "llms-txt" }) === "By card: prepaid credits at https://h.test/credits?utm_source=llms-txt.", "/llms.txt's card path is tagged as llms.txt's");
+    const priced = ledgerPricingPage("https://h.test", {}, { credits: true });
+    ok(/^Pricing - pay per call by card or x402, /.test(titleOf(priced)) && priced.includes('id="pricing-card-path" href="/credits?utm_source=pricing"'), `/pricing names the card path in its title and tags its card link (${titleOf(priced)})`);
+    set("CREDITS_CRYPTO", "on");
+    ok(/^No wallet\? Pay by card or crypto: buy prepaid credits at /.test(frontDoor402Json({}, "https://h.test").card) && /^Pricing - pay per call by card or crypto or x402, /.test(titleOf(ledgerPricingPage("https://h.test", {}, { credits: true }))), "with CREDITS_CRYPTO on, the 402 and the /pricing title name crypto beside the card");
+    set("CREDITS_SALES", undefined); set("CREDITS_CRYPTO", undefined);
+    ok(!("card" in frontDoor402Json({}, "https://h.test")) && cardPaySentence("https://h.test", { source: "http-402" }) === "", "control: with credits not on sale the 402 names no card path");
+    const off = ledgerPricingPage("https://h.test", {}, { credits: false });
+    ok(/^Pricing - x402 pay-per-call, /.test(titleOf(off)) && !/card/i.test(titleOf(off)), `control: with credits not on sale the /pricing title names no card (${titleOf(off)})`);
+  } finally {
+    set("CREDITS_SALES", saved.sales); set("CREDITS_CRYPTO", saved.crypto); set("MCP_OAUTH", saved.oauth);
+  }
+}
+{
   // Each buy script sends the page's source with its checkout request.
   const el = (extra = {}) => ({ on: {}, textContent: "", innerHTML: "", value: "", disabled: false, hidden: false, dataset: {}, addEventListener(t, fn) { this.on[t] = fn; }, getAttribute() { return null; }, setAttribute() {}, removeAttribute() {}, focus() {}, scrollIntoView() {}, querySelector() { return null; }, querySelectorAll() { return []; }, classList: { add() {}, remove() {} }, ...extra });
   const run = async (file, { ids, lists, drive, source }) => {

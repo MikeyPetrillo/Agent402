@@ -1,7 +1,7 @@
 // Smoke test for agent402-function-calling. Spawns its own paywalled server
 // (X402_SYNC_ON_START=false so the facilitator is never contacted; PoW bypasses
 // settlement) and exercises the auto-payment path through the OpenAI tool shape.
-import { spawn, execSync } from "node:child_process";
+import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,17 +17,16 @@ const { agent402Toolkit, agent402Tools, agent402Execute } = await import("./inde
 // The documented name, and the earlier one kept exported beside it.
 if (typeof agent402Toolkit !== "function" || agent402Tools !== agent402Toolkit) { console.error("FAIL: agent402Toolkit is exported and agent402Tools is the same function"); process.exit(1); }
 
-const PORT = 3082;
-const BASE = process.env.AGENT402_BASE_URL || `http://localhost:${PORT}`;
+// Without AGENT402_BASE_URL the test boots its own server on port 0, the port
+// read back from the child's own listening line (bootServer): a fixed port is
+// answered by whatever else already holds it.
+let BASE = process.env.AGENT402_BASE_URL;
 let proc = null;
-if (!process.env.AGENT402_BASE_URL) {
-  proc = spawn(process.execPath, ["src/server.js"], {
-    cwd: ROOT,
-    env: { ...process.env, WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base",
-      FACILITATOR_URL: "https://facilitator.payai.network", X402_SYNC_ON_START: "false",
-      POW_DIFFICULTY: "12", PORT: String(PORT), FREE_MODE: "" },
-    stdio: "ignore",
-  });
+if (!BASE) {
+  const { bootServer } = await import("../../scripts/lib/boot-server.js");
+  const srv = await bootServer({ stores: false, readyPath: null, env: { WALLET_ADDRESS: "0x000000000000000000000000000000000000dEaD", NETWORK: "base", FACILITATOR_URL: "https://facilitator.payai.network", X402_SYNC_ON_START: "false", POW_DIFFICULTY: "12", FREE_MODE: "" } });
+  proc = srv.child;
+  BASE = srv.url;
   // The server this test started is stopped by its own PID on every exit,
   // so a standalone run ends when its checks do.
   process.on("exit", () => { try { process.kill(proc.pid); } catch { /* already gone */ } });

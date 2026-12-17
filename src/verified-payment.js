@@ -5,10 +5,12 @@
 // on a route with no price, or one whose payment did not verify, carries none.
 // Readers: the settle-first point (src/payments.js) and the payer screen's
 // records rule (src/x402-payer-screen.js). No imports, so any module may read it.
+const VERIFIED_LISTENERS = new WeakMap(); // req -> functions called when its payment verifies
 const VERIFIED_PAYMENT = Symbol("a402.verifiedPayment");
 
 /** Keep `value` ({ paymentPayload, requirements, ... }) on `req`. Never throws. */
 export function stashVerifiedPayment(req, value) {
+  notePaymentVerified(req);
   try {
     if (!req || typeof req !== "object" || !value || typeof value !== "object") return false;
     Object.defineProperty(req, VERIFIED_PAYMENT, { value, enumerable: false, configurable: true });
@@ -36,4 +38,16 @@ export function verifiedPayerOf(req) {
   if (!inner || typeof inner !== "object") return null;
   const from = inner.permit2Authorization ? inner.permit2Authorization.from : inner.authorization?.from;
   return typeof from === "string" && EVM.test(from) ? from.toLowerCase() : null;
+}
+
+/** A payment on `req` verified: its listeners are called, once. */
+export function notePaymentVerified(req) {
+  const fns = VERIFIED_LISTENERS.get(req) || [];
+  VERIFIED_LISTENERS.delete(req);
+  for (const fn of fns) { try { fn(); } catch { /* a listener never fails a payment */ } }
+}
+/** Call `fn` once when a payment on `req` verifies (src/refused-credential-gate.js: its place at verify is given back). */
+export function onPaymentVerified(req, fn) {
+  const l = VERIFIED_LISTENERS.get(req);
+  if (l) l.push(fn); else VERIFIED_LISTENERS.set(req, [fn]);
 }

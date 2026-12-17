@@ -1,6 +1,6 @@
 # API Reference
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 All endpoints live at `https://agent402.tools` (hosted instance) or your self-hosted root. Discovery endpoints are free and unpaywalled. Tool endpoints require payment (x402, MPP, a prepaid credits key, or proof-of-work on the pure-CPU tools) unless `FREE_MODE=true`.
 
@@ -58,7 +58,11 @@ Under heavy load an uncached search may answer `503` with `Retry-After`.
 
 ### `POST /api/route`
 
-Cross-seller Smart Order Router. Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: candidates are shortlisted by how well they match the task, then ordered by crawl health, by distinct payers over the last 30 days, by price, by a discovery listing's curated flag and by slug length, shorter first; a judgment model can then pick one from that shortlist or decline them all. Each row's `why.tiebreaks` names the order applied. The response returns the top N and carries `matched` for how many scored.
+Cross-seller Smart Order Router.
+
+Ranks the tools that match a task across Agent402 and the x402 sellers it has indexed: the router chooses among the sellers listed for the task, and a judgment model can pick one or decline them all.
+
+Each row's `why.tiebreaks` names the order applied. The response returns the top N and carries `matched` for how many scored.
 
 ```bash
 curl -X POST https://agent402.tools/api/route \
@@ -81,12 +85,12 @@ curl https://agent402.tools/api/pricing
 | `GET /openapi.json` | OpenAPI **3.1.0** spec for all tool endpoints |
 | `GET /llms.txt` | Agent-oriented plain-text catalog description |
 | `GET /.well-known/x402` | x402 service manifest (payment capabilities, networks, wallet) |
-| `GET /.well-known/agent-card.json` | Our A2A AgentCard (also served at `/.well-known/agent.json`). Declares `HTTP+JSON`, not the spec's default `JSONRPC`, because that default implies a JSON-RPC endpoint we do not run |
+| `GET /.well-known/agent-card.json` | Our A2A AgentCard, also at `/.well-known/agent.json`. It declares `HTTP+JSON`, not the spec's default `JSONRPC`, which implies a JSON-RPC endpoint we do not run |
 | `GET /.well-known/agent-registration.json` | Our ERC-8004 registration file: agent **94639** in the identity registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432`, owned by the wallet our 402s name as payTo. Lists every way to reach us and declares `x402Support` |
 | `GET /api/reliability` | Uptime and health report |
 | `GET /api/stats` | Aggregate call counts, revenue, cache statistics |
 | `GET /api/leaderboard?top={n}&include={all\|external}&sort={usd\|calls}` | On-chain ranking of x402 sellers by Base USDC volume (`limit` is an alias of `top`) |
-| `GET /health` | Liveness probe. The **public** body is only `{ "ok": true, "meta": { "toolCount": <n>, "build": "<short sha>" } }`. Process uptime and the operating-mode flags are **operator-only** and appear on the authenticated response, not here |
+| `GET /health` | Liveness probe. The **public** body is only `{ "ok": true, "meta": { "toolCount": <n>, "build": "<short sha>" } }`. Process uptime and the operating-mode flags are **operator-only**, on the authenticated response |
 
 ## Tool invocation
 
@@ -123,7 +127,7 @@ Each catalog row carries that delivery record as `responseDelivery`, the name
 the index's rows use. `ourPaidCalls` is deprecated: it carries the same value
 and stays in the answer for readers of the earlier name.
 
-It ends in written flags and deliberately carries **no score** - a number
+It ends in written flags and deliberately carries **no score**: a number
 reads as a verdict we did not measure. Like `seller-trust` it never fetches the
 seller: it is the assembled record, which is why it is priced above the list
 endpoints.
@@ -144,13 +148,9 @@ personal data): it answers 409 without a payment or a charge.
 
 ### Signed SQL check results
 
-`POST /api/sql-guard` ($0.004) reviews one SQL statement an agent is about to run
-and returns a verdict (`pass` / `warn` / `block`) with the risks named; on `pass`
-it also returns an Ed25519-signed check result (the `certificate` field) binding
-that verdict to the SHA-256 of the exact statement. `POST /api/sql-cert-verify` ($0.001) is the gate your database
-layer calls before it obeys the agent, checking the signature, the version, the
-expiry, and that the statement hash matches. See [[Tool Catalog]] for the full
-behavior and the honest scope of the check.
+`POST /api/sql-guard` ($0.004) reviews one SQL statement an agent is about to run and returns a verdict (`pass` / `warn` / `block`) with the risks named; on `pass` it also returns an Ed25519-signed check result (the `certificate` field) binding that verdict to the SHA-256 of the exact statement.
+
+`POST /api/sql-cert-verify` ($0.001) is the gate your database layer calls before it obeys the agent, checking the signature, the version, the expiry, and that the statement hash matches. See [[Tool Catalog]] for the full behavior and the honest scope of the check.
 
 ### Report products (`/v1`)
 
@@ -162,7 +162,7 @@ Outcome-priced reports on the same 402: `POST /v1/research` ($0.60; `/pro` $0.85
 
 ### OpenAI wire paths
 
-Chat, embeddings, rerank, image and video generation, and text-to-speech are also served OpenAI-compatibly under `/v1` - `POST /v1/{nano,auto,pro,premium}/chat/completions`, `POST /v1/chat/completions`, `POST /v1/grounded/chat/completions`, `POST /v1/metered/chat/completions` (the 402 quotes each request from its body), the Anthropic Messages wire at `POST /v1/{nano,auto,pro,premium}/messages` and `POST /v1/messages`, the OpenAI Responses wire at `POST /v1/{nano,auto,pro,premium}/responses` and `POST /v1/responses`, `POST /v1/embeddings`, `POST /v1/rerank`, `POST /v1/images/generations`, `POST /v1/images/fast`, `POST /v1/images/pro`, `POST /v1/videos/generations`, `POST /v1/audio/speech`, with `GET /v1/models` free. See [[LLM Gateway (OpenAI /v1)|LLM-Gateway]] for tiers, the metered tier, the model-optional auto router, streaming, and caching. `POST /api/route/execute` (and its `execute-plus`, `execute-mid`, `execute-max`, `execute-pro` rungs) runs the resolver's top pick in one paid call, and `POST /api/my-usage` returns the paying wallet's own purchase history.
+Chat, embeddings, rerank, image and video generation, and text-to-speech are also served OpenAI-compatibly under `/v1`: `POST /v1/{nano,auto,pro,premium}/chat/completions`, `POST /v1/chat/completions`, `POST /v1/grounded/chat/completions`, `POST /v1/metered/chat/completions` (the 402 quotes each request from its body), the Anthropic Messages wire at `POST /v1/{nano,auto,pro,premium}/messages` and `POST /v1/messages`, the OpenAI Responses wire at `POST /v1/{nano,auto,pro,premium}/responses` and `POST /v1/responses`, `POST /v1/embeddings`, `POST /v1/rerank`, `POST /v1/images/generations`, `POST /v1/images/fast`, `POST /v1/images/pro`, `POST /v1/videos/generations`, `POST /v1/audio/speech`, with `GET /v1/models` free. See [[LLM Gateway (OpenAI /v1)|LLM-Gateway]] for tiers, the metered tier, the model-optional auto router, streaming, and caching. `POST /api/route/execute` (and its `execute-plus`, `execute-mid`, `execute-max`, `execute-pro` rungs) runs the resolver's top pick in one paid call, and `POST /api/my-usage` returns the paying wallet's own purchase history.
 
 ### GET example
 
@@ -257,7 +257,7 @@ See [[Inline Images|Inline-Images]].
 |---|---|---|
 | PoW tier | Natural (CPU cost per challenge) | 150+ pure-CPU tools only; difficulty 16 = ~65k hashes |
 | MCP connector (`/mcp`) | 20/min, 120/hr per IP | Free pure-CPU set via `catalog.call`; override with `AGENT402_MCP_MAX_PER_MIN/HOUR`. Wallet-only tools are payable in the call over x402 or MPP, and a call that carries a payment is not held to this free limit |
-| Card endpoints: `/api/buy`, `/api/subscribe`, `/api/credits/checkout`, `/credits/account/buy` and session reads | per-IP | Each makes an outbound Stripe call, so they are capped and unknown session ids are negatively cached |
+| `/api/buy`, `/api/subscribe`, `/api/credits/checkout`, `/credits/account/buy` | per-IP | The card endpoints and their session reads: each makes an outbound Stripe call, so they are capped and unknown session ids are negatively cached |
 
 ## Error format
 
@@ -283,9 +283,11 @@ All errors return a JSON body with an `error` string field.
 | `503` | Service unavailable: an upstream did not answer within the tool's deadline or could not be reached (the body names the upstream and the step and carries `attribution: "ours"` with `hint: "our-deadline"` when our own time limit passed, or `attribution: "unknown"` with `hint: "connect-failed"` when the connection failed before any answer; nothing was charged, except a Tempo transfer sent before the call, which is recorded as owed and repaid after on-chain proof), an upstream rate limit or failure (`attribution: "upstream"`), this server's own key, allowance or pacing with a source (`attribution: "ours"`, `hint: "our-key"`, `"our-allowance"` or `"our-pacing"`), or an optional integration that is unconfigured on this instance |
 | `504` | Gateway timeout: the work did not finish in time. The buyer's own payment window ran out before the work could finish and still settle (route-execute, seller-payability, flights), a model or media generation ran past its limit, or a URL the request named did not respond; nothing was charged, except a Tempo transfer sent before the call, which is recorded as owed and repaid after on-chain proof. A data upstream behind a tool that is slow answers `503` |
 
+A `502` or `504` reaches the caller as `503`, with `originalStatus` (`502` or `504`) in the JSON body and the `X-Agent402-Original-Status` header; every other field and header (an error's attribution, a charged failure's `charged`, `retry`, `transaction` and `refundStatusUrl`, the payment receipt) arrives as written. A job (`Prefer: respond-async`) whose run failed with a `502` or `504` records the same: `error.httpStatus` `503` with `error.originalStatus`. Read the `502` and `504` rows by `originalStatus`.
+
 Handlers throw errors with `.statusCode` set; the server maps these to the appropriate HTTP response.
 
-**On x402, every code in the `4xx`/`5xx` rows above cancels settlement**, so none of them charge you. Only a `200` that then settles successfully is billed. The exceptions: a Tempo push transfer over MPP is final when sent, so a call that then fails is recorded as owed and repaid on-chain through the refund ledger; and a few tools charge a `200` that carries a partial result by design and say so in their description. See [[Architecture]] for the ordering. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
+**On x402, every code in the `4xx`/`5xx` rows above cancels settlement**, so none of them charge you. Only a successful answer that then settles is billed. The exceptions: a Tempo push transfer over MPP is final when sent, so a call that then fails is recorded as owed and repaid on-chain through the refund ledger; and a few tools charge a `200` that carries a partial result by design and say so in their description. See [[Architecture]] for the ordering. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
 A paid call sent with `Prefer: respond-async` to a slow route answers `202 Accepted` with a job link instead of the result; nothing is charged on x402 until the answer is ready (see Async jobs).
 

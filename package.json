@@ -1,6 +1,6 @@
 {
   "name": "agent402",
-  "version": "2.28.4",
+  "version": "2.28.5",
   "private": true,
   "description": "Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. Agent402.Tools is the open-source, self-hostable x402 + MCP server: 500+ ready tools and 80+ skill packs on the same rails, a crawled index and router for outside x402 sellers, plus a pay-per-crawl tollbooth. Run free, or charge per call over x402 (USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Arc, Ink, Stellar & Algorand - plus USDG on Robinhood Chain). 11 chains supported.",
   "main": "src/server.js",
@@ -55,8 +55,8 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "dependencies": {
-    "@aws/fiat-extension-for-x402": "1.0.2",
-    "@jimp/core": "^2.3.0",
+    "@aws/fiat-extension-for-x402": "1.0.3",
+    "@jimp/core": "^2.3.1",
     "@modelcontextprotocol/node": "2.1.2",
     "@modelcontextprotocol/server": "2.5.0",
     "@mozilla/readability": "^0.6.0",
@@ -81,33 +81,33 @@
     "docx": "9.16.2",
     "express": "^5.3.0",
     "gpt-tokenizer": "^4.1.2",
-    "jimp": "^2.3.0",
+    "jimp": "^2.3.1",
     "jpeg-js": "^0.4.4",
     "js-sha3": "^0.16.0",
-    "js-yaml": "^5.5.1",
-    "jsdom": "^31.0.1",
+    "js-yaml": "^5.6.0",
+    "jsdom": "^31.3.0",
     "jsqr": "^1.4.0",
     "libpg-query": "18.3.0",
-    "marked": "^18.4.0",
-    "mppx": "0.22.13",
-    "music-metadata": "^12.8.1",
+    "marked": "^18.4.2",
+    "mppx": "0.22.14",
+    "music-metadata": "^12.8.5",
     "ox": "0.14.71",
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.23.1",
-    "playwright": "^1.65.1",
+    "playwright": "^1.66.0",
     "pngjs": "^7.0.0",
-    "posthog-node": "^6.8.3",
+    "posthog-node": "^6.10.0",
     "pptxgenjs": "4.0.1",
     "qrcode": "^1.5.4",
-    "railway": "3.19.0",
+    "railway": "3.23.1",
     "redis": "^6.4.0",
     "stripe": "^23.3.0",
     "tesseract.js": "^7.0.0",
     "turndown": "^7.2.5",
     "undici": "8.14.1",
     "viem": "2.58.10",
-    "write-excel-file": "4.1.1"
+    "write-excel-file": "4.1.17"
   },
   "optionalDependencies": {
     "libheif-js": "1.23.7"
@@ -141,6 +141,9 @@
     },
     "jimp": {
       "zod": "4.6.7"
+    },
+    "write-excel-file": {
+      "minimatch": "11.0.13"
     },
     "ox": "0.14.71"
   },

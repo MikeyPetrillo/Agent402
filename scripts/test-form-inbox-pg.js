@@ -49,6 +49,14 @@ try {
   await a.sweep({ deletionOnly: true });
   const at = await b._store.sweptAt();
   ok(Number.isFinite(at) && at >= t && (await fi.readFormInboxSweepWord({ store: b._store, now: at + 1000 })) === "ok" && (await fi.readFormInboxSweepWord({ store: b._store, now: at + fi.SWEEP_STALE_MS + 1000 })) === "stale", "a sweep in one process marks the store; the other's word reads ok, then stale three periods on");
+  // One submission read by id (the webhook's delivery reads it): the stored
+  // row, null for an id the inbox does not hold (control).
+  {
+    const sub = { id: "0000000001aaaaaaaaaaaa", at: Date.now(), fields: { name: "Ann" }, nt: 1 };
+    await a._store.addSub(again.answer.id, sub);
+    const got = await b._store.getSub(again.answer.id, sub.id);
+    ok(got?.fields?.name === "Ann" && (await b._store.getSub(again.answer.id, "0000000002aaaaaaaaaaaa")) === null, "getSub reads one stored submission by id on the shared store (control: an unknown id is null)");
+  }
 } finally {
   try { await sdb.stateQuery(`DROP SCHEMA IF EXISTS ${sdb.stateDbSchema()} CASCADE`); } catch { /* best effort */ }
   sdb.stopLeases?.();

@@ -1,0 +1,3156 @@
+{
+ "x402Version": 2,
+ "items": [
+  {
+   "resource": "https://seller-a.example/api/tool-1",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "2000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 1: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "currency": "x",
+        "limit": "x"
+       },
+       "method": "GET"
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "currency": {
+            "type": "string",
+            "description": "Fixture field."
+           },
+           "address": {
+            "type": "string",
+            "description": "Fixture field."
+           },
+           "limit": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": []
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T11:19:21.348Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T06:00:52.000Z",
+    "lastProbedAt": "2026-12-14T11:19:21.348Z"
+   }
+  },
+  {
+   "resource": "https://seller-a.example/api/tool-2",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "2000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 2: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "series": "x",
+        "last": "x"
+       },
+       "method": "GET"
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "series": {
+            "type": "string",
+            "description": "Fixture field."
+           },
+           "last": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": []
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T11:19:21.374Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T06:01:38.000Z",
+    "lastProbedAt": "2026-12-14T11:19:21.374Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-3",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3606",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3606",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3606",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 3: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "durationMinutes": 1
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "durationMinutes"
+          ],
+          "properties": {
+           "durationMinutes": {
+            "type": "integer",
+            "enum": [
+             1,
+             2,
+             3,
+             5,
+             10
+            ],
+            "description": "Fixture field."
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T12:19:21.347Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T10:29:48.000Z",
+    "lastProbedAt": "2026-12-14T12:19:21.347Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-4",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3920",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3920",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3920",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 4: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "query": "celo"
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "query"
+          ],
+          "properties": {
+           "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Fixture field."
+           },
+           "type": {
+            "type": "string",
+            "enum": [
+             "top",
+             "latest",
+             "media"
+            ],
+            "default": "top",
+            "description": "Fixture field."
+           },
+           "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Fixture field."
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-12T11:19:21.058Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T10:32:27.000Z",
+    "lastProbedAt": "2026-12-12T11:19:21.058Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-5",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 5: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {
+         "user_name": "x",
+         "follows": "x"
+        }
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "user_name": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "follows": {
+              "description": "Fixture field.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "user_name",
+             "follows"
+            ]
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T14:19:21.511Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T10:32:54.000Z",
+    "lastProbedAt": "2026-12-14T14:19:21.511Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-6",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 6: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "eth_blockNumber",
+        "params": []
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T14:19:21.589Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T11:09:48.000Z",
+    "lastProbedAt": "2026-12-14T14:19:21.589Z"
+   }
+  },
+  {
+   "resource": "https://seller-c.example/api/tool-7",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "16753",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2",
+      "gce": {
+       "machineType": "e2-micro",
+       "seconds": 3600,
+       "spot": false,
+       "vcpu": 0.25,
+       "usdPerHour": 0.00837643,
+       "factor": 2,
+       "computedAtomic": "16753",
+       "minAtomic": "10000",
+       "floorApplied": false
+      }
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "16753",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1",
+      "gce": {
+       "machineType": "e2-micro",
+       "seconds": 3600,
+       "spot": false,
+       "vcpu": 0.25,
+       "usdPerHour": 0.00837643,
+       "factor": 2,
+       "computedAtomic": "16753",
+       "minAtomic": "10000",
+       "floorApplied": false
+      }
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "16753",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1",
+      "gce": {
+       "machineType": "e2-micro",
+       "seconds": 3600,
+       "spot": false,
+       "vcpu": 0.25,
+       "usdPerHour": 0.00837643,
+       "factor": 2,
+       "computedAtomic": "16753",
+       "minAtomic": "10000",
+       "floorApplied": false
+      }
+     }
+    }
+   ],
+   "description": "Fixture listing 7: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "script": "uname -a"
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "properties": {
+           "script": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Fixture field."
+           },
+           "machineType": {
+            "type": "string",
+            "enum": [
+             "e2-micro",
+             "e2-small",
+             "e2-medium",
+             "e2-standard-2",
+             "e2-standard-4",
+             "e2-standard-8"
+            ],
+            "default": "e2-micro",
+            "description": "Fixture field."
+           }
+          },
+          "required": [
+           "script"
+          ]
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T16:19:22.084Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T11:37:33.000Z",
+    "lastProbedAt": "2026-12-14T16:19:22.084Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-8",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 60,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 8: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "model": "openai/gpt-oss-120b",
+        "max_tokens": 1024,
+        "messages": [
+         {
+          "role": "user",
+          "content": "Say hello."
+         }
+        ]
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T16:19:22.204Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T14:45:08.000Z",
+    "lastProbedAt": "2026-12-14T16:19:22.204Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-9",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 9: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {
+         "screen_name": "x"
+        }
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "screen_name": {
+              "description": "Fixture field.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "screen_name"
+            ]
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T21:19:24.231Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T18:04:07.000Z",
+    "lastProbedAt": "2026-12-13T21:19:24.231Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-10",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 10: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {
+         "screen_name": "x"
+        }
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "cursor": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "screen_name": {
+              "description": "Fixture field.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "screen_name"
+            ]
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T21:19:24.310Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T18:20:16.000Z",
+    "lastProbedAt": "2026-12-13T21:19:24.310Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-11",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 11: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {}
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "cursor": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "screen_name": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "rest_id": {
+              "description": "Fixture field.",
+              "type": "integer"
+             }
+            }
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T21:19:24.391Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T18:20:04.000Z",
+    "lastProbedAt": "2026-12-13T21:19:24.391Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-12",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 12: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {}
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "screen_name": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "rest_id": {
+              "description": "Fixture field.",
+              "type": "integer"
+             }
+            }
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T21:19:24.474Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T18:03:58.000Z",
+    "lastProbedAt": "2026-12-13T21:19:24.474Z"
+   }
+  },
+  {
+   "resource": "https://seller-d.example/api/tool-13",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "50000",
+     "asset": "0xceba9300f2b948710d2653dd7b07f33a8b32118c",
+     "payTo": "0x0000000000000000000000000000000000000003",
+     "maxTimeoutSeconds": 86400,
+     "extra": {
+      "name": "USDC",
+      "version": "2",
+      "primaryType": "TransferWithAuthorization"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "50000",
+     "asset": "0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e",
+     "payTo": "0x0000000000000000000000000000000000000003",
+     "maxTimeoutSeconds": 86400,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1",
+      "primaryType": "TransferWithAuthorization"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "50000",
+     "asset": "0xd2ab3c9a02dbbab236bfec45d1d755df4267f771",
+     "payTo": "0x0000000000000000000000000000000000000003",
+     "maxTimeoutSeconds": 86400,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1",
+      "primaryType": "TransferWithAuthorization"
+     }
+    }
+   ],
+   "description": "Fixture listing 13: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "GET",
+       "discoverable": true,
+       "body": {
+        "type": "object",
+        "required": [
+         "serviceID",
+         "amount"
+        ],
+        "properties": {
+         "serviceID": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "serviceCategory": {
+          "type": "string",
+          "enum": [
+           "AIRTIME",
+           "DATA",
+           "ELECTRICITY",
+           "CABLE",
+           "EDUCATION",
+           "INTERNATIONAL"
+          ],
+          "description": "Fixture field."
+         },
+         "amount": {
+          "type": "number",
+          "description": "Fixture field."
+         },
+         "phone": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "billersCode": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "variation_code": {
+          "type": "string",
+          "description": "Fixture field."
+         }
+        }
+       },
+       "queryParams": {
+        "type": "object",
+        "required": [
+         "serviceID",
+         "amount"
+        ],
+        "properties": {
+         "serviceID": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "serviceCategory": {
+          "type": "string",
+          "enum": [
+           "AIRTIME",
+           "DATA",
+           "ELECTRICITY",
+           "CABLE",
+           "EDUCATION",
+           "INTERNATIONAL"
+          ],
+          "description": "Fixture field."
+         },
+         "amount": {
+          "type": "number",
+          "description": "Fixture field."
+         },
+         "phone": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "billersCode": {
+          "type": "string",
+          "description": "Fixture field."
+         },
+         "variation_code": {
+          "type": "string",
+          "description": "Fixture field."
+         }
+        }
+       }
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "body": {
+          "type": "object",
+          "required": [
+           "serviceID",
+           "amount"
+          ],
+          "properties": {
+           "serviceID": {
+            "type": "string"
+           },
+           "serviceCategory": {
+            "type": "string"
+           },
+           "amount": {
+            "type": "number"
+           },
+           "phone": {
+            "type": "string"
+           },
+           "billersCode": {
+            "type": "string"
+           },
+           "variation_code": {
+            "type": "string"
+           }
+          }
+         },
+         "queryParams": {
+          "type": "object",
+          "required": [
+           "serviceID",
+           "amount"
+          ],
+          "properties": {
+           "serviceID": {
+            "type": "string"
+           },
+           "serviceCategory": {
+            "type": "string"
+           },
+           "amount": {
+            "type": "number"
+           },
+           "phone": {
+            "type": "string"
+           },
+           "billersCode": {
+            "type": "string"
+           },
+           "variation_code": {
+            "type": "string"
+           }
+          }
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         }
+        }
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "example": {
+          "ok": true
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T02:19:22.022Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-09T22:33:45.000Z",
+    "lastProbedAt": "2026-12-14T02:19:22.022Z"
+   }
+  },
+  {
+   "resource": "https://seller-e.example/api/tool-14",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "2000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 14: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "league": "x",
+        "date": "x"
+       },
+       "method": "GET"
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "league": {
+            "type": "string",
+            "description": "Fixture field."
+           },
+           "date": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": []
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T04:19:21.392Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T00:01:44.000Z",
+    "lastProbedAt": "2026-12-14T04:19:21.392Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-15",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 15: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "query": "example"
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "query"
+          ],
+          "properties": {
+           "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+           },
+           "type": {
+            "type": "string",
+            "enum": [
+             "post",
+             "community",
+             "comment",
+             "media",
+             "people"
+            ],
+            "default": "post"
+           },
+           "sort": {
+            "type": "string",
+            "enum": [
+             "relevance",
+             "hot",
+             "top",
+             "new",
+             "comments"
+            ],
+            "default": "relevance"
+           },
+           "timeRange": {
+            "type": "string",
+            "enum": [
+             "all",
+             "year",
+             "month",
+             "week",
+             "day",
+             "hour"
+            ],
+            "default": "all"
+           },
+           "after": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "Fixture field."
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T06:19:21.264Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T03:17:18.000Z",
+    "lastProbedAt": "2026-12-14T06:19:21.264Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-16",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 16: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {
+         "tweet_id": "x"
+        }
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "tweet_id": {
+              "description": "Fixture field.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "tweet_id"
+            ]
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T06:19:21.340Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T03:17:56.000Z",
+    "lastProbedAt": "2026-12-14T06:19:21.340Z"
+   }
+  },
+  {
+   "resource": "https://seller-f.example/api/tool-17",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 17: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "employer": "x"
+       },
+       "method": "GET"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "employer": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": [
+           "employer"
+          ]
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T15:19:21.842Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T12:01:49.000Z",
+    "lastProbedAt": "2026-12-14T15:19:21.842Z"
+   }
+  },
+  {
+   "resource": "https://seller-g.example/api/tool-18",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "2000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 18: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "code": "x"
+       },
+       "method": "GET"
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "code": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": [
+           "code"
+          ]
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T16:19:21.906Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T12:01:21.000Z",
+    "lastProbedAt": "2026-12-14T16:19:21.906Z"
+   }
+  },
+  {
+   "resource": "https://seller-h.example/api/tool-19",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "4000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000001",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    }
+   ],
+   "description": "Fixture listing 19: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "queryParams": {
+        "symbol": "AAPL",
+        "type": "stock"
+       },
+       "method": "GET"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET"
+          ]
+         },
+         "queryParams": {
+          "type": "object",
+          "properties": {
+           "symbol": {
+            "type": "string",
+            "description": "Fixture field."
+           },
+           "type": {
+            "type": "string",
+            "description": "Fixture field."
+           }
+          },
+          "required": [
+           "symbol"
+          ]
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ],
+        "additionalProperties": false
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T20:19:21.477Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-10T18:01:33.000Z",
+    "lastProbedAt": "2026-12-13T20:19:21.477Z"
+   }
+  },
+  {
+   "resource": "https://seller-i.example/api/tool-20",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 20: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "GET",
+       "queryParams": {}
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET",
+           "HEAD",
+           "DELETE"
+          ]
+         },
+         "queryParams": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ]
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-13T19:19:21.022Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-11T18:01:27.000Z",
+    "lastProbedAt": "2026-12-13T19:19:21.022Z"
+   }
+  },
+  {
+   "resource": "https://seller-i.example/api/tool-21",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 21: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "GET",
+       "queryParams": {}
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET",
+           "HEAD",
+           "DELETE"
+          ]
+         },
+         "queryParams": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ]
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T07:19:21.246Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-12T06:01:41.000Z",
+    "lastProbedAt": "2026-12-14T07:19:21.246Z"
+   }
+  },
+  {
+   "resource": "https://seller-i.example/api/tool-22",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "10000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000004",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 22: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "GET",
+       "queryParams": {}
+      },
+      "output": {
+       "type": "json",
+       "example": {
+        "ok": true
+       }
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "GET",
+           "HEAD",
+           "DELETE"
+          ]
+         },
+         "queryParams": {
+          "type": "object"
+         }
+        },
+        "required": [
+         "type",
+         "method"
+        ]
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         },
+         "example": {
+          "ok": true
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T07:19:21.271Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-12T06:01:14.000Z",
+    "lastProbedAt": "2026-12-14T07:19:21.271Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-23",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "5000",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 23: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "queryParams": {
+         "tweet_id": "x"
+        }
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "queryParams"
+          ],
+          "properties": {
+           "queryParams": {
+            "additionalProperties": false,
+            "type": "object",
+            "properties": {
+             "cursor": {
+              "description": "Fixture field.",
+              "type": "string"
+             },
+             "tweet_id": {
+              "description": "Fixture field.",
+              "type": "string"
+             }
+            },
+            "required": [
+             "tweet_id"
+            ]
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T11:19:21.497Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-13T11:09:15.000Z",
+    "lastProbedAt": "2026-12-14T11:19:21.497Z"
+   }
+  },
+  {
+   "resource": "https://seller-b.example/api/tool-24",
+   "type": "http",
+   "x402Version": 2,
+   "accepts": [
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3600",
+     "asset": "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "USDC",
+      "version": "2"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3600",
+     "asset": "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether USD",
+      "version": "1"
+     }
+    },
+    {
+     "scheme": "exact",
+     "network": "eip155:42220",
+     "amount": "3600",
+     "asset": "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771",
+     "payTo": "0x0000000000000000000000000000000000000002",
+     "maxTimeoutSeconds": 300,
+     "extra": {
+      "name": "Tether America USD",
+      "version": "1"
+     }
+    }
+   ],
+   "description": "Fixture listing 24: returns a structured answer for the request it is given.",
+   "extensions": {
+    "bazaar": {
+     "info": {
+      "input": {
+       "type": "http",
+       "method": "POST",
+       "bodyType": "json",
+       "body": {
+        "body": {},
+        "maxResults": 1
+       }
+      },
+      "output": {
+       "type": "json"
+      }
+     },
+     "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "input": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "const": "http"
+         },
+         "method": {
+          "type": "string",
+          "enum": [
+           "POST"
+          ]
+         },
+         "bodyType": {
+          "type": "string",
+          "enum": [
+           "json"
+          ]
+         },
+         "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "body",
+           "maxResults"
+          ],
+          "properties": {
+           "body": {
+            "description": "Fixture field.",
+            "type": "object",
+            "properties": {
+             "startUrls": {
+              "type": "array",
+              "description": "Fixture field."
+             },
+             "usernames": {
+              "type": "array",
+              "description": "Fixture field."
+             },
+             "until": {
+              "type": "string",
+              "description": "Fixture field."
+             },
+             "since": {
+              "type": "string",
+              "description": "Fixture field."
+             }
+            },
+            "additionalProperties": false
+           },
+           "maxResults": {
+            "type": "integer",
+            "enum": [
+             1,
+             5,
+             10
+            ],
+            "description": "Fixture field."
+           }
+          }
+         }
+        },
+        "required": [
+         "type",
+         "method",
+         "bodyType",
+         "body"
+        ],
+        "additionalProperties": false
+       },
+       "output": {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "required": [
+       "input"
+      ]
+     }
+    }
+   },
+   "lastUpdated": "2026-12-14T12:19:21.268Z",
+   "metadata": {
+    "firstSettledAt": "2026-12-13T11:56:02.000Z",
+    "lastProbedAt": "2026-12-14T12:19:21.268Z"
+   }
+  }
+ ],
+ "pagination": {
+  "limit": 100,
+  "offset": 0,
+  "total": 24
+ },
+ "disclaimer": "observed settlements, not an endorsement"
+}

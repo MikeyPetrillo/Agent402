@@ -14,9 +14,8 @@
 //   node scripts/test-pricing-margin.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf } from "./lib/spread-safe.js";
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
 // Route PostHog captures to the in-memory test sink BEFORE anything imports
 // posthog.js (the module freezes its mode at import time).
@@ -491,6 +490,18 @@ const SQL_WORST_CASE_BOUND = 0.87;
       const marked = markup == null || leanCost * markup <= leanPrice + 1e-12;
       ok(marked, `onchain-sql-lean: one query plus a settlement at the meter markup within the list price: ${marked ? "PASS" : "FAIL"}`);
       table.push({ tier: "onchain-sql-lean", price: leanPrice, worst: leanCost, model: "1 query (query service)" });
+      // onchain-sql-lean-v2 sends the buyer's query once plus at most
+      // SQL_LEAN_V2_TYPE_READS type reads, held to the same share and markup.
+      const { SQL_LEAN_V2_TYPE_READS } = await import("../src/tools/cdp-kit.js");
+      const lean2Price = priceOf("onchain-sql-lean-v2");
+      const lean2Sends = 1 + SQL_LEAN_V2_TYPE_READS;
+      const lean2Cost = lean2Sends * rate + settle;
+      ok(Number.isInteger(SQL_LEAN_V2_TYPE_READS) && SQL_LEAN_V2_TYPE_READS >= 0 && Number.isFinite(lean2Price) && lean2Price > 0 && lean2Price <= priceOf("onchain-sql-v2"), "onchain-sql-lean-v2: a whole number of type reads and a list price at most onchain-sql-v2's");
+      const lean2InShare = lean2Cost <= MARGIN * lean2Price + 1e-12;
+      ok(lean2InShare, `onchain-sql-lean-v2: ${lean2Sends} queries plus a settlement within the margin share of the list price: ${lean2InShare ? "PASS" : "FAIL"}`);
+      const lean2Marked = markup == null || lean2Cost * markup <= lean2Price + 1e-12;
+      ok(lean2Marked, `onchain-sql-lean-v2: ${lean2Sends} queries plus a settlement at the meter markup within the list price: ${lean2Marked ? "PASS" : "FAIL"}`);
+      table.push({ tier: "onchain-sql-lean-v2", price: lean2Price, worst: lean2Cost, model: `${lean2Sends} queries (query service)` });
     }
   }
 }
@@ -531,6 +542,9 @@ console.log("\n# X data tools: worst-case reads, expansions included, vs price")
         table.push({ tier: t.slug, price: casePrice, worst: c.usd, model: `X reads ${JSON.stringify(c.body)}` });
       }
     }
+    // The reply watch's full-archive search is priced as post reads per item, like the recent search.
+    const { estimateXReadUsd } = await import("../src/tools/x-data-kit.js");
+    ok(estimateXReadUsd("/tweets/search/all", { max_results: 100 }) === estimateXReadUsd("/tweets/search/recent", { max_results: 100 }) && estimateXReadUsd("/tweets/search/all", { max_results: 100 }) > estimateXReadUsd("/tweets/search/all", { max_results: 10 }), "x data: a full-archive search is priced per post it may return, as the recent search is");
   }
 }
 
@@ -722,19 +736,16 @@ console.log("\n# tool_gone — retired-route telemetry");
     "properties are {count, route, replacement} plus the coarse source fields only (no address, wallet or full User-Agent)");
 
   // Integration: a real retired-route hit on a booted server fires the event.
-  const PORT = 3179, B = `http://127.0.0.1:${PORT}`;
-  const proc = spawn(process.execPath, ["src/server.js"], {
-    env: { ...process.env, FREE_MODE: "true", PORT: String(PORT), POSTHOG_TEST_CAPTURE: "1", POSTHOG_PAYWALL_FLUSH_MS: "1000" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let serverLog = "";
-  proc.stdout.on("data", (d) => { serverLog += d; });
-  proc.stderr.on("data", (d) => { serverLog += d; });
+  // On port 0, the port read back from the child's own listening line
+  // (bootServer): a fixed port is answered by whatever else holds it, such as
+  // another checkout's run of this suite, and the events below are then
+  // read from a log that never saw the hits.
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let srv = null;
   try {
-    let up = false;
-    up = await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });
-    ok(up, "free-mode server booted inside the 120 s deadline");
+    srv = await bootServer({ env: { FREE_MODE: "true", POSTHOG_TEST_CAPTURE: "1", POSTHOG_PAYWALL_FLUSH_MS: "1000" }, stores: "pricing-margin-tool-gone" });
+    const B = srv.url;
+    ok(srv.port > 0 && !srv.exited(), `free-mode server booted on its own port (${srv.port})`);
 
     // Retired routes we CAN answer are transparently served (200 + shim
     // markers) and emit NO event — tool_gone is reserved for the teaching
@@ -755,7 +766,7 @@ console.log("\n# tool_gone — retired-route telemetry");
     ok(res410.status === 410, `valueless retired route teaches with a 410 (got ${res410.status})`);
 
     await sleep(1800); // let the rollup flush (1s window) + stdout drain
-    const captured = serverLog.split("\n")
+    const captured = srv.log().split("\n")
       .filter((l) => l.includes("[posthog-test]"))
       .map((l) => { try { return JSON.parse(l.slice(l.indexOf("{"))); } catch { return null; } })
       .filter((e) => e && e.event === "tool_gone");
@@ -777,7 +788,7 @@ console.log("\n# tool_gone — retired-route telemetry");
     const mcpText = await mcpCall.text();
     ok(/retired on 2026-08-25/.test(mcpText) && /business-days/.test(mcpText), `catalog.call on a retired slug names the retirement and the replacement (got ${mcpText.slice(0, 160)})`);
     await sleep(1800);
-    const rows = serverLog.split("\n").filter((l) => l.includes("[posthog-test]"))
+    const rows = srv.log().split("\n").filter((l) => l.includes("[posthog-test]"))
       .map((l) => { try { return JSON.parse(l.slice(l.indexOf("{"))); } catch { return null; } })
       .filter((e) => e && e.event === "tool_gone" && e.properties.route === "/api/workday-count");
     const http = rows.find((e) => e.properties.surface === "http");
@@ -789,7 +800,81 @@ console.log("\n# tool_gone — retired-route telemetry");
   } catch (e) {
     ok(false, `tool_gone integration leg threw: ${e.message}`);
   } finally {
-    proc.kill("SIGKILL");
+    await srv?.stop();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 5x. Batch calls (src/tools/batch-kit.js): a call of many inputs of one tool
+//     is quoted the tool's list price per input, less the batch discount from
+//     its first input count. Every batchable tool the private table prices is
+//     held here at the discount the settings hold (BATCH_DISCOUNT_BPS,
+//     BATCH_DISCOUNT_MIN_ITEMS, BATCH_MAX_ITEMS): at every input count up to
+//     the most a call takes, n inputs at their worst case plus the batch's one
+//     settlement stay at or under the batch's price. A vendor family the table
+//     prices that is not mapped here, or a batchable tool of a priced family
+//     with no worst case here, fails, so a new costed tool is batched only
+//     once it is held. Figures stay in the process: only the slug and
+//     PASS/FAIL print.
+console.log("\n# Batch calls: the discounted batch price vs each batchable tool's worst case");
+{
+  const B = await import("../src/tools/batch-kit.js");
+  const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+  const { vendorRate } = await import("../src/upstream-costs.js");
+  const { CDP_TOOLS, SQL_QUERY_BUDGET } = await import("../src/tools/cdp-kit.js");
+  const { X_DATA_TOOLS, xToolWorstCases } = await import("../src/tools/x-data-kit.js");
+  const { SEARCH_TOOLS, searchWorstCaseUsd } = await import("../src/tools/search.js");
+  const { OFFICIAL_SITE_TOOLS } = await import("../src/tools/official-site-kit.js");
+  const { LLM_CONTEXT_TOOLS } = await import("../src/tools/llm-context-kit.js");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  // The table's vendor families and the tools they price. decisions (judgment)
+  // and google (a model's cache factor) price model-backed tools, which a batch
+  // never runs; direct is a routing threshold, not a cost; exa priced tools
+  // since retired.
+  const SEARCH_FAMILY = [...SEARCH_TOOLS, ...OFFICIAL_SITE_TOOLS, ...LLM_CONTEXT_TOOLS];
+  const FAMILIES = { x: X_DATA_TOOLS, cdp: CDP_TOOLS, search: SEARCH_FAMILY, decisions: null, google: null, direct: null, exa: null };
+  const unmapped = Object.keys(upstreamCosts().vendor || {}).filter((v) => !Object.hasOwn(FAMILIES, v));
+  ok(unmapped.length === 0, `batch: every vendor family the cost table prices is mapped here${unmapped.length ? ` (not mapped: ${unmapped.join(", ")})` : ""}`);
+  // Every kit that reaches the search upstream through search.js is in its family.
+  const searchImporters = readdirSync(new URL("../src/tools/", import.meta.url)).filter((f) => f.endsWith(".js") && /from "\.\/search\.js"/.test(readFileSync(new URL(`../src/tools/${f}`, import.meta.url), "utf8")));
+  ok(searchImporters.sort().join() === "llm-context-kit.js,official-site-kit.js", `batch: the kits that reach the search upstream are the ones mapped here (${searchImporters.join(", ")})`);
+  const sqlRate = vendorRate("cdp", "sqlQuery"), webRequest = searchWorstCaseUsd("search");
+  const settle = upstreamCosts().fees?.settlementPerCall;
+  if (sqlRate == null || webRequest == null || ["postRead", "userRead"].some((k) => upstreamCosts().vendor?.x?.[k] == null) || !Number.isFinite(settle)) {
+    if (process.env.CI && process.env.UPSTREAM_COSTS_OPTIONAL !== "1") ok(false, "batch: the private table has the rows its batchable tools read (required under CI)");
+    else console.log("SKIP - batch margin: the private table lacks a row its batchable tools read");
+  } else {
+    // Worst case of one input, per batchable tool the table prices.
+    const WORST = {
+      "onchain-sql-lean": () => sqlRate,
+      "onchain-sql-lean-v2": () => sqlRate,
+      "llm-context": () => webRequest,
+      ...Object.fromEntries(X_DATA_TOOLS.map((t) => [t.slug, () => maxOf(xToolWorstCases(t.slug).map((c) => c.usd))])),
+    };
+    // The query-service tools that send no query: the table prices none of their calls.
+    const UNPRICED = new Set(["onchain-sql-schema", "onramp-link", "testnet-fund", "wallet-balances"]);
+    const defs = [...X_DATA_TOOLS, ...CDP_TOOLS, ...SEARCH_FAMILY];
+    B.configureBatch({ catalog: Object.fromEntries(defs.map((d) => [d.route, d])), settleFirst: settleFirstSlugs(LLM_GATEWAY_TOOLS) });
+    const batchable = B.eligibleBatchSlugs();
+    ok(batchable.includes("x-tweet") && batchable.includes("onchain-sql-lean") && batchable.includes("llm-context"), "batch: control, the priced families hold batchable tools");
+    ok(!batchable.includes("search") && !batchable.includes("onchain-sql") && !batchable.includes("x-search-recent"), "batch: control, a settled-first, a read-share and a per-request-priced tool are not batchable");
+    ok(SQL_QUERY_BUDGET >= 1, "batch: the query budget is read from the kit");
+    const max = B.batchMaxItems(), first = B.batchDiscountMinItems();
+    ok(first <= max && B.batchDiscountBps() > 0, `batch: the discount applies inside the input bound (from ${first} of ${max} inputs)`);
+    const holds = (slug, unitMicro, worst) => {
+      for (let n = 1; n <= max; n++) if (!(n * worst + settle <= B.batchPriceOf(slug, unitMicro, n, process.env).totalMicro / 1e6 + 1e-12)) return false;
+      return true;
+    };
+    ok(!holds("x-tweet", 10_000, 0.01) && holds("x-tweet", 10_000, 0), "batch: control, an input whose worst case is its list price is caught at the discount, and one that costs nothing is held");
+    for (const slug of batchable) {
+      const def = defs.find((d) => d.slug === slug);
+      const worstFn = WORST[slug];
+      if (!worstFn) { ok(UNPRICED.has(slug), `batch ${slug}: the table prices none of its calls, or its worst case is held here`); continue; }
+      const worst = worstFn();
+      const unitMicro = Math.round(Number(String(def.price).replace(/[^0-9.]/g, "")) * 1e6);
+      const held = Number.isFinite(worst) && worst > 0 && unitMicro > 0 && holds(slug, unitMicro, worst);
+      ok(held, `batch ${slug}: every input count up to ${max}, at the batch discount, keeps the inputs' worst case and one settlement at or under the batch's price: ${held ? "PASS" : "FAIL"}`);
+    }
   }
 }
 
@@ -874,6 +959,19 @@ console.log("\n# summarize - worst-case upstream vs its own price, per failover 
     }
     if (name === "prose") ok(fit.shrunk === false, "summarize: ordinary prose at the full input size is not cut");
   }
+  // Read in parts: every part and the final call, each on every link, together
+  // inside the budget; the final call fitted on the longest summaries a part may
+  // return stays inside what the plan held for it.
+  for (const [name, text] of Object.entries(docs)) {
+    const plan = S.planSummary(text, 500);
+    if (plan.mode !== "parts") continue;
+    const partUsd = (p, n) => maxOf(chain.map((m) => worstCaseUpstreamCost({ ...S.partBody(p, n + 1, plan.parts.length), model: m }, TIERS["v1-chat"], 0).totalUsd));
+    const total = plan.parts.reduce((n, p, i) => n + partUsd(p, i), 0) + plan.reserveUsd;
+    ok(total <= budget + 1e-12 && total + fee < price, `summarize in parts (${name}): every part and the final call on the dearest link, plus one settlement, are under the list price, with the margin`);
+    const fitted = S.fitReduce(plan.parts.map(() => denseText(S.PART_MAX_OUTPUT_TOKENS * 6)), 500, plan.reserveUsd);
+    ok(chain.every((m) => worstCaseUpstreamCost({ ...fitted, model: m }, TIERS["v1-chat"], 0).totalUsd <= plan.reserveUsd + 1e-12), `summarize in parts (${name}): the final call on dense summaries is fitted inside what the plan held`);
+  }
+  ok(S.planSummary(docs.prose, 500).mode === "parts" && S.planSummary(docs.prose, 500).docChars > clipForSummary(docs.prose).clipped.length, "summarize: a full-size prose text is read in parts, further than one call reads");
   // The published example's size of call is far inside the budget on every link.
   const small = S.fitSummaryToPrice("word ".repeat(1500), def.discovery.input.maxWords);
   ok(small.shrunk === false && chain.every((m) => worstCaseUpstreamCost({ ...small.body, model: m }, TIERS["v1-chat"], 0).totalUsd <= budget / 2), "summarize: a page of the published example's size costs at most half the budget on every link, uncut");

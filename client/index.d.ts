@@ -55,6 +55,8 @@ export interface Agent402Options {
   userAgent?: string;
   /** The signer of the EVM wallet this client pays from (a viem account: address and signMessage). Its address is sent as X-Agent402-Wallet on paid calls, with a fresh X-Agent402-Wallet-Proof signed for that host and route, so a seller can quote a returning wallet its price on that call. A Gateway signer that can sign a message is used when omitted. */
   walletSigner?: { address: string; signMessage(args: { message: string }): Promise<string> };
+  /** The network the wallet pays on (a chain name such as "celo", or a CAIP-2 id), sent as X-Agent402-Network on paid calls so the 402 leads with that network's accepts. Defaults to the first network withNetworkPreference set on x402Client. */
+  network?: string | null;
   /** Refuse a TLS chain through a distrusted intermediate CA (default true). */
   tlsDistrust?: boolean;
   /** Resend the SDK's own request once on a connection reset, and with x402Client a paid request with the payment already signed (default true). */
@@ -77,7 +79,7 @@ export interface Agent402Options {
   creditsKey?: string;
   /** Pay the Circle Gateway batched accept where a 402 offers one. */
   gateway?: GatewayOptions | null;
-  /** Ceiling on a response body, enforced before parsing (default 32 MB; null disables). */
+  /** Ceiling on a response body, enforced before parsing (default 96 MB; null disables). */
   maxResponseBytes?: number | null;
   outputValidator?: OutputValidator | null;
   /** Run slow routes as jobs: "auto" (default), true or false. */
@@ -192,6 +194,9 @@ export class Agent402 {
   findWorkflows(task: string, opts?: { k?: number }): Promise<WorkflowMatch[]>;
   getWorkflowPrompt(slug: string, args?: Record<string, unknown>): Promise<{ messages: Array<{ role: string; content: unknown }>; [key: string]: unknown }>;
   topSellers(opts?: { limit?: number; sort?: "usd" | "calls"; include?: "external" | "all" }): Promise<TopSellers>;
+  /** Call a tool. A JSON answer resolves to the parsed JSON; an answer that
+   *  is not JSON (an image, audio, a zip, a CSV) resolves to a BinaryAnswer:
+   *  `await a.call<BinaryAnswer>("qr", { text })`. */
   call<T = any>(slug: string, params?: Record<string, unknown>, opts?: CallOptions): Promise<T>;
   collectJob<T = any>(jobUrl: string, opts?: { timeoutMs?: number; onProgress?: (doc: JobProgress) => void; maxResponseBytes?: number | null }): Promise<T>;
   guardX402Client<C>(client: C): C;
@@ -207,6 +212,29 @@ export class Agent402 {
   static registerBuilderCode(walletAddress: string, opts?: { fetchImpl?: FetchLike }): Promise<{ builderCode: string; walletAddress: string }>;
 }
 export default Agent402;
+
+/** An answer whose body is not JSON, as call() returns it. */
+export class BinaryAnswer {
+  constructor(init?: { contentType?: string; bytes?: Uint8Array; headers?: Headers | Record<string, string> });
+  /** Always true: `if (out.binary)` tells it from a parsed JSON answer. */
+  readonly binary: true;
+  /** The content type without parameters, lower-cased (for example "image/png"). */
+  readonly contentType: string;
+  /** The body, byte for byte. */
+  readonly bytes: Buffer;
+  /** bytes.length. */
+  readonly size: number;
+  /** The answer's headers, names lower-cased. */
+  readonly headers: Record<string, string>;
+  /** The body decoded as UTF-8, for a textual type (text/*, XML, NDJSON, YAML). */
+  readonly text?: string;
+  /** The bytes as base64. */
+  toBase64(): string;
+  /** What JSON.stringify writes: { contentType, encoding: "base64", data, size }, or { contentType, text } for a textual type. */
+  toJSON(): { contentType: string; encoding: "base64"; data: string; size: number } | { contentType: string; text: string };
+}
+/** True for a content type that names a body other than JSON (no content type reads false). */
+export function isNonJsonContentType(contentType: string | null | undefined): boolean;
 
 /** The `code` of each named error, by class name. */
 export const ERROR_CODES: Readonly<{
@@ -315,6 +343,10 @@ export class AsyncJobPendingError extends Agent402Error {
 export const WALLET_HINT_HEADER: "X-Agent402-Wallet";
 /** The request header that proves the named wallet: `<unix seconds>.<signature>`. */
 export const WALLET_PROOF_HEADER: "X-Agent402-Wallet-Proof";
+/** The request header a paid call names its wallet's network in. */
+export const NETWORK_HINT_HEADER: "X-Agent402-Network";
+/** The hint value sent for a chain name or CAIP-2 id, or null when it is not one. */
+export function networkHintValue(network: string): string | null;
 /** The text a wallet signs (EIP-191) to prove it for one host and route at `time` (unix seconds). */
 export function walletProofMessage(args: { host: string; route: string; wallet: string; time: string | number }): string;
 export const DEFAULT_BASE_URL: string;
@@ -408,3 +440,5 @@ export const RECEIPT_SSE_COMMENT: "agent402-receipt";
 export function splitStreamedReceipt(streamed: string | Uint8Array): { body: Uint8Array; receipt: string | null };
 /** Check the receipt line that ends a streamed answer against the bytes streamed before it (reason "no_stream_receipt" when it carries none). */
 export function verifyStreamedReceipt(streamed: string | Uint8Array, opts?: { keys?: ReceiptKey[]; baseUrl?: string; fetchImpl?: FetchLike; request?: { method: string; path: string; body?: unknown } }): Promise<{ valid: boolean; reason: string | null; kid?: string; record?: ReceiptRecord }>;
+/** The default ceiling on a response body, in bytes (96 MB). */
+export declare const DEFAULT_MAX_RESPONSE_BYTES: number;

@@ -188,6 +188,12 @@ try:
     ok(json.loads(by["agent402_search"]["executable"](query="a", limit="999")[1])["returned"] == MAX_ROWS, f"limit is held to {MAX_ROWS} rows")
     ok(by["agent402_search"]["executable"](query="  ")[0] == "failed", "an empty query fails and names the argument")
 
+    from agent402_worker_functions import _Client as _Client_q
+    import base64 as _b64_q
+    q = _Client_q(BASE, None, None, None).call("qr", {"text": "https://agent402.tools", "size": "128"})
+    ok(isinstance(q, dict) and q.get("contentType") == "image/png" and _b64_q.b64decode(q.get("data", ""))[:4] == b"\x89PNG",
+       f"a free call to qr returns the PNG bytes, not text ({str(q)[:60]})")
+
     want = hashlib.sha256(b"hello world").hexdigest()
     if HAVE_GAME:
         ok(_dist_version("game-sdk") == "0.1.5", f"the pinned GAME SDK is the one installed ({_dist_version('game-sdk')})")
@@ -1159,6 +1165,187 @@ try:
         _case_s(_name_s, _fn_s)
 finally:
     _signing_srv.shutdown()
+
+
+# A delivered answer that is not JSON: its bytes as base64 (or its text), never
+# a JSON parse error or bytes decoded as text after it was paid for.
+import base64 as _b64_bin  # noqa: E402
+from agent402_worker_functions import _answer_of  # noqa: E402
+
+
+class _BinResp:
+    def __init__(self, ctype, content):
+        self.headers = {"Content-Type": ctype} if ctype else {}
+        self.content = content
+
+    def json(self):
+        return _json_bin.loads(self.content.decode("utf-8"))
+
+
+import json as _json_bin  # noqa: E402
+_ZIP = bytes([0x50, 0x4B, 0x03, 0x04, 0x14, 0x00, 0xC3, 0x28, 0x9F])
+_z = _answer_of(_BinResp("application/zip", _ZIP))
+ok(_z.get("contentType") == "application/zip" and _z.get("encoding") == "base64" and _b64_bin.b64decode(_z["data"]) == _ZIP and _z.get("size") == len(_ZIP),
+   "a zip answer arrives as its bytes in base64")
+_c = _answer_of(_BinResp("text/csv; charset=utf-8", b"a,b\n1,2\n"))
+ok(_c == {"contentType": "text/csv", "text": "a,b\n1,2\n"}, "a CSV answer is its text")
+ok(_answer_of(_BinResp("application/json", b'{"a": 1}')) == {"a": 1} and _answer_of(_BinResp("", b'{"b": 2}')) == {"b": 2},
+   "a JSON answer, or one with no content type, is the parsed JSON")
+ok(_answer_of(_BinResp("text/plain; charset=utf-8", b'{"t": 1}')) == {"t": 1}, "JSON labeled as text/plain is the parsed JSON")
+
+# A non-JSON answer is read under agent402-client's 96 MB: a declared size past
+# it is refused unread, a streamed body stops being read as it passes it, and
+# an answer under it arrives whole.
+import agent402_worker_functions as _bound_mod  # noqa: E402
+ok(_bound_mod._MAX_ANSWER_BYTES == 96 * 1024 * 1024, "the answer ceiling is agent402-client's 96 MB")
+
+
+class _StreamResp:
+    def __init__(self, ctype, chunk, count, declared=None):
+        self.headers = {"Content-Type": ctype, **({"Content-Length": str(declared)} if declared is not None else {})}
+        self._content_consumed = False
+        self._chunk, self._count, self.pulled, self.closed = chunk, count, 0, False
+
+    def iter_content(self, chunk_size=1):
+        for _ in range(self._count):
+            self.pulled += len(self._chunk)
+            yield self._chunk
+
+    def close(self):
+        self.closed = True
+
+    @property
+    def content(self):
+        # As requests reads it: the whole stream, however long.
+        self._content_consumed = True
+        return b"".join(self.iter_content())
+
+    def json(self):
+        raise ValueError("not JSON")
+
+
+_saved_max = _bound_mod._MAX_ANSWER_BYTES
+_bound_mod._MAX_ANSWER_BYTES = 1000
+try:
+    _endless = _StreamResp("video/mp4", b"x" * 100, 10_000)
+    try:
+        _answer_of(_endless)
+        _e1 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e1 = e
+    ok(_e1 is not None and _e1.code == "RESPONSE_TOO_LARGE" and _endless.pulled <= 1100 and _endless.closed, f"a streamed answer is refused as it passes the ceiling ({_endless.pulled} bytes read)")
+    _declared = _StreamResp("video/mp4", b"x" * 10, 1, declared=1001)
+    try:
+        _answer_of(_declared)
+        _e2 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e2 = e
+    ok(_e2 is not None and _declared.pulled == 0, "an answer declared past the ceiling is refused unread")
+    _under = _answer_of(_StreamResp("application/zip", b"z" * 100, 9))
+    ok(_under.get("size") == 900 and _b64_bin.b64decode(_under["data"]) == b"z" * 900, "control: a streamed answer under the ceiling arrives whole")
+    try:
+        _answer_of(_BinResp("application/zip", b"q" * 1001))
+        _e3 = None
+    except _bound_mod.ResponseTooLarge as e:
+        _e3 = e
+    ok(_e3 is not None, "a read body past the ceiling is refused too")
+    # A JSON answer, or one with no content type, is read under the same
+    # ceiling, and so is a discovery read.
+    for _ct in ("application/json", ""):
+        _jendless = _StreamResp(_ct, b"1" * 100, 10_000)
+        try:
+            _answer_of(_jendless)
+            _ej = None
+        except _bound_mod.ResponseTooLarge as e:
+            _ej = e
+        ok(_ej is not None and _jendless.pulled <= 1100 and _jendless.closed, f"a streamed {_ct or 'untyped'} answer is refused as it passes the ceiling ({_jendless.pulled} bytes read)")
+    _jdeclared = _StreamResp("application/json", b"1" * 10, 1, declared=1001)
+    try:
+        _answer_of(_jdeclared)
+        _ejd = None
+    except _bound_mod.ResponseTooLarge as e:
+        _ejd = e
+    ok(_ejd is not None and _jdeclared.pulled == 0, "a JSON answer declared past the ceiling is refused unread")
+    ok(_answer_of(_StreamResp("application/json", b'{"n": 1}', 1)) == {"n": 1}, "control: a streamed JSON answer under the ceiling is the parsed JSON")
+
+    class _OkStream(_StreamResp):
+        ok = True
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+    _seen = {}
+    _saved_get = _bound_mod.requests.get
+
+    def _fake_get(url, **kw):
+        _seen.update(kw)
+        _seen["resp"] = _OkStream("application/json", b"1" * 100, 10_000)
+        return _seen["resp"]
+
+    _bound_mod.requests.get = _fake_get
+    try:
+        try:
+            _bound_mod._Client("http://127.0.0.1:9", None, None, None).get("/api/find", {"q": "x"})
+            _eg = None
+        except _bound_mod.ResponseTooLarge as e:
+            _eg = e
+        ok(_eg is not None and _seen.get("stream") is True and _seen["resp"].pulled <= 1100, f"a discovery read is streamed and refused as it passes the ceiling ({_seen['resp'].pulled} bytes read)")
+    finally:
+        _bound_mod.requests.get = _saved_get
+
+    # A failed answer (a busy server's 503) is read under the same ceiling for
+    # what it says: past it, the error names the status and nothing is read
+    # whole; under it, the error carries the body's `error`.
+    class _Failed(_StreamResp):
+        ok, status_code = False, 503
+
+        # As requests reads them: json() and text read the whole stream.
+        def json(self):
+            return json.loads(self.content)
+
+        @property
+        def text(self):
+            return self.content.decode("utf-8", "replace")
+
+    def _fail_get(body):
+        def get(url, **kw):
+            _seen["resp"] = body
+            return body
+        return get
+
+    for _body, _want, _label in (
+        (_Failed("application/json", b"x" * 100, 10_000), "GET /api/find answered HTTP 503", "an endless failed body is cut at the ceiling"),
+        (_Failed("application/json", b'{"error": "The server is busy"}', 1), "GET /api/find answered HTTP 503: The server is busy", "control: a failed body inside the ceiling is read for its error"),
+    ):
+        _bound_mod.requests.get = _fail_get(_body)
+        try:
+            try:
+                _bound_mod._Client("http://127.0.0.1:9", None, None, None).get("/api/find", {"q": "x"})
+                _ef = None
+            except RuntimeError as e:
+                _ef = e
+            ok(_ef is not None and not isinstance(_ef, _bound_mod.ResponseTooLarge) and str(_ef) == _want and _body.pulled <= 1100,
+               f"{_label} ({_body.pulled} bytes read; {_ef})")
+        finally:
+            _bound_mod.requests.get = _saved_get
+    # A seller's 402 is read for its offer under the same ceiling: an endless
+    # one names no offer and is not read whole; a small one still does.
+    class _Stream402(_StreamResp):
+        ok, status_code = False, 402
+
+        # As requests reads them: json() reads the whole stream.
+        def json(self):
+            return json.loads(self.content)
+
+    _big402 = _Stream402("application/json", b"x" * 100, 10_000)
+    _env402 = _bound_mod._read_402(_big402)
+    ok(_env402 == (None, None) and _big402.pulled <= 1100, f"an endless 402 is read to the ceiling only and names no offer ({_big402.pulled} bytes read)")
+    _small402 = _Stream402("application/json", json.dumps({"x402Version": 1, "accepts": [{"scheme": "exact", "network": "base"}]}).encode(), 1)
+    _env_small = _bound_mod._read_402(_small402)
+    ok(_env_small[0] is not None and _env_small[1] == 1, f"control: a small 402 inside the ceiling names its offer ({_env_small[1]})")
+finally:
+    _bound_mod._MAX_ANSWER_BYTES = _saved_max
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

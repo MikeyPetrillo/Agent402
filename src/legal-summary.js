@@ -41,14 +41,14 @@ export function legalJumpList(bodyHtml) {
 }
 
 export const LEGAL_SUMMARY_CSS = `
-.lg-summary{border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);padding:18px 22px;margin:0 0 18px}
-.lg-summary .lg-summary-h{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.2;letter-spacing:0;margin:0 0 8px;color:var(--ink)}
+.lg-summary{border:1px solid var(--hairline);border-left:3px solid var(--accent);border-radius:var(--radius);background:var(--card);padding:var(--sp-4h) var(--sp-5);margin:0 0 var(--sp-4h)}
+.lg-summary .lg-summary-h{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.2;letter-spacing:0;margin:0 0 var(--sp-2);color:var(--ink)}
 .lg-summary p{font-size:var(--fs-prose);line-height:1.6;color:var(--ink);margin:0}
 .lg-summary a{color:var(--accent)}
-.lg-toc{margin:0 0 32px}
-.lg-toc-h{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 8px}
-.lg-toc ol{margin:0;padding:0 0 0 22px;columns:2;column-gap:28px}
-.lg-toc li{font-size:var(--fs-md);line-height:1.5;margin:0 0 6px;break-inside:avoid;color:var(--muted)}
+.lg-toc{margin:0 0 var(--sp-6)}
+.lg-toc-h{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-2)}
+.lg-toc ol{margin:0;padding:0 0 0 var(--sp-5);columns:2;column-gap:var(--sp-6)}
+.lg-toc li{font-size:var(--fs-md);line-height:1.5;margin:0 0 var(--sp-1);break-inside:avoid;color:var(--muted)}
 .lg-toc a{color:var(--accent);text-decoration:none}
 .lg-toc a:hover{text-decoration:underline}
 @media(max-width:600px){.lg-toc ol{columns:1}}

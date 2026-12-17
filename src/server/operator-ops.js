@@ -51,6 +51,7 @@ import { priceUsdOf } from "../price-usd.js";
 import { publicNetworks } from "../public-networks.js";
 import { quoteWarmerStatus } from "../tools/databento.js";
 import { receiptStoreCounts } from "../receipt-store.js";
+import { largeAnswerCounts } from "../idempotency-large.js";
 import { svmStructureStatus } from "../svm-structure-check.js";
 import { offerSigningCounts } from "../offer-signing.js";
 import { recentSlowPaidCalls, slowPaidMsFromEnv, slowPaidVerdict } from "../slow-paid-calls.js";
@@ -135,7 +136,7 @@ function servingHealth() {
   pushAll(reasons, shedWords.reasons);
   const paidRoutes = routeTimings({ top: 200, minSamples: 5 }).filter((r) => Object.prototype.hasOwnProperty.call(CATALOG, r.route)).sort((a, b) => b.count - a.count).slice(0, 10)
     .map((r) => ({ route: r.route, count: r.count, p95Ms: r.totalMs.p95, computeP95Ms: r.computeMs.p95 }));
-  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
+  return { status: reasons.length ? "degraded" : "ok", reasons, info: shedWords.info, thresholds: SERVING, loop: { p99LastMinuteMs: loop.lastMinute?.p99 ?? null, maxLastMinuteMs: loop.lastMinute?.max ?? null, stalls1h: stalls.count, maxStall1hMs: stalls.maxMs }, responses1h: counts, shed, paidRoutes, stallCulprits: counted.culprits, stallCause: counted.cause, stallCauses: counted.causes, longStallCause: longStall.cause, slowPaid, recentStalls: recentStalls(), recentSlowPaid: recentSlowPaidCalls() };
 }
 // The shed counter is cumulative since boot; reset hourly so "shed in the last
 // hour" means that.
@@ -170,8 +171,9 @@ app.get("/__operator/perf.json", (req, res) => {
     // the Solana facilitator split's health (null when it is not configured);
     // the Solana structure check's mode and counts;
     // the offer signer's cache hits, signatures, skips, failures
-    // and cache size (counts only, never a key).
-    receiptStore: receiptStoreCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
+    // and cache size (counts only, never a key); the large-answer replay
+    // store's kept, read, refused, busy and missing counts and its bytes.
+    receiptStore: receiptStoreCounts(), largeAnswers: largeAnswerCounts(), reputation: reputationStatus(), solanaFacilitatorSplit: svmSplitStatus(), svmStructure: svmStructureStatus(), offerSigning: offerSigningCounts(),
     routes: routeTimings({ top: Math.min(200, parseInt(req.query.top, 10) || 40), minSamples: Math.max(1, parseInt(req.query.min, 10) || 5) }) });
 });
 // One short CPU-profile window on demand (stall attribution without the

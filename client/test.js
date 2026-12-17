@@ -47,7 +47,21 @@ const advisoryWarnings = [];
 // The poll is sent with redirect "manual"; a same-origin hop is followed by
 // hand, a hop to another host is refused before it is fetched.
 {
-  const { awaitJob, AsyncJobPendingError } = await import("./async-job.js");
+  const { awaitJob, AsyncJobPendingError, responseFromJob } = await import("./async-job.js");
+  // A failed job reads as the same call answered synchronously through the CDN:
+  // a 502 or 504 is 503 with originalStatus (src/cdn-status-remap.js).
+  {
+    const cur = responseFromJob({ state: "failed", error: { httpStatus: 503, originalStatus: 502, headers: { "x-agent402-original-status": "502" }, body: { error: "upstream down", originalStatus: 502 } } });
+    const old = responseFromJob({ state: "failed", error: { httpStatus: 504, message: "The run did not finish in time." } });
+    const none = responseFromJob({ state: "failed", message: "The job failed." });
+    const busy = responseFromJob({ state: "failed", error: { httpStatus: 503, body: { error: "busy" } } });
+    const refused = responseFromJob({ state: "failed", error: { httpStatus: 402, body: { error: "pay" } } });
+    const curJ = await cur.json(), oldJ = await old.json(), noneJ = await none.json(), busyJ = await busy.json();
+    ok(cur.status === 503 && cur.headers.get("x-agent402-original-status") === "502" && curJ.originalStatus === 502 && curJ.error === "upstream down", "a job recorded as 503 with originalStatus 502 is rebuilt as that 503");
+    ok(old.status === 503 && old.headers.get("x-agent402-original-status") === "504" && oldJ.originalStatus === 504 && /did not finish/.test(oldJ.error), "an older record of a 504 is rebuilt as 503 with originalStatus 504");
+    ok(none.status === 503 && noneJ.originalStatus === 502, "a failed job with no status reads as 503 with originalStatus 502");
+    ok(busy.status === 503 && !busy.headers.get("x-agent402-original-status") && busyJ.originalStatus === undefined && refused.status === 402, "a plain 503 and a 402 are rebuilt as they were");
+  }
   const BASE = "https://srv.example";
   const job202 = () => new Response(JSON.stringify({ statusUrl: "/api/jobs/j1", status: "working" }), { status: 202, headers: { "retry-after": "1" } });
   const done = () => new Response(JSON.stringify({ state: "succeeded", result: { httpStatus: 200, body: { ok: 1 } } }), { status: 200 });
@@ -1965,6 +1979,55 @@ const fakeRouter = () => {
   }
 }
 
+// Offline: an answer that is not JSON (an image, a zip, a CSV) comes back as
+// a BinaryAnswer holding its bytes and content type, on the paid path, where
+// the payment has already settled; a JSON answer is parsed as it always was.
+{
+  const { BinaryAnswer, isNonJsonContentType, ResponseTooLargeError } = await import("./index.js");
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0xfe, 0x80]);
+  const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x28, 0x9f]);
+  const catalogFetch = async () => new Response(JSON.stringify({ endpoints: [{ slug: "paid-bin", method: "POST", path: "/api/paid-bin", computePayable: false, price: "$0.01" }] }), { status: 200, headers: { "content-type": "application/json" } });
+  const mkPaid = (answer, extra = {}) => new Agent402({ baseUrl: "https://bin.example", cache: false, maxPerCallUsd: "off", ...extra, fetchImpl: catalogFetch, fetch: async () => answer() });
+  {
+    const c = mkPaid(() => new Response(PNG, { status: 200, headers: { "content-type": "image/png", "payment-response": "e30=" } }));
+    const out = await c.call("paid-bin", { text: "hi" });
+    ok(out instanceof BinaryAnswer && out.binary === true, "a paid image answer is a BinaryAnswer, not a JSON parse error");
+    ok(out.contentType === "image/png" && out.size === PNG.length && Buffer.compare(out.bytes, PNG) === 0, "its bytes and content type arrive intact");
+    ok(out.headers["payment-response"] === "e30=" && out.text === undefined && out.toBase64() === PNG.toString("base64"), "it keeps the answer's headers, has no text for an image, and gives base64");
+    const j = JSON.parse(JSON.stringify(out));
+    ok(j.contentType === "image/png" && j.encoding === "base64" && j.data === PNG.toString("base64") && j.size === PNG.length && !("bytes" in j), "JSON.stringify writes the job envelope, never a byte array");
+  }
+  {
+    const c = mkPaid(() => new Response(ZIP, { status: 200, headers: { "content-type": "application/zip" } }));
+    const out = await c.call("paid-bin", {});
+    ok(out.binary && out.contentType === "application/zip" && Buffer.compare(out.bytes, ZIP) === 0, "a zip answer keeps every byte");
+  }
+  {
+    const c = mkPaid(() => new Response("a,b\n1,2\n", { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } }));
+    const out = await c.call("paid-bin", {});
+    ok(out.binary && out.contentType === "text/csv" && out.text === "a,b\n1,2\n", "a CSV answer carries its text beside its bytes");
+  }
+  {
+    const c = mkPaid(() => new Response(JSON.stringify({ a: 1, list: [2, 3] }), { status: 200, headers: { "content-type": "application/json; charset=utf-8" } }));
+    const out = await c.call("paid-bin", {});
+    ok(!(out instanceof BinaryAnswer) && out.a === 1 && out.list.length === 2, "a JSON answer is still the parsed object");
+    // A string body gets text/plain from Response itself: bytes carry no type.
+    const noType = mkPaid(() => new Response(new TextEncoder().encode(JSON.stringify({ b: 2 })), { status: 200, headers: {} }));
+    const out2 = await noType.call("paid-bin", {});
+    ok(out2.b === 2, "an answer with no content type is still read as JSON");
+    const asText = mkPaid(() => new Response(JSON.stringify({ c: 3 }), { status: 200, headers: { "content-type": "text/plain;charset=UTF-8" } }));
+    const out3 = await asText.call("paid-bin", {});
+    ok(!(out3 instanceof BinaryAnswer) && out3.c === 3, "JSON labeled as text/plain is still the parsed object");
+  }
+  {
+    const c = mkPaid(() => new Response(Buffer.alloc(4096, 7), { status: 200, headers: { "content-type": "audio/mpeg" } }), { maxResponseBytes: 1024 });
+    let err = null;
+    try { await c.call("paid-bin", {}); } catch (e) { err = e; }
+    ok(err instanceof ResponseTooLargeError && err.paid === true, `a binary answer over maxResponseBytes is refused, marked paid (${err && err.message})`);
+  }
+  ok(isNonJsonContentType("image/png") && isNonJsonContentType("text/csv") && !isNonJsonContentType("application/problem+json") && !isNonJsonContentType("") && !isNonJsonContentType(null), "isNonJsonContentType reads JSON, +json and no type as JSON");
+}
+
 // Offline: a wallet-only tool called with no way to pay throws a typed
 // WalletRequiredError (code WALLET_REQUIRED) whose message names both wires,
 // x402 and MPP, so an agent can branch on it without reading the text.
@@ -2097,6 +2160,38 @@ const fakeRouter = () => {
   ok(typedOnly.walletAddress === null, "a Gateway signer that cannot sign a message names no wallet");
 }
 
+// Offline: the wallet's network rides paid calls as X-Agent402-Network (the
+// server's tailored 402 leads with it). Never on a free read; the option, else
+// the first network withNetworkPreference set on the x402Client; a value that
+// is not a chain name or a CAIP-2 id is never sent.
+{
+  const { NETWORK_HINT_HEADER, networkHintValue, withNetworkPreference: prefer } = await import("./index.js");
+  const seen = [];
+  const grab = async (url, init) => { seen.push(init?.headers?.[NETWORK_HINT_HEADER] ?? null); return { ok: true, status: 200, json: async () => ({ endpoints: [] }), headers: new Headers() }; };
+  const cheap = () => new Map([["cheap", { method: "POST", path: "/api/cheap", computePayable: false, price: "$0.01" }]]);
+  ok(NETWORK_HINT_HEADER === "X-Agent402-Network", "the hint header's name");
+  ok(networkHintValue("Celo") === "celo" && networkHintValue("eip155:42220") === "eip155:42220" && networkHintValue(" solana ") === "solana", "a chain name is sent lowercase, a CAIP-2 id as given");
+  ok(["", "x".repeat(81), "base,celo", "base; q=1", "<x>", 7, null].every((v) => networkHintValue(v) === null), "a value that is not a chain name or an id is never sent");
+  const c = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab, network: "Celo" });
+  await c._loadCatalog();
+  ok(seen.length >= 1 && seen.every((v) => v === null), "a free read carries no network hint");
+  seen.length = 0;
+  c._catalog = cheap();
+  await c.call("cheap");
+  ok(seen.length >= 1 && seen.every((v) => v === "celo"), `every request of the paid call names the network (${JSON.stringify(seen)})`);
+  seen.length = 0;
+  const x402 = prefer({ createPaymentPayload: async (pr) => pr, registerPolicy() { return this; }, onBeforePaymentCreation() { return this; }, onAfterPaymentCreation() { return this; } }, ["ink", "base"]);
+  const viaPref = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab, x402Client: x402 });
+  viaPref._catalog = cheap();
+  await viaPref.call("cheap").catch(() => {});
+  ok(viaPref.networkHint === "ink" && seen.some((v) => v === "ink"), `withNetworkPreference's first network is the hint (${JSON.stringify(seen)})`);
+  seen.length = 0;
+  const none = new Agent402({ baseUrl: "https://seller.example", cache: false, fetch: grab, fetchImpl: grab });
+  none._catalog = cheap();
+  await none.call("cheap");
+  ok(none.networkHint === null && seen.every((v) => v === null), "with no network named the paid call carries no hint");
+}
+
 // Offline: a slow route (async.recommended on its /api/pricing row) is sent
 // with Prefer: respond-async and collected from its job link: 202, then
 // polling that honors Retry-After, then the route's 200 with its receipt
@@ -2166,7 +2261,7 @@ const fakeRouter = () => {
     ok(seen.prefer[0]?.[1] === null, "respondAsync: false never asks for a job");
     jobFail = true; jobPlan = ["succeeded"];
     let e = null; try { await c.call("slow", { prompt: "y" }); } catch (x) { e = x; }
-    ok(e && e.status === 502 && /upstream down/.test(e.message) && e.paid === "unknown" && c.spendingSummary().dailyUsd === 0.51 && c.spendingSummary().heldUsd === 0.5, `a failed job is a failed call; its amount is held, not settled, since the payment fetch may have sent a payment (${e?.status} ${e?.paid} ${c.spendingSummary().heldUsd})`);
+    ok(e && e.status === 503 && /upstream down/.test(e.message) && e.paid === "unknown" && c.spendingSummary().dailyUsd === 0.51 && c.spendingSummary().heldUsd === 0.5, `a failed job (a 502, read as 503 as through the CDN) is a failed call; its amount is held, not settled, since the payment fetch may have sent a payment (${e?.status} ${e?.paid} ${c.spendingSummary().heldUsd})`);
     jobFail = false; jobPlan = ["running"];
     e = null; try { await c.call("slow", { prompt: "z" }, { asyncTimeoutMs: 4500 }); } catch (x) { e = x; }
     ok(e instanceof AsyncJobPendingError && e.jobUrl === `${base}/api/jobs/${"ab".repeat(24)}` && e.mayBeCharged === true, `a job past the timeout throws AsyncJobPendingError with its link (${e?.name})`);
@@ -2721,6 +2816,11 @@ try {
   const hashRow = routed.results.find((row) => row.slug === "hash" || row.seller === "self");
   ok(!!hashRow, `route() ranks the local hash tool (${JSON.stringify(routed.results.map((row) => row.slug))})`);
   if (hashRow?.executeVia) ok(typeof hashRow.executeVia.tool === "string", "a row's executeVia names a tool");
+
+  // 11. A tool that answers bytes (qr, a PNG) comes back as a BinaryAnswer
+  // through the proof-of-work path, never a JSON parse error.
+  const qr = await a.call("qr", { text: "https://agent402.tools", size: "128" }, { cache: false });
+  ok(qr?.binary === true && qr.contentType === "image/png" && qr.bytes.subarray(0, 4).toString("hex") === "89504e47", `call("qr") returns the PNG bytes (got ${qr?.contentType} ${qr?.size} bytes)`);
 
   console.log(`\n${pass} passed`);
   proc.kill("SIGKILL");

@@ -110,6 +110,9 @@ function servedCallWriter({ bumpCounter, bumpTool, bumpPaidTool, bumpHeartbeatTo
       method === "pow" ? "viaProofOfWork"
         : method === "heartbeat" ? "viaHeartbeat"
         : method === "credits" ? "viaCredits"
+          // A call a starter balance paid (src/credits-starter.js): promotional
+          // credit, never revenue and never viaCredits.
+          : method === "starter" ? "viaStarterCredit"
           : method === "trial" ? "viaTrial"
             // A FREE_MODE self-host serves with no payment gate at all.
             : method === "free" ? "viaFreeMode"
@@ -145,7 +148,7 @@ function servedCallWriter({ bumpCounter, bumpTool, bumpPaidTool, bumpHeartbeatTo
     // totals are written together or not at all, so they cannot drift apart.
     bumpDaily.run(
       today(),
-      method === "pow" ? "pow" : method === "heartbeat" ? "heartbeat" : method === "trial" ? "trial" : method === "free" ? "free" : "usdc"
+      method === "pow" ? "pow" : method === "heartbeat" ? "heartbeat" : method === "trial" ? "trial" : method === "free" ? "free" : method === "starter" ? "starter" : "usdc"
     );
     setMetaIfAbsent.run("firstServed", String(Date.now()));
   };
@@ -931,7 +934,7 @@ export function dbHealthy() {
 // What the recent-calls feed says a call was paid with. Every non-sale class
 // is named, so a free path is never shown as a USDC purchase.
 function paidWithLabel(method) {
-  return method === "pow" ? "proof-of-work" : method === "heartbeat" ? "heartbeat" : method === "free" ? "free (no payment gate)" : method === "trial" ? "trial" : method === "credits" ? "credits" : "usdc";
+  return method === "pow" ? "proof-of-work" : method === "heartbeat" ? "heartbeat" : method === "free" ? "free (no payment gate)" : method === "trial" ? "trial" : method === "credits" ? "credits" : method === "starter" ? "starter credit (promotional)" : "usdc";
 }
 
 export function getStats({ wallet, walletName, network, toolCount, baseUrl, prices }) {

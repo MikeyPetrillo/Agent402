@@ -1,6 +1,6 @@
 # Sessions and Channels (one payment, many calls)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]].
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]].
 
 This page maps every way one payment can cover many calls, and every way a
 call can be charged up to a ceiling and settle what it used. Each option names
@@ -9,8 +9,8 @@ offered only when the operator turns them on; whether one is on right now is
 machine-readable on `/api/rails` and in each 402's `accepts`.
 
 The rule every x402 option on this page keeps (exact, upto, Gateway batched
-and batch-settlement), and credits too: an x402 call is charged only on its
-final 200. A 4xx or 5xx is never settled, an x402 buyer who hangs up before the
+and batch-settlement), and credits too: an x402 call is charged only on a
+successful answer (a status below 400). A 4xx or 5xx is never settled, an x402 buyer who hangs up before the
 answer is not charged on x402 while the run holds a hang-up forgiveness ticket,
 and nothing is debited before the handler has answered. (A Tempo push transfer
 is the one exception: it is on chain before the call runs, so a failed call on
@@ -27,7 +27,7 @@ it is recorded as owed and repaid.) Some calls are paid before they run; a faile
 | Charge up to a ceiling on speech, transcription and embeddings | x402 `upto` (and `batch-settlement`) with the work meter | off by default (`METERED_MEDIA`), below |
 | Pay per call over MPP | MPP `charge` intent (evm, Tempo, card) | on where configured |
 | Recurring monitors over MPP | MPP Tempo `subscription` intent | on where configured |
-| Prepaid balance (card or another checkout method) | credits (hold at authorize, debit on a final 200) | sales off |
+| Prepaid balance (card or another checkout method) | credits (hold at authorize, debit on a successful answer) | sales off |
 
 ## Channels: x402 `batch-settlement`
 

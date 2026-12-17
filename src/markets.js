@@ -64,59 +64,55 @@ export function marketsPage(baseUrl, catalog) {
   })) };
 
   const extraCss = `
-.mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
-/* A group whose count leaves one card alone on a row of three takes four across instead. */
-.mk-grid.mk-4{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
-.mk-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:16px 18px;text-decoration:none;color:var(--ink);border-radius:var(--radius);}
 .mk-card:hover{border-color:var(--accent)}
-.mk-card .mk-name{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin:0 0 6px;display:flex;justify-content:space-between;gap:10px}
+.mk-card .mk-name{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin:0 0 var(--sp-1);display:flex;justify-content:space-between;gap:var(--sp-2)}
 .mk-card .mk-name>span:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mk-card .mk-name .mk-price{flex-shrink:0}
 .mk-card .mk-price{color:var(--accent);font-weight:700;white-space:nowrap}
 .mk-card p{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:0}
-.mk-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:34px;align-items:start}
+.mk-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--sp-6);align-items:start}
 @media (max-width:900px){.mk-hero{grid-template-columns:minmax(0,1fr)}}
 `;
 
   // A card shows the tool's one line (toolLine, src/pages.js): a whole
   // sentence, never a cut.
   const cardsHtml = (g) => g.slugs.map((s) => bySlug.get(s)).filter(Boolean).map((t) => `
-      <a class="mk-card" href="/tools/${esc(t.slug)}">
+      <a class="mk-card ml-card" href="/tools/${esc(t.slug)}">
         <div class="mk-name"><span>${esc(t.slug)}</span><span class="mk-price">${esc(t.price)}</span></div>
         <p>${esc(toolLine(t))}</p>
       </a>`).join("");
   const groupsHtml = GROUPS.map((g) => `
-<section id="${g.id}" style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 14px;color:var(--ink);">${esc(g.h)}</h2>
-  <div class="mk-grid${g.slugs.filter((x) => bySlug.has(x)).length % 3 === 1 ? " mk-4" : ""}">${cardsHtml(g)}</div>
+<section id="${g.id}" style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 var(--sp-3h);color:var(--ink);">${esc(g.h)}</h2>
+  <div class="mk-grid ml-grid">${cardsHtml(g)}</div>
 </section>`).join("");
 
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <div class="mk-hero">
       <div>
         <h1 class="ml-h1-display">Crypto market data</h1>
-        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 18px;">${esc(hero?.name || "Market pulse")} returns breadth, volume, open interest, funding extremes, the day's gainers and losers and BTC and ETH at a glance, in one request at ${esc(hero?.price || "")}. ${tools.length - 1} more calls below cover perps, indicators, DeFi and stablecoins at ${esc(fmtUsd(lo))} to ${esc(fmtUsd(hi))} each.</p>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 22px;">Pay per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a> from any wallet. ${esc(failedCallFootnote())}</p>
-        <div style="display:flex;gap:11px;flex-wrap:wrap;">
+        <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-4h);">${esc(hero?.name || "Market pulse")} returns breadth, volume, open interest, funding extremes, the day's gainers and losers and BTC and ETH at a glance, in one request at ${esc(hero?.price || "")}. ${tools.length - 1} more calls below cover perps, indicators, DeFi and stablecoins at ${esc(fmtUsd(lo))} to ${esc(fmtUsd(hi))} each.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-5);">Pay per request in USDC over <a href="/what-is-x402" style="color:var(--ink);">x402</a> or <a href="/what-is-mpp" style="color:var(--ink);">MPP</a> from any wallet. ${esc(failedCallFootnote())}</p>
+        <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
           <a class="btn btn-secondary" href="/tools/${esc(MARKETS_HERO_SLUG)}">Docs + sample output</a>
         </div>
       </div>
       <div>
         ${codeBlock(curl, { name: "the call", style: "margin:0" })}
-        <p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;line-height:1.6;">Sources are public venue and aggregator feeds; a reading can come from a shared cache up to ${MAX_CACHE_MIN} minutes old.</p>
+        <p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 0;line-height:1.6;">Sources are public venue and aggregator feeds; a reading can come from a shared cache up to ${MAX_CACHE_MIN} minutes old.</p>
       </div>
     </div>
   </div>
 </header>
 ${groupsHtml}
-<section style="max-width:1180px;margin:0 auto;padding:48px 30px 56px;">
-  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:40px 40px;border-radius:var(--radius);">
-    <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 12px;color:var(--on-panel);">Wire it into an agent.</h2>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 22px;max-width:640px;">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
-    <div style="display:flex;gap:11px;flex-wrap:wrap;">
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);">
+  <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);border-radius:var(--radius);">
+    <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.05;letter-spacing:-.025em;margin:0 0 var(--sp-3);color:var(--on-panel);">Wire it into an agent.</h2>
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Add the hosted MCP connector and these calls appear as tools, or call the routes directly with an x402 client.</p>
+    <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
       <a class="btn btn-primary" href="/start">Add to your agent →</a>
       <a class="btn btn-secondary on-panel" href="/tools/category/crypto">Every crypto tool</a>
     </div>

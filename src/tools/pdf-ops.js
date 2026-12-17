@@ -4,7 +4,7 @@
 // the bytes to the worker, which runs one of these per job.
 import { loadPdfLib } from "./lazy-deps.js";
 import { PDF_ANSWER_MAX_BYTES, assertAnswerBytes } from "./answer-cap.js";
-import { assertDeclaredWithinPixelCap, MAX_SRC_PIXELS } from "./image-ops.js";
+import { assertDeclaredWithinPixelCap, declaredDimensions, MAX_SRC_PIXELS } from "./image-ops.js";
 import { pngPicture } from "./image-headers.js";
 
 export function bad(message, statusCode = 400) {
@@ -94,7 +94,35 @@ async function rotatePdf(buffer, deg, spec) {
   const bytes = await doc.save();
   return { pages: doc.getPageCount(), bytes: bytes.length, pdfBase64: b64(bytes) };
 }
+// The PNG pixels one images-to-pdf call may hold. pdf-lib decodes every PNG
+// page to RGBA and keeps it, with its compressed copy, until the PDF is
+// saved, so a call's time and memory grow with its PNG pixels together (a
+// JPEG page is embedded as it is and costs neither). The bound is set where
+// every call past it misses the 20 s deadline anyway: the fastest content
+// (grayscale PNGs of zeros, 1 or 8 bits) runs about 30 ms per million pixels
+// on a laptop core, linear from 40 to 476 million; on a CI-sized runner core,
+// taken as half as fast, 300 million is about 18 s, and every call past about
+// 330 million times out whatever its content. RGB and RGBA pages run slower,
+// so no call under the bound is one that would have finished and is refused.
+export const IMAGES_TO_PDF_MAX_PNG_PIXELS = 300_000_000;
+const isPng = (buf) => buf.length >= 4 && buf.readUInt32BE(0) === 0x89504e47;
+/** The declared pixels of the PNGs among `buffers`, refused (413) past
+ *  IMAGES_TO_PDF_MAX_PNG_PIXELS: checked from the headers, before any decode.
+ *  The handler runs it as each image is read and the transform runs it first. */
+export function assertImagesToPdfPixels(buffers) {
+  let total = 0;
+  for (const buf of buffers) {
+    if (!isPng(buf)) continue;
+    const d = declaredDimensions(buf);
+    if (d && d.width > 0 && d.height > 0) total += d.width * d.height;
+  }
+  if (total > IMAGES_TO_PDF_MAX_PNG_PIXELS) {
+    throw bad(`The PNG images hold ${(total / 1e6).toFixed(1)} million pixels together, over the ${IMAGES_TO_PDF_MAX_PNG_PIXELS / 1e6} million one call can turn into a PDF inside its time limit; send fewer or smaller PNG images, or JPEG photos, which are not counted`, 413);
+  }
+  return total;
+}
 async function imagesToPdf(buffers) {
+  assertImagesToPdfPixels(buffers);
   const { PDFDocument } = await loadPdfLib();
   const out = await PDFDocument.create();
   for (const [idx, buf] of buffers.entries()) {

@@ -6,6 +6,7 @@ paths:
   - "src/upstream-costs.js"
   - "src/speech-additions.js"
   - "src/judge-timing.js"
+  - "src/tools/judge-kit.js"
   - "src/handler-input.js"
   - "src/tools/*-report-kit.js"
   - "src/report-*.js"
@@ -69,8 +70,9 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `batch-settlement` and credits; an exact payment is never metered (`scripts/test-batch-settlement.js`).
 - **Model retirements** (`RETIRING_MODELS` in `llm-gateway-kit.js`): each id maps to the successor
   `canonicalModel` serves from `until` (`asItselfUntil` serves the id as itself before that day).
-  `keepOn: [tierSlug]` keeps an id, and every id of its family, admitted on a tier whose list no
-  longer names it (`retiredKeepAdmits`); `asItself: { flex, efforts }` holds the flex attempt and
+  `keepOn: [tierSlug]` keeps the id admitted by its exact name (or a dated snapshot, or a routing
+  variant) on a tier whose list no longer names it, never as a family prefix (`retiredKeepAdmits`,
+  llm-kit's `tierAdmits`); a family member a tier keeps carries its own `keepOn`; `asItself: { flex, efforts }` holds the flex attempt and
   reasoning-effort row that apply only while the id is still served as itself (`pendingAsItself`).
   Tests move the clock with `setRetiringClockForTest`; `MODEL_RETIREMENTS_NOW=<ISO date>` runs
   `scripts/test-model-retirements.js` as of that day, to prove a change passes after a date.
@@ -82,6 +84,12 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   tier sends the row as `provider.max_price` (`meteredBoundFor`), so a row fails only when no
   endpoint, under half, or no tool-capable endpoint (where any takes tools) fits under it. Flat
   tiers keep the dearest-routable-endpoint rule. A row is not raised to admit one dear endpoint.
+- **Cache-write factor** (`cacheWriteFactor`, read by `worstCaseUpstreamCost`, so by every flat
+  clamp and metered quote): Anthropic's write premium, and from `GEMINI4_CACHE_WRITE_FROM`
+  (2027-01-12 UTC) every Gemini 4 id at the table's `vendor.google.gemini4CacheWriteFactor`
+  (REQUIRED; a loaded table without it refuses a Gemini 4 call from that day, 503). The answer's
+  `usage.cost` is the upstream's own bill either way; tests move the date with
+  `setCacheWriteClockForTest` (`scripts/test-upstream-costs.js`).
 - **Reasoning fitted to the output cap** (chat, Messages, Responses; `reasoningForLink`,
   `fitEffortToBudget`, `fitBudgetForAnswer` in `llm-gateway-kit.js`): on each outbound link a
   buyer effort above "low" is sent as "low" when the link's cap is under `smallBudgetThreshold`
@@ -102,6 +110,13 @@ Loaded when a gateway, metering, model-catalog or report file is read.
   `JUDGE_TIMING_SAMPLES` (500) durations per backend and per walk, and counters; no payer, input
   or answer. `/__operator/judge-timing.json` reads p50 and p95; once an hour, while calls arrive,
   the same figures go to the log. Suite: `scripts/test-judge-timing.js`.
+- **Long-context judgment bounds** (`LONG_LIMITS`, `src/tools/judge-kit.js`): `POST /v1/judge/long-context`
+  takes a state of at most `JUDGE_LONG_MAX_STATE_CHARS` (default 1000000) characters and sends upstream a
+  body of at most `JUDGE_LONG_MAX_BODY_BYTES` (default 1048576) bytes, read after the parse; past either
+  it is a 400. Its upto ceiling is one token per byte of that body, at most
+  `LONG_CONTEXT_TOKENS`, and its JSON parser takes `LONG_CONTEXT_PARSER_BYTES` (2 MiB) for the escaping.
+  The published route description and schema read `LONG_LIMITS`, so they follow a changed bound
+  (`scripts/test-judge-long-context.js`).
 - **Judgment over OpenRouter** (`src/decision-one.js`): Decision-1, Gemini Decision-1 and the
   pinned Jev version (`jevOpenRouterModel`) on OpenRouter's Decisions endpoint, each on while
   `OPENROUTER_API_KEY` is set and its own switch is not `off`: `DECISION_ONE`, `GEMINI_DECISION`,

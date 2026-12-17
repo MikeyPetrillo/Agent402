@@ -65,7 +65,7 @@ async function runClient(code, url) {
     // The wiki page itself is the software's documentation, scoped to the
   // switches like every other off-by-default option the sidebar lists.
   ok(!/Bitcoin: <a [^>]*href="\/docs\/Lightning"/.test(docs), "off: the /docs landing does not point at the Lightning page");
-    ok(/>01 \/ THE RULE</.test(page) && />04 \/ PREPAID CREDITS</.test(page) && />08 \/ WHERE TO CHECK</.test(page), "off: the sections are numbered as before, without a gap");
+    ok(/>01 \/ THE RULE</.test(page) && />04 \/ PREPAID CREDITS</.test(page) && />05 \/ MANY CALLS</.test(page) && />09 \/ WHERE TO CHECK</.test(page), "off: the sections are numbered as before, without a gap");
   } finally { await s.stop(); }
 }
 
@@ -75,7 +75,7 @@ try {
   const page = await get(srv.url, "/how-to-pay"), llms = await get(srv.url, "/llms-full.txt"), docs = await get(srv.url, "/docs");
   const sec = lightningSection(page);
   ok(sec && page.includes('href="#lightning"'), "on: /how-to-pay has the Lightning section and its contents link");
-  ok(/>04 \/ LIGHTNING</.test(sec) && />05 \/ PREPAID CREDITS</.test(page) && />09 \/ WHERE TO CHECK</.test(page), "on: the Lightning section takes its number in reading order");
+  ok(/>04 \/ LIGHTNING</.test(sec) && />05 \/ PREPAID CREDITS</.test(page) && />10 \/ WHERE TO CHECK</.test(page), "on: the Lightning section takes its number in reading order");
   ok(sec.includes("$0.004 or more") && sec.includes("payable for 8 minutes"), "on: the floor and the invoice's life are read from the settings");
   for (const w of ["MPP lightning", "x402 lnbtc", "L402"]) ok(sec.includes(`>${w}<`), `on: the table has the ${w} row`);
   ok(sec.includes("/api/lightning/refund-claim") && sec.includes("the id of the Payment challenge you paid") && sec.includes("extra.refundToken of the accepts entry you paid") && sec.includes("the macaroon you paid with"), "on: the refund claim names each wire's offerProof");

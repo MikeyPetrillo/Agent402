@@ -16,7 +16,10 @@
 //     block in the JSON body, never in the PAYMENT-REQUIRED header) and its
 //     /api/pricing row says so;
 //   - a job reports queued, then running with a stage, an estimated progress
-//     and an ETA, with Retry-After on every state that is not final.
+//     and an ETA, with Retry-After on every state that is not final;
+//   - jobs made together are held to the large-result budget when their
+//     routes start: a run past it is refused 503 before its handler, so it
+//     never reaches the upstream and settles nothing.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { connect } from "node:net";
@@ -39,7 +42,7 @@ setTimeout(() => { console.error("FAIL - timed out"); for (const l of serverLog.
 
 const BAD_PAYER = "0x" + "ba".repeat(20);
 
-const fac = { verify: 0, settle: 0, verifiedPayers: [] };
+const fac = { verify: 0, settle: 0, verifiedPayers: [], verifyDelayMs: 0 };
 facilitator = createServer((req, res) => {
   let b = ""; req.on("data", (c) => { b += c; });
   req.on("end", () => {
@@ -52,7 +55,7 @@ facilitator = createServer((req, res) => {
     }
     let p = {}; try { p = JSON.parse(b || "{}"); } catch { /* ignore */ }
     const payer = p.paymentPayload?.payload?.authorization?.from;
-    if (req.url === "/verify") { fac.verify++; fac.verifiedPayers.push(String(payer || "").toLowerCase()); return reply(payer === BAD_PAYER ? { isValid: false, invalidReason: "insufficient_funds", payer } : { isValid: true, payer }); }
+    if (req.url === "/verify") { fac.verify++; fac.verifiedPayers.push(String(payer || "").toLowerCase()); return setTimeout(() => reply(payer === BAD_PAYER ? { isValid: false, invalidReason: "insufficient_funds", payer } : { isValid: true, payer }), fac.verifyDelayMs); }
     if (req.url === "/settle") { fac.settle++; return reply({ success: true, transaction: `0x${fac.settle.toString(16).padStart(64, "0")}`, network: "eip155:8453", payer }); }
     reply({});
   });
@@ -100,7 +103,10 @@ const srv = await bootServer({
     RECEIPT_SIGNING_KEY: Buffer.from(generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" })).toString("base64"), RECEIPT_SIGNING_KEY_ID: "r1-async-jobs", RECEIPT_RETIRED_KEYS: "",
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
     AGENT402_TASK_DATA_DIR: join(TMP, "tasks"), REFUND_DB_DIR: TMP, SALES_LEDGER_DB: join(TMP, "sales.db"), HANGUP_FORGIVE_FILE: join(TMP, "hangup.json"),
-    AGENT402_MCP_TASK_TTL_MS: "" },
+    AGENT402_MCP_TASK_TTL_MS: "",
+    // Room for four premium image runs at once (about 69 MB each), so section 9
+    // can make more than that together (src/job-result-ceiling.js).
+    JOB_LARGE_RESULT_BUDGET_MB: "300" },
 }).catch((e) => { console.error(`FAIL - server did not boot: ${e.message}`); facilitator.close(); upstream.close(); process.exit(1); });
 proc = srv.child;
 const PORT = srv.port;
@@ -269,6 +275,24 @@ try {
     ok(failedRunSummary(500, null) === "The call ended with HTTP 500. Nothing was charged." && failedRunSummary(500, "text") === "The call ended with HTTP 500. Nothing was charged." && /Nothing was charged/.test(failedRunSummary(500, { details: "x" })), "a body that is no object, or whose details is none, reads as before");
   }
   ok(fac.settle === s2, `a failed run settles nothing (settles ${fac.settle - s2})`);
+  {
+    // 2a. The same failure on a job created through the CDN (its CF-Ray
+    // marker): the record reads as the synchronous call through the CDN does,
+    // 503 with originalStatus (src/cdn-status-remap.js); nothing settles.
+    const s2c = fac.settle; up.failNext = true;
+    const jc = await (await post({ prefer: "respond-async", "x-forwarded-for": "10.9.0.23", "cf-ray": "8f00000000000003-IAD", "payment-signature": credential(wallet(23)) })).json();
+    await waitFor(async () => ["succeeded", "failed"].includes((await job(jc.statusUrl)).state));
+    const gc = await job(jc.statusUrl);
+    const orig = g2.error?.httpStatus;
+    ok([502, 504].includes(orig), `the direct job records the run's own ${orig}`);
+    ok(gc.status === "failed" && gc.error?.httpStatus === 503 && gc.error?.originalStatus === orig && gc.error?.body?.originalStatus === orig && gc.error?.headers?.["x-agent402-original-status"] === String(orig),
+      `a job made through the CDN records the failed run as 503 with originalStatus ${orig}, as a synchronous call through the CDN reads it (${JSON.stringify(gc.error).slice(0, 220)})`);
+    ok(/^The call ended with HTTP 503\. Nothing was charged\./.test(gc.message || "") && fac.settle === s2c, `and says not charged, with nothing settled (${gc.message})`);
+    const { responseFromJob } = await import("../client/async-job.js");
+    const rebuilt = responseFromJob(gc);
+    const rebuiltBody = await rebuilt.json();
+    ok(rebuilt.status === 503 && rebuilt.headers.get("x-agent402-original-status") === String(orig) && rebuiltBody.originalStatus === orig, `the client rebuilds that job as the same 503 (${rebuilt.status})`);
+  }
 
   // 2b. An absolute-form request target ("POST http://host/route") matches the
   // route by its path but cannot be replayed to this host: it is refused 400
@@ -333,6 +357,26 @@ try {
 
   // 8. Bearer ids.
   ok((await fetch(`${B}/api/jobs/${"0".repeat(48)}`)).status === 404 && (await fetch(`${B}/api/jobs/..%2Fetc`)).status === 404, "unknown and malformed job ids are 404");
+
+  // 9. Jobs made together, each checked while nothing was reserved: when
+  // their routes start, the runs past the large-result budget (four here) are
+  // refused 503 before their handlers. They never reach the upstream and
+  // nothing settles for them; the four the budget holds run and settle.
+  const fourJobs = await Promise.all(firstFour.map((r) => r.json()));
+  await waitFor(async () => (await Promise.all(fourJobs.map((j) => job(j.statusUrl)))).every((g) => ["succeeded", "failed"].includes(g.state)), 20_000);
+  up.delayMs = 1500; fac.verifyDelayMs = 800; // every job is made before any payment is verified
+  const s9 = fac.settle, calls9 = up.calls;
+  const made9 = await Promise.all(Array.from({ length: 6 }, (_, i) => post({ prefer: "respond-async", "x-forwarded-for": `10.9.1.${i + 1}`, "payment-signature": credential(wallet(300 + i)) })));
+  const jobs9 = await Promise.all(made9.map((r) => r.json()));
+  ok(made9.every((r) => r.status === 202), `six jobs made together are all made (${made9.map((r) => r.status).join(",")})`);
+  await waitFor(async () => (await Promise.all(jobs9.map((j) => job(j.statusUrl)))).every((g) => ["succeeded", "failed"].includes(g.state)), 30_000);
+  fac.verifyDelayMs = 0; up.delayMs = 50;
+  const finals9 = await Promise.all(jobs9.map((j) => job(j.statusUrl)));
+  const ran9 = finals9.filter((g) => g.state === "succeeded");
+  const refused9 = finals9.filter((g) => g.status === "failed" && g.error?.httpStatus === 503);
+  ok(ran9.length === 4 && refused9.length === 2, `the budget's four run; the other two are refused 503 at their start (${finals9.map((g) => g.error?.httpStatus || g.state).join(",")})`);
+  ok(refused9.every((g) => /nothing ran/.test(JSON.stringify(g.error?.body || {})) && /Nothing was charged\./.test(g.message || "")), "a refused run says nothing ran and nothing was charged");
+  ok(up.calls - calls9 === 4 && fac.settle - s9 === 4, `only the runs that started reach the upstream and settle (upstream ${up.calls - calls9}, settles ${fac.settle - s9})`);
 } finally {
   proc?.kill("SIGKILL"); facilitator?.close(); upstream?.close();
   rmSync(TMP, { recursive: true, force: true });

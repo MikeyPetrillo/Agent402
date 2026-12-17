@@ -52,21 +52,23 @@ import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { OUR_EVM_WALLETS, OUR_SOLANA_WALLETS, OUR_STELLAR_WALLETS, OUR_ALGORAND_WALLETS } from "./revenue-live.js";
 import { normalizePayerAddress } from "./payer.js";
-import { PAYING_RAILS_SQL, isPaidRail, PUBLIC_RAIL_SQL, BUYER_RAILS_SQL, BUYER_AMOUNT_SQL, PRIVATE_RAILS, COUNTED_RAILS_SQL, SALE_AMOUNT_SQL, isCountedRail, publicRailName } from "./paid-rails.js";
+import { PAYING_RAILS_SQL, isPaidRail, PUBLIC_RAIL_SQL, BUYER_RAILS_SQL, BUYER_AMOUNT_SQL, PRIVATE_RAILS, COUNTED_RAILS_SQL, SALE_AMOUNT_SQL, isCountedRail, isPrivateRail, publicRailName } from "./paid-rails.js";
 import { withSchemaLock, stateDbEnabled, stateDbSchema, stateQuery, importOnce, imports, trackStoreReady } from "./state-db.js";
 import { PG_NOW_MS, REFRESH_MS, REFRESH_MARGIN_MS, fileNewerThan, ledgerFileMtime, sqliteFileRows, serialQueue, singleFlight, insertRows, syncIdSequence, everyMs, makeWarnOnce, pgNowMs, noNul, cleanRow, createDeadLetter, isRowError, createLedgerWriter } from "./ledger-mirror.js";
 import { retryingLoad } from "./store-retry.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { cleanSalePath, salePathGroup } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
+import { cleanBuyerOrigin, BUYER_ORIGIN_UNRECORDED } from "./buyer-origin.js";
 import { cleanBuyerCountry, cleanBuyerRegion } from "./buyer-location.js";
 import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
 import { isOneSaleSettlement, oneSaleScopeSql, repeatRowsSql } from "./sale-repeats.js";
 import { x402SalesSql } from "./payer-origin.js";
-import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES } from "./revenue-sources.js";
+import { buildSourceBreakdown, PACK_RAIL, MPP_WIRES, saleSourceOf } from "./revenue-sources.js";
 import { NON_DOLLAR_ASSET_META } from "./non-dollar-assets.js";
 import { isOwnCreditsKey, isOwnCardEmail, ownCreditsKeyIds } from "./own-sales.js";
+import { partialFields } from "./partial-answer.js";
 
 const HAS_DATA_DIR = existsSync("/data");
 const DB_PATH = process.env.SALES_LEDGER_DB || join(dataRoot(), "agent402-sales.db");
@@ -237,6 +239,13 @@ for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUM
 // passed there is stored NULL; this column is how the operator's tax reports
 // find the key's billing address and VAT status. No public reader selects it.
 for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN credits_key TEXT"); } catch { /* exists */ } }
+// Additive column: where the paying buyer came from (src/buyer-origin.js), a
+// short label from the private setting BUYER_ORIGIN_SOURCES or "direct",
+// stored on a wallet (usdc rail) or credits sale while sources are loaded.
+// NULL on rows recorded before it, while the setting is unset or refused, and
+// on every other rail. Never a header, an address or an IP; read only by the
+// operator's count of sales per origin (/__operator/sales-by-origin.json).
+for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN buyer_origin TEXT"); } catch { /* exists */ } }
 /** A credits key id safe to store (12 lower-case hex), else null. */
 export const cleanCreditsKey = (v) => (typeof v === "string" && /^[0-9a-f]{12}$/.test(v) ? v : null);
 // Additive columns: what came back of a card charge (rails card and
@@ -309,7 +318,7 @@ const IMPORT_NAME = basename(DB_PATH);
 // in-memory mirror and the write-through file only in database mode, so file
 // mode's file is untouched.
 if (USE_PG) for (const h of [db, fileDb]) if (h) { try { h.exec("ALTER TABLE sales ADD COLUMN sale_uid TEXT"); } catch { /* exists */ } }
-const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", "refunded_usd", "disputed", ...(USE_PG ? ["sale_uid"] : [])];
+const SALE_COLS = ["id", "ts", "slug", "price_usd", "rail", "network", "payer", "tx", "internal", "wire", "quote_usd", "response_sha256", "attest_uid", "attest_tx", "via", "run_key", "source", "asset", "token_amount", "buyer_country", "buyer_region", "tax_status", "credits_key", "refunded_usd", "disputed", "buyer_origin", ...(USE_PG ? ["sale_uid"] : [])];
 const FEEDBACK_COLS = ["tx", "sale_id", "slug", "payer", "verdict", "reason", "ts"];
 const PG_DDL = () => `
   CREATE TABLE IF NOT EXISTS ${T("sales")} (
@@ -344,6 +353,7 @@ const PG_DDL = () => `
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS credits_key TEXT;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS refunded_usd DOUBLE PRECISION;
   ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS disputed INTEGER;
+  ALTER TABLE ${T("sales")} ADD COLUMN IF NOT EXISTS buyer_origin TEXT;
   CREATE TABLE IF NOT EXISTS ${T("sale_feedback")} (
     tx          TEXT PRIMARY KEY,
     sale_id     BIGINT NOT NULL,
@@ -378,6 +388,7 @@ const saleRowOf = (r) => cleanRow({
   credits_key: cleanCreditsKey(r.credits_key ?? null),
   refunded_usd: num(r.refunded_usd),
   disputed: r.disputed == null ? null : (Number(r.disputed) ? 1 : 0),
+  buyer_origin: cleanBuyerOrigin(r.buyer_origin ?? null),
   ...(USE_PG ? { sale_uid: r.sale_uid ?? null } : {}),
 });
 const feedbackRowOf = (r) => cleanRow({ tx: r.tx, sale_id: Number(r.sale_id), slug: r.slug, payer: r.payer, verdict: r.verdict, reason: r.reason ?? null, ts: Number(r.ts) });
@@ -416,7 +427,8 @@ const SALE_INS_TYPES = ["bigint", "text", "double precision", "text", "text", "t
  *  and its source as a fifteenth (the same), and its asset and token amount
  *  as the sixteenth and seventeenth (the same), and the buyer's country and
  *  region as the eighteenth and nineteenth (the same), and its tax status as
- *  the twentieth and its credits key as the twenty-first (the same). */
+ *  the twentieth and its credits key as the twenty-first (the same), and its
+ *  buyer origin as the twenty-second (the same). */
 const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && vals[11] ? vals[11] : null);
 /** INSERT a sale unless the same sale is already there. With a sale_uid that
  *  is the identity (the live write and the replay of one sale share it, two
@@ -427,8 +439,8 @@ const uidOf = (vals) => (Array.isArray(vals) && typeof vals[11] === "string" && 
 /** False for a sale whose settlement can hold one sale only (src/sale-repeats.js) and already holds one. */
 const PG_NOT_BOOKED = () => `NOT (${oneSaleScopeSql().replace(/\brail\b/g, "$4::text").replace(/\bnetwork\b/g, "$5::text").replace(/\btx\b/g, "$7::text")}
     AND EXISTS (SELECT 1 FROM ${T("sales")} f WHERE f.tx = $7::text AND ${oneSaleScopeSql("f")}))`;
-const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key)
-  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text, $21::text
+const INSERT_SALE_BY_UID = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")}, sale_uid, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key, buyer_origin)
+  SELECT ${SALE_INS_COLS.map((_, i) => `$${i + 1}::${SALE_INS_TYPES[i]}`).join(", ")}, $12::text, $13::text, $14::text, $15::text, $16::text, $17::text, $18::text, $19::text, $20::text, $21::text, $22::text
   WHERE ${PG_NOT_BOOKED()}
   ON CONFLICT (sale_uid) DO NOTHING RETURNING *`;
 const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_COLS.join(", ")})
@@ -439,7 +451,7 @@ const INSERT_SALE_IF_ABSENT_ROW = () => `INSERT INTO ${T("sales")} (${SALE_INS_C
   RETURNING *`;
 /** Insert-if-absent for one queued sale; resolves the row when this call inserted it. */
 async function insertSaleIfAbsent(vals) {
-  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null), cleanCreditsKey(vals[20] ?? null)])).rows[0] || null;
+  if (uidOf(vals)) return (await stateQuery(INSERT_SALE_BY_UID(), [...vals.slice(0, 12), cleanSalePath(vals[12]), cleanRunKey(vals[13]), cleanSaleSource(vals[14]), cleanSaleAsset(vals[15] ?? null), cleanTokenAmount(vals[16] ?? null), cleanBuyerCountry(vals[17] ?? null), cleanBuyerRegion(vals[18] ?? null), cleanTaxStatus(vals[19] ?? null), cleanCreditsKey(vals[20] ?? null), cleanBuyerOrigin(vals[21] ?? null)])).rows[0] || null;
   return (await stateQuery(INSERT_SALE_IF_ABSENT_ROW(), vals.slice(0, 11))).rows[0] || null;
 }
 const FEEDBACK_IF_NEWER = () => `INSERT INTO ${T("sale_feedback")} (tx, sale_id, slug, payer, verdict, reason, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -662,7 +674,7 @@ export function salesDeadLetterState() {
 export async function _salesDeadLetterEntries() { return deadLetter ? deadLetter.entries() : []; }
 
 const insertSale = db.prepare(
-  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  "INSERT INTO sales (ts, slug, price_usd, rail, network, payer, tx, internal, wire, quote_usd, response_sha256, via, run_key, source, asset, token_amount, buyer_country, buyer_region, tax_status, credits_key, buyer_origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 );
 
 /** Settle tx hash/signature out of the base64 PAYMENT-RESPONSE receipt. */
@@ -693,7 +705,7 @@ function isOwnCardSideSale({ rail, creditsKey, buyerEmail }) {
  * when the write failed), queued behind earlier writes so rows land in call
  * order; the serving path does not wait on it.
  */
-export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null }) {
+export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic, wire, quoteUsd, responseSha256, via, runKey = null, source = null, asset = null, tokenAmount = null, buyerCountry = null, buyerRegion = null, taxStatus = null, creditsKey = null, buyerEmail = null, buyerOrigin = null }) {
   try {
     const p = normalizePayerAddress(payer); // lowercases EVM only — base58/Stellar stay case-exact
     const internal = Boolean(synthetic) || rail === "heartbeat" || (p !== null && BURNERS.has(p)) || isOwnCardSideSale({ rail, creditsKey, buyerEmail });
@@ -715,7 +727,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       // The sale's own id, and the sale on local disk BEFORE it is queued: a
       // crash, a kill or a database that hangs through the shutdown flush
       // leaves it there, and the replay lands it once (by this id).
-      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey)];
+      const pgVals = [...vals, randomUUID(), cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey), cleanBuyerOrigin(buyerOrigin)];
       return trackQueuedSale(pgVals[6], writer.write("record-sale", async () => {
         let row = await insertSaleIfAbsent(pgVals);
         // No row: this sale is already there (an earlier attempt whose reply was lost).
@@ -727,7 +739,7 @@ export function recordSale({ slug, priceUsd, rail, network, payer, tx, synthetic
       }, { kind: "sale", payload: pgVals, onError: false }));
     }
     if (isOneSaleSettlement({ rail: vals[3], network: vals[4], tx: vals[6] }) && qSettlementBooked.get(vals[6])) { refuseRepeatSale(vals[1], vals[4]); return undefined; }
-    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey));
+    insertSale.run(...vals, cleanSalePath(via), cleanRunKey(runKey), cleanSaleSource(source), cleanSaleAsset(asset), cleanTokenAmount(tokenAmount), cleanBuyerCountry(buyerCountry), cleanBuyerRegion(buyerRegion), cleanTaxStatus(taxStatus), cleanCreditsKey(creditsKey), cleanBuyerOrigin(buyerOrigin));
   } catch { /* never break serving for accounting */ }
   return USE_PG ? Promise.resolve(false) : undefined;
 }
@@ -1050,12 +1062,18 @@ const selectBadFeedback = db.prepare(`
   FROM sale_feedback f LEFT JOIN sales s ON s.id = f.sale_id
   WHERE f.verdict = 'bad' AND f.ts >= ? ORDER BY f.ts DESC LIMIT ?
 `);
+// A verdict written by one of our own wallets (the ledger's BURNERS: the CI
+// burner's keep-alive rates a call of its own run, scripts/lib/keepalive-plan.js)
+// is kept for the operator and counted by no tally: the counts are what paying
+// buyers said, and our own traffic is not a buyer.
+const OWN_FEEDBACK_PAYERS = [...BURNERS].map((w) => String(w).toLowerCase());
 const selectFeedbackTally = db.prepare(`
   SELECT slug,
          SUM(CASE WHEN verdict = 'good' THEN 1 ELSE 0 END) AS good,
          SUM(CASE WHEN verdict = 'bad'  THEN 1 ELSE 0 END) AS bad,
          COUNT(DISTINCT payer) AS raters
-  FROM sale_feedback WHERE ts >= ? GROUP BY slug ORDER BY (good + bad) DESC
+  FROM sale_feedback WHERE ts >= ?${OWN_FEEDBACK_PAYERS.length ? ` AND payer NOT IN (${OWN_FEEDBACK_PAYERS.map(() => "?").join(", ")})` : ""}
+  GROUP BY slug ORDER BY (good + bad) DESC
 `);
 
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
@@ -1563,12 +1581,20 @@ export function externalReturnRate({ days = 60, minPaidDays = 3, now = Date.now(
 // seven-day windows, counted over every rail together and per rail (the
 // settlement network, or the wire for a sale with none). Our own wallets are
 // left out by address as well as by the internal mark. Read a page at a time
-// (one row per payer, day and network), like the return rate above.
+// (one row per payer, day and network), like the return rate above. `byRoute`
+// lists the routes the wallets steady in all paid in the window: per slug, how
+// many of them paid it and their paid calls (counts only, never an address).
 const qPayerDayNetworkPage = db.prepare(`
   SELECT DISTINCT payer, CAST(ts / 86400000 AS INTEGER) AS day, CAST((? - ts) / 604800000 AS INTEGER) AS week, network, rail
   ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?`);
 // A rail's key: the friendly chain name (every Solana network reads solana,
 // every Stellar network stellar), else the network as recorded.
+// The same window's paid calls per payer and route, for `byRoute`: the
+// routes the steady wallets paid (counts only, never an address).
+const qPayerSlugPage = db.prepare(`
+  SELECT payer, slug, COUNT(*) AS calls
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?
+  GROUP BY payer, slug`);
 const steadyRailKey = (network) => { const c = String(canonRail(network)); return /^solana:/i.test(c) ? "solana" : /^stellar:/i.test(c) ? "stellar" : /^algorand:/i.test(c) ? "algorand" : c; };
 function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() } = {}) {
   const w = Math.max(1, Math.min(8, Math.floor(Number(weeks) || 2)));
@@ -1583,6 +1609,8 @@ function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() }
     if (!weeksOf) byKey.set(key, (weeksOf = Array.from({ length: w }, () => new Set())));
     weeksOf[week].add(day);
   };
+  // payer -> slug -> paid calls in the window
+  const routesOf = new Map();
   yield* windowPages(since, (a, b) => {
     // Each sale is placed in its week by its own time (week 0 ends now).
     for (const r of qPayerDayNetworkPage.all(now, a, b, since, now)) {
@@ -1591,17 +1619,34 @@ function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() }
       note(r.payer, "all", k, r.day);
       note(r.payer, steadyRailKey(r.network || r.rail), k, r.day);
     }
+    for (const r of qPayerSlugPage.all(a, b, since, now)) {
+      if (BURNERS.has(r.payer) || BURNERS.has(String(r.payer).toLowerCase())) continue;
+      let slugs = routesOf.get(r.payer);
+      if (!slugs) routesOf.set(r.payer, (slugs = new Map()));
+      slugs.set(r.slug, (slugs.get(r.slug) || 0) + Number(r.calls || 0));
+    }
   });
   let steady = 0;
   const byRail = {};
-  for (const byKey of seen.values()) {
+  // slug -> { steadyPayers, calls }, over the wallets steady in all only
+  const routes = new Map();
+  for (const [payer, byKey] of seen) {
     for (const [key, weeksOf] of byKey) {
       if (!weeksOf.every((days) => days.size >= need)) continue;
-      if (key === "all") steady++;
-      else byRail[key] = (byRail[key] || 0) + 1;
+      if (key === "all") {
+        steady++;
+        for (const [slug, calls] of routesOf.get(payer) || []) {
+          const row = routes.get(slug) || { slug, steadyPayers: 0, calls: 0 };
+          row.steadyPayers++;
+          row.calls += calls;
+          routes.set(slug, row);
+        }
+      } else byRail[key] = (byRail[key] || 0) + 1;
     }
   }
-  return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), payersSeen: seen.size };
+  // Most wallets first, then most calls, then the slug: a stable order.
+  const byRoute = [...routes.values()].sort((x, y) => y.steadyPayers - x.steadyPayers || y.calls - x.calls || (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0));
+  return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), byRoute, payersSeen: seen.size };
 }
 /** Outside wallets that paid on `minDays`+ distinct days in each of the last
  *  `weeks` weeks, in all and by rail (operator only), spread over turns. */
@@ -1885,6 +1930,7 @@ export function feedbackForTx(tx) {
 
 /**
  * Per-tool counts. COUNTS ONLY - never the payer, never the reason text.
+ * A verdict written by one of our own wallets is not counted (OWN_FEEDBACK_PAYERS).
  *
  * A roster of who said what about which tool is a customer list with opinions
  * attached, and the same rule that keeps buyer addresses off every other
@@ -1893,7 +1939,7 @@ export function feedbackForTx(tx) {
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function feedbackByTool({ days = 90 } = {}) {
   const since = Date.now() - Math.max(1, days) * 86_400_000;
-  return selectFeedbackTally.all(since).map((r) => ({
+  return selectFeedbackTally.all(since, ...OWN_FEEDBACK_PAYERS).map((r) => ({
     slug: r.slug, good: r.good, bad: r.bad, total: r.good + r.bad,
     raters: r.raters,
   }));
@@ -3664,4 +3710,210 @@ function* topPayersSteps({ days = 30, limit = 20, now = Date.now() } = {}) {
  *  or without a payer the top `limit` payers by sales with their top 3 slugs. */
 export function operatorSalesByWalletAsync({ payer = null, days = 30, limit = 20, now = Date.now() } = {}) {
   return runStepsAsync(payer ? salesByWalletSteps({ payer, days, now }) : topPayersSteps({ days, limit, now }));
+}
+
+// ---- operator sales per buyer origin (/__operator/sales-by-origin.json)
+// Outside sales (internal = 0), each row once, per origin. A sale on a channel
+// the ledger already tells apart needs no header: the revenue sources' own
+// rule (src/revenue-sources.js saleSourceOf) names it "marketplace" (the
+// referral and marketplace rails) or "aws" (the AWS Marketplace rail), and
+// the path column names a hosted connector sale "connector", on every row
+// whatever its age (the path column predates this one). A direct-route sale (usdc and credits) reads its
+// stored label (src/buyer-origin.js); a NULL label (rows before the column, or
+// booked while no sources were loaded) reads "unrecorded". Card sales keep
+// their own source count (cardSalesBySource) and are not read here. Per label: sales, distinct paying
+// wallets, revenue at what the buyer paid, and new wallets (no outside sale on
+// any counted rail before the window). Counts and totals only, no address.
+// The window walk is a page of row ids at a time (windowPages); the new-wallet
+// check is one (payer, ts) index read per wallet, yielding every
+// FUNNEL_RETURNING_STEP wallets.
+export const ORIGIN_RAILS = Object.freeze(["usdc", "credits"]);
+const CHANNEL_ORIGINS = Object.freeze(["marketplace", "aws", "connector"]);
+// The paths the hosted connector books a sale under (src/sale-path.js): its
+// paid loopback replay ("mcp": every connector call paid by wallet or credits,
+// the directory connector and its jobs among them) and its x402 transport.
+const CONNECTOR_PATHS = new Set(["mcp", "x402-mcp"]);
+/** The origin a sales row counts under, first that applies: "marketplace" or
+ *  "aws" from its rail, "connector" from its stored path, else (a direct
+ *  route) its stored label or "unrecorded"; null for a row not counted here. */
+export function originOfSaleRow({ rail, network, wire, asset, via, origin } = {}) {
+  const src = saleSourceOf({ rail, network, wire, asset })?.source;
+  if (src === "marketplace" || src === "aws") return src;
+  if (!ORIGIN_RAILS.includes(String(rail || ""))) return null;
+  if (CONNECTOR_PATHS.has(salePathGroup(via))) return "connector";
+  return cleanBuyerOrigin(origin) || BUYER_ORIGIN_UNRECORDED;
+}
+const qOriginPage = db.prepare(`
+  SELECT rail, network, wire, asset, via, buyer_origin AS origin, payer, COUNT(*) AS n, SUM(CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER)) AS nano
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND rail NOT IN ('card') GROUP BY rail, network, wire, asset, via, buyer_origin, payer`);
+function* salesByOriginSteps({ days = 30, now = Date.now() } = {}) {
+  const w = operatorSalesWindow({ days, now });
+  const acc = new Map(); // label -> { n, nano, payers:Set, noPayer }
+  yield* windowPages(w.since, (a, b) => {
+    for (const r of qOriginPage.all(a, b, w.since)) {
+      const label = originOfSaleRow(r);
+      if (!label) continue;
+      const e = acc.get(label) || { n: 0, nano: 0, payers: new Set(), noPayer: 0 };
+      e.n += Number(r.n) || 0; e.nano += Number(r.nano) || 0;
+      if (r.payer) e.payers.add(r.payer); else e.noPayer += Number(r.n) || 0;
+      acc.set(label, e);
+    }
+  });
+  const isNew = new Map(); // payer -> bool, read once whatever label it bought under
+  let read = 0;
+  for (const e of acc.values()) for (const p of e.payers) {
+    if (isNew.has(p)) continue;
+    isNew.set(p, w.since <= 0 ? true : !qPaidBefore.get(p, w.since));
+    if (++read % FUNNEL_RETURNING_STEP === 0) yield;
+  }
+  const origins = [...acc].map(([origin, e]) => ({
+    origin, sales: e.n, payers: e.payers.size, newPayers: [...e.payers].filter((p) => isNew.get(p)).length,
+    revenueUsd: nanoToUsd4(e.nano), ...(e.noPayer ? { salesWithoutPayer: e.noPayer } : {}),
+  })).sort((x, y) => y.sales - x.sales || y.revenueUsd - x.revenueUsd || (x.origin < y.origin ? -1 : 1));
+  const all = new Set(); for (const e of acc.values()) for (const p of e.payers) all.add(p);
+  const sales = origins.reduce((t, o) => t + o.sales, 0);
+  const nano = [...acc.values()].reduce((t, e) => t + e.nano, 0);
+  return { days: w.days, from: w.from, to: w.to, channels: [...CHANNEL_ORIGINS], sales, payers: all.size, newPayers: [...all].filter((p) => isNew.get(p)).length, revenueUsd: nanoToUsd4(nano), origins };
+}
+/** Outside sales per buyer origin over the window (operator only); yields between pages. */
+export function operatorSalesByOriginAsync({ days = 30, now = Date.now() } = {}) { return runStepsAsync(salesByOriginSteps({ days, now })); }
+
+// ---- operator sales range (/__operator/sales-range.json)
+// Itemized rows for a window of at most OPERATOR_RANGE_MAX_DAYS, in ts order,
+// with each row's settle tx, so a named charge can be found by date and payer
+// (and then booked by tx through /__operator/refunds/backfill-sales). Reads
+// only: the SQLite file, or in database mode the mirror of the tables (the
+// same rows every other reader reads). Every value is a bound parameter. The
+// walk reads at most RANGE_PAGE rows per query through a ts (or payer) index
+// and filters in JS, so a filter that matches little never turns one query
+// into a scan of the window; it yields between pages and stops at
+// RANGE_SCAN_MAX rows or RANGE_WALL_MS, answering a cursor to read on.
+// Counted rails only (as the other operator views), each settlement once
+// (ONCE_SQL); a private rail is named as a public figure names it and its
+// payment id is not returned.
+export const OPERATOR_RANGE_MAX_DAYS = 31;
+export const OPERATOR_RANGE_MAX_LIMIT = 1000;
+const OPERATOR_RANGE_DEFAULT_LIMIT = 200;
+let RANGE_PAGE = 2000;
+let RANGE_SCAN_MAX = 250_000;
+let RANGE_WALL_MS = 3000;
+/** Test hook: a smaller page, scan cap or time cap for the range walk (no argument restores the defaults). */
+export function _setRangeBudgetForTests({ page = 2000, scanMax = 250_000, wallMs = 3000 } = {}) { RANGE_PAGE = page; RANGE_SCAN_MAX = scanMax; RANGE_WALL_MS = wallMs; }
+const RANGE_COLS = `id, ts, slug, rail, network, payer, tx, wire, internal, ${SALE_AMOUNT_SQL} AS amount, CAST(ROUND(${SALE_AMOUNT_SQL} * ${NANO_PER_USD}) AS INTEGER) AS nano`;
+const RANGE_TAIL = `ts >= @curTs AND ts < @to AND (ts > @curTs OR id > @curId) AND ${ONCE_SQL} ORDER BY ts, id LIMIT @lim`;
+// range-walk: these read every rail so a page stays RANGE_PAGE index rows
+// (proof-of-work rows can outnumber sales); the walk keeps a counted rail's
+// row only (isCountedRail, the same list as COUNTED_RAILS_SQL).
+const qRangeByTs = db.prepare(`SELECT ${RANGE_COLS} FROM sales /* range-walk */ INDEXED BY idx_sales_ts WHERE ${RANGE_TAIL}`);
+const qRangeByPayer = db.prepare(`SELECT ${RANGE_COLS} FROM sales /* range-walk */ INDEXED BY idx_sales_payer WHERE payer IN (@p0, @p1) AND ${RANGE_TAIL}`);
+export function operatorRangePlans() {
+  const args = { curTs: 0, to: 1, curId: 0, lim: 1, p0: "a", p1: "b" };
+  return { ts: db.prepare(`EXPLAIN QUERY PLAN ${qRangeByTs.source}`).all(args).map((r) => r.detail), payer: db.prepare(`EXPLAIN QUERY PLAN ${qRangeByPayer.source}`).all(args).map((r) => r.detail) };
+}
+const rangeBad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+const RANGE_ISO = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2}))?$/;
+function rangeTime(v, name) {
+  const s = typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "";
+  if (!s) throw rangeBad(`${name} is required: an ISO 8601 date, a time with a zone (Z or +hh:mm), or unix ms`);
+  const ms = /^\d{1,15}$/.test(s) ? Number(s) : RANGE_ISO.test(s) ? Date.parse(s) : NaN;
+  if (!Number.isFinite(ms) || ms < 0 || ms > 8.64e15) throw rangeBad(`${name} must be an ISO 8601 date, a time with a zone (Z or +hh:mm), or unix ms`);
+  return ms;
+}
+function rangeText(v, name, re) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" || !re.test(v)) throw rangeBad(`${name} is not a value the ledger holds`);
+  return v;
+}
+function rangeInt(v, name, lo, hi) {
+  if (v === undefined || v === null || v === "") return null;
+  if (typeof v !== "string" && typeof v !== "number") throw rangeBad(`${name} must be a whole number`);
+  const s = String(v).trim();
+  if (!/^\d{1,9}$/.test(s) || Number(s) < lo) throw rangeBad(`${name} must be a whole number from ${lo}${hi ? ` to ${hi}` : ""}`);
+  return hi ? Math.min(Number(s), hi) : Number(s);
+}
+function rangeUsd(v, name, max) {
+  if (v === undefined || v === null || v === "") return null;
+  const s = typeof v === "string" || typeof v === "number" ? String(v).trim() : "";
+  if (!/^\d{1,6}(\.\d{1,9})?$/.test(s) || Number(s) > max) throw rangeBad(`${name} must be a dollar amount from 0 to ${max}`);
+  return Math.round(Number(s) * NANO_PER_USD);
+}
+const truthy = (v) => v === "1" || v === "true" || v === 1 || v === true;
+/** The window and filters a sales-range read names, checked. Throws a 400. */
+export function operatorSalesRangeParams(q = {}) {
+  const from = rangeTime(q.from, "from"), to = rangeTime(q.to, "to");
+  if (to <= from) throw rangeBad("to must be after from");
+  if (to - from > OPERATOR_RANGE_MAX_DAYS * DAY) throw rangeBad(`the range is at most ${OPERATOR_RANGE_MAX_DAYS} days per call`);
+  const payer = rangeText(typeof q.payer === "string" ? q.payer.trim() : q.payer, "payer", /^[A-Za-z0-9_:.-]{1,128}$/);
+  const slug = rangeText(q.slug, "slug", /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,119}$/);
+  const network = rangeText(q.network, "network", /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,119}$/);
+  const internalRaw = q.internal === undefined || q.internal === "" ? "0" : q.internal;
+  if (!["0", "1", "all"].includes(internalRaw)) throw rangeBad("internal is 0 (outside sales, the default), 1 (our own) or all");
+  const requested = rangeInt(q.limit, "limit", 1, null);
+  const limit = Math.min(requested ?? OPERATOR_RANGE_DEFAULT_LIMIT, OPERATOR_RANGE_MAX_LIMIT);
+  let cursor = null;
+  if (q.cursor !== undefined && q.cursor !== "") {
+    const m = typeof q.cursor === "string" ? /^(\d{1,15})\.(\d{1,15})$/.exec(q.cursor) : null;
+    if (!m) throw rangeBad("cursor is the nextCursor of an earlier answer");
+    cursor = { ts: Number(m[1]), id: Number(m[2]) };
+    if (cursor.ts < from || cursor.ts >= to) throw rangeBad("cursor is outside the range");
+  }
+  const groupByPayer = truthy(q.groupByPayer);
+  const count = rangeInt(q.count, "count", 1, OPERATOR_RANGE_MAX_LIMIT);
+  const sumNano = rangeUsd(q.sumUsd, "sumUsd", 100000);
+  const tolNano = rangeUsd(q.tolerance, "tolerance", 1) ?? Math.round(0.0005 * NANO_PER_USD);
+  if (!groupByPayer && (count !== null || sumNano !== null)) throw rangeBad("count and sumUsd select payer groups: send them with groupByPayer=1");
+  if (groupByPayer && cursor) throw rangeBad("groupByPayer=1 reads the whole range: it takes no cursor");
+  return { from, to, payer, slug, network, internal: internalRaw, limit, limitRequested: requested, cursor, groupByPayer, count, sumNano, tolNano };
+}
+function* salesRangeSteps(o) {
+  const t0 = performance.now();
+  const sp = o.payer ? payerSpellings(o.payer) : null;
+  const q = sp ? qRangeByPayer : qRangeByTs;
+  const args = { curTs: o.cursor ? o.cursor.ts : o.from, curId: o.cursor ? o.cursor.id : -1, to: o.to, lim: RANGE_PAGE, ...(sp ? { p0: sp[0], p1: sp[1] } : {}) };
+  const rows = [], groups = o.groupByPayer ? new Map() : null;
+  let nano = 0, scanned = 0, stop = null;
+  for (;;) {
+    const page = q.all(args);
+    for (const r of page) {
+      args.curTs = r.ts; args.curId = r.id; scanned++;
+      if (!isCountedRail(r.rail)) continue;
+      if (o.internal !== "all" && Number(r.internal) !== Number(o.internal)) continue;
+      if (o.slug !== null && r.slug !== o.slug) continue;
+      if (o.network !== null && r.network !== o.network) continue;
+      const n = Number(r.nano) || 0;
+      if (groups) {
+        const g = groups.get(r.payer) || { payer: r.payer ?? null, sales: 0, nano: 0, first: r.ts, last: r.ts, slugs: new Set() };
+        g.sales++; g.nano += n; g.last = r.ts; g.slugs.add(r.slug);
+        groups.set(r.payer, g);
+        continue;
+      }
+      nano += n;
+      rows.push({ id: r.id, ts: isoOf(r.ts), tsMs: r.ts, slug: r.slug, priceUsd: r.amount, rail: publicRailName(r.rail), network: r.network ?? null, payer: r.payer ?? null, tx: isPrivateRail(r.rail) ? null : (r.tx ?? null), wire: r.wire ?? null, internal: Number(r.internal) === 1 });
+      if (rows.length >= o.limit) { stop = "limit"; break; }
+    }
+    if (stop || page.length < RANGE_PAGE) break;
+    if (scanned >= RANGE_SCAN_MAX || performance.now() - t0 >= RANGE_WALL_MS) { stop = "budget"; break; }
+    yield;
+  }
+  const head = { from: isoOf(o.from), to: isoOf(o.to), payer: o.payer, slug: o.slug, network: o.network, internal: o.internal, scanned };
+  if (groups) {
+    const all = [...groups.values()]
+      .filter((g) => (o.count === null || g.sales === o.count) && (o.sumNano === null || Math.abs(g.nano - o.sumNano) <= o.tolNano))
+      .sort((a, b) => b.sales - a.sales || b.nano - a.nano || String(a.payer ?? "").localeCompare(String(b.payer ?? "")));
+    const out = all.slice(0, o.limit).map((g) => ({ payer: g.payer, sales: g.sales, sumUsd: nanoToUsd4(g.nano), firstAt: isoOf(g.first), lastAt: isoOf(g.last), slugs: [...g.slugs].sort() }));
+    return { ...head, groupByPayer: true, count: o.count, sumUsd: o.sumNano === null ? null : o.sumNano / NANO_PER_USD, toleranceUsd: o.tolNano / NANO_PER_USD, limit: o.limit,
+      ...(() => { const p = partialFields(all.length, out.length); return { ...p, complete: p.complete && stop === null, truncated: p.truncated || stop !== null }; })(),
+      walkComplete: stop === null, scannedThrough: stop ? isoOf(args.curTs) : null, groups: out };
+  }
+  return { ...head, limit: o.limit, ...(o.limitRequested !== null && o.limitRequested > o.limit ? { limitRequested: o.limitRequested } : {}),
+    returned: rows.length, sumUsd: nanoToUsd4(nano), complete: stop === null, truncated: stop !== null, stoppedBy: stop, nextCursor: stop ? `${args.curTs}.${args.curId}` : null, rows };
+}
+/** Itemized sales in [from, to) (at most 31 days), ts order, with each row's
+ *  settle tx; or with groupByPayer, per payer counts and sums (filtered by
+ *  count and sumUsd within tolerance). Reads only. Throws 400 on a bad
+ *  parameter, 503 while database mode's first load has not landed. */
+export function operatorSalesRangeAsync(query = {}) {
+  const o = operatorSalesRangeParams(query);
+  if (!salesLedgerLoaded()) return Promise.reject(Object.assign(new Error("the sales ledger has not loaded yet"), { statusCode: 503 }));
+  return runStepsAsync(salesRangeSteps(o));
 }

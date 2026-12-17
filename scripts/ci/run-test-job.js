@@ -130,8 +130,8 @@ export function jobShards(jobName, workflowText = rawDeployWorkflow()) {
   return [...m.shard];
 }
 
-/** The service images this runner can stand in for. */
-export const SERVICES = { redis: /^redis:/, postgres: /^postgres:/ };
+/** The service images this runner can stand in for, by name on any registry (CI reads them from a mirror, scripts/lib/ci-images.js). */
+export const SERVICES = { redis: /^(?:[\w.-]+\/)*redis[:@]/, postgres: /^(?:[\w.-]+\/)*postgres[:@]/ };
 
 /**
  * CI=true only on the runner's OS. Under CI a suite requires what the Linux

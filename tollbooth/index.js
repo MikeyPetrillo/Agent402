@@ -103,6 +103,48 @@ export function x402VerifierFromExpress(paymentMiddleware, { timeoutMs } = {}) {
 // the edge Worker).
 const STRIP_INBOUND = new Set([...HOP_BY_HOP_HEADERS, ...CLIENT_TRUST_HEADERS]);
 
+// Middleware mode hands the request on to the operator's own handlers, so it
+// strips what the proxy strips before next(): the gate's own signals always
+// (no proxy in front ever sets them), and the forwarding, client-address and
+// scheme headers, X-Forwarded-For among them, unless the request came from a
+// proxy the app trusts (Express's `trust proxy` setting names it; with none
+// set, no peer is trusted). A trusted proxy's forwarding headers are the ones
+// req.ip and req.protocol read, so they are left for the app; any other
+// client's are its own words and are removed.
+const GATE_SIGNAL_HEADERS = new Set(["x-tollbooth-paid", "x-tollbooth-error", "x-pow-error"]);
+const FORWARDING_HEADERS = new Set([...CLIENT_TRUST_HEADERS, "x-forwarded-for"].filter((h) => !GATE_SIGNAL_HEADERS.has(h)));
+// The three Express itself reads (req.ip, req.hostname, req.protocol). A hop
+// count or `true` trusts whatever peer connects, by position and not by
+// address, so it keeps these and no other header a client can write.
+const EXPRESS_READS = new Set(["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto"]);
+const trustNamesNoAddress = (req) => { try { const t = req.app?.get?.("trust proxy"); return t === true || typeof t === "number"; } catch { return true; } };
+function peerIsTrustedProxy(req) {
+  try {
+    const trust = req.app?.get?.("trust proxy fn");
+    const peer = req.socket?.remoteAddress || req.connection?.remoteAddress;
+    return typeof trust === "function" && !!peer && trust(peer, 0) === true;
+  } catch { return false; }
+}
+export function stripInboundTrustHeaders(req) {
+  const headers = req?.headers;
+  if (!headers || typeof headers !== "object") return;
+  const drop = !peerIsTrustedProxy(req) ? new Set([...GATE_SIGNAL_HEADERS, ...FORWARDING_HEADERS])
+    : trustNamesNoAddress(req) ? new Set([...GATE_SIGNAL_HEADERS, ...[...FORWARDING_HEADERS].filter((h) => !EXPRESS_READS.has(h))])
+      : GATE_SIGNAL_HEADERS;
+  let removed = false;
+  for (const k of Object.keys(headers)) {
+    if (drop.has(k.toLowerCase())) { delete headers[k]; removed = true; }
+  }
+  // rawHeaders is [name, value, name, value, ...]: the same names leave it too.
+  if (removed && Array.isArray(req.rawHeaders)) {
+    const kept = [];
+    for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+      if (!drop.has(String(req.rawHeaders[i]).toLowerCase())) kept.push(req.rawHeaders[i], req.rawHeaders[i + 1]);
+    }
+    try { req.rawHeaders = kept; } catch { /* a read-only rawHeaders keeps its copy */ }
+  }
+}
+
 /**
  * Create the tollbooth Express middleware.
  * @param {object} [config]
@@ -336,6 +378,7 @@ export function createTollbooth(config = {}) {
   };
 
   function tollbooth(req, res, next) {
+    stripInboundTrustHeaders(req);
     incr("requests");
     if (!shouldCharge(req)) { incr("freeAllowed"); return next(); }
     // Observe-only: classify as would-charge but let it through. Lets operators

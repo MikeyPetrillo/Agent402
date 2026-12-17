@@ -10,7 +10,7 @@
 //                            x402 loop safely (wallet-only: the faucet spends
 //                            a shared per-account CDP budget)
 //   onramp-link      $0.001  single-use Coinbase Onramp URL that lets a human
-//                            fund an agent's wallet with a card / Apple Pay
+//                            buy USDC on Coinbase's own page for an agent's wallet
 //   onchain-sql      $0.030  read-only ClickHouse-dialect SQL over Coinbase's
 //                            indexed DECODED chain data (Base events/txs/
 //                            blocks/user-ops/builder-code attributions,
@@ -38,6 +38,7 @@ import { noteSqlCall } from "../sql-query-stats.js";
 import { ONCHAIN_SQL_SCHEMA, SCHEMA_UPDATED } from "./onchain-sql-schema.js";
 import { readWalletBalances } from "./wallet-balances-rpc.js";
 import { notChargedHere } from "../not-charged.js";
+import { lightningAnyEnabled } from "../lightning-config.js";
 const SCHEMA_NOTE = "Table and column names with their types, as this service maintains them; on Base Sepolia the base tables are read under the base_sepolia. prefix.";
 
 const CDP_HOST = "api.cdp.coinbase.com";
@@ -172,9 +173,12 @@ export function redactLiterals(text) {
 // its last character is taken by the `\\?` so the run ends there too, else
 // every quote position would rescan to the end (quadratic, measured 5 s on
 // 60,000 characters of escaped quotes ending in a backslash).
-const SQL_TOKENS = /('(?:[^'\\]|\\.)*\\?(?:'|$))|("(?:[^"\\]|\\.)*\\?(?:"|$)|`(?:[^`\\]|\\.)*\\?(?:`|$))|(\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*)/g;
+// A heredoc ($$...$$ or $tag$...$tag$) is a string too, read to its own closing
+// tag or the end, so a quote inside one opens nothing. (Its tag is the second
+// group; the callbacks name it and pass it by.)
+const SQL_TOKENS = /('(?:[^'\\]|\\.)*\\?(?:'|$)|\$(\w*)\$[\s\S]*?(?:\$\2\$|$))|("(?:[^"\\]|\\.)*\\?(?:"|$)|`(?:[^`\\]|\\.)*\\?(?:`|$))|(\/\*[\s\S]*?(?:\*\/|$)|--[^\n]*|#[^\n]*)/g;
 export function sqlCode(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => (str ? "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'") : ident ? m : m.replace(/[^\n]/g, " ")));
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => (str ? "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'") : ident ? m : m.replace(/[^\n]/g, " ")));
 }
 /** sqlCode with identifier quotes removed, for keyword and table checks
  *  (`solana`.`instructions` and "block_time" read as the plain names). */
@@ -185,7 +189,7 @@ export function sqlNorm(sql) {
  *  quotes kept, length kept), for reading clauses by position: a column
  *  named "a limit 5" is not a LIMIT and "(select" opens no subquery. */
 function sqlClauses(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => {
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => {
     if (str) return "'" + "_".repeat(Math.max(0, m.length - 2)) + m[m.length - 1].replace(/[^']/, "'");
     if (ident) return m.length > 1 && m[m.length - 1] === m[0] ? m[0] + "_".repeat(m.length - 2) + m[0] : m[0] + "_".repeat(m.length - 1);
     return m.replace(/[^\n]/g, " ");
@@ -193,7 +197,7 @@ function sqlClauses(sql) {
 }
 /** The query with comments blanked and strings kept, for reading values. */
 function sqlNoComments(sql) {
-  return String(sql || "").replace(SQL_TOKENS, (m, str, ident) => (str || ident ? m : m.replace(/[^\n]/g, " ")));
+  return String(sql || "").replace(SQL_TOKENS, (m, str, _tag, ident) => (str || ident ? m : m.replace(/[^\n]/g, " ")));
 }
 
 /** A query's shape for a log line: length, tables, clauses. No literals. */
@@ -535,17 +539,31 @@ export const SQL_QUERY_BUDGET = 3;
 export const SQL_WINDOW_MAX_QUERIES = SQL_QUERY_BUDGET;
 const SQL_WINDOW_DAYS_PER_CALL = SQL_WINDOW_MAX_QUERIES - 1;
 // The per-call limit as the tool's descriptions state it.
-// How the v1 routes give integer columns, in the words both descriptions use.
-const SQL_V1_TEXT = "Integer columns (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-v2 gives them as JSON numbers.";
+// How the v1 routes give 64-bit and wider integer columns (narrower ones
+// arrive as JSON numbers), in the words both descriptions use.
+const SQL_V1_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-v2 gives them as JSON numbers.";
 // The lean tier's form of it.
-const SQL_V1_LEAN_TEXT = "Integer columns (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
+const SQL_V1_LEAN_TEXT = "Integer columns of 64 bits or wider (counts, sums of integers, block numbers) come back as JSON strings, as the query service sends them; onchain-sql-lean-v2 gives them as JSON numbers.";
+// The payments final before the call, as an uncharged answer's exception: a
+// Tempo push, and a Lightning payment while a Lightning wire is on (the rail
+// pays before the run and offers every priced route of these tools).
+const SQL_OR_LIGHTNING = lightningAnyEnabled() ? " or Lightning" : "";
 // What the v2 routes do differently, in the words both descriptions use.
-const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53 - 1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
+const SQL_V2_NUMBERS = "Integer columns the query service types as integers (counts, sums of integers, block numbers) come back as JSON numbers, named in integerColumns; a column holding any value too large for an exact JSON number (past 2^53-1) comes back as exact text in every row and is named in integersAsText. Columns the service types as text, such as value, transaction hashes and addresses, stay text.";
+// How the v2 routes learn the column types (the query service answers rows
+// only), in the words the descriptions use.
+const SQL_V2_TYPE_READ = `The query service sends rows without column types, so when a row holds integer-looking text one more query inside the call's query budget reads them without reading any rows; a WITH query or a query with a subquery serves the rows as sent with columnTypesRead false. A failed or timed-out type read answers 503 with Retry-After and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
+// onchain-sql-v2's own exception (the lean tier always holds its one type
+// read): a call that spent its query budget has no query left for one.
+const SQL_V2_BUDGET_EXCEPTION = "A call that uses its whole query budget, such as a solana.instructions day walk, may return integer columns as text with columnTypesRead false.";
+// The column types of one query text are kept this long (sqlColumnTypes).
+const SQL_TYPE_CACHE_HOURS = 6;
+export const SQL_TYPE_CACHE_MS = SQL_TYPE_CACHE_HOURS * 60 * 60 * 1000;
 const SQL_WINDOW_SENTENCE = `A plain row select on solana.instructions over more than a day whose whole range runs past the query service's time window is read one UTC day at a time and merged in order, at most ${SQL_WINDOW_MAX_QUERIES} queries per call including the whole-range send, so up to ${SQL_WINDOW_DAYS_PER_CALL} ${SQL_WINDOW_DAYS_PER_CALL === 1 ? "day" : "days"} per call; windowed.stoppedBy and the note give the next block_time range to send.`;
 // What a day-by-day read is charged, stated wherever a buyer reads before buying.
 // The page's short form of the rule (the full one is in the description).
 export const SQL_WALK_CHARGE_SHORT = "A walk that ends early owes back the days it did not read (unreadShare, owedUsd).";
-export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push payment is final before the call and is booked as owed).`;
+export const SQL_WALK_CHARGE = `A walk that read at least one day is a served answer, also when it holds no rows. ${unreadShareRule("days")} A walk that read no day answers 422 and is not charged (a Tempo push${SQL_OR_LIGHTNING} payment is final before the call and is booked as owed).`;
 // The budget also carries how the call's sends are paced: `own` (this
 // server's own read) and `callerGone` (the buyer's connection closed before
 // any byte of the answer).
@@ -638,7 +656,7 @@ async function rowsThatFit(body, inner, queries) {
   try {
     // The rewritten SQL is ours, so a refusal of it is never logged as the
     // buyer's failed query.
-    agg = await cdpFetch("POST", "/platform/v2/data/query/run", { ...body, sql: `SELECT count() AS n, countIf(${ROW_SIZE} > ${SQL_ROW_FILTER_CHARS}) AS big, max(${ROW_SIZE}) AS maxRow FROM (\n${inner}\n)` }, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: 1, rewritten: true, queries });
+    agg = await cdpFetch("POST", "/platform/v2/data/query/run", { ...body, sql: `SELECT count() AS n, countIf(${ROW_SIZE} > ${SQL_ROW_FILTER_CHARS}) AS big, max(${ROW_SIZE}) AS maxRow FROM (\n${inner}\n)` }, { idempotent: true, buyerQuery: true, attempts: 1, lineOffset: 1, rewritten: true, ownColumns: true, queries });
   } catch { return null; }
   const row = (agg?.result ?? agg?.rows ?? agg?.data ?? [])[0];
   const big = Number(row?.big), n = Number(row?.n), maxRow = Number(row?.maxRow);
@@ -738,12 +756,12 @@ function timedOutQueryError(tookMs, sql = "") {
 /** Test seam: the CDP transport itself, for the read-handling cases no
  *  tool's GET reaches now (wallet-balances reads our own RPC). */
 export function _cdpFetchForTest(...args) { return cdpFetch(...args); }
-async function cdpFetch(method, path, body, { idempotent = method === "GET", buyerQuery = false, attempts = null, lineOffset = 0, rewritten = false, queries = null } = {}) {
+async function cdpFetch(method, path, body, { idempotent = method === "GET", buyerQuery = false, attempts = null, lineOffset = 0, rewritten = false, ownColumns = false, queries = null } = {}) {
   // A query the handler rewrote (the row-size measure and filter) is ours:
   // its failure is never logged as the buyer's query.
   const logFailed = (status, tookMs) => { if (!rewritten) logFailedBuyerQuery(status, tookMs, body?.sql); };
   if (!cdpCredentialsFor(path).apiKeyId || !cdpCredentialsFor(path).apiKeySecret) {
-    throw bad("This tool is temporarily unavailable: the operator has not configured Coinbase Developer Platform credentials (CDP_API_KEY_ID / CDP_API_KEY_SECRET).", 503);
+    throw bad("This tool is temporarily unavailable: this tool's upstream is not configured on this server.", 503);
   }
   // Ride out a transient CDP-side blip (a 5xx from their indexer, a timeout)
   // rather than surfacing it to the caller: up to 5 attempts with exponential +
@@ -827,8 +845,11 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     // The column types the query service names with a result (schema.columns:
     // name and ClickHouse type) are kept on the call, in send order, for the
     // routes that read integers as numbers (numberedSqlAnswer). Kept only;
-    // no route's answer reads them unless it asks.
-    if (res.ok && queries && isQuery && Array.isArray(json?.schema?.columns)) (queries.schemas ||= []).push(json.schema.columns);
+    // no route's answer reads them unless it asks. A query whose result has
+    // columns of its own (the row-size measure) keeps none: its types are
+    // never the buyer's, and with no row to match against they would be read
+    // as if they were.
+    if (res.ok && queries && isQuery && !ownColumns && Array.isArray(json?.schema?.columns)) (queries.schemas ||= []).push(json.schema.columns);
     if (res.ok) return json;
     // A 5xx is logged with what identifies it on both sides: the attempt's
     // time, CDP's request id, the start of its body, and the query's shape
@@ -978,10 +999,14 @@ export function solanaRangeRefusal(sql) {
 // SELECT statement (its grammar ends at an optional `;`), at most
 // SQL_MAX_JOINS joins, and every table named with its network prefix, from
 // the tables it lists (src/tools/onchain-sql-schema.js; base_sepolia. holds
-// the base tables). A name this reader is not sure of is sent as written:
-// a CTE's name (also an unqualified one), a table function or subquery after
-// FROM, a quoted name it cannot read, FROM inside EXTRACT, TRIM, SUBSTRING,
-// OVERLAY or IS DISTINCT FROM, and the column list of an ARRAY JOIN.
+// the base tables). Every item of a FROM list is read, after FROM, JOIN or a
+// comma. Sent as written: a CTE's name (also an unqualified one), a subquery,
+// a table function that only generates rows (PURE_TABLE_FUNCTION), FROM
+// inside EXTRACT, TRIM, SUBSTRING, OVERLAY or IS DISTINCT FROM, and the
+// column list of an ARRAY JOIN. Any other table function (file, url, remote,
+// s3 and the rest name a file, an address or another server) and a quoted
+// name this reader cannot read are refused: no table the service holds is
+// either.
 export const SQL_MAX_JOINS = 12;
 const SQL_TABLES_BY_NETWORK = (() => {
   const base = new Set(), solana = new Set();
@@ -994,8 +1019,41 @@ const SQL_TABLES_BY_NETWORK = (() => {
 const SQL_TABLE_LIST = ONCHAIN_SQL_SCHEMA.tables.map((t) => t.name).join(", ");
 // Functions whose arguments may hold FROM (a FROM there is no table).
 const FROM_TAKING_CALL = /(?:^|[^\w.])(?:extract|trim|substring|substr|overlay)\s*$/i;
+// A function whose arguments may hold IN (POSITION(needle IN haystack)).
+const IN_TAKING_CALL = /(?:^|[^\w.])position\s*$/i;
 const SQL_IDENT = String.raw`(?:"([A-Za-z_][\w]*)"|\x60([A-Za-z_][\w]*)\x60|([A-Za-z_][\w]*))`;
-const TABLE_AFTER = new RegExp(String.raw`\s+` + SQL_IDENT + String.raw`(?:\s*\.\s*` + SQL_IDENT + ")?" + String.raw`(?![\w"\x60.])(\s*\()?`, "y");
+const TABLE_AFTER = new RegExp(String.raw`\s*` + SQL_IDENT + String.raw`(?:\s*\.\s*` + SQL_IDENT + ")?" + String.raw`(?![\w"\x60.])(\s*\()?`, "y");
+// Table functions that generate rows and read nothing: no file, address, table or server is named in them.
+const PURE_TABLE_FUNCTION = /^(?:numbers(?:_mt)?|zeros(?:_mt)?|generate_?series|values)$/i;
+// Words that end a FROM list (where a comma no longer separates tables). A JOIN,
+// ARRAY JOIN or FROM starts its own reading.
+const FROM_LIST_END = new Set("where prewhere group order limit having union intersect except settings format window qualify into offset select join array from using".split(" "));
+
+/** The refusal for the FROM item at `at` (after FROM, JOIN or a comma), or null. */
+function fromItemRefusal(code, at, ctes) {
+  TABLE_AFTER.lastIndex = at;
+  const m = TABLE_AFTER.exec(code);
+  if (!m) {
+    // A subquery is read by its own FROM; a quoted name this reader cannot read names no table the service holds.
+    const quoted = /^\s*(["\x60])/.exec(code.slice(at, at + 200));
+    if (!quoted) return null;
+    return `"sql" reads a quoted table name this reader cannot read: name a table plainly, with its network prefix (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  const first = String(m[1] || m[2] || m[3]);
+  const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
+  if (m[7]) {
+    if (!second && PURE_TABLE_FUNCTION.test(first)) return null;
+    return `"sql" reads from the table function "${second ? `${first}.${second}` : first}()", which this tool does not send: read the query service's tables by name (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  if (!second) {
+    if (ctes.has(first.toLowerCase())) return null;
+    return `"sql" reads the table "${first}", which has no network prefix: the query service names every table with its network (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+  }
+  const tables = SQL_TABLES_BY_NETWORK.get(first.toLowerCase());
+  if (tables && tables.has(second.toLowerCase())) return null;
+  return `"sql" reads the table "${first}.${second}", which the query service does not hold. Its tables: ${SQL_TABLE_LIST} (Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+}
+
 export function sqlStatementRefusal(sql) {
   const code = sqlCode(sql); // strings and comments blanked, quoted names kept
   const clauses = sqlClauses(sql); // quoted names blanked too: keywords only
@@ -1005,32 +1063,58 @@ export function sqlStatementRefusal(sql) {
   // Names a CTE takes: `name AS (` and `name(col, ...) AS (`.
   const ctes = new Set();
   for (const m of code.matchAll(/(?:"([A-Za-z_]\w*)"|\x60([A-Za-z_]\w*)\x60|\b([A-Za-z_]\w*))\s*(?:\([^()]{0,2000}\)\s*)?as\s*(?:(?:not\s+)?materialized\s*)?\(/gi)) ctes.add(String(m[1] || m[2] || m[3]).toLowerCase());
-  // Which open parenthesis is a call whose arguments may hold FROM.
+  // Which open parenthesis is a call whose arguments may hold FROM, and where each closes.
   const fnParen = [];
+  const closeOf = new Map(), open = [];
+  for (let i = 0; i < clauses.length; i++) {
+    if (clauses[i] === "(") open.push(i);
+    else if (clauses[i] === ")" && open.length) closeOf.set(open.pop(), i);
+  }
+  const isAlias = (at) => /\bas\s+$/i.test(clauses.slice(Math.max(0, at - 20), at)); // the service takes a keyword as one
+  // The items after the first in a FROM list, each after a comma at the list's
+  // own depth; a parenthesis is passed whole, so each level is read once.
+  const listRefusal = (from) => {
+    const word = /[(),;]|[A-Za-z_]\w*/g;
+    word.lastIndex = from;
+    for (let w; (w = word.exec(clauses));) {
+      const t = w[0];
+      if (t === "(") { const end = closeOf.get(w.index); if (end === undefined) return null; word.lastIndex = end + 1; continue; }
+      if (t === ")" || t === ";") return null;
+      if (t === ",") { const refused = fromItemRefusal(code, w.index + 1, ctes); if (refused) return refused; continue; }
+      if (/[\w"`.$]/.test(clauses[w.index - 1] ?? "") || /\.\s*$/.test(clauses.slice(Math.max(0, w.index - 8), w.index))) continue;
+      const lower = t.toLowerCase();
+      if (!FROM_LIST_END.has(lower) || isAlias(w.index)) continue;
+      if (lower === "from" && /\b(?:distinct|fill)\s+$/i.test(clauses.slice(Math.max(0, w.index - 20), w.index))) continue; // IS DISTINCT FROM in a JOIN's ON
+      if (lower === "using" && /^\s*\(/.test(clauses.slice(w.index + 5, w.index + 200))) continue; // USING (a, b) and the list goes on
+      return null;
+    }
+    return null;
+  };
   for (let i = 0; i < clauses.length; i++) {
     const c = clauses[i];
-    if (c === "(") { fnParen.push(FROM_TAKING_CALL.test(clauses.slice(Math.max(0, i - 40), i))); continue; }
+    if (c === "(") { const call = clauses.slice(Math.max(0, i - 40), i); fnParen.push(FROM_TAKING_CALL.test(call) ? "from" : IN_TAKING_CALL.test(call) ? "in" : null); continue; }
     if (c === ")") { fnParen.pop(); continue; }
-    if ((c !== "f" && c !== "F" && c !== "j" && c !== "J") || (i > 0 && /[\w"`.$]/.test(clauses[i - 1]))) continue;
-    const kw = /^(from|join)\b/i.exec(clauses.slice(i, i + 5));
+    if (!"fFjJiI".includes(c) || (i > 0 && /[\w"`.$]/.test(clauses[i - 1]))) continue;
+    const kw = /^(from|join|in)\b/i.exec(clauses.slice(i, i + 5));
     if (!kw) continue;
-    if (fnParen.length && fnParen[fnParen.length - 1]) continue;
+    const inCall = fnParen.length ? fnParen[fnParen.length - 1] : null;
+    if (kw[1].toLowerCase() === "in") {
+      // x IN db.table reads the table; a name with no dot may be a CTE or an alias, a call an expression.
+      if (inCall === "in" || /\.\s*$/.test(clauses.slice(Math.max(0, i - 8), i))) continue;
+      TABLE_AFTER.lastIndex = i + 2;
+      const m = TABLE_AFTER.exec(code);
+      if (!m || m[7] || !(m[4] || m[5] || m[6])) continue;
+      const refused = fromItemRefusal(code, i + 2, ctes);
+      if (refused) return refused;
+      continue;
+    }
+    if (inCall === "from") continue;
     const before = clauses.slice(Math.max(0, i - 20), i);
-    if (/\bas\s+$/i.test(before)) continue; // an alias: the service takes a keyword as one
+    if (isAlias(i)) continue;
     if (kw[1].toLowerCase() === "from" && /\b(?:distinct|fill)\s+$/i.test(before)) continue;
     if (kw[1].toLowerCase() === "join" && /\barray\s+$/i.test(before)) continue;
-    TABLE_AFTER.lastIndex = i + kw[1].length;
-    const m = TABLE_AFTER.exec(code);
-    if (!m || m[7]) continue; // a subquery, a quoted name it cannot read, or a table function
-    const first = String(m[1] || m[2] || m[3]);
-    const second = m[4] || m[5] || m[6] ? String(m[4] || m[5] || m[6]) : null;
-    if (!second) {
-      if (ctes.has(first.toLowerCase())) continue;
-      return `"sql" reads the table "${first}", which has no network prefix: the query service names every table with its network (${SQL_TABLE_LIST}; Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
-    }
-    const tables = SQL_TABLES_BY_NETWORK.get(first.toLowerCase());
-    if (tables && tables.has(second.toLowerCase())) continue;
-    return `"sql" reads the table "${first}.${second}", which the query service does not hold. Its tables: ${SQL_TABLE_LIST} (Base Sepolia under base_sepolia.). onchain-sql-schema lists each table's columns.${notChargedHere()}`;
+    const refused = fromItemRefusal(code, i + kw[1].length, ctes) || listRefusal(i + kw[1].length);
+    if (refused) return refused;
   }
   return null;
 }
@@ -1619,6 +1703,10 @@ function sqlRun(route) {
 // cost floor rule for one query (scripts/test-pricing-margin.js).
 export const SQL_LEAN_MAX_ROWS = 100;
 export const SQL_LEAN_PRICE = "$0.015";
+// onchain-sql-lean-v2 sends the buyer's query once and, like onchain-sql-v2,
+// one type read when its rows hold integer-looking text, so its price is held
+// to two queries plus a settlement (scripts/test-pricing-margin.js).
+export const SQL_LEAN_V2_PRICE = "$0.030";
 const leanRefusal = (why, queries, names = LEAN_V1) => {
   const e = bad(`${why} ${names.self} sends one query and returns at most ${SQL_LEAN_MAX_ROWS} rows: narrow the query (a LIMIT, fewer or narrower columns, a shorter block_time range), or send it to ${names.full}, which can recover a large result and read a long solana.instructions range a day at a time.${notChargedHere()}`, 422);
   e.hint = "narrow-query"; e.leanLimit = true;
@@ -1667,8 +1755,9 @@ function sqlLeanRun(names = LEAN_V1) {
 // INTEGERS AS NUMBERS (onchain-sql-v2, onchain-sql-lean-v2). The query
 // service sends a 64-bit or wider integer column (a count(), a sum of
 // integers, a block number) as JSON text, so a count arrives as "123456".
-// The v2 routes read the column types the service names with the result
-// (schema.columns) and give each value of an integer-typed column as a JSON
+// The v2 routes read the column types (schema.columns when the service
+// names them with a result; it did not as of 2026-12-14, so a type read,
+// sqlColumnTypes below) and give each value of an integer-typed column as a JSON
 // number when it is a safe integer (at most 2^53 - 1 either side). A column
 // holding any value past that is given whole as exact text, every row of it
 // (never numbers in one row and text in the next), and is named in
@@ -1742,9 +1831,145 @@ export function numberedSqlAnswer(answer, schemas) {
   }) : answer.rows;
   return { ...answer, rows, integerColumns: ints, integersAsText: ints.filter((c) => asText.has(c)), columnTypesRead: true };
 }
-/** A SQL run whose answer reads integer columns as numbers. */
-function numberedSqlRun(run) {
-  return async (input, call) => numberedSqlAnswer(await run(input, call), call.queries?.schemas);
+// THE COLUMN TYPES. The query service answers rows only (metadata and
+// result, no column types), so a v2 route learns them from the service itself with a
+// second query that names each row key's ClickHouse type, sent only when a
+// row holds integer-looking text (the one case a type changes the answer).
+// It reads no rows
+// (SELECT toTypeName(anyLast(`k`)) ... FROM (SELECT * FROM (q) LIMIT 0)),
+// which needs two subquery levels of the service's two, so it is written
+// only for a query that nests no subquery: a type read that ran the buyer's
+// query again (FROM (q) LIMIT 1) would double the call's work, and a slow
+// query would pass the read's time bound and be refused 503 after two
+// metered queries, every time it is sent. It is sent inside the call's query budget, after the buyer's query answered
+// (never for a refused one), under the same send pacer and in-flight cap,
+// bounded in time so the served answer is never put at risk. A type read
+// that was due and did not come back (its reply failed, or the call's time,
+// an in-flight place or the caller ran out before it could be sent) refuses
+// the call 503 before settlement (typeReadRefusal): the route never sends
+// integers as text in place of numbers. A type read that cannot be written
+// (a WITH query, a subquery) or has no query left in the call's
+// budget (a day walk, a recovery run) leaves columnTypesRead false: the same
+// query takes the same path. Nothing is inferred from values: a
+// column the service types as String stays text whatever its digits.
+// The types of one query text are kept for SQL_TYPE_CACHE_MS (set with the
+// description text), so a polled query reads them once.
+export const SQL_TYPE_READ_MS = 6_000;
+const SQL_TYPE_CACHE_MAX = 500;
+const SQL_TYPE_READ_MAX_COLUMNS = 200;
+const SQL_TYPE_ALIAS = "agent402_type_";
+// onchain-sql-lean-v2 sends this many type reads beyond its one query: the
+// one type read sqlColumnTypes sends for onchain-sql-v2. Its price is held to
+// that count (SQL_LEAN_V2_PRICE, scripts/test-pricing-margin.js), so a change
+// here is a price decision.
+export const SQL_LEAN_V2_TYPE_READS = 1;
+const sqlTypeCache = new Map(); // digest -> { at, columns }
+export function _clearSqlTypeCacheForTest() { sqlTypeCache.clear(); }
+/** The row keys in column order (the first row's order, then any others). */
+function sqlRowKeys(rows) {
+  const keys = [];
+  const seen = new Set();
+  for (const r of rows) if (r && typeof r === "object" && !Array.isArray(r)) for (const k of Object.keys(r)) if (!seen.has(k)) { seen.add(k); keys.push(k); }
+  return keys;
+}
+/** True when some row holds integer-looking text: the only case a type read can change the answer. */
+function sqlHasIntegerText(rows) {
+  for (const r of rows) if (r && typeof r === "object" && !Array.isArray(r)) for (const v of Object.values(r)) if (typeof v === "string" && SQL_INTEGER_TEXT.test(v)) return true;
+  return false;
+}
+/** The query that reads the types of `keys` in the result of `sql`, or null
+ *  when it cannot be written within the service's grammar and limits. */
+export function sqlTypeQuery(sql, keys) {
+  const capped = cappedSql(sql);
+  const inner = capped.inner;
+  const code = sqlNorm(inner);
+  // A CTE is the top-level query's alone (the grammar holds no WITH inside a
+  // subquery); SETTINGS and FORMAT are not its to wrap either.
+  if (!inner || /^\s*with\b/i.test(code) || /\b(settings|format)\b/i.test(code)) return null;
+  if (!keys.length || keys.length > SQL_TYPE_READ_MAX_COLUMNS) return null;
+  // A backquoted identifier with `` for a backquote; a backslash or a control
+  // character reads differently in the grammar and the engine, so not sent.
+  if (keys.some((k) => /[\\\u0000-\u001f]/.test(k) || k.toLowerCase().startsWith(SQL_TYPE_ALIAS))) return null;
+  const cols = keys.map((k) => `\`${k.replace(/`/g, "``")}\``);
+  // Only the LIMIT 0 form, which reads no rows: a query that nests a
+  // subquery has no room for it and is served with columnTypesRead false.
+  if (subqueryDepth(inner) + 2 <= SQL_NEST_MAX) return `SELECT ${cols.map((c, i) => `toTypeName(anyLast(${c})) AS ${SQL_TYPE_ALIAS}${i}`).join(", ")} FROM (SELECT * FROM (\n${inner}\n) LIMIT 0)`;
+  return null;
+}
+/** The column types of the rows `sql` answered, as [{ name, type }], from
+ *  the kept types or one type read; null when they cannot be read. */
+async function sqlColumnTypes(sql, rows, call, { send }) {
+  const keys = sqlRowKeys(rows);
+  const q = sqlTypeQuery(sql, keys);
+  if (!q) { call.typeRead = "unwritable"; return null; }
+  const digest = createHash("sha256").update(q).digest("hex");
+  const kept = sqlTypeCache.get(digest);
+  if (kept && Date.now() - kept.at < SQL_TYPE_CACHE_MS) { call.typeRead = "kept"; return kept.columns; }
+  if (kept) sqlTypeCache.delete(digest);
+  const queries = call.queries;
+  if (!sqlHasIntegerText(rows)) { call.typeRead = "unneeded"; return null; }
+  if (!send || call.own || !queries) return null;
+  if (queries.left() <= 0) { call.typeRead = "spent"; return null; }
+  // From here the type read is due: a miss below refuses the call (typeReadRefusal).
+  if (queries.callerGone?.()) { call.typeRead = "late"; return null; }
+  const budget = currentBudget();
+  const ms = Math.floor(Math.min(SQL_TYPE_READ_MS, budget ? budget.remaining() - OPTIONAL_READ_FLOOR_MS : SQL_TYPE_READ_MS));
+  if (!(ms >= 1000)) { call.typeRead = "late"; return null; }
+  if (!(await takeBuyerPlace(Math.min(ms, slotWaitMs())))) { call.typeRead = "late"; return null; }
+  let res;
+  try {
+    call.typeRead = "sent";
+    res = await withBudget(() => cdpFetch("POST", SQL_QUERY_PATH, { sql: q, cache: { maxAgeMs: 900_000 } }, { idempotent: true, buyerQuery: true, attempts: 1, rewritten: true, queries }), ms);
+  } catch { call.typeRead = "failed"; return null; }
+  finally {
+    releaseBuyerPlace();
+    if (queries.sent > maxQueriesPerCall) maxQueriesPerCall = queries.sent;
+  }
+  const row = (res?.result ?? res?.rows ?? res?.data ?? [])[0];
+  const columns = [];
+  for (let i = 0; i < keys.length; i++) {
+    const t = row?.[`${SQL_TYPE_ALIAS}${i}`];
+    if (typeof t !== "string" || !t) { call.typeRead = "failed"; return null; }
+    columns.push({ name: keys[i], type: t });
+  }
+  sqlTypeCache.set(digest, { at: Date.now(), columns });
+  while (sqlTypeCache.size > SQL_TYPE_CACHE_MAX) sqlTypeCache.delete(sqlTypeCache.keys().next().value);
+  call.typeRead = "read";
+  return columns;
+}
+// The refusal of a call whose due type read did not come back (it failed,
+// or time, an in-flight place or the caller ran out first): 503 with
+// Retry-After, before settlement, so it is never charged on a rail that
+// settles after the call (charged: false; a payment final before the call
+// is booked owed by its rail, src/tool-error-fields.js). It refuses an
+// optional second read after the buyer's query answered, so it is counted
+// as shed, not as a tool failure (src/tool-failure-monitor.js); the type
+// read's own upstream failure is counted on the upstream lane by the egress
+// meter, and the reason field (column_types_unread) names it to the caller.
+const SQL_TYPE_READ_MISSES = new Set(["failed", "late"]);
+export const SQL_TYPE_READ_RETRY_AFTER_S = 5;
+function typeReadRefusal(queries) {
+  const e = bad(`This answer's column types could not be read, so its integer columns cannot be given as JSON numbers; send the query again after Retry-After.${notChargedHere()}`, 503);
+  e.retryAfter = SQL_TYPE_READ_RETRY_AFTER_S;
+  e.shed = true;
+  e.columnTypesUnread = true;
+  return unchargedFields(e, queries);
+}
+/** A SQL run whose answer reads integer columns as numbers. `typeReads` is
+ *  how many type reads the call may send past what its run's budget holds
+ *  (null: the run's own budget decides). */
+function numberedSqlRun(run, { typeReads = null } = {}) {
+  return async (input, call) => {
+    const answer = await run(input, call);
+    let schemas = call.queries?.schemas;
+    if (answer && typeof answer === "object" && Array.isArray(answer.rows) && answer.rows.length && sqlIntegerColumns(answer.rows, schemas) === null) {
+      if (typeReads != null && call.queries) call.queries.max = call.queries.sent + typeReads;
+      const columns = await sqlColumnTypes(String(input?.sql ?? ""), answer.rows, call, { send: typeReads !== 0 });
+      if (columns) schemas = [...(schemas || []), columns];
+      else if (SQL_TYPE_READ_MISSES.has(call.typeRead)) throw typeReadRefusal(call.queries);
+    }
+    return numberedSqlAnswer(answer, schemas);
+  };
 }
 
 export const CDP_TOOLS = [
@@ -1752,10 +1977,15 @@ export const CDP_TOOLS = [
     route: "GET /api/wallet-balances",
     name: "Wallet token balances (indexed)",
     slug: "wallet-balances",
+    // Its keyed lanes (src/tools/wallet-balances-rpc.js; the Solana lane is
+    // SOLANA_RPC_URL, the keyed provider's by default). A sweep excuses its
+    // marked outage only with a runner key of its own for the lanes
+    // (OUTAGE_READ_ALCHEMY_API_KEY, scripts/lib/upstream-outage.js).
+    upstreamHosts: ["base-mainnet.g.alchemy.com", "eth-mainnet.g.alchemy.com", "base-sepolia.g.alchemy.com", "solana-mainnet.g.alchemy.com", "solana-devnet.g.alchemy.com"],
     category: "wallet",
     price: "$0.001",
     description:
-      "All token balances for any address in one call, read from this service's own chain RPC - ERC-20 + native on EVM, SPL and Token-2022 + SOL on Solana; no per-token contract calls, no RPC wrangling. Networks: base, ethereum, base-sepolia, solana, solana-devnet. Symbols/decimals populated for listed tokens (USDC always included); other rows carry the contract and raw amount.",
+      "All token balances for any address in one call, read from this service's own chain RPC: ERC-20 + native on EVM, SPL and Token-2022 + SOL on Solana; no per-token contract calls, no RPC wrangling. Networks: base, ethereum, base-sepolia, solana, solana-devnet. Symbols/decimals populated for listed tokens (USDC always included); other rows carry the contract and raw amount.",
     tags: [...SHARED_TAGS, "balances", "erc-20", "spl", "base", "ethereum", "solana", "portfolio"],
     discovery: {
       input: { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base" },
@@ -1796,7 +2026,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.001",
     description:
-      "Fund any address with testnet money from a testnet faucet - USDC (1) or ETH (0.0001) on Base Sepolia, USDC (1) or SOL on Solana devnet - everything an agent needs to rehearse the complete x402 payment loop safely before moving real money. A tenth of a cent buys a full testnet dollar. Limits: 2 drips per address per day; the faucet enforces its own rolling caps on top.",
+      "Fund any address with testnet money from a testnet faucet: USDC (1) or ETH (0.0001) on Base Sepolia, USDC (1) or SOL on Solana devnet, everything an agent needs to rehearse the complete x402 payment loop safely before moving real money. A tenth of a cent buys a full testnet dollar. Limits: 2 drips per address per day; the faucet enforces its own rolling caps on top.",
     tags: [...SHARED_TAGS, "faucet", "testnet", "base-sepolia", "solana-devnet", "getting-started"],
     discovery: {
       bodyType: "json",
@@ -1857,7 +2087,7 @@ export const CDP_TOOLS = [
   },
   {
     route: "POST /api/onramp-link",
-    name: "Onramp link (fund a wallet with a card)",
+    name: "Onramp link (fund a wallet)",
     slug: "onramp-link",
     // Mints an Onramp session on this server's key: answered to no page on
     // another site, on any surface (src/own-origin-only.js).
@@ -1865,8 +2095,8 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.001",
     description:
-      "Generate a single-use hosted onramp URL that lets a human fund any wallet with a card or Apple Pay - the fastest way to put real USDC into an agent's wallet. Returns the ready-to-open URL, and a fee-inclusive quote when the onramp provides one. Networks: base, ethereum, polygon, arbitrum, optimism, solana.",
-    tags: [...SHARED_TAGS, "onramp", "fiat", "usdc", "fund-wallet", "apple-pay"],
+      "Generate a single-use link to the onramp provider's own page where a person buys USDC for any wallet, to fund an agent's wallet. Payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees. Returns the ready-to-open URL, and a fee-inclusive quote when the provider gives one. Networks: base, ethereum, polygon, arbitrum, optimism, solana.",
+    tags: [...SHARED_TAGS, "onramp", "fiat", "usdc", "fund-wallet", "buy-usdc"],
     discovery: {
       bodyType: "json",
       input: { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base", amount: "10" },
@@ -1943,7 +2173,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.030",
     description:
-      `Run read-only SQL against indexed, DECODED blockchain data - base.events (decoded logs with parameters), base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions (builder codes), plus solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, server-side grammar validation, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_V1_TEXT} ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE} Ask Base anything - token flows, event analytics, gas studies - in one call, no indexer to run.`,
+      `Run read-only SQL against indexed, DECODED blockchain data: base.events (decoded logs with parameters), base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions (builder codes), plus solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, server-side grammar validation, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_V1_TEXT} ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE} Ask Base anything (token flows, event analytics, gas studies) in one call, no indexer to run.`,
     pageSummary:
       `Run read-only SQL against indexed, decoded Base and Solana data: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut and says so). A solana.instructions row select spanning more than a day is read one UTC day at a time, at most ${SQL_WINDOW_MAX_QUERIES} queries per call (${SQL_WINDOW_MAX_QUERIES - 1} days); windowed.stoppedBy names the next range. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions"],
@@ -1961,6 +2191,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: "123456" }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(sqlRun(SQL_ROUTE)),
   },
   {
@@ -1986,6 +2219,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: "123456" }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(sqlLeanRun(), { histogram: false }),
   },
   {
@@ -1995,7 +2231,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.030",
     description:
-      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with every integer column given as a JSON number. ${SQL_V2_NUMBERS} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
+      `Version 2 of onchain-sql: the same read-only SQL over indexed, decoded Base and Solana data, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} ${SQL_V2_BUDGET_EXCEPTION} Tables: base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions and solana.instructions (filter it by block_time). ClickHouse-dialect SELECTs, up to 1,000 rows per call (a larger result is cut at 1,000 and says so). ${SQL_WINDOW_SENTENCE} ${SQL_WALK_CHARGE}`,
     pageSummary:
       `Version 2 of onchain-sql: the same read-only SQL over decoded Base and Solana data, with integer columns such as counts given as JSON numbers. A column holding a value too large for an exact JSON number comes back as exact text in every row and is named in integersAsText; text columns such as value stay text. Up to 1,000 rows per call; a long solana.instructions row select is read a day at a time. ${SQL_WALK_CHARGE_SHORT}`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "events", "clickhouse", "data-science", "solana", "instructions", "v2"],
@@ -2004,7 +2240,7 @@ export const CDP_TOOLS = [
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to 1,000 rows; a larger result is cut and marked truncated. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53-1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900). Cheaper + faster for repeated analytics." },
         },
         required: ["sql"],
@@ -2013,6 +2249,9 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: 1000, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
       },
     },
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
     handler: countedSqlCall(numberedSqlRun(sqlRun(SQL_ROUTE_V2))),
   },
   {
@@ -2020,16 +2259,16 @@ export const CDP_TOOLS = [
     name: "Onchain SQL lean v2 (integer columns as numbers)",
     slug: "onchain-sql-lean-v2",
     category: "wallet",
-    price: SQL_LEAN_PRICE,
+    price: SQL_LEAN_V2_PRICE,
     description:
-      `Version 2 of onchain-sql-lean: one query sent to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call, with every integer column given as a JSON number. ${SQL_V2_NUMBERS} The same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time); a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so. No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql-v2.`,
+      `Version 2 of onchain-sql-lean: the query sent once to the query service and up to ${SQL_LEAN_MAX_ROWS} rows per call, with integer columns given as JSON numbers. ${SQL_V2_NUMBERS} ${SQL_V2_TYPE_READ} The same read-only SQL over indexed, decoded Base and Solana data (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions filtered by block_time); a larger result is cut at ${SQL_LEAN_MAX_ROWS} and says so. No recovery runs and no day windows: a query that would need one is answered 422 with what to change. For larger results or long solana.instructions ranges, use onchain-sql-v2.`,
     tags: [...SHARED_TAGS, "sql", "analytics", "onchain-data", "base", "solana", "clickhouse", "lean", "v2"],
     discovery: {
       bodyType: "json",
       input: { sql: "SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > 0 LIMIT 1" },
       inputSchema: {
         properties: {
-          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. One query is sent. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53 - 1 comes back as exact text in every row (integersAsText names it).` },
+          sql: { type: "string", maxLength: 60000, description: `Read-only SELECT (ClickHouse dialect, max ${SQL_MAX_CHARS.toLocaleString("en-US")} chars), the same tables and rules as onchain-sql (fetch onchain-sql-schema once). Returns up to ${SQL_LEAN_MAX_ROWS} rows; a larger result is cut and marked truncated. The query is sent once, with no recovery run. Integer columns come back as JSON numbers (integerColumns names them); a column holding a value past 2^53-1 comes back as exact text in every row (integersAsText names it).` },
           cacheSeconds: { type: "number", description: "Accept cached results up to this old (max 900)." },
         },
         required: ["sql"],
@@ -2038,7 +2277,10 @@ export const CDP_TOOLS = [
         example: { rows: [{ txs: 123456 }], rowCount: 1, maxRows: SQL_LEAN_MAX_ROWS, returned: 1, matched: 1, complete: true, truncated: false, integerColumns: ["txs"], integersAsText: [], columnTypesRead: true },
       },
     },
-    handler: countedSqlCall(numberedSqlRun(sqlLeanRun(LEAN_V2)), { histogram: false }),
+    // The checks every query passes before one is sent, run before payment
+    // too (src/handler-input.js preValidateInput) and on each batch input.
+    validateInput: (input) => { sqlCallInput(input); },
+    handler: countedSqlCall(numberedSqlRun(sqlLeanRun(LEAN_V2), { typeReads: SQL_LEAN_V2_TYPE_READS }), { histogram: false }),
   },
   {
     route: "GET /api/onchain-sql-schema",
@@ -2047,7 +2289,7 @@ export const CDP_TOOLS = [
     category: "wallet",
     price: "$0.002",
     description:
-      "The table + column schema for the onchain-sql tool - every queryable table (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions, …) with its columns and types, as this service maintains it (updated names the date it was last checked). Fetch once, then write SQL with confidence.",
+      "The table + column schema for the onchain-sql tool: every queryable table (base.events, base.transactions, base.blocks, base.decoded_user_operations, base.transaction_attributions, solana.instructions, …) with its columns and types, as this service maintains it (updated names the date it was last checked). Fetch once, then write SQL with confidence.",
     tags: [...SHARED_TAGS, "sql", "schema", "onchain-data", "reference"],
     discovery: {
       input: {},

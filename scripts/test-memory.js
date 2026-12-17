@@ -10,7 +10,7 @@ process.env.MEMORY_DB_FILE ||= join(mkdtempSync(join(tmpdir(), "mem-test-")), "a
 const {
   memoryPut, memoryGet, memoryDelete, memoryIncr, memoryCas,
   grant, revoke, listGrants, getLog, remember, recall, forget,
-  sweepMemoryAudit, auditRetentionDays, AUDIT_RETENTION_DEFAULT_DAYS,
+  sweepMemoryAudit, auditRetentionDays, AUDIT_RETENTION_DEFAULT_DAYS, fnv1a,
 } = await import("../src/tools/memory.js");
 
 const rnd = () => "0x" + createHash("sha256").update(Math.random() + "" + Date.now()).digest("hex").slice(0, 40);
@@ -117,6 +117,42 @@ ok("recall not topped by unrelated food doc", !r.results[0].text.toLowerCase().i
 const firstId = r.results[0].id;
 ok("forget deletes a doc", forget(A, firstId, { actor: A }).deleted === true);
 ok("recall reports its embedder", typeof r.embedder === "string" && r.embedder.length > 0);
+
+// --- recall weighting and relevance floor (local embedder) ---------------------
+{
+  // IDF: ten notes repeat a common word; the one note that names the rare word
+  // is first. Plain cosine over the same vectors puts a common-word note first.
+  const W = rnd();
+  for (let i = 0; i < 10; i++) await remember(W, `project update weekly notes project status ${i}`, null, { actor: W });
+  await remember(W, "falcon budget numbers", null, { actor: W });
+  const r = await recall(W, "project falcon", 3, { actor: W });
+  ok("recall IDF: the note naming the rare word ranks first", r.results[0]?.text === "falcon budget numbers");
+  ok("recall IDF: answer shape unchanged (owner, query, embedder, results of id/score/text/meta/updated)", r.embedder === "local-v1" && r.results.every((x) => Object.keys(x).join() === "id,score,text,meta,updated" && typeof x.score === "number"));
+  // The control: unweighted cosine over the same hashed bag puts a common-word note first.
+  const embed = (t) => { const v = new Float64Array(256); const tk = t.toLowerCase().match(/[a-z0-9]+/g) || []; const g = [...tk]; for (let i = 0; i < tk.length - 1; i++) g.push(tk[i] + "_" + tk[i + 1]); for (const x of g) v[fnv1a(x) % 256] += fnv1a(x + "#") & 1 ? 1 : -1; const n = Math.hypot(...v) || 1; return [...v].map((x) => x / n); };
+  const cos = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+  const q = embed("project falcon");
+  ok("recall IDF control: plain cosine ranks a common-word note above the rare one", cos(q, embed("project update weekly notes project status 0")) > cos(q, embed("falcon budget numbers")));
+  // Floor: a note that shares no word with the query is not a result, even
+  // when a hashed bucket makes its plain score positive.
+  const target = "zebra";
+  const bucket = fnv1a(target) % 256, sign = fnv1a(target + "#") & 1;
+  let twin = null;
+  for (let i = 0; i < 200000 && !twin; i++) { const w = `qx${i.toString(36)}`; if (fnv1a(w) % 256 === bucket && (fnv1a(w + "#") & 1) === sign) twin = w; }
+  const Z = rnd();
+  await remember(Z, twin, null, { actor: Z });
+  ok("recall floor control: the stored note's hashed vector scores positive against the query", cos(embed(target), embed(twin)) > 0);
+  ok("recall floor: a note sharing no word with the query is not returned", (await recall(Z, target, 5, { actor: Z })).results.length === 0);
+  await remember(Z, `${twin} and a zebra`, null, { actor: Z });
+  const zr = await recall(Z, target, 5, { actor: Z });
+  ok("recall floor: a note that shares the word is returned", zr.results.length === 1 && zr.results[0].text.includes("zebra"));
+  const E = rnd();
+  await remember(E, "The deploy failed because the Railway build ran out of memory.", { topic: "ops" }, { actor: E });
+  ok("recall floor: the published example (deployment against deploy, one form of the word) still answers its note", (await recall(E, "why did the deployment break", 3, { actor: E })).results.length === 1);
+  await remember(Z, "the one and the other of it", null, { actor: Z });
+  const sw = await recall(Z, "the zebra", 5, { actor: Z });
+  ok("recall floor: a note sharing only stopwords with the query is not returned", sw.results.length === 1 && sw.results[0].text.includes("zebra"));
+}
 
 // --- namespace byte budget (disk-fill guard) --------------------------------
 // The key-count cap alone allows 10k × 64KB = 640MB per wallet on the shared
@@ -315,6 +351,30 @@ ok("EVM normalized to lowercase", normalizePayerAddress("0x" + "AB".repeat(20)) 
   ok("retention: a namespace with a live grant keeps its (redacted) log", getLog(Q, Q, 100).entries.length === 3);
   ok("retention: identity checks are unchanged (a stranger still cannot read the log)", (() => { try { getLog(R, rnd().toLowerCase(), 10); return false; } catch (e) { return e.statusCode === 403; } })());
   ok("retention: MEMORY_AUDIT_RETENTION_DAYS sets the window; junk reads as the default", auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "30" }) === 30 && auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "0" }) === 90 && auditRetentionDays({ MEMORY_AUDIT_RETENTION_DAYS: "x" }) === 90 && auditRetentionDays({}) === 90);
+}
+
+// A recall's word matching costs the docs' text, never the query's size times it.
+{
+  const R = rnd();
+  for (const t of ["the deployment finished on friday", "grapes and cheese", "she deploys nothing"]) await remember(R, t, undefined, { actor: R });
+  const hits = (await recall(R, "deploy", 5, { actor: R })).results.map((r) => r.text);
+  ok("a doc that shares no word with the query is not a result", hits.every((t) => !/grapes/.test(t)));
+  ok("a doc's word that opens a query word matches", (await recall(R, "deployments finished", 5, { actor: R })).results.some((r) => /deployment/.test(r.text)));
+  let e = null; try { await recall(R, "x".repeat(8193), 5, { actor: R }); } catch (x) { e = x; }
+  ok("a query longer than a doc may be is refused", e?.statusCode === 400 && /"query" exceeds/.test(e.message));
+  const src = (await import("node:fs")).readFileSync(new URL("../src/tools/memory.js", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("const STEM_MIN"), src.indexOf("/** The doc text read in one"));
+  const stemIndex = new Function(`${body}; return stemIndex;`)();
+  const old = (w, words) => { for (const q of words) { const [a, b] = q.length <= w.length ? [q, w] : [w, q]; if (a.length >= 4 && b.startsWith(a)) return true; } return false; };
+  const word = () => { let s = ""; const n = 1 + Math.floor(Math.random() * 9); for (let i = 0; i < n; i++) s += "ab"[Math.floor(Math.random() * 2)]; return s; };
+  let differ = 0;
+  for (let i = 0; i < 400; i++) { const q = new Set(Array.from({ length: 6 }, word)), f = stemIndex(q); for (let j = 0; j < 40; j++) { const w = word(); if (!q.has(w) && f(w) !== old(w, q)) differ++; } }
+  ok(`the index answers as the pairwise rule did on 16,000 pairs (${differ} differ)`, differ === 0);
+  const big = new Set(Array.from({ length: 1300 }, (_, i) => `q${i.toString(36).padStart(5, "z")}`)), f = stemIndex(big);
+  const words = Array.from({ length: 300000 }, (_, i) => `w${i.toString(36)}`), t0 = process.cpuUsage().user;
+  for (const w of words) f(w);
+  const ms = (process.cpuUsage().user - t0) / 1000;
+  ok(`300,000 doc words against 1,300 query words take ${ms.toFixed(0)} ms, under 1,500`, ms < 1500);
 }
 
 const failed = checks.filter(([, c]) => !c);

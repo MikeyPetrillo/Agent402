@@ -47,6 +47,24 @@ export function filterAcceptsByNetworks(accepts, prefs) {
   return picked;
 }
 
+/** The request header a paid call names the wallet's network in, so a
+ *  server that tailors its 402 leads with that network's accepts. */
+export const NETWORK_HINT_HEADER = "X-Agent402-Network";
+
+/** The network hint this buyer sends, or null: the first AGENT402_NETWORKS
+ *  entry (a known chain name lowercase, a CAIP-2 id as given), else "solana"
+ *  when the only wallet is a Solana one. A value outside letters, digits,
+ *  `:`, `-` and `_`, or past 80 characters, is never sent. A preference
+ *  only: it names no wallet and changes no price. */
+export function networkHintOf(raw, { evm = false, solana = false } = {}) {
+  const first = String(raw || "").split(",").map((s) => s.trim()).find(Boolean) || "";
+  if (first) {
+    if (first.length > 80 || !/^[A-Za-z0-9:_-]+$/.test(first)) return null;
+    return Object.prototype.hasOwnProperty.call(NETWORK_NAMES, first.toLowerCase()) ? first.toLowerCase() : first;
+  }
+  return !evm && solana ? "solana" : null;
+}
+
 /** Apply the preference to an @x402 client (duck-typed, any version with
  *  createPaymentPayload works): the client only ever sees the filtered,
  *  preference-ordered accepts. Returns the same client for chaining. */

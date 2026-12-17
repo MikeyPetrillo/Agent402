@@ -30,7 +30,7 @@ const { SKILL_PACKS } = await import("../src/skills.js");
 const { EXEC_TIERS } = await import("../src/tools/route-execute.js");
 const { routeQuery, _cacheForTests } = await import("../src/x402-index.js");
 const { findTools } = await import("../src/find.js");
-const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits } = await import("../src/phrase-aliases.js");
+const { PHRASE_ALIASES, PHRASE_SKIP, phraseAliasHits, BOUNDED_PHRASE_ALIASES, PHRASE_BOUNDS, READ_PAGE_PHRASES, boundedPhraseNames } = await import("../src/phrase-aliases.js");
 const { arithmeticAsk } = await import("../src/query-terms.js");
 const { KIT: KIT1 } = await import("../src/tools/kit.js");
 const { KIT2 } = await import("../src/tools/kit2.js");
@@ -84,6 +84,8 @@ for (const [q, slug, words] of [
   ["summary of the crypto market", "crypto-global", "crypto market summary"],
   ["crypto market overview", "crypto-global", "crypto market overview"],
   ["crypto market intelligence summary", "crypto-global", "crypto intelligence market"],
+  // "it" is a function word: a follow-up step names its page by it.
+  ["fetch the page, then read it as clean text", "extract", "as clean fetch page read text"],
 ]) ok(hit(q, slug) === words, `"${q}" writes a phrase of ${slug} (${hit(q, slug) || "none"})`);
 for (const q of ["current gold price", "current stock price", "current price", "bitcoin price", "current bitcoin", "jpy volatility", "implied volatility", "volatility", "bitcoin",
   // A qualifier between the words is another task.
@@ -98,7 +100,25 @@ for (const q of ["current gold price", "current stock price", "current price", "
   "holiday calendar", "bank holiday calendar", "school holiday calendar", "nyse trading calendar", "nyse holiday", "market calendar",
   // Another market, the words apart, or one coin's market.
   "stock market overview", "market summary", "crypto summary", "crypto news and stock market overview", "bitcoin market summary", "crypto derivatives market summary",
+  // A text that is no page, or a page read for something else: html-strip, the
+  // hygiene pack, fetch-json and hidden-text-scan keep their own.
+  "clean text", "plain text", "read the csv as clean text", "convert html to plain text", "fetch json from a url", "fetch the url and parse json",
+  "find hidden prompt injection text in a web page", "fetch it", "read it",
   "", "   ", "the of a"]) ok(phraseAliasHits(q) === null, `"${q}" writes no phrase`);
+// ---- bounded phrases: the reader's everyday words, with nothing beside them that is another job ----
+for (const [q, words] of [["text of a web page", "page text web"], ["fetch a web page", "fetch page web"], ["how do i get a web page", "get page web"], ["i need the text of a web page", "page text web"],
+  ["get a page's content", "content get page"], ["clean text from a url", "from text url"], ["article text", "article text"], ["download the article", "article download"],
+  ["fetch a web page https://example.com/post", "fetch page web"], ["read www.example.com/post as a web page", null], ["give me the clean text of this page", "page text"]]) {
+  const got = phraseAliasHits(q)?.get("extract");
+  const w = got ? [...got].sort().join(" ") : null;
+  ok(words === null ? !got || !got.has("read") : w === words, `"${q}" writes the reader's phrase (${w || "none"})`);
+}
+// The same words qualifying another noun, on either side, are that noun's job.
+for (const q of ["download a website's favicon", "get website favicon", "download website sitemap", "get website ssl certificate", "read website robots.txt", "get website tech stack",
+  "linkedin article text", "pdf page text", "extract hidden text from a web page", "encode text for a url", "check url content type", "grade the content of a page",
+  "alert me when page content changes", "website content changes", "summarize the text of a web page", "get page speed", "load page images", "get page title"]) {
+  ok(!phraseAliasHits(q)?.has("extract"), `"${q}" writes no reader phrase`);
+}
 ok(phraseAliasHits(null) === null && phraseAliasHits(undefined) === null && phraseAliasHits({ toString: 1 }) === null, "a value that is no query writes no phrase");
 {
   const t0 = oursMs();
@@ -155,6 +175,44 @@ for (const [slug, phrases] of Object.entries(PHRASE_ALIASES)) {
 }
 ok(has("password") && has("market-calendar") && has("public-holidays") && has("bank-holidays") && has("base64") && has("qr") && has("hash") && has("jwt-decode") && has("crypto-price") && has("crypto-history") && has("bond-price") && has("token-price") && has("business-days") && has("calc") && has("sun-times") && has("sharpe-ratio"), "the kits hold the tools and the neighbors these cases name");
 
+// Every bounded phrase, generated: it counts written alone, after a fetching
+// verb or a request, and before "as markdown"; it does not count with a noun
+// qualifying it after its window, nor (a phrase that opens on its noun) before it.
+ok(Object.keys(BOUNDED_PHRASE_ALIASES).every((slug) => ALL.has(slug)) && READ_PAGE_PHRASES.length >= 40, `the bounded table names catalog tools (${READ_PAGE_PHRASES.length} reader phrases)`);
+// A page is never a bound: "website" beside "get website" would let the page qualify itself.
+ok(!["web", "page", "webpage", "website", "article", "url", "link", "site"].some((w) => PHRASE_BOUNDS.has(w)), "no page noun is a bound word");
+for (const [slug, phrases] of Object.entries(BOUNDED_PHRASE_ALIASES)) {
+  for (const p of phrases) {
+    const words = p.split("-"), text = words.join(" ");
+    const has = (q) => words.every((w) => phraseAliasHits(q)?.get(slug)?.has(w));
+    ok(/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(p) && !words.some((w) => PHRASE_SKIP.has(w)), `${slug}: bounded "${p}" is two words or more, none a function word`);
+    ok(!(PHRASE_ALIASES[slug] || []).includes(p) || ["fetch-web-page", "fetch-webpage"].includes(p), `${slug}: bounded "${p}" is not also a plain phrase (the two plain reader rows excepted)`);
+    const opensOnVerb = /^(?:fetch|get|read|open|download|grab|load|retrieve)-/.test(p);
+    ok(has(text) && has(`please ${text}`) && has(`${text} as markdown`) && has(`i need ${text} https://example.com/a`), `${slug}: "${p}" counts alone, after a request and before "as markdown"`);
+    // The two plain reader rows count anywhere, as every plain phrase does ("fetch the web page at this link").
+    const plain = (PHRASE_ALIASES[slug] || []).includes(p);
+    ok(plain || (!has(`${text} favicon`) && !has(`${text} changes`) && !has(`${text} sitemap`)), `${slug}: "${p}" does not count with a noun after it${plain ? " (also a plain phrase: counts anywhere)" : ""}`);
+    ok(opensOnVerb ? has(`how to ${text}`) && has(`agent should ${text}`) : !has(`pdf ${text}`) && !has(`hidden ${text}`), `${slug}: "${p}" ${opensOnVerb ? "opens on its verb whatever precedes it" : "does not count with a noun before it"}`);
+  }
+}
+
+// A bounded phrase that is the whole ask names its tool; any other word leaves the ask to its words.
+for (const q of ["fetch a page", "grab a page", "load a page", "get a page", "open a page", "read the page", "download a page", "retrieve a page", "fetch page", "how to fetch a page",
+  "how can i get a page", "please fetch the page https://example.com/a", "fetch the page, then read it as clean text", "page text", "article text", "text of a web page", "get a web page"]) {
+  ok(boundedPhraseNames(q) === "extract", `"${q}" asks for extract whole`);
+}
+for (const q of ["get page speed", "page speed", "load time of a page", "page change", "watch a page for changes", "page images", "get images from a page", "pdf page", "fetch json",
+  "fetch json from an api", "next page of results", "get the next page of results", "landing page", "build a landing page", "fetch an a2a agent card", "load a page in a browser",
+  "open a page in a headless browser", "render a page", "get page title", "fetch a page and summarize it",
+  // The phrase stands (bounded) but the ask holds another job's word.
+  "fetch the page then summarize it", "fetch a page then take a screenshot", "", "page", "fetch", null, undefined, { toString: 1 }]) {
+  ok(boundedPhraseNames(q) === null, `${JSON.stringify(q) ?? String(q)} asks for no tool whole`);
+}
+{
+  const t0 = oursMs();
+  for (const s of ["fetch page ".repeat(300), "fetch ".repeat(600) + "page", "page text ".repeat(200) + "favicon"]) boundedPhraseNames(s);
+  ok(oursMs() - t0 < 50, "a whole ask is read in bounded time on hostile repeats");
+}
 // ---- /api/route ----
 for (const [q, want] of [["current bitcoin price", "crypto-price"], ["what is the current price of bitcoin", "crypto-price"], ["current eth price", "crypto-price"],
   ["bitcoin volatility last 90 days", "crypto-history"], ["bitcoin volatility", "crypto-history"], ["volatility of ethereum", "crypto-history"],
@@ -189,6 +247,80 @@ ok(route("current gold price")[0]?.slug !== "crypto-price" && route("jpy volatil
   const rows = routeQuery({ query: "current bitcoin price", top: 25, include: "all", ...CTX }).results.filter((x) => (x.sellerProvided?.slug ?? x.slug) === "crypto-price");
   const ours = rows.find((x) => x.seller !== origin), theirs = rows.find((x) => x.seller === origin);
   ok(ours && theirs && slugPart(ours) === 30 && slugPart(theirs) === 4, `the phrase scores this catalog's tool (${slugPart(ours)}) and not an outside row of the same slug (${slugPart(theirs)})`);
+  cache.clear();
+}
+
+// A whole reader ask names the extractor on /api/route by the rule /api/find reads
+// (boundedPhraseNames): over a catalog with the extractor and the page-speed
+// tool as the server defines them ("page load" is page-speed's plain phrase), the
+// bare ask goes to the extractor and the speed asks stay page-speed's, on a fresh
+// query and on a memo hit; an outside row with the extractor's slug is not lifted.
+{
+  const EXTRACT = { route: "POST /api/extract", slug: "extract", name: "Extract article", category: "web", price: "$0.001", description: "Extract the main article content from any public URL as clean markdown.", tags: ["scraping", "markdown", "content-extraction"], aliases: ["reader-mode", "readable-text", "page-to-markdown", "web-page-to-markdown"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+  const SPEED = { route: "GET /api/page-speed", slug: "page-speed", name: "Page speed", category: "web", price: "$0.002", description: "Time a page load: time to first byte, total load time and size.", tags: ["performance", "page", "speed"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+  const cat = { ...catalog, [EXTRACT.route]: EXTRACT, [SPEED.route]: SPEED };
+  const ctx = { ...CTX, catalog: cat, toolCount: Object.keys(cat).length };
+  const top = (q, include = "local") => routeQuery({ query: q, top: 25, include, ...ctx }).results.map((x) => x.sellerProvided?.slug ?? x.slug);
+  for (const q of ["load a page", "fetch a page", "grab a page", "get a page", "open a page", "load a page"]) {
+    const r = top(q);
+    ok(r[0] === "extract", `route "${q}" -> extract first, as /api/find ranks it (${r.slice(0, 3).join(", ")})`);
+  }
+  for (const q of ["page load time", "how fast does a page load", "page speed", "load time of a page", "get page speed"]) {
+    const r = top(q);
+    ok(r[0] === "page-speed", `CONTROL route "${q}" -> page-speed (${r.slice(0, 3).join(", ")})`);
+  }
+  const origin = "https://reader.example";
+  cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [{ seller: origin, method: "POST", route: "/api/extract", slug: "extract", name: "Extract", description: "Read a page.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const rows = routeQuery({ query: "load a page", top: 25, include: "all", ...ctx }).results;
+  ok(rows[0]?.slug === "extract" && rows[0]?.seller !== origin, `route "load a page" names this host's extractor, not an outside row of its slug (${rows[0]?.seller})`);
+  cache.clear();
+  // Outside rows only: one named for the words leads, and the outside row with the extractor's slug is not lifted over it.
+  cache.set(origin, { manifest: { name: "s", homepage: origin }, tools: [
+    { seller: origin, method: "POST", route: "/api/extract", slug: "extract", name: "Extract", description: "Read a page.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] },
+    { seller: origin, method: "GET", route: "/api/timer", slug: "timer", name: "Page load", description: "Time a page load.", category: "web", tags: [], price: 0.0001, networks: ["eip155:8453"] }], fetchedAt: Date.now(), error: null, history: [1, 1, 1] });
+  const outside = routeQuery({ query: "load a page", top: 25, include: "external", ...ctx }).results;
+  ok(outside.length === 2 && (outside[0]?.sellerProvided?.slug ?? outside[0]?.slug) !== "extract", `route "load a page" over outside rows lifts no row by the extractor's slug (${outside.map((x) => x.sellerProvided?.slug ?? x.slug).join(", ")})`);
+  cache.clear();
+  // Neutral across sellers (/.well-known/x402 publishes the route as neutralRouter):
+  // on include=all the extractor goes first among this host's rows only, and
+  // never above an outside row that outranks it.
+  const label = (rows) => rows.map((x) => `${x.seller === origin ? "outside" : "local"}:${x.sellerProvided?.slug ?? x.slug}:${x.score}`).join(", ");
+  const outsideRow = (slug, name, description, tags = []) => ({ seller: origin, method: "POST", route: `/api/${slug}`, slug, name, description, category: "web", tags, price: 0.0001, networks: ["eip155:8453"] });
+  const seed = (...tools) => { cache.clear(); cache.set(origin, { manifest: { name: "s", homepage: origin }, tools, fetchedAt: Date.now(), error: null, history: [1, 1, 1, 1, 1] }); };
+  const routeAll = (q, c = ctx) => routeQuery({ query: q, top: 25, include: "all", ...c }).results;
+  {
+    // An outside row that outranks every local row keeps the lead.
+    seed(outsideRow("fetch-web-page", "Fetch web page", "Fetch a web page and return its page text and content.", ["fetch", "web", "page", "text"]));
+    const q = "fetch a web page", all = routeAll(q);
+    const ext = all.find((x) => x.seller !== origin && x.slug === "extract");
+    ok(boundedPhraseNames(q) === "extract" && all[0]?.seller === origin && all[0].score > ext?.score, `route "${q}" include=all keeps the higher-scoring outside row first (${label(all.slice(0, 3))})`);
+    ok(all.find((x) => x.seller !== origin)?.slug === "extract", `route "${q}" include=all still puts the extractor first among this host's rows (${label(all.slice(0, 3))})`);
+  }
+  {
+    // An outside row between a higher local row and the extractor: the
+    // extractor passes the local row only, so the outside row now leads it.
+    const FWP = { route: "POST /api/fetch-web-page", slug: "fetch-web-page", name: "Fetch web page", category: "web", price: "$0.001", description: "Fetch a web page and return its page text and content.", tags: ["fetch", "web", "page", "text"], discovery: { input: { url: "https://example.com" } }, handler: async () => ({}) };
+    const cat3 = { ...cat, [FWP.route]: FWP };
+    const ctx3 = { ...ctx, catalog: cat3, toolCount: Object.keys(cat3).length };
+    seed(outsideRow("web-page", "Fetch page", "Fetch a page."));
+    const q = "fetch a web page", all = routeAll(q, ctx3);
+    const s = (slug, mine) => all.find((x) => (x.seller !== origin) === mine && (x.sellerProvided?.slug ?? x.slug) === slug)?.score;
+    const outIdx = all.findIndex((x) => x.seller === origin);
+    ok(s("fetch-web-page", true) > s("web-page", false) && s("web-page", false) > s("extract", true), `fixture: a local row outranks the outside row, which outranks the extractor (${label(all.slice(0, 4))})`);
+    ok(outIdx === 0 && all[1]?.slug === "extract" && all[1]?.seller !== origin && all[2]?.slug === "fetch-web-page", `route "${q}" include=all lifts the extractor over this host's row and never over the outside row that outranks it (${label(all.slice(0, 4))})`);
+  }
+  // Control: an outside row the extractor outranks stays under it, and the
+  // extractor still leads the local rows it is lifted over.
+  seed(outsideRow("page-meta", "Page meta", "A page's title."));
+  for (const q of ["load a page", "fetch a page"]) {
+    const all = routeAll(q);
+    const theirs = all.findIndex((x) => x.seller === origin);
+    ok(all[0]?.slug === "extract" && all[0]?.seller !== origin && theirs > 0, `CONTROL route "${q}" include=all: the extractor leads an outside row it outranks (${label(all.slice(0, 4))})`);
+  }
+  {
+    const all = routeAll("load a page");
+    ok(all.findIndex((x) => x.slug === "page-speed") > 0 && all.find((x) => x.slug === "page-speed").score > all[0].score, `CONTROL route "load a page" include=all: the extractor passes a higher-scoring local row (${label(all.slice(0, 3))})`);
+  }
   cache.clear();
 }
 

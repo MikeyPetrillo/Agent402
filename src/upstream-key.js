@@ -74,6 +74,7 @@ import { verifiedPayerOf } from "./verified-payment.js";
 import { parseSwitch } from "./feature-flags.js";
 import { limiterKey } from "./rate-limit.js";
 import { testSeamOn } from "./test-seams.js";
+import { referralSlugSet } from "./referral-slugs.js";
 
 /** Is bring-your-own-key on for this server? Off unless UPSTREAM_KEY=on. */
 export const upstreamKeyEnabled = (env = process.env) => parseSwitch(env?.UPSTREAM_KEY) === true;
@@ -119,7 +120,8 @@ export function upstreamKeyAnyTool(env = process.env) {
   return upstreamKeyEnabled(env) && Object.keys(UPSTREAM_KEY_TOOLS).length > 0;
 }
 
-const referralSlugs = (env = process.env) => new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+/** The referral slugs as the /ref gate reads them (src/referral-slugs.js). */
+const referralSlugs = (env = process.env) => referralSlugSet(env);
 
 /** The provider a catalog route takes a buyer's key for, or null. */
 export function upstreamKeyProviderOf(def, env = process.env) {

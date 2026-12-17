@@ -267,7 +267,9 @@ const offOn = async (fn) => { process.env.SERVICE_WIND_DOWN = "off"; const a = a
 }
 {
   const [a, b] = await offOn(() => humanReportsPage("https://agent402.tools"));
-  ok(/class="mon-offer"/.test(a) && !/class="mon-offer"/.test(b) && /want it re-run on change/.test(a) && !/want it re-run on change/.test(b), "/reports offers no monitor");
+  // The note's monitor item (reworded in the /reports layout pass to "Monitors re-run one on change") still reads monitorSalesEnabled().
+  const monItem = /<a href="\/monitors"[^>]*>Monitors<\/a> re-run one on change/;
+  ok(/class="mon-offer"/.test(a) && !/class="mon-offer"/.test(b) && monItem.test(a) && !monItem.test(b), "/reports offers no monitor");
 }
 {
   const [a, b] = await offOn(() => faqPage("https://agent402.tools"));

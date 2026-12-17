@@ -55,8 +55,9 @@ app.get("/api/status", async (_req, res) => {
 // Accepts the probe-only STATUS_PROBE_TOKEN (see statusProbeAuthed) as well as
 // the operator token, so an observer on another platform need not hold a
 // credential that also reaches /__operator/refunds/update and friends.
-app.post("/api/status/probe", express.json({ limit: "256kb" }), (req, res) => {
-  if (!statusProbeAuthed(req)) return res.status(404).json({ error: "Not found" });
+// The credential is read from a header, so it is checked before the body is
+// parsed: an unauthenticated caller's body is never read.
+app.post("/api/status/probe", (req, res, next) => (statusProbeAuthed(req) ? next() : res.status(404).json({ error: "Not found" })), express.json({ limit: "256kb" }), (req, res) => {
   dropSurface("status:");
   const body = req.body || {};
   const rows = [];

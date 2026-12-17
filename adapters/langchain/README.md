@@ -54,7 +54,7 @@ The LLM picks tasks; the router ranks sellers; the caller handles payment.
 Why four meta tools and not one tool per slug? Registering 500+ individual
 tools blows past most agents' tool-budget and the LLM can't reason over
 hundreds of entries. Routing-as-discovery scales - the LLM describes the
-task, the router ranks the sellers that can serve it, the caller handles
+task, the router chooses among the sellers listed for it, the caller handles
 payment.
 
 ## Migration from 0.1.x

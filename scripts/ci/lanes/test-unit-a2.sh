@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (26 scripts, one process each)
+# @step 1: Offline suites (27 scripts, one process each)
 # /.well-known/x402 manifest contract (envelope + payment + capabilities + discovery)
 t node scripts/test-x402-manifest.js
 # MPP subscription rail-canary gate (canary product is never advertised and is mintable only for a heartbeat-token caller; boots a real server, spends nothing)
@@ -23,10 +23,12 @@ t node scripts/test-mcp-call-tool-contract.js
 t node scripts/test-mcp-server-version.js
 # Exposure hardening (A402-11/12/13 no X-Powered-By; security.txt; health gates flags; credential-free MCP CORS — spawns child)
 t node scripts/test-security-headers.js
-# Document headers: pages always, JSON API paths never, an HTML answer under /api again (offline, in-process)
+# Document headers: pages always, JSON API paths never, an HTML answer under /api again; COOP and CORP by answer (offline, in-process)
 t node scripts/test-security-headers-unit.js
 # Security header set per surface class: page, API 200, 402, 404, operator 404, /mcp, static documents, redirects, parser-refused requests (boots paid-mode on port 0)
 t node scripts/test-security-header-surfaces.js
+# www and platform-host redirects decide on Host; a forged X-Forwarded-Host changes nothing (offline, in-process)
+t node scripts/test-host-redirects.js
 t node scripts/test-algorand-page-deadline.js
 # crawl kit (offline)
 t node scripts/test-crawl-kit.js
@@ -71,6 +73,8 @@ t node scripts/test-timsort-steps.js
 # @step 3: Shared limits (REAL redis: the counter primitive on both backends, two Redis instances read one count, a store that does not answer is a miss and never an exception; then two servers and two control replicas on one Redis: a breaker, a money guard and a budget counted on A refuse on B, an operator session minted on A is honoured and revoked on B, the judge's token ceiling and a wallet's in-flight runs are summed across A and B)
 t node scripts/test-shared-limits.js
 t node scripts/test-shared-limits-crossprocess.js
+# The operator wrong-credential and sign-in form budgets hold across servers and restarts on one Redis, and a server whose Redis does not answer counts on its own (REAL redis)
+t node scripts/test-operator-budget-shared.js
 # A flood of failed credits keys keeps one fixed counter per client on the store (REAL redis).
 t node scripts/test-credits-badkey-redis.js
 # MPP session payments with their channel state on a REAL redis (every scenario of the offline suite, the restart through a new store instance)
@@ -81,6 +85,12 @@ t node scripts/test-spend-words-shared-redis.js
 t node scripts/test-top-buyer-failures-redis.js
 # A wallet session signed out on one server is refused by a second and by one started later (REAL redis)
 t node scripts/test-wallet-sign-out-redis.js
+# A connector grant revoked on one replica is refused on another at once; an unrevoked grant is served from the kept copy with one shared-store read (two replica processes on one REAL redis)
+t node scripts/test-grant-revocation-redis.js
+# The spend statement's per-account bound and spent proofs hold across two servers on one REAL redis; another wallet is still served
+t node scripts/test-spend-statement-limits.js
+# Revocation across servers on one Redis: an operator session signed out or rotated on one server is refused by another (REAL redis)
+t node scripts/test-session-revocation-redis.js
 # A close made while a connect is still in flight ends that connect too.
 t node scripts/test-shared-redis-close.js
 # The in-flight run cover: memory, a store that does not answer (local ledger decides), and real Redis.
@@ -324,6 +334,8 @@ t node scripts/test-stats-ack-loss-pg.js
 t node scripts/test-backup-state.js
 t node scripts/test-backup-no-volume-pg.js
 t node scripts/test-backup-stage-concurrent-pg.js
+# The monthly restore drill end to end: a REAL database's night restored into a throwaway cluster the job starts (initdb), each table held to the manifest's row count, a tampered count or schema object fails it, the restore role has no superuser rights
+t node scripts/test-backup-vault-pg.js
 t node scripts/test-state-roundtrip-pg.js
 t node scripts/test-state-migration-verify-pg.js
 t node scripts/test-state-ledger-checksum-pg.js
@@ -352,11 +364,13 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (56 scripts, one process each)
+# @step 6: Offline suites (57 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
 t node scripts/test-run-time-note.js
 t node scripts/test-async-jobs.js
+# A job or task keeps its route's largest answer (a video or an image); a paid result it cannot keep names its refund
+t node scripts/test-job-result-ceiling.js
 # Through the CDN proxy: a paid call to a route that outlasts its wait runs as a job (a 202-following SDK) or is refused before any gate; LLM and image waits end inside the bound;
 t node scripts/test-cdn-sync-window.js
 # A paid call to a slow route without Prefer

@@ -49,6 +49,7 @@ function rig(label, { failRefundOnce = false } = {}) {
     onPaymentSession: async (s) => { calls.push(["paymentSession", { id: s.id, mode: s.mode, pi: s.payment_intent, taxIds: s.customer_details?.tax_ids || [] }]); },
     onChargeReversed: async (pi, type, reversal) => { calls.push(["chargeReversed", pi, type, reversal]); },
     onDisputeClosed: async (pi, d) => { calls.push(["disputeClosed", pi, d]); },
+    onDisputeFundsWithdrawn: async (pi, d) => { calls.push(["disputeFundsWithdrawn", pi, d]); },
     onRefundUpdated: async (r) => { if (refundFails > 0) { refundFails--; throw new Error("store not ready"); } calls.push(["refundUpdated", { id: r.id, status: r.status, pi: r.payment_intent, metadata: r.metadata }]); },
     onFraudWarning: async (pi, w) => { calls.push(["fraudWarning", pi, w]); return { status: "ok" }; },
     onPaymentFailed: async (f) => { calls.push(["paymentFailed", f]); },
@@ -79,6 +80,7 @@ const EVENTS = [
   { type: "radar.early_fraud_warning.created", base: { id: "issfr_v", object: "radar.early_fraud_warning", payment_intent: "pi_pay", charge: "ch_v", fraud_type: "misc" }, added: {} },
   { type: "payment_intent.payment_failed", base: { id: "pi_fail", object: "payment_intent", metadata: { credits_pack: "5", ref_source: "docs" }, last_payment_error: { payment_method: { card: { fingerprint: "fp_bad" } } } }, added: {} },
   { type: "charge.dispute.created", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "needs_response", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
+  { type: "charge.dispute.funds_withdrawn", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "needs_response", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
   { type: "charge.dispute.closed", base: { id: "dp_v", object: "dispute", payment_intent: "pi_inv", charge: "ch_inv", status: "lost", amount: 500 }, added: { evidence_details: { submission_method: "manual" } } },
   { type: "customer.subscription.deleted", base: { id: "sub_v", object: "subscription", customer: "cus_v", status: "canceled" }, added: {} },
 ];
@@ -109,7 +111,7 @@ process.env.STRIPE_WEBHOOK_SECRET_NEXT = NEW_SECRET;
     ok(a.received === true && b.received === true && !a.duplicate && !b.duplicate && same(recA, recB) && same(older.calls, newer.calls),
       `${e.type} (${e.base.id}): the earlier and the pinned shape leave the same record and the same hook calls`);
   }
-  ok(older.calls.length >= 9 && older.subs.get("sub_v")?.status === "canceled" && older.subs.get("sub_v")?.disputeOutcome === "lost", "control: the events were applied (hooks ran, the record followed the lifecycle)");
+  ok(older.calls.length >= 9 && older.calls.some((c) => c[0] === "disputeFundsWithdrawn" && c[1] === "pi_inv") && older.subs.get("sub_v")?.status === "canceled" && older.subs.get("sub_v")?.disputeOutcome === "lost", "control: the events were applied (hooks ran, the record followed the lifecycle)");
   const taxIds = newer.calls.find((c) => c[0] === "paymentSession")?.[1]?.taxIds;
   ok(Array.isArray(taxIds) && taxIds[0]?.type === "eu_vat", "a payment session's tax ids reach the credits hook as sent");
   // Every `case` of the handler's switch has an event above, so a new one is added here too.

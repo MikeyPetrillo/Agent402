@@ -1,6 +1,6 @@
 # Lightning (bitcoin)
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Lightning rides on both, and on L402.
 
 On a server that turns them on, Agent402 takes bitcoin over Lightning on three wires. Each one has its own switch and is off by default; a server offers a wire only while its switch is on, so a 402 with no Lightning option means that server does not take it for that call.
 
@@ -12,7 +12,7 @@ On a server that turns them on, Agent402 takes bitcoin over Lightning on three w
 
 All three need the same wallet service, network, challenge secret and state database; the settings are under `LIGHTNING` in [[Configuration]].
 
-Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers`, and [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) has a row for each wire that is on.
+Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent402.tools/.well-known/x402) under `mpp.lightning` (with its price floor) and per route in [`/openapi.json`](https://agent402.tools/openapi.json) under `x-payment-info.offers` (on a fixed-price route its `amount` is null and `amountUsd` is the route's dollar price, which each 402 converts to whole sats at the rate of the moment), and [`/.well-known/agent402-conformance.json`](https://agent402.tools/.well-known/agent402-conformance.json) has a row for each wire that is on.
 
 ## Which routes take it
 
@@ -26,7 +26,7 @@ Whether a server offers the MPP method is in [`/.well-known/x402`](https://agent
 
 The 402 carries one BOLT11 invoice for the route's price, in whole sats at the current BTC/USD rate rounded up, payable for `LIGHTNING_INVOICE_EXPIRY_SECONDS` (default 600). Every Lightning option on that 402 offers the same invoice: pay it once, then present the preimage on one wire.
 
-- **Final before the run.** Your wallet's payment is complete before the request is sent again, so Lightning is charged before the tool runs (unlike x402, which settles after a final 200). Each invoice pays for one run; the same proof sent again is refused (on x402, `duplicate_settlement`).
+- **Final before the run.** Your wallet's payment is complete before the request is sent again, so Lightning is charged before the tool runs (unlike x402, which settles after a successful answer). Each invoice pays for one run; the same proof sent again is refused (on x402, `duplicate_settlement`).
 - **Only invoices this server issued pay.** An invoice signed by the same key but not issued here for that offer pays nothing.
 - **A proof refused before its invoice is spent** (on a route Lightning does not pay, or one priced above the invoice's quote) leaves the invoice unspent: present it on a route it pays before it expires. An `lnbtc` proof pays only the request its invoice is bound to.
 - **No payer.** The MPP `lightning` and x402 `lnbtc` receipts name the payment hash and no payer (L402 sends no receipt). This server keeps the preimage out of its logs and its stores, and no answer echoes it.
@@ -101,7 +101,7 @@ A Lightning payment names no payer, so the refund waits for you to say where to 
 curl -X POST https://agent402.tools/api/lightning/refund-claim \
   -H 'Content-Type: application/json' \
   -d '{"preimage":"<64 hex>","offerProof":"<from your 402>","invoice":"<BOLT11 for the sats>"}'
-# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are sent by hand, in sats, to this invoice."}
+# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are paid in sats to this invoice."}
 
 curl "https://agent402.tools/api/lightning/refund-claim?paymentHash=<hex>"
 # {"paymentHash":"...","refund":"owed","claimed":true}
@@ -117,7 +117,7 @@ A proof refused by the region check is held, not owed: its claim answers 409 wit
 
 ## Related
 
-- [[Paying with MPP]] - the MPP methods and their order
-- [[Paying with x402]] - the x402 offer on the same 402
-- [[Sessions and Channels|Sessions-and-Channels]] - one payment for many calls
-- [How to pay](https://agent402.tools/how-to-pay) - every rail, with what happens to the money when a call fails
+- [[Paying with MPP]]: the MPP methods and their order
+- [[Paying with x402]]: the x402 offer on the same 402
+- [[Sessions and Channels|Sessions-and-Channels]]: one payment for many calls
+- [How to pay](https://agent402.tools/how-to-pay): every rail, with what happens to the money when a call fails

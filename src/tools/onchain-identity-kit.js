@@ -23,8 +23,9 @@
 import { relaysStrangersText, shownLink } from "./provenance.js";
 import { creditAnswers, EAS_ATTRIBUTION } from "../data-attribution.js";
 import { sourceField } from "./source-field.js";
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { partialFields } from "../partial-answer.js";
+import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, budgetSpent, currentBudget, isUpstreamFailure, budgetSpentError } from "../upstream-deadline.js";
 
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
@@ -58,24 +59,30 @@ function takeAddress(raw, field = "address") {
   return raw.trim().toLowerCase();
 }
 
-async function fetchJson(url, label, init, step = "data", timeoutMs = ENS_READ_MS) {
+// `markOutage` (the EAS reads): the source's own failure (no answer, no
+// connection, its 5xx or 429) is marked sourceOutage (src/source-outage.js);
+// a 4xx, a GraphQL error answer or an unreadable body is not, and neither is
+// a read our budget never sent.
+async function fetchJson(url, label, init, step = "data", timeoutMs = ENS_READ_MS, { markOutage = false } = {}) {
   const ctx = { label, step, timeoutMs, tag: "[identity]" };
-  const res = await upstreamFetch(url, {
-    ...init,
-    headers: { accept: "application/json", "user-agent": "agent402/onchain-identity-kit", ...(init?.headers || {}) },
-  }, ctx);
-  const ct = res.headers.get("content-type") || "";
+  const mark = (err) => (markOutage ? markIfSourceOutage(err) : err);
+  let res;
+  try {
+    res = await upstreamFetch(url, {
+      ...init,
+      headers: { accept: "application/json", "user-agent": "agent402/onchain-identity-kit", ...(init?.headers || {}) },
+    }, ctx);
+  } catch (err) { throw mark(err); }
   if (!res.ok) {
-    // Redact the FULL body before slicing (a secret straddling the 240-char cut
-    // would leave an unredactable prefix).
-    const raw = ct.includes("json")
-      ? JSON.stringify(await res.json().catch(() => null))
-      : await res.text().catch(() => "");
-    const body = redactSecrets(raw).slice(0, 240);
-    throw bad(`${label} upstream returned HTTP ${res.status}${body ? ": " + body : ""}`, res.status >= 500 ? 502 : res.status);
+    // Only a JSON body's own message is relayed, redacted whole before it is
+    // read; a page (HTML or text) gets the neutral detail (upstream-error-detail.js).
+    const raw = await res.text().catch(() => "");
+    const detail = upstreamErrorDetail(raw, res.status, { max: 240 });
+    const err = bad(`${label} upstream returned HTTP ${res.status}: ${detail}`, res.status >= 500 ? 502 : res.status);
+    throw markOutage && isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
   }
   try { return await bodyUnderDeadline(res.json(), ctx); }
-  catch (err) { if (err?.statusCode) throw err; throw bad(`${label} upstream returned non-JSON`, 502); }
+  catch (err) { if (err?.statusCode) throw mark(err); throw bad(`${label} upstream returned non-JSON`, 502); }
 }
 
 async function gqlFetch(url, query, variables, label) {
@@ -89,7 +96,7 @@ async function gqlFetch(url, query, variables, label) {
   // retry a 4xx — that's a real answer, and hammering a rate limit makes it worse.
   let json;
   try {
-    json = await fetchJson(url, label, init, "attestations", EAS_READ_MS);
+    json = await fetchJson(url, label, init, "attestations", EAS_READ_MS, { markOutage: true });
   } catch (e) {
     if (!(e.statusCode >= 500)) throw e; // fetchJson maps upstream 5xx -> 502, a deadline -> 503
     // The retry is taken only when the handler budget can hold the backoff and
@@ -97,7 +104,7 @@ async function gqlFetch(url, query, variables, label) {
     if (budgetSpent(currentBudget(), 2_500)) throw e;
     console.warn(`[eas] ${new URL(url).host} failed (HTTP ${e.statusCode}: ${e.message}) - retrying once in 1s`);
     await new Promise((r) => setTimeout(r, 1000));
-    json = await fetchJson(url, label, init, "attestations", EAS_READ_MS);
+    json = await fetchJson(url, label, init, "attestations", EAS_READ_MS, { markOutage: true });
   }
   if (json.errors) {
     const msg = json.errors.map((e) => e.message).join("; ").slice(0, 240);
@@ -300,6 +307,9 @@ export const ONCHAIN_IDENTITY_TOOLS = [
     description:
       "List EAS (Ethereum Attestation Service) attestations for an address as recipient, attester, or either, on mainnet/Base/OP Mainnet/Arbitrum One/Sepolia. Returns attestation id, attester, recipient, schema id, revocable/revoked flags, timestamp, and decoded data JSON. Use to verify Gitcoin Passport stamps, Coinbase verifications, KYC attestations, or any other on-chain claim about an address.",
     tags: ["eas", "attestations", "identity", "verification", "credentials"],
+    // The EAS indexers it reads (EAS_INDEXERS): a marked source outage is
+    // graded by the sweep's own read of the one that failed.
+    upstreamHosts: ["easscan.org", "base.easscan.org", "optimism.easscan.org", "arbitrum.easscan.org", "sepolia.easscan.org"],
     discovery: {
       bodyType: "json",
       input: { address: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", network: "mainnet", limit: 5 },

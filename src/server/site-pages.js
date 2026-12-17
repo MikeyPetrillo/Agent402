@@ -30,12 +30,15 @@ import { reportDeliveryPage } from "../human-reports-page.js";
 import { integrationPage } from "../integration-pages.js";
 import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { learnIndex, learnPage } from "../learn.js";
+import { LIGHTNING_PAGE_PATH, lightningPage } from "../lightning-page.js";
 import { HOME_CRUMB, breadcrumbLd, setDecideLive } from "../ledger-chrome.js";
 import { ledgerIntegrationsPage } from "../ledger-integrations.js";
 import { ledgerPricingPage } from "../ledger-pricing.js";
 import { MANAGED_AGENTS_SLUG, managedAgentsListed, managedAgentsPage } from "../managed-agents-page.js";
 import { CODING_HARNESS_SLUGS, codingHarnessPage } from "../coding-harness-pages.js";
+import { GROK_BUILD_SLUG, GROK_BUILD_FORMER_PATH, grokBuildPage } from "../grok-build-page.js";
 import { marketsPage } from "../markets.js";
+import { MEMORY_PAGE_PATH, memoryPage } from "../memory-page.js";
 import { faqPage } from "../pages.js";
 import { pressPage } from "../press-page.js";
 import { privacyPage } from "../privacy.js";
@@ -62,6 +65,8 @@ import { rasterizeSvg } from "../tools/render.js";
 import { repoTraffic, transparencyPage } from "../transparency.js";
 import { trustPage } from "../trust-page.js";
 import { weatherPage, WEATHER_PATH } from "../weather-page.js";
+import { TEMPO_PAGE_PATH, tempoPage } from "../tempo-page.js";
+import { ALERTS_PAGE_PATH, alertsPage } from "../alerts-page.js";
 import { whatIsMppPage } from "../what-is-mpp.js";
 import { whatIsX402Page } from "../what-is-x402.js";
 import { x402101Page } from "../x402-101.js";
@@ -90,10 +95,21 @@ app.get("/what-is-x402", (_req, res) => htmlCache(res, 300, 900).send(whatIsX402
 app.get("/what-is-mpp", (_req, res) => htmlCache(res, 300, 900).send(whatIsMppPage(BASE_URL, CATALOG)));
 // The buyer path per rail (x402, MPP, credits, proof-of-work); prices from the live catalog.
 app.get("/how-to-pay", (_req, res) => htmlCache(res, 300, 900).send(howToPayPage(BASE_URL, CATALOG, { networks: publicNetworks(), capDropped: capDroppedSentence() })));
+// Paying in bitcoin over Lightning: while every Lightning wire is off the page
+// is null and the request goes on to the unknown-path answer (src/lightning-page.js).
+app.get(LIGHTNING_PAGE_PATH, (_req, res, next) => { const html = lightningPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
 // The speech tools; prices and the served routes from the live catalog.
 app.get("/speech", (_req, res) => htmlCache(res, 300, 900).send(speechPage(BASE_URL, CATALOG)));
 // The weather tools; prices and the served tools from the live catalog.
 app.get(WEATHER_PATH, (_req, res) => htmlCache(res, 300, 900).send(weatherPage(BASE_URL, CATALOG)));
+// Paying over Tempo: while the MPP tempo method is off the page is null and
+// the request goes on to the unknown-path answer (src/tempo-page.js).
+app.get(TEMPO_PAGE_PATH, (_req, res, next) => { const html = tempoPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+// The alert tools on one page; a tool not listed here has no row, and with
+// none listed the request goes on to the unknown-path answer (src/alerts-page.js).
+app.get(ALERTS_PAGE_PATH, (_req, res, next) => { const html = alertsPage(BASE_URL, CATALOG); return html ? htmlCache(res, 300, 900).send(html) : next(); });
+// The memory tools on one page (src/memory-page.js): prices and tools from the live catalog.
+app.get(MEMORY_PAGE_PATH, (_req, res) => htmlCache(res, 300, 900).send(memoryPage(BASE_URL, CATALOG)));
 // The category page: Agentic Finance - the moniker the whole surface
 // positions under; DefinedTerm + Article + FAQPage structured data.
 app.get("/agentic-finance", (_req, res) => htmlCache(res, 300, 900).send(agenticFinancePage(BASE_URL)));
@@ -285,6 +301,10 @@ app.get(`/integrations/${MANAGED_AGENTS_SLUG}`, (_req, res) => {
   if (!managedAgentsListed()) res.set("X-Robots-Tag", "noindex");
   htmlCache(res, 300, 900).send(managedAgentsPage(BASE_URL, CATALOG));
 });
+// Grok Build, formerly Cursor (src/grok-build-page.js): a platform page, the connector and the MCP
+// package in its mcp.json. The page's address before the rename answers 301 to it.
+app.get(`/integrations/${GROK_BUILD_SLUG}`, (_req, res) => htmlCache(res, 300, 900).send(grokBuildPage(BASE_URL)));
+app.get(GROK_BUILD_FORMER_PATH, (_req, res) => res.redirect(301, `/integrations/${GROK_BUILD_SLUG}`));
 // Coding agents on the model provider's local proxy (src/coding-harness-pages.js): platform pages.
 for (const slug of CODING_HARNESS_SLUGS) {
   app.get(`/integrations/${slug}`, (_req, res) => htmlCache(res, 300, 900).send(codingHarnessPage(BASE_URL, slug)));

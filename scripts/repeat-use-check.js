@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, checkAccept } from "./lib/buyer-guard.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { repeatUseDefs } from "./lib/repeat-use-defs.js";
 import { REPEAT_USE_RUN_MAX_USD } from "./lib/keepalive-plan.js";
 
 // The run cap's default lives beside the burner's low-water mark, which counts it.
@@ -96,9 +97,12 @@ export function checkPlan(defs, slugs = REPEAT_USE_SLUGS) {
 }
 export const planTotalUsd = (plan) => plan.reduce((s, b) => s + (Number.isFinite(b.capUsd) ? b.capUsd : Infinity), 0);
 
-/** The verdict of one buy: ok, or failed with the reason (paths stay in the log). */
-export function verdictOf({ status, settled, body, example, slug }) {
+/** The verdict of one buy: ok, or failed with the reason (paths stay in the log).
+ *  A 503 with Retry-After is a refused call (never charged), named as such
+ *  apart from a degraded answer; `retried` says the buy was sent again after it. */
+export function verdictOf({ status, settled, body, example, slug, retryAfter = null, retried = false }) {
   if (status === 402) return { ok: false, why: "payment did not settle (402)" };
+  if (status === 503 && retryAfter != null) return { ok: false, refused: true, why: `refused 503 with Retry-After${retried ? " again after a retry" : ""}${typeof body?.reason === "string" && /^[a-z_]{1,40}$/.test(body.reason) ? ` (${body.reason})` : ""}` };
   if (status !== 200) return { ok: false, why: `status ${status}` };
   if (!settled) return { ok: false, why: "200 without a settlement receipt" };
   if (!body || typeof body !== "object") return { ok: false, why: "answer is not JSON" };
@@ -129,17 +133,19 @@ export function installRunCap(client, { runMaxUsd, buyCapUsd, networks = [BASE] 
   return { spentAtomic: () => spentAtomic };
 }
 
+// The listed tools' definitions, read offline (scripts/lib/repeat-use-defs.js).
 async function loadDefs() {
-  const kits = await Promise.all([
-    import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
-    import("../src/tools/signal-feed-kit.js").then((m) => m.SIGNAL_FEED_TOOLS),
-    import("../src/tools/cdp-kit.js").then((m) => m.CDP_TOOLS),
-    import("../src/tools/crypto-kit.js").then((m) => m.CRYPTO_TOOLS),
-    import("../src/tools/crypto-markets-kit.js").then((m) => m.CRYPTO_MARKETS_TOOLS),
-    import("../src/tools/solana-intel-kit.js").then((m) => m.SOLANA_INTEL_TOOLS),
-    import("../src/tools/llm-gateway-kit.js").then((m) => m.LLM_GATEWAY_TOOLS),
-  ]);
-  return kits.flat().filter((t) => t && typeof t.slug === "string" && typeof t.route === "string");
+  return repeatUseDefs(REPEAT_USE_SLUGS);
+}
+
+// How long a buy waits before its one retry after a 5xx: the answer's
+// Retry-After when it names one, held between these bounds.
+export const RETRY_WAIT_MIN_S = 10;
+export const RETRY_WAIT_MAX_S = 30;
+/** Seconds to wait before the retry, from a Retry-After header value. */
+export function retryWaitSeconds(retryAfter) {
+  const n = Number(retryAfter);
+  return Number.isFinite(n) && n > 0 ? Math.min(RETRY_WAIT_MAX_S, Math.max(RETRY_WAIT_MIN_S, Math.ceil(n))) : RETRY_WAIT_MIN_S;
 }
 
 /** The run's exit code from its verdicts: 1 when any tool FAILed (or none
@@ -185,19 +191,26 @@ async function main() {
     buyCap = b.capUsd;
     const qs = b.method === "GET" ? "?" + new URLSearchParams(Object.entries(b.input).map(([k, v]) => [k, String(v)])).toString() : "";
     const init = b.method === "GET" ? { method: "GET" } : { method: b.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(b.input) };
-    let r = null, status = 0, body = null, settled = false;
+    let r = null, status = 0, body = null, settled = false, retryAfter = null, retried = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         r = await payFetch(`${TARGET}${b.path}${qs}`, init);
         status = r.status;
         settled = Boolean(r.headers.get("payment-response") || r.headers.get("x-payment-response"));
+        retryAfter = r.headers.get("retry-after");
         body = await r.json().catch(() => null);
-      } catch (e) { status = 0; body = null; console.warn(`  ${b.slug}: ${String(e?.message || e).slice(0, 160)}`); }
-      // One retry after a 5xx: a source's one-off blip is not a degraded tool.
-      if (status >= 500 && attempt === 0) { await new Promise((res) => setTimeout(res, 10_000)); continue; }
+      } catch (e) { status = 0; body = null; retryAfter = null; console.warn(`  ${b.slug}: ${String(e?.message || e).slice(0, 160)}`); }
+      // One retry after a 5xx (after its Retry-After, bounded): a source's
+      // one-off blip or a refused call is not a degraded tool.
+      if (status >= 500 && attempt === 0) {
+        if (status === 503 && retryAfter != null) console.log(`  ${b.slug}: refused 503 with Retry-After; retrying once`);
+        retried = true;
+        await new Promise((res) => setTimeout(res, retryWaitSeconds(retryAfter) * 1000));
+        continue;
+      }
       break;
     }
-    const v = verdictOf({ status, settled, body, example: b.example, slug: b.slug });
+    const v = verdictOf({ status, settled, body, example: b.example, slug: b.slug, retryAfter, retried });
     results.push({ slug: b.slug, ...v });
     console.log(`${v.ok ? "ok  " : "FAIL"} ${b.slug}${v.ok ? "" : `: ${v.why}`}`);
   }

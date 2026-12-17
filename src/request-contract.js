@@ -35,6 +35,7 @@
 import { UNSUPPORTED, hasUnsupported } from "./response-contract.js";
 import { identifierWords, IDENTIFIER_MAX_WORDS, sellerProvided } from "./listing-text.js";
 import { storableName, storableBodyPath } from "./field-name.js";
+import { keyMemo } from "./key-memo.js";
 export { storableName, storableBodyPath };
 // A name read as words (identifierWords: split at separators, digits and case
 // changes), as MPP path segments are read (src/mpp-index.js).
@@ -230,8 +231,10 @@ const SCREENED = new WeakSet();
 const screened = (c) => { SCREENED.add(c); return c; };
 // The unpacked contract per stored tuple: a seller lookup serves up to 500
 // rows, and the names are screened once per tuple, not once per lookup. A
-// tuple is never changed in place (a re-crawl stores a new one).
-const UNPACKED = new WeakMap();
+// tuple is never changed in place (a re-crawl stores a new one). Kept on the
+// tuple itself (src/key-memo.js): a WeakMap entry per row made the full
+// collection's pause settle hundreds of thousands of ephemerons.
+const UNPACKED = keyMemo("requestContract.unpacked");
 // How many stored contracts have been screened (cache misses): read by tests
 // to prove a warm start screens its rows before any lookup does.
 let contractsScreened = 0;
@@ -251,8 +254,10 @@ export function unpackRequestContract(t) {
 }
 // Every stored name of a tuple, visible and moved alike, per tuple: read only
 // by our own unpaid probes, which send the names to the seller that wrote them
-// and never show them to anyone (requestContractNamesOf).
-const ALL_NAMES = new WeakMap();
+// and never show them to anyone (requestContractNamesOf). On the tuple too.
+const ALL_NAMES = keyMemo("requestContract.allNames");
+/** Test figure: tuples whose memo could not be kept on the tuple. */
+export function _keyMemoFallbacksForTest() { return UNPACKED.fallbacks + ALL_NAMES.fallbacks; }
 function remember(v) {
   const [served, all] = unpackTuple(v) || [null, null];
   const c = deepFreeze(served);

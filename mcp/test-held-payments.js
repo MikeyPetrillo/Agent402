@@ -46,6 +46,11 @@ import { SpendLedger, lockFile } from "./spend-ledger.js";
 import { OutsideCaps, sellerKeys } from "./outside-caps.js";
 import { spawn } from "node:child_process";
 import { Challenge } from "mppx";
+import { oneUtcDay } from "../scripts/lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(180_000);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 let pass = 0;

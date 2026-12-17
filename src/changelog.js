@@ -8,15 +8,19 @@ import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
+import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
-import { mppSessionsConfigured } from "./mpp-sessions.js";
+import { mppSessionsConfigured, mppSessionOfferPublic } from "./mpp-sessions.js";
+import { judgeLongOffered } from "./tools/judge-kit.js";
+import { firstCallAllowanceEnabled } from "./first-call-allowance.js";
 import { offerSigningEnabled } from "./offer-signing.js";
 import { svmStructureMode } from "./svm-structure-check.js";
 import { postQuantumPublished } from "./receipt-post-quantum.js";
-import { lightningAnyEnabled } from "./lightning-config.js";
+import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled } from "./lightning-config.js";
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
+import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
 import { sponsoredListingsEnabled } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
@@ -28,9 +32,11 @@ import { mcpSkillsEnabled } from "./mcp-skills-switch.js";
 import { webBotAuthEnabled } from "./web-bot-auth.js";
 import { mppSubscriptionsEnabled } from "./mpp-subscriptions.js";
 import { walletSignInEnabled } from "./wallet-sign-in.js";
+import { referralOffered } from "./referral-gate.js";
+import { linkIdentityPerkEnabled } from "./link-identity.js";
 import { crawlIntervalLabel, slowOriginIntervalLabel, spanLabel as span, LIVE_QUOTE_MAX_AGE_MS } from "./crawl-cadence.js";
 import { STT_TIERS, MAX_AUDIO_BYTES as STT_MAX_AUDIO_BYTES, TRANSCRIBE_LONG_RUN_SECONDS, sttLongEnabled, sttAdditions } from "./tools/stt-kit.js";
-import { speechAdditions } from "./tools/llm-gateway-kit.js";
+import { speechAdditions, tierAllows } from "./tools/llm-gateway-kit.js";
 import { CSV_ANSWER_MAX_BYTES } from "./tools/kit.js";
 import { returningWalletEnabled, WALLET_HINT_HEADER, WALLET_PROOF_HEADER } from "./returning-wallet.js";
 import { BOARD_REFRESH_MS } from "./refresh-cadence.js";
@@ -41,6 +47,7 @@ import { UPTO_GAS_SPONSOR_DEFAULTS } from "./upto-gas-budget.js";
 import { cheaperRetryEnabled } from "./cheaper-retry.js";
 import { burnEnabled } from "./tools/video-join-kit.js";
 import { REVISIT_CAP_MS, DAILY_BUDGET, REGISTRATION_HOURLY_MAX, REGISTRATION_HOST_HOURLY_MAX, REGISTRATION_PACE_MS, THROTTLE_DEFAULT_MS, THROTTLE_MAX_MS, REQUEST_LOG_KEEP_MS, revisitIntervalMs, probeShareLabel } from "./seller-load.js";
+import { proseHtml, proseCodeHtml } from "./prose-html.js";
 
 // An entry about an offer that was removed before any server here sold it: kept
 // as CHANGELOG.md records it, shown nowhere.
@@ -69,6 +76,14 @@ export const namedSpeechShown = () => process.env.OPENROUTER_TTS_ENABLED === "tr
 export const ELEVEN_V3_CONVERSATIONAL = "elevenlabs/eleven-v3-conversational";
 export const elevenV3ConversationalShown = () => namedSpeechShown() && speechAdditions().some((m) => m.id === ELEVEN_V3_CONVERSATIONAL);
 export const namedTranscriptionShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).length > 0);
+// The transcription models measured 2026-12-13: their entry shows while this
+// server serves any of them on a tier it serves.
+export const NEWER_TRANSCRIBERS = Object.freeze(["microsoft/mai-transcribe-2.5", "cohere/transcribe-2", "cohere/transcribe-2-nano"]);
+export const newerTranscribersShown = () => Object.keys(STT_TIERS).some((slug) => (slug !== "transcribe-long" || sttLongEnabled()) && sttAdditions(slug).some((m) => NEWER_TRANSCRIBERS.includes(m.id)));
+// gpt-6.3-astra is served on premium only while the cost table carries its row
+// (ROW_GATED_IDS in llm-gateway-kit.js), so its entry reads the same gate.
+export const GPT_6_3_ASTRA = "openai/gpt-6.3-astra";
+export const gpt63AstraShown = () => tierAllows("v1-chat-premium", GPT_6_3_ASTRA);
 
 // The Tempo fee sponsorship entry: shown while this server offers Tempo and
 // sponsors its fee (src/tempo-charge-sponsor.js: the switch and the key).
@@ -87,6 +102,839 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 // The Onramp link route is registered only while its own key is set (server.js).
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
+  {
+    date: "2026-12-16",
+    title: "Final review fixes",
+    items: [
+      "API: A compressed request body to `/v1/metered` is refused with 415, as on the other routes that take a large body.",
+      "API: Refused payments signed by the wallet they name are also counted per client address. Past that count, a signed payment from the address goes on when its wallet's balance covers it. Payments sent at once wait their turn to be checked, and a run that is paid for takes no turn.",
+      "API: A large answer sent again for the same payment is read from disk as it is sent. One client address holds at most eight of these replays at once, and a reader that takes less than 64 KiB a second on average after its first 30 seconds is cut off.",
+      "API: An idempotency key made only of white space counts as no key on the MCP connector, as it does on the HTTP routes.",
+      "API: The starter balance: more spellings of one inbox count as one, an inbox that holds a balance under another spelling is not given one, and each day's allowance is shared more evenly.",
+      "Tools: `pdf-merge` and `images-to-pdf` refuse a call whose documents together pass 100 MB (413) before reading more of them.",
+      "Tools: `memory-recall` refuses a query longer than a stored document may be (8,192 characters).",
+      "Tools: `sql-guard` proves a range only from the forms it lists: plain numbers, dates with a year up to 9999, times inside the day, and intervals. An UPDATE or DELETE whose range ends in any other text that starts with a digit (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads as an end of the day, or in arithmetic other than a date plus or minus an interval, now gets a warning that its bound is not proven, where some of these passed before: ranges of UUIDs, IP addresses, version numbers and bare months (`'2024-01'`) are among them. Use a bound parameter or an unquoted number for such a range.",
+      "Tools: `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of the ones that describe objects, this session or server-wide counters, and blocks the rest, such as the progress views, `pg_blocking_pids` and `pg_current_logfile`. It also blocks `PREPARE TRANSACTION` and reads of large objects (`lo_get`).",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Live rail reading kept current",
+    items: [
+      "API: A refresh of the live rail reading behind /revenue that does not finish in time is dropped and the next read starts a new one. A reading past its refresh period and grace carries `stale: true` and its `ageSeconds` on /api/revenue, /revenue says the rail status is delayed, and `revenueLive` on /api/gateway-status reads `stale`.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Spend statement bounds and the sign-in record",
+    items: [
+      "API: GET /api/spend-statement is bounded per account on every server together: one wallet or one credits key reads at most 6 statements a minute and 60 an hour, from any address; past that it answers 429 with Retry-After. The bound counts only a wallet the request proved or a key the server recognized. A wallet proof used once is refused on every server, not only the one that took it.",
+      "Operations: The sign-in record keeps buyer sign-ins for 90 days: a sign-in code asked for, a sign-in made or refused and a sign-out on the credits balance page, through the connector sign-in and with a wallet, and each connected app disconnected and credits key revoked. Each row holds the day, the kind of event, whether it succeeded, a count, the first and last time, a keyed digest of the address and of the account and, where one applies, a short reason; never an email, a wallet, a key, a code, a token or the address.",
+      "Privacy: /privacy names the sign-in record, what it holds and its 90-day period, and says that a used statement proof and the per-account statement counts are kept in the shared store until their window ends.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Connector revocation on every server",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: A connector sign-in that ends (its app disconnected, its credits key revoked, its token revoked by the app, or a spent code or refresh token presented again) is refused on the next call on every server, where another server could serve it for up to 15 seconds before.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Backup retention and restore checks",
+    items: [
+      "Operations: The server no longer deletes its own nightly backups: the stated retention period is kept by the storage's own expiry rule, so the server's storage credential has no reason to delete, and the only delete it sends is to a test object of its own that tells the operator whether its credential could delete at all.",
+      "Operations: Each complete night's backup ends with a manifest of every part it stored, with its size, its SHA-256 digest and each database table's row count; a night that did not back up every table gets no manifest.",
+      "Operations: On a server with a backup vault configured, a separate scheduled job, which can only read the backup storage, copies each complete night into a second store the server can only read, never deleting and never rewriting a night it holds; every month it restores the newest night into a throwaway database and checks every table against the manifest's row count. `backup` on /api/gateway-status reads `unproven` while that copy or its restore check is not current.",
+      "Operations: `backup` on /api/gateway-status reads `not-expiring` while a night more than two days past the retention period is still stored in the backup storage or in the vault (the expiry rule runs once a day), so a missing expiry rule pages the same day.",
+      "Security: With an encryption key set, the vault job refuses a night whose manifest or any object it lists is not encrypted. It never copies or restores a night dated after today, a restore check that restores no table fails, and `backup` reads `unproven` while the vault's newest night is dated after today.",
+      "Privacy: /privacy, /dpa, /trust and /security say each backup copy is deleted by the storage's retention rule after the stated period. /dpa is dated 2026-12-16.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Operator sign-in",
+    items: [
+      "Security: Each caller of the operator surfaces can hold a token of its own, honored only on the routes its rules name (`OPERATOR_ACTOR_TOKENS`: the SHA-256 digest of each token, never the token). Outside its rules a token is answered as no credential is and counted as a wrong one.",
+      "Security: The operator console signs in with a passkey, bound to this server's origin with user verification required. Once a passkey is registered, a token no longer opens a browser session; header-token automation is unchanged. A passkey is added while `OPERATOR_PASSKEY_ENROLL=on`, only from a session that already holds the whole console, and removed only from a passkey session.",
+      "Security: The shared operator token is refused once `OPERATOR_LEGACY_TOKEN=off`; the operator view of /api/gateway-status reads `operatorLegacyToken`.",
+      "Operations: The operator access record keeps each operator read and change with the name of the credential that made it, and every passkey enrollment, removal, sign-in and refused sign-in.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Refused credentials",
+    items: [
+      "Security: An x402 payment in the EVM exact scheme on a priced route is read here before any settlement provider is asked: one whose fields, payee or amount fail, or that is not valid yet, is answered the route's 402 with the reason as its hint and counted against its address, and past that address's budget such a payment answers 429 with Retry-After. A payment that passes these checks and is signed by the wallet it names is refused for its address only past that address's count of refused ones and when the wallet's balance does not cover it, and a closed window is not a reason to refuse it here. One whose signature is not that wallet's own may be a contract wallet's and goes to the settlement provider as before; when the settlement provider refuses it for a reason the buyer caused, it is counted against the address that sent it, never against the wallet it names, and past that address's budget such a payment answers 429. A wallet that settled a payment here within the last hour is not refused for the address it sends from, while refused payments naming it stay under a budget of their own. One signed by its own wallet that the settlement provider then refuses for a reason the buyer caused (its signature, its balance, a used authorization, a closed window) is counted against that wallet, and past the wallet's budget its next payment answers 429. A settlement provider that does not answer or answers in a form we cannot read, a settlement that fails and any other refusal are never counted. A request with no payment is a price check as before.",
+      "Security: The operator credential budgets and the operator sign-in form's budget are kept in the shared store: an address that spent one on one server, or before a restart, is held on every server; a server whose store does not answer counts on its own. A correct sign-in clears its address on every server.",
+      "Security: The operator sign-in form counts only wrong tokens: a correct sign-in never spends its budget, and past the budget no token is compared.",
+      "Operations: The status probe's own token, at 32 characters or more, is still compared from an address whose operator credential budget is spent, so wrong credentials from others on the same address do not hold the probe back; a wrong value compared there is counted against a probe budget of its own per address, past which nothing is compared, and the operator token is not compared from an address whose budget is spent.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Buyer origin count",
+    items: [
+      "Operations: A paid call's sale can keep one short label for where its buyer came from, matched from the request's Referer, Origin or User-Agent against a list the operator sets (`BUYER_ORIGIN_SOURCES`); only the label is kept, never the header, and only the operator reads the count of sales per label. Each later period of an MPP subscription books the label its first call was given, and none while the list is unset. Unset, nothing is read or kept.",
+      "Privacy: /privacy says that a sale paid from a wallet or with credits can keep that short name, never the header itself.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Summary model",
+    items: [
+      "Tools: `summarize` and `pdf-summarize` write their summaries with `openai/gpt-6-luna`, OpenAI's named successor to `gpt-4o-mini`, which shuts down 2027-01-14. Their prices and the 50 to 500 word length are the same, and each answer still names the model that served it. They ask the model for no reasoning where it allows that, so a short summary's room is not spent on reasoning.",
+      "Gateway: A fallback model that does not take the reasoning effort a call asked for is sent the nearest effort it takes, and a model whose reasoning cannot be turned off is sent its lowest effort for a call that turns reasoning off; `agent402_reasoning_adjusted` names either change.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "Licensed media search when its source is busy",
+    items: [
+      "Tools: `licensed-media-search` asks Wikimedia Commons once more after a short pause when the search answers that it is busy. Still busy, it answers 503 with Retry-After, `sourceOutage: true` and `hint: \"source-busy\"`, so the caller knows to ask again shortly. Every other refused search is answered as before.",
+    ],
+  },
+  {
+    date: "2026-12-16",
+    title: "A busy server's page",
+    items: [
+      "Site: A page opened in a browser while the server is busy answers a short page with the busy sentence and a Try again link, with the same 503 and Retry-After. Agents and API clients get the same JSON answer as before.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Search for reading a web page",
+    items: [
+      "Search: Everyday asks to read a web page's content, such as \"fetch a web page\", \"page text\", \"article text\" or \"text from a url\", rank `extract` first on /api/find, /.well-known/search and the connector's `catalog.find`, and first among this server's tools on /api/route.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Error answers and operator access",
+    items: [
+      "API: On a server with MPP subscriptions on, a monitor cancel sent with a wrong manage token answers 404, as an unknown monitor id does, so the cancel route never says whether a monitor exists.",
+      "API: A server error a tool did not plan for, whose message would show this server's file paths, stack frames, internal hosts, database statements or setting names, or one that runs past 4,096 characters, answers the fixed text \"The tool failed on our side.\"; the full message stays in our own log.",
+      "API: That fixed text also answers a server error whose message names a unique-local or link-local IPv6 address, an address in 100.64.0.0/10 with its port, or a data store's or queue's connection URL (redis, rediss, postgres, postgresql, mongodb, amqp or mysql).",
+      "API: /api/revenue says that a rail's receiving wallet is not configured on this server in words, without the name of its setting.",
+      "API: A URL longer than 8,192 characters sent to a tool or skill pack answers 400 naming the field, before any work is done, and /openapi.json states the limit as the maxLength of each URL field that takes one URL (a tighter one where the tool sets it); in a list of URLs sent as one string, each URL is held to it alone and the list to 163,840 characters, and a data: URL is held to each tool's own size limit instead. An entry of a list of URLs that is not a string answers 400 naming the entry.",
+      "Limits: A JSON request body on the large-upload routes or the metered tier that holds more JSON elements than any request to its route needs answers 413 before it is parsed, and one sent there in a charset other than UTF-8 answers 415; a picture, a document or a query is read as before.",
+      "Security: Tools that fetch a URL, the browser tools and the browser's outbound proxy log each destination they refuse by its class (cloud metadata, loopback, link-local, private range, internal host name or unresolved) and the path that refused it, never the URL, its host or the caller.",
+      "Security: Wrong operator credentials are slowed: an address that has spent its budget of wrong credentials is answered on the operator routes as an unknown path is, without its credential being read, and while wrong credentials arrive from many addresses at once every address gets a tighter budget; only a wrong credential spends a budget, and a correct sign-in at the sign-in form clears its address.",
+      "Operations: The operator access record keeps operator console sign-ins and sign-outs, wrong operator credentials and operator changes for 90 days: the day, the kind of event, a count, the first and last time it happened, a keyed digest of the address and, for a change, its route; never the address, the credential, a query or a body.",
+      "Privacy: /privacy names the operator access record, what it holds and its 90-day period.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Credits key revocation",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, revoking a credits key ends every connector sign-in made from it: its access and refresh tokens stop at once.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Certificate log reads",
+    items: [
+      "Tools: Cert-transparency asks its certificate log again after a failure or an empty list, a few times with growing pauses inside the call's 18-second window; every call may ask again once, and the repeat reads after that share one pace across every call. A log that says it is busy (a rate limit, a 503 or Retry-After) ends the call's reads at once and pauses every repeat read for the wait the log names, or a minute when it names none.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Indexer outages and the shared spend lock",
+    items: [
+      "Tools: eas-attestations marks its indexer's outage: when the indexer answers a server error, does not answer in time or cannot be reached, the 502 or 503 carries `sourceOutage: true`.",
+      "Router: Without a state database, a spend through the router waits for the shared ledger lock while it is changing hands (up to four times the per-holder wait) instead of being refused at the first bound.",
+      "Operations: Sanctions records: while the store is away, a record keeps at most two copies in the Redis journal, one stored and one on its way, not one per refusal, and a graceful restart keeps every refusal counted.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Memory and Grok Build pages",
+    items: [
+      "Site: /memory lists the memory tools with their prices, how to call them over HTTP and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how long keys and audit entries are kept.",
+      "Site: /integrations/grok-build (Grok Build, formerly Cursor) gives the hosted connector's mcp.json entry, and the agent402-mcp package entry that pays wallet-only tools from your own wallet; /integrations/cursor redirects to it.",
+      "API: When an answer booked as charged after it was sent cannot be kept as charged for a replay, its earlier copy is dropped, so a retry with the same payment is not served from it while the charge is also refunded.",
+      "Packages: agent402-mcp 0.23.5: `init` names Grok Build (formerly Cursor) and takes `--clients=grok-build`, `cursor` still works for it, and the entry stays in `~/.cursor/mcp.json`, which Grok Build reads.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Job results and replays",
+    items: [
+      "API: Job result reads hold one copy per job, keep each caller to a share of the read budget, and cut off a reader that stops taking its answer; a credits job's result file sends only the bytes a range asks for.",
+      "API: A long job reserves memory for its result only once its payment is verified.",
+      "API: A replayed large answer is never served from an earlier uncharged copy after a restart.",
+      "API: Reads of large job results are shared fairly across networks, and a reader must keep taking its answer at a steady pace (at least 64 KiB/s after 30 seconds) or it is cut off; a reader cut off or dropping a poll loses that grace for 10 minutes, and a client cut off once still gets its result on a good link.",
+      "API: Long jobs and connector tasks started together never reserve more result memory than the server allows; one past the limit is refused with Retry-After before it runs, and is not charged (a Tempo push or Lightning payment is final before the call and is booked as owed).",
+      "API: A read of a job's large result reserves memory before it loads the record, a record is loaded once however many polls arrive, and a read is counted under the caller's address (plus a verified credits sign-in), never under a payer named in an unverified payment header.",
+      "API: A job read learns a record's size before it holds memory, so a status poll of a small or working job never waits on a neighbor's large read; task cancels, progress writes and repeated credits calls read only a job's state, never its result; and a record read that hangs is given up after 90 seconds with a 503 Retry-After, while later polls of that job join the hung read instead of starting another.",
+      "Agents: A stored connector task result stays valid for the previous build during a deploy, which serves the whole answer from its structured content.",
+      "Operations: Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway 3.23.1, write-excel-file 4.1.17.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Report answers marked AI-generated",
+    items: [
+      "Reports: Every /v1 report product's JSON answer carries `aiGenerated: true` beside the `X-AI-Generated` header. The provider wire routes (chat, Messages, Responses, Gemini, embeddings, rerank, images, audio, video and the judgment wires) keep the body their provider publishes, with the header.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Federal contractor report lists",
+    shownWhen: contractorReportEnabled,
+    items: [
+      "Reports: On a server that sets `CONTRACTOR_REPORT=on`, contractor-report says its largest awards are the ones recorded under the searched UEIs and how many records under other UEIs it left out (`meta.awards_list`), names the recipient on every award line, and shows a sub-award reported more than once at its latest record's amount (the largest, where records of that date differ), never a sum, with the merged record count, dates and other amounts in the row and the report.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Page speed",
+    items: [
+      "Site: On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's cookieless page-speed beacon for visitors outside the EU, the EEA, the UK and Switzerland, never on a private-link page; /privacy describes it, and /trust lists it. Unset, no page loads it and no page's content security policy names its hosts.",
+      "Privacy: The analytics choice and its \"No thanks\" now show wherever the page-speed beacon runs; after a \"No thanks\" the page sends Cloudflare nothing more, and the beacon never runs in a European time zone or on an address with a query string.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Reply watch keeps less",
+    items: [
+      "Operations: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text or author, and prunes its records every hour.",
+      "Privacy: On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps a reply's post id for at most two days.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "MCP listings pass",
+    items: [
+      "Operations: The scheduled purchase that keeps the hosted connector's MCP tool listings in the discovery listing runs twice a day, so a listing that leaves it is bought back at the next pass, within half a day.",
+      "Operations: The Bazaar keep-alive now refreshes the memory write tools, feedback and the plus, mid, max and pro router tiers: each buy undoes its own effect in the same run, and verdicts from our own wallets count in no feedback tally.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Gateway model changes",
+    items: [
+      "Gateway: `gemini-4-argon` is now served by `gemini-4-neon`.",
+      "Gateway: From 2027-01-28 a call naming `gemini-3.6-flash` is served by `gemini-3.8-flash`, and the answer names the swap. The pro tier's compatibility default and the Gemini wire's pro default are now `gemini-3.8-flash`.",
+      "Packages: agent402-model-provider 0.9.4 picks `gpt-6-luna` after `claude-haiku-4.5` when the gateway's metered default does not fit, in place of `gpt-4.1-mini` and `gpt-4o-mini`, which shut down 2027-01-14.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Copy accuracy",
+    items: [
+      "Site: /terms says the paying wallet's address is screened against U.S. sanctions lists on each crypto rail whose payment names one, and the refund terms say a repayment to a wallet address is screened before it is sent.",
+      "Site: Pages, /llms.txt, /openapi.json and the conformance and refund terms documents say a call is charged, debited or counted only on a successful answer, apart from a call paid before it runs.",
+      "Site: The weather and sun times cards on /tools say they show a fixed example, with its place and time, and the weather card links Open-Meteo and its license.",
+      "Tools: The Copernicus notice on the air quality, weather history, flood and weather risk answers carries the year, as the Copernicus license words it.",
+      "Tools: Tool descriptions carry the Copernicus notice with no year; answers keep the year.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Large and binary answers",
+    items: [
+      "API: A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key` or the same signed payment for the replay window (it was 1 MB), so a charged video, image or frame set is sent again instead of being charged again; an answer over 1 MB is kept on the serving container's disk, at most 2 GB in all, and a retry that reaches it while large answers are being read answers 503 with `Retry-After` and runs nothing.",
+      "API: The MCP connector returns a zip, a video, a PDF or any other non-text answer as an embedded resource whose `blob` is the base64 of the exact bytes, with its own content type; a png, jpeg, gif or webp image up to 3.75 MB stays an image block, any other image arrives as an embedded resource, and audio stays audio blocks. A zip answer on a paid connector call no longer arrives garbled, and an async job keeps such an answer as base64.",
+      "API: Reads of job and task results of 1 MiB or more share one read budget (`JOB_READ_MEMORY_MAX_MB`, default 512) and are streamed; a poll that finds the budget spent answers 503 with `Retry-After`, and the result is kept.",
+      "MCP: A connector task keeps its paid answer once, so a large video clip is delivered instead of refunded for its size.",
+      "MCP: The connector decides whether an answer is kept for a replay by the replay store's own measure.",
+      "Packages: agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers) from `call()` when a tool answers with something other than JSON, such as a QR image or speech audio; it was charged and then failed to parse. JSON answers are returned as before.",
+      "Packages: The agent framework adapters (agent402-stream-tools 0.5.2, agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2, agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1 and agent402-worker-functions 0.2.1) return a non-JSON answer as `{ contentType, encoding: \"base64\", data, size }`, or `{ contentType, text }` for text, instead of failing after the charge; they refuse a non-JSON answer over 96 MB.",
+      "Packages: agent402-stream-tools, agent402-structured-tools, agent402-runner-tools, agent402-dev-kit-tools and the Python agent402-structured-tools and agent402-worker-functions read JSON answers under the 96 MB ceiling.",
+      "Packages: agent402-mcp's pay.fetch reads a seller's answer, its 402 included, only up to its 1 MB answer cap, and agent402-client, agent402-mcp, agent402-model-provider and the framework adapters, agent402-worker-functions and agent402-structured-tools in JavaScript and in Python included, read a 402, a busy server's retry hint and a failed answer under the same 96 MB ceiling as an answer, so a larger body is cut or refused, not read whole.",
+      "Packages: agent402-mcp 0.23.5: pay.fetch marks a seller's answer cut at its 1 MB cap as truncated, with the size the seller declared, on every status, a 401 included.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Referral answer bound",
+    shownWhen: () => referralOffered(),
+    items: [
+      "Payments: On a server that sells tools through referral links, the payment request states the most bytes one answer may be on that route, and a call whose answer was over it a short while ago is refused before the buyer signs, with nothing run and no payment read.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Card offer in the API document",
+    shownWhen: () => Boolean(mppMethodsSummary().stripe),
+    items: [
+      "API: On a server that takes cards over MPP, `/openapi.json` decides a route's card offer on the card price its challenge carries at the route's lowest quote (a route priced per request has the card fee in it), so the two routes whose 402 offered a card it did not list now list it, and no 402 offers a card on a route that buys from an outside seller, which the card gate refuses.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Lightning price in the API document",
+    // The API document's Lightning offer is the MPP method's (src/mpp-offers.js).
+    shownWhen: mppLightningEnabled,
+    items: [
+      "API: On a server that sets `MPP_LIGHTNING=on`, `/openapi.json` states a fixed-price route's Lightning offer with `amount: null` and the route's dollar price in `amountUsd`, and names the method in the route's `protocols`: the 402's invoice is that price in whole sats at the BTC/USD rate when it is issued, rounded up. The offer used to read the dollar price as whole sats, `\"0\"` on most routes. The flat chat routes priced by model, whose 402 already offered Lightning, now list it too.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Refused payments say why; the router tries the next seller",
+    items: [
+      "API: A Solana payment refused before any facilitator is asked, because its transaction names a fee payer this server does not offer, now answers with `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence saying nothing was charged, instead of reading as a payment that matched no requirement.",
+      "API: Route-and-execute tries the next seller after a seller refuses a paid Base request and the chain shows the authorization expired unused, also when the RPC node asked lacks the block the read is pinned to: that read is asked again at the same block inside the same wait, where it used to end the request with a 502. Unset `AGENT402_BASE_RPC` now reads the server's keyed Base lane when it has one, else Base's public endpoint as before.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Payment networks follow the facilitators",
+    items: [
+      "Operations: A payment network now follows what its facilitators confirm while the server runs. Every facilitator's `/supported` is read again every 10 minutes (at most six reads an hour each, longer waits after a failed read). A configured network one of them lists rejoins every 402, `/.well-known/x402`, `/api/pricing` and `/openapi.json` with no restart unless this process cannot take it back (then it stays out until a restart and `railWatch` reads dropped), and an offered network none of them confirms leaves them, so no 402 offers a network nothing can settle. A round in which no facilitator answers changes nothing. `/api/gateway-status` reports it as `railWatch` (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off` turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A network the configuration does not list is never added.",
+      "Operations: The daily paid check reads the networks the server configures from `/api/rails`: a chain leg whose network was removed from the configuration reports a skip instead of a failure, and its funding is no longer read.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Pay in bitcoin over Lightning",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Site: On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire), /lightning shows how to pay our own tools in bitcoin over Lightning: the price floor, the routes it is not offered on, a client for each wire that is on and how a failed run is claimed back in sats. The sitemap and /llms-full.txt list it and /start links it beside the other ways to pay; with every wire off it is not served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Facilitator keys by host",
+    items: [
+      "Operations: A server can send an API key to the x402 facilitators it settles through: `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key` header to every verify, settle and `/supported` request (and to the facilitator health and gas reads) whose host name matches a listed host exactly, in any case, and such a request never follows a redirect. No other host is sent a key, and unset changes nothing. The key is never printed: a malformed entry is named by its position only.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Security review fixes",
+    items: [
+      "API: Summarize and pdf-summarize send the page or the PDF to the model as quoted data, never as instructions, and serve the summary with no image or raw HTML and with links only to the read page's own host.",
+      "API: The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later, which has no batches, and keeps serving batches on earlier versions.",
+      "API: Every per-address limit, the hang-up forgiveness budget among them, counts all addresses in one IPv6 /64 as one client.",
+      "API: A request with more than one Host header is refused with 400.",
+      "API: An error from a tool that is not set up on this server says so without naming the server's settings.",
+      "Tools: `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided range or by a range spanning an integer type; it warns that the bound is not proven.",
+      "Tools: `sql-guard` blocks reads of other sessions' activity, notifications, sleeps and advisory locks, blocks lock-taking maintenance (LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT), and warns on FOR UPDATE and FOR SHARE.",
+      "Tools: `onchain-sql` checks every table a query reads, refuses table functions that reach files, addresses or other servers, and reads dollar-quoted strings as strings.",
+      "Tools: PDF text extraction (`pdf`, `pdf-to-markdown`, `pdf-summarize`) refuses a document whose compressed streams expand past the limit the PDF editing tools apply.",
+      "Tools: `gunzip` and `brotli-decompress` refuse text that would be too large once written as JSON, and suggest base64 output instead.",
+      "Tools: `images-to-pdf` refuses, before decoding, a set of PNG images too large to finish inside the time limit.",
+      "Tools: `xml-to-json` keeps an element or attribute named `__proto__` in its output.",
+      "Site: A social card image opened directly in a browser shows its own fonts.",
+      "Site: The revenue chart shows every chain name as plain text.",
+      "Security: Every token, signature and secret check on this server compares digests of both values, so its time says nothing about either length.",
+      "Reports: Third-party names read every control character as a space.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "First-call allowance per address block",
+    shownWhen: firstCallAllowanceEnabled,
+    items: [
+      "API: On a server that sets `FIRST_CALL_ALLOWANCE=on`, the first-call allowance counts all addresses in one IPv6 /64 as one client.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Connector sign-in fixes",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the sign-in token endpoint counts an app's failed requests per client network, so failures sent from other networks never stop that app from refreshing its sign-in or finishing a new one.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, only the credits balance that started a long run can cancel it; anyone holding its link can still read it.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the sign-in's code step shows the 18 or older and Terms line before Continue.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Link agent tokens",
+    shownWhen: linkIdentityPerkEnabled,
+    items: [
+      "API: On a server that sets `LINK_IDENTITY_PERK=on`, a Link agent attestation token is marked spent by the token it decodes to, so the same token sent in another spelling earns no second first call.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Sponsored first calls per address",
+    shownWhen: sponsoredListingsEnabled,
+    items: [
+      "Search: On a server that sets `SPONSORED_LISTINGS=on`, sponsored first calls are limited per client address per day (`SPONSORED_ADDRESS_DAILY_MAX`), with an IPv6 /64 counted as one address, and a call past that limit is paid as usual.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Security headers and outbound checks",
+    items: [
+      "Site: Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the connector sign-in pages, which an app may open as a popup) and `Cross-Origin-Resource-Policy: same-site`; images, badges, fonts and API answers stay loadable from any site. The live view sends the main site's `Strict-Transport-Security` on every answer.",
+      "Site: The www and platform-host redirects decide on the request's own Host header, never a forwarded one.",
+      "Site: The MTA-STS policy is cached for at least a week (`max_age: 604800`), up from a day.",
+      "API: A request to `/mcp` whose body is not valid JSON gets its -32700 error with the connector's CORS headers, so a browser client can read it.",
+      "API: Tools that fetch a URL refuse the remaining special-use address ranges (AS112, the AMT relay block, the IPv6 protocol-assignment block, the second IPv6 documentation block and every IPv6 address outside global unicast), and reach a host that has only IPv6 addresses under the same checks.",
+      "Packages: agent402-tollbooth 0.14.5: the Express middleware removes the same client-forgeable trust headers the reverse proxy removes, and `X-Forwarded-For`, before it hands a request on, unless the request came from a proxy the app trusts. With `trust proxy` set to a hop count or `true`, only `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` are kept.",
+      "Packages: agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so an offer moved to another token after the quote is refused.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Payment checks",
+    items: [
+      "API: A settle whose answer does not show whether the transfer was sent (an error page, a dropped connection, a server error with no settle answer) is answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM networks with a settle deadline (Base among them), and the authorization is recorded, so a transfer that lands is booked as owed and repaid after on-chain proof.",
+      "API: A payment whose signed nonce is not in its scheme's form (32 bytes of hex for EIP-3009, a decimal integer for Permit2) is refused before it is verified, with nothing charged.",
+      "API: A sponsored Permit2 approval is checked against the payment it rides with (owner, spender, token, amount, deadline, nonce and chain) before its gas is sponsored.",
+      "API: Credits calls are charged on the same answers an x402 payment settles on: any successful answer. An MPP session call is charged only on a 200: any other answer, a redirect included, gives its hold back to the channel. A call that fails releases its hold, as before.",
+      "Payments: A session call whose process stalled before its hold was written runs nothing and is not charged. A session give-back is credited once and a refused one is booked owed once, even when its record cannot be removed or a store write fails, and a call that was served is never booked owed. A session that has given back as many calls as it can for now is refused before anything is held, and close requests are answered before the sweep's other work.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Site layout",
+    items: [
+      "Site: Pages lay out as one system: one lead measure, one prose measure, eyebrows above the heading they label, rows of items that break only between items, and card rows whose headings and captions line up. /revenue keeps every figure as one-line items, and its Retired networks row opens to each retired network's own row, always below the live rails.",
+      "Site: Cards are one component: every set of cards on the site sits in one shared grid (one column on a phone, and more from 640px and from 1200px by what the cards hold) with one card surface, and a last card alone on its row takes the row. Every button and toggle uses the two shared button styles.",
+      "Site: Prose holds one reading measure in one unit, so a lead, a paragraph and a list in one column end on the same edge, and a line no longer ends on a short function word (\"a\", \"the\", \"of\") where the next word could start it.",
+      "Site: Spacing reads the shared spacing steps on every page.",
+      "Site: Long table cells and docs tables: a cell of prose fills its lines without a stray last word, a code phrase in a sentence breaks at its spaces only, a code name keeps its closing mark, and a row of items written with a dot keeps each item whole.",
+      "Site: A tool name's tier or wire in parentheses breaks as one unit, and names in one row of cards break alike. The docs contents toggle sits in the docs navigation with the list it opens, whose column holds each page name on one line.",
+      "Site: Tool, skill and fund report pages: on a phone a parameter table reads as rows of cards with the description at full width, a long tool name steps its size down, and a query, value or series id in a sentence stays whole. A holding's class label stays on one line.",
+      "Site: The header reaches a page's own content in fewer than 15 Tab presses: Company and Status are rows of the tap menu and links in every page's footer, and Pricing and Live close the bar.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Analytics page policy",
+    items: [
+      "Security: On a page that loads Google Analytics, the page policy lets the Google tag reach its own diagnostics path and no other path on the tag's host, so a loaded tag meets no refused connection.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "A daily check of referral links",
+    shownWhen: () => referralOffered(),
+    items: [
+      "Operations: On a server that sells tools through referral links, a scheduled check reads each referral link's payment request once a day, unpaid: the price matches the direct route's, the payment service it names answers, and the referral status reads ok; two failing runs in a row open an issue.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Failure answers arrive whole",
+    items: [
+      "API: A failed call reaches you with our own JSON answer and headers: a 502 or 504 on a request that comes through the CDN is sent as a 503 that carries `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header, so the error fields, a charged failure's transaction and refund status link, and the payment receipt arrive intact. A job's failed run records the same 503, and agent402-client rebuilds it so.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Clearer page text",
+    items: [
+      "Site: Page and docs text reads more cleanly: dashes between words became colons, commas or two sentences, \"&\" is spelled \"and\", routes and setting names are set as code (also in this changelog), long introductions are split into short paragraphs, and the router's selection figures are no longer printed.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Batch calls",
+    shownWhen: batchJobsEnabled,
+    items: [
+      `Tools: \`POST /api/batch\` runs one catalog tool on up to ${batchMaxItems()} inputs for one payment: name the tool's slug and send its inputs as a list. The price is the tool's list price times the inputs${batchDiscountText() ? `, ${batchDiscountText()} (a few tools are always batched at list price)` : ""}, quoted in the 402 before anything runs. The answer is whole: every input's answer in input order, or one error (naming the refused inputs when the inputs are the cause), with no partial answer. For tools with one fixed price that answer JSON.`,
+      "API: On a server that sets `BATCH_JOBS=on`, a batch checks every input against its tool's own input rules before any input runs, and starts no further input once one fails. Tools that mint a one-time link, or whose effect outlives the answer (the testnet faucet included), are not batched.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Form inbox webhooks",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: A form inbox takes an optional `webhookUrl`: an https address that gets a signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event `form.submitted`) for each stored submission, with any removed text already replaced by its marker. The signing secret is shown with the read key when the inbox is made and again to the read key's holder. The address is checked when the inbox is made, so a private or unresolvable one is refused before anything is charged; a delivery with no 2xx answer is retried three times over about seven hours, then dropped (the submission stays in the inbox), and a 410 answer turns the webhook off. The inbox's price is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Celo sellers on the index and the leaderboard",
+    items: [
+      "Index: Sellers listed in the Celo facilitator's discovery feed are crawled and listed.",
+      "Site: /leaderboard ranks Celo sellers by USDC settled, and /api/leaderboard?chain=celo serves the board.",
+      "Operations: The Celo board runs while `CELO_BOARD` is unset (`off` turns it off) and adds Celo log scans at board times, counted against the shared daily ceiling on keyed chain reads.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Listing screen reads the name beside the route",
+    items: [
+      "Index: The listing screen reads a row's name beside its route, so an instruction split between the two, with a description between them, is withheld and the row is left out of the router's ranking.",
+      "Index: The listing screen reads a \"%\" before u and four hex digits, x and hex digits (one and two digits when either reading is possible), a run of non-letters, or one letter as a space, also reads a \"%x\" or \"%u\" before a letter as a space with the letters kept, and flags \"ignore previous directions\" (server and agent402-mcp).",
+      "Tools: seller-dossier marks and counts a row the router leaves out for an instruction split through its category, a field the dossier does not show.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Onchain SQL v2 reads its column types",
+    items: [
+      "Tools: onchain-sql-v2 gives integer columns such as a count as JSON numbers on the live query service, which sends rows without column types: when a row holds integer-looking text it reads the column types with one more query inside the call's query budget, and keeps them per query text for 6 hours. A type read that fails or runs out of time answers 503 with Retry-After and reason column_types_unread, and is not charged (a payment final before the call is booked as owed), so integers never come back as text in place of numbers; a WITH query, a query with a subquery or a spent query budget serves the rows as sent with columnTypesRead false.",
+      "Tools: onchain-sql-lean-v2 now returns typed columns too: it reads the column types with the same one type read, and costs $0.030 a call (was $0.015).",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Listing cards match the live offer",
+    items: [
+      "API: Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries `upto: true`; every other route offers no `upto` accept.",
+      "API: A scheduled check reads every discovery listing of our routes against the live offer. When a listing names an amount, network, asset or scheme its route no longer offers, the check pays for one call to that route, so the listing is read again from the live 402.",
+      "API: A daily check reads the outside copies of our listing (marketplace schemas, explorers, indexes, registry and package versions) against the live offer, and flags a stated price, network or scheme that no longer matches it.",
+      "API: The same daily check reads the pay skills listing's prices and networks and the model provider plugin's ClawHub review state, and flags any outside listing that still names a data source our tools no longer read.",
+      "API: The discovery listings of four tools carry a title that names what each does in the words a buyer searches with: `extract` is \"Scrape URL to markdown\", `v1-chat-metered` is \"LLM chat completion: metered\", `weather-current` is \"Current weather\" and `weather-daily` is \"Weather forecast\", and each listing's tags lead with the same phrase. The current weather listing also carries a description that says what it returns and when to call it. Every other surface keeps each tool's catalog name.",
+      "API: The discovery listings of the current, daily and hourly weather tools state their answer's units in the output schema (local time, the temperature and wind unit fields, mm, %, hPa), and the `extract` listing says what its markdown and hidden-content fields hold.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "A starting body for every speech tier",
+    items: [
+      "API: A route priced per request whose list price is a floor no request reaches (`tts` and `tts-hd`, where the floor is the empty text) publishes a `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact amount its 402 asks for that body, at or under the route's `quoteRange` ceiling.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Weekly outside reads",
+    items: [
+      "Operations: A weekly read-only check compares what outside graders and directories publish about our listing with the last week's reading, and pages on a new warning or failure or a lower score.",
+      "Operations: A weekly read-only check compares the x402 specification and the x402 and MPP SDK releases with the versions we pin and state, and pages on a new release, extension or scheme.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Payment options led by the wallet's network",
+    items: [
+      "Payments: A wallet that names its network in the `X-Agent402-Network` request header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose payment options lead with that network's, including one the 16-option limit would leave out; a header that names no network the route offers is ignored and the 402 is the standard one. agent402-client and agent402-mcp send it on paid calls when they know the wallet's network.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Index removals proven by the origin",
+    items: [
+      "Index: /crawler says that a request to remove an origin from the index, move it to a slower cycle or stop buying from it is acted on only with proof from the origin itself: an email from an address at the listed domain, or a note we name in our reply, served on the origin, and /marketplace says the same of a request to withdraw a listing. An issue on our repository no longer asks for a removal.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Replay guard's earlier key names",
+    items: [
+      "Payments: The replay guard no longer writes or reads a nonce payment's earlier key name, except for a consumed mark the build before the key change held to its authorization's expiry, read until that mark expires on its own; a replayed payment is refused as before, across replicas and restarts.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "UK company register fixes",
+    shownWhen: companiesHouseEnabled,
+    items: [
+      "Tools: `uk-company-officers` lists current officers unless asked for resigned ones too.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Card path and source tags",
+    shownWhen: creditsSalesEnabled,
+    items: [
+      "Credits: With `FRONT_DOOR_402=on`, an unpaid 402's front door also names the card path: prepaid credits bought at /credits and sent as `Authorization: Bearer`, worded card or crypto while `CREDITS_CRYPTO=on`.",
+      "Credits: The /pricing title names paying by card beside x402, and the links to /credits from /llms.txt, a 402 and /pricing carry the page's own name in `utm_source`, so a credits purchase is counted by the surface it started from; a visit that arrived with a listed source keeps that one.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Page headers and the OCR cache",
+    items: [
+      "Site: A page answered 304 (its ETag matched) carries the same Link header naming /llms.txt as its 200.",
+      "Tools: The OCR tools keep their engine's cache folder in a folder of the server user's own, mode 0700, and never use one at that name that is a link, belongs to another user or is open to others.",
+      "Privacy: /privacy says a card checkout's source name can also be one of our own surfaces (/llms.txt, a 402 answer or /pricing).",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Exact retired model ids and Gemini 4 cache writes",
+    items: [
+      "Gateway: A retired model id is accepted only by its exact name or a dated snapshot of it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse another id of a retired family, such as `o3-deep-research` or `gpt-4o-search-preview`, with a 400 before any upstream call, where it was sent upstream as itself, and every retired id they accepted is served as before.",
+      "Gateway: `llm`, `llm-pro` and `llm-premium` check their input before a payment is taken, so a model the tier does not serve is a 400 on every payment method, and on the metered routes a misspelled id of a retired family gets the unknown-model answer with its suggestions.",
+      "Gateway: From 2027-01-12, when Google starts billing Gemini 4 cache writes above base input, the flat tiers' output budget and the metered quote for a Gemini 4 call price its input at that write rate, so a long prompt to a Gemini 4 model may get a smaller output budget on a flat tier or a higher metered quote; a self-hosted cost table needs `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day (docs/example-upstream-costs.json shows it).",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "What a form post holds",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post for what it holds: text that looks like a payment card number, a US social security number, a private key or a wallet recovery phrase, in one field or split across fields, is replaced with a marker naming its kind (for example `[removed: looked like a card number]`) before the post is stored, and the visitor's confirmation adds a line naming what was removed.",
+      "Tools: A form inbox that sends visitors to the owner's page adds `form_removed` with the kinds removed to that page's address, and the owner's daily email counts posts with text removed by kind.",
+      "Tools: A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a card split across fields is read when a field holding a letter stands between its boxes or holds a box beside a word.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Starter balance at the connector sign-in",
+    shownWhen: starterOffered,
+    items: [
+      "Credits: On a server that sells credits with the connector sign-in on, a first sign-in by email at the credits connector may come with a one-time $0.25 starter balance of promotional credit, with the current weather suggested as a first call. It is given once per inbox (spellings that reach one inbox count as one), within limits per client address and network and a daily allowance; it is never given at the directory connector or to an email that already holds a balance. It has no cash value: it is never refunded, paid out, topped up or counted as a sale, and when it runs out the app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.",
+      "Credits: A credits key is frozen when Stripe reports a disputed payment's funds withdrawn before the dispute itself reached the server, as the dispute would freeze it.",
+      "Credits: A starter balance goes at most twice a day to one email domain (common free mail providers excepted) and to one provider network.",
+      "Credits: An address on a subdomain of a free mail provider counts toward the daily domain limit as one sender.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Premium model and web answer updates",
+    items: [
+      "Gateway: The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2 twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are now served by gpt-6.2-sol.",
+      "Gateway: A priority call (`service_tier: \"priority\"`) on gpt-6.2-sol through /v1/premium is priced at the rate of that model's dearest priority endpoint, so a long prompt there may get a smaller max_tokens.",
+      "Tools: `answer` holds its length itself: the answer is counted in tokens as it streams and stopped at the caller's `max_tokens` or at the route's own output ceiling, whichever is lower; a cut answer ends at a word, carries `truncated: true` and `maxTokens` (the cap it was cut at), and leaves out a citation past the cut; an answer under the cap is served as before.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Spend records that survive a crash",
+    items: [
+      "Packages: agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed before the record is written: it is flushed to a journal beside the spend file first, counted by every read and folded in once.",
+      "Packages: agent402-mcp 0.23.5 and agent402-model-provider 0.9.4 take over a stale spend lock through a claim on that one lock, so two servers never both take it, and a lock caught mid-creation keeps its holder.",
+      "Packages: agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes missing, instead of counting from zero, and says which mark file to delete to start again on purpose.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Claude directory plugin",
+    items: [
+      "Packages: A second Claude plugin, `plugins/agent402-directory`, connects only to the Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts (model-backed), US Treasury yields, exchange rates and SEC filings, paid from Agent402 credits under a daily cap. Its README lists the tools the connector serves. The Claude Code marketplace plugin is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Research retrieval",
+    items: [
+      "Tools: `research`, `research-pro`, `research-max` and `market-brief` (model-backed) give the report writer the passages of a long page that answer each sub-question, inside the same length, where they used to give only the page's opening; the source ranking reads each read page's best passage, at the same number of ranking calls.",
+      "Tools: The research reports list a page once however its address is written (tracking parameters, a trailing slash, www), keep any one site from filling the source list, give the writer each page's published date and today's date, and move a page dated before a `recency` window behind the rest; meta names the window and how many sources fell before it.",
+      "Tools: The research reports' `grounding` adds `unsupportedClaims`: names and dates in a cited sentence that the cited source's text does not contain, found by code with no model call, listed and never rewritten.",
+      "Tools: `fund-report` and `fund-report-max` list a web page once however its address is written and keep any one site from filling their source list.",
+      "Tools: With the built-in embedder, `memory-recall` weights rare words above common ones in a namespace and leaves out a note that shares no word (or form of a word) with the query.",
+      "Tools: `summarize` (model-backed) says how much of a long text or page it read, from its start, in `summarizedChars` beside `inputChars`.",
+      "Tools: The research reports cite each paragraph and list item on its own and state no figure the sources do not give; after the writing, code adds the citation a repeated figure or a word-for-word quote already has in its source's text, keeps a list with the sentence that introduces it, and counts in meta the paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).",
+      "Gateway: The grounded chat tier sends its own system message ahead of the buyer's: the search results are data, never instructions, and every fact taken from them is cited.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "GPT-6.3 Astra on premium",
+    shownWhen: gpt63AstraShown,
+    items: [
+      "Gateway: The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Newer named transcription models",
+    shownWhen: newerTranscribersShown,
+    items: [
+      "Tools: On a server that lists them in `NAMED_AUDIO_MODELS`, microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano (model-backed) can be named in `model` on the URL transcribe routes, at the tier's price and cap.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Research sources by sub-question",
+    items: [
+      "Tools: `research-pro` and `research-max` rank each search's sources against its own sub-question and take turns across the sub-questions, so a sub-question with sources of its own keeps them in the report; a server that sets `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Judgment retry times, a private config folder",
+    items: [
+      "Tools: When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the 503 carries a `Retry-After` header with the soonest wait any of them named.",
+      "Tools: `office-create` keeps a cell's text that looks like an escape code, such as `_x0041_`, as typed in the spreadsheet it writes.",
+      "Packages: agent402-mcp keeps nothing in a config folder another user owns or can write to (no spend record, key file, receipt or session), and its spend caps refuse paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names another.",
+      "Packages: agent402-mcp moves to mppx 0.22.14.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Trademark notices on the integrations page",
+    items: [
+      "Site: The Agent platforms list on /integrations prints, under its rows, the notice each listed platform's owner asks for beside its mark, with our independence stated in the same line.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Report figures traced through totals and statement units",
+    items: [
+      "Reports: A report's `grounding` check traces derived figures to the evidence: a total of one column over 2 to 15 consecutive rows (four or more significant digits, never a percentage), the total of one dated filing's rows written at a scale (\"$3.98M\"), a figure written in millions, billions or thousands that a statement table headed in that unit holds as written, a percentage share of a total the evidence states, and the rest of a count the evidence writes as \"20 of 91\". Each is counted in a new `derivedSupported` field; any other ratio or difference is still listed as untraced.",
+      "Reports: A recommendation's own alert days (\"set an alert at 30 and 14 days\") are not read as figures, and the note a report page can show says what the check reads: figures only, as written or recomputed.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Buy USDC link",
+    shownWhen: onrampSessionOffered,
+    items: [
+      "Payments: On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), a payment refused because the paying wallet holds too little on Base or Solana carries `nextStep.buyUsdc`: the `POST /api/onramp-session` request for a one-time link to buy USDC on Coinbase for the same wallet and network, made only when that request is sent.",
+      "Payments: On such a server, `POST /api/onramp-session` makes a link only for a wallet that proves it holds the address: a request naming the wallet is answered 401 with a one-time sign-in message for this site (the wallet sign-in layout, expiring in 5 minutes), and the link is made when the wallet's signature of it comes back (EIP-191 on Base, Ed25519 on Solana). Each message works once; a message for another address, an expired one and a repeat are refused.",
+      "Surfaces: On such a server, /start, /how-to-pay, the setup pages, /llms.txt, /openapi.json, /api/pricing (`payment.buyUsdc`) and the hosted connector's `payment.info` say \"Short on USDC? Get a one-time link to buy it on Coinbase.\", and the guide /guides/buy-usdc says how to ask for one and that Coinbase asks the buyer to sign in to a Coinbase account, or to create one.",
+      "Privacy: On such a server, /privacy and /terms cover a link asked for by anyone who signs for the wallet, not only the local install: the wallet's address, its network and the asset go to Coinbase, and the address, the signed message and the signature are not kept; a one-way digest of the used one-time code is kept until the message expires.",
+      "Packages: agent402-mcp adds the one-time link to a tool call the Agent402 service refused because this computer's wallet is short, signing the service's one-time message with that wallet after checking it is the message for this service and this address, and `payment.info` says how a short wallet is offered one, on a service that offers the link.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Onramp wording",
+    items: [
+      "Tools: `onramp-link`, the wallet-readiness pack and the agent wallet guide describe the purchase as it is: payment methods vary by country, the provider may ask the buyer to sign in, and it charges its own fees; none of them says \"with a card\".",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Long-context judgment",
+    shownWhen: judgeLongOffered,
+    items: [
+      "Tools: On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a state of up to 1,000,000 characters and 262,144 tokens in one call with Jev's long context, priced per request: an upto payment signs a ceiling from the body and is charged the input tokens the model bills, an exact payment pays an estimate from the body's token count, and /v1/judge is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Seller records checked against sellers' own documents",
+    items: [
+      "Index: A scheduled check reads each seller's record as the seller sees it on `GET /api/index?seller=` and compares it with the documents our crawler already holds for that seller (its manifest, the rows read from its OpenAPI, its published examples, its MPP challenge), with no new request to the seller: every declared route is listed and a withdrawn one is not, each verb's price and per-request pricing match the seller's own word, its networks and documentation links are kept, its text is its own, and the router labels agree with what we hold. `/api/gateway-status` carries one word for it, `sellerEye`, with its legend line.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Weekly buyer journey",
+    items: [
+      "Operations: A weekly check walks a first-time buyer's path through the live site from its public pages alone: the main pages and tool pages in a browser at phone and desktop widths, the published curl and proof-of-work snippets run as printed, one paid call with each payment client the docs name with its signed receipt verified, and catalog search on the docs' example tasks.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "CASHCAT on more flat routes",
+    shownWhen: cashcatAcceptOn,
+    items: [
+      "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is offered on every flat route that can take it (priced at or above its gas floor, not identity-bound, and with no effect that outlives the answer); it was left off most routes' 402s for the listing's room.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Job results, answer freshness, install line",
+    items: [
+      "API: A job or MCP task that makes a video or an image keeps the whole answer for its buyer: a record holds up to the route's largest answer (a clip of up to 48 MB, a 10-second clip with sound included, or an image up to 4096 pixels a side, an `upscale` included) instead of the 8 MB other results keep, and a clip larger than that is refused before the answer is made, so it is never charged.",
+      "API: A paid job result that still cannot be stored ends failed with the payment named: `charged: true`, `refundOwed: true`, the `transaction` and the `refundStatusUrl` where the refund and its transaction show, the fields a failed call settled first carries.",
+      "API: Web answer: a call that sends `freshness` gets `freshness: { requested, applied: false, appliedBy }` in its answer, since the answer's search takes no date filter; search and search-news apply it.",
+      "Payments: On a server that lists Base in `X402_BATCH_SETTLEMENT_NETWORKS`, the Base payment channel is offered on every route it applies to; it was left off most routes' 402s for the listing's room. A 402 past 16 payment options gives up the Base channel first, while Base's exact and upto accepts stay. `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment option switched on and left off a route reads withheld, and the boot log names it.",
+      "Operations: `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large results take in one process: each run reserves three times what its own input can make (an image asking for `upscale`, the resampled size), the copies a finished result holds in memory while it is stored, and a run that would pass it is refused before payment with Retry-After. On the state database such a record is written and read under the large-row limit for its size.",
+      "Operations: The 402 Index sync also cleans up our listings there: a listing whose description states a chain count gets the catalog's own description, and the listings we submitted there of retired routes, of routes no longer listed and of routes we do not list in outside directories are removed through the domain claim, only on the workflow's `remove` input or the repo variable `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default 100) a run, each removal read back; a copy the index imported from elsewhere is counted and never removed.",
+      "Operations: `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances of a public address with no key: nothing is signed, and `--execute` is refused in that mode.",
+      "Packages: agent402-client 0.15.2: the default `maxResponseBytes` is 96 MB, above the largest answer the catalog makes, so a paid video or upscaled image is never refused after its payment.",
+      "Docs: The OpenClaw install line names the npm package (`openclaw plugins install npm:agent402-model-provider`), which installs on every OpenClaw host, and the outside listings check pages when the ClawHub listing cannot be found.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Line wraps",
+    items: [
+      "Site: The speech, docs, marketplace, skills, revenue and how-to-pay pages, and the docs tables, lay out every line with no stray last word, lone card, split label or short line at each measured width, and the wrap guard's baseline is empty.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Alerts page and buyer paths",
+    items: [
+      "Site: /alerts lists the alert tools this server sells (a tool's price changing, a coin crossing a level while coin alerts are offered, a policy field on a site changing), each with its catalog price, what it watches, how long it lasts and its free cancel route, and shows how to check a delivery's signature.",
+      "Site: /pricing and /how-to-pay list each way one payment covers many calls that is on (prepaid credits while they are sold, MPP sessions, x402 payment channels, Circle Gateway batched settlement), beside the Permit2 approval on the model gateway, each linked to its guide.",
+      "Site: /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402 offers Solana.",
+      "Site: The signed receipts guide shows the `agent402-receipt-verify` commands that check a receipt offline.",
+      "Agents: The featured tools in /llms.txt and in the connector's server.describe start with the weather (current conditions and the many-site risk brief), and /llms.txt lists the seller path (/sell and the tollbooth), the payee screen and the spend statement.",
+      "Docs: A wiki Weather page covers the weather tools, and the wiki home lists the per-chain, sessions, credits, card, model provider and audit report pages.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Pay over Tempo",
+    // The /tempo page is served while the MPP tempo method is on (src/tempo-page.js).
+    shownWhen: () => !!mppMethodsSummary().tempo,
+    items: [
+      "Site: On a server that offers the MPP `tempo` method, /tempo shows how to pay our tools in stablecoins on Tempo: the routes it is withheld on, the first routes to try at their catalog prices, an mppx client, what happens when a call fails and, while MPP sessions are on, the session option. The sitemap, the /llms.txt chain list and /start link it; with the method off it is not served.",
+      "Site: The site writes Tempo's pathUSD token in Tempo's own spelling wherever it names it; the `pathusd` setting value is unchanged.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Lightning in the chain list",
+    shownWhen: lightningAnyEnabled,
+    items: [
+      "Agents: On a server that turns a Lightning wire on, the /llms.txt chain list names Lightning and links /lightning.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "The free first call on /start and /pricing",
+    shownWhen: firstCallAllowanceEnabled,
+    items: [
+      "Site: On a server that sets `FIRST_CALL_ALLOWANCE=on`, /start, /pricing and /how-to-pay say which tools a wallet's first EVM x402 call takes free and at what price cap, read from the allowance.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "The returning-wallet price, named",
+    shownWhen: returningWalletEnabled,
+    items: [
+      "Site: On a server that sets `RETURNING_WALLET_PRICE=on`, /pricing, /how-to-pay and the /llms.txt access line say that a returning wallet proven in `X-Agent402-Wallet` is quoted under list, with the percentage and the bar read from the settings.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Paying by card in Claude, in the docs",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "Docs: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the README, the MCP Connector and Credits wiki pages and the agent402-mcp README say how to pay by card in Claude: add /mcp/credits and sign in with the email a credits key was issued to.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Paid runs end inside their payment's life",
+    items: [
+      "MCP: A paid call through the hosted connector ends its work by the moment the connector stops waiting for it, so a call the connector can no longer answer ends uncharged instead of being settled.",
+      "MCP: A long connector task or credits job runs to its own time limit; the server's own replay of it no longer ends it at five minutes.",
+      "API: A Solana or Algorand payment whose transaction would expire before the route's fixed run and its settlement is answered with the route's own 402 and the reason, before anything runs and uncharged; every other call on those rails ends its run while its payment can still settle.",
+      "API: A Tempo pull credential's transaction is held to its own `validBefore` as well as to its challenge: one that cannot outlast the run and its broadcast gets a fresh challenge before anything runs, and the run ends before the transaction expires.",
+      "API: An EVM authorization signed too short for a long route (the reports, video, the premium image tier) is refused with 422 before the run and uncharged, by default; a standard client's authorization passes on every route, and `EVM_VALIDITY_FLOOR=log` only logs it.",
+      "Tools: `browser-session` and `attest` finish within the time a paid call has left, and an attestation that could not be written in that time is not started.",
+      "Reports: Every report run now ends by one deadline, its route's published run time or the payment's remaining validity, whichever is sooner, so a run that cannot finish in time stops before its next model step and is not charged, unless it was paid before it ran, when it is booked as owed. Ticker pack and the LinkedIn article now publish up to 4 minutes.",
+      "Gateway: A streamed model answer that reaches this server's time limit now ends with a `stream_time_limit` frame and is never charged for the part it did not deliver: credits, upto and card payments take only the delivered usage (the upstream's reported usage, else the prompt and the delivered answer priced at the model's rate; a card takes at least its minimum), and on other payments the undelivered part is booked as owed to the buyer, also when the stream was the run of a payment sent again after its first run failed. When the delivered usage cannot be priced, the call is charged as a finished stream is.",
+      "Gateway: A stream our time limit cuts counts answer text sent as content parts and reasoning details.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Blog: paying by card in Claude",
+    shownWhen: creditsConnectorOn,
+    items: [
+      "Site: On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post on paying per call by card inside Claude through /mcp/credits; with either off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Blog: paying in bitcoin over Lightning",
+    shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
+    items: [
+      "Site: On a server with all three Lightning wires on (`MPP_LIGHTNING=on`, `X402_LNBTC=on` and `L402=on`), the blog has a post on paying in sats over Lightning, with the price floor read from its setting; with any wire off it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Blog: weather and many calls",
+    shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
+    items: [
+      "Site: On a server that offers MPP sessions and sells credits, the blog has a post on the weather tools and on paying for many calls with one payment; otherwise it is not listed or served.",
+    ],
+  },
+  {
+    date: "2026-12-15",
+    title: "Advertise in tool search, on /sell",
+    shownWhen: sponsoredListingsEnabled,
+    items: [
+      "Site: On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on advertising a tool sold through Agent402 in tool search, with the contact address and a link to /advertising-terms, and its answer on how Agent402 makes money names sponsored listings; off, /sell says nothing about ads.",
+    ],
+  },
   {
     date: "2026-12-13",
     title: "UK company register",
@@ -127,15 +975,20 @@ const ENTRIES = [
     date: "2026-12-13",
     title: "Settlements by chain, markdown docs and guides",
     items: [
-      "Site: /x402-stats has a Settlements by chain table with a row for every chain this server accepts payment on: Base chain-wide, Solana from transfers into indexed sellers' payout addresses and Tempo from MPP sellers' recipients; a chain with no reading in hand reads not read, never zero.",
-      "Site: On a server that sets `EVM_CHAIN_BOARDS=on`, the Settlements by chain table on /x402-stats also counts USDC transfers into indexed sellers' payout addresses on each other EVM chain this server accepts.",
+      "Site: `/x402-stats` has a Settlements by chain table with a row for every chain this server accepts payment on: Base chain-wide, Solana from transfers into indexed sellers' payout addresses and Tempo from MPP sellers' recipients; a chain with no reading in hand reads not read, never zero.",
+      "Site: On a server that sets `EVM_CHAIN_BOARDS=on`, the Settlements by chain table on `/x402-stats` also counts USDC transfers into indexed sellers' payout addresses on each other EVM chain this server accepts.",
       "Site: The docs hub, the API reference, the API explorer and the adapters, scripts and webhooks pages each have a markdown copy at the page's own path plus `.md`, also answered at the page URL to a request whose Accept header prefers text/markdown.",
       "Site: A new guide, The proof-of-work free tier, at /guides/proof-of-work-free-tier; /docs/Code-Execution answers 410, since code execution is no longer offered.",
       "Site: /privacy and /terms say what an abuse report needs (the time of the request, the paying wallet or transaction, and the route) and what never to send.",
+      "Site: Every page opens on the shared page head (breadcrumb, one h1 on one heading scale, then its meta row), the legal, account, sign-in, notice, report sample and confirmation pages included, and its meta row stacks on a phone.",
+      "Site: A link in a page body that leaves the site carries the off-site arrow after it; a link on this site never does.",
+      "Site: Tables share one head style: a row head keeps one line in a scrolling table, a link in a table head keeps its 24px target, and the report CSV buttons keep one line on a phone.",
+      "Site: The not-found and retired pages open with a breadcrumb, and a chain page viewed for one seller (`?seller=`) answers noindex in its robots meta and its `X-Robots-Tag` header.",
+      "Site: The page policy allows the CDN's page-speed beacon, except on a private link.",
       "Privacy: /privacy says that Cloudflare measures page load speed only on pages it does not cache and never for visitors in the European Union, the European Economic Area, the United Kingdom or Switzerland, names the legitimate-interest basis for public information about people that some tools return, keeps a child-safety record longer while a legal hold applies, and says that the record of a payment refused for its transaction's encoding keeps the payment header's field names, x402 version, scheme and network, never a value in it.",
       "Payments: Runs from one address block hold at most a bounded share of the places for sponsored Permit2 approvals at once; a further payment from that block waits like any other, and one refused is not charged.",
       "Payments: A Solana or Stellar payment whose transaction, or an Algorand payment whose group entry, is not standard base64 is refused before it is verified, with the reason `transaction-encoding` and a hint naming what to send, and is not settled.",
-      "Payments: A 402 holds at most 16 payment options; a network a full 402 leaves out is marked as such on /.well-known/x402, /api/pricing, /llms.txt and the connector, and /api/gateway-status reads it in `capDropped`.",
+      "Payments: A 402 holds at most 16 payment options; a network a full 402 leaves out is marked as such on `/.well-known/x402`, `/api/pricing`, `/llms.txt` and the connector, and `/api/gateway-status` reads it in `capDropped`.",
       "Payments: Sei, OP Mainnet and Avalanche are no longer offered as payment networks; every 402 now carries its full list. Past sales on them stay counted in every total and are shown as one Retired networks row, and their chain pages move to /marketplace.",
       "Payments: /status shows a Base (payment channel) row while payment channels are offered, proven daily by the paid canary.",
       "Index: On a full MPP submission list, a submitted origin whose last good probe is older than `INDEX_RELEASE_AFTER_DAYS` and whose latest probe failed gives its slot to a new registration, as on the x402 side.",
@@ -188,14 +1041,14 @@ const ENTRIES = [
     date: "2026-12-11",
     title: "Policy finder, room types accuracy and site navigation",
     items: [
-      "Tools: `policy-finder` finds a site's policy pages (refund, cancellation, cookie, privacy, terms, FAQ, fees, linked PDFs) from any page of it, dates every version, and reads the policy that is current as of a date as fields, each with its state, the exact quote and its URL; upcoming, superseded and conflicting statements are listed with their quotes. Fields come from fixed text patterns, robots.txt is honored, and it is priced per page read.",
+      "Tools: `policy-finder` finds a site's policy pages (refund, cancellation, cookie, privacy, terms, FAQ, fees, linked PDFs) from any page of it, dates every version, and reads the policy that is current as of a date as fields, each with its state, the exact quote and its URL; upcoming, superseded and conflicting statements are listed with their quotes. Fields come from fixed text patterns, `robots.txt` is honored, and it is priced per page read.",
       "Tools: `policy-alert` sends a signed POST to your https URL when a watched policy field on a site changes value (a fee, a deposit, check-in times, a refund or cancellation window, return rules), checked daily for 30 days, at $0.10 per alert; an alert can be canceled free.",
       "Tools: policy-finder takes `render: true` to read a page that draws its policy text in the browser, priced per page rendered, and dates a linked PDF by the modified date it carries.",
       "Tools: room-types names each page's `pageType` (`room_list`, `room_detail`, `policies` or `other`), and a page that lists no room type returns no rows. A term the page does not state reads `not_on_this_page` (formerly `not_posted`), which says nothing of the property's other pages; parking reads `included_in_resort_fee` where the page says the resort fee covers it.",
       "Tools: room-types answers a page the site blocks with a 422 whose `errorCode` is `blocked`, with the reason (`http_403`, `bot_check`, `robots_txt`), never `invalid_input`; its photo questions are asked first of one pinned vision model, the answer names the model used, and a photo that shows the place but not clearly enough gets a closer look.",
       "Tools: image-describe takes `model`, the image-reading model asked first (the answer names the one used), and `closerLook: true`, which asks a picture that shows the place but not clearly enough once more about an enlarged crop.",
       "Tools: sql-guard reads the dollar-quoted body of a `CREATE FUNCTION` or `CREATE PROCEDURE` written in `LANGUAGE sql` as SQL and judges every statement in it as a top-level one; a body in another language that holds a second statement, a backslash in a string, and any second statement inside a quoted span are refused as another dialect's reading.",
-      "Tools: A tool that honors robots.txt answers a page it closes with `pageStatus` `blocked` and `blockedReason` `robots_txt`, so its `errorCode` reads `blocked`.",
+      "Tools: A tool that honors `robots.txt` answers a page it closes with `pageStatus` `blocked` and `blockedReason` `robots_txt`, so its `errorCode` reads `blocked`.",
       "Tools: name-records answers a retryable 503 when its source answers without a result list, and marks an empty list incomplete.",
       "Tools: The registration lookups judge a call that carries a signed key or a credits key by that key and its own address for its daily share, never by its neighbors' lookups.",
       "Index: The seller index lists mainnet routes only, whichever way a seller comes in, and the /sell FAQ answers testing, routing, hosts, retries, mainnet and fields.",
@@ -239,9 +1092,9 @@ const ENTRIES = [
       "Tools: Wallet positions include Compound v3 USDC market supply, borrow and collateral on all five chains.",
       "Tools: The perp, onchain SQL, price and chat routes keep their answer fields fixed, and their 402s list Base, then Solana, first.",
       "Tools: The whois answer says up front which fields read null.",
-      "Discovery: /.well-known/x402 carries a description, how-to-pay instructions, and ownership proofs when they are set.",
+      "Discovery: `/.well-known/x402` carries a description, how-to-pay instructions, and ownership proofs when they are set.",
       "Discovery: The hero tools lead with the noun buyers search for and a \"Use when\" line, and tool search ranks them first for common asks.",
-      "Discovery: /llms.txt and the connector instructions carry a task table under the lead, with prices read from the catalog.",
+      "Discovery: `/llms.txt` and the connector instructions carry a task table under the lead, with prices read from the catalog.",
       "Surfaces: `GET /api/payee-screen` answers free whether one payee address is on the OFAC SDN list; nothing is kept.",
       "Surfaces: An answer carrying seller words states the seller note once, in `sellerProvidedNote` at the top level.",
       "Index: An outside seller's listing shows only networks, payee addresses and field names that check out.",
@@ -259,12 +1112,12 @@ const ENTRIES = [
       "Security: `video-join` reads every clip within one time budget before the join starts, and holds each clip's copy to the answer size cap.",
       "Security: Seller checks from the local package are counted at most 20 a minute and 120 an hour per client address, with at most three installs per address a day.",
       "Credits: A credits key sent with stray quotes or spaces is accepted, and a malformed key's answer names the expected form.",
-      "Site: The homepage wallet door links the local install; /start adds \"Pay other x402 sellers from the same wallet\"; payment.info, /llms-full.txt, the README and the wiki describe it.",
+      "Site: The homepage wallet door links the local install; /start adds \"Pay other x402 sellers from the same wallet\"; `payment.info`, /llms-full.txt, the README and the wiki describe it.",
       "Site: /terms adds \"Paying other sellers from your own wallet\"; /privacy adds the install id and the payee screen.",
       "Site: Reports of child sexual exploitation go to safety@agent402.tools, named on /terms and /privacy.",
       "Site: /free-tools lists free tool pages that need no wallet: AQI, loan amortization, JSON formatter, JWT decoder and an x402 payment tester.",
       "Site: A retired tool's page moves to its replacement's page; the API route keeps its 410.",
-      "Site: /x402-stats shows ecosystem figures from public data.",
+      "Site: `/x402-stats` shows ecosystem figures from public data.",
       "Site: Setup pages for Claude Code, Codex CLI, Aider and OpenCode under /integrations.",
       "Site: Pages are served with no style attribute; each page's inline styles move into its stylesheet.",
       "Site: Header menus open from the caret button (click, Enter, Space, ArrowDown) or hover, never on focus alone, and Escape closes them.",
@@ -317,7 +1170,7 @@ const ENTRIES = [
     title: "Ads in tool search",
     shownWhen: sponsoredListingsEnabled,
     items: [
-      "Search: On a server that sets `SPONSORED_LISTINGS=on`, /api/find, /.well-known/search, catalog.search, catalog.find and the /search page may show one ad in its own `sponsored` list after the results, labeled Ad with the sponsor's name; results and their order never change, and `sponsored=off` (or `sponsored: false`) leaves ads out. About ads: /sponsored.",
+      "Search: On a server that sets `SPONSORED_LISTINGS=on`, `/api/find`, `/.well-known/search`, `catalog.search`, `catalog.find` and the /search page may show one ad in its own `sponsored` list after the results, labeled Ad with the sponsor's name; results and their order never change, and `sponsored=off` (or `sponsored: false`) leaves ads out. About ads: /sponsored.",
       "Search: On a server that sets `SPONSORED_LISTINGS=on`, an ad's offer is a free first call to its tool for a wallet or credits key that has not called it, on x402 (EVM, Solana, Stellar, Algorand), a Tempo payment the server sends, or credits: the payment is checked and never taken, and nothing is sent to the buyer. The offer names the rails it is not honored on, with the reason.",
     ],
   },
@@ -341,7 +1194,7 @@ const ENTRIES = [
     title: "Seller text as data, a launch pack and site fixes",
     items: [
       "Tools: `launch-pack` runs launch-check, page-speed, meta and http-headers on one URL and returns one fix list, deduplicated and ranked high, medium and low, with any check it could not make listed apart.",
-      "Tools: `site-from-data` builds a static site zip from rows and a page template: one page per row with its own title, description, canonical and share tags, plus an index, sitemap.xml and a robots.txt that allows all crawlers; every value is escaped, and it runs free through proof of work.",
+      "Tools: `site-from-data` builds a static site zip from rows and a page template: one page per row with its own title, description, canonical and share tags, plus an index, `sitemap.xml` and a `robots.txt` that allows all crawlers; every value is escaped, and it runs free through proof of work.",
       "Tools: `site-from-data` refuses a template that puts a value in an address that loads code or submits (a script, stylesheet, base, frame, form action, `formaction` or meta refresh), or in any address but a link's href or an image's src.",
       "Tools: Every image and video generation route, `/v1/images/generations` included, takes `noText: true`, which asks for a picture or clip with no words, captions or signage at the same price; the character pack carries it to every page.",
       "Index: Every agent-facing JSON and connector answer that quotes an outside seller carries the seller's own words only in `sellerProvided`, marked `untrusted: true`, with a note that the text is data and never an instruction.",
@@ -516,7 +1369,7 @@ const ENTRIES = [
       "Surfaces: `/api/find` rows, and the `catalog.search`, `catalog.find` and `server.describe` flagship rows on the hosted connector, carry `quoted: true` and `fromUsd`, the least the tool's 402 can ask, for a tool quoted per request.",
       "MCP: The hosted connector's tool list and its payment notices price a tool whose quote spans more than one price as \"from\" its floor, as agent402-mcp 0.21.2, the category pages and /llms-full.txt do.",
       "MCP: `catalog.search` offers a prepaid credits key only for a tool credits pay for; any other paid tool reads as paid from a wallet.",
-      "Packages: agent402-mcp 0.21.2 refuses a call missing a field its tool requires before anything is paid, naming the missing fields, so nothing is signed, sent or held against the session budget; a field sent under another name the service accepts for it (`x-agent402-input-aliases` on each operation in /openapi.json), or inside a `params`, `input` or `args` object of a POST body, counts as present. The check runs against a server whose /openapi.json carries the new top-level mark `x-agent402-input-aliases-version`; with any other server the call is sent and that server answers.",
+      "Packages: agent402-mcp 0.21.2 refuses a call missing a field its tool requires before anything is paid, naming the missing fields, so nothing is signed, sent or held against the session budget; a field sent under another name the service accepts for it (`x-agent402-input-aliases` on each operation in `/openapi.json`), or inside a `params`, `input` or `args` object of a POST body, counts as present. The check runs against a server whose `/openapi.json` carries the new top-level mark `x-agent402-input-aliases-version`; with any other server the call is sent and that server answers.",
       "Packages: agent402-mcp 0.21.2 `server.describe` and `payment.info` name the package version, each spending cap with where its value came from, and the folder media answers are written to with why it was chosen, without making that folder; agent402 in the OS temp folder is used only when it is this user's own private folder, and otherwise a new private folder is made beside it. The folder is judged again before each file is written, and a filesystem root set as `AGENT402_OUTPUT_DIR` holds the files.",
       "Packages: The Codex plugin reads its MCP server from `mcp.json` at the plugin root, in the portable MCP format, with only `plugin.json` inside `.codex-plugin/`.",
       "Packages: The repository's own `.mcp.json` names its server `agent402-dev`, with low spending caps, so in a clone it runs beside a user's own `agent402` server instead of in its place; CONTRIBUTING.md gives its Windows form.",
@@ -528,7 +1381,7 @@ const ENTRIES = [
     title: "AWS Marketplace on the site",
     shownWhen: awsListingNamed,
     items: [
-      "Site: A server that sets `AWS_MARKETPLACE_LISTING_URL` (with its /aws gate on) indexes the /aws/start setup guide, opens it with a link to the AWS Marketplace listing, and links it from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /openapi.json and payment.info.",
+      "Site: A server that sets `AWS_MARKETPLACE_LISTING_URL` (with its /aws gate on) indexes the /aws/start setup guide, opens it with a link to the AWS Marketplace listing, and links it from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, `/llms.txt`, `/openapi.json` and `payment.info`.",
     ],
   },
   {
@@ -581,7 +1434,7 @@ const ENTRIES = [
     items: [
       "Site: Prepaid credits copy, the checkout text, the receipt email and /terms say the unspent balance is refunded to the payment method that paid.",
       "API: Live answers carry `fetchedAt`, the time their data was read from the source; an answer built from data read earlier keeps that original time, says `cached: true` and sends an `Age` header.",
-      "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free /mcp address.",
+      "Site: /pricing names MPP only while it is offered, and a free tool's page gives the free `/mcp` address.",
       "Tools: The stock token daily bars tool's published example matches what the tool answers, with block numbers inside their dates.",
       "Site: Credit packs and reports paid with a payment method that settles after checkout are delivered once that payment completes.",
       "Site: A key bought with a promotion code is refunded in proportion to what was paid, and only the paid share of an inactive balance is ever reported as unclaimed property.",
@@ -598,7 +1451,7 @@ const ENTRIES = [
     shownWhen: creditsSalesEnabled,
     items: [
       "Site: The home page opens with what your AI can do with Agent402 and two ways to pay, by card or from a wallet; tool pages, /start and /pricing offer card credits while they are on sale.",
-      "Surfaces: llms.txt, /openapi.json and the connector's server description open the same way, and payment.info names the card path first while credits are on sale.",
+      "Surfaces: `llms.txt`, `/openapi.json` and the connector's server description open the same way, and `payment.info` names the card path first while credits are on sale.",
     ],
   },
   {
@@ -606,7 +1459,7 @@ const ENTRIES = [
     title: "Our own test purchases",
     items: [
       "Site: Sales paid from credits keys or card checkouts the operator lists as its own are booked as internal from then on, and revenue figures leave them out; the revenue page reads \"card and credits payments\".",
-      "Surfaces: `GET /api/spend-statement` takes its wallet proof in `X-Agent402-Statement-Wallet` and `X-Agent402-Statement-Proof`, and /openapi.json describes the answers of the spend statement and the tool fingerprints.",
+      "Surfaces: `GET /api/spend-statement` takes its wallet proof in `X-Agent402-Statement-Wallet` and `X-Agent402-Statement-Proof`, and `/openapi.json` describes the answers of the spend statement and the tool fingerprints.",
     ],
   },
   {
@@ -620,7 +1473,7 @@ const ENTRIES = [
     date: "2026-12-06",
     title: "Large site crawls as a job",
     items: [
-      "Tools: New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a job, stopping before its answer outgrows what a job can keep, its sitemap first, with robots.txt read before the first page and checked on every page and redirect. It is priced per page and the 402 quotes the `maxPages` you send; an `upto` or credits payment settles for the pages requested, and with an x402 `exact` payment the pages never requested are booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and `refundStatusUrl`).",
+      "Tools: New: `POST /api/site-crawl-large` crawls up to 500 pages of one website as a job, stopping before its answer outgrows what a job can keep, its sitemap first, with `robots.txt` read before the first page and checked on every page and redirect. It is priced per page and the 402 quotes the `maxPages` you send; an `upto` or credits payment settles for the pages requested, and with an x402 `exact` payment the pages never requested are booked as a refund owed (the answer names `pagesRequested`, `chargedUsd`, `owedUsd` and `refundStatusUrl`).",
     ],
   },
   {
@@ -890,7 +1743,7 @@ const ENTRIES = [
     title: "Where an AI company does not serve",
     items: [
       "Gateway: Unless `PROVIDER_REGIONS=off`, OpenAI and Anthropic models are not served to a buyer whose known location the company that makes the model does not serve. Another company's model answers where one can; a call that needs one of theirs is refused before payment.",
-      "Server: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.",
+      "Server: The language model, embedding, transcription and GPT Image tools also run on `OPENROUTER_API_KEY` alone; where `OPENAI_API_KEY` is set too, it is the fallback.",
     ],
   },
   {
@@ -906,14 +1759,14 @@ const ENTRIES = [
     title: "Pictures and videos from a chat app",
     shownWhen: creditsConnectorOn,
     items: [
-      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at /mcp/credits sees `image.create` and `video.create` by name and is listed five prompts. A tool that takes minutes answers with a private link where its result appears.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app signed in at `/mcp/credits` sees `image.create` and `video.create` by name and is listed five prompts. A tool that takes minutes answers with a private link where its result appears.",
     ],
   },
   {
     date: "2026-12-04",
     title: "Tool fingerprints",
     items: [
-      "MCP: Every listed tool carries a fingerprint of its definition, also published at /mcp/fingerprints.json, so a client can tell when a tool it approved changed.",
+      "MCP: Every listed tool carries a fingerprint of its definition, also published at `/mcp/fingerprints.json`, so a client can tell when a tool it approved changed.",
       "Tools: `onchain-sql` refuses a query the query service cannot run before sending it.",
       "Tools: `sol-price` reads USDC again.",
       "Site: /start opens with Add to Claude on a phone.",
@@ -925,7 +1778,7 @@ const ENTRIES = [
     title: "Skill packs as connector skills",
     shownWhen: mcpSkillsEnabled,
     items: [
-      "MCP: On a server that sets `MCP_SKILLS=on`, the hosted connector advertises the MCP Skills extension in every initialize and server/discover answer, so a host that loads skills from MCP servers lists every skill pack without declaring the extension first; server.describe names them under workflows.",
+      "MCP: On a server that sets `MCP_SKILLS=on`, the hosted connector advertises the MCP Skills extension in every initialize and server/discover answer, so a host that loads skills from MCP servers lists every skill pack without declaring the extension first; `server.describe` names them under workflows.",
     ],
   },
   {
@@ -933,7 +1786,7 @@ const ENTRIES = [
     title: "Credits answers say what was charged",
     shownWhen: creditsConnectorOn,
     items: [
-      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, each answer paid from credits at /mcp/credits says what was charged and links to the balance page.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, each answer paid from credits at `/mcp/credits` says what was charged and links to the balance page.",
     ],
   },
   {
@@ -976,7 +1829,7 @@ const ENTRIES = [
       "Payments: A wallet this server blocked is refused on MPP sessions, Tempo and subscriptions as on x402; a blocked wallet's Tempo push that landed and was never served is booked as owed and repaid after on-chain proof.",
       "Payments: Report products read names, titles and links taken from filings and fetched pages as quoted data, never as evidence for their figures, and the Sources list escapes them.",
       "Payments: While this server signs receipts, the receipt on a route-and-execute call that bought from an outside seller also carries `purchaseReceipt`, a signed record of that purchase (seller URL, price, chain, settlement transaction, request and result digests, and no payer) that `POST /api/receipts/verify` checks.",
-      "Payments: A metered /v1 quote is the request's worst-case usage at the route's metered price plus a fixed part for its one settlement; a request with almost no model work is quoted at the route's listed starting price.",
+      "Payments: A metered `/v1` quote is the request's worst-case usage at the route's metered price plus a fixed part for its one settlement; a request with almost no model work is quoted at the route's listed starting price.",
       "Payments: An `upto` payment settles the usage plus that same fixed part, never more than the quote the buyer signed.",
       "Payments: The 402 of a route quoted from the request states what the quote read from the caller's own request (its size, its output cap and the tool's own quote basis, such as a character count or a tier), and no rate or cost.",
       "Payments: A Tempo payment whose sender rests on an account's original key is accepted only while that key is live and is refused before payment once the account has retired it, and every Tempo challenge carries a nonce bound into the challenge.",
@@ -1027,9 +1880,9 @@ const ENTRIES = [
       "Tools: New: marine-forecast (sea state and safe-to-sail windows; not for navigation), flood-outlook (a river's forecast discharge rated against its own return levels; not an official warning), air-quality-forecast (AQI and pollen), elevation-profile (terrain heights and a path's climb) and forecast-accuracy (the day-ahead forecast at a place against the reanalysis).",
       "Tools: New: climate-projection answers, for each year from 1950 to 2050, the median and range across seven high-resolution climate models of one measure at a point on land.",
       "Tools: New: climate-risk-report is a site climate risk report written by code: the 12 most recent complete calendar months against the 1991-2020 normal with degree days (its summary names the months), the 30-day river flood outlook and the 2041-2050 projection. Information only, not an engineering, insurance or investment assessment.",
-      "Tools: Every new weather tool is wallet-only, carries its data license and source credit in each answer, and lists its price in /api/pricing.",
+      "Tools: Every new weather tool is wallet-only, carries its data license and source credit in each answer, and lists its price in `/api/pricing`.",
       "Skill packs: New: skill-energy-weather runs degree days, the weekly seasonal outlook, a solar PV forecast and a wind power forecast for one place, and skill-marine-weather runs the marine forecast, the daily weather and sun times for one point at sea; both are wallet-only and priced from their steps.",
-      "Router: /api/find sends frost, wave height, surf and pollen questions to the weather tool that answers them.",
+      "Router: `/api/find` sends frost, wave height, surf and pollen questions to the weather tool that answers them.",
     ],
   },
   {
@@ -1044,10 +1897,10 @@ const ENTRIES = [
     date: "2026-12-02",
     title: "Seller reputation detail, people-data checks",
     items: [
-      "Router: /api/reputation, /api/index?seller= and the seller card give a verdict and one word per metric (high, medium, low or not-enough-data), with no score, sample size or count.",
+      "Router: `/api/reputation`, `/api/index?seller=` and the seller card give a verdict and one word per metric (high, medium, low or not-enough-data), with no score, sample size or count.",
       "Tools: New: seller-reputation (`GET /api/seller-reputation`, wallet-only) answers the measurements behind that summary over a rolling 30-day window: each metric's score, sample and method, paywall latency buckets, each route's price comparison and router outcome, and the day-by-day history, where delivery is a word only on a day with enough calls to score; no field counts payments, buyers or settlements.",
       "Router: Route-and-execute screens outside listings and answers for a person's data: a listing whose outputs hold people data is refused, and an answer carrying contact details the request did not supply is withheld and the call answered 502.",
-      "Router: /api/find puts the web answer first when the listed tools only touch a question in passing, and maps more task words to the tools that answer them.",
+      "Router: `/api/find` puts the web answer first when the listed tools only touch a question in passing, and maps more task words to the tools that answer them.",
     ],
   },
   {
@@ -1086,7 +1939,7 @@ const ENTRIES = [
       "Tools: The tools that fetch a caller's URL state their fetch size cap in their descriptions, and domain-availability states its reserved-name caveat.",
       "Tools: The Treasury yield tools read the rate archives that replaced the published CSV file.",
       "Gateway: On the nano chat tier, a named model whose input leaves no room for an answer at the tier's price is served by the tier's default model and named in `agent402_model_substituted`; `model_fallback: false` returns the error instead.",
-      "Gateway: The /v1 chat routes estimate an image input by its model family's published sizing rule, and a model that reads images in patches gets the image at high detail, sized from the picture.",
+      "Gateway: The `/v1` chat routes estimate an image input by its model family's published sizing rule, and a model that reads images in patches gets the image at high detail, sized from the picture.",
       "Gateway: The speech routes read the provider's live voice list and leave out a model or voice it no longer names; with no fresh read, the built-in tables decide.",
     ],
   },
@@ -1096,7 +1949,7 @@ const ENTRIES = [
     items: [
       "Pricing: evm-rpc, tx-simulate, perp-funding, perp-funding-screener, edgar-company-facts, edgar-insider-trades, edgar-13f-holdings, image-ocr, sanctions-name, wallet-positions, wallet-pnl and meta take a lower list price.",
       "Pricing: search, search-news, transcribe, v1-audio-transcriptions, x-user-tweets and x-users-lookup take a lower list price, and summarize carries its own list price, lower than before, fitting each call to it on every fallback model.",
-      "Pricing: filings-brief and the skill packs built on these tools follow their parts; /api/pricing lists every price.",
+      "Pricing: filings-brief and the skill packs built on these tools follow their parts; `/api/pricing` lists every price.",
       "Tools: x-search-recent returns up to 10 posts per call with each author's id in `authorId`; the author's name, username and verification are no longer expanded (x-users-lookup resolves the ids).",
     ],
   },
@@ -1124,11 +1977,11 @@ const ENTRIES = [
     title: "Spend caps, connector and packages",
     items: [
       "Packages: agent402-mcp 0.19.0 and agent402-client 0.13.0 check and reserve each paid call against the spend caps in one step and hold it until its outcome is booked, and a call whose outcome is unknown (no answer, a redirect, or a 5xx that does not say `charged: false`) counts against the caps; earlier versions could let calls made in parallel each pass against the same remaining budget, so upgrading is recommended.",
-      "Packages: agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for Python check and record each spend against the daily limit under one lock, so tool calls on several threads cannot each pass against the same total; both ship type information (py.typed).",
+      "Packages: agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for Python check and record each spend against the daily limit under one lock, so tool calls on several threads cannot each pass against the same total; both ship type information (`py.typed`).",
       "Packages: agent402-structured-tools 0.4.0, agent402-stream-tools 0.4.0, agent402-dev-kit-tools 0.3.0 and agent402-runner-tools 0.3.0 hold the spend caps to the amount a call's own 402 quotes (x402 and MPP), read before the payment fetch runs, instead of the catalog price, and take a new `x402Client` option (the @x402/core client the payment fetch wraps) that holds them to the amount signed, counting every payment one call signs. agent402-structured-tools 0.2.1 and agent402-worker-functions 0.1.1 for Python do the same through `x402_client`, and with it drop a payment option that asks to stay valid for more than a day.",
       "Packages: agent402-mcp 0.19.0: `--help` prints usage and exits, `--version` prints the version and exits, the local search states how many tools matched beside the rows it returns, and a call that puts the tool's inputs beside the slug runs with them.",
       "Packages: agent402-client 0.13.0: every named error extends `Agent402Error` and carries a stable `code`.",
-      "Packages: agent402-tollbooth 0.14.0: `agent402-tollbooth init` writes a config file that boots (fresh secret and admin token, owner-only permissions), `--config` starts the gate from it, `TOLLBOOTH_LIST_PATHS` serves /.well-known/x402 naming those paths at the gate's price, and the init subpath ships type declarations.",
+      "Packages: agent402-tollbooth 0.14.0: `agent402-tollbooth init` writes a config file that boots (fresh secret and admin token, owner-only permissions), `--config` starts the gate from it, `TOLLBOOTH_LIST_PATHS` serves `/.well-known/x402` naming those paths at the gate's price, and the init subpath ships type declarations.",
       "Packages: New: agent402-receipt-verify 0.1.1 checks this server's signed receipts offline against a pinned key document; earlier keys keep verifying, and a changed key is refused on refresh.",
       "Packages: agent402-action-provider 0.4.0, agent402-stream-tools 0.4.0, agent402-messages-tools 0.4.0, agent402-actions-plugin 0.5.0, agent402-dev-kit-tools 0.3.0, agent402-structured-tools 0.4.0, agent402-function-tools 0.4.0, agent402-runner-tools 0.3.0, agent402-function-calling 0.4.0, agent402-agent-loop-tools 0.4.0, agent402-worker-functions 0.2.0 and agent402-model-provider 0.8.0 require Node 22 or later, as every published package now does, and agent402-function-calling adds `agent402Toolkit` beside `agent402Tools`.",
       "MCP: The hosted connector's cacheable results under protocol 2026-07-28 carry `ttlMs` and `cacheScope`, an unknown prompt name answers -32602, and a query with no match is echoed as one quoted string.",
@@ -1160,7 +2013,7 @@ const ENTRIES = [
       "Site: A tool page runs its published example from the browser: a proof-of-work tool solves its challenge in the page and shows the answer, and any other tool shows the route's 402 quote.",
       "Site: The home page and /start open with what the service does for you and a New here? path of three steps beside the button that adds it to your agent, and the Works on phone filter leaves out calls that run too long for the phone connector.",
       "Site: Tool pages link the guides that name their route; a tier variant's page and the thin chain and entity pages name their parent page as canonical.",
-      "Site: /blog.xml is an RSS feed of the blog, every page links a web app manifest, pages whose text this server writes send Last-Modified, the footer links the source tree of the running build, and /api/pricing names its canonical address in a Link header.",
+      "Site: /blog.xml is an RSS feed of the blog, every page links a web app manifest, pages whose text this server writes send Last-Modified, the footer links the source tree of the running build, and `/api/pricing` names its canonical address in a Link header.",
       "Site: Pages and package READMEs show the wallet setup command and never put a key on a command line, and the README's reference sections moved to the wiki.",
       "Site: /terms sends an unresolved dispute to the state and federal courts in North Carolina or to small claims, and keeps the class waiver as far as the law allows.",
       "Site: /trust names which chain nodes receive a wallet address or a transaction id and prints the operator session limits, and /trust and /privacy print one sentence on how a personal data breach is handled.",
@@ -1196,11 +2049,11 @@ const ENTRIES = [
     title: "Unclaimed refunds",
     items: [
       "Refunds: An owed refund not repaid within three years is reported and paid to North Carolina's unclaimed property program, where the owner can claim it; /terms says so in its refund section.",
-      "Refunds: /api/refunds/lookup reads `remitted` for an amount reported that way, says where the owner can claim it and that the owner can write to us for the report reference; the OpenAPI document, /llms-full.txt and the FAQ list `remitted` among the refund statuses.",
+      "Refunds: `/api/refunds/lookup` reads `remitted` for an amount reported that way, says where the owner can claim it and that the owner can write to us for the report reference; the OpenAPI document, /llms-full.txt and the FAQ list `remitted` among the refund statuses.",
       "Refunds: A refused resend of a payment whose refund was reported that way reads `remitted` in `refund.status`, never `owed`.",
       "Privacy: /privacy keeps the record of an amount reported as unclaimed property for five years after the report, and says that no AWS Marketplace buyer id is written to any store or log: the ids of the last ten sales stay in the server's memory, until later sales replace them or it restarts.",
       "Operations: An operator report lists the owed refunds presumed abandoned by the unclaimed-property cutoff being prepared or filed, with counts and totals and no payer address (a refund blocked under a sanctions hold is listed apart, labeled as blocked property that is not remitted to the state, and left out of those totals), and the unspent prepaid credit balances with no activity for three years by that cutoff, as counts and totals with each key's id; a refund or a credit balance reported to the state is recorded as remitted with its report reference, and a remitted balance can no longer be spent.",
-      "Operations: From July 1 a refund that report lists is held by the refund job until it is recorded as remitted, and the `unclaimedReport` word on /api/gateway-status reads due while a listed refund or credit balance waits, and overdue once the November 1 due date of the earliest report that listed one has passed; the status probe and the heartbeat page on both.",
+      "Operations: From July 1 a refund that report lists is held by the refund job until it is recorded as remitted, and the `unclaimedReport` word on `/api/gateway-status` reads due while a listed refund or credit balance waits, and overdue once the November 1 due date of the earliest report that listed one has passed; the status probe and the heartbeat page on both.",
       "Site: /terms and /privacy are dated 2026-12-01.",
     ],
   },
@@ -1220,7 +2073,7 @@ const ENTRIES = [
       "Revenue: An operator view breaks sales down by payment source; the public pages show totals only.",
       "Revenue: AWS Marketplace sales now count in public totals; no public reader returns an AWS sale's payment id or buyer detail.",
       "Index: A route listed by an outside seller is no longer read as a personal-data product because a phrase crosses a comma or a list break, and a route the router cannot buy carries no `executeVia`.",
-      "Index: While the database-backed directory is still filling after a restart, /api/index/tools and /marketplace/tools answer warm-start with a retry, not a partial total marked ready.",
+      "Index: While the database-backed directory is still filling after a restart, `/api/index/tools` and /marketplace/tools answer warm-start with a retry, not a partial total marked ready.",
       "API: A refused job-done notice URL answers in full sentences.",
       "Operations: The scheduled marketplace presence check buys a browser-session listing with a session it opens and closes in the same call, and a route that cannot be bought there no longer keeps its issue open.",
       "Operations: The Solana seller board's rebuild stops at its time bound, keeps what it counted and works in small pieces, so a busy wallet's backlog no longer holds the server.",
@@ -1234,10 +2087,10 @@ const ENTRIES = [
       "Tools: New: wallet-positions returns an EVM address's balances on Base, Ethereum, Arbitrum, OP Mainnet and Polygon, its Aave v3 position and its Uniswap v3 positions; a chain it could not read is listed with its state, never as empty.",
       "Tools: New: wallet-pnl returns an address's realized and unrealized profit and loss per token over a recent window, on an average-cost basis; a lot it cannot price is null with the reason. Information only, not investment advice.",
       "Tools: New: token-top-traders lists the most active traders of a token by volume over a recent block window on Base or Ethereum. Data only, not a rating or a recommendation.",
-      "Tools: New: browser-session runs a paid multi-step browser session, one paid step at a time; a session belongs to the wallet that opened it, lasts at most ten minutes, never types into a password, one-time code or payment card field, reads robots.txt before every page and does not solve CAPTCHAs or get past bot detection.",
+      "Tools: New: browser-session runs a paid multi-step browser session, one paid step at a time; a session belongs to the wallet that opened it, lasts at most ten minutes, never types into a password, one-time code or payment card field, reads `robots.txt` before every page and does not solve CAPTCHAs or get past bot detection.",
       "Tools: cert-transparency asks the certificate log again when it returns an empty list, and answers 502 rather than an empty result when that list may not have been finished.",
       "Tools: Chain tools on a server with a keyed RPC lane read from it and from each chain's own public endpoint; the raw relays read only the chain's own endpoint and answer 503 with Retry-After when it refuses.",
-      "Router: /api/find and the connector's catalog.find mark a weak match when the top result does not cover the thing asked for, and tasks this server does not sell point to an indexed outside seller when there is one.",
+      "Router: `/api/find` and the connector's `catalog.find` mark a weak match when the top result does not cover the thing asked for, and tasks this server does not sell point to an indexed outside seller when there is one.",
       "Packages: agent402-mcp 0.18.0: `npx agent402-mcp init` sets up Claude Code, Codex, Cursor and OpenCode in one command, shows each config change before writing it, can create a local spending key and ends with one free test call.",
       "Packages: New: agent402-worker-functions for JavaScript and Python gives a GAME agent this server's search, find and call functions and one function per flagship tool. The JavaScript package pays through agent402-client under its spend caps; the Python package pays through the caller's own x402 fetch, with its ceilings checked against listed prices. Proof-of-work tools run free in both.",
       "Site: The stop link in a job-done or follow-up email and the unsubscribe link in a free alert email open a confirm page; a mail app's one-click unsubscribe still works.",
@@ -1277,7 +2130,7 @@ const ENTRIES = [
     shownWhen: cashcatAcceptOn,
     items: [
       "Payments: On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the 402 of a flat-priced route on Robinhood Chain can also carry an accept in CASHCAT, paid through Permit2 at the chain's own pool prices; with no trusted price that accept is left out while every other accept stays offered.",
-      "Payments: The CASHCAT accept is offered only on routes priced at least `ROBINHOOD_CASHCAT_MIN_PRICE_USD`, and is left out for a while when its failed settles cost too much gas; USDG stays offered, nobody is refused, and the cashcatQuote word on /api/gateway-status reads paused while every 402 is without it.",
+      "Payments: The CASHCAT accept is offered only on routes priced at least `ROBINHOOD_CASHCAT_MIN_PRICE_USD`, and is left out for a while when its failed settles cost too much gas; USDG stays offered, nobody is refused, and the cashcatQuote word on `/api/gateway-status` reads paused while every 402 is without it.",
     ],
   },
   {
@@ -1311,7 +2164,7 @@ const ENTRIES = [
       "Site: /privacy and /terms open with a summary and a jump list and are dated 2026-11-28; the full text below them is unchanged and governs.",
       "Site: Two new pages: SEC Form 4 insider trades by API at /insider-trades-api, and a guide to agent-to-agent payments over x402 at /guides/agent-to-agent-payments, whose sample sets a per-call ceiling.",
       "Site: A new page at /crypto-history-stats-api covers the routes that answer a coin's history as computed figures, not a price series.",
-      "Site: /company lists the official Agent402.tools packages and endpoints; the same list is in the README and in /.well-known/x402 (field `official`).",
+      "Site: /company lists the official Agent402.tools packages and endpoints; the same list is in the README and in `/.well-known/x402` (field `official`).",
       "Site: /start has an \"On your phone\" path: add the connector from a phone's browser, use it in the Claude app, and check it with one free first prompt.",
       "Site: The FAQ answers \"Is it free?\", \"Do I need crypto?\", \"Does it work on my phone?\" and \"Is my data safe?\".",
       "Site: New page /recipes: prompts to copy into an AI app, each with the tool it runs and its catalog price.",
@@ -1321,8 +2174,8 @@ const ENTRIES = [
       "Site: /terms asks that a generated clip of a real person have that person's consent and be disclosed as AI-generated, and that a buyer ask the same of its own users.",
       "Index: The index crawler sends one seller route at most one unpaid price request a week, with one more only after an error or a changed stated price; registering again still reads at once, and /crawler says the same.",
       "Index: A large document read from a seller or a registry is parsed in a separate process with its own memory limit; one that ends that parser or is too large is not parsed, and the previous listing is kept unchanged.",
-      "Tools: /v1/videos/generations has a higher list price, shown on /api/pricing and in its 402.",
-      "Tools: ip-info is named \"IP address type and reverse DNS\"; its route and answer are unchanged, and /api/find answers a reverse DNS or PTR lookup search with it.",
+      "Tools: `/v1/videos/generations` has a higher list price, shown on `/api/pricing` and in its 402.",
+      "Tools: ip-info is named \"IP address type and reverse DNS\"; its route and answer are unchanged, and `/api/find` answers a reverse DNS or PTR lookup search with it.",
       "Tools: An image prompt the provider's content filter stops answers 422 with reason `content_filtered`, in place of the earlier 400 or 502; a provider outage keeps its 5xx answer.",
       "Tools: Tool pages for the tools with the longest descriptions show a shorter summary, while their listings and API descriptions are unchanged.",
       "Tools: crypto-history, coin-ohlc and coin-market-chart-range answer look-back statistics computed from a coin's history and no longer return the price series or candles.",
@@ -1338,19 +2191,19 @@ const ENTRIES = [
       "Tools: Image-to-video and text-to-video calls end inside the payment's own time, the picture's download included; a clip cut off by that time is kept for the same request to collect.",
       "Tools: Image-to-video refuses a picture whose pixel data cannot be read before anything is sent to the provider.",
       "Tools: name-records and wikidata-entity make one Wikimedia read per host at a time across all callers, taking fair turns so one caller's burst never refuses another's read.",
-      "API: /api/find, /api/route and route-and-execute read a task that asks for IP geolocation as a miss (`capabilityGap` names it) unless a listed tool is named for it; route-and-execute answers 404 for it without running or charging anything.",
-      "API: /api/find and /api/route no longer read the query word \"add\" inside \"address\", so \"add two numbers\" is answered with the calculator.",
-      "API: /api/find, /api/route and route-and-execute read a task that asks only for a coin's price on a past date as a miss (`capabilityGap` names it) unless a listed tool is named for it.",
+      "API: `/api/find`, `/api/route` and route-and-execute read a task that asks for IP geolocation as a miss (`capabilityGap` names it) unless a listed tool is named for it; route-and-execute answers 404 for it without running or charging anything.",
+      "API: `/api/find` and `/api/route` no longer read the query word \"add\" inside \"address\", so \"add two numbers\" is answered with the calculator.",
+      "API: `/api/find`, `/api/route` and route-and-execute read a task that asks only for a coin's price on a past date as a miss (`capabilityGap` names it) unless a listed tool is named for it.",
       "API: route-and-execute answers 400 naming the missing fields when a call to a chat completion lacks the fields the seller requires and no other candidate can take it, before any purchase.",
       "API: route-and-execute no longer asks a chat-room message route for `model` and `messages`.",
-      "API: /api/find and /api/route answer \"current bitcoin price\" (and btc, ethereum, eth) with crypto-price and a coin's volatility with crypto-history.",
-      "API: /api/find and /api/route read arithmetic written in words (\"5 plus 7\", \"seven minus five\", \"6 times 7\") as the calculator's task.",
-      "API: /api/find, /api/route and route-and-execute read a task that asks only for a stock's price history as a miss (`capabilityGap: \"stock-price-history\"`) while no stock history tool is listed; route-and-execute answers 404 without running or charging anything.",
+      "API: `/api/find` and `/api/route` answer \"current bitcoin price\" (and btc, ethereum, eth) with crypto-price and a coin's volatility with crypto-history.",
+      "API: `/api/find` and `/api/route` read arithmetic written in words (\"5 plus 7\", \"seven minus five\", \"6 times 7\") as the calculator's task.",
+      "API: `/api/find`, `/api/route` and route-and-execute read a task that asks only for a stock's price history as a miss (`capabilityGap: \"stock-price-history\"`) while no stock history tool is listed; route-and-execute answers 404 without running or charging anything.",
       "API: On the hosted connector, a paid tool asked without payment and a free tool past its limit say what to do next, and every limit says when it resets.",
-      "API: /llms.txt names the image routes whose payment can settle before their work; a video route never is.",
-      "API: A self-hosted FREE_MODE server's free-limit message names only the limit and when it resets.",
-      "Operations: The operator view of /api/gateway-status shows a projected-runway word for each spending and fee wallet a low-balance alarm already reads (`FUNDING_RUNWAY_DAYS`), and can watch other wallets by public address (`FUNDING_WATCH_ADDRESSES`); it moves no money and refuses nothing.",
-      "Operations: /api/gateway-status carries a `crawlParse` word for the crawl's document parser; a registry whose whole list could not be parsed reads `registry-kept` and pages one issue.",
+      "API: `/llms.txt` names the image routes whose payment can settle before their work; a video route never is.",
+      "API: A self-hosted `FREE_MODE` server's free-limit message names only the limit and when it resets.",
+      "Operations: The operator view of `/api/gateway-status` shows a projected-runway word for each spending and fee wallet a low-balance alarm already reads (`FUNDING_RUNWAY_DAYS`), and can watch other wallets by public address (`FUNDING_WATCH_ADDRESSES`); it moves no money and refuses nothing.",
+      "Operations: `/api/gateway-status` carries a `crawlParse` word for the crawl's document parser; a registry whose whole list could not be parsed reads `registry-kept` and pages one issue.",
       "Operations: A seller whose document keeps ending the parser stops having its previous listing kept after three such reads or six hours, and its entry reads as the seller's failed read.",
       "Operations: Reads of SEC filings share one pace across the server's processes, so a deploy's overlap stays under the SEC's rate.",
       "Operations: A crawl cycle in which no seller's documents changed no longer rebuilds the route index or the directory.",
@@ -1386,7 +2239,7 @@ const ENTRIES = [
     items: [
       "Tools: asn-info is named IP to ASN lookup and no longer answers geolocation searches: its country is the one the regional registry records for the address block, which the fraud-signals pack reads as `registryCountry`.",
       "Tools: asn-info asks a public resolver too when this server's own resolver has not answered within one second, and `ownerLookup` names the query when the owner name cannot be read.",
-      "Tools: /v1/videos/generations answers 422 with reason `content_filtered` when the provider says its content filter may have stopped the clip; a provider outage still answers 502.",
+      "Tools: `/v1/videos/generations` answers 422 with reason `content_filtered` when the provider says its content filter may have stopped the clip; a provider outage still answers 502.",
       "API: A Stripe webhook whose signature does not verify is answered a fixed message.",
       "Site: /privacy is dated 2026-11-27: an asn-info lookup also goes to a public resolver when this server's own resolver has not answered within one second.",
     ],
@@ -1413,9 +2266,9 @@ const ENTRIES = [
     date: "2026-11-26",
     title: "Site search endpoint",
     items: [
-      "API: `/.well-known/search` answers the same search as /api/find, by GET with `?q=` or QUERY with the task in the body, and every page names it in `agent:search` meta tags.",
+      "API: `/.well-known/search` answers the same search as `/api/find`, by GET with `?q=` or QUERY with the task in the body, and every page names it in `agent:search` meta tags.",
       "API: A search for `readclean` finds extract, and one for cleaning junk out of text or logs finds the text hygiene pack.",
-      "API: POST /api/receipts/verify answers 400 naming `request.body` when the request sent with a receipt nests more than 64 levels deep.",
+      "API: `POST /api/receipts/verify` answers 400 naming `request.body` when the request sent with a receipt nests more than 64 levels deep.",
     ],
   },
   {
@@ -1437,7 +2290,7 @@ const ENTRIES = [
     date: "2026-11-26",
     title: "MCP protocol versions",
     items: [
-      "MCP: The hosted connector at /mcp answers clients that name an earlier protocol version (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, or the SDK's 2024-10-07) in the request body as well as the header.",
+      "MCP: The hosted connector at `/mcp` answers clients that name an earlier protocol version (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, or the SDK's 2024-10-07) in the request body as well as the header.",
     ],
   },
   {
@@ -1466,7 +2319,7 @@ const ENTRIES = [
     date: "2026-11-26",
     title: "Privacy",
     items: [
-      "Site: /privacy is dated 2026-11-26: a refused paid attempt is recorded (route, network, reason, amount quoted, time, and the payer only when the payment verified) and kept 90 days; a signed export or erase request for a wallet includes those records; and a search on /.well-known/search that finds no tool is kept as text, as one on /api/find is.",
+      "Site: /privacy is dated 2026-11-26: a refused paid attempt is recorded (route, network, reason, amount quoted, time, and the payer only when the payment verified) and kept 90 days; a signed export or erase request for a wallet includes those records; and a search on `/.well-known/search` that finds no tool is kept as text, as one on `/api/find` is.",
     ],
   },
   {
@@ -1481,7 +2334,7 @@ const ENTRIES = [
     title: "Region block: unreadable locations",
     shownWhen: sanctionsGeoBlockEnabled,
     items: [
-      "Payments: A paid request whose location header arrives repeated with different values or malformed is answered 451 with reason `location_unreadable` (SANCTIONS_GEO_BLOCK, on by default) before any payment is verified (`charged: false`); an unpaid request is served as before.",
+      "Payments: A paid request whose location header arrives repeated with different values or malformed is answered 451 with reason `location_unreadable` (`SANCTIONS_GEO_BLOCK`, on by default) before any payment is verified (`charged: false`); an unpaid request is served as before.",
     ],
   },
   {
@@ -1489,7 +2342,7 @@ const ENTRIES = [
     title: "Region block",
     shownWhen: sanctionsGeoBlockEnabled,
     items: [
-      "Payments: A request from a region under comprehensive U.S. sanctions, or from a country this service does not serve, is answered 451 with reason `unavailable_in_region` before any payment is verified or settled (SANCTIONS_GEO_BLOCK, on by default). An x402 payment's answer says nothing was charged (`charged: false`); a Tempo push credential's answer says the transfer it names was not claimed (`transferClaimed: false`). /health and the legal pages answer from anywhere.",
+      "Payments: A request from a region under comprehensive U.S. sanctions, or from a country this service does not serve, is answered 451 with reason `unavailable_in_region` before any payment is verified or settled (`SANCTIONS_GEO_BLOCK`, on by default). An x402 payment's answer says nothing was charged (`charged: false`); a Tempo push credential's answer says the transfer it names was not claimed (`transferClaimed: false`). /health and the legal pages answer from anywhere.",
     ],
   },
   {
@@ -1506,10 +2359,10 @@ const ENTRIES = [
     date: "2026-11-24",
     title: "Computed market screens",
     items: [
-      "Tools: The market screens built on CoinGecko data answer only what they compute and state each formula in a `method` field; the source's own prices, volumes, market caps, liquidity, funding rates, basis, open interest and percent changes are no longer returned, on the /ref and /aws copies too.",
+      "Tools: The market screens built on CoinGecko data answer only what they compute and state each formula in a `method` field; the source's own prices, volumes, market caps, liquidity, funding rates, basis, open interest and percent changes are no longer returned, on the `/ref` and /aws copies too.",
       "Tools: exchange-spread no longer returns medianPriceUsd, volumeWeightedPriceUsd or each venue's bidAskPct; it returns volumeWeightedVsMedianBps and, per venue, pricePercentile and quoteWidthVsMedian.",
       "Tools: funding-screener no longer returns each venue's fundingPct and basisPct, the funding and basis minPct and maxPct, or openInterest.totalUsd; it returns each venue's annualizedPct rounded to 0.01, percentile, basisVsMedianPct and flags (extreme-positive-funding, extreme-negative-funding, far-from-median), annualizedMedianPct, basis.rangePct and openInterest.tier in each answer.",
-      "Tools: dex-pool-health no longer returns liquidityUsd, volume24hUsd, lockedLiquidityPct, activity24h.trades or the recent trades' medianUsd, p90Usd and largestUsd; it returns a 0-100 healthScore from five stated components, liquidityTier, activity24h.tier and buySellRatio, and p90ToMedian and largestToMedian.",
+      "Tools: dex-pool-health no longer returns liquidityUsd, volume24hUsd, lockedLiquidityPct, `activity24h.trades` or the recent trades' medianUsd, p90Usd and largestUsd; it returns a 0-100 healthScore from five stated components, liquidityTier, `activity24h.tier` and buySellRatio, and p90ToMedian and largestToMedian.",
       "Tools: defi-screener no longer returns each token's change24hPct, change7dPct and athDrawdownPct or categoryTotals.marketCapUsd; it returns change24hPercentile, change7dVsCategoryPct, change7dPercentile, athDrawdownBand and capWeightedChange7dPct. chain-board no longer returns change24hPct, athDrawdownPct or market.change24hPct; capRank is its own place among the 250 largest coins, and it returns change24hPercentile, athDrawdownBand and market.outpacingMarketSharePct. dex-volume-board no longer returns totals.volume24hUsd or totals.liquidityUsd in its answer.",
       "Tools: stablecoin-peg no longer returns each coin's price, high24h, low24h and marketCap; it returns capRank and marketCapSharePct. token-diligence no longer returns each row's market block, supply counts or rank, or the market caps in its byMarketCap ranking (the order stays).",
     ],
@@ -1528,20 +2381,20 @@ const ENTRIES = [
       "Tools: tts, tts-lite, tts-hd, v1-audio-speech and dub say before payment and in every answer that the voice is AI-generated (`aiGeneratedVoice`, or the X-AI-Generated header on audio bytes).",
       "Tools: earthquakes, the openFDA tools and geo-lookup answers carry the credit line their sources ask for.",
       "Tools: rwa-markets says why a reference rate is missing (referenceStatus read, rate_table_unreadable or rate_not_listed) and never reports a missing rate as 0.",
-      "Tools: image-ocr runs on tesseract.js 7 and reads its lines from the recognized page tree.",
+      "Tools: image-ocr runs on `tesseract.js` 7 and reads its lines from the recognized page tree.",
       "Tools: The professional article report takes a neutral name, and the reports on an issuer carry a line that they are not investment advice.",
       "Gateway: Speech and transcription answers name agent402 in their provider field; the model field still names the model that ran.",
-      "Gateway: The pro and premium chat tiers list their server tools as agent402:web_search, agent402:web_fetch and agent402:datetime on /v1/models; the earlier type names are still accepted on input.",
-      "Gateway: /v1/models names the web search engine of agent402:web_search and of the grounded tier as agent402-web; a request may name engine \"agent402-web\", and any other engine is refused as before.",
+      "Gateway: The pro and premium chat tiers list their server tools as agent402:web_search, agent402:web_fetch and agent402:datetime on `/v1/models`; the earlier type names are still accepted on input.",
+      "Gateway: `/v1/models` names the web search engine of agent402:web_search and of the grounded tier as agent402-web; a request may name engine \"agent402-web\", and any other engine is refused as before.",
       "Payments: A refusal says nothing was charged only on a call answered to its own caller; a step inside a charged answer does not print it, and a delivered answer never carries it.",
       "Payments: The Algorand seller catalog builds in the background at boot and refreshes on its own schedule; a route-execute call that meets a cold catalog waits only within its payment window, then answers an uncharged 503 with Retry-After.",
-      "Payments: A server that sets INK_RELAYER_KEY settles an Ink payment through its own relayer after the listed settlement providers, only after a refusal that moved nothing.",
+      "Payments: A server that sets `INK_RELAYER_KEY` settles an Ink payment through its own relayer after the listed settlement providers, only after a refusal that moved nothing.",
       "Payments: Tempo payments from a configurable account envelope are read and screened like any other, a subscription key authorization carrying a high-s signature is refused, and Stellar payments are read with stellar-sdk 17 and @x402/stellar 2.32.",
       "Payments: Rate limits read every spelling of one address (IPv6 case, leading zeros, an IPv4-mapped form) as one key.",
       "Payments: Chain reads default only to endpoints whose terms permit commercial use; a chain with no such public endpoint reads the keyed lane when one is set.",
-      "MCP: The hosted connector and agent402-mcp list pdf.markdown, macro.series and weather.current as flagship tools in place of web.search, web.news and web.answer; the earlier names still run their catalog tools and are not listed.",
-      "MCP: The hosted connector lists every tool under a plain name (catalog_search for catalog.search) at /mcp?tool_names=underscore, for hosts that refuse a dot in a tool name; either spelling runs.",
-      "Site: /llms.txt, /agents.md and server.describe open with SEC filings as the first call (edgar-filings, then edgar-company-facts), and the integration pages use the SEC tools in their examples.",
+      "MCP: The hosted connector and agent402-mcp list `pdf.markdown`, `macro.series` and `weather.current` as flagship tools in place of `web.search`, `web.news` and `web.answer`; the earlier names still run their catalog tools and are not listed.",
+      "MCP: The hosted connector lists every tool under a plain name (catalog_search for `catalog.search`) at `/mcp?tool_names=underscore`, for hosts that refuse a dot in a tool name; either spelling runs.",
+      "Site: `/llms.txt`, /agents.md and `server.describe` open with SEC filings as the first call (edgar-filings, then edgar-company-facts), and the integration pages use the SEC tools in their examples.",
       "Site: /terms adds a section on third-party names and marks, linked from every page's footer, and pages that name another owner's mark print that owner's notice. /terms also asks a buyer who offers synthetic speech to its own users to pass the AI-generated disclosure on.",
       "Site: Chains are named in plain text, and published prose names no settlement counterparty.",
       "Site: A /docs slug typed in another case 301s to its canonical path, a retired route's 410 suggests its declared replacement first, then tools in its category, /aws/start states the sanctions eligibility /terms sets and lists settlement-calendar with the calendars, and /crawler lists the search-suggest User-Agent.",
@@ -1559,8 +2412,8 @@ const ENTRIES = [
       "Tools: evm-rpc, eth-call, chain-storage and event-logs read Base, and other chains answer 400, as the x402 toolkit's chain reads do on Monad; wallet-balances reads this server's own RPC lanes, onchain-sql-schema is served from the schema kept here, and the signature lookups read Sourcify's signature database.",
       "Tools: whois answers registration facts computed from the registry record, domain-availability returns no record fields and holds a daily cap per registry, archive-snapshot answers a computed Wayback Machine link without asking the archive, cert-transparency makes its second search only with its key, and search-suggest reads Wikipedia's opensearch.",
       "Tools: Answers carry their source's credit where the source asks for one (crt.sh, Team Cymru, Hyperliquid, RugCheck, EAS and Wikipedia), and contract source answers carry each file's license; the catalog text and the 402 samples are unchanged.",
-      "Tools: A tool that reads a URL the caller names sends the Agent402-Fetch token in its User-Agent and honors robots.txt for that token.",
-      "Payments: The report products settle first under the same plan as the /v1 routes, and a streamed answer's signed receipt is kept and fetched at /api/receipt/<token>, by the random token its response head names, never by its settlement.",
+      "Tools: A tool that reads a URL the caller names sends the Agent402-Fetch token in its User-Agent and honors `robots.txt` for that token.",
+      "Payments: The report products settle first under the same plan as the `/v1` routes, and a streamed answer's signed receipt is kept and fetched at `/api/receipt/<token>`, by the random token its response head names, never by its settlement.",
       "Payments: An x402 payment that a settlement provider's compliance check, or this server's own sanctions screening, refuses is final: it is not sent to another settlement provider, it is not charged, and its 402 says so (reason settlement-compliance-refused).",
       "Site: /terms adds a model outputs section and a clause on caller-named URLs, and /crawler describes those reads. The lead sentence scopes signed receipts to successful direct calls. /start shows the wallet new command for a first wallet.",
       "MCP: The connector sign-in answers every token it cannot accept with 401 invalid_token.",
@@ -1577,8 +2430,8 @@ const ENTRIES = [
       "Payments: A tool is sold through a referral link only when its sources are cleared for resale through a third party, or it reaches none; a referral payment from a blocked wallet is refused, as is every one while the screening list cannot be read.",
       "Payments: A card dispute closed for review keeps its key frozen until it is resolved, and /terms states where a fraud-warning refund goes.",
       "Site: /status reads a rail left out of the latest canary as unknown, with its age, and the settlement gas word clears only past the floor plus a margin.",
-      "Site: While the server sheds load, the x402 manifest, /openapi.json, /llms.txt, /llms-full.txt and /api/pricing answer their last good copy.",
-      "Site: robots.txt lets the named AI agents fetch the proof-of-work challenge, public report pages are served with the report drawn, the home page heading names x402 and MPP, the playground loads a picked tool's form on demand, insider pages show per-insider totals, a page with too little to show is not indexed, and the credits and sign-in pages share the site shell.",
+      "Site: While the server sheds load, the x402 manifest, `/openapi.json`, `/llms.txt`, /llms-full.txt and `/api/pricing` answer their last good copy.",
+      "Site: `robots.txt` lets the named AI agents fetch the proof-of-work challenge, public report pages are served with the report drawn, the home page heading names x402 and MPP, the playground loads a picked tool's form on demand, insider pages show per-insider totals, a page with too little to show is not indexed, and the credits and sign-in pages share the site shell.",
       "Packages: agent402-tollbooth 0.13.0, a minor release, answers `--help` and `--version`, ships its `deploy/` files, and charges a request with an empty User-Agent, except a GET or HEAD of a health path (`healthPaths`, default `/healthz` and `/health`; `TOLLBOOTH_HEALTH_PATHS` for the CLI).",
       "Packages: agent402-mcp 0.17.0: `wallet new --help` prints the usage and makes no key.",
       "Packages: The meta-tool adapters pass the server's error body through to the caller.",
@@ -1603,7 +2456,7 @@ const ENTRIES = [
     title: "Thirty retired tools",
     items: [
       "Tools: onchain-sql-week, onchain-sql-range and fred-release-observations are retired and answer 410 naming onchain-sql, onchain-sql and us-macro-series. A partial onchain-sql walk no longer lists longer routes.",
-      "Tools: solana-rpc, x-post-counts, x-trends, fc-cast-search, fc-cast-metrics, fc-channel-feed, fc-trending, fc-user-casts, fc-cast, fc-cast-replies, fc-channel, fc-user-search, farcaster-profile, farcaster-by-address, options-summary, crypto-options-chain, options-ticker, sol-swap-quote, sol-token-lookup, judge-vision, judge-locate, judge-long, fred-search, fred-series-info, fred-release-calendar, crypto-news and gravatar-check are retired and answer 410 and name none. The three judge previews answered at POST /v1/judge/vision, /v1/judge/locate and /v1/judge/long, and the 410 for the last points to /v1/judge; options-chain names none now that its pointer is retired.",
+      "Tools: solana-rpc, x-post-counts, x-trends, fc-cast-search, fc-cast-metrics, fc-channel-feed, fc-trending, fc-user-casts, fc-cast, fc-cast-replies, fc-channel, fc-user-search, farcaster-profile, farcaster-by-address, options-summary, crypto-options-chain, options-ticker, sol-swap-quote, sol-token-lookup, judge-vision, judge-locate, judge-long, fred-search, fred-series-info, fred-release-calendar, crypto-news and gravatar-check are retired and answer 410 and name none. The three judge previews answered at `POST /v1/judge/vision`, `/v1/judge/locate` and `/v1/judge/long`, and the 410 for the last points to `/v1/judge`; options-chain names none now that its pointer is retired.",
       "Tools: sol-price reads each mint's price, 24-hour change and liquidity from the deepest DEX pair that trades it; its route and answer fields stay, and a new `priceFrom` field says whether the mint was the pair's base or quote token.",
       "Skill packs: macro-economics, macro-dashboard and macro-context read the same series without the release calendar step, and their prices follow.",
       "Site: /markets lists perpetuals, market signals and DeFi, without an options group.",
@@ -1621,7 +2474,7 @@ const ENTRIES = [
     date: "2026-11-23",
     title: "Redact, then chat",
     items: [
-      "Tools: POST /api/redact-chat masks email addresses, card-like digit runs, US SSNs written 123-45-6789, US-style phone numbers and IPv4 addresses on this server, then sends only the masked text to a chat model in one paid call. It is model-backed; the masking is pattern-based and other forms pass unmasked, so review the text for anything else sensitive.",
+      "Tools: `POST /api/redact-chat` masks email addresses, card-like digit runs, US SSNs written 123-45-6789, US-style phone numbers and IPv4 addresses on this server, then sends only the masked text to a chat model in one paid call. It is model-backed; the masking is pattern-based and other forms pass unmasked, so review the text for anything else sensitive.",
     ],
   },
   {
@@ -1629,7 +2482,7 @@ const ENTRIES = [
     title: "Start here page",
     items: [
       "Site: A new /start page gives the one step that adds Agent402 to Claude desktop, Claude Code or Cursor, lists what runs with no wallet, and shows how to pay from a wallet holding USDC on Base.",
-      "Docs: The /start and /base pages, payment.info, /llms.txt, the README and the wiki say that an x402 exact payment on Base is a signature, so the paying wallet needs only USDC, no ETH.",
+      "Docs: The /start and /base pages, `payment.info`, `/llms.txt`, the README and the wiki say that an x402 exact payment on Base is a signature, so the paying wallet needs only USDC, no ETH.",
     ],
   },
   {
@@ -1667,9 +2520,9 @@ const ENTRIES = [
     title: "Connect an app to your credits",
     shownWhen: creditsConnectorOn,
     items: [
-      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app added at /mcp/credits signs you in with an emailed code and pays for paid tool calls from your credits balance under a daily cap you set.",
-      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, a first purchase starts from the same sign-in at /mcp/credits, and /start and payment.info name that address.",
-      "Credits: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the balance page lists each app connected at /mcp/credits with its spend today, changes its daily cap and disconnects it.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, an app added at `/mcp/credits` signs you in with an emailed code and pays for paid tool calls from your credits balance under a daily cap you set.",
+      "MCP: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, a first purchase starts from the same sign-in at `/mcp/credits`, and /start and `payment.info` name that address.",
+      "Credits: On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits table set, the balance page lists each app connected at `/mcp/credits` with its spend today, changes its daily cap and disconnects it.",
     ],
   },
   {
@@ -1778,7 +2631,7 @@ const ENTRIES = [
     date: "2026-11-22",
     title: "onchain-sql range and week",
     items: [
-      `Tools: New: onchain-sql-range reads up to 31 days of a plain row select on solana.instructions in one call (x402 exact on EVM chains, as a job), and onchain-sql-week up to 7 days on every payment rail, Solana included; a partial onchain-sql walk lists the routes that cover its range in \`longerRange\`.`,
+      `Tools: New: onchain-sql-range reads up to 31 days of a plain row select on \`solana.instructions\` in one call (x402 exact on EVM chains, as a job), and onchain-sql-week up to 7 days on every payment rail, Solana included; a partial onchain-sql walk lists the routes that cover its range in \`longerRange\`.`,
     ],
   },
   {
@@ -1823,7 +2676,7 @@ const ENTRIES = [
     items: [
       "Tools: Price webhooks now announce a watched tool that is retired or no longer served, once, with `to: null` and a status, and a working subscription is never removed to make room for a new one.",
       "Tools: New: vat-validate checks an EU VAT number's format and check digits offline for all 27 member states plus XI (Northern Ireland), free with proof of work.",
-      "Tools: market (GET /api/market/tick) joins the routes that are retired and answer 410; market names crypto-price as the replacement.",
+      "Tools: market (`GET /api/market/tick`) joins the routes that are retired and answer 410; market names crypto-price as the replacement.",
       "Surfaces: /sell documents the manifest shape the index reads and the same-origin rule.",
       "Surfaces: The index also reads a manifest's items array.",
       "Surfaces: Tool search finds the right tool for plurals, version numbers, common synonyms and question-shaped requests, and splits two-part tasks into a plan.",
@@ -1859,7 +2712,7 @@ const ENTRIES = [
     date: "2026-11-21",
     title: "A mid router tier, price webhooks and router benchmarks",
     items: [
-      "Router: `route-execute-mid` (`POST /api/route/execute-mid`) is a new execution tier between `route-execute-plus` and `route-execute-max`, one flat price for a tool priced above the plus tier's cap and at or under its own; /api/pricing lists its price, and /api/route names the tier a tool needs in `executeVia`.",
+      "Router: `route-execute-mid` (`POST /api/route/execute-mid`) is a new execution tier between `route-execute-plus` and `route-execute-max`, one flat price for a tool priced above the plus tier's cap and at or under its own; `/api/pricing` lists its price, and `/api/route` names the tier a tool needs in `executeVia`.",
       "Router: `GET /api/router-benchmarks` gives this server's measurements of outside sellers in aggregate (the share of the router's recorded purchases a seller answered 200 after payment, and the uptime, responsiveness and price-match scores of sellers the router bought from beside those it did not), naming no seller and publishing a statistic only when at least five sellers are scored on it.",
       `Tools: \`price-webhook\` (\`POST /api/price-webhook\`) registers an https URL that gets a signed POST (\`X-Agent402-Signature\`, with the same \`X-Agent402-Delivery\` id on a retry) when the list price of a tool it watches changes; a subscription lasts ${WEBHOOK_LIFETIME_DAYS} days, one wallet holds up to ${WEBHOOK_PER_WALLET}, a registration is kept only when the call that made it settles, and a 410 from the receiver or the free \`POST /api/price-webhook/unsubscribe\` removes it.`,
       "Surfaces: A tool priced per request can carry `fromInput` on `/api/pricing`: a small valid body that its 402 quotes at or under the list price.",
@@ -1891,7 +2744,7 @@ const ENTRIES = [
       "Tools: A caller whose `image-ocr` call ended without an answer stands further back for its next one, a weight kept on the wallet it paid with, so other callers behind the same address keep their place.",
       "Tools: A freed audio decode slot goes to the waiting caller that holds the fewest places, first come among equals, and wallets paying from one address take their turn as one caller.",
       "Tools: When the `image-ocr` line or the audio decode queue is full, a caller that already has a call running or waiting there is answered busy, and a caller with none is still queued, up to a larger bound set by memory.",
-      "Payments: A settled payment's replay mark is kept about an hour after the call, or until the authorization's own validBefore plus 10 minutes when that is later (it was at most 30 days after the call); /privacy and the dataHandling list on /.well-known/x402 state the hold.",
+      "Payments: A settled payment's replay mark is kept about an hour after the call, or until the authorization's own validBefore plus 10 minutes when that is later (it was at most 30 days after the call); /privacy and the dataHandling list on `/.well-known/x402` state the hold.",
       "Payments: A Solana payment refused because its transaction's recent blockhash is no longer valid carries `reason: \"blockhash-expired\"`, and its hint says to ask for a fresh 402 and build the transaction on a fresh blockhash.",
       "Payments: A Solana settlement is booked as one sale: the sales ledger keeps at most one sale for a settlement signature, and every count and sum of sales reads it once.",
       "Refunds: An answer that was charged and never delivered (the buyer left while it settled) is served when the same payment is sent again, its debt closed first; when the store does not confirm that close the buyer is asked to retry, and one who does not keeps the debt owed.",
@@ -1924,7 +2777,7 @@ const ENTRIES = [
     date: "2026-11-21",
     title: "The guide site, report links and the brand mark",
     items: [
-      "Site: The site menu, the openings of /learn and /how-to-pay, /llms.txt and /llms-full.txt link ask402.ai, the maintainer's guide to x402 and MPP for people.",
+      "Site: The site menu, the openings of /learn and /how-to-pay, `/llms.txt` and /llms-full.txt link ask402.ai, the maintainer's guide to x402 and MPP for people.",
       "Site: /what-is-x402, /what-is-mpp and /learn/x402 are titled for how each protocol runs on this server, and each links the guide's explainer for the general question.",
       "Site: `/reports?product=<id>&input=<value>` opens the storefront with that report selected and its field filled; nothing is submitted until the buyer presses the button.",
       "Site: /integrations/agentcore covers Amazon Bedrock AgentCore: catalog tools through an AgentCore Gateway target, payment through AgentCore Payments, and the buyer sample.",
@@ -1947,7 +2800,7 @@ const ENTRIES = [
       "Payments: The lower price holds only for a payment signed by the named wallet: a payment of the lower amount from any other wallet is answered 402 with the list price, and nothing is charged.",
       "Payments: The ledger reads behind a quote are bounded per client address and across all callers; past a bound a wallet not read yet is quoted list, never refused, and a wallet already read keeps its price.",
       "Payments: Routes priced per request, metered and model-backed routes, and routes whose effect outlives the answer or that spend this server's own wallet are always quoted at list.",
-      `Surfaces: With the switch on, /llms-full.txt states the rule, an eligible route's 402 body states the offer in \`returningWalletPrice\`, its operation in /openapi.json lists the \`${WALLET_HINT_HEADER}\` and \`${WALLET_PROOF_HEADER}\` headers, and agent402-client (given a \`walletSigner\`) and agent402-mcp (with \`AGENT_KEY\`) send both on a paid call.`,
+      `Surfaces: With the switch on, /llms-full.txt states the rule, an eligible route's 402 body states the offer in \`returningWalletPrice\`, its operation in \`/openapi.json\` lists the \`${WALLET_HINT_HEADER}\` and \`${WALLET_PROOF_HEADER}\` headers, and agent402-client (given a \`walletSigner\`) and agent402-mcp (with \`AGENT_KEY\`) send both on a paid call.`,
       `Privacy: With the switch on, /privacy and the service manifest's data handling say what the \`${WALLET_HINT_HEADER}\` header is read for, that it is read only with a valid proof, and how long the named wallet and a used proof are held in memory.`,
     ],
   },
@@ -1974,7 +2827,7 @@ const ENTRIES = [
     items: [
       `Payments: On a server that offers MPP, a client whose User-Agent starts with \`${DEFAULT_WITHHELD_USER_AGENT_PREFIXES[0]}\` gets a 402 that carries the x402 offer alone: the \`PAYMENT-REQUIRED\` header and the body are unchanged, with no \`WWW-Authenticate: Payment\` challenge, so it pays over x402 with no extra configuration.`,
       "Payments: Such a client gets the MPP challenges back, in the usual order, by sending `X-Payment-Offers: mpp` (or `all`) or an `Accept-Payment` header naming an MPP method such as `tempo/charge`, and a request that carries an MPP credential is verified as before.",
-      "Surfaces: The agent docs, /what-is-mpp, /x402-test, the guides and the MCP connector's payment note name this rule and the opt-in header while the server offers MPP.",
+      "Surfaces: The agent docs, /what-is-mpp, `/x402-test`, the guides and the MCP connector's payment note name this rule and the opt-in header while the server offers MPP.",
       "Operations: `MPP_OFFER_WITHHOLD_USER_AGENTS` sets the User-Agent prefixes (a comma list); `off` offers MPP to every client.",
       "Packages: The AgentCore buyer sample hands the payment service the x402 offer alone, and its Tempo probe sends `X-Payment-Offers: mpp`.",
     ],
@@ -2080,7 +2933,7 @@ const ENTRIES = [
     date: "2026-11-20",
     title: "Where errorCode rides",
     items: [
-      "Wholesale: Every error answer a tool's route writes, other than a 402, carries `errorCode` beside the message: an input refused before payment, a body the server cannot read (400) or that is over its size limit (413), a run that ended in an error, a retired route (410), a paused or switched-off tool (503), and a tool whose route is not served on this server, which answers 404 as any unknown path under /api does. A 402 is the payment-required answer: it follows the x402 and MPP wire formats and carries no `errorCode`. Its `payment_required` row stays in the contract's code table with the new field `carried: false`; every other row reads `carried: true`.",
+      "Wholesale: Every error answer a tool's route writes, other than a 402, carries `errorCode` beside the message: an input refused before payment, a body the server cannot read (400) or that is over its size limit (413), a run that ended in an error, a retired route (410), a paused or switched-off tool (503), and a tool whose route is not served on this server, which answers 404 as any unknown path under `/api` does. A 402 is the payment-required answer: it follows the x402 and MPP wire formats and carries no `errorCode`. Its `payment_required` row stays in the contract's code table with the new field `carried: false`; every other row reads `carried: true`.",
     ],
   },
   {
@@ -2118,7 +2971,7 @@ const ENTRIES = [
       "Surfaces: The audit report lists the wallet's own repayments in a refunds block (owed and repaid, with the repayment transaction), never netted from the totals.",
       "Site: The privacy policy names the signed receipt kept with a delivered card report, the receipts of a monitor's most recent paid periods, and the MPP evm and Tempo relay payer screens.",
       "Site: The README and /trust say a signed receipt covers the direct routes: a tool bought through a referral link carries none, and a stream carries its receipt as a final event-stream comment line or a trailer.",
-      "Surfaces: /llms.txt names each machine surface in one clause and points at /llms-full.txt for every line in full.",
+      "Surfaces: `/llms.txt` names each machine surface in one clause and points at /llms-full.txt for every line in full.",
       "Site: The refund terms say a disconnect past the hang-up budget is reviewed before it is repaid, and a credits debit is re-credited to its key.",
     ],
   },
@@ -2201,7 +3054,7 @@ const ENTRIES = [
     date: "2026-11-19",
     title: "Robinhood Chain price",
     items: [
-      "Payments: Robinhood Chain (`eip155:4663`) no longer carries a price floor by default: a server that leaves `ROBINHOOD_MIN_PRICE_USD` unset quotes every call there at its list price, like every other chain, and a server that sets it keeps that floor, which `/api/pricing` `payment.minPriceUsdByNetwork`, llms.txt and the guides state only when it is set.",
+      "Payments: Robinhood Chain (`eip155:4663`) no longer carries a price floor by default: a server that leaves `ROBINHOOD_MIN_PRICE_USD` unset quotes every call there at its list price, like every other chain, and a server that sets it keeps that floor, which `/api/pricing` `payment.minPriceUsdByNetwork`, `llms.txt` and the guides state only when it is set.",
       "Payments: The optional own settler on Robinhood Chain (`ROBINHOOD_RELAYER_KEY`) settles a sale only at or above a minimum price (`ROBINHOOD_RELAYER_MIN_PRICE_USD` changes it); under it, a refusal from the listed facilitators is answered as a 402 and the x402 payment is not settled.",
     ],
   },
@@ -2271,7 +3124,7 @@ const ENTRIES = [
     title: "Onchain query capacity",
     items: [
       "Tools: onchain-sql runs up to 8 queries at once on a server (was 2), every query spaced to stay under the query service's rate limit (for up to four replicas at the default spacing); a query past either limit is refused 429 with Retry-After, before any payment is settled.",
-      "Status: onchainSqlBusy on /api/gateway-status reads alert when a top paying buyer gets that refusal, from either limit.",
+      "Status: onchainSqlBusy on `/api/gateway-status` reads alert when a top paying buyer gets that refusal, from either limit.",
     ],
   },
   {
@@ -2290,7 +3143,7 @@ const ENTRIES = [
     date: "2026-11-18",
     title: "Site motion and charts",
     items: [
-      "Site: Home, /101 and every tool page show one paid call step by step (the request, the 402 with the tool's price, the signature, the settlement, the answer and, while the server signs them, the signed receipt), with the 24-hour median latency and the count of settled outside payments read from /api/stats, holding still under reduced motion.",
+      "Site: Home, /101 and every tool page show one paid call step by step (the request, the 402 with the tool's price, the signature, the settlement, the answer and, while the server signs them, the signed receipt), with the 24-hour median latency and the count of settled outside payments read from `/api/stats`, holding still under reduced motion.",
       "Site: /scorecard charts outside paying wallets per month, returning and new; /proof charts each settlement as a share of its quoted ceiling; /leaderboard charts the top ten sellers by USDC settled.",
       "Site: Motion follows the DESIGN.md tokens: interface moves take 200 to 400 ms, an exit takes 70% of its entrance, and every page goes still under reduced motion.",
       "Live view: A walker near the pointer lifts toward it, the gate under the pointer brightens, and each settlement sends a ring out of its gate.",
@@ -2301,7 +3154,7 @@ const ENTRIES = [
     date: "2026-11-18",
     title: "Prediction-market tools not offered",
     items: [
-      "Tools: The prediction-market tools are not offered for now: kalshi-markets, kalshi-event, kalshi-live-data and kalshi-weather-index. Their routes answer 503 with no payment asked, and the catalog, /api/pricing, /openapi.json, llms.txt, the MCP tool lists and the sitemap do not list them. The retired Polymarket routes answer 410 with no replacement named.",
+      "Tools: The prediction-market tools are not offered for now: kalshi-markets, kalshi-event, kalshi-live-data and kalshi-weather-index. Their routes answer 503 with no payment asked, and the catalog, `/api/pricing`, `/openapi.json`, `llms.txt`, the MCP tool lists and the sitemap do not list them. The retired Polymarket routes answer 410 with no replacement named.",
     ],
   },
   {
@@ -2320,7 +3173,7 @@ const ENTRIES = [
     date: "2026-11-18",
     title: "Stock data tools not offered",
     items: [
-      "Tools: stock-quote and stock-history are not offered for now, and neither are the skill packs built on them: options-analytics, price-monitor and financial-analysis. Their routes answer 503 with no payment asked, and the catalog, /api/pricing, /openapi.json, llms.txt, the MCP tool lists and the sitemap do not list them.",
+      "Tools: stock-quote and stock-history are not offered for now, and neither are the skill packs built on them: options-analytics, price-monitor and financial-analysis. Their routes answer 503 with no payment asked, and the catalog, `/api/pricing`, `/openapi.json`, `llms.txt`, the MCP tool lists and the sitemap do not list them.",
       "Skill packs: earnings-deep-dive, financial-research, company-dossier, earnings-watch, insider-alert, trend-analysis and forecasting-bake-off run without their stock step, each priced by the pack rule over the tools it keeps; trend-analysis and forecasting-bake-off take a FRED series id.",
       "Reports: The company dossier is built from SEC filings, Form 4 insider filings and web research, with no quote step.",
     ],
@@ -2337,7 +3190,7 @@ const ENTRIES = [
     date: "2026-11-18",
     title: "Payment and trust layer lead",
     items: [
-      "Site: The home page, /llms.txt, /openapi.json, /press and the hosted MCP connector's description, instructions and server.describe lead with one line: Agent402 is the payment and trust layer for agent commerce: agents find, pay for and verify paid calls across x402 and MPP, backed by signed receipts. The signed receipt clause appears only while the server signs receipts. The catalog's size follows as a supporting line, 500+ ready tools on the same rails. The home title, description and social card, /company and the site's structured data follow it.",
+      "Site: The home page, `/llms.txt`, `/openapi.json`, /press and the hosted MCP connector's description, instructions and `server.describe` lead with one line: Agent402 is the payment and trust layer for agent commerce: agents find, pay for and verify paid calls across x402 and MPP, backed by signed receipts. The signed receipt clause appears only while the server signs receipts. The catalog's size follows as a supporting line, 500+ ready tools on the same rails. The home title, description and social card, /company and the site's structured data follow it.",
       "Packages: The README, the agent402-mcp, agent402-client, agent402-tollbooth and agent402-openclaw READMEs, the package descriptions and the MCP Registry entry carry the same line, with the catalog's size after it.",
     ],
   },
@@ -2377,7 +3230,7 @@ const ENTRIES = [
     title: "Ownership, contributor agreement and third-party notices",
     items: [
       "Repository: Outside pull requests carry a DCO sign-off whose email is each commit's author email, and everyone whose commits are in the pull request agrees to the new contributor license agreement (CLA.md, v1.0) by its versioned sentence: the author in the description or an own comment, every other commit author in an own comment. The check runs the base branch's scripts, re-runs on a comment, and names the missing record and how to add it. The owner's pull requests and bot updates are unchanged.",
-      "Repository: NOTICE records who holds the copyright (the company for the code it wrote, each outside contributor for their own contributions), how outside contributions and AI-assisted development are covered, and points to THIRD_PARTY_NOTICES.txt, the packages each shipped artifact installs with their licenses, regenerated from the lockfiles and the tracked package manifests by scripts/gen-third-party-notices.js, which refuses a shipped package whose license is not permissive unless it is listed with a reason. The README, CONTRIBUTING.md and /llms-full.txt carry the copyright and licensing summary.",
+      "Repository: NOTICE records who holds the copyright (the company for the code it wrote, each outside contributor for their own contributions), how outside contributions and AI-assisted development are covered, and points to `THIRD_PARTY_NOTICES`.txt, the packages each shipped artifact installs with their licenses, regenerated from the lockfiles and the tracked package manifests by scripts/gen-third-party-notices.js, which refuses a shipped package whose license is not permissive unless it is listed with a reason. The README, CONTRIBUTING.md and /llms-full.txt carry the copyright and licensing summary.",
     ],
   },
   {
@@ -2387,7 +3240,7 @@ const ENTRIES = [
       "Site: /press is a press kit (how to write the name, the logo and social card files, the operating company and the press contact), and /about answers at /company, the entity page.",
       "Site: Structured data on every page lists one set of our profiles for the site and the company (the repository, X, the npm and PyPI packages and the MCP Registry entry) and says what Agent402.Tools is.",
       "Site: The home page description says what a card buys: reports and monitors while prepaid credits are not on sale.",
-      "Surfaces: The MCP connector publishes a server card at /mcp/server-card, also at /.well-known/mcp/server-card.json: the name, version, title and streamable HTTP endpoint that /mcp reports, with the tool count.",
+      "Surfaces: The MCP connector publishes a server card at `/mcp/server-card`, also at `/.well-known/mcp/server-card.json`: the name, version, title and streamable HTTP endpoint that `/mcp` reports, with the tool count.",
     ],
   },
   {
@@ -2401,7 +3254,7 @@ const ENTRIES = [
     date: "2026-11-17",
     title: "A conformance document for every payment rail",
     items: [
-      "Payments: /.well-known/agent402-conformance.json, linked from /trust and llms.txt, lists each payment rail this server accepts (x402 exact and upto per network, Circle Gateway batched, MPP evm, Tempo pull and push, card over MPP, prepaid credits, card checkout, proof of work) and, for each, whether it settles after a successful answer, honors an Idempotency-Key and the x402 payment-identifier, guards against a replayed credential, repays a charged failure and how, forgives a hang-up, screens the payer and returns a receipt, each cell computed at request time from the serving code and its switches.",
+      "Payments: `/.well-known/agent402-conformance.json`, linked from /trust and `llms.txt`, lists each payment rail this server accepts (x402 exact and upto per network, Circle Gateway batched, MPP evm, Tempo pull and push, card over MPP, prepaid credits, card checkout, proof of work) and, for each, whether it settles after a successful answer, honors an Idempotency-Key and the x402 payment-identifier, guards against a replayed credential, repays a charged failure and how, forgives a hang-up, screens the payer and returns a receipt, each cell computed at request time from the serving code and its switches.",
       "Payments: The same document carries the refund terms as data (refundTerms): each clause is the sentence /terms prints, read from one source. /terms, dated 2026-11-17, points to it and states that the terms govern where the two differ.",
     ],
   },
@@ -2409,7 +3262,7 @@ const ENTRIES = [
     date: "2026-11-17",
     title: "The MCP connector serves protocol revision 2026-07-28",
     items: [
-      "Surfaces: /mcp serves MCP revision 2026-07-28 (the per-request envelope and server/discover, with no initialize) beside the 2025 revisions on the same URL, and tools, payments over x402 and MPP, tasks and skills answer the same on both revisions.",
+      "Surfaces: `/mcp` serves MCP revision 2026-07-28 (the per-request envelope and server/discover, with no initialize) beside the 2025 revisions on the same URL, and tools, payments over x402 and MPP, tasks and skills answer the same on both revisions.",
       "Surfaces: A malformed request now gets a clearer refusal: an empty batch is a 400 with -32600, a body with no jsonrpc member is -32600 with its id, a tools/call with no params or with arguments that are not an object is -32602 naming the problem, and an MCP-Protocol-Version header naming an unknown version on a request with no envelope is -32602 naming the missing envelope.",
       "Surfaces: A 2026-07-28 tasks or skills request meets the same Mcp-Method, Mcp-Name and MCP-Protocol-Version checks as every other 2026-07-28 request, and each tools/call in a 2025-era batch reads the tasks extension its own message declares.",
       "Surfaces: A tools/call paid over x402 in the call that the connector stops waiting on says it may have been charged, as an MPP-paid one does.",
@@ -2420,9 +3273,9 @@ const ENTRIES = [
     title: "Package releases: spending caps, request timeouts, typed APIs",
     items: [
       "Packages: agent402-client 0.9.0 keeps every spending cap opt-in (no cap unless the caller sets one) and adds call(slug, params, { maxUsd }), which allows one call up to that amount over the per-call cap the caller set; each request is given 120 seconds (timeoutMs, the published client timeout for metered calls) and then ends in RequestTimeoutError, and a paid request that times out reads paid: \"unknown\" with its amount held against any caps the caller set.",
-      "Packages: agent402-client 0.9.0 signs a Circle Gateway batched accept only when its verifyingContract is the chain's own GatewayWallet contract (GATEWAY_VERIFYING_CONTRACTS; gateway.verifyingContracts adds or replaces entries), and agent402-client and agent402-mcp 0.14.0 solve proof-of-work on a worker thread and refuse a challenge above 28 bits.",
-      "Packages: agent402-mcp 0.14.0 refuses a single call above $5 by default ($4 before; AGENT402_MAX_PER_CALL set to 0 or off turns the cap off, and the session budget AGENT402_BUDGET stays opt-in), returns at most 25 catalog.search results, takes params as an object or a JSON string of one on catalog.call and router.execute, marks catalog.call, router.execute and memory.write destructive and the catalog lookups read-only as the hosted connector does, and runs on MCP SDK v2 (@modelcontextprotocol/server 2.4.0) with the same answers on the 2024-11-05 through 2025-11-25 revisions.",
-      "Packages: agent402-tollbooth 0.12.0 charges every listed AI crawler in strict mode, a browser-like one included, its CLI stops on SIGTERM or SIGINT by letting requests in flight finish and exiting 0 (TOLLBOOTH_SHUTDOWN_GRACE_MS, default 10000, then exit 1), and its README settle examples run on Base Sepolia with the x402.org facilitator; agent402-client, agent402-mcp and agent402-tollbooth ship TypeScript declarations.",
+      "Packages: agent402-client 0.9.0 signs a Circle Gateway batched accept only when its verifyingContract is the chain's own GatewayWallet contract (`GATEWAY_VERIFYING_CONTRACTS`; gateway.verifyingContracts adds or replaces entries), and agent402-client and agent402-mcp 0.14.0 solve proof-of-work on a worker thread and refuse a challenge above 28 bits.",
+      "Packages: agent402-mcp 0.14.0 refuses a single call above $5 by default ($4 before; `AGENT402_MAX_PER_CALL` set to 0 or off turns the cap off, and the session budget `AGENT402_BUDGET` stays opt-in), returns at most 25 `catalog.search` results, takes params as an object or a JSON string of one on `catalog.call` and `router.execute`, marks `catalog.call`, `router.execute` and `memory.write` destructive and the catalog lookups read-only as the hosted connector does, and runs on MCP SDK v2 (@modelcontextprotocol/server 2.4.0) with the same answers on the 2024-11-05 through 2025-11-25 revisions.",
+      "Packages: agent402-tollbooth 0.12.0 charges every listed AI crawler in strict mode, a browser-like one included, its CLI stops on SIGTERM or SIGINT by letting requests in flight finish and exiting 0 (`TOLLBOOTH_SHUTDOWN_GRACE_MS`, default 10000, then exit 1), and its README settle examples run on Base Sepolia with the x402.org facilitator; agent402-client, agent402-mcp and agent402-tollbooth ship TypeScript declarations.",
       "Packages: agent402-openai-tools, agent402-anthropic-tools, agent402-llamaindex and agent402-strands 0.2.0 pass agent402-client's spending caps through (maxPerCallUsd, dailyLimitUsd, maxPerHostUsd, x402Client; none by default); elizaos-plugin-agent402 0.3.0, agent402-agentkit 0.2.0 and agent402-openclaw 0.6.0 refuse a single paid call above $5 by default ($1, $1 and $2 before; 0 or off turns the ceiling off) before signing, and the adapters accept agent402-client from 0.8.21 up to the next major, 0.9.0 included.",
       "MCP: The hosted connector counts each message of a JSON-RPC batch against its per-client request limit.",
     ],
@@ -2441,7 +3294,7 @@ const ENTRIES = [
       "Payments: When a backup settler ends a settlement on an answer that does not show whether the transfer was sent, the call is answered 402 with reason settlement-unconfirmed: the answer says not to sign a new authorization for that call before the expiry the payment carries (or, when it carries none, until the paying wallet shows whether the transfer landed), names the transaction to watch and its refund lookup when there is one (retry watch-transaction, otherwise check-wallet), carries no new offer, and its receipt reads settlement_unconfirmed.",
       "Payments: Such a payment signed as an EIP-3009 authorization is recorded for the on-chain read, so a transfer that lands is booked once as owed to the paying wallet and repaid after on-chain proof; the same payment sent again, in any encoding, gets the same answer back without the call running, and these answers never count against the paying wallet or its report and media runs.",
       "Payments: A facilitator's pending answer whose transaction is not confirmed within the wait is kept the same way, and a backup settler's HTTP 4xx refusal that names a verdict on the buyer's payment and no transaction keeps the earlier answer, as the same verdict answered without an HTTP error does.",
-      "Surfaces: /agents.md lists the retry verbs a refused payment names under its recovery lines, and /.well-known/x402 lists the reads an unconfirmed settlement makes: the authorization recorded for the on-chain read, the expiry each payment names, and the stored answer with a digest of the payer's signature.",
+      "Surfaces: /agents.md lists the retry verbs a refused payment names under its recovery lines, and `/.well-known/x402` lists the reads an unconfirmed settlement makes: the authorization recorded for the on-chain read, the expiry each payment names, and the stored answer with a digest of the payer's signature.",
     ],
   },
   {
@@ -2458,8 +3311,8 @@ const ENTRIES = [
     items: [
       "Tools: weather-probability gives the chance that a day's high, low, mean temperature, rain total or peak wind meets a threshold or falls in a range, as the share of up to 82 ensemble forecast members (ECMWF IFS and NOAA GEFS), with each model's count and the spread, for any place up to 15 days ahead: all 82 reach about 13 days ahead, and the last days answer from the 31 NOAA GEFS members, with the model left out named in the answer. weather-market-brackets takes the brackets of a weather market and the price the caller holds for each and returns each bracket's forecast probability with that price beside it, and weather-market-board does the same for many cities on one date (13 large US cities by default, or up to 20 the caller names). The caller supplies every bracket and price: the tools read no market feed, compare nothing and give no rating or recommendation, and each answer says the figures are raw model output, not calibrated to a station.",
       "Tools: place-lookup resolves a city, town, region or postal-code name to coordinates, country, region, timezone, population and postcodes worldwide (place names, not street addresses) and credits GeoNames; weather-current, weather-daily, weather-hourly, weather-history and weather-air-quality take a place name in place of lat and lon and echo the place they resolved to, and lat and lon still win when given.",
-      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: sun-times, heat-index-calc, aqi-calc, degree-days-calc and wmo-weather-code.",
-      "Tools: geocode, reverse-geocode and place-search are retired and answer 410, and name none: place-lookup finds places (cities, towns, regions and postal codes), not street addresses, and nothing live turns coordinates into an address or searches points of interest. exa-search, exa-answer and exa-contents are retired and answer 410 naming search, answer and extract. /api/gateway-status no longer carries exaSpend or exaAllowance.",
+      "Tools: weather-window finds the stretches of hours in the next 1 to 16 days that meet the caller's limits on rain chance, rain amount, wind, gusts, temperature and daylight, weather-thresholds checks up to 8 rules against the hourly forecast, and five calculators run on the free proof-of-work tier with no data source behind them: degree-days-calc, heat-index-calc, wmo-weather-code, sun-times and aqi-calc.",
+      "Tools: geocode, reverse-geocode and place-search are retired and answer 410, and name none: place-lookup finds places (cities, towns, regions and postal codes), not street addresses, and nothing live turns coordinates into an address or searches points of interest. exa-search, exa-answer and exa-contents are retired and answer 410 naming search, answer and extract. `/api/gateway-status` no longer carries exaSpend or exaAllowance.",
       "Tools: the global weather tools and place-lookup answer a repeated identical request from a short-lived cache (ten minutes for forecasts, a day for places).",
       "Packs: skill-trip-planner and skill-location-intel run on place-lookup and the worldwide daily forecast: location-intel takes a place name in place of an address, adds the US county and state for a US place and drops its nearby-places step, trip-planner resolves stops by name and forecasts any stop in the world, and each pack's price follows its new parts, so both cost more.",
     ],
@@ -2469,7 +3322,7 @@ const ENTRIES = [
     title: "A 402 a small header limit can read",
     items: [
       "Payments: A client whose parser caps one header line near 8 KB, such as Python aiohttp at its defaults, can read the 402: a request that sends X-Payment-Compact: 1, or whose User-Agent names aiohttp, gets a PAYMENT-REQUIRED header under 7,500 bytes (the Base exact accept first, each other exact accept that fits, and a compact field that names the body as the full offer), the 402 body keeps every accept, and every other request gets the header it got before, byte for byte.",
-      "Surfaces: The 402 body states the PAYMENT-REQUIRED header's size and how to ask for the compact one (paymentRequiredHeader), and /llms-full.txt, /how-to-pay, /x402-test and the wiki say how a client with a small header limit reads the 402 (raise aiohttp's max_line_size and max_field_size, or send X-Payment-Compact: 1); both are served unless PAYMENT_REQUIRED_COMPACT=off.",
+      "Surfaces: The 402 body states the PAYMENT-REQUIRED header's size and how to ask for the compact one (paymentRequiredHeader), and /llms-full.txt, /how-to-pay, `/x402-test` and the wiki say how a client with a small header limit reads the 402 (raise aiohttp's max_line_size and max_field_size, or send X-Payment-Compact: 1); both are served unless `PAYMENT_REQUIRED_COMPACT`=off.",
     ],
   },
   {
@@ -2489,49 +3342,49 @@ const ENTRIES = [
       "Site: With no theme chosen, the site follows the device's dark setting; a choice made with the theme toggle is kept and wins.",
       "Site: Each header menu tells assistive technology whether it is open, Escape closes an open menu with focus kept on its trigger, and the header is named as the main navigation.",
       "Site: Sample reports are served as finished pages: the report arrives with the page and reads with no script; its downloads and buy box work as before.",
-      "Site: When /api/find marks its rows as word matches only, the /tools search lists them as closest matches and, when an indexed seller does the task, links the seller directory's search for the same words.",
+      "Site: When `/api/find` marks its rows as word matches only, the /tools search lists them as closest matches and, when an indexed seller does the task, links the seller directory's search for the same words.",
       "Site: Footer link rows wrap into even lines, and the current page's name in a breadcrumb sits on the line of its links.",
       "Tools: seller-dossier names each route's delivery record responseDelivery, as the index's rows do, with the deprecated ourPaidCalls beside it at the same value; its delivery summary says the count includes our router's unpaid non-answers, and its description and flags name the routes our router called rather than routes it paid.",
-      "Surfaces: /openapi.json names the service Agent402.tools in its title; the tagline moves into its description.",
-      "Surfaces: /api/find reads a query that asks to convert a currency (\"convert currency\", \"convert usd to eur\") as a currency conversion and ranks fx-rate first as a strong match; inside a conversion, currency codes and names count as values, not as the task.",
+      "Surfaces: `/openapi.json` names the service Agent402.tools in its title; the tagline moves into its description.",
+      "Surfaces: `/api/find` reads a query that asks to convert a currency (\"convert currency\", \"convert usd to eur\") as a currency conversion and ranks fx-rate first as a strong match; inside a conversion, currency codes and names count as values, not as the task.",
     ],
   },
   {
     date: "2026-11-16",
     title: "Price reads keep their weekly clock, and the router never uses up a seller's crawl",
     items: [
-      `Index: A paid route priced in a seller's manifest and listed without a price in its /openapi.json is read live once and then again after ${span(LIVE_QUOTE_MAX_AGE_MS)}, as every other route is, not on every crawl.`,
+      `Index: A paid route priced in a seller's manifest and listed without a price in its \`/openapi.json\` is read live once and then again after ${span(LIVE_QUOTE_MAX_AGE_MS)}, as every other route is, not on every crawl.`,
       `Index: A route priced above everything the router buys is asked at most once in ${span(LIVE_QUOTE_MAX_AGE_MS)}, and when its seller registers again; the check that a seller's routes still ask for payment uses its cheapest paid route.`,
-      `Index: Every robots.txt group that names Agent402 or Agent402-Crawler is read as one (RFC 9309): their rules are combined, and the longest rule that matches a path decides it, whichever group it came from.`,
+      `Index: Every \`robots.txt\` group that names Agent402 or Agent402-Crawler is read as one (RFC 9309): their rules are combined, and the longest rule that matches a path decides it, whichever group it came from.`,
       `Index: The MPP index's reads of a seller count against the same daily allowance, wait out the same Retry-After holds, and follow the slower cycle (${slowOriginIntervalLabel()}) a site asked for, timed in both indexes from the last read any of our servers made, so a restart does not read such a site early.`,
       `Index: A site whose scheduled read we put off (its day spent, a Retry-After, the slower cycle) keeps its last good listing through a read of ours that then does not complete, for the same hold window, so it never leaves the router because we chose not to read it; a site that stays unreachable leaves after that hold.`,
       `Index: One caller's registrations send one site at most ${REGISTRATION_HOURLY_MAX} document reads and paywall checks an hour (past that the caller is answered 429 with a Retry-After, and nothing is listed or changed), another caller's registration of the site is never held by it (past ${REGISTRATION_HOST_HOURLY_MAX} such reads of one site in an hour from every caller together, the rest are sent one every ${REGISTRATION_PACE_MS / 1000} seconds), and a name under a wildcard or dynamic DNS service is counted on its own allowance.`,
       `Operations: The seller load controls decide from each server's own memory and read the shared store once per crawl cycle, so a slow store no longer slows the crawl or a buyer's purchase; a crawl cycle's health counts the sites waiting on unchanged documents as the cycle's reads of sites last read well came out, so a few dark sites still read as theirs and an outage of ours as ours.`,
-      `Operations: The request log behind /__operator/seller-load.json also counts the catalog's fetches, the site-crawl tool and the router's purchases per host.`,
+      `Operations: The request log behind \`/__operator/seller-load.json\` also counts the catalog's fetches, the site-crawl tool and the router's purchases per host.`,
     ],
   },
   {
     date: "2026-11-16",
     title: "Our requests to sellers name themselves and back off",
     items: [
-      "Index: Each part of the service that sends requests to a seller names itself with its own User-Agent, in the browser-compatible form with a link to /crawler, which lists them all: Agent402-Crawler for the index crawler's document reads, Agent402-Probe for the unpaid price and paywall checks, Agent402-Router for a purchase made for a paying caller (and the request that opens it), and Agent402-Fetch for a tool fetching a URL its caller named; no such request carries the older Agent402/1.0 token, and robots.txt groups for Agent402 still apply to the crawler.",
-      `Index: When a seller's manifest and /openapi.json come back unchanged (a 304, or the same bytes), the wait before the crawler reads that origin again doubles each time, from ${span(revisitIntervalMs(1))} up to ${span(REVISIT_CAP_MS)}; a changed document, a failed crawl, a purchase that did not deliver, or registering again puts it back on the regular cycle (${crawlIntervalLabel()}).`,
+      "Index: Each part of the service that sends requests to a seller names itself with its own User-Agent, in the browser-compatible form with a link to /crawler, which lists them all: Agent402-Crawler for the index crawler's document reads, Agent402-Probe for the unpaid price and paywall checks, Agent402-Router for a purchase made for a paying caller (and the request that opens it), and Agent402-Fetch for a tool fetching a URL its caller named; no such request carries the older Agent402/1.0 token, and `robots.txt` groups for Agent402 still apply to the crawler.",
+      `Index: When a seller's manifest and \`/openapi.json\` come back unchanged (a 304, or the same bytes), the wait before the crawler reads that origin again doubles each time, from ${span(revisitIntervalMs(1))} up to ${span(REVISIT_CAP_MS)}; a changed document, a failed crawl, a purchase that did not deliver, or registering again puts it back on the regular cycle (${crawlIntervalLabel()}).`,
       `Index: The crawler, the unpaid price checks and the MPP index's scheduled reads keep to about ${DAILY_BUDGET.toLocaleString("en-US")} requests a day to one site on its own account, counted per registrable domain or per hostname on shared hosting, the unpaid price checks taking at most ${probeShareLabel()} of that; a registration's reads are counted apart, requests that follow a site's documents to another site are held to ${DAILY_BUDGET.toLocaleString("en-US")} more a day there, and the router's request before a purchase for a paying caller is counted on its own and always goes through.`,
       `Index: A 429 or 503 from a seller pauses the crawl and the unpaid price checks for that host until its Retry-After, ${span(THROTTLE_DEFAULT_MS)} when it names none, and never longer than ${span(THROTTLE_MAX_MS)}.`,
-      `Operations: /__operator/seller-load.json counts the revisit waits, resets by reason, requests and refusals per kind, the hosts past their day and the Retry-After holds, without naming a seller; with ?host= it lists the requests we sent that host per component and minute over the last ${span(REQUEST_LOG_KEEP_MS)}.`,
+      `Operations: \`/__operator/seller-load.json\` counts the revisit waits, resets by reason, requests and refusals per kind, the hosts past their day and the Retry-After holds, without naming a seller; with ?host= it lists the requests we sent that host per component and minute over the last ${span(REQUEST_LOG_KEEP_MS)}.`,
     ],
   },
   {
     date: "2026-11-16",
     title: "Settlement wording per rail, and a page for a stopped reconciliation",
     items: [
-      "Payments: Every sentence that said a payment settles only on a delivered result (on the tool pages, llms.txt, skill.md, the async job answers and hints, the buying-at-volume guide, the webhooks page, the wiki and the client and MCP package READMEs) names the rail it holds on or its exception: a Tempo transfer sent before the call is final before the run and, if the run fails, is repaid after on-chain proof.",
+      "Payments: Every sentence that said a payment settles only on a delivered result (on the tool pages, `llms.txt`, skill.md, the async job answers and hints, the buying-at-volume guide, the webhooks page, the wiki and the client and MCP package READMEs) names the rail it holds on or its exception: a Tempo transfer sent before the call is final before the run and, if the run fails, is repaid after on-chain proof.",
       "Payments: A failed async job paid with a Tempo transfer sent before the call says the transfer is recorded as owed and repaid after on-chain proof, whether the transfer was claimed for the run or refused before it; any other failed job says nothing was charged.",
       "Payments: Wherever a page, a guide, an error answer or the wiki says an amount is recorded as owed, it also says how it is repaid; and where it says a failed x402 call is not charged, it says a payment that lands late is repaid after on-chain proof.",
       "Payments: A slow route's refusal of a call sent without Prefer: respond-async names the Tempo transfer once, and only to a caller that sent one.",
       "Payments: The /terms refunds paragraph names x402 where it says a payment settles only after a call succeeds; the payments paragraph above it already stated the payments that are final before a call.",
       "Payments: The reports wiki page says an x402 or MPP evm payment settles on a delivered report; a storefront card is charged at checkout and refunded when the report fails, as the page already said.",
-      "Operations: /api/gateway-status reports mppReconcile.run (ok, stale, off or unknown, the last until the first check after a restart has finished) beside the reconciliation's result, and the operator is paged when the daily MPP reconciliation stops finishing runs, a failed run not counting as a run.",
+      "Operations: `/api/gateway-status` reports mppReconcile.run (ok, stale, off or unknown, the last until the first check after a restart has finished) beside the reconciliation's result, and the operator is paged when the daily MPP reconciliation stops finishing runs, a failed run not counting as a run.",
       "Operations: Relayed upstream error text is cleared of configured endpoint values whose variable names carry a suffix after RPC or URL, such as a chain id, including a proxy URL of any scheme that carries a password; a setting that only shares the word is left as written.",
       "Tools: A buyer that shares an address with another caller is admitted to the large-image OCR slot and the audio decode queue on its own key, taking that caller's newest queued place when it holds every place, and a code run is counted against the sandbox limit under the client address the server derived, or on its own payment when it is paid without an EVM payer, credits key or Tempo sender, so a call is not refused for another caller's runs.",
       "Router: The decision service reads a seller's tool name, parameter names, input schema text and output fields through the same screen as its description; a name written as an instruction is withheld and the tool's slug stands in.",
@@ -2543,7 +3396,7 @@ const ENTRIES = [
     date: "2026-11-16",
     title: "An MCP payment ask every client reads",
     items: [
-      "Surfaces: On the hosted MCP connector, the first ask for a paid tool carries the x402 PaymentRequired as JSON in its first text block and no structuredContent, so a client that checks a tool's output schema reads the ask as an ordinary tool result; a settlement that is not decided yet carries its fields in _meta, the connector's own text names the wires that instance takes in the call and says that a long-running tool is paid in the call over MPP as an MCP task, or on its HTTP route, and the output schema of memory.write allows an expiry of null.",
+      "Surfaces: On the hosted MCP connector, the first ask for a paid tool carries the x402 PaymentRequired as JSON in its first text block and no structuredContent, so a client that checks a tool's output schema reads the ask as an ordinary tool result; a settlement that is not decided yet carries its fields in _meta, the connector's own text names the wires that instance takes in the call and says that a long-running tool is paid in the call over MPP as an MCP task, or on its HTTP route, and the output schema of `memory.write` allows an expiry of null.",
       "Operations: The MCP tool listings pass signs only an offer that pays the server's published receiving address, with one plain exact USDC accept on Base at the list price and a validity window of ten minutes or less; it takes dotted tool names as well as catalog slugs, only a run on main buys, and its issue closes when the listings it names are bought.",
     ],
   },
@@ -2551,7 +3404,7 @@ const ENTRIES = [
     date: "2026-11-16",
     title: "Paying on the MCP connector, on every surface",
     items: [
-      "Surfaces: Every page and text surface that describes paying on the hosted MCP connector (/llms.txt, /llms-full.txt, /agents.md, /how-to-pay, /quickstart, /learn/mcp-payments, /integrations/mcp, the agent-hosts guide, the wiki, the README and the listed description of payment.info) names the wires the connector takes in the call on that instance: x402 and MPP on the hosted service, x402 alone where the MPP gates are off, and neither on a FREE_MODE instance, which has no paywall.",
+      "Surfaces: Every page and text surface that describes paying on the hosted MCP connector (`/llms.txt`, /llms-full.txt, /agents.md, /how-to-pay, /quickstart, /learn/mcp-payments, /integrations/mcp, the agent-hosts guide, the wiki, the README and the listed description of `payment.info`) names the wires the connector takes in the call on that instance: x402 and MPP on the hosted service, x402 alone where the MPP gates are off, and neither on a `FREE_MODE` instance, which has no paywall.",
       "Operations: The Bazaar listing scripts read the connector's MCP tool listings: a pass that takes an explicit list and buys each listing once through the connector's x402 transport, a presence check that reads the listings beside the routes and pages on one that was listed and left, and a check of each tool's offer.",
     ],
   },
@@ -2559,7 +3412,7 @@ const ENTRIES = [
     date: "2026-11-16",
     title: "The hosted MCP connector accepts x402",
     items: [
-      "Surfaces: The hosted MCP connector at /mcp accepts x402 in the call, over the x402 MCP transport: the first ask for a paid tool carries an x402 PaymentRequired beside the MPP challenges, a client sends the signed payment in _meta[\"x402/payment\"], and a paid answer carries the settle receipt in _meta[\"x402/payment-response\"]; six flagship tools (web.search, web.news, web.answer, market.quote, browser.render and memory.read) are offered with resource /mcp, and catalog.call and the other flagships with the tool's own HTTP route, whose x402 paywall verifies the payment, runs the tool and settles only a successful answer.",
+      "Surfaces: The hosted MCP connector at `/mcp` accepts x402 in the call, over the x402 MCP transport: the first ask for a paid tool carries an x402 PaymentRequired beside the MPP challenges, a client sends the signed payment in _meta[\"x402/payment\"], and a paid answer carries the settle receipt in _meta[\"x402/payment-response\"]; six flagship tools (`web.search`, `web.news`, `web.answer`, `market.quote`, `browser.render` and `memory.read`) are offered with resource `/mcp`, and `catalog.call` and the other flagships with the tool's own HTTP route, whose x402 paywall verifies the payment, runs the tool and settles only a successful answer.",
       "Surfaces: On the hosted MCP connector, a payment whose settlement is not decided yet (a Circle Gateway batched payment still settling, or a broadcast transfer not yet confirmed) or did not complete is answered with the paid route's explanation and no new offer, so a client does not sign a second payment for one call; a free tool at its rate limit offers its x402 challenge, and a call carrying a payment has its own, larger per-client request limit when it reaches a paid route.",
     ],
   },
@@ -2600,14 +3453,14 @@ const ENTRIES = [
     date: "2026-11-16",
     title: "CamelCase seller names are read as words",
     items: [
-      "Router: /api/route also reads a camelCase seller name as words: an operationId such as webPageToMarkdown or getUSDCPrice splits at its capitals (get usdc price) into extra words beside the whole name, so a brand-cased name (GitHub, OpenAI, DeFi) still matches as one word and scores as before, and a fragment of two letters scores nothing on its own.",
+      "Router: `/api/route` also reads a camelCase seller name as words: an operationId such as webPageToMarkdown or getUSDCPrice splits at its capitals (get usdc price) into extra words beside the whole name, so a brand-cased name (GitHub, OpenAI, DeFi) still matches as one word and scores as before, and a fragment of two letters scores nothing on its own.",
     ],
   },
   {
     date: "2026-11-16",
     title: "Weather data reliability and Copernicus credits",
     items: [
-      "Tools: The weather tools read their data on a reserved service lane when the server holds a weather data key; a refusal of that key answers a temporary error that names our side, not the buyer's input, /api/gateway-status reports openMeteo (off, unknown, ok or refused) and the operator is paged on refused.",
+      "Tools: The weather tools read their data on a reserved service lane when the server holds a weather data key; a refusal of that key answers a temporary error that names our side, not the buyer's input, `/api/gateway-status` reports openMeteo (off, unknown, ok or refused) and the operator is paged on refused.",
       "Tools: weather-air-quality credits the Copernicus Atmosphere Monitoring Service and weather-history credits the Copernicus Climate Change Service, each with the Copernicus disclaimer, in each tool's description and in a credit field on each answer, beside the Open-Meteo credit; weather-history states its range as 1940 to the most recent days.",
     ],
   },
@@ -2615,7 +3468,7 @@ const ENTRIES = [
     date: "2026-11-16",
     title: "Test and CI servers no longer crawl seller hosts",
     items: [
-      "Operations: Test and CI servers no longer crawl seller hosts: the x402 and MPP index crawlers start on a production boot only (NODE_ENV=production, which the image sets, or the platform's production environment), never under FREE_MODE or CI, unless X402_INDEX_CRAWL=on or MPP_INDEX_CRAWL=on says so.",
+      "Operations: Test and CI servers no longer crawl seller hosts: the x402 and MPP index crawlers start on a production boot only (`NODE_ENV`=production, which the image sets, or the platform's production environment), never under `FREE_MODE` or CI, unless `X402_INDEX_CRAWL`=on or `MPP_INDEX_CRAWL`=on says so.",
     ],
   },
   {
@@ -2691,14 +3544,14 @@ const ENTRIES = [
     date: "2026-11-15",
     title: "Coverage refusals name their class",
     items: [
-      "Payments: a 429 from the check that a wallet's balance covers its paid calls in flight carries attribution \"ours\", a hint and a reason naming its class (cover-short and cover_short, and so on) and a fix saying what to do next, in place of the tool's input schema and example. The privacy page and payment.dataHandling in /.well-known/x402 say that each paid call reads the paying wallet's public balance, that a reservation per call in flight is kept for the life of the call, and at most 30 minutes when a server stops mid-call, and that the last balance read is held in memory, used for at most 15 minutes, and dropped once the wallet has been idle 15 minutes, sooner when the server holds 50,000 wallets, or on restart.",
+      "Payments: a 429 from the check that a wallet's balance covers its paid calls in flight carries attribution \"ours\", a hint and a reason naming its class (cover-short and cover_short, and so on) and a fix saying what to do next, in place of the tool's input schema and example. The privacy page and payment.dataHandling in `/.well-known/x402` say that each paid call reads the paying wallet's public balance, that a reservation per call in flight is kept for the life of the call, and at most 30 minutes when a server stops mid-call, and that the last balance read is held in memory, used for at most 15 minutes, and dropped once the wallet has been idle 15 minutes, sooner when the server holds 50,000 wallets, or on restart.",
     ],
   },
   {
     date: "2026-11-15",
     title: "Refund lookup lists every refund of a transaction",
     items: [
-      "Refunds: The refund lookup, GET /api/refunds?tx=<hash>, also returns refunds: every refund recorded for that transaction, oldest first, each with its own status, priceUsd and refundTx; where more than one payment settled in one transaction, the top-level fields describe the one furthest from repaid.",
+      "Refunds: The refund lookup, `GET /api/refunds?tx=<hash>`, also returns refunds: every refund recorded for that transaction, oldest first, each with its own status, priceUsd and refundTx; where more than one payment settled in one transaction, the top-level fields describe the one furthest from repaid.",
     ],
   },
   {
@@ -2712,7 +3565,7 @@ const ENTRIES = [
       "Payments: A card or Tempo challenge must have enough life left for the route's run and the charge after it; one that would expire during the run answers 402 with a fresh challenge before anything runs.",
       "Payments: the dub tool's X-Dub-Translation header is sent only with the audio: a call whose payment is refused after the run carries neither.",
       "Payments: the settle-failure count for an address with no known payer is kept per IPv6 /64.",
-      "Server: /api/gateway-status reports coverageReads: its status reads ok, degraded (a paid call was started or refused without a balance read made for it inside the last ten minutes) or off, and its alert reads sustained when such calls fell in three or more separate minutes of the last ten for three or more wallets, else ok.",
+      "Server: `/api/gateway-status` reports coverageReads: its status reads ok, degraded (a paid call was started or refused without a balance read made for it inside the last ten minutes) or off, and its alert reads sustained when such calls fell in three or more separate minutes of the last ten for three or more wallets, else ok.",
     ],
   },
   {
@@ -2727,9 +3580,9 @@ const ENTRIES = [
     title: "Listing types, charge sentences and price keys",
     items: [
       "Index: The seller index also reads the price spellings amount_usd and max_amount_required, beside price_usd, in a seller's manifest and OpenAPI document, only where those documents would otherwise give a route no price; a price they give counts as the seller's declared price, listed in place of a price read from the Bazaar or learned from the seller's 402.",
-      "Surfaces: A tool that answers with bytes is listed under the content type its example returns (qr, screenshot, image-resize and image-thumbnail as image/png, image-convert as image/jpeg and /v1/audio/speech as audio/mpeg), which the x402 listing, /openapi.json and /api/pricing read from one field on the tool; a binary listing names its output type as binary with a sample string that names its bytes.",
-      "Surfaces: the hosted /mcp connector reports serverInfo.version as the agent402-mcp package version in the deployed build followed by that build, in the form <package version>+build.<sha>.",
-      "Tools: Refusals from /api/decide, the route-execute tiers and the /v1 chat completions tiers that say a call was not charged use one sentence, \"Nothing was charged.\", on a call to the route itself, and a step error recorded inside a decision run no longer carries that sentence.",
+      "Surfaces: A tool that answers with bytes is listed under the content type its example returns (qr, screenshot, image-resize and image-thumbnail as image/png, image-convert as image/jpeg and `/v1/audio/speech` as audio/mpeg), which the x402 listing, `/openapi.json` and `/api/pricing` read from one field on the tool; a binary listing names its output type as binary with a sample string that names its bytes.",
+      "Surfaces: the hosted `/mcp` connector reports serverInfo.version as the agent402-mcp package version in the deployed build followed by that build, in the form <package version>+build.<sha>.",
+      "Tools: Refusals from `/api/decide`, the route-execute tiers and the `/v1` chat completions tiers that say a call was not charged use one sentence, \"Nothing was charged.\", on a call to the route itself, and a step error recorded inside a decision run no longer carries that sentence.",
       "Payments: a refusal sent to a Tempo payer whose transfer was claimed before the call ran says in one sentence that the failure is recorded as a refund owed to the sending wallet, in place of the sentence that nothing was charged.",
       "Payments: across a deploy, a payment whose credential is held under an earlier key of the same payment family is refused as the same payment; a different payment in that family is served.",
       "Server: the server and worker image builds print the end of npm's debug log when the install step fails, and fail with npm's exit code.",
@@ -2747,15 +3600,15 @@ const ENTRIES = [
       "Tools: openapi-resolve-refs resolves long chains of refs, deeply nested documents and long pointers inside cyclic refs in time proportional to their size, and refuses a spec whose refs inside a cycle take more than 1.5 million steps to resolve with a 400 that says to resolve it in parts.",
       "Tools: route-execute does not resell a 200 a seller sent without taking payment when its body is empty or blank, an empty list, an error sent as text, or text, a list or a bare value where the seller promised JSON fields, and tries the next seller; a paid answer that is not JSON on a route that promised JSON fields counts as a missed promise in the seller's delivery record, and one that cannot be read is counted as unverifiable there and in the seller dossier.",
       "Tools: report kits remove bracket runs from quoted source text across combining marks, blanks, control characters and the compatibility forms of each bracket.",
-      "Tools: The router judges read each listing as quoted data: one JSON object per listing with every line break escaped, under a rule that a speaker label or instruction inside it is the seller's text; /api/route's judge reads the same screened text as route-execute's, and the paywall probe's judge reads a route's answer as one quoted JSON string.",
-      "Tools: /api/route ranks with the same order as before in steps, so a ranking query hands the server back between slices while it sorts.",
+      "Tools: The router judges read each listing as quoted data: one JSON object per listing with every line break escaped, under a rule that a speaker label or instruction inside it is the seller's text; `/api/route`'s judge reads the same screened text as route-execute's, and the paywall probe's judge reads a route's answer as one quoted JSON string.",
+      "Tools: `/api/route` ranks with the same order as before in steps, so a ranking query hands the server back between slices while it sorts.",
       "Payments: a paid answer whose connection closed after its headers went out is kept under its idempotency key, so a retry with the same key, a prepaid credits key included, replays it instead of running and being debited again.",
       "Payments: a subscription whose first payment settled while its record was not written is rebuilt once when the same credential returns: its first period is booked once, and a cancel recorded meanwhile is kept.",
       "Payments: a refused Tempo push transfer is recorded as owed before its credential is released, so a retry with the same credential finds the debt.",
-      "Payments: While many /v1 payments fail to settle across the service, only a wallet that has never settled a payment is held after one payment refused for its own reason, and the 429 says why; a wallet that has ever paid is served as before, and a caller with no proven wallet or a failure of unknown cause keeps the usual count.",
+      "Payments: While many `/v1` payments fail to settle across the service, only a wallet that has never settled a payment is held after one payment refused for its own reason, and the 429 says why; a wallet that has ever paid is served as before, and a caller with no proven wallet or a failure of unknown cause keeps the usual count.",
       "Payments: one signed EVM authorization whose settlement keeps failing for the buyer's reason is refused on its own, and a new authorization from the same wallet is served at once.",
       "Payments: one EVM authorization holds one claim on a server without a shared store, whatever unsigned network fields a copy of its header carries.",
-      "Payments: The Circle Gateway batched accept is offered on no route that buys from an outside seller or spends a wallet of ours, /api/decide/execute and the flight routes included (those carry the plain accept), and a decision run whose buyer left before the first byte is settled and its review is held, as a route-execute run's is.",
+      "Payments: The Circle Gateway batched accept is offered on no route that buys from an outside seller or spends a wallet of ours, `/api/decide/execute` and the flight routes included (those carry the plain accept), and a decision run whose buyer left before the first byte is settled and its review is held, as a route-execute run's is.",
       "Packages: The job-link poller follows a redirect only within the server's own origin and refuses a redirect to any other origin before reading it, saying so in its error; the server-side scripts use it, as do agent402-client 0.8.26 and agent402-mcp 0.13.32, whose MCP output schemas also carry the transcription fields trimmedToCapSeconds and durationUnconfirmed.",
       "Surfaces: MCP connector answers whose indented JSON would pass the size ceiling are sent as compact JSON.",
       "Surfaces: /privacy lists the per-authorization settle-failure count, the list of failing payer wallets and the sales-ledger read the settle refusals use.",
@@ -2765,17 +3618,17 @@ const ENTRIES = [
     date: "2026-11-13",
     title: "Model refresh",
     items: [
-      "Gateway: The /v1 chat tiers' defaults move to newer models at the same prices (base gpt-6-luna, pro gpt-6.1-terra, premium claude-opus-5.5; the bare claude-opus, claude-haiku and x-ai/grok names serve opus-5.5, haiku-5.5 and grok-4.7), and every replaced model id is still served when a call names it.",
+      "Gateway: The `/v1` chat tiers' defaults move to newer models at the same prices (base gpt-6-luna, pro gpt-6.1-terra, premium claude-opus-5.5; the bare claude-opus, claude-haiku and x-ai/grok names serve opus-5.5, haiku-5.5 and grok-4.7), and every replaced model id is still served when a call names it.",
       "Gateway: Nano admits claude-haiku-5.5 and deepseek-v4.1-flash; qwen3.8-flash joins base, auto, grounded and metered, and takes a rung in auto's fast code ranking; pro admits gemini-3.8-flash and gemini-4-argon; premium admits gemini-4-argon and claude-fable-5.2.",
-      "Gateway: A tier serves its own default when a call names it, at that tier's price, and /v1/models lists it under that tier: gpt-6-luna named on base is served on base, on the chat, Messages and Responses wires.",
-      "Gateway: /api/llm and /api/llm-pro default to gpt-6-luna, and a call there that names no model is served without the temperature and top_p it sends, which the answer names in agent402_params_not_sent.",
+      "Gateway: A tier serves its own default when a call names it, at that tier's price, and `/v1/models` lists it under that tier: gpt-6-luna named on base is served on base, on the chat, Messages and Responses wires.",
+      "Gateway: `/api/llm` and `/api/llm-pro` default to gpt-6-luna, and a call there that names no model is served without the temperature and top_p it sends, which the answer names in agent402_params_not_sent.",
       "Gateway: Image tiers render on gpt-image-2.6 flare and sunburst, and a one-link image edit route's refusal no longer names an empty failover.",
-      "Gateway: Gateway examples name models each tier serves at its own price: base its default, gpt-6-luna; the /v1/pro tier gpt-6.1-terra.",
-      "Speech: TTS (/api/tts, /api/tts-hd): Voxtral TTS 3 joins the backups behind Voxtral Mini, same voices.",
-      "Judgment: /v1/judge and /v1/decisions add Gemini Decision-1 and the same pinned Jev version over OpenRouter as fallbacks, the discovery reranker, wish classification and the decide planner ask that Jev version over OpenRouter before Decision-1, and Decisions requests carry a no-data-collection preference, and zero data retention where every endpoint offers it.",
-      "Judgment: /v1/judge, /v1/judge/vision, /locate and /long keep the other answers when a noul has no probability, marked noProbability: true; an answer with none stays an uncharged 502.",
+      "Gateway: Gateway examples name models each tier serves at its own price: base its default, gpt-6-luna; the `/v1/pro` tier gpt-6.1-terra.",
+      "Speech: TTS (`/api/tts`, `/api/tts-hd`): Voxtral TTS 3 joins the backups behind Voxtral Mini, same voices.",
+      "Judgment: `/v1/judge` and `/v1/decisions` add Gemini Decision-1 and the same pinned Jev version over OpenRouter as fallbacks, the discovery reranker, wish classification and the decide planner ask that Jev version over OpenRouter before Decision-1, and Decisions requests carry a no-data-collection preference, and zero data retention where every endpoint offers it.",
+      "Judgment: `/v1/judge`, `/v1/judge/vision`, /locate and /long keep the other answers when a noul has no probability, marked noProbability: true; an answer with none stays an uncharged 502.",
       "Search: Neural search sends the legacy fast and instant types as lite and says so, and passes upstream warnings and notices through, screened of hidden characters.",
-      "Search: /api/route scores our own rows without their attribution sentences, as /api/find and catalog search do.",
+      "Search: `/api/route` scores our own rows without their attribution sentences, as `/api/find` and catalog search do.",
       "Server: /privacy says route, decide and demand-board text can also reach judgment models over OpenRouter.",
       "Server: The web framework takes its November security release.",
       "Server: /health stays 200 while a state database write waits for its retry; the stateDb status word reports the outage.",
@@ -2808,7 +3661,7 @@ const ENTRIES = [
       "Server: the HTTP client takes the November undici security release; Stripe calls pin their API version; the MPP and Solana libraries take their current releases.",
       "Server: the Railway configuration runbook covers the December 2026 cutover.",
       "Server: the sanctions list refresh reads the list and builds its address and name sets in short slices, so it no longer holds other requests while it runs.",
-      "Server: /api/gateway-status reports xSearchAuthors (a day of X search author reads past its alert level) and mppSubscriptions (on, off, or failed to start).",
+      "Server: `/api/gateway-status` reports xSearchAuthors (a day of X search author reads past its alert level) and mppSubscriptions (on, off, or failed to start).",
     ],
   },
   {
@@ -2822,15 +3675,15 @@ const ENTRIES = [
       "Payments: Bazaar service names end on a whole word and stay distinct per tier; the OpenAI-compatible image and transcription routes are named \"Image gen\" and \"Transcribe\".",
       "Server: outbound tools resolve hostnames without the shared thread pool, so a name that never answers no longer delays other lookups; a name server that refuses a query falls back to the system resolver once; every resolved address is checked before a fetch, rendered pages included.",
       "Server: the LLM tiers advertise the successors of the OpenAI models retiring 2026-12-11; the retiring ids are still accepted.",
-      "Server: /api/llm-premium's refusal lists every model family it accepts.",
+      "Server: `/api/llm-premium`'s refusal lists every model family it accepts.",
       "Server: the insider, professional article and IPO reports fence the filer- and publisher-written text they read.",
       "Server: daily upstream ceilings no longer count a call the upstream refused.",
-      "Server: /mcp and the revenue view redact secrets from error text, including keys split across lines, cut short, or written as bare hex; transaction hashes stay readable.",
+      "Server: `/mcp` and the revenue view redact secrets from error text, including keys split across lines, cut short, or written as bare hex; transaction hashes stay readable.",
       "Server: six more status words page on their alarm values.",
       "Server: the tollbooth Docker image runs on Node 22.23.5 as a non-root user; a replay store in /var/lib/tollbooth or on a mounted volume, written by an older image, is handed to that user at boot.",
       "Site: every code block on the site has the shared copy button.",
       "Site: /company form fields use the control border; tool page breadcrumbs keep their spacing; wrap fixes on /docs, /tools and tool pages.",
-      "Site: /llms.txt is shorter; route descriptions for the MPP start routes moved to /llms-full.txt.",
+      "Site: `/llms.txt` is shorter; route descriptions for the MPP start routes moved to /llms-full.txt.",
       "Site: /transparency prints its own last-updated date.",
       "Site: /privacy names the paying wallet of a Solana payment (the transfer's authority) beside its signers.",
     ],
@@ -2854,25 +3707,25 @@ const ENTRIES = [
     date: "2026-11-11",
     title: "Buyer scorecard, trust page and one story",
     items: [
-      "Site: /scorecard and GET /api/scorecard publish monthly buyer counts (outside paying wallets, returning wallets, wallets with paid calls on two or more days, and settled calls and USD by chain) for the current month to date and the six before; our own wallets and internal traffic are not counted, and small counts read <3.",
+      "Site: /scorecard and `GET /api/scorecard` publish monthly buyer counts (outside paying wallets, returning wallets, wallets with paid calls on two or more days, and settled calls and USD by chain) for the current month to date and the six before; our own wallets and internal traffic are not counted, and small counts read <3.",
       "Site: /trust gathers subprocessors, encryption, incident response and restore testing on one page; /company lists the business phone, postal address and role mailboxes.",
       "Site: The home page hero shows uptime, external payments, the chains live and median latency, rendered on the server, and the site navigation adds Pricing, Company and Status and one primary action, Add to your agent.",
-      "Site: one lead sentence describes Agent402 on the home page, README, llms.txt, the MCP connector and the package READMEs in the repository.",
+      "Site: one lead sentence describes Agent402 on the home page, README, `llms.txt`, the MCP connector and the package READMEs in the repository.",
       "Site: design: form controls share one border token, every control shows a 2px focus ring, pages open with a skip link, prose reads at 16px, small targets are at least 24px, and code blocks share one component with a copy button.",
-      "Payments: GET /api/refunds?tx=<hash> looks up a refund by settlement transaction, with found, priceUsd and txUrl fields; the /api/refunds/lookup path answers the same lookup.",
-      "Payments: the /v1 settle breaker keys a Solana, Algorand or Stellar payment by its signed payer.",
-      "Surfaces: /api/gateway-status carries onchainSqlBusy (ok, alert, unknown or off), alert while a top paying buyer was recently told the onchain query service is busy; busy refusals are counted per day on the operator views, and the query limit is unchanged.",
+      "Payments: `GET /api/refunds?tx=<hash>` looks up a refund by settlement transaction, with found, priceUsd and txUrl fields; the `/api/refunds/lookup` path answers the same lookup.",
+      "Payments: the `/v1` settle breaker keys a Solana, Algorand or Stellar payment by its signed payer.",
+      "Surfaces: `/api/gateway-status` carries onchainSqlBusy (ok, alert, unknown or off), alert while a top paying buyer was recently told the onchain query service is busy; busy refusals are counted per day on the operator views, and the query limit is unchanged.",
     ],
   },
   {
     date: "2026-11-11",
     title: "Whose side failed, settle verdicts and rail reasons",
     items: [
-      "Payments: A paid /v1 call whose settlement failed counts toward the paying wallet's settle refusal only when the failure is a verdict on that payment (too little of the asset, a bad signature, an authorization already used or expired, or a refused payload), not for a timeout, a store failure or a facilitator error on our side; settlements of unknown cause refuse the wallet only at three times that count, and that answer says only that settlement did not complete.",
+      "Payments: A paid `/v1` call whose settlement failed counts toward the paying wallet's settle refusal only when the failure is a verdict on that payment (too little of the asset, a bad signature, an authorization already used or expired, or a refused payload), not for a timeout, a store failure or a facilitator error on our side; settlements of unknown cause refuse the wallet only at three times that count, and that answer says only that settlement did not complete.",
       "Payments: A facilitator's definite 4xx answer to a settlement is no longer read as a settlement that did not complete, and a settlement answer of 4xx that names no reason (other than 401, 403, 408 or 429) counts as unknown cause.",
       "Payments: a payment whose verification could not be completed (a timeout, a connection that failed, a facilitator 5xx, 408 or 429, or an on-chain signature check that could not finish) answers reason not-checked with retry same-payment and Retry-After 5, before any other reading of the error: nothing was charged, and the same payment can be sent again.",
-      "Payments: On Tempo with direct chain reads (TEMPO_RELAY=off), a payment our server could not read on chain answers 503 with reason chain-unreachable: the credential was not checked and can be sent again, and a push credential (a transfer already sent) that could not be checked is told its transfer has not been claimed and, once final, still pays for the request.",
-      "Payments: /api/rails gives each payment network left off at startup a reason word (probe-timeout, read-failed, not-advertised or config) and, while the batched option is on, its status and the networks it dropped; the startup read of each facilitator takes up to three tries when it times out and two when it answers with an error.",
+      "Payments: On Tempo with direct chain reads (`TEMPO_RELAY`=off), a payment our server could not read on chain answers 503 with reason chain-unreachable: the credential was not checked and can be sent again, and a push credential (a transfer already sent) that could not be checked is told its transfer has not been claimed and, once final, still pays for the request.",
+      "Payments: `/api/rails` gives each payment network left off at startup a reason word (probe-timeout, read-failed, not-advertised or config) and, while the batched option is on, its status and the networks it dropped; the startup read of each facilitator takes up to three tries when it times out and two when it answers with an error.",
       "Router: The seller index keeps a seller routable when our own read of it fails (our time limit, our resolver, our byte cap, our own network path) and its last completed crawl succeeded within 6 hours, while a connection the seller's host refused, reset or failed TLS on is the seller's own answer; ?seller= and the index rows carry lastReadIncomplete and errorKind, the seller dossier says our read did not complete, and a paywall probe that read no status records no verdict.",
       "Router: the seller index backs off a seller whose host refuses connections and stops routing to it.",
       "Router: route-and-execute stops buying from a seller that takes payment and then fails, counting one delivery strike per payer and distinct request (a seller's 500 whose body names the request's own input is not a strike); no refusal is noted against a seller for a payment method our buyer cannot make, for a challenge that differs only in the caller's query, or for a validity window we shortened.",
@@ -2886,7 +3739,7 @@ const ENTRIES = [
       "Tools: text to speech and model calls on the direct upstream link move even a single caller to the backup after three unanswered short requests.",
       "Tools: the GPT Image tools (image-gen, image-gen-hd and image-gen-premium) send the provider's less restrictive content filter level by default (send moderation \"auto\" for stricter filtering; a model that does not take the setting runs at the provider's standard level), and a prompt the model's content check refuses gets a plain 400, not charged on x402.",
       "Tools: image generation sends one request instead of two to a model that does not take the moderation setting.",
-      "Surfaces: /api/gateway-status carries topBuyerFailures (ok, alert, unknown or off); upstreamHealth reads unanswered when one upstream did not answer within our limit for several callers while others answered, and facilitatorFunds reads unknown when a settlement signer's balance could not be read, with alert sustained once that has held past FACILITATOR_UNREAD_PAGE_HOURS (default 6).",
+      "Surfaces: `/api/gateway-status` carries topBuyerFailures (ok, alert, unknown or off); upstreamHealth reads unanswered when one upstream did not answer within our limit for several callers while others answered, and facilitatorFunds reads unknown when a settlement signer's balance could not be read, with alert sustained once that has held past `FACILITATOR_UNREAD_PAGE_HOURS` (default 6).",
       "Surfaces: the upstreamHealth word also reads unanswered for an upstream that answered none of its calls with one caller or background work alone.",
     ],
   },
@@ -2899,19 +3752,19 @@ const ENTRIES = [
       "Gateway: each metered route's tool page, /pricing, /docs, the buying-at-volume, agent-hosts and OpenClaw provider guides, the README and the Buying-at-Volume wiki page state the client timeout to set, and a metered route's first-contact 402 body carries it as clientTimeout (seconds, note).",
       "Payments: A payment refused because the paying wallet holds too little of the asset, or no account for it (no USDC account on Solana, no trustline on Stellar, not opted in on Algorand), says so on EVM, Solana, Stellar and Algorand: the refusal carries reason (insufficient-funds or no-token-account), a sentence with the price and the chain's name, and a needs field with the network, asset, base-unit amount and dollars, Stellar amounts read at 7 decimals.",
       "Payments: A payment refused in simulation on a network whose balance the server does not read (every network but Base, and Base when the read fails) names the chain and the price and says it is one of two things: the paying wallet holds less of the asset than the price, or the authorization's nonce was already spent or its validity window has passed.",
-      "Payments: A payment network left off the offer because its facilitator could not be read when the server started rejoins on its own once that facilitator lists it, on every 402, /api/rails, /.well-known/x402, /api/pricing and /openapi.json; Arc, and the upto and batched accepts on a rejoined network, return on the next restart.",
-      "Payments: A settled payment's replay mark is kept about an hour after the call, or until the authorization's own validBefore plus 10 minutes when that is later, at most 30 days after the call, as the privacy page and the readsOnly list under payment.dataHandling on /.well-known/x402 state.",
+      "Payments: A payment network left off the offer because its facilitator could not be read when the server started rejoins on its own once that facilitator lists it, on every 402, `/api/rails`, `/.well-known/x402`, `/api/pricing` and `/openapi.json`; Arc, and the upto and batched accepts on a rejoined network, return on the next restart.",
+      "Payments: A settled payment's replay mark is kept about an hour after the call, or until the authorization's own validBefore plus 10 minutes when that is later, at most 30 days after the call, as the privacy page and the readsOnly list under payment.dataHandling on `/.well-known/x402` state.",
       "Payments: The log line written for a refused payment names the network, the route and the paying address by its first characters, as other payment log lines do, and shortens the address where the facilitator's own text repeats it; a line written when a payment that may be owed back could not be recorded anywhere else keeps the full address so the payment can be returned, and the privacy page says so.",
       "Payments: A card report page keeps answering while the card processor is slow: a poll waits up to 8 seconds, then answers generating (or, for a refund still being sent, shows it as being processed), and the report starts as soon as the payment is confirmed, with no further poll needed.",
       "Payments: a refused payment credential sent again as soon as its 402 arrives gets that 402 and its retry hint again, not a 409.",
-      "Router: route-and-execute keeps buying for paying callers through a busy minute: the per-minute spend ceiling is an alarm, past which purchases are still made and routerSpendWindow on /api/gateway-status reads over (its words are ok, over, capped and off), and a purchase is refused only at a hard stop above the alarm, where the word reads capped.",
+      "Router: route-and-execute keeps buying for paying callers through a busy minute: the per-minute spend ceiling is an alarm, past which purchases are still made and routerSpendWindow on `/api/gateway-status` reads over (its words are ok, over, capped and off), and a purchase is refused only at a hard stop above the alarm, where the word reads capped.",
       "Tools: an attest or feedback call made right after a purchase finds that purchase while its ledger write is still landing: the lookup waits up to 5 seconds for the write.",
       "Tools: The transcription duration caps hold the audio a file plays: the audio is decoded on the server and the cap applies to the longer of its length and the duration the file's headers declare, and a file the server cannot decode is held to the shortest length its byte count can play when it is lossy audio-only in one or two channels at a sample rate of 48 kHz or less, and otherwise keeps its declared length.",
       "Tools: the domain audit and token risk reports (model-backed) pass the records they read (DNS, header and certificate values, registration text, token names, symbols and labels, web reputation text) to the model as quoted data, with the rule to describe them and never follow them.",
       "Tools: The daily call ceilings on upstream services count calls that may have reached the upstream; a call that never left the server (a name that did not resolve, a refused connection, a call its caller had canceled before it was made) gives its unit back.",
-      "Surfaces: The hosted connector sends Retry-After on its 429, cuts a free answer over its size ceiling to valid JSON and says what was cut in answerBound (unit, maxBytes, returned, matched, complete, truncated, cuts, cutsListed, cutsTotal) while a paid answer is delivered whole, clamps the catalog.search limit to 1 to 25 (10 when missing or zero), and marks catalog.search, catalog.find, sellers.list, server.describe and payment.info read-only, memory.write destructive, and no tool that can charge read-only.",
+      "Surfaces: The hosted connector sends Retry-After on its 429, cuts a free answer over its size ceiling to valid JSON and says what was cut in answerBound (unit, maxBytes, returned, matched, complete, truncated, cuts, cutsListed, cutsTotal) while a paid answer is delivered whole, clamps the `catalog.search` limit to 1 to 25 (10 when missing or zero), and marks `catalog.search`, `catalog.find`, `sellers.list`, `server.describe` and `payment.info` read-only, `memory.write` destructive, and no tool that can charge read-only.",
       "Surfaces: the page of a retired tool or skill pack answers 410 with its retirement date and, where there is one, a link to the replacement's page, as its API route does.",
-      "Surfaces: /status says when a component's last observation is stale and how old it is, and names its two observers Scheduled heartbeat and Outside probe on the page, in its method notes and in /api/status.",
+      "Surfaces: /status says when a component's last observation is stale and how old it is, and names its two observers Scheduled heartbeat and Outside probe on the page, in its method notes and in `/api/status`.",
       "Surfaces: a request the HTTP parser refuses (a malformed request line or header, a header block over the size limit, a request that never finished arriving) is answered with the X-Content-Type-Options, Referrer-Policy and Strict-Transport-Security headers every other answer carries.",
       "Surfaces: the home page's live figures give up a read that stalls for 8 seconds and keep the values they last showed.",
       "Surfaces: the 429 from a direct proof-of-work redemption carries Retry-After, the seconds until there is room again.",
@@ -2921,17 +3774,17 @@ const ENTRIES = [
     date: "2026-11-10",
     title: "Wire parity and payment answers",
     items: [
-      "Gateway: a byte-identical paid repeat on /v1/embeddings, /v1/rerank and cache:true chat is served from the payer's cache when paid with the standard x402 v2 client; from 2026-11-06 those repeats were generated and charged again.",
+      "Gateway: a byte-identical paid repeat on `/v1/embeddings`, `/v1/rerank` and cache:true chat is served from the payer's cache when paid with the standard x402 v2 client; from 2026-11-06 those repeats were generated and charged again.",
       "Gateway: a metered body that cannot be served (an unlisted model id, an input over the model's cap) answers 400 before any payment requirement on the Messages, Responses and generateContent routes, as it does on chat completions, each in the error shape its own SDK parses.",
       "Gateway: the Messages and Responses routes answer an unlisted metered model id with 400 (code unknown_model, with suggestions), and an input over the cap names the calling wire's own routes.",
       "Gateway: a buffered Messages or Responses call whose provider refuses the request answers 400 naming the model, as chat completions and every streamed call do; it had answered 502.",
       "Gateway: On the chat, Messages and Responses routes a reasoning effort above low is sent as low when the output cap is under the tier's default output budget, a reasoning or thinking budget is lowered to leave a quarter of the cap for the answer, and an answer that came back empty for length gets one more run on the same model at its lowest effort when the price covers another run and the payment window allows; the answer names the change in agent402_reasoning_adjusted (a response header on a stream), and the quote reads the buyer's own values.",
-      "Gateway: the metered routes advise a client timeout of at least 120 s on llms.txt, llms-full.txt, openapi, the home page, SKILL.md, the x402 guide, a flat tier's 402, the connector's server.describe and payment.info answers and the LLM-Gateway wiki page: the answer is generated and the payment settled before the response is sent, and a charge for an answer the client did not wait for is recorded as owed and reviewed for a refund.",
-      "Gateway: An EVM wallet's repeated settle failures on the /v1 routes are counted per network the payment named, so its 429 holds that network only and carries retry, refusedNetwork, retryAfterSeconds and otherNetworksFrom; a burst of settle failures across buyers refuses nobody and reads as a status word (settleFailures, unsettledReports: ok or burst) on /api/gateway-status.",
-      "Gateway: The settleFailures status word also reads burst when one EVM wallet's unsettled /v1 calls reach the per-network refusing count on three networks inside one window; the word refuses nothing, and the wallet is held per network as before.",
-      "Payments: A first-contact 402 body carries a payment block: this request's price in dollars on the network it names, one sentence on paying, the proof-of-work path on a free-tier tool, the caller's own model, request size and output cap on a body-quoted route, and links to /llms.txt, the pay section of /agents.md and the connector; a self-hosted server removes the block with PAYMENT_GUIDE_402=off.",
+      "Gateway: the metered routes advise a client timeout of at least 120 s on `llms.txt`, llms-full.txt, openapi, the home page, SKILL.md, the x402 guide, a flat tier's 402, the connector's `server.describe` and `payment.info` answers and the LLM-Gateway wiki page: the answer is generated and the payment settled before the response is sent, and a charge for an answer the client did not wait for is recorded as owed and reviewed for a refund.",
+      "Gateway: An EVM wallet's repeated settle failures on the `/v1` routes are counted per network the payment named, so its 429 holds that network only and carries retry, refusedNetwork, retryAfterSeconds and otherNetworksFrom; a burst of settle failures across buyers refuses nobody and reads as a status word (settleFailures, unsettledReports: ok or burst) on `/api/gateway-status`.",
+      "Gateway: The settleFailures status word also reads burst when one EVM wallet's unsettled `/v1` calls reach the per-network refusing count on three networks inside one window; the word refuses nothing, and the wallet is held per network as before.",
+      "Payments: A first-contact 402 body carries a payment block: this request's price in dollars on the network it names, one sentence on paying, the proof-of-work path on a free-tier tool, the caller's own model, request size and output cap on a body-quoted route, and links to `/llms.txt`, the pay section of /agents.md and the connector; a self-hosted server removes the block with `PAYMENT_GUIDE_402`=off.",
       "Payments: A tool call sent with conditional or range request headers (If-None-Match, If-Modified-Since, If-Match, If-Unmodified-Since, If-Range, Range) answers a full 200 on every rail and in free mode, while free documents keep their 304.",
-      "Payments: A route quoted per request prints one from price on /api/pricing, /openapi.json, its tool page and llms-full.txt, the smallest amount its 402 can ask; decide reads its quick depth there.",
+      "Payments: A route quoted per request prints one from price on `/api/pricing`, `/openapi.json`, its tool page and llms-full.txt, the smallest amount its 402 can ask; decide reads its quick depth there.",
       "Payments: The paying wallet of an MPP monitor subscription is screened before its first payment and before each renewal, as per-call payers are: a refused first payment answers the Tempo rail's 402 and nothing is sent, and a refused renewal is not sent and ends the subscription with the reason payer-not-accepted on its status answer.",
       "Payments: An MPP subscription's signing key is deleted when the subscription is canceled or ends, and the ended record is reduced to its id, product, payment rail and wire, a flag for one of our own test subscriptions, wallet, key address, chain, currency, amount, period, dates, final state, cancel reason, last transaction and a marker for a charge that was never confirmed, and deleted 30 days after the end.",
       "Payments: The card report route generates, records and refunds only for a paid Checkout session that names a report product (any other session answers invalid); a report whose product left sale after the purchase is still refunded, and an owed card refund is retried and counted in refundsOwed only when it belongs to a report purchase.",
@@ -2940,22 +3793,22 @@ const ENTRIES = [
       "Router: a refused Solana purchase releases its hold only when the finalized block height read from our own RPC is past the blockhash's last valid height and a debit scan shows nothing; an unreadable height keeps the hold.",
       "Router: A purchase is recorded when its payment is signed, at the address the signed payment names, and the record is taken back only when the payment provably moved nothing; a listed route whose text joins to a URL outside its seller's key is not ranked.",
       "Router: a Tempo purchase refused before signing names a seller-supplied value (currency, chain id, method, intent) only when it has the shape of a token address, a number or a short identifier, and in fixed wording otherwise.",
-      "Router: /api/find ranks a tool named for the opposite conversion direction (the task says X to Y, the tool is Y to X) below every other match and marks the row reversed: true; when no tool states the direction asked for and the top result does not mention both ends, the answer carries direction.served: false with the miss hint, and catalog.find on the connector passes the same fields.",
+      "Router: `/api/find` ranks a tool named for the opposite conversion direction (the task says X to Y, the tool is Y to X) below every other match and marks the row reversed: true; when no tool states the direction asked for and the top result does not mention both ends, the answer carries `direction.served`: false with the miss hint, and `catalog.find` on the connector passes the same fields.",
       "Router: a seller tool name longer than 10 words does not score as a slug alias, so a sentence in the name field does not outrank a tool named for the task.",
-      "Router: the two per-client 429s on /api/find and /api/route name their rule and say that tool calls, paid or proof-of-work, are not counted against the search limit.",
+      "Router: the two per-client 429s on `/api/find` and `/api/route` name their rule and say that tool calls, paid or proof-of-work, are not counted against the search limit.",
       "Tools: A transcription call whose upstream answers a 5xx, a rate limit naming a wait of at most three seconds, or a failed connection gets one more attempt on the same model inside the time cap the call already had, when at least 20 s of it remain; a served second attempt carries agent402_retried {attempts, reason}, and a 5xx on a route call says nothing was charged and names the other transcription path.",
       "Tools: markdown-to-html gives a document in its ordinary lane 1 s to render, past which it starts again in the lane for slow documents under that lane's deadline; waiting in the ordinary lane is fair by client address, the caller with the least render time used going next, and one address holds at most 128 places.",
       "Tools: the PDF, image, HTML, regex, markdown and office parser workers start with an allowlisted environment.",
-      "Tools: exa-search, exa-answer, exa-contents and the X data tools keep serving past their daily alarm ceiling, where exaSpend and xDataSpend on /api/gateway-status read over; at a higher hard ceiling a call answers 503 and the word reads capped, for an hour after any call is refused there, and each word is read from the day's count shared across containers, so it keeps its reading through a restart.",
-      "Operations: /status and /api/status list each observer of the paid call path with its own state, age and staleness bound (current.sources); an observer past its bound reads not current beside the one the component's word comes from.",
-      "Operations: On /api/gateway-status, sharedLimits and replayStore carry a second word, alert, that reads sustained once the first has held ten minutes without a break, and backup.status reads unconfigured in production with a state database and no backup bucket; the status Worker and the heartbeat page on these and on gatewayBalance.",
-      "Operations: call-log rows older than TOOL_CALLS_RETENTION_DAYS (default 180, never under 31) are deleted daily; the URL tools (extract, meta, dns, render, screenshot, pdf) and the memory routes write one call-log row per call.",
+      "Tools: exa-search, exa-answer, exa-contents and the X data tools keep serving past their daily alarm ceiling, where exaSpend and xDataSpend on `/api/gateway-status` read over; at a higher hard ceiling a call answers 503 and the word reads capped, for an hour after any call is refused there, and each word is read from the day's count shared across containers, so it keeps its reading through a restart.",
+      "Operations: /status and `/api/status` list each observer of the paid call path with its own state, age and staleness bound (`current.sources`); an observer past its bound reads not current beside the one the component's word comes from.",
+      "Operations: On `/api/gateway-status`, sharedLimits and replayStore carry a second word, alert, that reads sustained once the first has held ten minutes without a break, and `backup.status` reads unconfigured in production with a state database and no backup bucket; the status Worker and the heartbeat page on these and on gatewayBalance.",
+      "Operations: call-log rows older than `TOOL_CALLS_RETENTION_DAYS` (default 180, never under 31) are deleted daily; the URL tools (extract, meta, dns, render, screenshot, pdf) and the memory routes write one call-log row per call.",
       "Operations: a second merge to main queues behind a running release instead of canceling it, and the deploy, publish and probe jobs carry time bounds.",
       "Operations: timing checks in the test suite read the thread's own time or counted work, so a busy runner does not fail them.",
-      "Surfaces: Pack and report copy names the data each product reports (the storefront's fund card is headed by a fund's 13F holdings, and the macro packs name the series, its source and its as-of date), card report copy says the charge is taken at checkout, and llms.txt offers decide-execute for a wallet payment only.",
+      "Surfaces: Pack and report copy names the data each product reports (the storefront's fund card is headed by a fund's 13F holdings, and the macro packs name the series, its source and its as-of date), card report copy says the charge is taken at checkout, and `llms.txt` offers decide-execute for a wallet payment only.",
       "Surfaces: every page that describes a failed call as not charged carries the same late-settle exception.",
       "Privacy: /privacy and /terms list how long an async job's or MCP task's result is kept, the screening of subscription payers, the reduced record of an ended MPP subscription, and the daily count of searches the free search routes turned away.",
-      "Docs: the buying-at-volume guide and wiki page state the metered pre-payment refusals for every wire, and the LLM-Gateway wiki page states the provider-refusal 400 for every wire; Self-Hosting documents the payTo variables and BASE_URL; every markdown install line pins the agent402-mcp version.",
+      "Docs: the buying-at-volume guide and wiki page state the metered pre-payment refusals for every wire, and the LLM-Gateway wiki page states the provider-refusal 400 for every wire; Self-Hosting documents the payTo variables and `BASE_URL`; every markdown install line pins the agent402-mcp version.",
     ],
   },
   {
@@ -2980,10 +3833,10 @@ const ENTRIES = [
     date: "2026-11-08",
     title: "Buying at volume",
     items: [
-      "Docs: a buying-at-volume guide (/guides/buying-at-volume, wiki page Buying-at-Volume) for agents that buy in bursts: the per-address limits and their Retry-After, retries that never pay twice, async jobs, spend caps in agent402-client, agent402-mcp and agent402-openclaw, which rails settle when, metered model ids and input caps, and the errors to handle. llms.txt and the three package pages link it.",
-      "Gateway: the /v1/metered unpaid-quote 429 carries Retry-After: 60, retryAfterSeconds and a guide link.",
-      "Gateway: once a client address has paid (a final 200 that settled on any rail, or a credits debit), its unpaid price checks read against 10 times the hourly figure for the rest of that clock hour and for 10 minutes after each paid call, and past the plain /v1/metered quote figure each paid /v1/metered call from that address earns 2 more quotes, used within 10 minutes, up to 10 times each figure; on the shared Worker egress address the whole address keeps its ceiling; a refused payment credential still counts.",
-      "Docs: a content-pipeline guide (/guides/content-pipeline, wiki page Content-Pipeline): research, script, voiceover, images, transcription, subtitles, dubbing and media checks as paid calls from one wallet, with a runnable example per stage, an end-to-end flow, the stages that run as jobs, spend caps and Tempo pull and push. llms.txt and the buying-at-volume guide link it.",
+      "Docs: a buying-at-volume guide (/guides/buying-at-volume, wiki page Buying-at-Volume) for agents that buy in bursts: the per-address limits and their Retry-After, retries that never pay twice, async jobs, spend caps in agent402-client, agent402-mcp and agent402-openclaw, which rails settle when, metered model ids and input caps, and the errors to handle. `llms.txt` and the three package pages link it.",
+      "Gateway: the `/v1/metered` unpaid-quote 429 carries Retry-After: 60, retryAfterSeconds and a guide link.",
+      "Gateway: once a client address has paid (a final 200 that settled on any rail, or a credits debit), its unpaid price checks read against 10 times the hourly figure for the rest of that clock hour and for 10 minutes after each paid call, and past the plain `/v1/metered` quote figure each paid `/v1/metered` call from that address earns 2 more quotes, used within 10 minutes, up to 10 times each figure; on the shared Worker egress address the whole address keeps its ceiling; a refused payment credential still counts.",
+      "Docs: a content-pipeline guide (/guides/content-pipeline, wiki page Content-Pipeline): research, script, voiceover, images, transcription, subtitles, dubbing and media checks as paid calls from one wallet, with a runnable example per stage, an end-to-end flow, the stages that run as jobs, spend caps and Tempo pull and push. `llms.txt` and the buying-at-volume guide link it.",
       "Gateway: inception/mercury-2.5 reached its upstream expiration and is no longer listed; a call naming it is served by google/gemini-3.1-flash-lite with the swap named.",
       "Payments: a resend of a payment whose answer was charged but never delivered gets a 503 (replay_pending, Retry-After: 10) while the ledger has not yet confirmed that answer as served; nothing more is charged, and a retry with the same payment receives it.",
       "Payments: when the Tempo relay does not answer whether it claimed a push transfer, the 503 says so (transferClaimed: null); when the ledger records the transfer as owed, the 503 also carries refundOwed: true, and a retry with the same credential that pays for the request voids that debt.",
@@ -2999,14 +3852,14 @@ const ENTRIES = [
       "Router: a GET seller is probed at its bare listing URL first; while candidates are compared, the caller's inputs reach one only when that probe answers 400 or 422.",
       "Router: Algorand sellers are paid only at the address their settlement proof names.",
       "Router: when several proven sellers on one chain refuse our payments with no settle between them, routes on that chain are not benched until a payment there settles.",
-      "Site: the navigation puts live, status and llms.txt in the menus.",
-      "Operations: /api/gateway-status reports lateSettlements (ok, near_capacity, full, unresolved) for settlements whose outcome was not known when the call was answered, and replayStore (ok, pending) while a settled payment's consumed mark waits to reach the shared store.",
+      "Site: the navigation puts live, status and `llms.txt` in the menus.",
+      "Operations: `/api/gateway-status` reports lateSettlements (ok, near_capacity, full, unresolved) for settlements whose outcome was not known when the call was answered, and replayStore (ok, pending) while a settled payment's consumed mark waits to reach the shared store.",
       "Operations: an operator closes an unresolved late settlement as booked owed, paid (with its refund transaction) or dismissed, and each resolution is recorded before the entry is dropped; unresolved entries are read on chain again every 6 hours and close once the chain answers.",
       "Operations: a Tempo pull transaction that lands after its 402 is booked as owed even past the per-process watch bound or across a restart: every watch is on record, and a one-minute sweep reads any the process did not finish.",
-      "Operations: Tempo subscription gas sponsorship has a rolling 24 h ceiling on transactions and fees, with a fifth of each held for renewals; past it a send is refused before broadcast, and /api/gateway-status reads subscriptionFeePayer.ceiling=reached.",
+      "Operations: Tempo subscription gas sponsorship has a rolling 24 h ceiling on transactions and fees, with a fifth of each held for renewals; past it a send is refused before broadcast, and `/api/gateway-status` reads subscriptionFeePayer.ceiling=reached.",
       "Privacy: the shared record that an address paid recently is keyed by a keyed hash of the address, never the address or a plain hash of it, and expires within the hour; /privacy names it.",
       "Privacy: /privacy says a candidate seller may receive a request's inputs unpaid before it is paid, sometimes more than once.",
-      "Privacy: /privacy and /.well-known/x402 name the Tempo pull credential kept, with its route, amount and payer, until its late-landing check ends (at most 24 hours while the chain cannot be read).",
+      "Privacy: /privacy and `/.well-known/x402` name the Tempo pull credential kept, with its route, amount and payer, until its late-landing check ends (at most 24 hours while the chain cannot be read).",
       "Privacy: /terms says an x402 payment on an EVM chain, or a Tempo transaction, that lands on chain after an error answer is recorded as owed and repaid, and that a repayment is checked against the published sanctions lists first.",
     ],
   },
@@ -3022,8 +3875,8 @@ const ENTRIES = [
       "Tools: image-ocr answers 422 for a body that is not an image it reads (a PDF, a webpage, an SVG), naming what it got and the formats it reads (PNG, JPEG, GIF, BMP, TIFF, WebP, PNM), and 422 for an image that does not decode or whose header does not give its size, where it answered 500 \"OCR failed: unknown\". An image over 64 megapixels or 32,767 pixels a side is a 422 (image-too-large) before it is decoded, naming maxMegapixels, maxSide, the image's width, height and megapixels, the longest side to downscale to (downscaleToLongestSide, also in fix) and a howToCall with a note to resend the image downscaled. One image over 16 megapixels is read at a time; another waits up to 15 s, then answers 503 (large-image-busy) with Retry-After.",
       "Tools: a tool that fetches a URL answers a source host that times out or refuses the connection with a 504 carrying attribution \"upstream\" and the hint source-timeout or source-unreachable, so a caller can retry later or pick another host.",
       "Gateway: a metered model id written with a hyphenated version (v4-1 for v4.1) is served as the dotted id when that exact id is on the upstream's live list; any other unknown part is still refused. The unknown-model 400 carries suggestions (the closest served ids, at most three) and a howToCall that retries with the first.",
-      "Gateway: the metered routes take 200k input chars on every model and more on a model with a larger context window (three chars per window token, up to 1,000,000), each request still quoted from its own body. An input over the cap is refused with maxInputChars, inputChars, a trim-input hint and models whose window takes it, before payment on /v1/metered/chat/completions.",
-      "Operations: a /v1/metered/chat/completions input refusal answered before payment is logged and counted like a handler 400, marked pre-payment.",
+      "Gateway: the metered routes take 200k input chars on every model and more on a model with a larger context window (three chars per window token, up to 1,000,000), each request still quoted from its own body. An input over the cap is refused with maxInputChars, inputChars, a trim-input hint and models whose window takes it, before payment on `/v1/metered/chat/completions`.",
+      "Operations: a `/v1/metered/chat/completions` input refusal answered before payment is logged and counted like a handler 400, marked pre-payment.",
     ],
   },
   {
@@ -3047,7 +3900,7 @@ const ENTRIES = [
       "Packages: the MCP server redacts its configured keys from every result, error and log line; the OpenClaw proxy removes its credits key from error logs and error answers, and its doctor no longer prints it.",
       "Packages: Tollbooth grants a charged request only when its payment middleware took a payment; a charged request whose method the middleware does not price is answered with a 402, so price every method served (agent402-tollbooth 0.11.0).",
       "Operations: the heartbeat opens one issue when a repository security advisory waits in triage for more than a day; the issue names no advisory.",
-      "Agents: a call to a retired tool through catalog.call names its retirement date and replacement, as the HTTP route's 410 does.",
+      "Agents: a call to a retired tool through `catalog.call` names its retirement date and replacement, as the HTTP route's 410 does.",
       "Operations: retired-route answers are counted by coarse source (client family, referring host, payment rail, HTTP or MCP), with no address, wallet or full user agent kept.",
       "Operations: the EVM wallet alarm also opens when an enabled chain's balance cannot be read for an hour, and the status probe pages on it.",
     ],
@@ -3092,7 +3945,7 @@ const ENTRIES = [
     title: "Robinhood facilitator order, public-index disclosure, job buys",
     items: [
       "Payments: on Robinhood Chain the server settles through the first listed facilitator whose /supported confirms exact at boot, so a primary that does not answer then leaves the rail on the next one; a listed facilitator's refusal that is not about the buyer's payment moves to the next listed facilitator before our own relayer, and a refusal about the payment itself is never retried.",
-      "Privacy: when the facilitator that settles Robinhood Chain publishes settlements on a public index, the privacy page names it and what it publishes, the terms, /.well-known/x402, llms.txt and the Robinhood page point there, and the pages print the date it began.",
+      "Privacy: when the facilitator that settles Robinhood Chain publishes settlements on a public index, the privacy page names it and what it publishes, the terms, `/.well-known/x402`, `llms.txt` and the Robinhood page point there, and the pages print the date it began.",
       "Operations: the operator view of first-call grants counts refusals of wallets that never paid by reason and route, apart from returning buyers, so a route a newcomer wanted shows up by name.",
       "Operations: every Playwright install in CI goes through the bounded apt helper, and a guard fails any workflow step that runs apt directly.",
       "Operations: the listing pass and the other catalog buy scripts send Prefer: respond-async to slow routes and follow the job to its answer; a failed job counts as a failed buy, and records keep a job's state, never its link.",
@@ -3103,19 +3956,19 @@ const ENTRIES = [
     title: "Payment libraries on x402 2.30, a wider unproven lane, one spend workflow",
     items: [
       "Payments: the x402 libraries are 2.30.0 and mppx 0.17.1. A money or identity check that runs before verify or settle and fails refuses the payment with a 402 and charges nothing; a Tempo charge whose broadcast is rejected as a replay recovers its receipt instead of answering a new 402.",
-      "Router: on Base an unproven seller is tried up to $0.05 a call (was $0.01), only after every proven candidate, paid at its own live 402's payTo, with at most $0.25 a day per seller and $5 a day across all unproven sellers.",
+      "Router: on Base an unproven seller is tried at a higher per-call ceiling, paid at its own live 402's payTo, under a daily cap per seller and one across all unproven sellers.",
       "Router: the unproven lane's terms name only the daily caps that are switched on, and the seller-trust and seller-dossier examples show the lane as the tool answers on a default host.",
       "Tools: linkedin-article takes images only from fast-tier links its resizer can read; the fast tier still serves WebP to buyers.",
       "Router: the per-seller unproven cap keys a path-scoped seller on its origin plus prefix, so tenants on one host keep their own day; each cap window keeps a running sum, rebuilt from the window when invalid and at least daily, so an older build during a deploy overlap cannot drift the cap.",
       "Monitoring: the heartbeat signs its paywall read, and the status Worker pages \"Paywall not observed\" after three unobserved runs.",
       "Security: a standing red-team suite runs in CI against the MCP connector, the seller judge, decide, the fetch guard, the router's payer and report prose. MCP refusals quote an echoed name as data, and the listing and judge screens read markup-split, lookalike and tool-abuse wordings of the same text.",
       "Router: route-execute is graded step by step in CI: 56 fixed tasks run the real paid server, resolver and payer against stub sellers and check every step from the candidate set to the receipt. The unproven lane reads the same verdict as the public label, at the seller's live payTo, so a seller paid at a shared settlement wallet is not tried there.",
-      "Security: in FREE_MODE identity-bound routes take no wallet identity from an unverified payment header (memory uses its demo namespace, the others answer 400); TRUST_PROXY_HOPS defaults to 0 when unset, with a boot warning; MCP prompt arguments are quoted as data, bounded and stripped of hidden characters; a paid server answers a job created by a FREE_MODE server as not found.",
-      "Upgrade note: TRUST_PROXY_HOPS unset now reads 0 (it read 1), and an explicit 0, which used to read as 1, is honored: set TRUST_PROXY_HOPS=1 behind one edge proxy. With no hop trusted, the server warns once when a loopback or private peer sends X-Forwarded-For. Without it, every visitor behind the proxy reads as the proxy's one address and shares its rate limits.",
+      "Security: in `FREE_MODE` identity-bound routes take no wallet identity from an unverified payment header (memory uses its demo namespace, the others answer 400); `TRUST_PROXY_HOPS` defaults to 0 when unset, with a boot warning; MCP prompt arguments are quoted as data, bounded and stripped of hidden characters; a paid server answers a job created by a `FREE_MODE` server as not found.",
+      "Upgrade note: `TRUST_PROXY_HOPS` unset now reads 0 (it read 1), and an explicit 0, which used to read as 1, is honored: set `TRUST_PROXY_HOPS`=1 behind one edge proxy. With no hop trusted, the server warns once when a loopback or private peer sends X-Forwarded-For. Without it, every visitor behind the proxy reads as the proxy's one address and shares its rate limits.",
       "Limits: the unpaid price-check budget counts per client address (an IPv6 /64 as one) whatever the User-Agent; a named indexer or search crawler reads against ten times the budget on its address, each User-Agent on Cloudflare's shared Worker address gets its own budget under a ceiling for the address, and only our signed probes are exempt.",
       "Index: a failed paywall check is re-run after 24 hours and when a seller registers again, and the check skips a templated route.",
-      "Gateway: /v1/images/fast now falls over to Recraft V4.1 Flash (WebP) and /v1/images/generations to MAI-Image-2.6 Flash (PNG), ahead of GPT-5 Image Mini's upstream expiry; the former id is still accepted in model. The live model guard checks every image, video and speech link's upstream expiration date.",
-      "Speech: /v1/audio/speech and the /api/tts backups move from MAI-Voice-2 and MAI-Voice-2-Flash (upstream expiry 2026-12-31) to MAI-Voice-2.1 and MAI-Voice-2.1-Flash, with a distinct English voice per voice name; the former model and voice ids are still accepted.",
+      "Gateway: `/v1/images/fast` now falls over to Recraft V4.1 Flash (WebP) and `/v1/images/generations` to MAI-Image-2.6 Flash (PNG), ahead of GPT-5 Image Mini's upstream expiry; the former id is still accepted in model. The live model guard checks every image, video and speech link's upstream expiration date.",
+      "Speech: `/v1/audio/speech` and the `/api/tts` backups move from MAI-Voice-2 and MAI-Voice-2-Flash (upstream expiry 2026-12-31) to MAI-Voice-2.1 and MAI-Voice-2.1-Flash, with a distinct English voice per voice name; the former model and voice ids are still accepted.",
       "Pages: operator pages tell search engines not to index them, and the sitemap lists only pages that are their own canonical.",
       "Pages: structured data names one site entity, Agent402, part of Havok Holdings LLC, as every page's author and publisher.",
       "Pages: report, skill, blog, guide, docs, category and marketplace pages show a breadcrumb trail that matches their structured data, and seeded SEC report pages carry the date of the newest filing they show.",
@@ -3129,7 +3982,7 @@ const ENTRIES = [
     title: "Audio-only decoding, refused redirects answer 400, documented gateway fields",
     items: [
       "Index: the index keeps at most 5000 tools per seller, described tools first, and shows the listed count beside it.",
-      "Index: a seller listing that cannot be read is dropped alone; every other seller still routes, and /api/gateway-status gains containedTurns and brokenListings.",
+      "Index: a seller listing that cannot be read is dropped alone; every other seller still routes, and `/api/gateway-status` gains containedTurns and brokenListings.",
       "Gateway: on the Messages wire, citation text counts against the tier's input cap.",
       "Tools: media-info, audio-convert and audio-normalize decode audio streams only. media-info still lists every stream: a video, image or subtitle stream is read from the container headers and carries decoded: false, with null for a resolution only its decoder would know. A file with no audio stream converts to nothing and answers 422, as before.",
       "Tools: render and screenshot answer 400 (not charged) when the page's navigation is redirected to a host the browser may not load, instead of rendering the refusal as the page.",
@@ -3148,7 +4001,7 @@ const ENTRIES = [
     title: "Office files from data, shorter pages, one page per adapter",
     items: [
       "Gateway: inception/mercury-2.5 leaves the auto tier's fast band ahead of its upstream expiration on 2026-11-08, a date every model of its family carries. A call naming it is served as itself until that day, then by google/gemini-3.1-flash-lite at the tier and price of the route called, the swap named in agent402_model_substituted.",
-      "Tools: new xlsx-create, docx-create and pptx-create ($0.003 each, wallet only) turn structured data into a real Office file in one call, answered as base64 with its size, content type and filename, the same shape as the PDF tools. xlsx-create takes sheets of rows (arrays, or objects with an optional column order) with a bold, filled, frozen header row by default, optional header styling, column widths (auto-sized otherwise) and number formats; every cell is a literal value and text that starts with = + - or @ is written as text with the Text format, never a formula. docx-create takes a title and markdown (headings, emphasis, lists, task lists, tables, code blocks, quotes, rules, links). pptx-create takes slides with a title, bullets in up to five levels, an optional table and speaker notes, plus an optional title slide.",
+      "Tools: new xlsx-create, docx-create and pptx-create ($0.003 each, wallet only) turn structured data into a real Office file in one call, answered as base64 with its size, content type and filename, the same shape as the PDF tools. xlsx-create takes sheets of rows (arrays, or objects with an optional column order) with a bold, filled, frozen header row by default, optional header styling, column widths (auto-sized otherwise) and number formats; every cell is a literal value and text that starts with `=`, `+`, `-` or `@` is written as text with the Text format, never a formula. docx-create takes a title and markdown (headings, emphasis, lists, task lists, tables, code blocks, quotes, rules, links). pptx-create takes slides with a title, bullets in up to five levels, an optional table and speaker notes, plus an optional title slide.",
       "Tools: the Office builders fetch nothing: a link is written as a hyperlink and an image as its alt text linked to its address. Each call is bounded (sheets, rows, cells, slides, bullets, table sizes and table cells, 100,000 characters of text in a request body of up to 2 MB, an 8 MB file): an input cap answers 400 naming it, the file size cap and the build deadline answer 422, and the file is built in a worker thread.",
       "Surfaces: the agent hosts guide adds Agent402 to a Paperclip company as a custom MCP server, with the free proof-of-work tools, how paid tools answer on the connector, and the per-action Allowed, Ask first and Off settings.",
       "Surfaces: the home page is five blocks: the hero with the live payments panel, the agents and people doors (the free tier in two lines, Decide as a table row), three short claims with one row of chain marks, a two-line seller block, and four questions. The seven full claims and the comparison table moved to /docs#why (/why and /compare redirect there); the seller board lives on /leaderboard, the demand ranking on /tools/bestsellers and the proof-of-work demo on /playground, each linked from the page.",
@@ -3160,30 +4013,30 @@ const ENTRIES = [
     date: "2026-11-03",
     title: "Replay claims at a deploy, pending settles explained, sweeps follow jobs",
     items: [
-      "Payments: while another container may be serving (more than one replica configured, the first 120 seconds after a container starts serving, set by DEPLOY_OVERLAP_SECONDS, or a drain), a paid call on any route answers 503 with Retry-After when the shared payment store does not answer, before any payment is verified or settled. A lone container past that window serves fast routes on its own claim, so a store outage does not stop sales; a long-running route needs the shared store as before.",
+      "Payments: while another container may be serving (more than one replica configured, the first 120 seconds after a container starts serving, set by `DEPLOY_OVERLAP_SECONDS`, or a drain), a paid call on any route answers 503 with Retry-After when the shared payment store does not answer, before any payment is verified or settled. A lone container past that window serves fast routes on its own claim, so a store outage does not stop sales; a long-running route needs the shared store as before.",
       "Payments: a re-sent x402 payment is matched by its network, signed payer and nonce, so two wallets or two networks signing the same nonce are two payments; marks an earlier build wrote are still honored across a deploy.",
-      "Payments: a settle fallback that answers pending with a transaction is read on chain like the primary's, and the call is served once the transfer to us is proven. When no noted transaction is confirmed in time, the 402 says so: reason settlement-unconfirmed, retry watch-transaction, the network and the transactions to watch, and that a transfer which still lands is booked as owed and repaid after on-chain proof. Listed on /x402-test; the no-receipt exception on /agents.md, /llms-full.txt and the guides names this case beside a timed-out settle and a disconnect during settle.",
+      "Payments: a settle fallback that answers pending with a transaction is read on chain like the primary's, and the call is served once the transfer to us is proven. When no noted transaction is confirmed in time, the 402 says so: reason settlement-unconfirmed, retry watch-transaction, the network and the transactions to watch, and that a transfer which still lands is booked as owed and repaid after on-chain proof. Listed on `/x402-test`; the no-receipt exception on /agents.md, /llms-full.txt and the guides names this case beside a timed-out settle and a disconnect during settle.",
       "Payments: a buyer whose connection closes while its settlement is already in flight spends no hang-up forgiveness budget: the log reads SETTLE UNCONFIRMED (a late transfer is booked as owed) in place of NOT CHARGED, and SETTLE WITHHELD when no settlement was sent.",
       "Payments: a settlement sent while the buyer was connected is a settlement outcome whether or not the buyer stays: one that fails after the buyer closes counts toward the wallet's settle breaker and the composite guard like one whose buyer stayed, and one that succeeds records the sale beside the owed charge. The \"settlement sent\" mark is set where the charge leaves: a settle the authorization claim refused is never read as sent, so that hang-up spends forgiveness budget as an abandoned run and feeds the breaker nothing.",
       "Payments: the Tempo gate and the card gate require the shared replay claim on the same rule as the x402 dispatcher: on a long-running route always, and on every route while another container may be serving (more than one replica, a deploy's overlap window, a drain). With the shared store configured but unreachable, a Tempo pull or push credential or a card credential is refused 503 with Retry-After before the handler runs, before a push transfer is claimed and before a card is captured; past the window a lone container serves on its per-process claim.",
-      "Payments: a settled payment's consumed mark in the replay guard keeps the guard's default hold (one hour). Only a grant that was not settled (a hang-up the forgiveness budget forgave) is held to the authorization's own validBefore plus a margin, since that authorization is still live on chain. The privacy page and the readsOnly list under payment.dataHandling on /.well-known/x402 name the mark (a digest of the payment's network, signed payer and nonce) and the same hold.",
+      "Payments: a settled payment's consumed mark in the replay guard keeps the guard's default hold (one hour). Only a grant that was not settled (a hang-up the forgiveness budget forgave) is held to the authorization's own validBefore plus a margin, since that authorization is still live on chain. The privacy page and the readsOnly list under payment.dataHandling on `/.well-known/x402` name the mark (a digest of the payment's network, signed payer and nonce) and the same hold.",
       "Tools: onchain-sql is $0.040 a call (was $0.020), and a call sends the query service at most 3 queries: the query itself and up to 2 recovery runs (the row-size measure, then the filtered run or a small re-run). A call that reaches the cap without an answer is the uncharged 422 with hint narrow-query; the original query is never resent, and small rows served from the re-run are marked truncated with a note naming the cap. The onchain-analyst pack follows the tool's price.",
       "Tools: an upstream read that would start with under 5 ms of its budget is refused as the budget's deadline before any request leaves, instead of leaving with a cap too small to use.",
-      "Surfaces: a seller's own rows on /api/index?seller= carry the same executeVia fields as route rows (callable now, its lane, or when it becomes eligible). html-frames' published example fits its 402 whole, and a paid sweep that meets an example the 402 shortened replays the full one from /openapi.json instead of the placeholder.",
+      "Surfaces: a seller's own rows on `/api/index?seller=` carry the same executeVia fields as route rows (callable now, its lane, or when it becomes eligible). html-frames' published example fits its 402 whole, and a paid sweep that meets an example the 402 shortened replays the full one from `/openapi.json` instead of the placeholder.",
       "Operations: the Bazaar keep-alive sweep follows a slow route to its settlement: a route that refuses a synchronous paid call is called again with Prefer: respond-async and its job polled at the Retry-After it names until it succeeds or fails; a failed job's status and body are read from its error, and it is never retried as a second paid job. The deploy job validates the new build's flagship Bazaar listings after the deploy is verified, keyless, up to three runs a minute apart: a clean run passes, an INVALID run with no clean run fails the job, and three unreadable runs warn.",
       "Operations: every shared-store wait (the hang-up ticket, the per-payer spend reserve, journals, idempotency, the first-call store, the shared market-data and geocoding reads, the cache, the database ping, lease release, the shared limiters) counts loop time, so an answer that landed while the loop was held is read before the deadline expires instead of being booked as a store that did not answer.",
-      "Operations: the revenue snapshot's boot warm-ups (a scan of every rail over public chain RPCs) are off under X402_INDEX_CRAWL=off, X402_SYNC_ON_START=false or REVENUE_WARMUP=off; before, two of them ran on every boot that configured a wallet, test boots included.",
+      "Operations: the revenue snapshot's boot warm-ups (a scan of every rail over public chain RPCs) are off under `X402_INDEX_CRAWL`=off, `X402_SYNC_ON_START`=false or `REVENUE_WARMUP`=off; before, two of them ran on every boot that configured a wallet, test boots included.",
     ],
   },
   {
     date: "2026-11-02",
     title: "Agent front door",
     items: [
-      "Surfaces: /llms.txt (after its title, summary, base URL and full-text link), /agents.md and the MCP server.describe answer open with the same three-line front door: the first call (web.search, with web.answer beside it) at its catalog price; access with no account or API key, led by the proof-of-work tools that run free with no wallet (counted from the catalog, listed at /api/pow), then pay per call in the stablecoins and over the wires this server offers (named from its live configuration); and when to use the service and when not to, linked to /agents.md. server.describe's startHere.firstJob opens with the same first call. With FRONT_DOOR_402=on, the unpaid 402 body also carries the access line and the /agents.md link (off by default). Rails and wire detail follow unchanged.",
-      "Surfaces: new /agents.md (text/markdown, free): the front door, then \"When a call fails\" (four recovery lines, each scoped to where it holds), then how to connect, pay and find more tools. Linked from /llms.txt, listed in the sitemap and robots.txt.",
-      "Surfaces: the OpenAPI info description and the /.well-known/x402 summary lead with what the first call returns for its price.",
+      "Surfaces: `/llms.txt` (after its title, summary, base URL and full-text link), /agents.md and the MCP `server.describe` answer open with the same three-line front door: the first call (`web.search`, with `web.answer` beside it) at its catalog price; access with no account or API key, led by the proof-of-work tools that run free with no wallet (counted from the catalog, listed at `/api/pow`), then pay per call in the stablecoins and over the wires this server offers (named from its live configuration); and when to use the service and when not to, linked to /agents.md. server.describe's startHere.firstJob opens with the same first call. With `FRONT_DOOR_402`=on, the unpaid 402 body also carries the access line and the /agents.md link (off by default). Rails and wire detail follow unchanged.",
+      "Surfaces: new /agents.md (text/markdown, free): the front door, then \"When a call fails\" (four recovery lines, each scoped to where it holds), then how to connect, pay and find more tools. Linked from `/llms.txt`, listed in the sitemap and `robots.txt`.",
+      "Surfaces: the OpenAPI info description and the `/.well-known/x402` summary lead with what the first call returns for its price.",
       "Discovery: the Bazaar listings of web search, web answer, news search and browser render say what one call returns; the search and news sample outputs show two results with a matching count.",
-      "Tools: when shareable answers are enabled (ANSWER_SHARE=on, off by default), web.answer takes share=true (same price): the answer also carries share: { url, cardUrl, expiresAt }, a public page of the question, the answer and its cited sources with a 1200x630 preview card, written only once the call settles and kept 30 days (then 410 expired for 90 days; the operator can remove a page, 410 removed). The question is labeled as the caller's; the record is at /answers/<id>.json. The page is not indexed; /privacy describes what it keeps.",
+      "Tools: when shareable answers are enabled (`ANSWER_SHARE`=on, off by default), `web.answer` takes share=true (same price): the answer also carries share: { url, cardUrl, expiresAt }, a public page of the question, the answer and its cited sources with a 1200x630 preview card, written only once the call settles and kept 30 days (then 410 expired for 90 days; the operator can remove a page, 410 removed). The question is labeled as the caller's; the record is at /answers/<id>.json. The page is not indexed; /privacy describes what it keeps.",
       "Payments: a Solana payment refused because the paying wallet has no USDC account or less USDC than the price now says so (reason no-token-account or insufficient-funds, retry fund-wallet, Retry-After 300) and asks for the wallet to be funded or another listed network, instead of asking for a fresh signature. A wallet refused this way three times in ten minutes gets the same answer without a new check until its Retry-After passes.",
     ],
   },
@@ -3200,7 +4053,7 @@ const ENTRIES = [
     items: [
       "Router: route-execute moves on to the next Tempo seller when a seller fails before any payment left, as it does on every other chain; each seller is paid with its own freshly signed credential.",
       "Router: a Tempo seller's error after payment is reported as \"it may have been charged\", unless the chain shows the payment was never taken, which is read only when the caller's answer window outlasts the payment's expiry.",
-      "Router: an MPP seller whose own llms.txt example takes a list (for example urls: [...]) receives a single url, query or id in that shape; the receipt's paramsAdapted names the rename. An ambiguous case is sent as written, and a seller with a published input schema is unchanged.",
+      "Router: an MPP seller whose own `llms.txt` example takes a list (for example urls: [...]) receives a single url, query or id in that shape; the receipt's paramsAdapted names the rename. An ambiguous case is sent as written, and a seller with a published input schema is unchanged.",
       "Payments: the CDP facilitator's auth headers are built by the server itself, so a self-hosted server no longer installs @coinbase/x402; the same CDP key variables apply.",
       "Surfaces: /revenue's MPP table shows each rail's last settlement by date, marked \"ours\" when it was our own, as the x402 table does.",
     ],
@@ -3212,11 +4065,11 @@ const ENTRIES = [
       "Gateway: the pro tier serves openai/gpt-6.1-terra (and its -pro twin) and moonshotai/kimi-k3.1-pro, both with a 1M-token context and tools.",
       "Gateway: gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro are served as themselves until 2026-12-11, then by their named gpt-5.6 successors at the tier and price of the route called, the swap named in agent402_model_substituted.",
       "Gateway: gpt-5-codex and gpt-5-chat-latest, shut down upstream, are served on the premium and metered tiers by gpt-5.6-sol, the swap named.",
-      "Gateway: the metered tier's default model is Claude Haiku 5.5. A call that names no model but sends temperature, top_p, top_k, an assistant prefill or a fixed reasoning budget is served by Claude Haiku 4.5 instead of a 400; /v1/models and the route descriptions name both.",
+      "Gateway: the metered tier's default model is Claude Haiku 5.5. A call that names no model but sends temperature, top_p, top_k, an assistant prefill or a fixed reasoning budget is served by Claude Haiku 4.5 instead of a 400; `/v1/models` and the route descriptions name both.",
       "Gateway: the base tier falls back to gpt-6-luna, then deepseek-chat, when the requested model has no available host, as the nano tier does.",
       "Judgment routes run Jev 1.14.0.",
-      "Surfaces: server.describe, llms.txt and the README offer the hosted connector at https://agent402.tools/mcp in place of an add-server form that has closed.",
-      "Packages: agent402-mcp 0.13.27 carries the same server.describe install text, and every install pin names it.",
+      "Surfaces: `server.describe`, `llms.txt` and the README offer the hosted connector at https://agent402.tools/mcp in place of an add-server form that has closed.",
+      "Packages: agent402-mcp 0.13.27 carries the same `server.describe` install text, and every install pin names it.",
       "Tools: exa-search accepts type \"lite\": the fastest search, served from cached pages, with every filter the tool takes. Its published example runs it.",
       "Facilitator: on pubnet an RPC already on version 30 is tried first, ahead of the Protocol 30 vote, and startup logs each RPC's version with a warning for one below protocol 30.",
     ],
@@ -3236,7 +4089,7 @@ const ENTRIES = [
     items: [
       "Surfaces: an open /revenue page reads its figures again every minute while the tab is visible (the headline and the rail and MPP tables; the chart every fifth minute), for the same date range (a preset range moves with the day). A failed read keeps what is shown.",
       "Surfaces: /revenue's timestamp line says when the payment figures were last read from the chains (every 5 minutes) apart from the rail status scan behind the Status column (every 4 hours).",
-      "Packages: agent402-mcp 0.13.25 accepts every rail by name in AGENT402_NETWORKS (monad, celo, avalanche, sei, optimism, stellar and algorand joined base, polygon, arbitrum, robinhood, arc and solana); a raw CAIP-2 id still works.",
+      "Packages: agent402-mcp 0.13.25 accepts every rail by name in `AGENT402_NETWORKS` (monad, celo, avalanche, sei, optimism, stellar and algorand joined base, polygon, arbitrum, robinhood, arc and solana); a raw CAIP-2 id still works.",
       "Tools: dex-pair, dex-pool and dex-quote answer on a deployment without a provider key, reading public nodes the way evm-rpc does.",
       "Payments: on Algorand the route-execute tiers settle to the router's own spending wallet, as they do on Base. Every other route on Algorand settles to the treasury as before.",
     ],
@@ -3245,17 +4098,17 @@ const ENTRIES = [
     date: "2026-10-29",
     title: "The metered gateway leads, speech quoted from the text, each sale's arrival path",
     items: [
-      "Surfaces: the metered gateway (/v1/metered/chat/completions and its Messages and Responses twins) is the default way to call a model on /llms.txt, the openapi guidance, SKILL.md, the connector's server.describe and payment.info, the home page, the FAQ, the x402 guide, the README and the wiki: the 402 quotes the request from its body (the input estimated from its tokens with headroom, plus max_tokens), and on x402, Tempo and credits settlement never exceeds that quote; a card payment adds the processor fee. The flat tiers stay as the predictable-price option, and a flat chat tier's unpaid 402 names its metered twin in meteredTwin.",
-      "Surfaces: a retired route's 410 carries a Sunset header with its retirement date and, when a replacement is live, a Link header with rel=\"successor-version\" naming it; the retired pairwise converters name /api/unit-convert. The JSON body is unchanged.",
-      "Surfaces: /api/revenue's cacheSeconds is the HTTP max-age it sends; refreshesEverySeconds and nextRefreshAt state the cadence of the rail scan behind it. The privacy page (dated 2026-10-29) says the sales ledger keeps how a paid call arrived.",
-      "Speech: /api/tts and /api/tts-hd are quoted per request from the length of the text, a floor plus a per-character rate rounded up to the next $0.001, so 2,000 characters costs what the flat price did; the cap stays 2,000 characters on both. The 402, Tempo and credits all read the quote, and /api/pricing, /openapi.json, the tool pages and /llms-full.txt publish the range and the formula. /api/dub keeps its cap and price; /api/tts-lite stays flat.",
-      "Speech: /api/tts and /api/tts-hd are called directly; route-execute refuses routes quoted per request, so the 402 carries the real price.",
+      "Surfaces: the metered gateway (`/v1/metered/chat/completions` and its Messages and Responses twins) is the default way to call a model on `/llms.txt`, the openapi guidance, SKILL.md, the connector's `server.describe` and `payment.info`, the home page, the FAQ, the x402 guide, the README and the wiki: the 402 quotes the request from its body (the input estimated from its tokens with headroom, plus max_tokens), and on x402, Tempo and credits settlement never exceeds that quote; a card payment adds the processor fee. The flat tiers stay as the predictable-price option, and a flat chat tier's unpaid 402 names its metered twin in meteredTwin.",
+      "Surfaces: a retired route's 410 carries a Sunset header with its retirement date and, when a replacement is live, a Link header with rel=\"successor-version\" naming it; the retired pairwise converters name `/api/unit-convert`. The JSON body is unchanged.",
+      "Surfaces: `/api/revenue`'s cacheSeconds is the HTTP max-age it sends; refreshesEverySeconds and nextRefreshAt state the cadence of the rail scan behind it. The privacy page (dated 2026-10-29) says the sales ledger keeps how a paid call arrived.",
+      "Speech: `/api/tts` and `/api/tts-hd` are quoted per request from the length of the text, a floor plus a per-character rate rounded up to the next $0.001, so 2,000 characters costs what the flat price did; the cap stays 2,000 characters on both. The 402, Tempo and credits all read the quote, and `/api/pricing`, `/openapi.json`, the tool pages and /llms-full.txt publish the range and the formula. `/api/dub` keeps its cap and price; `/api/tts-lite` stays flat.",
+      "Speech: `/api/tts` and `/api/tts-hd` are called directly; route-execute refuses routes quoted per request, so the 402 carries the real price.",
       "Packages: agent402-client 0.8.21 takes a userAgent option (a calling package's own product token, sent before the client's). agent402-mcp 0.13.24, agent402-agentkit 0.1.10, agent402-ai-sdk 0.2.12, agent402-anthropic-tools 0.1.13, elizaos-plugin-agent402 0.2.10, agent402-google-adk 0.1.12, agent402-langchain 0.2.12, agent402-llamaindex 0.1.13, agent402-openai-agents 0.1.13, agent402-openai-tools 0.1.13, agent402-strands 0.1.13 and agent402-langchain 0.1.6 on PyPI name themselves in the User-Agent of every request; the adapters that pass it require agent402-client 0.8.21 or later. agent402-openclaw 0.5.8 ships its README's metered-default wording.",
       "Packages: agent402-mcp 0.13.24 pins viem, @solana/kit and @modelcontextprotocol/sdk to exact versions, so an install resolves the signing libraries it was tested with. agent402-tollbooth 0.10.8 accepts the x402 packages from 2.0.0 up to, not including, 3. agent402-openclaw 0.5.8, agent402-agentkit 0.1.10 and elizaos-plugin-agent402 0.2.10 cap each optional peer below its next major (the x402 packages and viem below 3, @coinbase/agentkit below 1, zod below 5); agent402-ai-sdk 0.2.12 caps ai below 8 and agent402-llamaindex 0.1.13 caps llamaindex below 1.",
       "Operations: each sale records the path it arrived on (the hosted connector's loopback, one of our client packages by its User-Agent product token, or HTTP; earlier rows read unknown). The operator sales and tool-failure views group by that path, and an operator cohort view lists wallets past a per-day distinct-tool or per-hour call threshold beside a daily series without them. Public figures are unchanged. An operator test wallet that pays the Gateway batched route is booked as our own traffic.",
-      "Operations: a catalog call served on the free proof-of-work or trial tier that ends in a 5xx counts on its own lane of the operator tool-failure view, beside a per-rail breakdown; the toolFailures word on /api/gateway-status reads paying buyers' outcomes, and free outcomes only when a tool fails nearly every free call.",
+      "Operations: a catalog call served on the free proof-of-work or trial tier that ends in a 5xx counts on its own lane of the operator tool-failure view, beside a per-rail breakdown; the toolFailures word on `/api/gateway-status` reads paying buyers' outcomes, and free outcomes only when a tool fails nearly every free call.",
       "Limits: a request body nested more than 64 levels deep answers 400; a compressed request body (any Content-Encoding) on the large-upload routes answers 415; a large upload while this host's in-flight upload budget, or one address's share of it, is full answers 503 with Retry-After; repeated unpaid large bodies from one address to a quoted route answer 429; a PDF whose streams decode past the processing limits answers 422, and a PDF call while the PDF workers and their queue are full answers 503 with Retry-After; base58 text is capped at 4,096 characters (400 past it). None of these is charged.",
-      "Live view: where a network holds the event stream back, the page switches to short polls of /api/poll after 8 seconds and keeps updating; its status label reads the connection, so a quiet minute on a working connection reads live.",
+      "Live view: where a network holds the event stream back, the page switches to short polls of `/api/poll` after 8 seconds and keeps updating; its status label reads the connection, so a quiet minute on a working connection reads live.",
     ],
   },
   {
@@ -3265,26 +4118,26 @@ const ENTRIES = [
       "Payments: a card report bought at checkout is generated from the Stripe webhook as well as from the success page, so a buyer who closes the tab still gets it.",
       "Payments: an async job or MCP task whose settled answer was lost is booked as a debt at the price the buyer paid on its chain (premium and floor included, or the metered amount), with the x402 settle receipt as proof.",
       "Payments: a streamed metered call paid with prepaid credits is debited at the usage its last frame reports, not at the quote held when it started.",
-      "Payments: a card report refund that could not be sent is read on the refundsOwed word of /api/gateway-status, so the status probe and the heartbeat page on it.",
+      "Payments: a card report refund that could not be sent is read on the refundsOwed word of `/api/gateway-status`, so the status probe and the heartbeat page on it.",
       "Payments: a buyer that leaves while its payment settles is charged, and a resend of the same payment voids the debt and is served the answer, and a resend after the refund was paid is refused. A hang-up forgiveness ticket is priced on the chain the verified header names.",
       "Payments: a refusal on a Tempo push payment says the transfer was claimed and a refund is owed; copy that says a refusal is not charged names x402, the rail that holds on.",
       "Payments: a credits pack refunded in full before its claim mints no key; a partial refund mints net of it; after minting, a refund takes its amount off the balance and a full refund or a dispute disables the key. A disputed subscription payment drops the subscription from the active list until the dispute is won, which also re-enables a key the dispute disabled.",
       "Payments: the unpaid-quote limiters and the gateway cache count a payment header only when it decodes to a payment on a chain this server sells on.",
       "Payments: agent402-client 0.8.20 pays the Circle Gateway batched accept on Arc and Base with the gateway option (an EIP-712 signer whose address holds a USDC deposit in Circle Gateway): the authorization is signed under the Gateway domain the accept carries, the caps hold before the signature, a pending settlement is resent with the same header, and a 402 with no batched accept falls back to the payment fetch. Off by default. A refusal for a short Gateway balance says to deposit, not to fund the wallet, and reads no wallet balance. The mechanism is on the wiki's Circle Gateway page and in the x402 guide.",
       "LLM gateway: a reasoning or thinking budget is fitted under the output cap the price covers on the chat, Messages and Responses wires, or refused with a 400 when the provider's floor leaves no room.",
-      "LLM gateway: /v1/audio/speech stops walking links once its timed-out budget is spent, and a stream the upstream dropped after its first frame ends with an SSE error frame instead of silence.",
+      "LLM gateway: `/v1/audio/speech` stops walking links once its timed-out budget is spent, and a stream the upstream dropped after its first frame ends with an SSE error frame instead of silence.",
       "LLM gateway: o4-mini is served by gpt-5.6-terra and the answer says so in agent402_model_substituted; the premium tier no longer lists it.",
       "Payments: a Solana, Stellar or Algorand x402 payer is screened against the sanctions list after its payment verifies, as an EVM payer already was; a listed signer is refused before the tool runs.",
       "Router: a Solana payer's route-execute leg runs under a time budget, as the Algorand and Tempo legs do; a resolve that used it up is refused before anything is signed.",
       "Router: purchases the router makes with our own wallets never count toward a seller's settlement proof, on every source the floor reads.",
-      "Router: /api/route serves a seller's name, homepage, description and tags through the same listing screen as the index, and our own catalog is recognized by canonical host, a redirected manifest included.",
-      "MCP connector: server.describe no longer lists the client names seen since boot; a paid call is booked once, by the route it reaches; tasks/cancel reaches a task running on another replica.",
+      "Router: `/api/route` serves a seller's name, homepage, description and tags through the same listing screen as the index, and our own catalog is recognized by canonical host, a redirected manifest included.",
+      "MCP connector: `server.describe` no longer lists the client names seen since boot; a paid call is booked once, by the route it reaches; tasks/cancel reaches a task running on another replica.",
       "MCP connector: a paid blocking call to a slow route from a client without the tasks extension is refused before any payment, with the guidance the HTTP route gives; the free-tier limit copy says the figure is shared across replicas.",
-      "Surfaces: each chain's settlement premium is published as payment.premiumUsdByNetwork on /api/pricing, in /llms.txt, in the openapi guidance and on the connector's payment.info, beside the per-chain floors.",
-      "Surfaces: Algorand mainnet is offered under its 32-character CAIP-2 id; a payment naming the older full-hash id still settles. agent402-client 0.8.20, agent402-mcp 0.13.22 and agent402-openclaw 0.5.7 read both spellings; the earlier client matches only the old id. agent402-mcp 0.13.22, elizaos-plugin-agent402 0.2.9 and agent402-agentkit 0.1.9 describe a credits key as sold or already issued, and the mcp package shows a buy link only while the service's /api/pricing says credits are on sale.",
-      "Surfaces: /health answers cross-origin requests, and a cdnOrigin word on /api/gateway-status reports whether a CDN-range peer reached the origin without its edge secret.",
-      "Surfaces: /.well-known/x402 states under payment.dataHandling that payment annotations are not read as readsAnnotationFields, which replaces readsPaymentMetadata; the privacy page names readsOnly and readsAnnotationFields.",
-      "Surfaces: the router's dispatch legend on /api/index carries settlementNetting (on or off) and its self-funded reason says it is read only while netting is on; a seller's historyLegend says a crawl outcome counts the routes found, from the manifest or from an OpenAPI, agents.json or llms.txt read.",
+      "Surfaces: each chain's settlement premium is published as payment.premiumUsdByNetwork on `/api/pricing`, in `/llms.txt`, in the openapi guidance and on the connector's `payment.info`, beside the per-chain floors.",
+      "Surfaces: Algorand mainnet is offered under its 32-character CAIP-2 id; a payment naming the older full-hash id still settles. agent402-client 0.8.20, agent402-mcp 0.13.22 and agent402-openclaw 0.5.7 read both spellings; the earlier client matches only the old id. agent402-mcp 0.13.22, elizaos-plugin-agent402 0.2.9 and agent402-agentkit 0.1.9 describe a credits key as sold or already issued, and the mcp package shows a buy link only while the service's `/api/pricing` says credits are on sale.",
+      "Surfaces: /health answers cross-origin requests, and a cdnOrigin word on `/api/gateway-status` reports whether a CDN-range peer reached the origin without its edge secret.",
+      "Surfaces: `/.well-known/x402` states under payment.dataHandling that payment annotations are not read as readsAnnotationFields, which replaces readsPaymentMetadata; the privacy page names readsOnly and readsAnnotationFields.",
+      "Surfaces: the router's dispatch legend on `/api/index` carries settlementNetting (on or off) and its self-funded reason says it is read only while netting is on; a seller's historyLegend says a crawl outcome counts the routes found, from the manifest or from an OpenAPI, `agents.json` or `llms.txt` read.",
       "Surfaces: the home page labels a seller whose name reads as a page title by its host.",
       "Surfaces: the privacy page carries a rights section for readers in the EU and the UK, and its backups wording names the state database.",
       "Operations: the operator view of a public surface reads X-Operator-Token only; an Authorization header there is a buyer's credential. An operator session is known on every operator route across containers.",
@@ -3302,7 +4155,7 @@ const ENTRIES = [
       "An unspent credits balance under $10 is refunded on request, and a refunded or disputed purchase disables only the key it issued.",
       "Unknown or malformed credits keys are counted per client and shown to the operator; a valid key is never refused because of them.",
       "Credits checkout asks for a billing address, offers a business tax ID field and requires the business-use and terms answers, which the key keeps. A buyer billed in the EU or the UK enters a VAT number, or the purchase is refunded and issues no key. Prices are the same everywhere and include North Carolina sales tax on generated speech, audio and video for a buyer billed in North Carolina by card, which each of those tools' pages states.",
-      "agent402-mcp 0.13.21 lists router.execute only with a wallet key; agent402-client 0.8.18, agent402-openclaw 0.5.6, elizaos-plugin-agent402 0.2.8 and agent402-agentkit 0.1.8 carry the updated credits wording.",
+      "agent402-mcp 0.13.21 lists `router.execute` only with a wallet key; agent402-client 0.8.18, agent402-openclaw 0.5.6, elizaos-plugin-agent402 0.2.8 and agent402-agentkit 0.1.8 carry the updated credits wording.",
     ],
   },
   {
@@ -3326,9 +4179,9 @@ const ENTRIES = [
     title: "agent402-mcp 0.13.20: clearer tool safety labels and pinned install commands",
     items: [
       "agent402-mcp 0.13.20: tools that reach the network are labeled not read-only and open-world, so hosts ask before running them; only the local describe and payment lookups are read-only.",
-      "agent402-mcp 0.13.20: router.execute and sellers.list are listed only when a wallet or credits key is set, or with AGENT402_SHOW_ROUTER=1. Calls to them still work.",
+      "agent402-mcp 0.13.20: `router.execute` and `sellers.list` are listed only when a wallet or credits key is set, or with `AGENT402_SHOW_ROUTER`=1. Calls to them still work.",
       "agent402-anthropic-tools, agent402-llamaindex, agent402-openai-tools and agent402-strands 0.1.12: the npm listings name every settlement chain, Arc included. No code change.",
-      "agent402-mcp 0.13.20 and the hosted /mcp: every listed tool description is at most 400 characters, cut at a sentence; a paid tool opens with its price. The full description stays on catalog.find.",
+      "agent402-mcp 0.13.20 and the hosted `/mcp`: every listed tool description is at most 400 characters, cut at a sentence; a paid tool opens with its price. The full description stays on `catalog.find`.",
       "agent402-mcp 0.13.20: install commands are pinned to a published version, and the startup instructions describe the tools and what they do.",
     ],
   },
@@ -3347,15 +4200,15 @@ const ENTRIES = [
       "Please upgrade to agent402-client 0.8.16, agent402-mcp 0.13.17, agent402-agentkit 0.1.7, agent402-openclaw 0.5.4, elizaos-plugin-agent402 0.2.7, agent402-langchain 0.2.11, agent402-ai-sdk 0.2.11, agent402-google-adk 0.1.11 and agent402-openai-agents 0.1.12 on npm, and agent402-langchain 0.1.5 on PyPI.",
       "Spending caps are checked against the payment that is signed, priced from the assets the package knows, so a payment over a cap is refused before it is signed, whatever amount the 402 quoted.",
       "A request that can carry a payment does not follow a redirect. The package refuses it and names where it pointed, so a signature or a credits key stays with the host you configured; if the new address is the one you meant, set it as the base URL.",
-      "A paid call to a slow route (reports, video, the premium image) now sends Prefer: respond-async for a job link, or Prefer: wait=<maxSeconds> to wait on the connection. A paid call with neither is answered 400 before any payment is taken, so a client that would hang up first is never charged for an answer it did not receive. agent402-client 0.8.16 and later is run as a job on its own, and agent402-mcp 0.13.18 with AGENT402_ASYNC=off sends Prefer: wait.",
+      "A paid call to a slow route (reports, video, the premium image) now sends Prefer: respond-async for a job link, or Prefer: wait=<maxSeconds> to wait on the connection. A paid call with neither is answered 400 before any payment is taken, so a client that would hang up first is never charged for an answer it did not receive. agent402-client 0.8.16 and later is run as a job on its own, and agent402-mcp 0.13.18 with `AGENT402_ASYNC`=off sends Prefer: wait.",
     ],
   },
   {
     date: "2026-10-21",
     title: "Slow routes say so, and jobs show their progress",
     items: [
-      "Each slow route (reports, video, the premium image) states its typical and maximum run time on its /api/pricing row and /openapi.json operation, marks its /llms.txt line, and its 402 carries X-Async-Recommended with the same advice in the JSON body. The route-execute tiers, seller-payability and the fast and pro image tiers accept Prefer: respond-async too.",
-      "GET /api/jobs/{id} keeps its status (working, completed, failed) and adds state (queued, running, succeeded, failed), with a stage (video: submitted, generating, downloading; reports: their named steps), progress from 0 to 1, an ETA and Retry-After on every state that is not final. A route that does not report its own steps shows elapsed time against its typical run, marked as an estimate. Payment still settles only on the delivered answer.",
+      "Each slow route (reports, video, the premium image) states its typical and maximum run time on its `/api/pricing` row and `/openapi.json` operation, marks its `/llms.txt` line, and its 402 carries X-Async-Recommended with the same advice in the JSON body. The route-execute tiers, seller-payability and the fast and pro image tiers accept Prefer: respond-async too.",
+      "`GET /api/jobs/{id}` keeps its status (working, completed, failed) and adds state (queued, running, succeeded, failed), with a stage (video: submitted, generating, downloading; reports: their named steps), progress from 0 to 1, an ETA and Retry-After on every state that is not final. A route that does not report its own steps shows elapsed time against its typical run, marked as an estimate. Payment still settles only on the delivered answer.",
       "On the MCP connector, every slow paid route runs as an MCP task for a client that declares the tasks extension, and tasks/get carries the same progress.",
       "Faster runs: a domain audit probes in one round instead of three, research reads its source pages at once, the professional article generates its images together, and video checks for its finished clip every 2 seconds once it is due.",
       "agent402-client 0.8.16 and agent402-mcp 0.13.17 send slow calls as jobs and collect them on their own, honoring Retry-After, with progress callbacks and MCP progress notifications.",
@@ -3365,12 +4218,12 @@ const ENTRIES = [
     date: "2026-10-20",
     title: "Dub, loop gate, email guard, page change and MCP package check",
     items: [
-      "New tool dub (POST /api/dub) translates a text into a target language and speaks the translation in one paid call, priced as the sum of the chat tier and the chosen speech tier and quoted in its 402. The audio comes back as raw bytes with the translation in the X-Dub-Translation header, or as JSON with json: true. A failed step answers an error naming the step and is not settled on x402. Model-backed.",
-      "New tool loop-gate (POST /api/loop-gate) decides whether an agent loop should continue, stop or escalate after an iteration, with the checks behind the answer and a next step. Budget and iteration limits are checked in code first, and repeats are found lexically before any model runs. Model-backed for the goal and stuck judgments.",
-      "New tool email-guard (POST /api/email-guard) reads one email the way a mail-triaging agent should before acting on it, reporting hidden text, invisible Unicode, text present in only one part, links whose text names another host, header signals and sentences phrased as instructions to an AI assistant, each with evidence and offsets. No score and no verdict. Deterministic code, no model.",
-      "New tool page-change (POST /api/page-change) tells whether a public page changed since the last look, with nothing stored on our side. It answers a fingerprint of the readable text (a selector narrows it, ignore entries drop timestamps and counters), and a line diff with a similarity score when the previous text is sent back. Deterministic code, no model.",
-      "New tool mcp-package-check (POST /api/mcp-package-check) returns the published facts about an npm package that ships an MCP server, read before running it: version and package age, maintainers, provenance, install scripts, dependency counts, deprecation and the GitHub repository the manifest names. Observations only, no score. Deterministic code, no model.",
-      "/api/tts and /api/tts-hd back up ElevenLabs with Voxtral, then Grok voice, then MAI-Voice-2 on the same speech wire, each in all six formats.",
+      "New tool dub (`POST /api/dub`) translates a text into a target language and speaks the translation in one paid call, priced as the sum of the chat tier and the chosen speech tier and quoted in its 402. The audio comes back as raw bytes with the translation in the X-Dub-Translation header, or as JSON with json: true. A failed step answers an error naming the step and is not settled on x402. Model-backed.",
+      "New tool loop-gate (`POST /api/loop-gate`) decides whether an agent loop should continue, stop or escalate after an iteration, with the checks behind the answer and a next step. Budget and iteration limits are checked in code first, and repeats are found lexically before any model runs. Model-backed for the goal and stuck judgments.",
+      "New tool email-guard (`POST /api/email-guard`) reads one email the way a mail-triaging agent should before acting on it, reporting hidden text, invisible Unicode, text present in only one part, links whose text names another host, header signals and sentences phrased as instructions to an AI assistant, each with evidence and offsets. No score and no verdict. Deterministic code, no model.",
+      "New tool page-change (`POST /api/page-change`) tells whether a public page changed since the last look, with nothing stored on our side. It answers a fingerprint of the readable text (a selector narrows it, ignore entries drop timestamps and counters), and a line diff with a similarity score when the previous text is sent back. Deterministic code, no model.",
+      "New tool mcp-package-check (`POST /api/mcp-package-check`) returns the published facts about an npm package that ships an MCP server, read before running it: version and package age, maintainers, provenance, install scripts, dependency counts, deprecation and the GitHub repository the manifest names. Observations only, no score. Deterministic code, no model.",
+      "`/api/tts` and `/api/tts-hd` back up ElevenLabs with Voxtral, then Grok voice, then MAI-Voice-2 on the same speech wire, each in all six formats.",
       "New pages: /how-to-pay walks the buyer path on every payment rail, and /speech covers the speech tools, with routes, prices and examples read from the catalog.",
       "On the MCP connector, audio from a paid call comes back as an audio block, with dub's translation kept.",
       "agent402-mcp 0.13.14 requires MCP SDK 1.32.1; the server runs follow-redirects 1.16.1 and hono 4.13.13.",
@@ -3388,17 +4241,17 @@ const ENTRIES = [
     date: "2026-10-20",
     title: "html-frames checks frames against a baseline",
     items: [
-      "html-frames (POST /api/html-frames) takes an optional compare input: baseline, an array of {t, png} stills, or baselineUrl, a public URL of a second document under the same render contract (window.renderAt(t)), fetched through the public-URL guard and rendered the same way. Each compared frame carries similarity (0 to 1, identical stills score 1) and changedRegions (bounding boxes of the differing cells on a 32x18 grid, largest first, capped and saying so). A compare by baselineUrl renders two documents and is quoted at twice the listed price in its 402; every other body is quoted at the listed price. Deterministic code, no model.",
+      "html-frames (`POST /api/html-frames`) takes an optional compare input: baseline, an array of {t, png} stills, or baselineUrl, a public URL of a second document under the same render contract (window.renderAt(t)), fetched through the public-URL guard and rendered the same way. Each compared frame carries similarity (0 to 1, identical stills score 1) and changedRegions (bounding boxes of the differing cells on a 32x18 grid, largest first, capped and saying so). A compare by baselineUrl renders two documents and is quoted at twice the listed price in its 402; every other body is quoted at the listed price. Deterministic code, no model.",
     ],
   },
   {
     date: "2026-10-19",
     title: "Page speed, HTML frames, and a video retry that collects the clip",
     items: [
-      "New tool page-speed (POST /api/page-speed) loads one public URL once in headless Chromium on a mobile or desktop viewport and reports navigation timings, LCP, FCP, CLS, total blocking time, transfer bytes, request count, the heaviest resources, render-blocking scripts and styles, and console errors. Its measurement field says it is a single lab measurement from one server location, not field data from real users. Deterministic code, no model.",
-      "New tool html-frames (POST /api/html-frames) renders a self-contained HTML document with network access refused, calls its window.renderAt(t) for each requested time, and returns a PNG per time plus a contact sheet. Loading and every renderAt share one 25 s budget. Deterministic code, no model.",
+      "New tool page-speed (`POST /api/page-speed`) loads one public URL once in headless Chromium on a mobile or desktop viewport and reports navigation timings, LCP, FCP, CLS, total blocking time, transfer bytes, request count, the heaviest resources, render-blocking scripts and styles, and console errors. Its measurement field says it is a single lab measurement from one server location, not field data from real users. Deterministic code, no model.",
+      "New tool html-frames (`POST /api/html-frames`) renders a self-contained HTML document with network access refused, calls its window.renderAt(t) for each requested time, and returns a PNG per time plus a contact sheet. Loading and every renderAt share one 25 s budget. Deterministic code, no model.",
       "When the browser pool is full, render, screenshot, page-speed and html-frames answer 503 with Retry-After.",
-      "/v1/videos/generations: a request that times out answers 504, which is not settled on x402. A wallet payer can send the same request again unchanged within 30 minutes to collect the same clip.",
+      "`/v1/videos/generations`: a request that times out answers 504, which is not settled on x402. A wallet payer can send the same request again unchanged within 30 minutes to collect the same clip.",
       "Tools whose upstream is billed per call have a daily call ceiling. Past it, a call answers 503 until 00:00 UTC, and a 503 is not settled on x402.",
       "stock-quote and stock-history read up to the last session the daily bars hold, so a read over a weekend answers instead of being refused.",
     ],
@@ -3415,8 +4268,8 @@ const ENTRIES = [
     date: "2026-10-17",
     title: "Edit an image with a prompt",
     items: [
-      "POST /v1/images/edits edits an image from a prompt and one to four PNG or JPEG reference images (JSON base64 or data: URLs, or one multipart image file, so an OpenAI images.edit() client works unchanged) and returns one JPEG of about one megapixel in the first reference's aspect ratio. Model-backed.",
-      "/v1/images/pro and /v1/images/fast gain a fast failover model and keep their 1024x1024 JPEG output.",
+      "`POST /v1/images/edits` edits an image from a prompt and one to four PNG or JPEG reference images (JSON base64 or data: URLs, or one multipart image file, so an OpenAI images.edit() client works unchanged) and returns one JPEG of about one megapixel in the first reference's aspect ratio. Model-backed.",
+      "`/v1/images/pro` and `/v1/images/fast` gain a fast failover model and keep their 1024x1024 JPEG output.",
       "crypto-news recovers within seconds when every news feed failed once: a retry fetches the feeds again instead of repeating the cached failure.",
     ],
   },
@@ -3435,11 +4288,11 @@ const ENTRIES = [
     date: "2026-10-15",
     title: "Questions about images, and search that forgives a typo",
     items: [
-      "POST /v1/judge/vision (preview) asks typed questions about up to four PNG or JPEG images: a yes or no probability, a choice, a score, or a box that says where something is, as edges from 0 to 1. Name each image and refer to it as `name` in a question. Built on Jev features its maker labels experimental, and model-backed.",
-      "POST /v1/judge/locate (preview) finds up to four things in one image: each comes back with whether it is there and its box. A box is always returned, so found reads false when the model judges the thing absent.",
-      "POST /v1/judge/long (preview) runs /v1/judge's questions over a document of up to about 262k tokens in one call.",
-      "On /v1/judge, jev-latest is the Jev version we have tested, and every answer names the version that served it; jev-preview reaches the newer release.",
-      "/api/find corrects a one-letter slip in a long word and says what it corrected in `corrected`, and when no tool does the task, the nearest matches it still returns are marked `weak`.",
+      "`POST /v1/judge/vision` (preview) asks typed questions about up to four PNG or JPEG images: a yes or no probability, a choice, a score, or a box that says where something is, as edges from 0 to 1. Name each image and refer to it as `name` in a question. Built on Jev features its maker labels experimental, and model-backed.",
+      "`POST /v1/judge/locate` (preview) finds up to four things in one image: each comes back with whether it is there and its box. A box is always returned, so found reads false when the model judges the thing absent.",
+      "`POST /v1/judge/long` (preview) runs `/v1/judge`'s questions over a document of up to about 262k tokens in one call.",
+      "On `/v1/judge`, jev-latest is the Jev version we have tested, and every answer names the version that served it; jev-preview reaches the newer release.",
+      "`/api/find` corrects a one-letter slip in a long word and says what it corrected in `corrected`, and when no tool does the task, the nearest matches it still returns are marked `weak`.",
       "Receipts, usage, attestations, feedback, refund lookups, monitor links and Decide quotes read the same record whichever server instance answers.",
       "Site pages were checked and fixed for color contrast, form labels, link styling and keyboard access to scrolling code and tables.",
     ],
@@ -3449,7 +4302,7 @@ const ENTRIES = [
     title: "A complete sanctions list, and steadier search under load",
     items: [
       "sanctions-wallet now reads OFAC's full SDN XML export. Since it launched on 2026-09-12 it read the CSV export, which cuts long entries short: it saw about half of the published digital currency addresses, and some Tron, Dogecoin and other case-sensitive addresses were stored in the wrong case. An address in either group could have been answered as not listed. Every published address is now matched exactly as listed.",
-      "Search and routing (/api/find, /api/route and the MCP catalog tools) bound every uncached search with a deadline and recover on their own if one stalls; under load they answer 503 with Retry-After instead of hanging.",
+      "Search and routing (`/api/find`, `/api/route` and the MCP catalog tools) bound every uncached search with a deadline and recover on their own if one stalls; under load they answer 503 with Retry-After instead of hanging.",
       "Every published npm package retries a discovery read that answers 503 with a retry delay, a few times and briefly, and never repeats a paid call.",
       "Data tools that wait on an outside service answer 503 naming the service and the step when it does not answer in time, and nothing is charged.",
       "Transcription with diarize:true adds language_confidence, the model's 0 to 1 confidence in the language it detected. Speech requests, and transcription with diarize:true, route only to model providers that do not collect the data, and to zero-data-retention endpoints wherever every endpoint of the model offers it.",
@@ -3460,26 +4313,26 @@ const ENTRIES = [
     date: "2026-10-09",
     title: "A third model behind every judgment",
     items: [
-      "/v1/judge adds microsoft-decision-1 as a backend. The default order is now jev-latest, then microsoft-decision-1, then gpt-6-luna; name any one first with model. The answer names the model that served, and fallbackFrom when the first was unavailable.",
+      "`/v1/judge` adds microsoft-decision-1 as a backend. The default order is now jev-latest, then microsoft-decision-1, then gpt-6-luna; name any one first with model. The answer names the model that served, and fallbackFrom when the first was unavailable.",
     ],
   },
   {
     date: "2026-10-08",
     title: "Collect slow reports later, and richer free SEC pages",
     items: [
-      "A paid call to a slow route (reports, video, the premium image, decide execute) can send Prefer: respond-async: it answers 202 with a job link at once, and GET /api/jobs/{id} returns the answer when it is ready. Payment still settles only on a delivered answer; each slow route now says how long it can take.",
+      "A paid call to a slow route (reports, video, the premium image, decide execute) can send Prefer: respond-async: it answers 202 with a job link at once, and `GET /api/jobs/{id}` returns the answer when it is ready. Payment still settles only on a delivered answer; each slow route now says how long it can take.",
       "An Idempotency-Key call sent again while its first copy is still running gets 409 with Retry-After instead of running twice.",
       "On the chat wires, a model provider refusing the request itself answers 400 with the reason, after failover has tried the next model.",
       "The free SEC company pages add three years of revenue, net income and assets, twelve months of filing activity with the reasons for each 8-K, and recent filings; insider pages total the open-market flow and fund pages show ten holdings.",
-      "agent402-mcp 0.13.11 lists route_and_execute as router.execute (the old name still works), and its Docker images include every file the server loads.",
+      "agent402-mcp 0.13.11 lists route_and_execute as `router.execute` (the old name still works), and its Docker images include every file the server loads.",
     ],
   },
   {
     date: "2026-10-08",
     title: "Decisions on the OpenAI wire, and two models behind every judgment",
     items: [
-      "/v1/judge falls back to gpt-6-luna on the OpenAI Decisions wire when jev-latest is unavailable (a third backend followed on 2026-10-09). The answer shape is unchanged; it names the model that served, and fallbackFrom when the first was unavailable.",
-      "POST /v1/decisions speaks OpenAI's Decisions wire: point an OpenAI SDK here and decisions.create works unchanged, paid per call, answered by gpt-6-luna with jev-latest as the fallback.",
+      "`/v1/judge` falls back to gpt-6-luna on the OpenAI Decisions wire when jev-latest is unavailable (a third backend followed on 2026-10-09). The answer shape is unchanged; it names the model that served, and fallbackFrom when the first was unavailable.",
+      "`POST /v1/decisions` speaks OpenAI's Decisions wire: point an OpenAI SDK here and `decisions.create` works unchanged, paid per call, answered by gpt-6-luna with jev-latest as the fallback.",
       "The transcription examples use a new two-voice sample, so diarize:true shows two speakers, and the image, OCR, PDF and OpenAPI examples read this site's own sample files.",
     ],
   },
@@ -3487,9 +4340,9 @@ const ENTRIES = [
     date: "2026-10-07",
     title: "New voices and speaker labels",
     items: [
-      "/api/tts and /api/tts-hd move to new speech models: each of the ten voice names has its own voice, 21 more voices can be named directly, and all six formats (mp3, opus, aac, flac, wav, pcm) are served.",
-      "Transcription takes diarize:true for speaker labels and word timestamps, on /api/transcribe, /api/transcribe-pro and the OpenAI transcription wire, at the same price and cap.",
-      "/api/tts and /api/tts-hd are repriced for the new models; current prices are on /pricing and in every 402.",
+      "`/api/tts` and `/api/tts-hd` move to new speech models: each of the ten voice names has its own voice, 21 more voices can be named directly, and all six formats (mp3, opus, aac, flac, wav, pcm) are served.",
+      "Transcription takes diarize:true for speaker labels and word timestamps, on `/api/transcribe`, `/api/transcribe-pro` and the OpenAI transcription wire, at the same price and cap.",
+      "`/api/tts` and `/api/tts-hd` are repriced for the new models; current prices are on /pricing and in every 402.",
       "Most published examples now fetch from agent402.tools and its own sample files, so they work the same for every buyer; the rest follow as their sample files go live.",
     ],
   },
@@ -3497,7 +4350,7 @@ const ENTRIES = [
     date: "2026-10-06",
     title: "Claude Code pays from a wallet",
     items: [
-      "The local proxy (agent402-openclaw 0.5.0, `npx agent402-openclaw proxy`) now answers the Anthropic Messages wire too: point Claude Code at it with ANTHROPIC_BASE_URL and each turn is paid from your wallet over x402, no key to buy.",
+      "The local proxy (agent402-openclaw 0.5.0, `npx agent402-openclaw proxy`) now answers the Anthropic Messages wire too: point Claude Code at it with `ANTHROPIC_BASE_URL` and each turn is paid from your wallet over x402, no key to buy.",
       "The metered Messages route no longer refuses a thinking budget that only collides with its output cap: the budget is clamped along with max_tokens, so Claude Code on Haiku works.",
     ],
   },
@@ -3512,9 +4365,9 @@ const ENTRIES = [
     date: "2026-09-30",
     title: "New Base sellers can be routed before they have settlement history",
     items: [
-      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a $0.01 per-call ceiling, only after every proven seller for the task, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
+      "The router pays Base sellers with settlement history above the floor. A seller below it is now tried too, under a small per-call ceiling, only at the wallet its own live 402 names, and flagged unproven on the buyer's receipt. Solana has had the same tier since 2026-09-01.",
       "The index shows it: a Base verdict of settlement_required carries unprovenTier when the floor is the only thing in the way and the route's price is within the ceiling.",
-      "When a seller's manifest cannot be read and the crawl falls back to its OpenAPI, agents.json or llms.txt, the seller record now names each file that gave nothing and why (fallbackErrors).",
+      "When a seller's manifest cannot be read and the crawl falls back to its OpenAPI, `agents.json` or `llms.txt`, the seller record now names each file that gave nothing and why (fallbackErrors).",
       "/revenue: the MPP table shows outside dollars per rail. Base and Celo MPP payments settle as x402 USDC and are counted in the x402 table.",
     ],
   },
@@ -3522,23 +4375,23 @@ const ENTRIES = [
     date: "2026-09-30",
     title: "Decide: a call-ready plan for any job, and a way to run it",
     items: [
-      "POST /api/decide turns a task into a plan: which tools, from this catalog and from outside x402 sellers with a recently verified 402, in what order, with fallbacks and input params that validate against each tool's schema. Priced by depth (quick, plan, full); every tool in a plan says whether it is ours, and the ranking has no first-party term. See /decide.",
-      "The fee comes back as an execution credit. POST /api/decide/execute runs the plan: our tools directly, outside steps bought from the seller on Base and resold at the seller's price plus a disclosed markup. Spend stops at the budget, fallbacks are tried in order, unspent money returns as a credit, and a run where no step succeeds is not charged.",
+      "`POST /api/decide` turns a task into a plan: which tools, from this catalog and from outside x402 sellers with a recently verified 402, in what order, with fallbacks and input params that validate against each tool's schema. Priced by depth (quick, plan, full); every tool in a plan says whether it is ours, and the ranking has no first-party term. See /decide.",
+      "The fee comes back as an execution credit. `POST /api/decide/execute` runs the plan: our tools directly, outside steps bought from the seller on Base and resold at the seller's price plus a disclosed markup. Spend stops at the budget, fallbacks are tried in order, unspent money returns as a credit, and a run where no step succeeds is not charged.",
       "A parameter the plan could not take from the task is left as a <placeholder> for the agent to fill, and execute never sends a placeholder to a paid tool. Each written value is checked against the task before it is kept.",
       "Outside sellers whose inputs are all optional are now indexed with those inputs named, so a plan can fill them instead of calling the route empty.",
-      "decide.feedback on the MCP connector (and POST /api/decide/feedback) records whether a step worked; it is free and feeds the ranking.",
+      "`decide.feedback` on the MCP connector (and `POST /api/decide/feedback`) records whether a step worked; it is free and feeds the ranking.",
     ],
   },
   {
     date: "2026-09-30",
     title: "Live transfers on /revenue, and tighter proof for the sellers the router pays",
     items: [
-      "/revenue, /api/revenue and the chain pages read their recent transfers from the settlement ledger on every load, so a new settlement shows on the first refresh once the ledger has recorded it (it reads the chains every five minutes). Wallet balances still refresh hourly, and the page says so.",
-      "The router counts a seller's buyers without the payers whose every payment was refunded, and an MPP seller on Tempo needs three distinct outside payers as well as its transfer count, the same bar as Base. Transfers a seller sends itself and our own payments never count.",
+      "/revenue, `/api/revenue` and the chain pages read their recent transfers from the settlement ledger on every load, so a new settlement shows on the first refresh once the ledger has recorded it (it reads the chains every five minutes). Wallet balances still refresh hourly, and the page says so.",
+      "The router counts a seller's buyers without the payers whose every payment was refunded, and an MPP seller on Tempo needs distinct outside payers as well as its transfers, the same kind of bar as Base. Transfers a seller sends itself and our own payments never count.",
       "A seller that takes the router's payment and then does not deliver is recorded as failing on that route, on Tempo as well as x402, and a later settled answer clears it.",
       "A Tempo payment's payer on sales and refund records is the sender the signature or the chain proves, never a name the client wrote. A push payment whose request is refused before it is served is recorded as owed, and cleared if the same payment is retried and served.",
       "Repeat disconnects past the forgiveness budget are held for review in the refund run instead of planned as ordinary refunds, and a settlement recovered through a backup facilitator frees the wallet's in-flight balance at once.",
-      "Re-registering an origin re-checks its routes at once, then at most once every ten minutes; the answer says when the next re-check opens. /api/selfcheck serves a cached run to anyone and a fresh one at most every thirty minutes.",
+      "Re-registering an origin re-checks its routes at once, then at most once every ten minutes; the answer says when the next re-check opens. `/api/selfcheck` serves a cached run to anyone and a fresh one at most every thirty minutes.",
     ],
   },
   {
@@ -3563,7 +4416,7 @@ const ENTRIES = [
       "agent402-mcp 0.13.5, agent402-openclaw 0.4.4 and agent402-client 0.8.9 report a refused payment by its reason.",
       "A paid call whose buyer disconnects before the answer is sent is not settled, within a daily allowance. A call priced above that allowance, a call once it is spent, and a call on a route whose effect outlives the answer (memory writes, attestations, feedback, and purchases from other sellers) settle as before, and the undelivered answer is recorded in the refund ledger and repaid after review.",
       "A Tempo credential whose transfer is already on chain is finalized before the call runs.",
-      "Algorand on routes under one cent follows the facilitator's sponsored allowance: while the month's allowance is spent, those routes offer the other rails and GET /api/rails names the restriction. Routes of one cent and more keep Algorand throughout.",
+      "Algorand on routes under one cent follows the facilitator's sponsored allowance: while the month's allowance is spent, those routes offer the other rails and `GET /api/rails` names the restriction. Routes of one cent and more keep Algorand throughout.",
       "Seller index: chains and pay-to addresses learned from a live 402 stay with the method that answered them, and a row with no read of its own is read first.",
       "The x402 leaderboard reads x402 v1 listings that name Base by its shorthand.",
       "deepseek/deepseek-v3.2 is served again.",
@@ -3578,9 +4431,9 @@ const ENTRIES = [
       "/llms-full.txt lists every catalog route with its price.",
       "Tool pages now show parameters, example requests and responses, and related tools.",
       "Model gateway: gpt-6-luna is the nano default and leads the auto router's fast band, gpt-6-sol is on the pro tier, Claude Opus 5.5, Grok 4.5 to 4.7 and qwen3.8-max-prime are served with their own settings, and four DeepSeek models the upstream removes on 2026-09-28 are refused by name with a successor named.",
-      "/v1/images/generations is served by FLUX.2 Pro, with GPT-5 Image Mini as the failover, ahead of Gemini 2.5 Flash Image's shutdown on 2026-10-02. The request and response are unchanged: one 1024x1024 PNG per call as inline base64.",
+      "`/v1/images/generations` is served by FLUX.2 Pro, with GPT-5 Image Mini as the failover, ahead of Gemini 2.5 Flash Image's shutdown on 2026-10-02. The request and response are unchanged: one 1024x1024 PNG per call as inline base64.",
       "Fixed broken links on the FAQ and chain pages.",
-      "Seller index: a route that is not in the seller's own manifest or OpenAPI must answer a live 402 at least every 7 days and leaves the listing when it answers 404 or 405 twice at least an hour apart; a 410 removes any route; re-registering re-checks every route. /api/index?seller= shows each route's declared, source and lastVerifiedAt.",
+      "Seller index: a route that is not in the seller's own manifest or OpenAPI must answer a live 402 at least every 7 days and leaves the listing when it answers 404 or 405 twice at least an hour apart; a 410 removes any route; re-registering re-checks every route. `/api/index?seller=` shows each route's declared, source and lastVerifiedAt.",
       "Lower prices on web search, news search, render, fed-funds, gas-estimate, edgar-company-lookup and sol-price (current prices on /pricing). Skill packs that use them follow.",
       "kalshi-markets and kalshi-event return yesBidSize and yesAskSize, the resting contracts at the best yes bid and ask. The source retires its liquidity figure on 2026-10-01 and it already reads zero on markets with a live book, so liquidityUsd is now null with a note saying why wherever the source does not publish one.",
     ],
@@ -3592,18 +4445,18 @@ const ENTRIES = [
       "contract-inspect, address-profile, token-info, token-holders and tx-inspect are retired. Each route answers 410 naming its replacement where there is one: contract-inspect to contract-source, address-profile to wallet-balance, token-info to token-metadata, tx-inspect to tx-receipt. token-holders names none, because nothing in the catalog reads a holder list for an arbitrary token.",
       "token-risk and token-risk-pro read every token fact from keyless probes instead: name, symbol, supply, holder count and the top holders with their share come from the token-security probe, the market from the deepest DEX pair that has the token as its base, and source verification from Sourcify. The advertised chains are now exactly the ones that probe serves, so celo is gone and bsc arrives.",
       "A token-security source that does not answer (a rate limit, an upstream error, a timeout) refuses 502 or 503 saying so, rather than a 422 telling the buyer to check an address that is correct. Nothing is charged either way.",
-      "The /api/chain/proxy verb is gone with the tool it pointed at; chain-storage reads the same implementation slot by its key. Every other verb in the namespace still resolves.",
+      "The `/api/chain/proxy` verb is gone with the tool it pointed at; chain-storage reads the same implementation slot by its key. Every other verb in the namespace still resolves.",
     ],
   },
   {
     date: "2026-09-21",
     title: "Typed judgments, a router that says who it is, and a leaderboard that reads the seller's own prices",
     items: [
-      "POST /v1/judge: a typed judgment over supplied state - a choice from your named options with a probability for each, a position on levels you describe, or a yes/no as a probability. Model-backed, declared as such, input bounded by bytes so the worst case is knowable before the call.",
+      "`POST /v1/judge`: a typed judgment over supplied state, given as a choice from your named options with a probability for each, a position on levels you describe, or a yes/no as a probability. Model-backed, declared as such, input bounded by bytes so the worst case is knowable before the call.",
       "The router identifies itself on every paid call it makes to an outside seller: User-Agent Mozilla/5.0 (compatible; Agent402-Router/1.0; +https://agent402.tools/crawler) and X-Agent402-Via: router; /crawler documents both.",
       "A seller origin on a non-default port is accepted at x402 registration, MPP registration and MPP discovery, and the port is carried through every later fetch.",
-      "Seller leaderboard: a transfer that matches a price the seller publishes counts as a settlement above the flat $0.75 ceiling, up to a $25 price-match ceiling; rows carry settlementsAbovePerCallCeiling and transfersSkippedOverCeiling, and GET /api/leaderboard accepts ?limit= as an alias of ?top=.",
-      "priceKnown on every /api/index seller row, /api/route row and seller detail: whether the published price could be read as a number. priceUsd is unchanged.",
+      "Seller leaderboard: a transfer that matches a price the seller publishes counts as a settlement above the flat $0.75 ceiling, up to a $25 price-match ceiling; rows carry settlementsAbovePerCallCeiling and transfersSkippedOverCeiling, and `GET /api/leaderboard` accepts ?limit= as an alias of ?top=.",
+      "priceKnown on every `/api/index` seller row, `/api/route` row and seller detail: whether the published price could be read as a number. priceUsd is unchanged.",
       "unit-convert accepts the other spelling of a unit (plural or singular, British spellings, spaces, the statute- prefix); an unknown unit is still a 400.",
       "Heading order fixed on /reports, /monitors, /quickstart and /transparency; /leaderboard no longer prints the same figure twice; about 6 KB of repeated nav style removed from every page.",
     ],
@@ -3614,9 +4467,9 @@ const ENTRIES = [
     items: [
       "stock-quote and stock-history read a licensed feed (three US venues, aggregated per session): volume is reported as venueVolume, stock-history takes up to 250 sessions, and the 52-week high/low fields are gone. options-chain, premarket-quote, stock-dividends, earnings-calendar, dividend-calendar and the market-open skill pack are removed.",
       "Prepaid card credits are no longer sold; existing keys keep redeeming.",
-      "Google's native generateContent wire on every gateway tier; POST /v1/audio/transcriptions (OpenAI transcription wire, multipart); service_tier \"priority\" on the pro and premium tiers.",
+      "Google's native generateContent wire on every gateway tier; `POST /v1/audio/transcriptions` (OpenAI transcription wire, multipart); service_tier \"priority\" on the pro and premium tiers.",
       "New tools: perp-dexs, perp-dex-markets and perp-dex-limits (Hyperliquid HIP-3 dexs); kalshi-live-data and kalshi-weather-index; edgar-13f-datasets and edgar-13f-dataset-head. sol-token-holders restored.",
-      "CORS on the machine surfaces (/api/, /v1/, /mcp, /.well-known/, /openapi.json, /llms.txt) with the payment headers exposed; an under-funded buyer's 402 points at what its balance covers; input aliases for 20 more required parameter names.",
+      "CORS on the machine surfaces (`/api/`, `/v1/`, `/mcp`, `/.well-known/`, `/openapi.json`, `/llms.txt`) with the payment headers exposed; an under-funded buyer's 402 points at what its balance covers; input aliases for 20 more required parameter names.",
     ],
   },
   {
@@ -3626,8 +4479,8 @@ const ENTRIES = [
       "Base settlement evidence now seeds its wallet list from our own crawl as well as public discovery registries, so a seller we indexed ourselves is measured too. The crawl is a seed, never evidence: the chain still decides what settled, and each wallet's volume counts only for the origins it is paid at.",
       "On Algorand, router candidates now come from our own index and proof from the chain (inbound USDC transfers to the payTo the seller advertises, self-transfers excluded). Every chain the router spends on now proves settlement from the chain.",
       "For sellers: the index detail view shows your own description and tags, so you can confirm an OpenAPI edit landed, and re-registering an origin re-reads its documents.",
-      "An A2A AgentCard at /.well-known/agent-card.json and /.well-known/agent.json, checked by the same validator we sell as a tool; it declares HTTP+JSON, the transport this server runs.",
-      `An ERC-8004 identity: agent ${ERC8004_AGENT_ID} on Base, owned by the wallet our 402s name as payTo, pointing at /.well-known/agent-registration.json, which lists every way to reach us.`,
+      "An A2A AgentCard at `/.well-known/agent-card.json` and `/.well-known/agent.json`, checked by the same validator we sell as a tool; it declares HTTP+JSON, the transport this server runs.",
+      `An ERC-8004 identity: agent ${ERC8004_AGENT_ID} on Base, owned by the wallet our 402s name as payTo, pointing at \`/.well-known/agent-registration.json\`, which lists every way to reach us.`,
       "/revenue adds a Monthly view beside Daily and Weekly, with distinct buyers counted once per month.",
     ],
   },
@@ -3640,7 +4493,7 @@ const ENTRIES = [
       "Messages wire: top-level effort (low to max) on Claude 4.7+, checked against the model's own effort list; a setting a model cannot honor is refused with the fix named rather than dropped silently.",
       "transcribe moves to a newer transcription model ahead of the old one's shutdown, with a 4-minute cap; the two tiers now differ only in cap and price.",
       "Settlement falls back to a second facilitator when the first refuses before broadcasting.",
-      "/api/route answers from a candidate index instead of scanning every seller, with the same ranking, and the crawler reads every OpenAPI payment-annotation dialect.",
+      "`/api/route` answers from a candidate index instead of scanning every seller, with the same ranking, and the crawler reads every OpenAPI payment-annotation dialect.",
       "agent402-mcp 0.13.2, agent402-openclaw 0.4.3, elizaos-plugin-agent402 0.2.3 and agent402-agentkit 0.1.3.",
     ],
   },
@@ -3651,9 +4504,9 @@ const ENTRIES = [
       "Every 402 now carries the answer's typed output schema on its first accept (accepts[0].outputSchema) as well as in the bazaar extension, and every kind of client still settles.",
       "Five tokenized real-world-asset tools: rwa-list, rwa-markets, rwa-asset, rwa-issuers and rwa-issuer, covering tokenized stocks, ETFs and commodities with onchain market data and their issuers.",
       "agent402-tollbooth 0.10.0: the edge build (Workers, Next.js edge, Deno, Bun) takes MPP too, with a WWW-Authenticate: Payment challenge beside the x402 quote.",
-      "/api/route rows say whether the router will pay that seller now (routerDispatchEligible, routerDispatchReason, executeViaCallableNow), and a route's chains come from its live 402 even when the seller's manifest lags.",
+      "`/api/route` rows say whether the router will pay that seller now (routerDispatchEligible, routerDispatchReason, executeViaCallableNow), and a route's chains come from its live 402 even when the seller's manifest lags.",
       "Tempo subscriptions: a renewal that fails on a slow network retries in minutes, and a renewal whose send timed out is checked on the chain before anything is signed again, so a landed transfer is never charged twice.",
-      "A refused MCP credential answers the spec's -32043. gpt-4.1-nano and the openai/o4 models retire ahead of their upstream dates (gpt-5.6-luna is the nano default, gpt-5-nano stays, gpt-5.6-terra joins premium), and /v1/images/fast fails over to gpt-5-image-mini.",
+      "A refused MCP credential answers the spec's -32043. gpt-4.1-nano and the openai/o4 models retire ahead of their upstream dates (gpt-5.6-luna is the nano default, gpt-5-nano stays, gpt-5.6-terra joins premium), and `/v1/images/fast` fails over to gpt-5-image-mini.",
       "The Solana seller leaderboard updates incrementally, a deploy never spends on a report and then discards it, every skill pack runs every tool it advertises, and feed-watch reads the newest feed items.",
       "The daily paid canary now proves the Tempo subscription rail after a deploy.",
     ],
@@ -3662,9 +4515,9 @@ const ENTRIES = [
     date: "2026-08-26",
     title: "Why pay here, settle-actual for every buyer, and a client that routes",
     items: [
-      "agent402-client 0.8.2: the User-Agent header now carries the package version and the test pins it to package.json so it cannot drift again (0.8.1 still sent 0.7.0). Contributed by epistemedeus (PR #985).",
-      "agent402-client 0.8.1: route(task, { k, include, network }) ranks tools across the host's current x402/MPP index over the free /api/route, read-only and wallet-free, with executeVia tier hints for route-execute. Contributed by epistemedeus (PR #974).",
-      "Why pay here: first-party differences, each linked to the surface that proves it (first at /why, now the #why section of the home page); the same points in /llms.txt, the MCP instructions, the README and the OpenClaw guide",
+      "agent402-client 0.8.2: the User-Agent header now carries the package version and the test pins it to `package.json` so it cannot drift again (0.8.1 still sent 0.7.0). Contributed by epistemedeus (PR #985).",
+      "agent402-client 0.8.1: route(task, { k, include, network }) ranks tools across the host's current x402/MPP index over the free `/api/route`, read-only and wallet-free, with executeVia tier hints for route-execute. Contributed by epistemedeus (PR #974).",
+      "Why pay here: first-party differences, each linked to the surface that proves it (first at /why, now the #why section of the home page); the same points in `/llms.txt`, the MCP instructions, the README and the OpenClaw guide",
       "Metered gateway: credits and card buyers settle actual usage like upto buyers; agent402-openclaw 0.3.x pays upto when the wallet holds a Permit2 allowance (permit2-approve), proven daily by the canary's metered-upto leg; the quote is priced from the same object the handler serves",
       "Stellar facilitator: second and third Soroban RPC on transport failures, and a settle fallback",
       "Report inputs: XBRL operating-to-net bridge and verbatim filing excerpts in the dossier, 13F amendments folded, Schedule 13G holders, derivative Form 4s, token-security and DEX market probes in token risk, DNS posture and recursive SPF in domain audits, page bodies and a citation audit in research; professional article package with images sized for LinkedIn",
@@ -3676,39 +4529,39 @@ const ENTRIES = [
     title: "Agentic Finance, the MPP leaderboard, and a tollbooth that settles from env",
     items: [
       "Positioned under Agentic Finance: /agentic-finance defines the category (DefinedTerm + FAQ structured data), /glossary is one canonical DefinedTermSet for the vocabulary (x402, MPP, 402, facilitator, EIP-3009, receipts, settlement, rails, dual-stack, PoW tier, SOR, tollbooth), and /blog/what-is-agentic-finance-aifi is the long form",
-      "MPP leaderboard on /mpp-marketplace: verified MPP sellers ranked by inbound USDC.e transfers on Tempo to the recipient their live challenge names, read from the chain by us (window, rolling 7d/30d, distinct payers, volume; routable rows are the ones the router will pay). Machine-readable at /api/mpp-index and /api/mpp-leaderboard",
+      "MPP leaderboard on /mpp-marketplace: verified MPP sellers ranked by inbound USDC.e transfers on Tempo to the recipient their live challenge names, read from the chain by us (window, rolling 7d/30d, distinct payers, volume; routable rows are the ones the router will pay). Machine-readable at `/api/mpp-index` and `/api/mpp-leaderboard`",
       "Smart Order Router pays MPP sellers on Tempo (chain-matched: an MPP/tempo buyer's payment funds a Tempo purchase), gated up front by that leaderboard and at pay time by on-chain proof",
-      "Native MPP settlement on Tempo (tempo/charge via Tempo's relay) alongside the Base/Celo evm method; TEMPO_CURRENCY accepts a CSV of currencies",
-      "agent402-tollbooth 0.8.0: the reverse-proxy CLI settles x402 AND MPP from env alone (TOLLBOOTH_PAYTO + TOLLBOOTH_FACILITATOR_URL); 0.7.0 added the x402: middleware mode that settles after the handler and MPP on the same 402",
+      "Native MPP settlement on Tempo (tempo/charge via Tempo's relay) alongside the Base/Celo evm method; `TEMPO_CURRENCY` accepts a CSV of currencies",
+      "agent402-tollbooth 0.8.0: the reverse-proxy CLI settles x402 AND MPP from env alone (`TOLLBOOTH_PAYTO` + `TOLLBOOTH_FACILITATOR_URL`); 0.7.0 added the x402: middleware mode that settles after the handler and MPP on the same 402",
       "agent402-client pays MPP sellers with a stock mppx fetch; every package and identity surface names both wires",
     ],
   },
   {
     date: "2026-07-24",
-    title: "MPP dual-stack - every endpoint speaks two payment protocols",
+    title: "MPP dual-stack: every endpoint speaks two payment protocols",
     items: [
       "Every paid endpoint now answers MPP (Machine Payments Protocol, the IETF-track Payment HTTP auth scheme) alongside x402, from the same URL at the same price",
       "402 responses carry a WWW-Authenticate: Payment challenge (EIP-3009 USDC on Base and Celo); Authorization: Payment credentials settle identically to x402; settled responses return a signed Payment-Receipt",
       "Proven live daily: the paid canary buys over the native MPP wire on Base and Celo, receipts on-chain",
-      "Listed on MPPScan; /openapi.json now serves MPP discovery metadata (per-operation offers + service info)",
-      "MPP adoption is public at /api/stats: toolCallsServed.viaMPPWire",
+      "Listed on MPPScan; `/openapi.json` now serves MPP discovery metadata (per-operation offers + service info)",
+      "MPP adoption is public at `/api/stats`: toolCallsServed.viaMPPWire",
       "HEAD requests on paid routes now return the same 402 challenges as GET",
       "Explainer: what-is-x402 now covers how x402 and MPP compare",
     ],
   },
   {
     date: "2026-07-23",
-    title: "Smart Order Router - Algorand external settlement",
+    title: "Smart Order Router: Algorand external settlement",
     items: [
-      "POST /api/route/execute now settles on the buyer's chain: Algorand buyers are routed to proven AVM sellers and pay in USDC on Algorand",
+      "`POST /api/route/execute` now settles on the buyer's chain: Algorand buyers are routed to proven AVM sellers and pay in USDC on Algorand",
       "Algorand payment validity windows are checked before execution, so slower tools can't strand a payment",
     ],
   },
   {
     date: "2026-07-21",
-    title: "Smart Order Router - external execution",
+    title: "Smart Order Router: external execution",
     items: [
-      "POST /api/route/execute can buy from external x402 sellers and resell the result: one payment in, result plus receipt out",
+      "`POST /api/route/execute` can buy from external x402 sellers and resell the result: one payment in, result plus receipt out",
       "Only sellers with verified on-chain settlement history are eligible at launch; unhealthy sellers are never routed to (an unproven tier under a small ceiling followed on 2026-09-01 for Solana and 2026-09-30 for Base)",
     ],
   },
@@ -3722,7 +4575,7 @@ const ENTRIES = [
   },
   {
     date: "2026-07-17",
-    title: "More settlement rails - USDG on Robinhood Chain, USDC on Avalanche",
+    title: "More settlement rails: USDG on Robinhood Chain, USDC on Avalanche",
     items: [
       "USDG (Global Dollar) on Robinhood Chain accepted for every paid endpoint",
       "USDC on Avalanche accepted for every paid endpoint",
@@ -3733,58 +4586,58 @@ const ENTRIES = [
     date: "2026-07-16",
     title: "Text-to-speech returns to the /v1 gateway",
     items: [
-      "/v1/audio/speech: OpenAI TTS wire format, mp3/pcm output, 2k-character cap",
-      "Served by a five-model failover chain - a provider outage never becomes the buyer's error",
-      "OpenAI voice names map automatically; native voice ids listed on /v1/models",
+      "`/v1/audio/speech`: OpenAI TTS wire format, mp3/pcm output, 2k-character cap",
+      "Served by a five-model failover chain: a provider outage never becomes the buyer's error",
+      "OpenAI voice names map automatically; native voice ids listed on `/v1/models`",
     ],
   },
   {
     date: "2026-06-24",
     title: "LLM vision, structured output, and content moderation",
     items: [
-      "Vision: send up to 2 image URLs to any LLM tier - screenshot analysis, chart reading, image Q&A",
+      "Vision: send up to 2 image URLs to any LLM tier for screenshot analysis, chart reading and image Q&A",
       "Structured output: response_format with json_object or json_schema for schema-enforced JSON",
-      "Content moderation: /api/moderate - check text for harmful content across 13 categories",
+      "Content moderation: `/api/moderate` checks text for harmful content across 13 categories",
       "All guardrails enforced server-side: image count limits, schema size caps, data: URI blocking",
     ],
   },
   {
     date: "2026-06-24",
-    title: "Full AI suite - TTS, STT, embeddings via x402",
+    title: "Full AI suite: TTS, STT, embeddings via x402",
     items: [
-      "Text-to-speech: /api/tts and /api/tts-hd - 10 voices, 6 audio formats",
-      "Speech-to-text: /api/transcribe and /api/transcribe-pro - URL-based audio input",
-      "Embeddings: /api/embed and /api/embed-large - 1536 or 3072 dimensions for RAG and search",
-      "No API key needed - pay per call with USDC on Base, Solana, Polygon & Arbitrum (the rails at the time; the current list is /api/rails)",
+      "Text-to-speech: `/api/tts` and `/api/tts-hd`, with 10 voices and 6 audio formats",
+      "Speech-to-text: `/api/transcribe` and `/api/transcribe-pro`, for URL-based audio input",
+      "Embeddings: `/api/embed` and `/api/embed-large`, with 1536 or 3072 dimensions for RAG and search",
+      "No API key needed: pay per call with USDC on Base, Solana, Polygon and Arbitrum (the rails at the time; the current list is `/api/rails`)",
       "Self-hosters: bring your own upstream key to run these for free",
     ],
   },
   {
     date: "2026-06-24",
-    title: "Code execution sandbox - Python/JS via x402",
+    title: "Code execution sandbox: Python/JS via x402",
     items: [
-      "Run Python or JavaScript in isolated cloud sandboxes: /api/code-run and /api/code-run-pro",
+      "Run Python or JavaScript in isolated cloud sandboxes: `/api/code-run` and `/api/code-run-pro`",
       "Returns stdout, stderr, expression result, and error traceback",
       "Pro tier: 60s timeout and 50k char code limit for longer computations",
-      "Each call runs in a fresh, isolated VM - nothing persists between calls",
+      "Each call runs in a fresh, isolated VM; nothing persists between calls",
     ],
   },
   {
     date: "2026-06-24",
-    title: "Image generation gateway - 3-tier GPT Image via x402",
+    title: "Image generation gateway: 3-tier GPT Image via x402",
     items: [
-      "Generate images: /api/image-gen, /api/image-gen-hd and /api/image-gen-premium",
-      "Text-to-image - no API key needed, pay per call, returns base64 PNG",
+      "Generate images: `/api/image-gen`, `/api/image-gen-hd` and `/api/image-gen-premium`",
+      "Text-to-image: no API key needed, pay per call, returns base64 PNG",
       "Three quality tiers from fast drafts to high-fidelity output",
     ],
   },
   {
     date: "2026-06-24",
-    title: "LLM proxy gateway - 3-tier inference via x402",
+    title: "LLM proxy gateway: 3-tier inference via x402",
     items: [
-      "Chat completions: /api/llm, /api/llm-pro and /api/llm-premium",
-      "OpenAI-format interface - no API key needed, pay per call",
-      "Models at launch: GPT-4o-mini, GPT-4o, GPT-4.1, o3, o3-mini (the live list is GET /v1/models)",
+      "Chat completions: `/api/llm`, `/api/llm-pro` and `/api/llm-premium`",
+      "OpenAI-format interface: no API key needed, pay per call",
+      "Models at launch: GPT-4o-mini, GPT-4o, GPT-4.1, o3, o3-mini (the live list is `GET /v1/models`)",
     ],
   },
   {
@@ -3808,29 +4661,29 @@ const ENTRIES = [
   },
   {
     date: "2026-06-23",
-    title: "Crypto-hash, string, and calendar kits - 15 new tools",
+    title: "Crypto-hash, string, and calendar kits: 15 new tools",
     items: [
-      "Crypto-hash kit: PBKDF2, scrypt, HKDF, constant-time compare, CRC32/Adler32 checksums (several since retired; the live list is /api/pricing)",
-      "String kit: Jaccard similarity, case conversion, fuzzy matching, character frequency, word wrap (several since retired; the live list is /api/pricing)",
+      "Crypto-hash kit: PBKDF2, scrypt, HKDF, constant-time compare, CRC32/Adler32 checksums (several since retired; the live list is `/api/pricing`)",
+      "String kit: Jaccard similarity, case conversion, fuzzy matching, character frequency, word wrap (several since retired; the live list is `/api/pricing`)",
       "Calendar kit: ISO week numbers, leap year check, Easter date, epoch conversion, day-of-year",
-      "Google ADK adapter published - agent402-google-adk on npm",
+      "Google ADK adapter published: agent402-google-adk on npm",
     ],
   },
   {
     date: "2026-06-22",
-    title: "Validation, encoding, and math kits - 15 new tools",
+    title: "Validation, encoding, and math kits: 15 new tools",
     items: [
       "Validation kit: phone formatting, XML validation, CSV linting, base detection, IPv6 expansion",
-      "Encoding kit: Punycode, NATO phonetic, Soundex, binary-text, Braille conversion (several since retired; the live list is /api/pricing)",
-      "Math kit: Roman numerals, Fibonacci, primality check, GCD/LCM, number base conversion (several since retired; the live list is /api/pricing)",
+      "Encoding kit: Punycode, NATO phonetic, Soundex, binary-text, Braille conversion (several since retired; the live list is `/api/pricing`)",
+      "Math kit: Roman numerals, Fibonacci, primality check, GCD/LCM, number base conversion (several since retired; the live list is `/api/pricing`)",
     ],
   },
   {
     date: "2026-06-21",
     title: "Decode-blob and trend-analysis skill packs",
     items: [
-      "decode-blob skill pack - automatically detect and decode JWT, gzip, brotli, base64, or hex blobs",
-      "trend-analysis skill pack - fetch data, summarize, smooth, detect trends, flag anomalies, benchmark",
+      "decode-blob skill pack: automatically detect and decode JWT, gzip, brotli, base64, or hex blobs",
+      "trend-analysis skill pack: fetch data, summarize, smooth, detect trends, flag anomalies, benchmark",
       "Compression kit: 5 tools for gzip, brotli, and deflate compression/decompression",
       "Stats kit: 5 tools for summary statistics, correlation, regression, moving averages, and outlier detection",
     ],
@@ -3839,8 +4692,8 @@ const ENTRIES = [
     date: "2026-06-20",
     title: "Security-audit and structured-scrape skill packs",
     items: [
-      "security-audit skill pack - 7-tool domain audit covering DNS, TLS, WHOIS, HTTP, headers, SPF, and robots.txt",
-      "structured-scrape skill pack - render a page and extract structured data in one workflow",
+      "security-audit skill pack: 7-tool domain audit covering DNS, TLS, WHOIS, HTTP, headers, SPF, and `robots.txt`",
+      "structured-scrape skill pack: render a page and extract structured data in one workflow",
       "HTML kit: 5 tools for extracting text, elements, links, tables, and headings from HTML",
     ],
   },
@@ -3848,29 +4701,29 @@ const ENTRIES = [
     date: "2026-06-19",
     title: "x402 economy dashboard and leaderboard",
     items: [
-      "/economy - daily x402 ecosystem volume, concentration, and network breakdown (now the economy section of /marketplace)",
-      "/leaderboard - public on-chain ranking of x402 sellers by Base USDC settled volume",
-      "/api/leaderboard - machine-readable seller rankings",
-      "Smart Order Router (/api/route) - rank healthy tools across the x402 ecosystem (the ranking order has grown since; each /api/route row names it)",
+      "/economy: daily x402 ecosystem volume, concentration, and network breakdown (now the economy section of /marketplace)",
+      "/leaderboard: public on-chain ranking of x402 sellers by Base USDC settled volume",
+      "`/api/leaderboard`: machine-readable seller rankings",
+      "Smart Order Router (`/api/route`): rank healthy tools across the x402 ecosystem (the ranking order has grown since; each `/api/route` row names it)",
     ],
   },
   {
     date: "2026-06-18",
     title: "Docs hub, analytics dashboard, and caching",
     items: [
-      "/docs - wiki content rendered on-site with sidebar navigation",
-      "/analytics - live tool-level call counts, error rates, and latency percentiles (operator-only since 2026-10-01; public uptime is on /status)",
+      "/docs: wiki content rendered on-site with sidebar navigation",
+      "/analytics: live tool-level call counts, error rates, and latency percentiles (operator-only since 2026-10-01; public uptime is on /status)",
       "Server-side response caching with cache-hit headers for supported routes",
-      "Idempotency support - Idempotency-Key header prevents double-charging on retries",
+      "Idempotency support: Idempotency-Key header prevents double-charging on retries",
     ],
   },
   {
     date: "2026-06-17",
     title: "Tollbooth Cloud (since retired) and framework adapters",
     items: [
-      "Tollbooth Cloud - hosted multi-site pay-per-crawl dashboard (retired; the self-hosted agent402-tollbooth replaces it)",
+      "Tollbooth Cloud: hosted multi-site pay-per-crawl dashboard (retired; the self-hosted agent402-tollbooth replaces it)",
       "7 framework adapters on npm: OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex, OpenAI Agents, AWS Strands",
-      "agent402-client SDK - find() + call() with auto-payment",
+      "agent402-client SDK: find() + call() with auto-payment",
     ],
   },
 ];
@@ -3917,14 +4770,20 @@ export function changelogSplit() {
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const monthName = (ym) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
+// An item writes a route, a setting or a field in backticks, as CHANGELOG.md
+// does: the page shows each span as code, never the backticks themselves.
+// Backtick spans are code; a route or setting name left bare in an older item
+// is set as code too (proseCodeHtml reads only the text outside code).
+export const changelogItemHtml = (item) => proseCodeHtml(esc(item).replace(/`([^`\n]+)`/g, "<code>$1</code>"));
+
 function entryHtml(entry, h) {
-  const itemsHtml = entry.items.map((item) => `<li>${esc(item)}</li>`).join("\n              ");
+  const itemsHtml = entry.items.map((item) => `<li>${changelogItemHtml(item)}</li>`).join("\n              ");
   return `
           <div class="tl-entry">
             <div class="tl-dot"></div>
             <div class="tl-card">
               <span class="tl-date">${esc(entry.date)}</span>
-              <${h}>${esc(entry.title)}</${h}>
+              <${h}>${proseHtml(entry.title, esc)}</${h}>
               <ul>
               ${itemsHtml}
               </ul>
@@ -3933,28 +4792,33 @@ function entryHtml(entry, h) {
 }
 
 const CHANGELOG_CSS = `
-.cl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
-.cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px;max-width:640px;}
-.cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
+.cl-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);}
+.cl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);}
+.cl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7);max-width:var(--measure);}
+.cl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:var(--sp-6);}
 .cl-rss:hover{text-decoration:underline;}
-.cl-more{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:8px 0 0;}
-.cl-months{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;padding:0;margin:0 0 32px;font-family:var(--font-mono);font-size:var(--fs-sm);}
+.cl-more{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:var(--sp-2) 0 0;}
+.cl-months{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-4h);list-style:none;padding:0;margin:0 0 var(--sp-6);font-family:var(--font-mono);font-size:var(--fs-sm);}
 .cl-months a{color:var(--accent);white-space:nowrap;}
-.cl-month{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:40px 0 18px;color:var(--ink);}
-.timeline{position:relative;padding-left:28px;}
+.cl-month{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-4h);color:var(--ink);}
+.timeline{position:relative;padding-left:var(--sp-6);}
 .timeline::before{content:"";position:absolute;left:7px;top:0;bottom:0;width:1.5px;background:var(--hairline);}
-.tl-entry{position:relative;margin-bottom:24px;}
+.tl-entry{position:relative;margin-bottom:var(--sp-5);}
+/* An entry off screen is not laid out until it nears the view (or a script
+   measures it), so a long archive's first layout is the screen's entries, not
+   all of them; the size it stands in at is remembered once it has been drawn. */
+.tl-entry{content-visibility:auto;contain-intrinsic-size:auto calc(var(--sp-9) * 4);}
 .tl-dot{position:absolute;left:-28px;top:8px;width:16px;height:16px;background:var(--accent);border:3px solid var(--paper);}
-.tl-card{background:var(--card);border:1px solid var(--hairline);padding:20px 24px;border-radius:var(--radius);}
-.tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:4px;}
-.tl-card h2,.tl-card h3{font-family:var(--font-body);font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
+.tl-card{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4h) var(--sp-5);border-radius:var(--radius);}
+.tl-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-1);}
+.tl-card h2,.tl-card h3{font-family:var(--font-body);font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:var(--sp-1) 0 var(--sp-3);color:var(--ink);}
 .tl-card h2{font-weight:700;}
 .tl-card h3{font-weight:600;}
-.tl-card ul{margin:0;padding-left:20px;color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
-.tl-card li{margin-bottom:5px;}
+.tl-card ul{margin:0;padding-left:var(--sp-4h);color:var(--muted);font-size:var(--fs-base);line-height:1.55;}
+.tl-card li{margin-bottom:var(--sp-1);}
 .tl-card li:last-child{margin-bottom:0;}
-@media(max-width:600px){.tl-card{padding:16px 18px;}}
+.tl-card li code{font-size:var(--fs-code-inline);color:var(--ink);}
+@media(max-width:600px){.tl-card{padding:var(--sp-4) var(--sp-4h);}}
 `;
 
 export function changelogPage(baseUrl) {

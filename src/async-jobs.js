@@ -35,9 +35,12 @@
 // sink registered for this job and keyed on the loopback request; any other
 // route reports elapsed time against its typical run, labeled estimated.
 // GET /api/jobs/:id sets Retry-After on every state that is not final.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { carriesPaymentAttempt } from "./payment-attempt.js";
+import { limiterKey } from "./rate-limit.js";
+import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { NOT_CHARGED } from "./not-charged.js";
 import { PUSH_FAILURE_NOTE, PUSH_UNCLAIMED_OWED_NOTE, PUSH_UNCLAIMED_NOTE } from "./push-refusal-body.js";
 import { SETTLED_FIRST_FAILURE_NOTE } from "./settle-first-body.js";
@@ -47,6 +50,10 @@ import { newRunKey } from "./mcp-tasks.js";
 import { viaPlaceHeaders } from "./provider-regions.js";
 import { jobNotices as defaultJobNotices, NOTIFY_HEADER, NOTIFY_EMAIL_HEADER, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
+import { isTextualContentType } from "./answer-content-type.js";
+import { remapAppliesTo, presentedFailure } from "./cdn-status-remap.js";
+import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, sendReadBusy, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 
 /** What a failed run's job says about the charge. The loopback answer is the
  *  source, read at the top level and under `details` (the Tempo gate's
@@ -104,8 +111,8 @@ function decodeReceipt(b64) {
   try { return JSON.parse(Buffer.from(String(b64), "base64").toString("utf8")); } catch { return null; }
 }
 const sameToken = (a, b) => {
-  const x = Buffer.from(String(a || "")), y = Buffer.from(String(b || ""));
-  return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+  const x = String(a || ""), y = String(b || "");
+  return x.length > 0 && secretEqual(x, y);
 };
 
 // The loopback tokens of this process's job runners, so a middleware mounted
@@ -139,6 +146,9 @@ export function publicJob(rec, { basePath = "/api/jobs", profile = null, now = D
     ...(!final ? { pollIntervalSeconds: retryAfterSeconds } : {}),
     ...(rec.status === "completed" ? { result: rec.result } : {}),
     ...(final && rec.status !== "completed" ? { error: rec.error } : {}),
+    // A paid result the store could not keep (src/mcp-tasks.js markUnretained):
+    // charged, owed back, and where the refund is followed.
+    ...(final && rec.status === "failed" && rec.payment && typeof rec.payment === "object" ? rec.payment : {}),
   };
 }
 
@@ -161,7 +171,7 @@ const listPriceUsd = (def) => Number(String(def?.price ?? "").replace(/[^0-9.]/g
  */
 /** Jobs one client address may have running at once (the default below). */
 export const ASYNC_JOBS_PER_CLIENT = 4;
-export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message,
+export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store, fetchImpl = loopbackFetch, maxPerIp = ASYNC_JOBS_PER_CLIENT, basePath = "/api/jobs", log = console.log, onChargedFailure = null, profileOfSlug = () => null, pushException = (req, message) => message, readBudget = jobReadBudget, readPace = {},
   quoteOf = listPriceUsd, paidOf = ({ basePriceUsd, meteredUsd }) => (Number(meteredUsd) > 0 ? Number(meteredUsd) : basePriceUsd), notices = null, accountEmailOf = async () => null }) {
   if (!port || !store || typeof asyncRouteOf !== "function") throw new Error("createAsyncJobs: port, store and asyncRouteOf are required");
   const loopbackToken = randomBytes(24).toString("hex");
@@ -205,7 +215,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // a request that could not settle anything.
     if (!carriesPaymentAttempt(req)) return next();
     if (store.atCapacity()) return res.status(503).set("Retry-After", "30").json({ error: "async_capacity", hint: pushException(req, `Too many jobs are running right now. Retry in a minute, or send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait for the answer on this connection. ${NOT_CHARGED}`) });
-    const ip = String(req.ip || "");
+    // Per client address as limiterKey reads it (an IPv6 /64 is one client).
+    const ip = limiterKey(String(req.ip || ""));
     if ((perIp.get(ip) || 0) >= maxPerIp) return res.status(429).set("Retry-After", "30").json({ error: "async_jobs_per_client", hint: pushException(req, `At most ${maxPerIp} jobs may run at once per client. Collect a finished one first. ${NOT_CHARGED}`) });
 
     // A job-done notice (src/job-notify.js): the URL is checked before the
@@ -229,6 +240,15 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       try { notifyEmail = (notices || defaultJobNotices()).validateEmail(emailRaw, bodyObj && Object.hasOwn(bodyObj, NOTIFY_EMAIL_FIELD) ? NOTIFY_EMAIL_FIELD : "X-Agent402-Notify-Email header", { accountEmail }); }
       catch (e) { return res.status(e.statusCode || 400).set("Cache-Control", "no-store").json({ error: "notify_email_refused", hint: pushException(req, `${e.message} ${NOT_CHARGED}`) }); }
     }
+    // The memory a large answer (a video, an image) may take is checked
+    // before the job is made (src/job-result-ceiling.js); spent, the call is
+    // refused here, before any payment is read. It is reserved only once the
+    // paid route is about to run its handler (its payment verified), checked
+    // again then, so a request whose payment is refused reserves nothing and
+    // runs verified together never pass the budget.
+    const resultTicket = jobResultTicket(def.slug, { ...(req.query || {}), ...(bodyObj || {}) });
+    const releaseResult = () => resultTicket?.release();
+    if (!resultTicket) return res.status(503).set({ "Retry-After": String(JOB_RESULT_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json({ error: "async_busy", retryAfterSeconds: JOB_RESULT_BUSY_RETRY_SECONDS, hint: pushException(req, `Too many large results are being prepared right now. Retry after ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds. ${NOT_CHARGED}`) });
     const ctl = new AbortController();
     let rec = null;
     // The run's key rides on the record (never on the wire) and on the
@@ -236,6 +256,7 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // (src/mcp-tasks.js).
     const runKey = newRunKey();
     try { rec = await store.create({ slug: def.slug, controller: ctl, runKey }); } catch { rec = null; }
+    if (!rec) releaseResult();
     if (!rec) return res.status(503).json({ error: "async_unavailable", hint: pushException(req, `A job could not be recorded. Send the call with Prefer: wait=<seconds> (the route's maxSeconds) instead of Prefer: respond-async to wait on this connection. ${NOT_CHARGED}`) });
     perIp.set(ip, (perIp.get(ip) || 0) + 1);
     const notify = notifyTarget ? (notices || defaultJobNotices()).register(rec.taskId, notifyTarget, { kind: "job", statusUrl: `${basePath}/${rec.taskId}`, ttlMs: store.TTL_MS }) : null;
@@ -257,7 +278,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     // work) admits the job's notices (src/job-notify.js): a job whose replay
     // the gate refuses sends none.
     const admitNotices = () => { if (notify || notifyMail) { try { (notices || defaultJobNotices()).admit(rec.taskId); } catch { /* notices never fail a run */ } } };
-    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") admitNotices(); return progressWriter(patch); });
+    // The route asks the ticket before its handler runs (admitJobRunStart):
+    // spent by runs already started, the run is refused 503 there, uncharged.
+    const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { resultTicket.start(); admitNotices(); } return progressWriter(patch); }, { admit: () => resultTicket.start() });
     headers[PROGRESS_HEADER] = progressSink.key;
     const { [NOTIFY_EMAIL_FIELD]: _notifyEmail, ...toolInput } = bodyObj || {};
     const body = JSON.stringify(bodyObj ? toolInput : (req.body ?? {}));
@@ -270,6 +293,11 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
     try { quotedUsd = Number(quoteOf(def, req)) || 0; } catch { quotedUsd = listPriceUsd(def); }
     const paidUsd = (receipt, meteredUsd) => { try { return paidOf({ basePriceUsd: quotedUsd, receipt, meteredUsd, req }); } catch { return quotedUsd; } };
 
+    // A job created through the CDN records a failed run as a synchronous
+    // call through it reads (src/cdn-status-remap.js): a 502 or 504 is 503
+    // with originalStatus. Only the record changes: the charge booking below
+    // reads the run's own status.
+    const present = remapAppliesTo(req) ? presentedFailure : (part) => part;
     (async () => {
       let r = null;
       // Progress stops before the terminal write, so a late update is never
@@ -280,7 +308,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
         const ct = r.headers.get("content-type") || "";
         let payload;
         if (/json/i.test(ct)) { const t = await r.text(); try { payload = JSON.parse(t); } catch { payload = { text: t }; } }
-        else if (/^(image|audio|video)\//i.test(ct) || /octet-stream/i.test(ct)) payload = { contentType: ct.split(";")[0], encoding: "base64", data: Buffer.from(await r.arrayBuffer()).toString("base64") };
+        // Any answer that is not text (a zip or a PDF as well as media) is kept
+        // as base64: read as text it would be garbled (isTextualContentType).
+        else if (!isTextualContentType(ct)) payload = { contentType: ct.split(";")[0], encoding: "base64", data: Buffer.from(await r.arrayBuffer()).toString("base64") };
         else payload = { text: await r.text() };
         const kept = {};
         for (const h of KEEP) { const v = r.headers.get(h); if (v) kept[h] = v; }
@@ -290,8 +320,8 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
           const receipt = decodeReceipt(kept["payment-response"]);
           await store.complete(rec.taskId, { httpStatus: 200, headers: kept, body: payload }, { receipt, priceUsd: paidUsd(receipt, kept["x-metered-usd"] ?? kept["x-charged-usd"]) });
         } else {
-          await store.fail(rec.taskId, { httpStatus: r.status, body: payload, ...(Object.keys(kept).length ? { headers: kept } : {}) },
-            failedRunSummary(r.status, payload));
+          const part = present({ httpStatus: r.status, body: payload, ...(Object.keys(kept).length ? { headers: kept } : {}) });
+          await store.fail(rec.taskId, part, failedRunSummary(part.httpStatus, part.body));
         }
       } catch (e) {
         endProgress();
@@ -311,9 +341,9 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
           : booked
             ? "The call was paid and settled, but its answer could not be read. The charge is recorded as owed in our refund ledger and repaid."
             : "The call answered, but its answer could not be read. Quote this job id when asking about the charge.";
-        await store.fail(rec.taskId, { httpStatus: 504, message: aborted ? "The run did not finish in time." : "The run could not be completed." }, message);
+        await store.fail(rec.taskId, present({ httpStatus: 504, message: aborted ? "The run did not finish in time." : "The run could not be completed." }), message);
         log(`[async-jobs] ${def.slug} job ended without an answer (${aborted ? "timeout" : "error"}${r ? `, loopback ${r.status}` : ""}${booked ? ", recorded as owed" : ""})`);
-      } finally { endProgress(); dec(ip); }
+      } finally { endProgress(); dec(ip); releaseResult(); }
     })();
 
     const statusUrl = `${basePath}/${rec.taskId}`;
@@ -324,18 +354,38 @@ export function createAsyncJobs({ port, host = "127.0.0.1", asyncRouteOf, store,
       .json({ ...doc, message: `Running ${def.slug}. Poll ${statusUrl} (free), waiting Retry-After seconds between polls, until status is completed or failed (state shows queued, running, succeeded or failed). Payment settles only when the result is ready${JOB_PUSH_EXCEPTION}; on x402 a failed run is not charged. ${SETTLE_FIRST_SENTENCE}`.trim() });
   }
 
-  /** GET /api/jobs/:id - free. */
+  /** GET /api/jobs/:id - free. A large result is read under the process's
+   *  read budget (src/job-read-budget.js), held before the record is read:
+   *  its size when the store knows it or reads it without the result, else a
+   *  provisional hold of the largest record, set to the record's own size
+   *  once it is read; a read that finds
+   *  the budget spent answers 503 with Retry-After, and the result stays for
+   *  the next poll. The answer is written in slices. */
   async function statusHandler(req, res) {
     const id = String(req.params.id || "");
-    let rec = null;
-    try { rec = /^[0-9a-f]{48}$/.test(id) ? await store.get(id) : null; } catch { return res.status(503).set("Cache-Control", "no-store").json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." }); }
-    res.set("Cache-Control", "no-store");
-    if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
-    if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
-    const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
-    if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
-    return res.json(doc);
+    const valid = /^[0-9a-f]{48}$/.test(id);
+    // Every poll of this job shares one hold and one read of its record; the
+    // keys the request proves (its address: no paywall verified a payment
+    // header here) bound its share of the budget (src/job-read-budget.js).
+    const hold = readHold(readBudget, { id: valid ? `job:${id}` : null, who: provenCallerKeysOf(req) });
+    const busy = () => sendReadBusy(res, { error: "job_read_busy", retryAfterSeconds: JOB_READ_BUSY_RETRY_SECONDS, hint: `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the job link expires.` });
+    try {
+      if (valid && !hold.reserve(await storeSizeOf(store, id), provisionalBytesOf(store))) return busy();
+      let rec = null;
+      try { rec = valid ? await hold.load(() => store.get(id)) : null; } catch (e) {
+        if (e?.loadTimedOut) return busy();
+        return res.status(503).set({ "Cache-Control": "no-store", "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS) }).json({ error: "job_store_unavailable", hint: "The job store could not be read. Retry shortly." });
+      }
+      res.set("Cache-Control", "no-store");
+      const done = rec && rec !== "expired" && rec.status === "completed";
+      if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy();
+      if (!rec) return res.status(404).json({ error: "job_not_found", hint: "Unknown job id. Job links are valid for one hour." });
+      if (rec === "expired") return res.status(410).json({ error: "job_expired", hint: "This job link has expired. Job links are valid for one hour." });
+      const doc = publicJob(rec, { basePath, profile: profileOfSlug(rec.slug) });
+      if (doc.pollIntervalSeconds) res.set("Retry-After", String(doc.pollIntervalSeconds));
+      return await sendJson(res, doc, hold.pace(readPace));
+    } finally { hold.release(); }
   }
 
-  return { middleware, statusHandler, loopbackToken, activeFor: (ip) => perIp.get(ip) || 0 };
+  return { middleware, statusHandler, loopbackToken, activeFor: (ip) => perIp.get(limiterKey(String(ip ?? ""))) || 0 };
 }

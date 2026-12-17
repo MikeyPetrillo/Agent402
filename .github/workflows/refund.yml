@@ -110,7 +110,7 @@ jobs:
         run: npm ci --ignore-scripts && npm install --no-save --ignore-scripts @stellar/stellar-sdk@17.4.0 viem@2.52.2 algosdk@3.5.0
       - name: Run refunds
         env:
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_REFUND || secrets.AGENT402_OPERATOR_TOKEN }}
           REFUND_LIVE: ${{ inputs.live && 'true' || 'false' }}
           REFUND_MAX_TOTAL_USD: ${{ inputs.max_total_usd }}
           REFUND_MAX_EACH_USD: ${{ inputs.max_each_usd }}

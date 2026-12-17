@@ -1091,8 +1091,8 @@ Tools:
   meet the caller's limits on rain chance, rain amount, wind, gusts,
   temperature and daylight, weather-thresholds checks up to 8 rules against
   the hourly forecast, and five calculators run on the free proof-of-work tier
-  with no data source behind them: sun-times, heat-index-calc, aqi-calc,
-  degree-days-calc and wmo-weather-code.
+  with no data source behind them: degree-days-calc, heat-index-calc,
+  wmo-weather-code, sun-times and aqi-calc.
 - geocode, reverse-geocode and place-search are retired and answer 410, and
   name none: place-lookup finds places (cities, towns, regions and postal
   codes), not street addresses, and nothing live turns coordinates into an
@@ -2566,10 +2566,10 @@ Payments:
   nothing. A Tempo charge whose broadcast is rejected as a replay recovers its
   receipt instead of answering a new 402.
 Router:
-- On Base an unproven seller is tried up to $0.05 a call (was $0.01), only
-  after every proven candidate, paid at its own live 402's payTo, with at most
-  $0.25 a day per seller (`SOR_BASE_UNPROVEN_SELLER_DAILY_USD`) and $5 a day
-  across all unproven sellers (`SOR_BASE_UNPROVEN_DAILY_USD`).
+- On Base an unproven seller is tried at a higher per-call ceiling, paid at
+  its own live 402's payTo, under a daily
+  cap per seller (`SOR_BASE_UNPROVEN_SELLER_DAILY_USD`) and one across all
+  unproven sellers (`SOR_BASE_UNPROVEN_DAILY_USD`).
 - Route-execute is graded step by step in CI: 56 fixed tasks run the real
   paid server, resolver and payer against stub sellers and check every step
   from the candidate set to the receipt. The unproven lane reads the same
@@ -3658,8 +3658,8 @@ Since v2.4.0 (2026-09-18).
 
 ### 2026-09-29 to 2026-09-30
 - The router may pay a Base seller below the settlement-history floor, under a
-  one-cent ceiling, after every proven seller and only at the wallet its own
-  live 402 names; the receipt flags it unproven.
+  small per-call ceiling and only at the wallet its
+  own live 402 names; the receipt flags it unproven.
 - route-execute and seller-payability pay another seller only while the buyer's
   own authorization can still settle afterwards; otherwise they answer 504
   before paying anyone.

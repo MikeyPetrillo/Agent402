@@ -21,10 +21,13 @@
 # weekly ceiling are one buy, refused whole over MAX_ROUTES routes or over the
 # per-run cap (repo variable BAZAAR_PRESENCE_MAX_USD). The routes priced above
 # it (which bazaar-keepalive-tail.yml also buys twice a month) are a second
-# buy, in a process of its own under caps of its own: refused whole over
-# ABOVE_MAX_ROUTES routes or over the repo variable
+# buy, in a process of its own under caps of its own: filled cheapest first
+# (a route an earlier check left waiting first) while it stays within
+# ABOVE_MAX_ROUTES routes and the repo variable
 # BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD (unset: the default in
-# scripts/lib/keepalive-plan.js), which is also the most that process may sign.
+# scripts/lib/keepalive-plan.js), which is also the most that process may sign;
+# a route with no room waits for a later check, one over the caps alone is
+# refused.
 #
 # ONE issue under a fixed title opens when a route missing on two readable
 # checks in a row has been absent for 24 hours (PAGE_AFTER_ABSENT_MS, counted
@@ -59,13 +62,22 @@
 # BAZAAR_MCP_KEEPALIVE) is on. Its text is fixed
 # and it is never edited while open; it closes on a readable check with no
 # listing missing twice in a row. The route issue never lists a listing.
+# Each card of ours in the listing is also read against the live catalog
+# (scripts/lib/card-drift.js): an amount that is no price, an asset or network
+# not offered or retired, a scheme the route no longer offers. Such a route is
+# a stale card: it rides the same two route buys (STALE_SLUGS lets the buy take
+# a listed route) in the room the missing routes leave under the same caps,
+# the amount class first; the rest wait for a later check. ONE issue under its
+# own fixed title, with the fixed neutral text, opens when an amount card is
+# still stale two checks after its buy, and closes on a check with none.
 # Logs and the issues carry route paths and counts, never a price or a total.
 name: Bazaar presence check
 
 on:
   schedule:
     # Every four hours, clear of the daily (05:37), Tuesday (04:17) and
-    # twice-monthly (14:41) keep-alive starts.
+    # twice-monthly (14:41) keep-alive starts and the twice-daily MCP listings
+    # pass (03:23, 15:23).
     - cron: "11 2-22/4 * * *"
     # GitHub starts a scheduled run late or not at all when its queue is full
     # (the four-hourly cron ran two or three times a day). This hourly
@@ -147,6 +159,8 @@ jobs:
       open: ${{ steps.check.outputs.open }}
       mcp_action: ${{ steps.check.outputs.mcp_action }}
       mcp_open: ${{ steps.check.outputs.mcp_open }}
+      card_action: ${{ steps.check.outputs.card_action }}
+      card_open: ${{ steps.check.outputs.card_open }}
       body: ${{ steps.check.outputs.body }}
       mcp_body: ${{ steps.check.outputs.mcp_body }}
     # One group with bazaar-keepalive.yml and bazaar-keepalive-tail.yml.
@@ -167,6 +181,7 @@ jobs:
       ABOVE_MAX_ROUTES: "3"
       MCP_MAX_SPEND_USD: ${{ vars.BAZAAR_PRESENCE_MCP_MAX_USD }}
       MCP_TITLE: "Scheduled check needs review: mcp-listing-presence"
+      CARD_TITLE: "Scheduled check needs review: listing-card"
       # Whether the scheduled MCP listings pass runs (the log says so).
       BAZAAR_MCP_KEEPALIVE: ${{ vars.BAZAAR_MCP_KEEPALIVE }}
     steps:
@@ -195,6 +210,8 @@ jobs:
           echo "open=$OPEN" >> "$GITHUB_OUTPUT"
           MCP_OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$MCP_TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.MCP_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
           echo "mcp_open=$MCP_OPEN" >> "$GITHUB_OUTPUT"
+          CARD_OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$CARD_TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.CARD_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          echo "card_open=$CARD_OPEN" >> "$GITHUB_OUTPUT"
           # The open issue's body lists the routes it is about (read when the
           # saved state is lost); an unreadable body holds every buy.
           rm -f open-issue.md
@@ -207,7 +224,7 @@ jobs:
             N=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$WF" --limit 20 --json status --jq '[.[] | select(.status != "completed")] | length' 2>/dev/null || echo unreadable)
             [ "$N" = "0" ] || HOLD=1
           done
-          HOLD_BUY="$HOLD" OPEN_ISSUE="$OPEN" MCP_OPEN_ISSUE="$MCP_OPEN" OPEN_ISSUE_BODY_FILE=open-issue.md OUT_DIR=out node scripts/bazaar-presence.js
+          HOLD_BUY="$HOLD" OPEN_ISSUE="$OPEN" MCP_OPEN_ISSUE="$MCP_OPEN" CARD_OPEN_ISSUE="$CARD_OPEN" OPEN_ISSUE_BODY_FILE=open-issue.md OUT_DIR=out node scripts/bazaar-presence.js
           # The two bodies go to the page job as this step's outputs, fixed
           # before the install below runs anything.
           D="EOF_$(openssl rand -hex 16)"
@@ -224,6 +241,8 @@ jobs:
           MODE: missing
           PAY_NETWORK: base
           SLUGS: ${{ steps.check.outputs.slugs }}
+          # The listed routes among them whose card is stale.
+          STALE_SLUGS: ${{ steps.check.outputs.stale_slugs }}
           REQUIRE_SLUGS: "1"
           MAX_PRICE_USD: ${{ steps.check.outputs.max_price }}
           BATCH_COUNT: "1"
@@ -246,6 +265,7 @@ jobs:
           MODE: missing
           PAY_NETWORK: base
           SLUGS: ${{ steps.check.outputs.above_slugs }}
+          STALE_SLUGS: ${{ steps.check.outputs.stale_slugs }}
           REQUIRE_SLUGS: "1"
           MAX_PRICE_USD: ${{ steps.check.outputs.above_max_price }}
           # The most this process may sign, retries included: the cap above the ceiling.
@@ -315,6 +335,7 @@ jobs:
     env:
       TITLE: "Scheduled check needs review: listing-presence"
       MCP_TITLE: "Scheduled check needs review: mcp-listing-presence"
+      CARD_TITLE: "Scheduled check needs review: listing-card"
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -356,4 +377,20 @@ jobs:
           case "$MCP_ACTION" in
             open) node scripts/check-issue.js --title "$MCP_TITLE" --body-file out/mcp-body.md ;;
             close) gh issue close "$MCP_OPEN" --repo "$GITHUB_REPOSITORY" --comment "A readable check found no MCP tool listing of ours missing twice in a row. Run: $RUN_URL" ;;
+          esac
+      # A card whose amount is no price, still in the feed two checks after
+      # its buy: the fixed neutral text; the run log names the routes.
+      - name: Open or close the one stale card issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_CARD_ACTION: ${{ needs.presence.outputs.card_action }}
+          CHECK_CARD_OPEN: ${{ needs.presence.outputs.card_open }}
+        run: |
+          case "$CHECK_CARD_ACTION" in open|close) CARD_ACTION="$CHECK_CARD_ACTION" ;; *) CARD_ACTION="" ;; esac
+          case "$CHECK_CARD_OPEN" in ''|*[!0-9]*) CARD_OPEN="" ;; *) CARD_OPEN="$CHECK_CARD_OPEN" ;; esac
+          if [ "$CARD_ACTION" = "close" ]; then [ -n "$CARD_OPEN" ] || { echo "::error::the check asked to close an issue it gave no number for"; exit 1; }; fi
+          case "$CARD_ACTION" in
+            open) node scripts/check-issue.js --title "$CARD_TITLE" ;;
+            close) gh issue close "$CARD_OPEN" --repo "$GITHUB_REPOSITORY" --comment "A readable check found no listed card of ours with a stale amount. Run: $RUN_URL" ;;
           esac

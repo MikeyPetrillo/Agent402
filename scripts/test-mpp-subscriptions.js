@@ -895,10 +895,11 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
 
   let denied = null;
   try { await engine.cancel(sub.subId, "guessed-token"); } catch (e) { denied = e; }
-  ok(denied?.statusCode === 403, "cancel requires the manage token: the subscription id alone is not enough (report links carry ids)");
+  ok(denied?.statusCode === 404, "cancel requires the manage token: the subscription id alone is not enough (report links carry ids)");
   let missing = null;
   try { await engine.cancel("mpp_nope", sub.manageToken); } catch (e) { missing = e; }
   ok(missing?.statusCode === 404, "cancelling an unknown subscription is a 404, not a silent success");
+  ok(denied?.message === missing?.message, "a wrong token on a real subscription is answered as an unknown id, so a cancel never says whether one exists");
 
   advance(PERIOD / 2);
   const canceled = await engine.cancel(sub.subId, sub.manageToken);
@@ -1631,6 +1632,46 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
     await Promise.all([h.engine._retryDueRenewalsUnleased(), h.engine._retryDueRenewalsUnleased(), h.engine.refreshStatus(sub.subId)]);
     ok(h.calls.charge - chargesBefore === 1 && h.calls.sales.length - salesBefore === 1 && h.engine.get(sub.subId).status === "active", `(c) concurrent retries sign and book the period once (${h.calls.charge - chargesBefore} signed)`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Buyer origin (src/buyer-origin.js): a renewal has no request of its own, so
+// every period books the label the subscribe request was given, kept on the
+// record. Controls: a subscription started with no label (no sources loaded)
+// books null on every period, never "direct"; a reserved word is not kept;
+// the label never reaches the subscriber-facing view; with the sources
+// unloaded, a renewal books null whatever its record keeps.
+// ---------------------------------------------------------------------------
+{
+  const { loadBuyerOriginSources, buyerOriginOn } = await import("../src/buyer-origin.js");
+  const quiet = { log() {}, warn() {} };
+  loadBuyerOriginSources({ BUYER_ORIGIN_SOURCES: JSON.stringify([{ label: "listing-a", hosts: ["listing-a.example.test"] }]) }, quiet);
+  ok(buyerOriginOn(), "origin: the sources are loaded for this section");
+  const h = makeEngine({ name: "origin" });
+  const start = async (target, buyerOrigin) => {
+    const offer = await h.engine.mintOffer({ product: "fund-monitor", target });
+    const { header } = await signCredential(Challenge.deserialize(offer.header));
+    return h.engine.activateFromCredential(header, buyerOrigin === undefined ? undefined : { buyerOrigin });
+  };
+  const labeled = await start("Origin Labeled LP", "listing-a");
+  const plain = await start("Origin Plain LP");
+  const reserved = await start("Origin Reserved LP", "aws");
+  await h.engine.warm();
+  ok(h.engine.get(labeled.subId).buyerOrigin === "listing-a" && h.engine.get(plain.subId).buyerOrigin === null && h.engine.get(reserved.subId).buyerOrigin === null,
+    "origin: the record keeps the subscribe request's label; no label and a reserved word keep null");
+  ok(!("buyerOrigin" in labeled) && !JSON.stringify(labeled).includes("listing-a"), "origin: the label never reaches the subscriber-facing answer");
+  advance(PERIOD + 60_000);
+  for (const s of [labeled, plain, reserved]) await h.engine.refreshStatus(s.subId);
+  const bySub = (id) => h.calls.sales.filter((x) => x.subId === id);
+  const L = bySub(labeled.subId), P = bySub(plain.subId), R = bySub(reserved.subId);
+  ok(L.length === 2 && L[1].periodIndex === 1 && L.every((x) => x.buyerOrigin === "listing-a"), `origin: the first period and the renewal both book the starting call's label (${L.map((x) => x.buyerOrigin).join(",")})`);
+  ok(P.length === 2 && P.every((x) => x.buyerOrigin === null) && R.length === 2 && R.every((x) => x.buyerOrigin === null), "origin (control): a subscription started with no label books null on every period, never \"direct\"");
+  // The sources unloaded: the next renewal books null, though the record keeps the label.
+  loadBuyerOriginSources({}, quiet);
+  advance(PERIOD + 60_000);
+  await h.engine.refreshStatus(labeled.subId);
+  const L2 = bySub(labeled.subId);
+  ok(!buyerOriginOn() && L2.length === 3 && L2[2].buyerOrigin === null && h.engine.get(labeled.subId).buyerOrigin === "listing-a", `origin: with the sources unloaded, a renewal books null (${L2.map((x) => x.buyerOrigin).join(",")})`);
 }
 
 rmSync(tmp, { recursive: true, force: true });

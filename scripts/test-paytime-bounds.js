@@ -10,7 +10,7 @@
 //      onSettleOutcome). A charge cancelled for a buyer who left inside the
 //      forgiveness budget stays uncounted.
 //   2. On a route whose measured run is long, an EVM authorization must
-//      outlive the run or, under EVM_VALIDITY_FLOOR=enforce, it is refused
+//      outlive the run or, under EVM_VALIDITY_FLOOR=enforce (the default), it is refused
 //      before the handler (src/evm-validity.js; the default logs); the floor
 //      never exceeds what a stock client carries. route-execute's external
 //      leg and seller-payability pay an outside seller only while the
@@ -137,7 +137,8 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(evmCredentialExpiry(b64({ x402Version: 2, accepted: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: "AAAA" } })) === null && evmCredentialExpiry(b64({ accepted: { network: "algorand:x" }, payload: { paymentGroup: [] } })) === null, "Solana and Algorand payloads are not EVM authorizations");
   ok(evmCredentialExpiry("not base64 json") === null && evmCredentialExpiry("") === null && evmCredentialExpiry(eip("1e9")) === null && evmCredentialExpiry(eip("-5")) === null, "garbage, an empty header and a non-integer validBefore read as nothing");
 
-  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS && requiredEvmSecondsFor("ticker-pack") === 186 && requiredEvmSecondsFor("linkedin-article") === 186, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("research") === 180 + SETTLE_RULE_SECONDS, "report composites need their measured run (180 s) plus the facilitator's 6 s");
+  ok(requiredEvmSecondsFor("ticker-pack") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("linkedin-article") === 300 - CLIENT_SLACK_SECONDS, "the two chained reports (240 s runs) need their run, capped by the client slack");
   ok(requiredEvmSecondsFor("v1-videos") === 300 - CLIENT_SLACK_SECONDS && requiredEvmSecondsFor("image-gen-premium") === 81, "the video floor covers its poll window (capped by the client slack) and the premium image floor");
   {
     const tv = Date.now();
@@ -169,8 +170,34 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   let threwStock = null; try { assertEvmValidityCovers({ header: (n) => (String(n).toLowerCase() === "payment-signature" ? at(299) : undefined) }, "research", { nowMs: t }); } catch (e) { threwStock = e; }
   ok(threwStock === null, "control: under enforce a stock authorization passes");
   delete process.env.EVM_VALIDITY_FLOOR;
+  const savedFree = process.env.FREE_MODE;
+  delete process.env.FREE_MODE;
   let threwDefault = null; try { assertEvmValidityCovers(req, "research", { nowMs: t }); } catch (e) { threwDefault = e; }
-  ok(evmValidityMode() === "log" && threwDefault === null, "unset, the floor logs and refuses nothing: it is sized from logged arrivals before it is enforced");
+  ok(evmValidityMode() === "enforce" && threwDefault?.statusCode === 422, "unset, the floor enforces: a 7 s authorization on a report is refused 422 before the run (uncharged)");
+  // Every floored route, every maxTimeoutSeconds a route may advertise: a
+  // stock client's authorization (now + maxTimeoutSeconds) and an MPP evm
+  // client's (the challenge's 300 s, paid within the minute of slack) pass
+  // under the default; so does every route with no floor at any validity.
+  {
+    const signed = (seconds, mts) => ({ header: (n) => (String(n).toLowerCase() === "payment-signature" ? eip(Math.floor(t / 1000) + seconds, { maxTimeoutSeconds: mts }) : undefined) });
+    const refusedHonest = [];
+    for (const sl of Object.keys(EVM_RUN_SECONDS)) {
+      for (const mts of [60, 120, 300, 600]) {
+        for (const seconds of [mts, mts - CLIENT_SLACK_SECONDS + 1]) {
+          try { assertEvmValidityCovers(signed(seconds, mts), sl, { nowMs: t }); } catch (e) { refusedHonest.push(`${sl}@${mts}/${seconds}:${e?.statusCode}`); }
+        }
+      }
+    }
+    ok(refusedHonest.length === 0, `under the default, a stock client and a prompt MPP client pass on every floored route at every advertised window (refused: ${refusedHonest.slice(0, 5).join(", ") || "none"})`);
+    let fast = null; try { assertEvmValidityCovers(signed(7, 300), "uuid", { nowMs: t }); assertEvmValidityCovers(signed(7, 300), "v1-chat", { nowMs: t }); } catch (e) { fast = e; }
+    ok(fast === null, "control: a 7 s authorization on a route with no floor is not refused under the default");
+    let nonEvm = null; try { assertEvmValidityCovers({ header: (n) => (String(n).toLowerCase() === "payment-signature" ? b64({ x402Version: 2, accepted: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: "AA" } }) : undefined) }, "research", { nowMs: t }); } catch (e) { nonEvm = e; }
+    ok(nonEvm === null, "control: a payment on another rail is never read by the EVM floor");
+  }
+  process.env.FREE_MODE = "true";
+  let threwFree = null; try { assertEvmValidityCovers(req, "research", { nowMs: t }); } catch (e) { threwFree = e; }
+  ok(evmValidityMode() === "log" && threwFree === null, "a FREE_MODE server, which verifies no payment, logs by default");
+  if (savedFree === undefined) delete process.env.FREE_MODE; else process.env.FREE_MODE = savedFree;
   process.env.EVM_VALIDITY_FLOOR = "log";
   let threwLog = null; try { assertEvmValidityCovers(req, "research", { nowMs: t }); } catch (e) { threwLog = e; }
   process.env.EVM_VALIDITY_FLOOR = "off";
@@ -609,12 +636,12 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(/onSettleOutcome\(req, res, \(\) => \{/.test(listener) && !/(res\.on\(|responseOn\(res, )"finish"/.test(listener), "the composite guard hears settlement through onSettleOutcome, not finish");
   // The breaker's listener reads the outcome's info (via undelivered for a resend whose buyer left).
   ok(/onSettleOutcome\(req, res, \((?:info)?\) => \{/.test(breaker) && !/(res\.once\(|responseOnce\(res, )"finish"/.test(breaker), "the gateway and catalog breakers hear settlement through onSettleOutcome, not finish");
-  const avm = server.indexOf("await assertAvmValidityCovers(req, tool.slug);");
+  const avm = server.indexOf("await assertRailValidityCovers(req, tool.slug);");
   const evm = server.indexOf("assertEvmValidityCovers(req, tool.slug);");
   const cover = server.indexOf("const coverRelease = await admitPaidRun(req, res, tool);");
   const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
-  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)))");
-  ok(avm > 0 && evm > avm && cover > evm && belt > cover && handler > belt, "the dispatcher runs the EVM floor, then the concurrency cover, then the client-gone belt, then the handler");
+  const handler = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute))");
+  ok(avm > 0 && evm > avm && cover > evm && belt > cover && handler > belt, "the dispatcher runs the short-lived rails' check and the EVM floor, then the concurrency cover, then the client-gone belt, then the handler");
   ok(/const coverRelease = await admitPaidRun\(req, res, tool\);/.test(server)
     && /async function admitPaidRun\(req, res, def\) \{\s*\n\s*if \(FREE_MODE \|\| !def \|\| isComputePayable\(def\) \|\| !ownTrue\(req, "__a402Dispatched"\)\) return null;\s*\n(?:\s*\/\/[^\n]*\n)?\s*const release = (?:settledFirstResendOf\(req\) \? null : )?await admitCoveredRun\(req, \{ expensive: isExpensiveCompositeSlug\(def\.slug\), arrivedAt: req\.__a402ArrivedAt \}\);\s*\n\s*if \(release && !onResponseEnd\(req, res, release\)\) release\(\);\s*\n\s*await gatewaySettleBreakerCheck\(req, \{ global: false \}\);/.test(server),
     "the cover covers every paid route that is not proof-of-work payable (the expensive routes among them), releases when the response ends however it ends, and the settle breaker's consult follows it");
@@ -640,7 +667,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(added.length >= 7 && added.filter((m) => !m[1]).length === 1 && /for \(const tool of ALL_KIT\) \{\n  if \(CATALOG\[tool\.route\]\) throw new Error\(`Duplicate route in kit/.test(server), `every other catalog entry is added from ALL_KIT or pushed onto it, so the kit dispatcher binds it (${added.length} places, ${added.filter((m) => !m[1]).length} of them the ALL_KIT loop itself)`);
     ok([...server.matchAll(/\nfor \(const tool of ALL_KIT\) \{\n  const \[method, path\] = tool\.route\.split\(" "\);/g)].length === 1, "one loop binds every ALL_KIT route to the kit dispatcher");
   }
-  ok(/: await runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\);\s*\n\s*coverRelease\?\.settling\?\.\(\);/.test(server), "the covered run counts as settling from the moment its handler returns");
+  ok(/: await runAsCallerOf\(req, \(\) => runAsRouteCall\(runRoute\)\);\s*\n\s*coverRelease\?\.settling\?\.\(\);/.test(server), "the covered run counts as settling from the moment its handler returns");
 }
 
 // ---------------------------------------------------------------- part 2

@@ -49,11 +49,11 @@ const NOTE_HTML = LIGHTNING_CHARGE_NOTE.replace(/&/g, "&amp;");
   const mark = /<a href="\/docs\/Lightning" title="[^"]*">Lightning<\/a>/;
   ok(/settles on<\/span>[^\n]*<a href="\/docs\/Lightning" title="[^"]*">Lightning<\/a><\/div>/.test(homeOn), "on: the homepage's settles-on row has a Lightning mark linking /docs/Lightning");
   const title = (/<a href="\/docs\/Lightning" title="([^"]*)"/.exec(homeOn)?.[1] || "").replace(/&#39;|&#x27;/g, "'");
-  ok(title === "Bitcoin over Lightning, in sats: MPP lightning, x402 exact on lnbtc and L402. Lightning pays this server's own tools priced $0.004 or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.", "on: the mark names the three wires, the floor read from the setting and the route kinds it is not offered on");
+  ok(title === "Bitcoin over Lightning, in sats: MPP lightning, x402 exact on lnbtc and L402. Lightning pays this server's own tools priced $0.004 or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, long-running routes, routes metered by how much each request uses, or marketplace copies.", "on: the mark names the three wires, the floor read from the setting and the route kinds it is not offered on");
   ok(homeOn.includes("pays most of our own tools priced $0.004 or more. " + NOTE_HTML), "on: the homepage's agents card states the floor and the shared paid-before-the-run note");
   const pl = /<p id="lightning"[^>]*>([\s\S]*?)<\/p>/.exec(pricingOn)?.[1] || "";
   ok(pl.includes('<a href="/docs/Lightning"') && pl.includes("MPP lightning, x402 exact on lnbtc and L402") && pl.includes("priced $0.004 or more"), "on: /pricing names the wires and the floor and links /docs/Lightning");
-  ok(pl.includes("identity-bound routes") && pl.includes("long-running or metered routes") && pl.includes(NOTE_HTML), "on: /pricing names the route kinds it is not offered on and the shared note");
+  ok(pl.includes("identity-bound routes") && pl.includes("long-running routes, routes metered by how much each request uses") && pl.includes(NOTE_HTML), "on: /pricing names the route kinds it is not offered on and the shared note");
 
   // The only change on: the fragments. Removed, the on page is the off page.
   // The shell writes each style attribute's rule into the head

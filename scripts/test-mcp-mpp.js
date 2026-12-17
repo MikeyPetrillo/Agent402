@@ -85,6 +85,28 @@ ok(credentialHeaderFromMeta({ [MCP_CREDENTIAL_META]: "Payment abc" }) === "Payme
   ok(!("translation" in viaDirect.structuredContent.result) && viaDirect.content.length === 1, "a header that is not the dub's JSON adds no text");
   const img = mcpBinaryResult({ slug: "x", bytes, contentType: "image/png; q=1", headers: new Headers() });
   ok(img.content[0].type === "image" && img.content[0].mimeType === "image/png" && !("headers" in img.structuredContent.result), "an image stays an image block with no headers field");
+  // Only the image types a model request takes are image blocks, each within
+  // the inline cap; another image type, or a larger image, is a resource
+  // holding the same bytes (src/mcp-mpp.js INLINE_IMAGE_TYPES).
+  const { INLINE_IMAGE_TYPES, INLINE_IMAGE_MAX_BYTES } = await import("../src/mcp-mpp.js");
+  ok(INLINE_IMAGE_TYPES.join() === "image/png,image/jpeg,image/gif,image/webp" && Math.ceil(INLINE_IMAGE_MAX_BYTES / 3) * 4 <= 5 * 1024 * 1024, "image blocks: png, jpeg, gif and webp, base64 within 5 MB");
+  for (const type of INLINE_IMAGE_TYPES) ok(mcpBinaryResult({ slug: "x", bytes, contentType: type, headers: null }).content[0].type === "image", `control: ${type} is an image block`);
+  for (const type of ["image/bmp", "image/x-icon", "image/svg+xml", "image/tiff", "image/heic"]) {
+    const r = mcpBinaryResult({ slug: "x", bytes, contentType: type, headers: null });
+    ok(r.content[0].type === "resource" && r.content[0].resource.mimeType === type && Buffer.from(r.content[0].resource.blob, "base64").equals(bytes) && r.structuredContent.result.size === bytes.length, `${type} is an embedded resource holding the bytes, never an image block`);
+  }
+  const atCap = Buffer.alloc(INLINE_IMAGE_MAX_BYTES, 1), overCap = Buffer.alloc(INLINE_IMAGE_MAX_BYTES + 1, 1);
+  ok(mcpBinaryResult({ slug: "x", bytes: atCap, contentType: "image/png", headers: null }).content[0].type === "image", "control: a png at the cap is an image block");
+  const big = mcpBinaryResult({ slug: "x", bytes: overCap, contentType: "image/png", headers: null });
+  ok(big.content[0].type === "resource" && /\.png$/.test(big.content[0].resource.uri) && big.content[0].resource.blob.length === Math.ceil(overCap.length / 3) * 4, "a png over the cap is a resource, delivered whole");
+  // Anything not image or audio is an embedded resource with its own type, never an image block.
+  for (const [type, label] of [["application/zip", "a zip"], ["video/mp4", "a video"], ["application/pdf", "a PDF"], ["application/octet-stream", "octet-stream"], ["", "no type"]]) {
+    const r = mcpBinaryResult({ slug: "x", bytes, contentType: type, headers: null });
+    ok(r.content[0].type === "resource" && r.content[0].resource.mimeType === (type || "application/octet-stream") && Buffer.from(r.content[0].resource.blob, "base64").equals(Buffer.from(bytes)), `${label} is an embedded resource whose blob holds the bytes`);
+  }
+  const { isTextualContentType } = await import("../src/answer-content-type.js");
+  ok(["application/json", "application/problem+json", "text/csv; charset=utf-8", "application/xml", "application/x-ndjson", ""].every(isTextualContentType), "JSON, text, XML and no type are read as text");
+  ok(!["application/zip", "application/pdf", "image/png", "audio/mpeg", "video/mp4", "application/octet-stream", "application/gzip", "image/svg+xml"].some(isTextualContentType), "a zip, a PDF and media (an SVG included, as before) are read as bytes");
 }
 ok(Array.isArray(challengesFromHeader(null)) && challengesFromHeader("garbage").length === 0 && receiptFromHeader("garbage") === null, "challenges/receipt parsers never throw on junk");
 {

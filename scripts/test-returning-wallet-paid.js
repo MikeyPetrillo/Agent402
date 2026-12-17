@@ -248,7 +248,11 @@ try {
     ok(/a payment of the lower amount from any other wallet is answered 402 at the list price, and nothing is charged/.test(llms) && !/any other payer is quoted list/.test(llms), "and says what the gate does with another wallet's payment of the lower amount");
     ok(llms.includes("prove that wallet in the `X-Agent402-Wallet-Proof` header as `<unix seconds>.<signature>`: the wallet's EIP-191 (personal_sign) signature over five lines separated by single line feeds (none after the last): `Agent402 returning-wallet price`, `host: <this server's host name>`, `route: <METHOD> <path>`, `wallet: <the address in lowercase>` and `time: <the same seconds>`, within 5 minutes of the server's clock"), "and how a request proves the wallet, in the exact words of the message it signs");
     const short = await fetch(`${B}/llms.txt`).then((r) => r.text());
-    ok(!/X-Agent402-Wallet/.test(short), "CONTROL the rule is on llms-full.txt, not on llms.txt");
+    // /llms.txt names the offer in one clause of its access line (front-door's
+    // returningWalletClause); the rule itself, the proof and the bar, is on
+    // /llms-full.txt only.
+    ok(/a returning wallet is quoted 10% under list\b[^\n]*\(\/pricing#wallet-prices\)/.test(short), "/llms.txt names the offer in one clause of its access line, pointing at /pricing");
+    ok(!/X-Agent402-Wallet-Proof/.test(short) && !/Returning wallets pay less/.test(short) && !/UTC days in the last/.test(short), "CONTROL the rule itself (proof, bar) is on llms-full.txt, not on llms.txt");
     const notes = (await servedChangelogText(B)).replace(/\s+/g, " "); // the page and its archive
     ok(/\/llms-full\.txt states the rule/.test(notes) && !/\/llms\.txt states the rule/.test(notes), "the release notes name the document that carries the rule");
     const api = await fetch(`${B}/openapi.json`).then((r) => r.json());

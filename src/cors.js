@@ -98,6 +98,8 @@ export const CORS_EXPOSE_HEADERS = [
   "X-Agent402-Allowance",
   // A streamed /v1 answer whose reasoning setting was lowered to fit its cap.
   "X-Agent402-Reasoning-Adjusted",
+  // A 502 or 504 sent as 503 through the CDN (src/cdn-status-remap.js).
+  "X-Agent402-Original-Status",
   "Retry-After",
   "Mcp-Session-Id",
   "Mcp-Protocol-Version",

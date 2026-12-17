@@ -55,6 +55,7 @@ import { maxOf } from "./spread-safe.js";
 import { binaryTypesOf } from "./tool-media-type.js";
 import { namesOwnHost } from "./referral-gate.js";
 import { withoutChargeSentences } from "./not-charged.js";
+import { faultAnswerText } from "./tools/redact.js";
 import { resaleBarredReason, resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { createHash } from "node:crypto";
 import { limiterKey } from "./rate-limit.js";
@@ -62,6 +63,7 @@ import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
+import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
 
 export const AWS_NETWORK = "aws:base";
 export const AWS_RAIL = "aws";
@@ -246,6 +248,9 @@ export function awsIneligibility(def, flags = {}, { ownHosts = [] } = {}) {
   if (flags.lastingEffect) return "its effect outlives the answer";
   if (flags.paysThirdParty) return "pays an outside seller";
   if (flags.longRunning) return "long-running or composite route";
+  // The /aws front door is not judged by the page that sent a request.
+  const ownOrigin = ownOriginOnlyRefusalOf(def);
+  if (ownOrigin) return ownOrigin;
   if (flags.chatTier || def.category === "llm") return "a model tier";
   if (flags.modelBacked || def.modelBacked === true) return "model-backed";
   if (binaryTypesOf(def)) return "answers bytes, not JSON";
@@ -541,7 +546,16 @@ export async function createAwsMarketplaceGate({
   const inputText = (input) => { try { return JSON.stringify(input ?? null).toLowerCase(); } catch { return ""; } };
   // The payment was taken before the handler ran, so a handler's "nothing was
   // charged" is dropped: the body's paymentUsed and note state the payment.
-  const errorText = (msg) => { const t = String(redact(withoutChargeSentences(String(msg || ""))) || "").slice(0, 600); return t && !notePointers(t) ? t : "The request could not be completed."; };
+  // A 5xx reads as the catalog route answers it (src/tools/redact.js
+  // faultAnswerText, as sendToolError does): a message holding internal detail
+  // (paths, frames, internal hosts, statements, setting names) or running past
+  // the rule's scan bound is the fixed fault text; a 4xx is the caller's to fix
+  // and keeps its words. Read whole before the cut, so detail past it counts.
+  const errorText = (msg, status = 0) => {
+    const scrubbed = String(redact(withoutChargeSentences(String(msg || ""))) || "");
+    const t = (Number(status) >= 500 ? faultAnswerText(scrubbed) : scrubbed).slice(0, 600);
+    return t && !notePointers(t) ? t : "The request could not be completed.";
+  };
 
   async function runPaid(req, res, def) {
     const pay = req.__awsPayment;
@@ -629,7 +643,7 @@ export async function createAwsMarketplaceGate({
       // The payment is given back before the answer goes out, so the buyer's
       // immediate resend finds it usable.
       const left = await finishRun(false, status);
-      const body = { error: errorText(err?.message), tool: def.slug };
+      const body = { error: errorText(err?.message, status), tool: def.slug };
       if (left > 0) Object.assign(body, { paymentUsed: false, attemptsLeft: left, note: "The call did not complete. Send the request again with the same payment while it is valid." });
       else Object.assign(body, { paymentUsed: true, note: "The call did not complete and this payment has no attempts left. Refunds follow the AWS Marketplace refund process." });
       if (status >= 400 && status < 500) Object.assign(body, clean({ expected: def.discovery?.inputSchema?.properties || {}, required: def.discovery?.inputSchema?.required || [] }));

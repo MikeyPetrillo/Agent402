@@ -106,7 +106,8 @@ import { assertSigningAllowed } from "./signing-halt.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { leaseOwnerId, leased, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withLease } from "./state-db.js";
 import { ENDED_RECORD_KEEP_MS, ENDED_SWEEP_INTERVAL_MS, ENDED_SWEEP_MAX_PER_RUN, CHALLENGE_TTL_MS, OFFER_SWEEP_AFTER_MS, OFFER_SWEEP_INTERVAL_MS, OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_LEASE_TTL_MS } from "./mpp-subscription-retention.js";
-import { createHmac, timingSafeEqual, randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { Challenge, Credential, Method, Receipt } from "mppx";
 import * as Tempo from "mppx/tempo";
@@ -127,6 +128,7 @@ import { noteFundingReading } from "./funding-runway.js";
 import { windDownOn } from "./wind-down.js";
 import { assertReportSoldHere } from "./report-sale-region.js";
 import { tempoOriginalKeyState } from "./mpp-tempo.js";
+import { cleanBuyerOrigin, buyerOriginOn } from "./buyer-origin.js";
 
 // Tempo mainnet. Same constant mpp-tempo.js pins; a subscription authorization
 // commits to the chain id, so a mismatch is a rejected signature, not a
@@ -596,16 +598,16 @@ export async function subscriptionFeePayerStatus() {
     const drawable = sponsorDrawableUsd(paying, lowSetting);
     // Charges (while on): PathUSD only, the token that method pins.
     const pathUsd = reserve === null ? null : sponsorTokenUsd(read, PATH_USD_ADDRESS);
-    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "PathUSD");
+    if (drawable === null || (reserve !== null && pathUsd === null)) return word("unknown", "pathUSD");
     noteFundingReading("subscription-sponsor", drawable, lowSetting);
     if (reserve !== null) noteFundingReading("charge-sponsor", pathUsd, reserve);
     // Bucketed, never the number: this rides a PUBLIC surface. No token
     // covering a send reads low and names PathUSD, the token we fund; so does
     // the charge half's PathUSD under its reserve.
-    if (reserve !== null && pathUsd < reserve) return word("low", "PathUSD");
-    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "PathUSD");
+    if (reserve !== null && pathUsd < reserve) return word("low", "pathUSD");
+    return word(paying.none || drawable < lowSetting ? "low" : "ok", paying.label || "pathUSD");
   } catch {
-    return word("unknown", "PathUSD");
+    return word("unknown", "pathUSD");
   }
 }
 
@@ -923,7 +925,7 @@ export function checkSubscriptionBinding(authorizationHeader, { secretKey, realm
   try { credential = Credential.deserialize(authorizationHeader); } catch { return bad("credential does not deserialize"); }
   const ch = credential?.challenge;
   if (!ch || ch.method !== "tempo" || ch.intent !== "subscription") return bad("not a tempo/subscription challenge");
-  if (!secretKey) return bad("server has no MPP_SECRET_KEY - cannot verify the challenge binding");
+  if (!secretKey) return bad("this server has no MPP secret configured - cannot verify the challenge binding");
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return bad("challenge id does not HMAC-verify - not minted by this server");
@@ -1372,9 +1374,7 @@ export function createMppSubscriptions({
     return createHmac("sha256", secretKey).update(`mpp-sub-manage|${subId}`).digest("base64url");
   }
   function manageTokenOk(subId, token) {
-    const want = Buffer.from(manageToken(subId));
-    const got = Buffer.from(String(token || ""));
-    return want.length === got.length && timingSafeEqual(want, got);
+    return secretEqual(manageToken(subId), String(token || ""));
   }
 
   /** Drop the access keys of offers nobody paid, and report how many are still
@@ -1845,9 +1845,13 @@ export function createMppSubscriptions({
    * Order is non-negotiable: BINDING first (pure, offline), then the access key
    * must be one we hold, then the key authorization is verified against OUR
    * key, and only then does anything settle.
+   * `buyerOrigin` is the subscribe request's buyer-origin label
+   * (src/buyer-origin.js buyerOriginOf), kept on the record so every period,
+   * renewals included, is booked under the origin of the call that started it.
    */
-  async function activateFromCredential(authorizationHeader) {
+  async function activateFromCredential(authorizationHeader, { buyerOrigin = null } = {}) {
     await ready;
+    const origin = cleanBuyerOrigin(buyerOrigin);
     const b = checkSubscriptionBinding(authorizationHeader, { secretKey, realm, now: now() });
     if (!b.ok) { const e = new Error(b.reason); e.statusCode = 402; e.binding = true; throw e; }
 
@@ -1926,7 +1930,7 @@ export function createMppSubscriptions({
       // mppx's and the subscription is handed back.
       if (already.subscriptionId) {
         let r;
-        try { r = await rebuildFromSettled(already, { b, payer, lookupKey }); }
+        try { r = await rebuildFromSettled(already, { b, payer, lookupKey, buyerOrigin: origin }); }
         catch (err) {
           // The rebuild reopened any debt it voided; one is booked here when
           // none was (the first attempt died before answering).
@@ -1993,7 +1997,7 @@ export function createMppSubscriptions({
     try {
       mppxRec = await subStore.getByKey(lookupKey);
       if (!mppxRec) throw new Error("subscription did not persist after settlement");
-      rec = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt });
+      rec = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt, buyerOrigin: origin });
       rec = withPeriodReceipt(rec, rec.lastChargedPeriod, rec.lastChargeTx);
       // Created only when absent: a retry of this credential that rebuilt the
       // record while this activation was settling already booked the period.
@@ -2026,7 +2030,7 @@ export function createMppSubscriptions({
   /** Our subscription record for a settled mppx record: the scheduler-facing
    *  fields from the binding, the billing anchor and period counter from mppx
    *  (the authority on what has been charged). */
-  function houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt }) {
+  function houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt, buyerOrigin = null }) {
     const subId = `${SUB_PREFIX}${mppxRec.subscriptionId}`;
     return {
       subId,
@@ -2050,6 +2054,10 @@ export function createMppSubscriptions({
       // booked as our own money (never external demand), and it is the only
       // kind of subscription whose owner may drive refreshStatus on demand.
       canary: isCanaryProduct(b.product),
+      // The buyer-origin label of the request that started it (null when no
+      // sources were loaded, or the record was rebuilt with no request): a
+      // renewal has no request of its own, so every period books this one.
+      buyerOrigin: cleanBuyerOrigin(buyerOrigin),
     };
   }
 
@@ -2073,7 +2081,10 @@ export function createMppSubscriptions({
   }
   function bookCharge(rec, periodIndex, tx) {
     if (typeof onCharge !== "function") return;
-    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId }); }
+    // The stored label is booked only while BUYER_ORIGIN_SOURCES is loaded:
+    // with it unloaded, /privacy no longer mentions the label.
+    const buyerOrigin = buyerOriginOn() ? cleanBuyerOrigin(rec.buyerOrigin ?? null) : null;
+    try { onCharge({ subId: rec.subId, product: rec.product, priceUsd: rec.priceUsd, payer: rec.payer, tx: tx || null, periodIndex, synthetic: !!rec.canary, currency: rec.currency, chainId: rec.chainId, buyerOrigin }); }
     catch { /* accounting never breaks billing */ }
   }
 
@@ -2163,7 +2174,7 @@ export function createMppSubscriptions({
    * renotes the voided debt, so a void row still carrying the held note
    * means a rebuild that did not finish (recoverSettledOffer reopens it).
    */
-  async function rebuildFromSettled(mppxRec, { b, payer, lookupKey }) {
+  async function rebuildFromSettled(mppxRec, { b, payer, lookupKey, buyerOrigin = null }) {
     const L = await ledger();
     const voided = [];
     for (const ev of firstPaymentEvidences(mppxRec.reference, lookupKey)) {
@@ -2174,7 +2185,7 @@ export function createMppSubscriptions({
         return { refused: true };
       }
     }
-    let rebuilt = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt: null });
+    let rebuilt = houseRecordFrom(mppxRec, { b, payer, lookupKey, receipt: null, buyerOrigin });
     rebuilt = withPeriodReceipt(rebuilt, rebuilt.lastChargedPeriod, rebuilt.lastChargeTx);
     if (mppxRec.canceledAt) { rebuilt.status = "canceled"; rebuilt.canceledAt = String(mppxRec.canceledAt); }
     let w;
@@ -2511,12 +2522,13 @@ export function createMppSubscriptions({
   /** The subscriber stops the recurring pull. We honour the period they already
    *  paid for: no further charge is ever attempted, and the subscription stays
    *  active until that period ends. Requires the manage token minted at
-   *  activation, which only the subscriber (and their email) ever saw. */
+   *  activation, which only the subscriber (and their email) ever saw. A
+   *  wrong token is answered as an unknown id, as the status route answers
+   *  it, so the cancel route never says whether a subscription exists. */
   async function cancel(subId, token) {
     await ready;
     const rec = await readRec(subId);
-    if (!rec) { const e = new Error("Unknown subscription"); e.statusCode = 404; throw e; }
-    if (!manageTokenOk(subId, token)) { const e = new Error("Not authorized to manage this subscription"); e.statusCode = 403; throw e; }
+    if (!rec || !manageTokenOk(subId, token)) { const e = new Error("Unknown subscription"); e.statusCode = 404; throw e; }
     if (rec.status === "canceled") return publicView(rec);
     const at = now();
     const endsAt = paidThroughAt(rec);

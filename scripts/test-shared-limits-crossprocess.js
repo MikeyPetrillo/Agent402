@@ -55,7 +55,11 @@ const done = (code) => { for (const c of children) { try { c.kill("SIGKILL"); } 
   const boot = (token = TOKEN) => bootServer({
     stores: "shared-limits",
     timeoutMs: 60_000,
-    env: { ...SHARED_ENV, FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: token, OPERATOR_AUTH_FAIL_ALERT: "10" },
+    // TRUST_PROXY_HOPS: the wrong credentials below come from an address of
+    // their own (X-Forwarded-For), so the operator reads from this host are
+    // not held by that address's spent budget, which is shared too
+    // (scripts/test-operator-budget-shared.js).
+    env: { ...SHARED_ENV, FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: token, OPERATOR_AUTH_FAIL_ALERT: "10", TRUST_PROXY_HOPS: "1" },
   }).then((srv) => { children.push(srv.child); return srv; }, (e) => ({ error: e.message }));
   // R runs a rotated operator token on the same Redis (a container after a rotation).
   const [A, Bs, R] = await Promise.all([boot(), boot(), boot(`${TOKEN}-rotated`)]);
@@ -97,7 +101,7 @@ const done = (code) => { for (const c of children) { try { c.kill("SIGKILL"); } 
     ok((await page(pb, cookie)) === 404, "and on B, which had cached it as valid a moment ago");
   }
   // Ten wrong credentials, all on A; the alarm threshold is ten.
-  for (let i = 0; i < 10; i++) await fetch(`http://127.0.0.1:${pa}/__operator`, { headers: { authorization: `Bearer wrong-${i}` } });
+  for (let i = 0; i < 10; i++) await fetch(`http://127.0.0.1:${pa}/__operator`, { headers: { authorization: `Bearer wrong-${i}`, "x-forwarded-for": "203.0.113.9" } });
   const opB = await status(pb, true);
   ok(opB.operatorAuth?.status === "elevated" && opB.operatorAuth?.failures1h >= 10, `B reads the wrong credentials counted on A: operatorAuth ${opB.operatorAuth?.status}, failures1h ${opB.operatorAuth?.failures1h}`);
   const pubB = await status(pb);

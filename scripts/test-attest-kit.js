@@ -123,6 +123,7 @@ eq(calls.attest, 1, "no second send for the same sale");
 ledger.recordSale({ slug: "uuid", priceUsd: 0.001, rail: "usdc", network: "eip155:8453", payer: BUYER, tx: "0x" + "ee".repeat(32), wire: "x402", responseSha256: responseDigest({ u: 1 }) });
 estimateUsd = 0.5;
 await rejects(() => handler({ tx: "0x" + "ee".repeat(32) }), 503, /gas is high/);
+{ let e = null; try { await handler({ tx: "0x" + "ee".repeat(32) }); } catch (x) { e = x; } n++; assert.equal(e?.expectedRefusal, true, "the gas refusal is marked expected, so error tracking does not report it"); }
 eq(calls.attest, 1, "over-ceiling: nothing signed");
 estimateUsd = 0.002;
 const paused = makeAttestHandler({ chain, ...asBuyer, spend: { maySpend: () => ({ ok: false, reason: "wallet daily ceiling reached." }), noteSpend: () => null, adjustSpend: () => {} } });
@@ -244,6 +245,34 @@ ok(0.0277 < 0.035, "the first live run's bounded estimate clears the ceiling");
   const said = (d) => /The record is public(?:,| and) permanent\b[^.]*\bnames the payer\b/.test(String(d));
   ok(said(ATTEST_TOOLS.find((t) => t.slug === "attest").description), "the attest description says the record is public, permanent and names the payer");
   ok(!said("Writes an attestation on Base. The record names the payer.") && !said("The record is public and names the payer."), "control: a description without public or permanent is caught");
+}
+
+// --- the paid call's time left: an attestation is never sent, and its receipt
+// never waited for, past the moment its answer can be delivered and settled
+// (the connector's deadline or a short-lived payment's window, as the run's
+// ceiling; the buyer's EVM authorization).
+{
+  const { withRunCeiling } = await import("../src/run-ceiling.js");
+  const { attestTimeLeftMs, ATTEST_SEND_MIN_LEFT_MS, ATTEST_RECEIPT_WAIT_MS } = kit;
+  guard.__reset();
+  const seen = [];
+  const timed = { ...chain, attest: async (uid, recipient, data, opts) => { seen.push(opts || null); return { uid: "0x" + "44".repeat(32), attestTx: "0x" + "55".repeat(32), block: "1" }; } };
+  const h = makeAttestHandler({ chain: timed, ...asBuyer });
+  const txShort = "0x" + "a1".repeat(32);
+  ledger.recordSale({ slug: "uuid", priceUsd: 0.001, rail: "usdc", network: "eip155:8453", payer: BUYER, tx: txShort, wire: "x402", responseSha256: responseDigest({ s: 1 }) });
+  let e = null;
+  try { await withRunCeiling(ATTEST_SEND_MIN_LEFT_MS - 5_000, () => h({ tx: txShort })); } catch (x) { e = x; }
+  ok(e?.statusCode === 503 && e.expectedRefusal === true && seen.length === 0, `too little of the call's time left: refused before the send, nothing signed (${e?.statusCode})`);
+  eq(ledger.saleByTx(txShort).attestUid ?? null, null, "and no attestation is recorded");
+  const within = await withRunCeiling(ATTEST_SEND_MIN_LEFT_MS + 20_000, () => h({ tx: txShort }));
+  ok(within.uid === "0x" + "44".repeat(32) && seen.length === 1 && seen[0]?.receiptTimeoutMs > 0 && seen[0].receiptTimeoutMs <= ATTEST_SEND_MIN_LEFT_MS + 20_000, `enough time left: sent, its receipt wait bounded by what is left (${seen[0]?.receiptTimeoutMs} ms)`);
+  // Control: a direct call with no ceiling and no EVM header sends as before, with the receipt wait unchanged.
+  const txPlain = "0x" + "a2".repeat(32);
+  ledger.recordSale({ slug: "uuid", priceUsd: 0.001, rail: "usdc", network: "eip155:8453", payer: BUYER, tx: txPlain, wire: "x402", responseSha256: responseDigest({ s: 2 }) });
+  await h({ tx: txPlain });
+  ok(seen.length === 2 && seen[1]?.receiptTimeoutMs === undefined, "control: with no ceiling or window, the send carries no bound of its own (the 90 s receipt wait stands)");
+  eq(attestTimeLeftMs({ headers: {} }), null, "control: nothing bounds a call with no ceiling and no authorization");
+  ok(ATTEST_RECEIPT_WAIT_MS === 90_000 && readFileSync(new URL("../src/tools/attest-kit.js", import.meta.url), "utf8").includes("Math.min(ATTEST_RECEIPT_WAIT_MS, Math.floor(receiptTimeoutMs))"), "the receipt wait is the smaller of its own 90 s and the time left");
 }
 
 rmSync(dir, { recursive: true, force: true });

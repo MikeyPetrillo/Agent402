@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (301 scripts, one process each)
+# @step 1: Offline suites (305 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -100,6 +100,8 @@ t node scripts/test-reports-prefill.js
 t node scripts/test-guide-site-links.js
 # Page analytics in a DOM: one consent decision, nothing loads in Europe before Allow (time zone or the CDN country), PostHog in memory, equal buttons, GPC loads nothing, the footer reopens the choice
 t node scripts/test-analytics-privacy.js
+# The page-speed beacon: its token switch, the loader only outside the asked-first region, never on a bearer page, /privacy reads the switch
+t node scripts/test-cdn-rum.js
 # Age, self-hosted fonts, analytics off-switches, recurring-mail stop links, renewal terms after purchase, the copyright agent
 t node scripts/test-compliance-surfaces.js
 t node scripts/test-chain-page-cache.js
@@ -176,6 +178,8 @@ t node scripts/test-stripe-api-version.js
 t node scripts/test-stripe-webhook-versions.js
 # Fetch-guard error attribution (upstream 4xx→422, 5xx→502; media Content-Type fail-fast)
 t node scripts/test-fetch-guard.js
+# A refused egress destination (cloud metadata in every spelling the guard reads, private ranges, internal host names, loopback admin ports) on the fetch, render, connect and proxy paths writes one bounded log line naming its class, never the URL, host or query (port-0 boots and in-process - offline)
+t node scripts/test-blocked-route-logged.js
 t node scripts/test-ssrf-literal-ip.js
 t node scripts/test-ssrf-redirect-hops.js
 # Guard lookups run on c-ares, not the thread pool: a full pool and unanswered names never delay a healthy one
@@ -199,6 +203,10 @@ t node scripts/test-llm-messages.js
 t node scripts/test-llm-answer-fit.js
 # Wire parity: one caller mistake or upstream condition gets the same class of answer on chat completions, Messages, Responses and generateContent, and a metered request that cannot
 t node scripts/test-llm-wire-parity.js
+# Upstream error pages: no /v1 or gateway error answer carries an upstream's HTML or text page; only a JSON body's own message is relayed, every status class and the settle-first fields kept (offline stub)
+t node scripts/test-upstream-error-pages.js
+# Error disclosure sweep: every unauthenticated surface class on free and paid boots (unknown route, every catalog route with malformed, oversized and mistyped bodies, malformed payment and credits headers, a handler that throws, an upstream answering a stack trace or an HTML error page) answers no stack frame, path, dependency version, internal host, SQL or setting name, and no X-Powered-By (port-0 boots - offline)
+t node scripts/test-error-disclosure-sweep.js
 # The gateway suites pass on the placeholder cost table too (docs/example-upstream-costs.json; prints exit codes and counts only - offline)
 t node scripts/test-example-costs-suites.js
 # Availability failover: a model with no live host is served by its same-family successor (named in the reply), model_fallback:false opts out, rate limits retry the same model first
@@ -369,7 +377,7 @@ t node scripts/test-seller-trust.js
 # Seller-dossier honesty invariants (unknown is unknown; inherited wallets named; no score; flags name their evidence — offline)
 t node scripts/test-seller-dossier.js
 # F-15: what the dossier and the leaderboards publish about NAMED outside businesses
-t node scripts/test-third-party-reports.js
+TARGET_URL=http://127.0.0.1:3000 t node scripts/test-third-party-reports.js
 # Seller payability check (buys one call from a seller): contract, the spend bound, the wrong-domain case, every refusal (offline stubs)
 t node scripts/test-seller-payability.js
 # Package integrity (files allowlist covers every import; no sibling dep range excludes what we ship — offline)
@@ -585,7 +593,7 @@ t node scripts/test-barcode.js
 # Lazy tool dependencies stay out of the boot graph; first call of each tool still answers (boots a server)
 t node scripts/test-lazy-deps.js
 
-# @step 2: Offline suites (59 scripts, one process each)
+# @step 2: Offline suites (64 scripts, one process each)
 # Demand-radar seller intel (signalType, near-threshold, noise flag, wallet-only — offline)
 t node scripts/test-demand-radar.js
 # Correctness corpus harness (expectation checking + outcome classification, offline)
@@ -610,6 +618,8 @@ t node scripts/test-x-data-kit.js
 t node scripts/test-x-search-stats.js
 # x-data daily ceilings: served past the alarm ceiling, refused at the hard one, 0 refuses all, both observers page (offline)
 t node scripts/test-x-data-ceilings.js
+# X reply watch: replies to our posts by conversation, problem and question rows kept for the operator, bounded spend, once a day (offline)
+t node scripts/test-x-reply-watch.js
 # Router per-minute spend ceilings: a purchase past the alarm ceiling is made and the word reads over, the stop refuses 429 before signing, the word clears after its hold, 0 refuses
 t node scripts/test-router-spend-window.js
 # b2b-enrich kit (offline)
@@ -634,9 +644,13 @@ t node scripts/test-upstream-budgets.js
 t node scripts/test-upstream-call-days.js
 # Web answer usage record (figures only, kept across a restart) and its boot-time price floor (offline)
 t node scripts/test-answer-usage.js
+# Web answer output ceiling: an upstream that ignores every cap is cut at the priced output, shape kept (offline)
+t node scripts/test-answer-ceiling.js
 # Blocking-domains record and list: final answer only, digests not identities, threshold, window, cap, route on and off (boots free-mode)
 t node scripts/test-blocking-domains.js
 t node scripts/test-credits-ops-counts.js
+# The starter balance: each grant bound (mailbox ever, address, network, day total) with a control, one inbox in every spelling, never a sale, refund, top-up, wind-down or campaign, only at a first sign-in on the credits connector; the dispute funds-withdrawn backstop (offline)
+t node scripts/test-credits-starter.js
 t node scripts/test-upstream-hard-caps.js
 # /api/gateway-status is public: verdicts only, never limits or balances
 t node scripts/test-gateway-status-privacy.js
@@ -680,6 +694,8 @@ t node scripts/test-wish-classify.js
 t node scripts/test-discovery-rerank.js
 # Typed judgment tool: the input caps ARE the margin guard, upstream bodies never reach the buyer, model-backed is declared (offline, stubbed)
 t node scripts/test-judge-kit.js
+# Long-context judgment: its own route priced from the body, TypeSafe's header on that route only, bounds, settle-first, wiring (offline, stubbed)
+t node scripts/test-judge-long-context.js
 # Loop gate: budget and iteration stops in code at the same price, repeats and near-identical outputs found lexically, every refusal a 400 and every model failure an uncharged 5xx,
 t node scripts/test-loop-gate.js
 # Judgment backends: order, the private-table bound on Luna, one answer shape per route, /v1/decisions wire (offline, stubbed)
@@ -690,8 +706,10 @@ t node scripts/test-openai-upstream.js
 t node scripts/test-judge-timing.js
 # The returning-wallet price: settings, routes never discounted, price math, the payment signer decides (never the hint), settle check, bounded ledger read (offline)
 t node scripts/test-returning-wallet.js
-# Steady outside buyers: two paid days in each of two weeks, by rail, operator only (offline ledger)
+# Steady outside buyers: two paid days in each of two weeks, by rail and by route, operator only (offline ledger)
 t node scripts/test-steady-buyers.js
+# The routes steady wallets pay onto the repeat-use list: verdicts, edits, and --write in a copy of the tree (offline)
+t node scripts/test-steady-routes-to-repeat-use.js
 # Decision-1: the shared client, the internal fallback at every Jev call site, the third paid backend and its private-table bound (offline, stubbed)
 t node scripts/test-decision-one.js
 # Wish-board input hygiene (a client bug is not market demand)

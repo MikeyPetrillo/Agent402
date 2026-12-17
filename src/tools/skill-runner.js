@@ -40,10 +40,15 @@ import { capturePostHogPackStep } from "../posthog.js";
 import { callerInputError } from "../caller-input-errors.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { withoutChargeClaim, notChargedHere, runAsStep } from "../not-charged.js";
+import { redactSecrets, FAULT_TEXT_SCAN_MAX } from "./redact.js";
+import { stepErrorText } from "./step-error-text.js";
+import { PACK_STEP_ERROR_CHARS } from "../tool-error-fields.js";
 import { registerPackSteps, inheritedDefFields } from "../pack-step-guards.js";
 import { isLongRunningSlug } from "../composite-spend-guard.js";
 import { launchPackAnswer, launchPackUrl } from "./launch-pack.js";
 import { readNoText } from "./no-text-option.js";
+import { CG_API_HOSTS } from "./coingecko-endpoint.js";
+import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 
 // Cap for the media-pipeline URL→base64 bridge below. Must route through
 // safeFetch (SSRF guard + size cap), never raw fetch — the URL is caller-supplied.
@@ -212,7 +217,8 @@ function auditSubdomains(args, prior) {
 // declares the hosts it reads (a literal `upstreamHosts` in its definition),
 // the pack declares them too, as a literal list beside its mode: the union of
 // its steps' declared hosts (scripts/test-skill-pack-steps.js holds the two
-// equal). A sweep excuses a pack's source-side failure only against a host
+// equal). A source whose hosts one module names (CoinGecko's, the RPC lanes'
+// in src/tools/rpc-read-hosts.js) is spread into the list by that name. A sweep excuses a pack's source-side failure only against a host
 // the pack itself declares (scripts/lib/upstream-outage.js packOutageVerdict).
 export const PACK_STEPS = {
   // ▼ Example 1: simple fanout. All tools key off one prompt arg (domain).
@@ -309,6 +315,7 @@ export const PACK_STEPS = {
   // Crypto market brief: lightweight 3-tool fanout for a quick market snapshot.
   "market-brief": {
     mode: "fanout",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "crypto-price",    mapInput: (a) => ({ coins: a.coin, currency: "usd" }) },
       { slug: "crypto-trending", mapInput: () => ({}) },
@@ -803,7 +810,7 @@ export const PACK_STEPS = {
   // No prompt args; the as-of date is implicit in each tool's response.
   "macro-economics": {
     mode: "fanout",
-    upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org"],
+    upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org", "home.treasury.gov"],
     steps: [
       { slug: "treasury-yield-curve",  mapInput: () => ({}) },
       { slug: "yield-curve-spread",    mapInput: () => ({}) },
@@ -819,6 +826,7 @@ export const PACK_STEPS = {
   // claudePrompt hard-codes; agents can re-call with a different range.
   "crypto-research": {
     mode: "chain",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "crypto-price",    mapInput: (a) => ({ coins: a.coin, currency: "usd" }) },
       { slug: "crypto-market",   mapInput: () => ({ limit: 10, currency: "usd" }) },
@@ -841,7 +849,7 @@ export const PACK_STEPS = {
   // fail the build if that ever changes).
   "macro-dashboard": {
     mode: "fanout",
-    upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org"],
+    upstreamHosts: [...X402_READ_HOSTS, ...CG_API_HOSTS, "api.bls.gov", "markets.newyorkfed.org", "home.treasury.gov"],
     steps: [
       { slug: "fed-funds",              mapInput: () => ({ days: 30 }) },
       { slug: "cpi-yoy",                mapInput: () => ({}) },
@@ -881,7 +889,7 @@ export const PACK_STEPS = {
   // arg is captured by the envelope, not the tool inputs.
   "macro-context": {
     mode: "fanout",
-    upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org"],
+    upstreamHosts: ["api.bls.gov", "markets.newyorkfed.org", "home.treasury.gov", "api.frankfurter.dev"],
     steps: [
       { slug: "cpi-yoy",               mapInput: () => ({}) },
       { slug: "unemployment-rate",     mapInput: () => ({ months: 6 }) },
@@ -1071,6 +1079,7 @@ export const PACK_STEPS = {
   // context, and a funding link a human can open. All independent → fanout.
   "wallet-readiness": {
     mode: "fanout",
+    upstreamHosts: ["base-mainnet.g.alchemy.com", "eth-mainnet.g.alchemy.com", "base-sepolia.g.alchemy.com", "solana-mainnet.g.alchemy.com", "solana-devnet.g.alchemy.com"],
     steps: [
       { slug: "wallet-balances", mapInput: (a) => ({ address: a.address, network: "base" }) },
       { slug: "wallet-balances", mapInput: (a) => ({ address: a.solanaAddress, network: "solana" }) },
@@ -1124,6 +1133,7 @@ export const PACK_STEPS = {
   // the agent re-calls it for a different chain if the comparison says so.
   "cheapest-rail": {
     mode: "fanout",
+    upstreamHosts: [...X402_READ_HOSTS, ...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "l2-gas-comparison", mapInput: (a) => ({
           networks: String(a.networks || "ethereum,base,arbitrum,optimism,polygon").split(/[\s,]+/).filter(Boolean),
@@ -1173,6 +1183,7 @@ export const PACK_STEPS = {
   // result URL from prior.
   "crypto-dossier": {
     mode: "chain",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "crypto-price",    mapInput: (a) => ({ coins: a.coin, currency: "usd" }) },
       { slug: "crypto-history",  mapInput: (a) => ({ coin: a.coin, days: "90", currency: "usd" }) },
@@ -1252,7 +1263,7 @@ export const PACK_STEPS = {
   // 10Y yield and then re-inverted from that price to confirm it.
   "fixed-income-desk": {
     mode: "chain",
-    upstreamHosts: ["api.bls.gov"],
+    upstreamHosts: ["api.bls.gov", "home.treasury.gov"],
     steps: [
       { slug: "treasury-yield-curve", mapInput: () => ({}) },
       { slug: "yield-curve-spread",   mapInput: () => ({}) },
@@ -1282,6 +1293,7 @@ export const PACK_STEPS = {
   // Independent reads, so fan out.
   "defi-protocol-scanner": {
     mode: "fanout",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "crypto-price",  mapInput: (a) => ({ coins: a.protocol, currency: "usd" }) },
       { slug: "crypto-market", mapInput: () => ({ limit: 10, currency: "usd" }) },
@@ -1328,6 +1340,7 @@ export const PACK_STEPS = {
   // Yield dashboard: full curve + spreads + average rates.
   "yield-dashboard": {
     mode: "fanout",
+    upstreamHosts: ["home.treasury.gov"],
     steps: [
       { slug: "treasury-yield-curve", mapInput: () => ({}) },
       { slug: "yield-curve-spread",   mapInput: () => ({}) },
@@ -1350,6 +1363,7 @@ export const PACK_STEPS = {
   // FX monitor: three major crosses + full dashboard.
   "fx-monitor": {
     mode: "fanout",
+    upstreamHosts: ["api.frankfurter.dev"],
     steps: [
       { slug: "fx-rate",      mapInput: () => ({ from: "EUR", to: "USD" }) },
       { slug: "fx-rate",      mapInput: () => ({ from: "GBP", to: "USD" }) },
@@ -1364,6 +1378,7 @@ export const PACK_STEPS = {
   // DeFi dashboard: DeFi's share and turnover + ETH price + Base gas + global structure.
   "defi-dashboard": {
     mode: "fanout",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "global-defi",   mapInput: () => ({}) },
       { slug: "crypto-price",  mapInput: () => ({ coins: "ETH", currency: "usd" }) },
@@ -1375,6 +1390,7 @@ export const PACK_STEPS = {
   // NFT portfolio: holdings + wallet balance + ETH price.
   "nft-portfolio": {
     mode: "fanout",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "nft-holdings",   mapInput: (a) => ({ address: a.address, network: "base" }) },
       { slug: "wallet-balance", mapInput: (a) => ({ address: a.address, network: "base" }) },
@@ -1401,6 +1417,7 @@ export const PACK_STEPS = {
   // Gas optimizer: Base gas + Ethereum gas + Base estimate + ETH price.
   "gas-optimizer": {
     mode: "fanout",
+    upstreamHosts: [...X402_READ_HOSTS, ...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "gas-snapshot", mapInput: () => ({ network: "base" }) },
       { slug: "gas-snapshot", mapInput: () => ({ network: "ethereum" }) },
@@ -1796,6 +1813,7 @@ export const PACK_STEPS = {
   // Cross-asset price monitor: stock vs crypto side-by-side with history.
   "price-monitor": {
     mode: "fanout",
+    upstreamHosts: [...CG_API_HOSTS, "api.hyperliquid.xyz"],
     steps: [
       { slug: "stock-quote",    mapInput: (a) => ({ symbol: a.ticker }) },
       { slug: "stock-history",  mapInput: (a) => ({ symbol: a.ticker, days: sessionsFor("1y") }) },
@@ -1842,6 +1860,7 @@ export const PACK_STEPS = {
   // per-step partial failures — the envelope still tells the whole story.
   "tx-forensics": {
     mode: "chain",
+    upstreamHosts: X402_READ_HOSTS,
     steps: [
       { slug: "tx-status",       mapInput: (a) => ({ hash: a.hash, network: a.network || "base" }) },
       { slug: "evm-rpc",         mapInput: (a) => ({
@@ -2233,6 +2252,29 @@ function getStepConfig(packSlug, { stock = stockDataEnabled() } = {}) {
 // Look up a handler for a tool slug. Tries inline handlers first (for routes
 // bound directly in src/server.js), then falls back to catalog tools'
 // .handler property.
+// A failed step's message in the pack's answer: a 5xx reads as the step's own
+// route would answer it (src/tools/redact.js faultAnswerText over the scrubbed
+// text), so a dependency's paths, frames, hosts or statements reach no buyer
+// through a pack; a 4xx is the caller's to fix and stays as the tool said it.
+// The rule is shared with a decide run's attempts (./step-error-text.js).
+export { stepErrorText };
+
+// A failed pack's message: its lead (what failed, and the shared sentence that
+// nothing was charged) and then each failed step's reason, cut to the step
+// field's cap (PACK_STEP_ERROR_CHARS), the reasons together cut so the whole
+// message stays inside the fault text rule's scan bound (FAULT_TEXT_SCAN_MAX)
+// with room for the scrub and the push-payment note. Over that bound a 5xx
+// would read only the fixed fault text, losing the lead; failedSteps keeps
+// every step in fields either way.
+const PACK_MESSAGE_HEADROOM = 512;
+const PACK_REASONS_MORE = "; more in failedSteps";
+export function packFailureMessage(lead, failed) {
+  const room = Math.max(0, FAULT_TEXT_SCAN_MAX - PACK_MESSAGE_HEADROOM - lead.length - 1);
+  let reasons = failed.map((s) => `${s.slug}: ${String(redactSecrets(String(s.error ?? ""))).slice(0, PACK_STEP_ERROR_CHARS)}`).join("; ");
+  if (reasons.length > room) reasons = reasons.slice(0, Math.max(0, room - PACK_REASONS_MORE.length)) + PACK_REASONS_MORE;
+  return `${lead} ${reasons}`;
+}
+
 function lookupHandler(slug, { catalog, inlineHandlers }) {
   if (inlineHandlers && typeof inlineHandlers[slug] === "function") {
     return inlineHandlers[slug];
@@ -2361,14 +2403,17 @@ async function runPack(packSlug, args, ctx) {
       // site blocked it (src/blocking-domains.js reads it from the answer).
       const stepBlockedReason = err?.pageStatus === "blocked" || err?.robotsDisallowed === true ? blockedReasonOf(err) : null;
       const stepPageUrl = stepBlockedReason ? (stepBlockedReason === "robots_txt" && typeof err?.robotsUrl === "string" ? err.robotsUrl : typeof err?.refusedUrl === "string" && /^https?:\/\/[\x21-\x7e]{1,2040}$/.test(err.refusedUrl) ? err.refusedUrl : pageUrlOf(step.slug, lastInput)) : null;
+      const stepStatus = err.statusCode || 500;
       const failed = {
         slug: step.slug,
         ...tag(step),
         ok: false,
         // The pack answer is charged: a kit's "Nothing was charged." (true of
-        // its own route call) would describe the wrong call here.
-        error: withoutChargeClaim(err.message),
-        statusCode: err.statusCode || 500,
+        // its own route call) would describe the wrong call here. A step's 5xx
+        // is answered as the tool's own route answers it (server.js): scrubbed,
+        // then the fixed text when it holds internal detail; a 4xx unchanged.
+        error: stepErrorText(err.message, stepStatus),
+        statusCode: stepStatus,
         ...(stepBlockedReason ? { pageStatus: "blocked", blockedReason: stepBlockedReason, ...(typeof stepPageUrl === "string" ? { url: stepPageUrl } : {}) } : {}),
       };
       failureFacts.set(failed, {
@@ -2419,14 +2464,13 @@ async function runPack(packSlug, args, ctx) {
   if (requiredFailed.length) {
     const failedAll = attempted.filter((s) => !s.ok);
     const allClientErrors = requiredFailed.every((s) => s.statusCode >= 400 && s.statusCode < 500);
-    const reasons = failedAll.map((s) => `${s.slug}: ${s.error}`).join("; ");
     // A required step that read a page the site blocked: the pack answers the
     // page's own status (pageStatus blocked, its reason, 422 as page-images
     // answers it), so a caller reads errorCode blocked, never invalid_input.
     const facts = requiredFailed.map((s) => failureFacts.get(s) || {});
     const blocked = facts.length > 0 && facts.every((f) => f.pageStatus === "blocked");
     throw Object.assign(
-      new Error(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()} ${reasons}`),
+      new Error(packFailureMessage(`The "${packSlug}" pack's answer is read from its ${requiredFailed.map((s) => s.slug).join(", ")} step, which did not succeed, so there is nothing to return.${notChargedHere()}`, failedAll)),
       { statusCode: blocked ? 422 : allClientErrors ? 400 : 502, pack: packSlug, failedSteps: failedAll.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })),
         ...(blocked ? { pageStatus: "blocked", ...(facts[0].blockedReason ? { blockedReason: facts[0].blockedReason } : {}) } : {}) }
     );
@@ -2442,12 +2486,11 @@ async function runPack(packSlug, args, ctx) {
   // upstream's, so 502.
   if (attempted.length > 0 && okCount === 0) {
     const allClientErrors = attempted.every((s) => s.statusCode >= 400 && s.statusCode < 500);
-    const reasons = attempted.map((s) => `${s.slug}: ${s.error}`).join("; ");
     // The same answer in fields (src/tool-error-fields.js packFailureOf): the
     // pack, and each failed step with its status, its message, whose failure
     // its tool said it was, and whether its input came from a failed step.
     throw Object.assign(
-      new Error(`No step in the "${packSlug}" pack succeeded, so there is nothing to return.${notChargedHere()} ${reasons}`),
+      new Error(packFailureMessage(`No step in the "${packSlug}" pack succeeded, so there is nothing to return.${notChargedHere()}`, attempted)),
       { statusCode: allClientErrors ? 400 : 502, pack: packSlug, failedSteps: attempted.map((s) => ({ slug: s.slug, ...(s.as ? { as: s.as } : {}), statusCode: s.statusCode, error: s.error, ...(failureFacts.get(s) || {}) })) }
     );
   }

@@ -549,10 +549,10 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
 
 /**
  * Install one-liners agents can copy without leaving the connector.
- * Hosted URL is parameterized; npm / Claude Code / Cursor notes
+ * Hosted URL is parameterized; npm / Claude Code / Grok Build notes
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
-export const AGENT402_MCP_VERSION = "0.23.4";
+export const AGENT402_MCP_VERSION = "0.23.5";
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -584,12 +584,12 @@ export function mcpInstallHints(baseUrl) {
       mcpServers: {
         agent402: {
           command: "npx",
-          args: ["-y", "agent402-mcp@0.23.4"],
+          args: ["-y", "agent402-mcp@0.23.5"],
           env: { AGENT_KEY: "0xYOUR_PRIVATE_KEY" },
         },
       },
     },
-    npm: "npx -y agent402-mcp@0.23.4",
+    npm: "npx -y agent402-mcp@0.23.5",
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,
@@ -634,7 +634,7 @@ export function mcpInitializeInstructions(baseUrl, { decide = false, mpp = false
     `Also: server.describe (connector details), payment.info (wallet and payment setup)${demand ? ", demand.request (report a missing tool)" : ""}.`,
     `Install (npm package, pinned): ${install.claudeCodeNpm}`,
     `Hosted connector (proof-of-work tools free; ${x402 || mpp ? `other tools paid in the call over ${[x402 && "x402", mpp && "MPP"].filter(Boolean).join(" or ")} from a wallet` : "others need a wallet on the npm package"}): ${install.claudeCodeHosted}`,
-    `Cursor mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
+    `Grok Build (formerly Cursor) mcp.json: { "mcpServers": { "agent402": { "url": "${hosted}" } } }`,
     `Docs: ${baseUrl}/llms.txt · status ${baseUrl}/status`,
     `Terms: use of this server is subject to the Terms of Service at ${baseUrl}/terms.`,
   ].join("\n");

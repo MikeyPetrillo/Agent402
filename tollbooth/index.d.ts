@@ -109,6 +109,8 @@ export interface Tollbooth extends Middleware {
 
 export function createTollbooth(config?: TollboothConfig): Tollbooth;
 export function createProxy(upstream: string, opts?: { maxBody?: number }): (req: TollboothRequest, res: TollboothResponse) => Promise<void>;
+/** Remove client-forgeable trust headers from a request in place: the gate's own signals always, and the forwarding, client-address and scheme headers (X-Forwarded-For among them) unless the peer is a proxy the app's `trust proxy` setting trusts. The middleware calls it on every request. */
+export function stripInboundTrustHeaders(req: TollboothRequest): void;
 export function x402VerifierFromExpress(paymentMiddleware: Middleware, opts?: { timeoutMs?: number }): (req: TollboothRequest, opts?: Record<string, unknown>) => Promise<unknown>;
 export function tempoFromEnv(env?: Record<string, string | undefined>): TempoOptions | null;
 export function buildCliX402Middleware(env?: Record<string, string | undefined>): Promise<Middleware | null>;

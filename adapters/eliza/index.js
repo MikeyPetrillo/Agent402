@@ -14,7 +14,7 @@ import { Agent402 } from "agent402-client";
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-actions-plugin/0.6.0";
+const USER_AGENT = "agent402-actions-plugin/0.6.1";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -25,13 +25,64 @@ const USER_AGENT = "agent402-actions-plugin/0.6.0";
 const DISCOVERY_ATTEMPTS = 3;
 const DISCOVERY_MAX_WAIT_MS = 5000;
 
+// The most bytes a response from the server is read to, the ceiling
+// agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+// 96 MB): a larger one is refused as it arrives, never held whole. Every read
+// of a body goes through boundedBytesOf, a shed 503's retry hint included.
+const READ_MAX_BYTES = 96 * 1024 * 1024;
+async function boundedBytesOf(r) {
+  const tooLarge = (n) => Object.assign(new Error(`The answer is larger than ${READ_MAX_BYTES} bytes (${n} bytes read or declared), so it was not read.`), { code: "RESPONSE_TOO_LARGE", status: r?.status });
+  const declared = Number(r?.headers?.get?.("content-length"));
+  // A cancel is not awaited: on a clone (a tee) it settles only once the
+  // other branch is read or canceled too, and the refusal must not wait.
+  const drop = (p) => { try { Promise.resolve(p).catch(() => {}); } catch { /* already gone */ } };
+  if (Number.isFinite(declared) && declared > READ_MAX_BYTES) {
+    try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
+    throw tooLarge(declared);
+  }
+  const reader = r?.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
+  if (!reader) {
+    const whole = new Uint8Array(await r.arrayBuffer());
+    if (whole.length > READ_MAX_BYTES) throw tooLarge(whole.length);
+    return whole;
+  }
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > READ_MAX_BYTES) {
+      try { drop(reader.cancel()); } catch { /* already gone */ }
+      throw tooLarge(received);
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(received);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return all;
+}
+// A JSON body parsed after a read under READ_MAX_BYTES (a response with no
+// body stream and no arrayBuffer, a stub, is read with its own json()).
+async function jsonOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return r.json();
+  return JSON.parse(new TextDecoder().decode(await boundedBytesOf(r)));
+}
+// A text body (a failed answer's) read under READ_MAX_BYTES the same way (a
+// stub with no body stream and no arrayBuffer is read with its own text()).
+async function bodyTextOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return typeof r?.text === "function" ? String(await r.text()) : "";
+  return new TextDecoder().decode(await boundedBytesOf(r));
+}
+
 async function shedRetryWaitMs(r) {
   if (!r || r.status !== 503) return null;
   const header = r.headers && typeof r.headers.get === "function" ? r.headers.get("retry-after") : null;
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await jsonOf(typeof r.clone === "function" ? r.clone() : r);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -68,7 +119,7 @@ async function discoveryFetch(fetchImpl, label, url, init) {
 const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
-  try { text = typeof r?.text === "function" ? String(await r.text()) : ""; } catch { text = ""; }
+  try { text = await bodyTextOf(r); } catch { text = ""; }
   text = text.slice(0, ERROR_BODY_MAX);
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -376,7 +427,7 @@ export const aboutAction = {
     const baseUrl = (setting(runtime, "AGENT402_BASE_URL") || DEFAULT_BASE).replace(/\/+$/, "");
     try {
       const r = await discoveryFetch(globalThis.fetch, "GET /api/pricing", `${baseUrl}/api/pricing`);
-      const p = await r.json();
+      const p = await jsonOf(r);
       const endpoints = p.endpoints || [];
       const data = {
         name: "Agent402", baseUrl, tools: endpoints.length, freeTier: endpoints.filter((e) => e.computePayable).length,

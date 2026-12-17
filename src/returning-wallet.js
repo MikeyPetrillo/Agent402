@@ -59,6 +59,7 @@ import { payerFromRequest, paymentHeaderOf, paymentSchemeOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { limiterKey } from "./rate-limit.js";
 import { recoverMessageAddress } from "viem";
+import { referralSlugSet } from "./referral-slugs.js";
 
 export const WALLET_HINT_HEADER = "X-Agent402-Wallet";
 /** The request header that proves control of the hinted wallet (see the head of this file). */
@@ -126,9 +127,9 @@ export function returningWalletConfig(env = process.env) {
 }
 export function returningWalletEnabled(env = process.env) { return returningWalletConfig(env).enabled; }
 
-/** The slugs sold on the referral routes, as the operator wrote them. */
+/** The slugs sold on the referral routes, as the /ref gate reads them (src/referral-slugs.js). */
 function referralSlugs(env = process.env) {
-  return new Set(String(env.REFERRAL_SLUGS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
+  return referralSlugSet(env);
 }
 
 /** Why this catalog route is never discounted, or null when it can be. */
@@ -498,6 +499,16 @@ export function returningWalletSentence() {
   const cfg = returningWalletConfig();
   if (!cfg.enabled) return "";
   return `Returning wallets pay less: send your wallet address in the \`${WALLET_HINT_HEADER}\` request header and ${proofClause()}. When that wallet ${barClause(cfg)}, that same call is ${quotedClause(cfg, "the route's")}. An eligible route's 402 carries \`returningWalletPrice\`: the header, the percentage, the bar's days (\`minPaidDays\`, \`windowDays\`), \`applied\` (true when this request's quote is lower), \`why\` when a named wallet's quote is not (\`unproven\`: no valid proof; \`unqualified\`: under the bar; \`lookup_busy\`: not read this minute, ask again; \`other_payer\`: the payment is signed by another wallet; \`other_rail\`: the payment is not an x402 exact EIP-3009 authorization on an EVM chain; \`min_price\`: the price has no room under it; \`price_floor\`: every chain quoted sits at its floor) and \`atListOn\` (the chains a price floor held at list). A route whose 402 does not carry it stays at list, for example a route priced per request, a metered or model-backed route, a routing tier or a route whose effect outlives the answer. Send both headers again with the payment, signed from that wallet: ${SIGNER_CLAUSE}.`;
+}
+/** The rule in one clause for the front door's access line (/llms.txt,
+ *  /agents.md, server.describe), or "" while the switch is off. The full rule
+ *  is returningWalletSentence() in /llms-full.txt. */
+export function returningWalletClause({ short = false } = {}) {
+  const cfg = returningWalletConfig();
+  if (!cfg.enabled) return "";
+  // The short /llms.txt index points at the /pricing section that names the two headers.
+  if (short) return `a returning wallet is quoted ${cfg.discountBps / 100}% under list on EVM x402 exact payments (/pricing#wallet-prices)`;
+  return `a returning wallet is quoted ${cfg.discountBps / 100}% under list on x402 exact payments on EVM chains (\`${WALLET_HINT_HEADER}\` with a signed \`${WALLET_PROOF_HEADER}\`)`;
 }
 /** The header parameters an eligible route's OpenAPI operation declares (the hint and its proof), or []. */
 export function returningWalletHeaderParams(def) {

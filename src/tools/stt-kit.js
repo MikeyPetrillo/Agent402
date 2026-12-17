@@ -62,7 +62,7 @@ import { settleBeforeUpstream, settleBeforeUpstreamHolding, isSettleFirstRefusal
 import { hardCapHold } from "../upstream-hard-caps.js";
 import { measureAudio, transcodeSpeech, inputFormatOf, SPEECH_CODECS } from "./media-kit.js";
 import { admissionCallerOf } from "../dispatch-caller.js";
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { NOT_CHARGED, notChargedOn } from "../not-charged.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
@@ -434,9 +434,11 @@ export async function prepareAudioWithinCap(buf, filename, tierSlug, req = null,
   const unreadableError = (reason, slug, r) => unreadableErrorFor(reason, slug, r, capMinutes, own?.model);
   const decoderBusyError = (reason, slug, r) => decoderBusyErrorFor(reason, slug, r, capMinutes, own?.model);
   const durationUnreadable = () => bad("Could not read the audio duration from the file - send a standard mp3, wav, m4a, ogg, flac, or webm file", 422);
-  // The header parser picks its reader from the file name, so bytes under the
-  // wrong name (an Ogg file named .m4a or .mp3) can declare nothing. Such a
-  // file is still measured by decoding: served only on a measured length, and
+  // The header parser (music-metadata 12.8.2 on) picks its reader from the
+  // bytes' signature before the file name, so a misnamed file (an Ogg named
+  // .m4a) declares its tracks and length and goes on the measured container's
+  // name (upstreamNameFor). Bytes it still cannot read declare nothing: such a
+  // file is still measured by decoding, served only on a measured length, and
   // as the decoded FLAC, since its track count is unknown. Unmeasured, it is
   // the 422 it always was.
   const declared = await probeContainer(buf, filename);
@@ -641,9 +643,7 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(text, res.status);
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad
     // temperature, unknown language code, oversized input), not the upstream.
     // Surfacing it as 502 taught buyers to retry the identical bad request
@@ -676,7 +676,7 @@ async function callOpenAI(audioBuffer, filename, model, language, probedDuration
  *  fall back to a transcript without the speakers the buyer asked for. */
 async function callScribe(audioBuffer, filename, model, language, probedDuration = null, timeoutMs = UPSTREAM_CAP_MS.diarize, { diarize = true } = {}) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(); // the settle point (src/settle-first.js), as in callOpenAI
   const form = new FormData();
   form.append("file", new Blob([audioBuffer]), filename);
@@ -698,9 +698,7 @@ async function callScribe(audioBuffer, filename, model, language, probedDuration
   }
   const text = await res.text();
   if (!res.ok) {
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(text, res.status);
     if (isOurBillingLimit(res.status, text)) throw ourBillingLimit();
     if (res.status === 429) throw rateLimited(res, "Transcription upstream rate-limited - retry shortly");
     if (res.status === 401 || res.status === 403) throw ourKeyRefused(res.status);

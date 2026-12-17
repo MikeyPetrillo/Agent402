@@ -99,6 +99,8 @@ await import("./test-held-payments.js");
 await import("./test-staged-write.js");
 // 0-files-own) config-folder files are read and appended only as plain files this user owns; the spend file is written only under its lock, and two servers lose no record (./test-config-files.js).
 await import("./test-config-files.js");
+// 0-durable) a confirmed spend record survives kill -9, a stale lock is taken over by one waiter only, a lock with a second name keeps its holder, and a ledger that went missing refuses paid calls (./test-spend-durable.js).
+await import("./test-spend-durable.js");
 // 0-mpp) pay.fetch pays MPP Tempo charges, card charges through Link (opt-in), and links funding when short (./test-pay-mpp.js).
 await import("./test-pay-mpp.js");
 // 0-bundle) the one-click desktop bundle and its manifest (./test-bundle.js).
@@ -393,6 +395,11 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const dear = await sign({ ...ink, amount: "50000" });
   check(dear.signed.length === 0 && dear.refused[0]?.reason === "over-allowance", "an Ink accept at $0.05 is refused under a $0.01 allowance");
   check(parseNetworkPrefs("ink").join() === "eip155:57073", "ink maps to CAIP-2");
+  const { networkHintOf, NETWORK_HINT_HEADER } = await import("./networks.js");
+  check(NETWORK_HINT_HEADER === "X-Agent402-Network", "the network hint header's name");
+  check(networkHintOf("Celo, base", { evm: true }) === "celo" && networkHintOf("eip155:42220") === "eip155:42220", "the hint is the first AGENT402_NETWORKS entry (a chain name lowercase, an id as given)");
+  check(networkHintOf("", { evm: false, solana: true }) === "solana" && networkHintOf("", { evm: true, solana: true }) === null && networkHintOf("", { evm: true }) === null, "with no preference: Solana when it is the only wallet, else no hint");
+  check(networkHintOf("x".repeat(81)) === null && networkHintOf("<b>,base") === null, "a value that is not a chain name or an id is never sent");
 }
 
 // 0d) The wallet path checks what it signs. A loopback seller records every
@@ -413,7 +420,7 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
   const stub = createServer((req, res) => {
     req.resume();
     const u = new URL(req.url, "http://stub");
-    if (u.pathname === "/api/probe") hints.push({ wallet: req.headers["x-agent402-wallet"] ?? null, proof: req.headers["x-agent402-wallet-proof"] ?? null });
+    if (u.pathname === "/api/probe") hints.push({ wallet: req.headers["x-agent402-wallet"] ?? null, proof: req.headers["x-agent402-wallet-proof"] ?? null, network: req.headers["x-agent402-network"] ?? null });
     else if (req.headers["x-agent402-wallet"] || req.headers["x-agent402-wallet-proof"]) hintedElsewhere.push(u.pathname);
     const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
     if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "probe", method: "GET", path: "/api/probe", price: "$0.001", description: "probe", category: "util", computePayable: false }] });
@@ -450,6 +457,13 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     const signer = m ? await recoverMessageAddress({ message: `Agent402 returning-wallet price\nhost: 127.0.0.1\nroute: GET /api/probe\nwallet: ${wallet.toLowerCase()}\ntime: ${m[1]}`, signature: m[2] }).catch(() => null) : null;
     if (signer !== wallet || Math.abs(Number(m[1]) - Date.now() / 1000) > 60 || !hints.every((h) => h.proof === hints[0].proof)) fail(`the paid call carries X-Agent402-Wallet-Proof signed by that wallet for this host and route, resent on the signed retry (${JSON.stringify(hints)}, signer ${signer})`);
     if (hintedElsewhere.length) fail(`the wallet hint is sent on the paid route only (also on ${hintedElsewhere.join(", ")})`);
+    if (hints.some((h) => h.network !== null)) fail(`with no AGENT402_NETWORKS and an EVM key the paid call names no network (${JSON.stringify(hints)})`);
+    hints.length = 0;
+    env.AGENT402_NETWORKS = "base";
+    const named = await callOnce({ amount: "1000" });
+    delete env.AGENT402_NETWORKS;
+    if (named.isError || hints.length < 2 || !hints.every((h) => h.network === "base")) fail(`with AGENT402_NETWORKS=base every request of the paid call carries X-Agent402-Network: base (${JSON.stringify(hints)}, ${text(named).slice(0, 200)})`);
+    values.length = 1;
     const split = await callOnce({ amount: "1000", maxAmountRequired: "500000000" });
     if (!split.isError || values.length !== 1 || !/Refused without paying/.test(text(split))) fail(`an accept whose amount fields differ is not signed (${JSON.stringify(values)}, ${text(split).slice(0, 200)})`);
     const over = await callOnce({ amount: "1000" }, ["--import", preload]);
@@ -459,6 +473,93 @@ const text = (result) => result.content?.map((c) => (c.type === "text" ? c.text 
     rmSync(dir, { recursive: true, force: true });
   }
   console.log("signing guard ✓ (split amount fields not priced; a payload that signs more than its accept is not sent)");
+}
+
+// 0c2) A catalog.call the service refuses because this computer's wallet is
+// short (its 402 carries nextStep.buyUsdc for this wallet) gets a one-time
+// Buy USDC link, asked of the service at that moment; a 402 naming another
+// wallet, one with no buyUsdc, and a service without the route get none and
+// mint nothing. payment.info says how the link is offered only while the
+// service's /api/pricing names payment.buyUsdc.
+{
+  const { createServer } = await import("node:http");
+  const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const KEY = "0x" + "35".repeat(32);
+  const { privateKeyToAccount } = await import("viem/accounts");
+  const wallet = privateKeyToAccount(KEY).address;
+  const st = { offered: true, named: wallet, withAsk: true, mints: [], asks: [], route: true };
+  const { fundChallengeMessage } = await import("./fund-link.js");
+  const { recoverMessageAddress } = await import("viem");
+  const stub = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => { raw += c; });
+    req.on("end", () => {
+      const u = new URL(req.url, "http://stub");
+      const send = (status, body, headers = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(body)); };
+      if (u.pathname === "/api/pricing") return send(200, { endpoints: [{ slug: "probe", method: "GET", path: "/api/probe", price: "$0.001", description: "probe", category: "util", computePayable: false }], payment: { network: "base", ...(st.offered ? { buyUsdc: { line: "x", method: "POST", url: "/api/onramp-session" } } : {}) } });
+      if (u.pathname === "/openapi.json") return send(200, { paths: {} });
+      if (u.pathname === "/api/skill-packs.json") return send(200, { packs: [] });
+      if (u.pathname === "/api/onramp-session" && req.method === "POST") {
+        if (!st.route) return send(404, { error: "not found" });
+        // The service's proof step: a challenge first, then a link only for
+        // the named address's own signature of it.
+        const b = JSON.parse(raw || "{}");
+        st.asks.push(b);
+        if (b.message === undefined) {
+          const expSeconds = Math.floor(Date.now() / 1000) + 300;
+          const nonce = expSeconds.toString(16).padStart(8, "0") + "ab".repeat(24);
+          return send(401, { code: "signature_required", challenge: { message: fundChallengeMessage({ origin: `http://127.0.0.1:${stub.address().port}`, network: b.network, address: b.address, nonce, expSeconds }) } });
+        }
+        return recoverMessageAddress({ message: b.message, signature: b.signature }).then((who) => {
+          if (who !== b.address) return send(401, { code: "bad_signature" });
+          st.mints.push({ address: b.address, network: b.network });
+          send(200, { onrampUrl: "https://pay.coinbase.com/buy/select-asset?sessionToken=t0k3n&defaultNetwork=base&defaultAsset=USDC", singleUse: true });
+        }, () => send(401, { code: "bad_signature" }));
+      }
+      const sig = req.headers["payment-signature"] || req.headers["x-payment"];
+      const doc = { x402Version: 2, resource: { url: "http://127.0.0.1/api/probe" }, accepts: [{ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: "1000", payTo: "0x000000000000000000000000000000000000dEaD", maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }] };
+      const hdr = { "PAYMENT-REQUIRED": Buffer.from(JSON.stringify(doc)).toString("base64") };
+      if (!sig) return send(402, {}, hdr);
+      return send(402, { x402Version: 2, reason: "insufficient-funds", retry: "fund-wallet", nextStep: { state: "wallet-empty", whoActs: "wallet-owner", ...(st.withAsk ? { buyUsdc: { method: "POST", url: "/api/onramp-session", body: { address: st.named, network: "base" } } } : {}) } }, hdr);
+    });
+  });
+  await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+  // Its own config folder: the refused payments it sends are held there, apart from every other block's.
+  const env = { ...process.env, AGENT402_URL: `http://127.0.0.1:${stub.address().port}`, AGENT_KEY: KEY, AGENT402_MAX_PER_CALL: "0.01", AGENT402_CONFIG_DIR: (await import("node:fs")).mkdtempSync(join((await import("node:os")).tmpdir(), "a402-mcp-fund-")) };
+  delete env.SOLANA_AGENT_KEY; delete env.AGENT402_BUDGET; delete env.AGENT402_CREDITS_KEY; delete env.AGENT402_NETWORKS;
+  const session = async (fn) => {
+    const c = new Client({ name: "agent402-mcp-fund-test", version: "0.0.0" });
+    await c.connect(new StdioClientTransport({ command: process.execPath, args: [join(ROOT, "mcp", "index.js")], env, stderr: "ignore" }));
+    try { return await fn(c); } finally { await c.close().catch(() => {}); }
+  };
+  const call = (c) => c.callTool({ name: "catalog.call", arguments: { slug: "probe", params: {} } });
+  try {
+    await session(async (c) => {
+      const short = await call(c);
+      if (!short.isError || !/Short on USDC\? A one-time link to buy it on Coinbase for this wallet/.test(text(short)) || !text(short).includes("https://pay.coinbase.com/") || /\bcard\b/i.test(text(short)) || !text(short).includes("Coinbase asks you to sign in to a Coinbase account, or to create one") || /may ask/i.test(text(short))) fail(`a refusal for this wallet's funds carries a one-time Buy USDC link, the Coinbase account sentence and no card claim (${text(short).slice(0, 400)})`);
+      if (st.mints.length !== 1 || st.mints[0].address !== wallet || st.mints[0].network !== "base") fail(`the link is made for this wallet, once (${JSON.stringify(st.mints)})`);
+      if (st.asks.length !== 2 || Object.keys(st.asks[0]).sort().join(",") !== "address,network" || st.asks[0].address !== wallet || Object.keys(st.asks[1]).sort().join(",") !== "address,message,network,signature") fail(`the first request names this wallet only, and the second sends the challenge signed by it (${JSON.stringify(st.asks.map((a) => Object.keys(a)))})`);
+      const info = await c.callTool({ name: "payment.info", arguments: {} });
+      const sc = info.structuredContent || JSON.parse(text(info));
+      if (sc.buyUsdc?.line !== "Short on USDC? Get a one-time link to buy it on Coinbase." || JSON.stringify(sc.buyUsdc.networks) !== "[\"base\"]" || !/signs its one-time message/.test(sc.buyUsdc.how) || !sc.buyUsdc.how.includes("Coinbase asks you to sign in to a Coinbase account, or to create one")) fail(`payment.info says how a short wallet is offered the link (${JSON.stringify(sc.buyUsdc)})`);
+      st.named = "0x000000000000000000000000000000000000bEEF";
+      const other = await call(c);
+      if (!other.isError || /pay\.coinbase\.com/.test(text(other)) || st.mints.length !== 1) fail(`CONTROL: a 402 naming another wallet gets no link and mints nothing (${st.mints.length})`);
+      st.named = wallet; st.withAsk = false;
+      const plain = await call(c);
+      if (!plain.isError || /pay\.coinbase\.com/.test(text(plain)) || st.mints.length !== 1) fail(`CONTROL: a 402 with no buyUsdc gets no link and mints nothing (${st.mints.length})`);
+      st.withAsk = true; st.route = false;
+      const off = await call(c);
+      if (!off.isError || /pay\.coinbase\.com|Short on USDC/.test(text(off))) fail(`a service without the route: the refusal is shown with no link (${text(off).slice(0, 200)})`);
+    });
+    st.offered = false;
+    await session(async (c) => {
+      const info = await c.callTool({ name: "payment.info", arguments: {} });
+      const sc = info.structuredContent || JSON.parse(text(info));
+      if ("buyUsdc" in sc || /Coinbase/.test(JSON.stringify(sc))) fail(`payment.info names no link while the service does not offer it (${JSON.stringify(sc.buyUsdc)})`);
+    });
+  } finally { stub.close(); (await import("node:fs")).rmSync(env.AGENT402_CONFIG_DIR, { recursive: true, force: true }); }
+  console.log("short-wallet funding link ✓ (asked for this wallet only, signed by it, at refusal time; none while the service offers none)");
 }
 
 // 0d2) A call missing a field the tool's inputSchema requires is answered
@@ -1330,7 +1431,6 @@ try {
   // no key is spent, and the whole exchange stays on loopback.
   {
     const { createServer } = await import("node:http");
-    const { getFreePort } = await import("../scripts/lib/free-port.js");
     const LIST_USD = 0.02, PREMIUM_USD = 0.5;
     const seen = { preflights: 0, authorized: 0 };
     const challenge = (usd) => Buffer.from(JSON.stringify({
@@ -1499,9 +1599,9 @@ try {
       }
       return send(404, {});
     });
-    const stubPort = await getFreePort();
-    await new Promise((r) => stub.listen(stubPort, "127.0.0.1", r));
-    const STUB = `http://127.0.0.1:${stubPort}`;
+    // Port 0, read back: a port picked before the bind can be taken in between.
+    await new Promise((r) => stub.listen(0, "127.0.0.1", r));
+    const STUB = `http://127.0.0.1:${stub.address().port}`;
     const creditsKey = `a402_${"k".repeat(40)}`;
     const connect = async (env) => {
       const c = new Client({ name: "agent402-mcp-quotetest", version: "0.0.0" });

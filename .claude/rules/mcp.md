@@ -201,7 +201,7 @@ Loaded when a connector or front-door file is read.
   (`catalog.search`, `catalog.find`, `sellers.list`, `server.describe`, `payment.info`, and `credits.balance`, listed
   and answered only under a connector grant: the grant's own balance, today's spend and cap, read by its key id and
   grant id, never an argument; no figure for a key that cannot pay); a host may run those without asking.
-  A binary answer's `X-Dub-Translation` header also becomes a text block and a `translation` field (`mcpBinaryResult`). Every flagship (it can charge) and `catalog.call`, `demand.request`, `decide.feedback` are not read-only;
+  A binary answer is an image block (image/*), an audio block (audio/*), or else an embedded resource (`{type: "resource", resource: {uri, mimeType, blob}}`: a zip, a video, a PDF); the loopback and the job store read any type `isTextualContentType` (`src/answer-content-type.js`) does not call text as bytes (`scripts/test-mcp-binary-e2e.js`). A binary answer's `X-Dub-Translation` header also becomes a text block and a `translation` field (`mcpBinaryResult`). Every flagship (it can charge) and `catalog.call`, `demand.request`, `decide.feedback` are not read-only;
   `memory.write` is also `destructiveHint: true`. `scripts/test-mcp-http.js` derives this from the free-tier table.
   The stdio package keeps its own copy.
 - **Tool fingerprints:** every `tools/list` entry, hosted and stdio, carries sha256 over its canonical definition in
@@ -219,7 +219,7 @@ Loaded when a connector or front-door file is read.
   `0x` (`mcp/wallet-key.js`, the same file as `client/wallet-key.js`); unset, the key `npx agent402-mcp setup`
   (`mcp/setup.js`) stored is read from the OS store (`mcp/key-store.js`, `AGENT402_KEY_STORE`; the key always goes on
   stdin, never argv). `AGENT402_MAX_USD_PER_DAY` / `_PER_MONTH` are UTC caps kept in `spend.json` (0600) under
-  `AGENT402_CONFIG_DIR` (`mcp/spend-ledger.js`; only confirmed spend is written). A 2xx with
+  `AGENT402_CONFIG_DIR` (`mcp/spend-ledger.js`; only confirmed spend is written; one that waits for the lock is first flushed to a per-process journal beside it, folded in by id; a `spend.json` that went missing while its mark beside the config folder (`spendMarkerOf`) is there refuses paid calls; the lock is taken over through a claim on the one lock judged, `mcp/staged-write.js`; `mcp/test-spend-durable.js`). A 2xx with
   `X-Agent402-Allowance: first-call` and no `PAYMENT-RESPONSE` from the default host's exact origin is labeled
   "One-time free call" and not counted as spent, but its sent payment is held until the authorization expires (the
   client SDK does the same: `freeCalls`, `heldUsd`); from any other host the header alone is a paid call. The key file

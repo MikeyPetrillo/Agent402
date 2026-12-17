@@ -38,7 +38,8 @@
 // 409 `refund: "held"`, the status read says held (the refund run reads it and
 // leaves the row out), and the send route refuses it. The operator lists them:
 //   GET /__operator/lightning/held.json?limit=<n>
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import express from "express";
 import { decodeBolt11, paymentHashOfPreimage } from "./bolt11.js";
 import { isHeldRow } from "./lightning-invoices.js";
@@ -62,7 +63,7 @@ export function lightningRefundToken(paymentHash, secret = process.env.MPP_SECRE
 export function offerProofMatches(proof, row, secret = process.env.MPP_SECRET_KEY || "") {
   if (!secret || typeof proof !== "string" || !proof || proof.length > 6000) return false;
   const digest = (v) => createHmac("sha256", secret).update(v).digest();
-  const same = (want) => typeof want === "string" && want !== "" && timingSafeEqual(digest(proof), digest(want));
+  const same = (want) => typeof want === "string" && want !== "" && secretEqual(digest(proof), digest(want));
   if (same(row.challengeId) || same(lightningRefundToken(row.paymentHash, secret))) return true;
   // The macaroon's own expiry ends its use as a payment, not the claim (now: 0).
   const m = verifyL402Macaroon(proof, { rootKey: l402RootKey(secret), now: 0 });
@@ -158,7 +159,7 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   if (!d) return { status: 400, body: { error: "invoice must be a signed BOLT11 Lightning invoice" } };
   if (d.network !== network) return { status: 400, body: { error: `the invoice is not for this server's Lightning network (${network})` } };
   if (d.amountMsat !== null && d.amountMsat !== BigInt(row.sats) * 1000n) return { status: 400, body: { error: `the invoice must be for exactly ${row.sats} sats (or carry no amount)`, sats: row.sats } };
-  if ((d.timestamp + d.expirySeconds) * 1000 < now + 24 * 3600_000) return { status: 400, body: { error: "the invoice must stay payable for at least 24 hours (refunds are sent by hand)" } };
+  if ((d.timestamp + d.expirySeconds) * 1000 < now + 24 * 3600_000) return { status: 400, body: { error: "the invoice must stay payable for at least 24 hours (the refund is paid to it later)" } };
   if (d.paymentHash === hash) return { status: 400, body: { error: "that is the invoice you paid, not one to be paid" } };
   // An earlier claim whose invoice has since expired may be replaced.
   const prior = row.refundInvoice ? decodeBolt11(row.refundInvoice) : null;
@@ -180,7 +181,7 @@ export async function judgeRefundClaim({ preimage, offerProof, invoice }, { stor
   // The sweep may have moved the ledger row to unclaimed between the reads
   // above and the save: the kept invoice makes it owed again, never both.
   if (refundByEvidence(hash)?.status === "unclaimed" && !(await reopen(debt.id))) return RETRY;
-  return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are sent by hand, in sats, to this invoice." } };
+  return { status: 200, body: { claimed: true, paymentHash: hash, sats: row.sats, refund: "owed", ...claimByField(debt), note: "Refunds are paid in sats to this invoice." } };
 }
 
 /**

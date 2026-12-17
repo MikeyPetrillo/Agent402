@@ -25,11 +25,13 @@
 //       names no MCP tool listing refuses the whole list (exit 2).
 //   node scripts/keepalive-plan.js low-water
 //       Prints the burner low-water mark in whole USD: one tail pass (and
-//       one MCP listings pass while BAZAAR_MCP_KEEPALIVE is "on"), plus the
+//       one day of MCP listings passes, MCP_PASSES_PER_DAY, while
+//       BAZAAR_MCP_KEEPALIVE is "on"), plus the
 //       most one presence check may sign (presenceCheckMicros: its three
 //       buys, each at its cap), plus the most one daily repeat-use check may
-//       sign (repeatUseCheckMicros: its run cap), plus the margin, never
-//       under FLOOR_USD. The
+//       sign (repeatUseCheckMicros: its run cap), plus the most one weekly
+//       buyer-journey check may sign (buyerJourneyMicros: its run cap), plus
+//       the margin, never under FLOOR_USD. The
 //       heartbeat reads the balance every few minutes and a presence check
 //       runs every few hours, so a balance that crosses the mark pages while
 //       one more presence check and one more tail pass still fit.
@@ -38,8 +40,9 @@
 // FLOOR_USD, ASKED, BAZAAR_MCP_KEEPALIVE, and for low-water the presence
 // caps as the repo variables give them (empty: their defaults):
 // BAZAAR_PRESENCE_MAX_USD, BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD,
-// BAZAAR_PRESENCE_MCP_MAX_USD, and the repeat-use check's run cap,
-// REPEAT_USE_CHECK_MAX_USD.
+// BAZAAR_PRESENCE_MCP_MAX_USD, the repeat-use check's run cap,
+// REPEAT_USE_CHECK_MAX_USD, and the buyer-journey check's run cap,
+// BUYER_JOURNEY_MAX_USD.
 //
 // The run logs are public: nothing here prints a total, a cap or a price, only
 // route counts, slugs and whether a cap held (the low-water mark goes to the
@@ -51,7 +54,8 @@ import { pathToFileURL } from "node:url";
 import {
   aboveCeilingRoutes, passMicros, microsToUsd, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES, usdMicros, capOr,
-  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD, BUYER_JOURNEY_RUN_MAX_USD,
+  MCP_PASSES_PER_DAY,
 } from "./lib/keepalive-plan.js";
 import { mcpListingRoutes, mcpListingSlugsOf, selectMcpListings, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 
@@ -77,6 +81,11 @@ export function presenceCheckMicros(pricing, { routeCapUsd, aboveCapUsd, mcpCapU
  *  sign with the burner, in micro-USD: its run cap as the repo variable gives
  *  it; empty reads as the check's default. */
 export const repeatUseCheckMicros = ({ runCapUsd } = {}) => usdMicros(capOr(runCapUsd, REPEAT_USE_RUN_MAX_USD));
+
+/** The most one weekly buyer-journey check (scripts/buyer-journey.js) may
+ *  sign with the burner, in micro-USD: its run cap as the repo variable gives
+ *  it; empty reads as the check's default. */
+export const buyerJourneyMicros = ({ runCapUsd } = {}) => usdMicros(capOr(runCapUsd, BUYER_JOURNEY_RUN_MAX_USD));
 
 async function readPricing(target) {
   const r = await fetch(`${target.replace(/\/+$/, "")}/api/pricing`, { signal: AbortSignal.timeout(30_000) });
@@ -108,12 +117,15 @@ export async function run(argv, { env = process.env, log = console.log, err = co
     return 2;
   }
   if (cmd === "low-water") {
-    // The MCP listings pass draws on the burner only while its schedule is on.
+    // The MCP listings pass draws on the burner only while its schedule is on,
+    // MCP_PASSES_PER_DAY times a day.
     const mcpOn = String(env.BAZAAR_MCP_KEEPALIVE || "").trim() === "on";
     const presence = presenceCheckMicros(pricing, { routeCapUsd: env.BAZAAR_PRESENCE_MAX_USD, aboveCapUsd: env.BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD, mcpCapUsd: env.BAZAAR_PRESENCE_MCP_MAX_USD });
     // The daily repeat-use check buys with the same burner, under its run cap.
     const repeatUse = repeatUseCheckMicros({ runCapUsd: env.REPEAT_USE_CHECK_MAX_USD });
-    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? passMicros(mcpPassRoutes(pricing)) : 0) + presence + repeatUse);
+    // So does the weekly buyer-journey check, under its own run cap.
+    const journey = buyerJourneyMicros({ runCapUsd: env.BUYER_JOURNEY_MAX_USD });
+    const pass = microsToUsd(passMicros(aboveCeilingRoutes(pricing)) + (mcpOn ? MCP_PASSES_PER_DAY * passMicros(mcpPassRoutes(pricing)) : 0) + presence + repeatUse + journey);
     log(String(burnerLowWaterUsd(pass, { floorUsd: Number(env.FLOOR_USD) || 0 })));
     return 0;
   }

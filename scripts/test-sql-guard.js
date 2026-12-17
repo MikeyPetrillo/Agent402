@@ -49,7 +49,7 @@ blocks("UPDATE t SET x = 1 WHERE name = 'unterminated", "unterminated-literal");
 // ---- 2. false positives are the other failure mode ----
 passes("SELECT * FROM users WHERE id = 1");
 passes("UPDATE users SET plan = 'pro' WHERE id = 42");
-passes("DELETE FROM sessions WHERE expires_at < now()");
+passes("DELETE FROM sessions WHERE expires_at BETWEEN $1 AND now()");
 passes("INSERT INTO log (msg) VALUES ('drop table users')");      // keyword inside a literal
 passes("INSERT INTO log (msg) VALUES ('a; b')");                   // semicolon inside a literal
 passes("UPDATE t SET x = 1 WHERE id = 2 -- migration 003");        // ordinary annotated SQL
@@ -261,6 +261,54 @@ for (const tool of SQL_GUARD_TOOLS) {
     "WITH k AS (SELECT id FROM t) DELETE FROM t USING k WHERE t.id = k.id", "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 99) DELETE FROM t USING k WHERE t.id = k.n");
   for (const c of ["1=1 AND id = 5", "id = $1", "5 = id", "id = '5'::int", "id IN (1, 2)", "id = ANY($1)", "id = ANY($1::int[])", "id = ANY('{1,2,3}'::int[])", "id = ANY(ARRAY[1, 0])", "name = ANY(ARRAY['a', 'b'])", "ctid = '(0,1)'", "a IS NULL", "id > 5 AND id <= 9", "id BETWEEN 1 AND 5", "id = 1 AND a <> b", "t.id = 5", "lower(name) = 'x' AND org = $1", "EXISTS (SELECT 1) AND id = 5",
     "name LIKE 'x%'", "name ILIKE '_x%'", "lower(name) = 'x'", "TRIM(name) = $1", "upper(t.name) = upper($1)", "data ->> 'k' = 'v'", "b = true", "b IN (true, NULL)", "id IN (0, 1)"]) P(`DELETE FROM t WHERE ${c}`, `UPDATE t SET a = 1 WHERE ${c}`);
+  // a range proves a bound only when closed at both ends inside the integer types' limits: an open or whole-domain range is every row on a key
+  for (const c of ["id > 0", "id >= 0", "id < 100", "id <= -1", "0 < id", "100 > id", "t.id >= 0", "expires_at < now()", "id > 5 AND id > 9", "id > 5 AND a < 9", "id > 5 OR id < 9",
+    "id BETWEEN -9223372036854775808 AND 9223372036854775807", "id BETWEEN 0 AND 9223372036854775807", "id BETWEEN -2147483648 AND 2147483647", "id BETWEEN 0 AND 2147483647", "id BETWEEN 1 AND 4294967296", "id BETWEEN -32768 AND 32767", "id BETWEEN 0 AND 32767",
+    "id BETWEEN 0 AND '9223372036854775807'", "id BETWEEN 0 AND '9223372036854775807'::bigint", "id BETWEEN 0 AND 100000 * 100000", "id BETWEEN -1e400 AND 1e400", "x BETWEEN 0 AND 'NaN'::float8", "ts BETWEEN '-infinity' AND 'infinity'", "ts BETWEEN '2020-01-01' AND 'infinity'::timestamptz",
+    "id >= 0 AND id <= 9223372036854775807", "id > -2147483648 AND id < 2147483647", "id >= 0 AND id <= 'Infinity'"]) W(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  for (const c of ["id BETWEEN 10 AND 20", "id BETWEEN -5 AND 5", "id BETWEEN 2147483000 AND 2147483646", "id BETWEEN $1 AND $2", "created_at BETWEEN now() - interval '2 days' AND now()", "ts BETWEEN '2020-01-01' AND '2020-02-01'",
+    "id >= 10 AND id < 20", "10 <= id AND 20 > id", "id > 5 AND x = 1 AND id <= 9", "price BETWEEN 1.5 AND 2.5"]) P(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // a quoted end proves a bound only as plain decimal text inside the limits: another spelling a type's input reads, or a date or time type's own limits, is no bound
+  for (const c of ["id BETWEEN '-0x80000000' AND '0x7fffffff'", "id BETWEEN '-9_223_372_036_854_775_808' AND '9_223_372_036_854_775_807'", "id BETWEEN 0 AND x'7fffffff'::int", "id BETWEEN 0 AND b'1111'::int",
+    "id >= '0o0' AND id <= '0x7FFFFFFFFFFFFFFF'", "id BETWEEN '-0b1' AND '0x7fffffffffffffff'", "id BETWEEN 0 AND ' 0X7FFF '", "id BETWEEN 0 AND '0x1p31'::float8", "id BETWEEN 0 AND '2_147_483_647'::bigint",
+    "id BETWEEN 0 AND 'x7fffffff'::bit(32)::int", "id BETWEEN 0 AND '0x7fffffff'::text::int", "id BETWEEN 0 AND '0x7fffffff'::int + 0", "id BETWEEN 0 AND -'0x80000000'::int", "id BETWEEN 0 AND '21474' || '83647'",
+    "id BETWEEN 0 AND lower('2147483647')::int", "id BETWEEN 0 AND btrim('z2147483647z', 'z')::int",
+    "ts BETWEEN '4713-01-01 BC' AND '294276-12-31'", "ts BETWEEN '2020-01-01' AND '294276-12-31'", "ts BETWEEN 'J0' AND '2020-01-01'", "ts BETWEEN 'January 1, 4713 B.C.' AND '2020-01-01'", "ts BETWEEN '2020-01-01' AND 'Dec 31 294276'",
+    "d BETWEEN '0001-01-01 bc' AND '2020-01-01'::date", "d BETWEEN '-2020-01-01' AND '2020-01-01'", "t BETWEEN '00:00' AND '12:00'", "t BETWEEN '09:00' AND '24:00:00'", "t BETWEEN 'allballs' AND '12:00'",
+    "ts BETWEEN now() - interval '300000 years' AND now()", "ts BETWEEN now() - interval '1 day' * 2147483647 AND now()"]) W(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // controls: plain decimal text, ordinary dates, times and intervals still bound
+  for (const c of ["id BETWEEN '2' AND '100'", "id BETWEEN ' 5 ' AND '9.5'", "id BETWEEN '-5' AND '+5'", "id BETWEEN 1 AND '2147483646'::bigint", "id >= '10' AND id < '20'", "id BETWEEN 0x10 AND 0x20", "id BETWEEN 1 AND 100",
+    "ts BETWEEN '2020-01-01 00:00:00' AND '2020-01-02 00:00:00.123456'", "ts BETWEEN 'Jan 8, 1999' AND 'Jan 9, 1999'", "d BETWEEN '2020-01-01'::date AND '2020-02-01'::date", "t BETWEEN '09:00' AND '17:30:00'",
+    "ts BETWEEN now() - interval '2 days' AND now() - interval '1 day'", "name BETWEEN 'a' AND 'm'", "code BETWEEN 'abc' AND 'abd'"]) P(`DELETE FROM users WHERE ${c}`, `UPDATE users SET plan = 'free' WHERE ${c}`);
+  // every spelling here was read by PostgreSQL 16 as a date or time type's limit (or past year 9999)
+  for (const e of ["0:0:0", "24:0:0", "24:00", "24:0", "024:00", "0000", "2400", "000000", "240000", "T0000", "T2400", "T24:00", "t 24:00", "12:00 AM", "12:00AM", "AM 12:00", "AM 0000", "23:59:60", "23:59:59.9999999", "UTC 24:00", "Z 24:00", "Z 0000", "UTC 1200am", "EST 2400", "00:00 UTC", "0:0:0+00", "2020-01-01 24:00", "J2451545 24:00",
+    "12.31.294276", "31.12.294276", "12/31/294276", "1.1.5874897", "5874897.12.31", "5874897.365", "294276.366", "2942761231", "999991230", "Dec.31.5874897", "4713.1.1 BC", "1.1.4713BC", "J1", "J 1", "jd0", "JD 0", "julian 1", "Julian0"]) {
+    W(`DELETE FROM users WHERE c BETWEEN '${e}' AND '2020-01-02'`, `DELETE FROM users WHERE c BETWEEN '2020-01-02' AND '${e}'`, `UPDATE users SET plan = 'free' WHERE c >= '2020-01-02' AND c <= '${e}'`);
+  }
+  // a range over the whole smallint domain, its ends past the limits; infinity beside punctuation
+  for (const [a, b] of [["-32769", "32768"], ["-40000", "40000"], ["'-32769'", "'32768'"], ["-32769::int", "32768::int"], ["'-infinity!'", "'infinity!'"], ["'2020-01-01'", "'infinity!'"], ["'2020-01-01'", "'infinity,'"], ["'-inf.'", "'2020-01-01'"], ["'2020-01-01'", "'infinity 1'"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c <= ${b}`, `DELETE FROM users WHERE ${a} <= c AND ${b} >= c`);
+  }
+  P("DELETE FROM users WHERE c BETWEEN -32769 AND 100", "DELETE FROM users WHERE c BETWEEN 1 AND 40000", "DELETE FROM users WHERE c >= -40000 AND c >= 5 AND c <= 40000", "DELETE FROM users WHERE name BETWEEN 'information' AND 'infra'");
+  // an end worked out from other values proves nothing, whatever it comes to
+  for (const [a, b] of [["-2147483647 - true::int", "2147483646 + true::int"], ["-2147483648 + (999999999/1000000000)*2147483648", "2147483647 - (999999999/1000000000)*2147483647"], ["-2147483647 - ('2020-01-02'::date - '2020-01-01'::date)", "2147483646 + ('2020-01-02'::date - '2020-01-01'::date)"],
+    ["-32767.6::smallint", "32766.6::int2"], ["-32768.4", "(32766.6)::numeric(5,0)"], ["-32768.4", "((+32766.6))::int"], ["(-32767.6)::int", "32766"], ["'00:00:00.4'::time(0)", "'23:59:59.6'::time(0)"], ["-2147483647::float4", "2147483646::real"], ["'2020-01-01'", "'9999-12-31 23:59:59.6'::timestamp(0)"], ["now()::time(0)", "'23:59'"], ["'0 days'::interval", "'1 day'::interval"], ["interval '0 days'", "interval '1 day'"], ["'2000-01-01 00:00'", "'235959.9999999'"], ["0", "2147483646.7::int"], ["1", "5 + 5"], ["0", "'t'::boolean::int"], ["0", "($1 - 5)"], ["'2020-01-01'::date", "'2020-01-01'::date + 2146000000"], ["now() - interval '9999 years'", "now()"], ["now() - interval '9999.0000000000000000000000001 years'", "now()"], ["now() - interval '999 years 999 years'", "now()"], ["now() - interval '9999 days' * 9999", "now()"], ["now()", "now() + ('2020-01-01'::date - $1::date) * interval '1 day'"], ["0", "extract(epoch from now())::int"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c <= ${b}`);
+  }
+  for (const [a, b] of [["-5::int", "5::int"], ["-5", "'5'::bigint"], ["1.5", "2.5::numeric"], ["$1::int", "$2::int"], ["now() - interval '1 day' * 7", "now()"], ["now() - $1 * interval '1 day'", "now()"], ["now() - $1::interval", "now()"], ["'2020-01-01'::date - interval '1 month'", "'2020-01-01'::date"], ["CURRENT_DATE - interval '30 days'", "CURRENT_DATE"], ["CURRENT_TIMESTAMP - interval '1 year 2 months'", "CURRENT_TIMESTAMP"], ["now()::date", "'2030-01-01'"], ["$1", "$1 + interval '1 day'"], ["timestamp '2020-01-01 10:00'", "timestamp '2020-01-02 10:00'"]]) {
+    P(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c < ${b}`);
+  }
+  // controls: the listed forms of a date, a time and an interval, and a text code
+  for (const [a, b] of [["2020-01-01", "2020-01-31 23:59:59.999999"], ["2020-01-01T09:00:00Z", "2020-01-02T09:00:00+02:00"], ["2020/1/1", "2020/2/1"], ["1/1/2020", "2/1/2020"], ["1.2.2020", "3.2.2020"], ["8 Jan 1999", "9 January 1999"], ["9:00", "17:30"], ["9:00 AM", "5:30 PM"], ["1 day", "2 days 3 hours"], ["A100", "A200"], ["100-A", "200-B"], ["INV-2020-001", "INV-2020-900"], ["9.50", "19.99"]]) {
+    P(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c < '${b}'`);
+  }
+  {
+    const keys = generateKeyPairSync("ed25519");
+    const priv = keys.privateKey.export({ type: "pkcs8", format: "pem" }), pub = keys.publicKey.export({ type: "spki", format: "pem" });
+    const wide = "DELETE FROM users WHERE id BETWEEN -9223372036854775808 AND 9223372036854775807";
+    const a = analyzeSql(wide), cert = issueCertificate(a, { privateKeyPem: priv });
+    ok(a.verdict !== "pass" && !verifyCertificate(wide, cert.token, { publicKeyPem: pub }).valid, `a whole-domain range gets no certificate that verifies (${a.verdict})`);
+  }
   // more than one relation is never certified, however it is joined
   W("DELETE FROM t USING s WHERE t.id = s.id AND s.x = 1", "DELETE FROM t USING (SELECT id, 1 AS one FROM t) q WHERE q.one = 1 AND t.id = q.id", "UPDATE t SET a = 1 FROM (SELECT id, 1 AS one FROM t) q WHERE q.one = 1 AND t.id = q.id", "DELETE FROM a.t USING b.t WHERE a.t.id = b.t.id AND b.t.x = 1", "MERGE INTO a.t USING b.t ON a.t.id = b.t.id AND b.t.x = 1 WHEN MATCHED THEN DELETE", "WITH q AS (SELECT 1) DELETE FROM t WHERE id = 1", "WITH k AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM k", "UPDATE t SET a = v.a FROM (VALUES (1, 2)) v(id, a) WHERE t.id = v.id", "UPDATE t SET a = v.a FROM unnest($1::int[], $2::int[]) v(id, a) WHERE t.id = v.id", "WITH k AS (SELECT id FROM o WHERE x = 1) DELETE FROM t WHERE id IN (SELECT id FROM k)",
     "WITH k AS (DELETE FROM q WHERE id = 1 RETURNING uid) UPDATE t SET a = 1 FROM k WHERE t.id = k.uid");
@@ -302,11 +350,31 @@ for (const tool of SQL_GUARD_TOOLS) {
   B("server-access", ...["pg_authid", "pg_catalog.pg_shadow", "pg_user_mapping", "pg_user_mappings", "pg_hba_file_rules", "pg_file_settings", "pg_stat_ssl", "information_schema.user_mapping_options", "information_schema._pg_user_mappings", "pg_stats", "pg_statistic", "pg_settings"].map((t) => `SELECT * FROM ${t}`), "COPY pg_authid TO STDOUT", "SHOW ALL", "SHOW primary_conninfo", "SELECT current_setting('primary_conninfo')", "SELECT current_setting(name) FROM t", "TABLE pg_authid", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_shadow)",
     "SELECT cron.schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT schedule('x', '* * * * *', 'DELETE FROM t')", "SELECT cron.schedule_in_database('a', 'b', 'c', 'd')", "SELECT cron.alter_job(1)", "SELECT cron.unschedule(1)", "SELECT add_job('f', '1 h')", "SELECT pg_background_launch('DELETE FROM t')");
   B("system-catalog-write", "INSERT INTO cron.job (command) VALUES ('DELETE FROM t')");
-  P("SELECT * FROM pg_roles", "SELECT * FROM pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
+  P("SELECT * FROM pg_roles", "SELECT * FROM app.pg_stat_activity", "SELECT * FROM app.pg_shadow", "SELECT j.schedule FROM jobs j", "SELECT * FROM schedule");
   B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
   B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");
   B("disable-trigger-or-constraint", "ALTER TABLE t DROP CONSTRAINT c", "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 1) NOT VALID", "ALTER TABLE t ENABLE REPLICA TRIGGER x", "ALTER TABLE t ALTER CONSTRAINT c NOT ENFORCED", "ALTER TABLE t DISABLE ROW LEVEL SECURITY");
-  P("SELECT count(*), upper(name), now() FROM t", "SET search_path = app", "SET standard_conforming_strings = on", "SELECT set_config('app.tenant', $1, true)", "SELECT pg_backend_pid()", "SELECT nextval('s'), xmlelement(name a), lo_get(1), s.setting FROM s", "PREPARE TRANSACTION 'x'", "SELECT * FROM pg_catalog.pg_class", "SELECT 'pg_read_file(''x'')'", "SELECT (a).b FROM t", "RESET ALL", "DISCARD PLANS", "BEGIN", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM t", "VALUES (1)", "(SELECT 1) UNION (SELECT 2)", "/*+ SeqScan(t) */ SELECT 1", "SELECT $1 FROM t WHERE a = $2", "SELECT * FROM t FOR UPDATE");
+  P("SELECT count(*), upper(name), now() FROM t", "SET search_path = app", "SET standard_conforming_strings = on", "SELECT set_config('app.tenant', $1, true)", "SELECT pg_backend_pid()", "SELECT nextval('s'), xmlelement(name a), s.setting FROM s", "SELECT * FROM pg_catalog.pg_class", "SELECT 'pg_read_file(''x'')'", "SELECT (a).b FROM t", "RESET ALL", "DISCARD PLANS", "BEGIN", "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE", "VACUUM t", "VALUES (1)", "(SELECT 1) UNION (SELECT 2)", "/*+ SeqScan(t) */ SELECT 1", "SELECT $1 FROM t WHERE a = $2", "VACUUM (FULL false) t", "ANALYZE t", "SELECT * FROM t WHERE id = 1");
+
+  // other sessions' queries and settings, messages and locks between sessions, and maintenance that locks a table
+  B("server-access", ...["pg_stat_activity", "pg_catalog.pg_stat_activity", "pg_stat_statements", "pg_stat_statements_info", "extensions.pg_stat_statements", "pg_db_role_setting", "pg_largeobject", "pg_largeobject_metadata", "pg_locks", "pg_prepared_xacts"].map((t) => `SELECT * FROM ${t}`),
+    "SELECT pid, query FROM pg_stat_activity", "SELECT * FROM pg_stat_get_activity(NULL)", "SELECT pg_stat_get_backend_activity(1)", "SELECT * FROM pg_stat_statements(true)", "SELECT pg_stat_statements_reset()", "SELECT pg_notify('jobs', 'x')", "NOTIFY jobs", "NOTIFY jobs, 'x'", "LISTEN jobs",
+    "SELECT pg_sleep(86400)", "SELECT pg_sleep_for('1 day')", "SELECT pg_sleep_until('2099-01-01')", "SELECT pg_advisory_lock(1)", "SELECT pg_advisory_xact_lock(1)", "SELECT pg_advisory_lock_shared(1)", "SELECT pg_try_advisory_lock(1)", "SELECT pg_advisory_unlock_all()",
+    "UPDATE t SET a = 1 WHERE id = 1 AND pg_sleep(9) IS NOT NULL", "SELECT 1 WHERE EXISTS (SELECT 1 FROM pg_stat_activity)");
+  // a pg_ name is read only when it is listed as this session's own: the rest is refused, names of later releases too
+  B("server-access", ...["pg_stat_progress_vacuum", "pg_stat_progress_copy", "pg_replication_origin_status", "pg_catalog.pg_stat_progress_analyze", "pg_aios", "pg_a_later_view"].map((t) => `SELECT * FROM ${t}`),
+    ...["pg_blocking_pids(1)", "pg_safe_snapshot_blocking_pids(1)", "pg_prepared_xact()", "pg_lock_status()", "pg_stat_get_progress_info('VACUUM')", "pg_stat_get_wal_senders()", "pg_stat_get_wal_receiver()", "pg_stat_get_subscription(NULL)", "pg_get_replication_slots()", "pg_current_logfile()", "pg_control_system()", "pg_a_later_function()", "pg_catalog.pg_blocking_pids(1)",
+      "* FROM heap_page_items(get_raw_page('t', 0))", "get_raw_page('pg_authid', 0)", "* FROM bt_page_items('i', 1)",
+      "lo_get(16500)", "lo_open(1, 262144)", "loread(0, 100)", "lo_put(1, 0, 'x')", "lo_from_bytea(0, 'x')", "lowrite(0, 'x')"].map((f) => `SELECT ${f}`));
+  B("server-access", "SELECT * FROM cron.job", "SELECT * FROM cron.job_run_details", "SELECT * FROM ext.pg_buffercache", "SELECT * FROM public.pg_stat_monitor");
+  P("SELECT * FROM pg_stat_bgwriter", "SELECT * FROM pg_stat_wal", "SELECT * FROM pg_stat_io", "SELECT * FROM pg_stat_user_tables", "SELECT * FROM pg_indexes", "SELECT * FROM pg_tables", "SELECT pg_get_viewdef('v'::regclass)", "SELECT pg_size_pretty(pg_total_relation_size('t'))", "SELECT pg_table_is_visible(1)", "SELECT app.pg_custom(1)", "SELECT pg_get_serial_sequence('t', 'id')");
+  B("lock-or-maintenance", "PREPARE TRANSACTION 'x'", "VACUUM FULL users", "VACUUM (FULL) users", "VACUUM (FULL true, VERBOSE) users", "VACUUM FULL", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "LOCK users", "CLUSTER", "CLUSTER users USING users_pkey", "REINDEX DATABASE d", "REINDEX TABLE users", "CHECKPOINT");
+  for (const q of ["VACUUM FULL users", "LOCK TABLE users IN ACCESS EXCLUSIVE MODE", "CLUSTER", "REINDEX DATABASE d"]) ok(analyzeSql(q).mutating === true, `${q} reads as mutating`);
+  for (const q of ["SELECT * FROM t WHERE id = 1 FOR UPDATE", "SELECT * FROM t FOR SHARE", "SELECT * FROM t FOR NO KEY UPDATE SKIP LOCKED"]) {
+    const a = analyzeSql(q);
+    ok(a.verdict === "warn" && a.risks.some((r) => r.id === "row-lock"), `row-lock, a warning: ${q} (${a.verdict} ${a.risks.map((r) => r.id).join()})`);
+  }
+  ok(analyzeSql("VACUUM FULL users", { allow: ["lock-or-maintenance"] }).verdict === "warn", "lock-or-maintenance is a block a policy can downgrade");
 
   // text PostgreSQL does not read, whatever another database makes of it
   const noTree = ["REPLACE INTO t SELECT * FROM s", "REPLACE t SELECT 1", "DELETE users", "DELETE QUICK FROM users", "UPDATE t1 JOIN t2 ON t1.id = t2.id SET t1.a = 1", "UPDATE users WITH (TABLOCK) SET a = 1", "DELETE FROM `t` WHERE id = 1", "{call wipe()}", "(DELETE FROM users)", "DELETE FROM t WHERE id = 1 LIMIT 1", "SELECT 1 GO DROP TABLE t", "SELECT 1\0; DROP TABLE t", "# note\nDELETE FROM users", "UPDATE t SET x = 1 WHERE name = 'open", "/* open", "SELECT ".concat("(".repeat(30000), "1", ")".repeat(30000)), `DELETE FROM t WHERE ${"NOT ".repeat(9000)}a`];

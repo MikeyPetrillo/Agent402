@@ -3,7 +3,7 @@
   "name": "tools.agent402/agent402",
   "title": "Agent402.Tools: payments and trust for AI agents",
   "description": "Agentic Finance: your AI acts on live pages, market data, images and voice, paid by card or x402/MPP",
-  "version": "0.23.4",
+  "version": "0.23.5",
   "repository": {
     "url": "https://github.com/MikeyPetrillo/Agent402",
     "source": "github"
@@ -20,7 +20,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "agent402-mcp",
-      "version": "0.23.4",
+      "version": "0.23.5",
       "transport": {
         "type": "stdio"
       },
@@ -213,7 +213,7 @@
         "server.describe",
         "weather.current"
       ],
-      "toolsDigest": "sha256:38d9290e54cd560c3845667c11a7777562c188071ad29b8961c15efb027af318"
+      "toolsDigest": "sha256:9200fa36621b24d013137572ce5f750c9e0ec4d4916c9c3d142720d5a2f84412"
     }
   }
 }

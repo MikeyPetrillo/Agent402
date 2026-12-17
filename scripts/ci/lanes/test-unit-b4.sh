@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (67 scripts, one process each)
+# @step 1: Offline suites (70 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
@@ -13,6 +13,8 @@ t node scripts/test-data-kit.js
 t node scripts/test-holidays-kit.js
 # Dated rows: calendars that run out, paths that switch themselves off on a date, renewals; graded on both sides of each date (offline)
 t node scripts/test-dated-rows.js
+# One UTC day: a counted span is moved past a UTC midnight inside it, and starts at once otherwise (offline, fake clock)
+t node scripts/test-one-utc-day.js
 # Dependency holds: a version-range ignore starts after the installed line, no reason names another Node major, Socket accepts name held versions (offline)
 t node scripts/test-dependency-holds.js
 # Deploy job's Bazaar gate: validator runs graded per route, the step's own shell driven with canned runs (offline)
@@ -23,6 +25,8 @@ t node scripts/test-validate-more-kit.js
 t node scripts/test-own-examples-preload.js
 # A keyless upstream's 5xx is excused only when the runner's direct read of the same request fails too (offline, loopback)
 t node scripts/test-upstream-outage.js
+# A tool marks its own source's failure (sourceOutage) and never a request of ours; each converted tool declares its hosts, the keyless ones with a runner read (offline)
+t node scripts/test-source-outage-marks.js
 # The sweeps wait out the server's load-shed answer as it asks and judge every other 503 as it is (offline, loopback)
 t node scripts/test-shed-answer.js
 # Index self-serve registration tests (offline)
@@ -93,6 +97,8 @@ t node scripts/test-payto-token-openapi.js
 # A path the seller's manifest took back leaves the index though a registry row or its OpenAPI carries it; failed, partial and empty reads withdraw nothing (offline)
 t node scripts/test-manifest-withdrawn-routes.js
 t node scripts/test-index-template-route-merge.js
+# The seller's-eye check: each past seller report's record fails it, today's record from the same documents passes; the pass is sliced and pages on two checks in a row (offline)
+t node scripts/test-seller-eye.js
 # Request/response contracts read through local OpenAPI $refs (FastAPI shape); external, dangling and cyclic refs stay partial (offline)
 t node scripts/test-openapi-local-refs.js
 # Uncached /api/find and /api/route computes are budgeted per client; the seller summary is memoized (boots a server)
@@ -159,7 +165,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (195 scripts, one process each)
+# @step 3: Offline suites (204 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -217,6 +223,8 @@ t node scripts/test-evm-chain-boards.js
 t node scripts/test-discovery-filter.js
 # Registry discovery folds each page as it arrives: same published maps as the whole-list fold, a failed walk publishes nothing, lower peak heap (offline)
 t node scripts/test-discovery-streaming.js
+# The Celo facilitator feed: registry row 4 walked at its 100-row page, strict, tools synthesized, a failed page publishes nothing (offline fixture)
+t node scripts/test-celo-discovery-feed.js
 # Index warm-start (crawl cache survives a redeploy; no half-crawled marketplace — offline)
 t node scripts/test-index-warmstart.js
 # The file warm start screens each row's request contract before any lookup (counted, offline)
@@ -264,6 +272,8 @@ t node scripts/test-mpp-seller-load.js
 t node scripts/test-router-probe-load.js
 # Each component sends its own User-Agent: crawler, probe, router, caller-driven fetch tools; none sends the bare Agent402/1.0 (offline)
 t node scripts/test-user-agents.js
+# Every outbound request in src/ goes through the egress guard, writes its host, or is listed by file with its hosts and why (offline)
+t node scripts/test-egress-guard-scan.js
 # Index warm-start is incremental (NDJSON twin parsed a batch per turn; no event-loop hold; legacy fallback — offline)
 t node scripts/test-index-ndjson-warmstart.js
 # A large seller's entry splits into parts and assembles deep-equal; one changed part; shrink to one row; a mix of two saves refused (offline)
@@ -287,8 +297,14 @@ t node scripts/test-fallback-crawl-turn.js
 t node scripts/test-crawl-cycle-turns.js
 # The same cycle on a heap of 1.5 GB of live rows, with long documents and registries: our own turns bounded and named outside marking collections, new slices counted, sliced equals whole, readers see whole entries (offline; a child process with its own heap flags)
 t node scripts/test-crawl-cycle-heap-turns.js
+# The crawl's whole-list stretches (the cycle's plan, the quote pick's ranking, the fallback stores) are named spans, each its turn's work (offline)
+t node scripts/test-crawl-turns-named.js
+# The index's per-row and per-entry memos are kept on their keys, not in WeakMaps: no weak-table slot per row (ephemerons are settled inside a full collection's pause), memo bytes a row bounded, answers equal to a fresh read (offline; a child process with --expose-gc)
+t node scripts/test-key-memo.js
 # A document at the crawl's size cap is parsed in a child process and rebuilt a piece per lane turn: turn bound, same entry as the in-place path, invalid and over-size as before, parser failures fall back (offline)
 t node scripts/test-crawl-parse-off-loop.js
+# An OpenAPI operation that reaches a container past the cap is counted, logged and not read; every other operation is read as before, on both parse paths, and the walk's longest step over it stays short (offline)
+t node scripts/test-operation-size.js
 # No document under the crawl's byte caps ends the server through its parser: shapes searched for heap per character, run at the caps under the image's NODE_OPTIONS (offline)
 t node scripts/test-crawl-parse-contained.js
 # The image's V8 old-generation ceiling leaves a full collection's trigger room above the live heap, read from the runtime under the image's NODE_OPTIONS (offline)
@@ -311,6 +327,8 @@ t node scripts/test-perf-budget.js
 t node scripts/test-crawl-cadence.js
 # CI lane gating (every test lane blocks deploy/publish; Chromium only where a script needs it — offline)
 t node scripts/test-ci-gating.js
+# No workflow or CI script pulls an image from Docker Hub: service images, containers and builds read the digest-pinned mirror (offline)
+t node scripts/test-ci-image-registries.js
 # A sharded lane runs every script it names in exactly one shard (dry run of every shard, mutated copies must fail)
 t node scripts/test-ci-shards.js
 # The local runner of deploy.yml's test job plans every step that calls a test, skips only by a listed rule (offline)
@@ -415,6 +433,12 @@ t node scripts/test-report-inputs.js
 # The research plan must never collapse silently into a one-search report.
 t node scripts/test-research-planner-guard.js
 t node scripts/test-research-subquestion-rerank.js
+# Research retrieval: canonical URLs, the per-site cap, passages past a page's opening, recency, the reranker reading passages (offline)
+t node scripts/test-research-retrieval.js
+# Research retrieval eval: recall and supported share, before and after, from the recorded fixture (offline)
+t node scripts/eval-research-retrieval.mjs
+# Research citation density: lists keep their lead-in, a figure's or quote's citation follows it, uncited paragraphs counted; the recorded research-max pair (offline)
+t node scripts/test-report-citations.js
 # github-repo on the Software Heritage archive: fields, nulls with reasons, no personal data, the pace (offline, stubbed)
 t node scripts/test-github-repo-swh.js
 # No catalog tool reads GitHub's API (scan, declared hosts, the rebuilt tools run with fetch recorded)

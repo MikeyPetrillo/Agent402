@@ -31,10 +31,12 @@ import { classifySvmLayoutRefusal } from "./svm-layout-refusal.js";
 import { classifySettlementPending, isGatewayBatchedPayment, isGatewayBatchedRequest, PENDING_RETRY_AFTER_SECONDS, SETTLEMENT_FAILED_DETAIL, SETTLEMENT_PENDING_DETAIL } from "./gateway-wire.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { nextStepForRefusal } from "./next-step.js";
+import { buyUsdcOffer, onrampOffered, onrampNetworkOf } from "./onramp-offer.js";
 import { RAILS, GATED_RAILS } from "./rails.js";
 import { ALGORAND_MAINNET_LEGACY_CAIP2 } from "./avm-network.js";
 import { isNonDollarAsset } from "./non-dollar-assets.js";
 import { railDecimals, railUnitsToUsd } from "./rail-decimals.js";
+import { SVM_FEE_PAYER_NOT_OFFERED, SVM_FEE_PAYER_NOT_OFFERED_MESSAGE } from "./svm-facilitator-split.js";
 const decodeB64Json = (v) => { try { return JSON.parse(Buffer.from(String(v), "base64").toString("utf8")); } catch { return null; } };
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BALANCE_TTL_MS = 60_000;
@@ -444,6 +446,43 @@ export function hintForCredential(key, { now = Date.now } = {}) {
   return h;
 }
 
+/** The `buyUsdc` block for one refused payment's wallet, or null: off, a
+ *  Gateway deposit (funded by a deposit, not the wallet), a network the
+ *  route does not serve, or no payer read from the credential. The payer is
+ *  read from the request's own header at answer time; the hint store never
+ *  holds the address. */
+function buyUsdcFor(header, h, state, origin) {
+  if (state === "gateway-deposit-short" || !onrampOffered()) return null;
+  const p = decodePaymentHeader(typeof header === "string" ? header : "");
+  const caip2 = (typeof h?.network === "string" && h.network) || p?.accepted?.network || p?.network || "";
+  const network = onrampNetworkOf(caip2);
+  if (!network || !p) return null;
+  const address = network === "base"
+    ? p?.payload?.authorization?.from
+    : fundingPayerOf(p, { feePayer: p?.accepted?.extra?.feePayer });
+  return buyUsdcOffer({ origin: origin || "", caip2, address });
+}
+
+// A beforeVerify hook of ours that refuses a payment before any facilitator
+// is asked returns { abort, reason, message }; @x402/core answers it with the
+// route's 402, `reason` as the PAYMENT-REQUIRED `error`, and drops the
+// message. A named list of those reasons, each with the words the buyer
+// reads and the retry verb, so the refusal says why instead of reading as an
+// unclassified mismatch (a payment that matched every requirement). A reason
+// not listed here is answered exactly as before.
+export const BEFORE_VERIFY_ABORTS = Object.freeze({
+  [SVM_FEE_PAYER_NOT_OFFERED]: Object.freeze({ detail: SVM_FEE_PAYER_NOT_OFFERED_MESSAGE, retry: "rebuild-payment" }),
+});
+
+/** The listed before-verify abort a refusal's PAYMENT-REQUIRED header names
+ *  in its `error`: { reason, detail, retry }, or null. Pure. */
+export function beforeVerifyAbortOf(paymentRequiredHeader) {
+  const env = typeof paymentRequiredHeader === "string" ? decodeB64Json(paymentRequiredHeader) : null;
+  const reason = typeof env?.error === "string" ? env.error : null;
+  const known = reason && Object.hasOwn(BEFORE_VERIFY_ABORTS, reason) ? BEFORE_VERIFY_ABORTS[reason] : null;
+  return known ? { reason, detail: known.detail, retry: known.retry } : null;
+}
+
 /** Express middleware: a 402 answered to a request that CARRIED the exact
  *  credential that failed gets its hint merged into the JSON body and a
  *  Retry-After that slows a loop. Requests with no payment header, a
@@ -523,6 +562,12 @@ export function verifyHintMiddleware({ origin = process.env.BASE_URL || null } =
           // A wallet that cannot cover the call: the same advice as fields (src/next-step.js).
           const nextStep = nextStepForRefusal(h);
           if (nextStep) req.__paymentNextStepState = nextStep.state; // for the funnel
+          // While the Onramp link route is on, a wallet short on Base or
+          // Solana is told how to ask for a one-time link to buy USDC for the
+          // same wallet on the same network (src/onramp-offer.js): an
+          // instruction, never a minted link.
+          const buyUsdc = nextStep ? buyUsdcFor(header, h, nextStep.state, origin) : null;
+          if (buyUsdc) nextStep.buyUsdc = buyUsdc;
           return origJson({ ...body, ...(h.reasonClass ? { reason: h.reasonClass } : {}), hint, retry: h.retry, ...(h.requote ? { requote: true } : {}), ...(h.needs ? { needs: h.needs } : {}), ...(h.balanceUsd != null ? { payerUsdcOnBase: Number(h.balanceUsd.toFixed(6)) } : {}), ...(nextStep ? { nextStep } : {}) });
         }
         // No facilitator hint means the payment never REACHED the facilitator:
@@ -550,6 +595,15 @@ export function verifyHintMiddleware({ origin = process.env.BASE_URL || null } =
             req.__paymentRejectShape = `f:${why.fields.join(",")}${all}`.slice(0, 110);
           }
           return origJson({ ...body, error: body.error || "Payment rejected", reason: why.reason, hint: why.detail, retry: why.retry });
+        }
+        // Refused by a beforeVerify hook of ours that the listed reasons
+        // name (the header's `error`): the payment matched the offer and no
+        // facilitator was asked, so its own words are the answer.
+        const aborted = advertised ? beforeVerifyAbortOf(String(advertised)) : null;
+        if (aborted) {
+          if (!res.headersSent) res.setHeader("Retry-After", "5");
+          req.__paymentRejectReason = aborted.reason;
+          return origJson({ ...body, error: body.error || "Payment rejected", reason: aborted.reason, hint: aborted.detail, retry: aborted.retry });
         }
         // Refused, and we could not say why. Record the payload's SHAPE (key
         // names only, never a value) so the next one of these answers itself

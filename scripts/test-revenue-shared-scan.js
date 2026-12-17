@@ -166,13 +166,46 @@ ok(scans === before + 2, "without a shared store each process scans for itself")
   ok(pub.freshness === "due" && typeof pub.freshness === "string", "the public /api/revenue body carries the freshness word");
 }
 
+// --- a refresh that never ends is abandoned at its deadline and the next one runs
+{
+  const K = await import("../src/revenue-live.js?replica=hang");
+  let kScans = 0, hang = false, lateLand = null;
+  const kScan = async () => { kScans++; if (hang) { const old = await scan(); return new Promise((r) => { lateLand = () => r(old); }); } return scan(); };
+  K._setRevenueSnapshotDepsForTest({ scan: kScan, store: null, now, refreshDeadlineMs: 40 });
+  const k0 = await settle(K);
+  ok(kScans === 1 && K.revenueLiveStatus().status === "fresh", "control: a refresh that answers lands and the word reads fresh");
+  ok(K.REVENUE_REFRESH_DEADLINE_MS > 0 && K.REVENUE_SNAPSHOT_GRACE_MS > K.REVENUE_REFRESH_DEADLINE_MS, "the refresh deadline is named and fits inside the grace before the word reads stale");
+  clock += 4 * H + K.REVENUE_SNAPSHOT_GRACE_MS + 60_000; // past period and grace
+  hang = true;
+  const kStale = await K.revenueSnapshot({});
+  ok(kStale === k0 && kScans === 2, "a due snapshot is served while its refresh starts");
+  const body = K.publicRevenueBody(kStale, {});
+  ok(body.stale === true && body.freshness === "stale" && body.ageSeconds === Math.round((clock - Date.parse(k0.asOf)) / 1000) && body.asOf === k0.asOf, `a snapshot past its period and grace is marked in fields (stale ${body.stale}, ageSeconds ${body.ageSeconds})`);
+  ok(K.revenueLiveStatus().status === "stale", "the revenueLive word reads stale while the served snapshot is past the bound");
+  const page = K.revenuePage("https://example.test", { ...kStale });
+  ok(/class="rv-delayed">rail status delayed</.test(page), "the /revenue page says the rail status is delayed");
+  await K.revenueSnapshot({});
+  ok(kScans === 2, "inside the deadline the hung refresh is joined, not started again");
+  await sleep(80);
+  clock += 60_000;
+  hang = false;
+  await K.revenueSnapshot({}); await sleep(20);
+  const k1 = await K.revenueSnapshot({});
+  ok(kScans === 3 && k1 !== k0 && Date.parse(k1.asOf) === clock, `past its deadline the hung refresh is abandoned and the next request scans again (${kScans} scans)`);
+  ok(K.revenueRefreshStatus().abandoned === 1, "the abandoned refresh is counted");
+  lateLand(); await sleep(20);
+  ok(await K.revenueSnapshot({}) === k1, "the abandoned refresh landing late never replaces the newer snapshot");
+  ok(K.revenueLiveStatus().status === "fresh" && !("stale" in K.publicRevenueBody(k1, {})) && !("ageSeconds" in K.publicRevenueBody(k1, {})), "control: the new snapshot reads fresh and carries no stale mark");
+  ok(!/rv-delayed"/.test(K.revenuePage("https://example.test", { ...k1 })), "control: a fresh page says nothing of a delay");
+}
+
 // --- the copy states the cadence from the constant
 const { readFileSync } = await import("node:fs");
 const src = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
 ok(/revenueLive: statusWord\(revenueLiveStatus\),/.test(serverSource()), "/api/gateway-status carries the revenueLive word");
 ok(!/EVM\.ink \?/.test(src("revenue-live.js")) && /Object\.keys\(EVM\)/.test(src("revenue-live.js")), "the live scan reads every active EVM read-config, not a typed list");
-ok(/refreshed \$\{revenueSnapshotCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the live scan's cadence from the constant");
-ok(/refreshed \$\{revenueLedgerCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the ledger's cadence from the constant");
+ok(/rail status \$\{revenueSnapshotCadence\(\)\}/.test(src("revenue-live.js")) && /Rails are read \$\{revenueSnapshotCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the live scan's cadence from the constant");
+ok(/read from the chains \$\{revenueLedgerCadence\(\)\}/.test(src("revenue-live.js")), "/revenue prints the ledger's cadence from the constant");
 ok(/allCaughtUp \? REVENUE_LEDGER_SYNC_MS :/.test(src("revenue-ledger.js")), "the ledger waits the constant the page prints");
 const TYPED_HOURLY = /[Hh]ourly (on-chain )?snapshot|refreshe[sd] hourly|>HOURLY</;
 const pages = ["ledger-leaderboard.js", "what-is-x402.js", "pages.js", "tools/x402-kit.js"];

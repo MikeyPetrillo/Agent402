@@ -196,13 +196,15 @@ function inputFieldsOf(slug) {
 const { INTEGRATIONS } = await import("../src/integration-pages.js");
 const { guideSlugs } = await import("../src/guides.js");
 const { learnSlugs } = await import("../src/learn.js");
-const { BLOG_POSTS } = await import("../src/blog.js");
+// The blog posts the server lists (its feed): a post whose switch is off on
+// that server is not served there (src/blog.js blogPosts).
+const blogSlugs = [...(await (await fetch(`${BASE}/blog.xml`)).text()).matchAll(/<link>[^<]*\/blog\/([a-z0-9-]+)<\/link>/g)].map((m) => m[1]);
 const pages = [
   "/quickstart", "/integrations", "/docs/adapters", "/docs/webhooks", "/what-is-x402", "/what-is-mpp", "/playground", "/workflows", "/learn",
   ...INTEGRATIONS.map((i) => `/integrations/${i.slug}`),
   ...guideSlugs().map((s) => `/guides/${s}`),
   ...learnSlugs().map((s) => `/learn/${s}`),
-  ...BLOG_POSTS.map((p) => `/blog/${p.slug}`),
+  ...blogSlugs.map((s) => `/blog/${s}`),
 ];
 
 let blocks = 0, imports = 0, toolCalls = 0;

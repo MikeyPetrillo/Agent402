@@ -44,7 +44,7 @@ elseif cur ~= ARGV[2] then
 end
 if ARGV[3] == 'set' then
   redis.call('SET', KEYS[1], ARGV[4])
-  if ARGV[5] ~= '' then redis.call('HSETNX', KEYS[2], ARGV[5], ARGV[6]) end
+  if ARGV[5] ~= '' and redis.call('HSETNX', KEYS[2], ARGV[5], ARGV[6]) == 1 then redis.call('ZADD', KEYS[3], 0, ARGV[5]) end
 else
   redis.call('DEL', KEYS[1])
 end
@@ -62,10 +62,68 @@ elseif cur ~= ARGV[3] then
 end
 if ARGV[4] == 'set' then
   redis.call('HSET', KEYS[1], ARGV[1], ARGV[5])
+  redis.call('ZADD', KEYS[2], 0, ARGV[1])
 else
   redis.call('HDEL', KEYS[1], ARGV[1])
+  redis.call('ZREM', KEYS[2], ARGV[1])
 end
 return 1
+`;
+
+// A list's ids are also kept in a sorted set beside its hash (`<list>:ix`,
+// every member at score 0, so in byte order), written in the same script as
+// the hash, so a page is read by its id range: bounded by the page, never by
+// the list.
+//
+// The index can drift from the hash when a writer that does not keep it (a
+// build from before the index, still running in a deploy's overlap) adds or
+// removes a field. Unequal counts show it, and the index is rebuilt from the
+// hash before the page is read. Equal counts can hide it (one unindexed add
+// and one unindexed removal): the page then meets an indexed id with no
+// field, which no exact index holds, so it rebuilds the index and reads
+// itself again. Either way the page is short only at the list's end, and a
+// full walk meets every indexed id, so no drift outlives one. A rebuild tells
+// the caller (the first value, "1"): a walk that began before it may have
+// passed an added id, so it walks again from the list's start.
+const LIST_ADD_SCRIPT = `
+if redis.call('HSETNX', KEYS[1], ARGV[1], ARGV[2]) == 1 then redis.call('ZADD', KEYS[2], 0, ARGV[1]) end
+return 1
+`;
+const LIST_REMOVE_SCRIPT = `
+redis.call('HDEL', KEYS[1], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+return 1
+`;
+const LIST_PAGE_SCRIPT = `
+local function rebuild()
+  redis.call('DEL', KEYS[2])
+  local ks = redis.call('HKEYS', KEYS[1])
+  for i = 1, #ks do redis.call('ZADD', KEYS[2], 0, ks[i]) end
+end
+local function page()
+  local ids = redis.call('ZRANGEBYLEX', KEYS[2], ARGV[1], '+', 'LIMIT', 0, tonumber(ARGV[2]))
+  local out, missing = {}, false
+  for i = 1, #ids do
+    local v = redis.call('HGET', KEYS[1], ids[i])
+    if v then
+      out[#out + 1] = ids[i]
+      out[#out + 1] = v
+    else
+      missing = true
+    end
+  end
+  return out, missing
+end
+local rebuilt = '0'
+if redis.call('HLEN', KEYS[1]) ~= redis.call('ZCARD', KEYS[2]) then rebuild(); rebuilt = '1' end
+local out, missing = page()
+if missing then
+  rebuild()
+  rebuilt = '1'
+  out = page()
+end
+table.insert(out, 1, rebuilt)
+return out
 `;
 
 // The acceptance record an update may write beside the value it sets, in the
@@ -129,8 +187,9 @@ function pgList(collection) {
       const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 AND id = $2`, [collection, checkKey(id)]);
       return r.rows[0] ? { ...(r.rows[0].body || {}), channelId: r.rows[0].id, id: r.rows[0].id } : null;
     },
-    async list({ limit = 5000 } = {}) {
-      const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 ORDER BY id LIMIT $2`, [collection, limit]);
+    // In id order, `limit` at a time, from past `after` (a page walk).
+    async list({ limit = 5000, after = "" } = {}) {
+      const r = await stateQuery(`SELECT id, body FROM ${T()} WHERE collection = $1 AND id > $3 ORDER BY id LIMIT $2`, [collection, limit, String(after || "")]);
       return r.rows.map((x) => ({ ...(x.body || {}), channelId: x.id, id: x.id }));
     },
     // One row's note read and changed in one transaction under the row's lock.
@@ -222,8 +281,8 @@ function pgStore() {
 function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_PREFIX } = {}) {
   const k = (key) => `${prefix}k:${checkKey(key)}`;
   const redisList = (name) => ({
-    async add(id, meta) { await (await redis()).hSetNX(name, checkKey(id), JSON.stringify(meta || {})); },
-    async remove(id) { await (await redis()).hDel(name, checkKey(id)); },
+    async add(id, meta) { await (await redis()).eval(LIST_ADD_SCRIPT, { keys: [name, `${name}:ix`], arguments: [checkKey(id), JSON.stringify(meta || {})] }); },
+    async remove(id) { await (await redis()).eval(LIST_REMOVE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [checkKey(id)] }); },
     async get(id) {
       const raw = await (await redis()).hGet(name, checkKey(id));
       if (raw == null) return null;
@@ -231,13 +290,22 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
       try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
       return { ...meta, channelId: id, id };
     },
-    async list({ limit = 5000 } = {}) {
-      const all = await (await redis()).hGetAll(name);
-      return Object.entries(all || {}).slice(0, limit).map(([id, raw]) => {
+    // In id order, `limit` at a time, from past `after` (a page walk).
+    async list({ limit = 5000, after = "" } = {}) {
+      const from = String(after || "");
+      const flat = await (await redis()).eval(LIST_PAGE_SCRIPT, { keys: [name, `${name}:ix`], arguments: [from ? `(${from}` : "-", String(Math.max(1, Math.floor(Number(limit) || 1)))] });
+      const rows = Array.isArray(flat) ? flat : [];
+      // Every id the script answers has its field (meeting one without it
+      // rebuilt the index there), so the page is short only at the list's end.
+      const out = [];
+      for (let i = 1; i + 1 < rows.length; i += 2) {
+        const id = String(rows[i]);
         let meta = {};
-        try { meta = JSON.parse(raw) || {}; } catch { meta = {}; }
-        return { ...meta, channelId: id, id };
-      });
+        try { meta = JSON.parse(rows[i + 1]) || {}; } catch { meta = {}; }
+        out.push({ ...meta, channelId: id, id });
+      }
+      if (String(rows[0]) === "1") Object.defineProperty(out, "reindexed", { value: true });
+      return out;
     },
     // One row's note read and changed by compare-and-set on the field.
     async update(id, fn) {
@@ -250,7 +318,7 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
         const change = fn(meta);
         if (!change || change.op === "noop") return change?.result;
         const applied = await c.eval(LIST_CAS_SCRIPT, {
-          keys: [name],
+          keys: [name, `${name}:ix`],
           arguments: [field, raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? JSON.stringify(change.value || {}) : ""],
         });
         if (Number(applied) === 1) return change.result;
@@ -273,7 +341,7 @@ function redisStore({ getClient = getSharedRedisClient, prefix = SESSION_REDIS_P
       if (change.op === "noop") return change.result;
       const record = recordOf(opts, previous, change);
       const applied = await c.eval(CAS_SCRIPT, {
-        keys: [k(key), `${prefix}accepts`],
+        keys: [k(key), `${prefix}accepts`, `${prefix}accepts:ix`],
         arguments: [raw == null ? "1" : "0", raw == null ? "" : raw, change.op === "set" ? "set" : "delete", change.op === "set" ? Json.stringify(change.value) : "", record ? record.id : "", record ? JSON.stringify(record.meta) : ""],
       });
       if (Number(applied) === 1) return change.result;
@@ -303,7 +371,11 @@ function memoryStore() {
       async add(id, meta) { if (!m.has(checkKey(id))) m.set(id, { ...(meta || {}) }); },
       async remove(id) { m.delete(id); },
       async get(id) { return m.has(id) ? { ...m.get(id), channelId: id, id } : null; },
-      async list({ limit = 5000 } = {}) { return [...m].slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id })); },
+      // In id order, `limit` at a time, from past `after` (a page walk).
+      async list({ limit = 5000, after = "" } = {}) {
+        const from = String(after || "");
+        return [...m].filter(([id]) => id > from).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)).slice(0, limit).map(([id, meta]) => ({ ...meta, channelId: id, id }));
+      },
       // One process: the read and the change happen in one turn.
       async update(id, fn) {
         const key = checkKey(id);

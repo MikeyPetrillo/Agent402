@@ -85,6 +85,16 @@ for (const entry of market.plugins ?? []) {
   ok(codex.agent402?.type === "stdio" && Object.keys(codex.agent402 || {}).every((k) => allowed.has(k)) && Object.keys(codexDoc).every((k) => k === "$schema" || k === "mcpServers"), `the Codex plugin's config is in the portable MCP format (${JSON.stringify(codex.agent402)})`);
   const contributing = readFileSync(new URL("../CONTRIBUTING.md", import.meta.url), "utf8");
   ok(contributing.includes('"agent402-dev"') && /"command": "cmd",\s*"args": \["\/c", "npx", "-y", "agent402-mcp@/.test(contributing), "CONTRIBUTING.md gives the agent402-dev entry's Windows form (cmd /c npx)");
+  // The documented Windows form is the committed entry run the way the
+  // package itself writes a Windows entry (mcp/init.js claudeDesktopEntry for
+  // win32): the same version and the same caps, only the command differs.
+  const { claudeDesktopEntry } = await import("../mcp/init.js");
+  const block = /### The repo's MCP server entry[\s\S]*?```json\n([\s\S]*?)\n```/.exec(contributing);
+  let win = null;
+  try { win = JSON.parse(block?.[1] || "null")?.mcpServers?.["agent402-dev"] || null; } catch { win = null; }
+  const want = claudeDesktopEntry(mcpVersion, "win32");
+  ok(win && win.command === want.command && JSON.stringify(win.args) === JSON.stringify(want.args), `CONTRIBUTING.md's Windows entry runs what agent402-mcp writes on Windows, at ${mcpVersion} (${JSON.stringify(win && { command: win.command, args: win.args })})`);
+  ok(win && JSON.stringify(win.env) === JSON.stringify(e.env), `CONTRIBUTING.md's Windows entry keeps the committed entry's caps (${JSON.stringify(win?.env)})`);
 }
 // Every manifest a registry or a coding agent reads leads with the approved
 // lead sentence and the supporting line (src/positioning.js), and the skill
@@ -143,8 +153,9 @@ if (tags.length) {
   const codex = readJson(".codex-plugin/plugin.json");
   const market = readJson(".claude-plugin/marketplace.json");
   const claude = readJson("plugins/agent402/.claude-plugin/plugin.json");
-  const names = [codex.author?.name, codex.interface?.developerName ?? codex.developerName, market.owner?.name, ...(market.plugins || []).map((p) => p.author?.name).filter(Boolean), claude.author?.name].filter((v) => v !== undefined);
-  ok(names.length >= 4 && names.every((n) => n === TRADE_NAME), `plugin manifests' display names read "${TRADE_NAME}" (${JSON.stringify(names)})`);
+  const directory = readJson("plugins/agent402-directory/.claude-plugin/plugin.json");
+  const names = [codex.author?.name, codex.interface?.developerName ?? codex.developerName, market.owner?.name, ...(market.plugins || []).map((p) => p.author?.name).filter(Boolean), claude.author?.name, directory.author?.name].filter((v) => v !== undefined);
+  ok(names.length >= 5 && names.every((n) => n === TRADE_NAME), `plugin manifests' display names read "${TRADE_NAME}" (${JSON.stringify(names)})`);
 }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

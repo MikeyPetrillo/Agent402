@@ -35,7 +35,7 @@ export { TEMPO_DOLLAR_TOKENS, mppChallengeUsd };
 const DEFAULT_BASE = "https://agent402.tools";
 // Keep in lockstep with package.json: the User-Agent product token that names
 // this package on every call it sends.
-const USER_AGENT = "agent402-runner-tools/0.4.1";
+const USER_AGENT = "agent402-runner-tools/0.4.2";
 
 // Discovery reads (catalog, find, route, manifest, a proof-of-work challenge)
 // settle nothing, so a 503 the server sheds under load is safe to repeat. It
@@ -46,13 +46,64 @@ const USER_AGENT = "agent402-runner-tools/0.4.1";
 const DISCOVERY_ATTEMPTS = 3;
 const DISCOVERY_MAX_WAIT_MS = 5000;
 
+// The most bytes a response from the server is read to, the ceiling
+// agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+// 96 MB): a larger one is refused as it arrives, never held whole. Every read
+// of a body goes through boundedBytesOf, a shed 503's retry hint included.
+const READ_MAX_BYTES = 96 * 1024 * 1024;
+async function boundedBytesOf(r) {
+  const tooLarge = (n) => Object.assign(new Error(`The answer is larger than ${READ_MAX_BYTES} bytes (${n} bytes read or declared), so it was not read.`), { code: "RESPONSE_TOO_LARGE", status: r?.status });
+  const declared = Number(r?.headers?.get?.("content-length"));
+  // A cancel is not awaited: on a clone (a tee) it settles only once the
+  // other branch is read or canceled too, and the refusal must not wait.
+  const drop = (p) => { try { Promise.resolve(p).catch(() => {}); } catch { /* already gone */ } };
+  if (Number.isFinite(declared) && declared > READ_MAX_BYTES) {
+    try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
+    throw tooLarge(declared);
+  }
+  const reader = r?.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
+  if (!reader) {
+    const whole = new Uint8Array(await r.arrayBuffer());
+    if (whole.length > READ_MAX_BYTES) throw tooLarge(whole.length);
+    return whole;
+  }
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > READ_MAX_BYTES) {
+      try { drop(reader.cancel()); } catch { /* already gone */ }
+      throw tooLarge(received);
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(received);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return all;
+}
+// A JSON body parsed after a read under READ_MAX_BYTES (a response with no
+// body stream and no arrayBuffer, a stub, is read with its own json()).
+async function jsonOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return r.json();
+  return JSON.parse(new TextDecoder().decode(await boundedBytesOf(r)));
+}
+// A text body (a failed answer's) read under READ_MAX_BYTES the same way (a
+// stub with no body stream and no arrayBuffer is read with its own text()).
+async function bodyTextOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return typeof r?.text === "function" ? String(await r.text()) : "";
+  return new TextDecoder().decode(await boundedBytesOf(r));
+}
+
 async function shedRetryWaitMs(r) {
   if (!r || r.status !== 503) return null;
   const header = r.headers && typeof r.headers.get === "function" ? r.headers.get("retry-after") : null;
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await jsonOf(typeof r.clone === "function" ? r.clone() : r);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -87,9 +138,35 @@ async function discoveryFetch(fetchImpl, label, url, init) {
 // else the text, at most ERROR_BODY_MAX characters) are set, so a caller sees
 // why the call failed (a refusal, a limit, a missing parameter).
 const ERROR_BODY_MAX = 4000;
+/** A delivered answer as the tool's output: the parsed JSON for a JSON
+ *  answer (or one with no content type, as before); for any other answer (an
+ *  image, audio, a zip) its bytes as { contentType, encoding: "base64", data,
+ *  size }, and for a textual one (a CSV) { contentType, text }, so a paid
+ *  binary answer is never lost to a JSON parse after it was paid for. */
+/** The most bytes an answer is read to, JSON or not, the ceiling
+ *  agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+ *  96 MB): a larger answer is refused as it arrives, never held whole. */
+export const MAX_ANSWER_BYTES = READ_MAX_BYTES;
+async function answerBytesOf(r) {
+  const b = await boundedBytesOf(r);
+  return Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+}
+async function answerOf(r) {
+  const type = String(r?.headers?.get?.("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!type || type === "application/json" || type.endsWith("+json") || typeof r?.arrayBuffer !== "function") return jsonOf(r);
+  const bytes = await answerBytesOf(r);
+  if (/^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)$)|\+xml$/.test(type)) {
+    // A textual answer that is JSON (a server or proxy that labels JSON as
+    // text) is the parsed object, as it was before bytes were kept.
+    const text = bytes.toString("utf8");
+    try { return JSON.parse(text); } catch { return { contentType: type, text }; }
+  }
+  return { contentType: type, encoding: "base64", data: bytes.toString("base64"), size: bytes.length };
+}
+
 async function responseError(message, r) {
   let text = "";
-  try { text = typeof r?.text === "function" ? String(await r.text()) : ""; } catch { text = ""; }
+  try { text = await bodyTextOf(r); } catch { text = ""; }
   text = text.slice(0, ERROR_BODY_MAX);
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -211,7 +288,7 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
   const base = String(baseUrl).replace(/\/$/, "");
   const getJSON = async (path) => {
     const r = await discoveryFetch(fetchImpl, `GET ${path}`, `${base}${path}`);
-    return r.json();
+    return jsonOf(r);
   };
   const postJSON = async (path, body) => {
     const r = await discoveryFetch(fetchImpl, `POST ${path}`, `${base}${path}`, {
@@ -219,7 +296,7 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-    return r.json();
+    return jsonOf(r);
   };
   return [
     {
@@ -239,7 +316,7 @@ export function agent402ToolSpecs({ baseUrl = DEFAULT_BASE, fetch: payFetch, fet
     {
       name: "agent402_route",
       description:
-        "Cross-seller x402 router: rank matching tools across every x402 seller (Agent402's catalog + other sellers auto-discovered from the Coinbase CDP Bazaar). Filters out unhealthy sellers, tiebreaks on health then price. include='external' excludes Agent402 itself. Use it as a neutral discovery API over the rest of the ecosystem.",
+        "Cross-seller x402 router: rank matching tools across every x402 seller (Agent402's catalog + other sellers auto-discovered from the Coinbase CDP Bazaar). Filters out unhealthy sellers and chooses among the sellers listed for the task. include='external' excludes Agent402 itself. Use it as a neutral discovery API over the rest of the ecosystem.",
       parametersJsonSchema: {
         type: "object",
         properties: {
@@ -400,7 +477,7 @@ async function read402(res) {
     try { env = envelopeOf(JSON.parse(Buffer.from(header.trim(), "base64").toString("utf8"))); } catch { env = null; }
   }
   if (!env) {
-    try { env = envelopeOf(await res.json()); } catch { env = null; }
+    try { env = envelopeOf(await jsonOf(res)); } catch { env = null; }
   }
   const version = env?.x402Version;
   return { env, q: quoteOf(env?.accepts, version === 1 || version === 2 ? version : undefined) };
@@ -490,7 +567,7 @@ async function payWithClient({ slug, env, url, send, spend, fallBack }) {
 // Mirrors agent402-client.call() behavior so this package stays zero-dep.
 async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
   const pricingRes = await discoveryFetch(fetchImpl, "could not load catalog (GET /api/pricing)", `${base}/api/pricing`);
-  const pricing = await pricingRes.json();
+  const pricing = await jsonOf(pricingRes);
   const entry = (pricing.endpoints || []).find((e) => e.slug === slug);
   if (!entry) throw new Error(`unknown tool "${slug}": use agent402_find or agent402_route to discover one`);
 
@@ -526,12 +603,12 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     if (!payFetch && !spend.client && !spend.mppClient) {
       const r = await send();
       if (!r.ok) throw new Error(`call "${slug}" needs a wallet: construct with { fetch: payFetch, x402Client } (an @x402/fetch-wrapped fetch and the @x402/core client it wraps) or { mppClient } (an mppx client)`);
-      return r.json();
+      return answerOf(r);
     }
     if (!capsSet(spend) && payFetch) {
       const r = await send({}, payFetch);
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-      return r.json();
+      return answerOf(r);
     }
     // A cap is set (or there is no payment fetch): this package pays itself,
     // over its own fetch, with the signers it was given. The payment fetch is
@@ -541,7 +618,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     const xOwn = typeof spend.client?.createPaymentPayload === "function";
     const mOwn = isMppClient(spend.mppClient);
     const pre = await send({}, fetchImpl, xOwn || mOwn ? { direct: true } : { unpaid: true });
-    if (pre.ok) return pre.json();
+    if (pre.ok) return answerOf(pre);
     if (pre.status !== 402) throw await responseError(`call "${slug}" failed: HTTP ${pre.status}`, pre);
     if (!xOwn && !mOwn) throw noClientRefusal(slug, spend, await clientsNeeded(pre.clone ? pre.clone() : pre));
     const { env, q } = await read402(pre.clone ? pre.clone() : pre);
@@ -572,7 +649,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
       }
       const r = await send(paid.headers, undefined, { direct: true });
       if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-      return r.json();
+      return answerOf(r);
     }
     if (!xOwn) throw noClientRefusal(slug, spend, "{ x402Client } (the @x402/core client, for its x402 offer)");
     if (!readable && hasMpp) throw noClientRefusal(slug, spend, "{ mppClient } (an mppx client, for its MPP offer)");
@@ -580,7 +657,7 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
     if (q.min > a.cap + 1e-9) refuse(`its cheapest payment option asks $${q.min}, over the $${a.cap} that ${a.limit} leaves`, { limit: a.limit, priceUsd: q.min, spent: a.spent, cap: a.cap });
     const r = await payWithClient({ slug, env, url: pre.url || `${base}${entry.path}`, send, spend, fallBack: false });
     if (!r.ok) throw await responseError(`call "${slug}" failed: HTTP ${r.status}`, r);
-    return r.json();
+    return answerOf(r);
   }
 
   // Compute-payable tool: try unpaywalled first (FREE_MODE instance), fall back
@@ -588,11 +665,11 @@ async function callTool({ base, slug, params, payFetch, fetchImpl, spend }) {
   let r = await send();
   if (!r.ok) {
     const challengeRes = await discoveryFetch(fetchImpl, `proof-of-work challenge for "${slug}" failed (GET /api/pow/challenge)`, `${base}/api/pow/challenge?slug=${encodeURIComponent(slug)}`);
-    const chal = await challengeRes.json();
+    const chal = await jsonOf(challengeRes);
     r = await send({ "X-Pow-Solution": await solvePow(chal) });
   }
   if (!r.ok) throw await responseError(`call "${slug}" failed after proof-of-work: HTTP ${r.status}`, r);
-  return r.json();
+  return answerOf(r);
 }
 
 /**

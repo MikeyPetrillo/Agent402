@@ -376,7 +376,10 @@ try {
       const control = await page.evaluate((fn) => {
         const el = [...document.querySelectorAll("main h1, main p, h1, p")].find((x) => x.getBoundingClientRect().height > 0);
         if (!el) return null;
-        el.style.fontSize = "13.5px"; el.style.color = "#123456"; el.style.backgroundColor = "#fedcba";
+        // Set with !important: the element can be one a phone rule sizes with !important (the home hero's
+        // h1 at 375px, .ml-hero-h1 in ledger-chrome.js), which a plain inline size would not beat, so the
+        // control would depend on which page was read last.
+        el.style.setProperty("font-size", "13.5px", "important"); el.style.setProperty("color", "#123456", "important"); el.style.setProperty("background-color", "#fedcba", "important");
         // A serif label under 4xl, and accent text on a panel: each must be reported.
         const serif = document.createElement("p"); serif.textContent = "Serif control"; serif.style.cssText = "font-family:var(--font-display);font-size:var(--fs-3xl)"; document.body.appendChild(serif);
         const panel = document.createElement("div"); panel.style.background = "var(--panel)"; const acc = document.createElement("p"); acc.textContent = "Accent control"; acc.style.color = "var(--accent)"; panel.appendChild(acc); document.body.appendChild(panel);

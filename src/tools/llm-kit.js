@@ -17,7 +17,7 @@
 // and the answer names the swap in agent402_model_substituted.
 //   llm-premium  $0.50  - gpt-5.6-terra   (32k input, 2048 output)
 
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { upstreamCosts } from "../upstream-costs.js";
 import { ourKeyRefusedError, readUpstreamBody } from "../upstream-deadline.js";
 import { postOpenAi, openAiRoutes } from "./openai-upstream.js";
@@ -90,9 +90,10 @@ export const RETIRING = Object.freeze({
   // call naming either is served by it from that day, on the tier that
   // admitted the retired id (validateInput), priced by its own openai row.
   // keepOn: the tier whose list named the o3 family, which still admits
-  // every id of it by name.
+  // each of these ids by its exact name (or a dated snapshot of it). Any
+  // other id of the family (o3-deep-research) is refused before payment.
   "o3": { until: "2026-12-11", use: "gpt-6.1-sol", keepOn: "llm-premium" },
-  "o3-pro": { until: "2026-12-11", use: "gpt-6.1-sol" },
+  "o3-pro": { until: "2026-12-11", use: "gpt-6.1-sol", keepOn: "llm-premium" },
 });
 /** The successor serving `model` at `now`, or null while it is still served as itself. */
 export function retiredSuccessor(model, now = Date.now()) {
@@ -112,18 +113,40 @@ export function proxyDefaultModel(tierSlug) {
   return Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug].defaultModel : null;
 }
 
+/** The RETIRING ids a tier still admits by exact name (keepOn). */
+export function keptRetiredIds(tierSlug) {
+  const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
+  if (!tier) return [];
+  return Object.entries(RETIRING).filter(([key, r]) => r.keepOn === tierSlug && !tier.prefixes.includes(key)).map(([key]) => key);
+}
+
 /** Every model family a tier admits: its own prefixes, then each RETIRING id kept on it. */
 export function admittedFamilies(tierSlug) {
   const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
   if (!tier) return [];
-  const kept = Object.entries(RETIRING).filter(([, r]) => r.keepOn === tierSlug).map(([key]) => key);
-  return [...tier.prefixes, ...kept.filter((k) => !tier.prefixes.includes(k))];
+  return [...tier.prefixes, ...keptRetiredIds(tierSlug)];
 }
 
-/** True when `model` is a family the tier admits, or a dated or suffixed id of one. */
-export function tierAdmits(model, tierSlug) {
+/** The RETIRING key `model` names exactly (itself, or a dated snapshot of it), or null. */
+function retiredKeyOf(model) {
   const m = String(model || "");
-  return admittedFamilies(tierSlug).some((p) => m === p || m.startsWith(p + "-"));
+  if (Object.hasOwn(RETIRING, m)) return m;
+  const undated = m.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  return undated !== m && Object.hasOwn(RETIRING, undated) ? undated : null;
+}
+
+/** True when `model` is one of the tier's own families (the id, or a dated or
+ *  suffixed id of it), or exactly a RETIRING id the tier keeps (keepOn), or a
+ *  dated snapshot of one. A kept id is never a family prefix: o3 admits
+ *  o3-2025-04-16, not o3-deep-research, which would go upstream as itself
+ *  at the tier's fixed price. */
+export function tierAdmits(model, tierSlug) {
+  const tier = Object.hasOwn(TIERS, tierSlug) ? TIERS[tierSlug] : null;
+  if (!tier) return false;
+  const m = String(model || "");
+  if (tier.prefixes.some((p) => m === p || m.startsWith(p + "-"))) return true;
+  const key = retiredKeyOf(m);
+  return !!key && keptRetiredIds(tierSlug).includes(key);
 }
 
 const MAX_MESSAGES = 50;
@@ -200,7 +223,8 @@ function validateInput(input, tierSlug) {
   // A retired id this tier admits is served here by its successor, which the
   // tier's own list need not name (o3 on llm-premium is served by gpt-6.1-sol).
   if (!tierAdmits(model, tierSlug) && !(successor && tierAdmits(requested, tierSlug))) {
-    throw bad(`Model "${model}" is not allowed in the ${tierSlug} tier. Allowed prefixes: ${admittedFamilies(tierSlug).join(", ")}`);
+    const kept = keptRetiredIds(tierSlug);
+    throw bad(`Model "${model}" is not allowed in the ${tierSlug} tier. Allowed prefixes: ${TIERS[tierSlug].prefixes.join(", ")}${kept.length ? `. Retired ids accepted by exact name (or a dated snapshot), each served by its successor: ${kept.join(", ")}` : ""}`);
   }
 
   const messages = input.messages;
@@ -310,10 +334,9 @@ async function callOpenAI(model, messages, maxTokens, responseFormat, opts, tier
     // Redact the FULL body BEFORE slicing/parsing (a secret straddling the
     // 200-char cut leaves an unredactable prefix); the route binder returns
     // err.message verbatim to buyers and logs it.
-    const safe = redactSecrets(text);
-    let msg = safe.slice(0, 200);
+    const msg = upstreamErrorDetail(text, res.status);
     let code = null;
-    try { const j = JSON.parse(safe); msg = j.error?.message || msg; code = j.error?.code ?? null; } catch {}
+    try { code = JSON.parse(text).error?.code ?? null; } catch {}
     // An account-level billing or account state is the upstream's, not the request's.
     if (["billing_hard_limit_reached", "billing_not_active", "account_deactivated"].includes(code)) throw bad("OpenAI upstream unavailable", 502);
     // Reaching here means a remaining 4xx - the REQUEST was invalid (bad
@@ -378,7 +401,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.010",
     description:
-      "LLM inference proxy - send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
+      "LLM inference proxy: send an OpenAI-format chat/completions request and get a response from gpt-6-luna (the default; gpt-4o-mini by its id). Supports vision (up to 2 image URLs, low detail) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 4096 tokens.",
     // Named entities (companies, people, places) in free text are a model's
     // reading, asked for with a json_schema; no deterministic tool here does it
     // (extract-entities reads emails, URLs, mentions and hashtags only). An
@@ -410,6 +433,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm"); },
     handler: makeHandler("llm"),
   },
   {
@@ -419,7 +445,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.100",
     description:
-      "LLM inference proxy (Pro tier) - gpt-6-luna by default, or gpt-6.1-sol, GPT-4o or GPT-4.1 by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
+      "LLM inference proxy (Pro tier): gpt-6-luna by default, or gpt-6.1-sol, GPT-4o or GPT-4.1 by its id. Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 16k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-6-luna", "gpt-6.1-sol", "vision", "json-mode"],
     discovery: {
       bodyType: "json",
@@ -446,6 +472,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm-pro"); },
     handler: makeHandler("llm-pro"),
   },
   {
@@ -455,7 +484,7 @@ export const LLM_TOOLS = [
     category: "ai",
     price: "$0.500",
     description:
-      "LLM inference proxy (Premium tier) - gpt-5.6-terra reasoning model (the retired o3 and o3-pro ids are still accepted by name and are served by gpt-6.1-sol, their named successor; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
+      "LLM inference proxy (Premium tier): gpt-5.6-terra reasoning model (the retired o3 and o3-pro ids are still accepted by name and are served by gpt-6.1-sol, their named successor; o3-mini and o4-mini are served by gpt-5.6-terra). Supports vision (up to 2 image URLs) and structured output (response_format: json_object or json_schema). No API key needed; pay per call via x402. Input capped at 32k chars, output at 2048 tokens.",
     tags: [...SHARED_TAGS, "gpt-5.6-terra", "reasoning", "vision", "json-mode"],
     discovery: {
       bodyType: "json",
@@ -485,6 +514,9 @@ export const LLM_TOOLS = [
         },
       },
     },
+    // The handler's own input checks, run before any payment gate takes a
+    // charge (preValidateInput): a model the tier refuses is a 400 there.
+    validateInput: (input) => { validateInput(input, "llm-premium"); },
     handler: makeHandler("llm-premium"),
   },
 ];

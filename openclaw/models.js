@@ -94,8 +94,10 @@ export function routesFromCatalog(catalog, { pricing = "metered" } = {}) {
 // pick is haiku-4.5, whose retirement floor is 2026-10-15 with no notice yet.
 // google/gemini-2.5-flash left this list 2026-09-18: the live catalog stamps it
 // expiration_date 2026-10-20, which is exactly what that guard was written to
-// catch on its first run.
-export const PRIMARY_PREFERENCE = ["anthropic/claude-haiku-4.5", "openai/gpt-4.1-mini", "openai/gpt-4o-mini"];
+// catch on its first run. gpt-4.1-mini (stamped 2027-01-14) and gpt-4o-mini
+// (shut down the same day) left it 2026-12-15 for gpt-6-luna, the model the
+// gateway serves both with from that day.
+export const PRIMARY_PREFERENCE = ["anthropic/claude-haiku-4.5", "openai/gpt-6-luna"];
 
 /** The route OpenClaw should make its primary model: the gateway's own metered
  *  default (the catalog's `meteredDefaultModel`) when it fits

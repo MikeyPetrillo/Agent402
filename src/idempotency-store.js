@@ -9,8 +9,9 @@
 // the other container during an overlap runs again).
 //
 // Keys are the middleware's sha256 binding (credential + route + body), never
-// the credential itself. Bodies are capped as before (IDEM_MAX_BODY_BYTES per
-// entry; the local store also caps total bytes and entries).
+// the credential itself. An entry here is at most IDEM_INLINE_MAX_BYTES (the
+// local store also caps total bytes and entries); a larger answer is kept by
+// reference (src/idempotency-large.js), and only its small reference is here.
 import { randomUUID } from "node:crypto";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
@@ -89,7 +90,31 @@ export function createLocalIdempotencyStore({ ttlMs = IDEM_TTL_MS, maxEntries = 
 const REDIS_OP_MS = 1_000;
 const RELEASE_RETRY_MS = 5_000;
 export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedRedisClient, local = createLocalIdempotencyStore({ ttlMs }), opTimeoutMs = REDIS_OP_MS, releaseRetryMs = RELEASE_RETRY_MS } = {}) {
-  const client = async () => { try { return await redis(); } catch { return null; } };
+  // Whether Redis ever answered this process: until then nothing was written there.
+  let reached = false;
+  const client = async () => { try { const c = await redis(); if (c) reached = true; return c; } catch { return null; } };
+  // Keys whose stored answer was to be removed while Redis did not take the
+  // write: this process reads them as holding nothing, and the removal is sent
+  // again until Redis takes it or the answer's own life has ended.
+  const pendingClear = new Map(); // key -> until (ms)
+  let clearTimer = null;
+  const sendClear = async (key) => {
+    const c = await client();
+    if (!c) return !reached;
+    try { await op(c.set(PREFIX + "b:" + key, "null", { PX: 1 })); return true; } catch { return false; }
+  };
+  const scheduleClear = () => {
+    if (clearTimer || pendingClear.size === 0) return;
+    clearTimer = setTimeout(async () => {
+      clearTimer = null;
+      for (const [key, until] of [...pendingClear]) {
+        if (Date.now() >= until) { pendingClear.delete(key); continue; }
+        if (await sendClear(key)) { if (pendingClear.get(key) === until) pendingClear.delete(key); } else break;
+      }
+      scheduleClear();
+    }, releaseRetryMs);
+    clearTimer.unref?.();
+  };
   // A Redis command that neither answers nor fails must not park the request.
   // Loop time (src/loop-deadline.js): an answer that landed while the loop was
   // held is read, not taken for a store that did not answer.
@@ -122,6 +147,7 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
     kind: "shared",
     local,
     async get(key) {
+      if (pendingClear.has(key)) return local.get(key);
       const c = await client();
       if (c) {
         try {
@@ -133,9 +159,19 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
       }
       return local.get(key);
     },
+    /** `body` null removes what the key holds; that answers false when Redis
+     *  did not take the removal (an earlier answer may still be there for
+     *  another process to read), and it is then sent again (pendingClear). */
     async set(key, body, size, { ttlMs: life = null } = {}) {
       const px = Number(life) > 0 ? Math.ceil(Number(life)) : ttlMs;
       await local.set(key, body, size, { ttlMs: px });
+      if (body === null) {
+        if (await sendClear(key)) { pendingClear.delete(key); return true; }
+        pendingClear.set(key, Date.now() + ttlMs);
+        scheduleClear();
+        return false;
+      }
+      pendingClear.delete(key);
       const c = await client();
       if (c) {
         try { await op(c.set(PREFIX + "b:" + key, JSON.stringify(body), { PX: px })); }
@@ -186,6 +222,6 @@ export function createIdempotencyStore({ ttlMs = IDEM_TTL_MS, redis = getSharedR
         scheduleRetry();
       }
     },
-    stop() { local.stop(); if (retryTimer) clearTimeout(retryTimer); retryTimer = null; },
+    stop() { local.stop(); if (clearTimer) clearTimeout(clearTimer); clearTimer = null; if (retryTimer) clearTimeout(retryTimer); retryTimer = null; },
   };
 }

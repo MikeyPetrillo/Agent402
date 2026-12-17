@@ -57,7 +57,8 @@
 // why it ended) for 30 minutes so its owner reads 410. Typed text is never
 // logged or echoed (only its length).
 import { minOf, pushAll } from "../spread-safe.js";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { secretEqual } from "../secret-equal.js";
 import { openGuardedSessionPage, assertBrowserUrl, NAVIGATION_REFUSED } from "./render.js";
 import { assertRobotsAllow, isRobotsRefusal } from "./robots-gate.js";
 import { partialFields } from "../partial-answer.js";
@@ -106,9 +107,8 @@ function err(message, statusCode, extra = {}) {
 const NOT_FOUND = "No open browser session with this sessionId for the paying wallet. Open one by calling without a sessionId (the first step must be goto).";
 
 function sameOwner(a, b) {
-  const x = Buffer.from(String(a || ""));
-  const y = Buffer.from(String(b || ""));
-  return x.length > 0 && x.length === y.length && timingSafeEqual(x, y);
+  const x = String(a || ""), y = String(b || "");
+  return x.length > 0 && secretEqual(x, y);
 }
 
 function newSessionId() {
@@ -586,6 +586,12 @@ export async function runSessionStep(call, { signal } = {}) {
     s.busy = false;
   }
 
+  // The step's deadline: its own, or sooner when the paid call carries a
+  // shorter time left (the kit hands over what the run's ceiling has left:
+  // the connector's deadline, a short-lived payment's expiry), so a step is
+  // never finished after its answer can be delivered or settled.
+  const given = Number(call?.stepDeadlineMs);
+  const stepMs = Number.isFinite(given) && given > 0 ? Math.max(1, Math.min(L.stepDeadlineMs, Math.floor(given))) : L.stepDeadlineMs;
   s.busy = true;
   s.stepStartedAt = now();
   s.steps++;
@@ -619,7 +625,7 @@ export async function runSessionStep(call, { signal } = {}) {
     whole.catch(() => {}); // settled by the race below; a late rejection is not unhandled
     const { result, page, heavy } = await Promise.race([
       whole,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), L.stepDeadlineMs); timer.unref?.(); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(stepMs < L.stepDeadlineMs ? err("The step could not finish inside the time this paid call has left; the session was closed.", 504) : err(`The step exceeded ${L.stepDeadlineMs / 1000} s; the session was closed.`, 504)), stepMs); timer.unref?.(); }),
       new Promise((_, reject) => { ac.signal.addEventListener("abort", () => reject(closedError()), { once: true }); }),
     ]);
     if (heavy) await endSession(s.id, "memory");

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (14 scripts, one process each)
+# @step 1: Offline suites (16 scripts, one process each)
 # /api/skill-packs.json shape (what stdio agent402-mcp consumes at startup)
 t node scripts/test-skill-packs-json.js
 # /api/stats envelope (M2M economy counters — rail breakdown, revenue proof, tools floor)
@@ -27,17 +27,27 @@ t node scripts/test-tool-lines.js
 t node scripts/test-no-key-on-command-line.js
 # /weather lists every weather kit tool, prices and requests read from the catalog, with the source credit (offline)
 t node scripts/test-weather-page.js
+# /tempo and /alerts read their switches, /pricing, /start and /how-to-pay name the many-calls ways and the wallet prices only while on, prices from the catalog (boots FREE_MODE)
+t node scripts/test-buyer-path-pages.js
+# The blog posts that read a switch are listed, fed, in the sitemap and served only while it is on (boots FREE_MODE)
+t node scripts/test-blog-switched-posts.js
 # Explainers, guides, /crawler, /contribute and /markets keep to a prose word budget under their count before the trim (boots FREE_MODE)
 t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (42 scripts, one process each)
+# @step 2: Offline suites (54 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
+# Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
+t node scripts/test-rendered-copy.js
 t node scripts/test-detail-page-heads.js
 # The free tool pages, the x402 stats page, the chrome with no style attribute and the seller card reputation link (offline)
 t node scripts/test-free-tool-pages.js
+# Tool card previews on /tools and /free-tools: each committed answer still matches its tool's example input and shape; network tools show their published example, never a call (free-mode boot, port 0)
+t node scripts/test-tool-previews.js
+# WebMCP page tools: catalog.search, catalog.find and proof-of-work tools only, registered only where the model-context API exists, free tools run on a solved proof of work (free-mode boot, port 0)
+t node scripts/test-webmcp-tools.js
 # The shell moves every page body's style attributes into the page's stylesheet; selectors that read inline text read data-style too (offline)
 t node scripts/test-style-attributes.js
 # The page policy names each stylesheet the server wrote by hash, never 'unsafe-inline'; no template writes a bare <style>, no page script a style attribute (offline)
@@ -72,11 +82,29 @@ t node scripts/test-search-page.js
 t node scripts/test-thin-canonical.js
 # Operator auth (A402-07 no ?token= query; session cookie + header; hardened cookie flags — spawns child)
 t node scripts/test-operator-auth.js
+# Repeated wrong credentials (operator token and login, credits keys, connector tokens and code exchange, wallet sign-in, seller owner proof) are slowed or refused after a stated count keyed past the address where an identity exists, and a correct caller elsewhere is still served; the caps are printed (port-0 boots - offline)
+t node scripts/test-repeated-signins.js
+# Refused payment credentials on every priced route: junk PAYMENT-SIGNATURE, X-PAYMENT and Authorization Payment headers read 429 past the per-address budget and stop reaching the facilitator; a payment that verifies never spends it (paid boot, stub facilitator, offline)
+t node scripts/test-refused-credential-throttle.js
+# The operator access record: wrong credentials, sign-ins, sign-outs and operator writes kept 90 days with the client as a keyed hash, no token or session material, a bounded row count that drops failures first, and a daily prune (offline)
+t node scripts/test-operator-access-record.js
+# The sign-in record: buyer sign-ins on the balance page, the connector and wallet sign-in, and the grants and credits keys revoked, kept 90 days under keyed digests of the client and the account, bounded with refused rows shed first, a daily prune, read on an operator route (offline; boots a FREE_MODE server)
+t node scripts/test-sign-in-record.js
+# Secret compares: every token, secret, signature and MAC compare in src/ goes through src/secret-equal.js (SHA-256 of both sides, then timingSafeEqual, so the time says nothing about either length); the scan fails timingSafeEqual elsewhere, a === with a secret-named operand, and a digest compared with === (offline)
+t node scripts/test-secret-equal.js
 # Every route the booted router registers under /__operator refuses a caller without the token
 t node scripts/test-operator-routes-refuse.js
+# Per-actor operator tokens: rules and their refusals, a scoped actor read on its path and answered as no credential elsewhere (counted as fail-scope), the shared token until OPERATOR_LEGACY_TOKEN=off, the actor table held to the workflows and the routes (port-0 boots)
+t node scripts/test-operator-actors.js
+# Operator passkeys: the WebAuthn checks with a software authenticator (origin, rpId, UV, challenge reuse and expiry, counter regression), enrollment and removal rules, token sign-in refused once a passkey exists, header automation unchanged (offline, then port-0 boots)
+t node scripts/test-operator-passkeys.js
 # Paid router call report: outcomes, totals per outcome and seller, ours vs outside, no payer whole, operator only (seeded, then booted)
 t node scripts/test-router-calls.js
 t node scripts/test-operator-sales-views.js
+# Buyer origin: the private setting checked strictly, Referer, Origin and User-Agent matched to a label only, marketplace and AWS sales read from the rail, the operator count per origin (offline, then paid port-0 boots)
+t node scripts/test-buyer-origin.js
+# Operator sales range: rows with tx for at most 31 days, cursor paging, payer case rules, groups by count and sum, every parameter checked, bounded walk, reads only (seeded, then booted)
+t node scripts/test-operator-sales-range.js
 # No repository, build, state or backup file is served, and no error answer carries a stack (boots a FREE_MODE server)
 t node scripts/test-exposed-files.js
 # SQL in src/ binds caller values as parameters; no template interpolates one (static)

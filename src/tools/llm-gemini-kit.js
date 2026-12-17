@@ -58,7 +58,7 @@ export const GEMINI_PATH_BY_TIER = {
 export const GEMINI_DEFAULT_MODEL_BY_TIER = Object.freeze({
   "v1-chat-nano": "google/gemini-3.1-flash-lite",
   "v1-chat": "google/gemini-3.5-flash-lite",
-  "v1-chat-pro": "google/gemini-3.6-flash",
+  "v1-chat-pro": "google/gemini-3.8-flash",
   "v1-chat-premium": "google/gemini-3.1-pro-preview",
   "v1-chat-metered": "google/gemini-3.5-flash-lite",
 });
@@ -388,6 +388,18 @@ const INPUT_SCHEMA = {
     model: { type: "string", description: "Optional; the Google-shaped path carries it (/v1beta/models/<model>:generateContent)" },
   },
 };
+// The metered route's fromInput: the body its 402 quotes at the list price and
+// the listing keep-alive pays with. It names a Gemini model whose reasoning is
+// not mandatory, with room to say hello: the wire's default model reasons on
+// every call, and at a one-token cap that reasoning spends the whole cap, so
+// the answer comes back empty for length (a 502, never charged, and never a
+// listing). scripts/test-llm-gemini-kit.js holds the model to that rule and
+// the quote inside the list price; the boot drops a fromInput quoted over it.
+export const METERED_FROM_INPUT = Object.freeze({
+  model: "google/gemini-3.1-flash-lite",
+  contents: [{ role: "user", parts: [{ text: "hi" }] }],
+  generationConfig: { maxOutputTokens: 16 },
+});
 const TIER_LABEL = { "v1-chat-nano": "nano", "v1-chat-auto": "auto", "v1-chat": "base", "v1-chat-pro": "pro", "v1-chat-premium": "premium", "v1-chat-metered": "metered" };
 
 export const LLM_GEMINI_TOOLS = Object.entries(GEMINI_PATH_BY_TIER).map(([tierSlug, path]) => {
@@ -400,7 +412,7 @@ export const LLM_GEMINI_TOOLS = Object.entries(GEMINI_PATH_BY_TIER).map(([tierSl
     uptoSettles: true,
     category: "llm",
     price: tier.metered ? `$${tier.price.toFixed(3)}` : `$${tier.price.toFixed(3)}`,
-    ...(tier.metered ? { quote: (body) => meteredGeminiQuoteUsd(body).usd, fromInput: { contents: [{ role: "user", parts: [{ text: "hi" }] }], generationConfig: { maxOutputTokens: 1 } } } : {}),
+    ...(tier.metered ? { quote: (body) => meteredGeminiQuoteUsd(body).usd, fromInput: METERED_FROM_INPUT } : {}),
     // Price by model on a flat route: the same model this wire hands the chat
     // handler (modelOf), so the gate's price and the served tier agree.
     ...(isFlatTier(tierSlug) ? { tierQuote: (body) => flatTierQuoteUsd(tierSlug, modelOf(body, tierSlug)) } : {}),

@@ -690,6 +690,9 @@ const envFor = (on) => ({ OPENAI_API_KEY: "",
   CREDITS_SALES: "on", MCP_OAUTH: on ? "on" : "", ...LIMITS, CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON,
   ZEPTOMAIL_URL: `http://127.0.0.1:${mailSink.address().port}/send`, ZEPTOMAIL_TOKEN: "t", RESEND_API_KEY: "", EMAIL_FROM: "credits@agent402.tools", COMPANY_POSTAL_ADDRESS: "PO Box 1, Test Town, NC 00000",
   BASE_URL: "https://agent402.tools", AGENT402_OPERATOR_TOKEN: OPERATOR, AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999",
+  // These flows start from an email with no balance; the starter balance
+  // (on by default) has its own boot below and scripts/test-credits-starter.js.
+  CREDITS_STARTER_BALANCE: "off",
 });
 const ARGS = ["--import", "./scripts/lib/stripe-stub-preload.js"];
 
@@ -837,7 +840,7 @@ try {
   {
     const { NATIVE_APP_RETURNS, nativeAppReturn, redirectUriAllowed } = await import("../src/mcp-oauth.js");
     ok(NATIVE_APP_RETURNS.length >= 1 && NATIVE_APP_RETURNS.length <= 6 && NATIVE_APP_RETURNS.every((e) => /^[a-z][a-z0-9+.-]*:$/.test(e.scheme) && !["http:", "https:", "javascript:", "vbscript:", "data:", "file:", "blob:", "about:"].includes(e.scheme) && e.app && e.host && e.path.startsWith("/") && typeof e.reason === "string" && e.reason.length > 20), "the app list is short and each entry names its app, scheme, address and reason");
-    ok(nativeAppReturn(APP_RETURN)?.app === "Cursor" && redirectUriAllowed(APP_RETURN), "a listed app's own return address is allowed");
+    ok(nativeAppReturn(APP_RETURN)?.app === "Grok Build (formerly Cursor)" && redirectUriAllowed(APP_RETURN), "a listed app's own return address is allowed");
     const refused = ["myapp://callback", "cursor://evil.example/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback/more", `${APP_RETURN}?next=https://evil.example`, `${APP_RETURN}#f`, "cursor://user@anysphere.cursor-mcp/oauth/callback", "cursor://anysphere.cursor-mcp:8080/oauth/callback", "CURSOR://anysphere.cursor-mcp/oauth/callback", "cursor:anysphere.cursor-mcp/oauth/callback", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "vscode://x/y", "com.example.app:/oauth"];
     ok(refused.every((u) => !redirectUriAllowed(u) && nativeAppReturn(u) === null), `an unlisted scheme, another host or path under a listed scheme, a query, a fragment, credentials or a port are refused (${refused.filter((u) => redirectUriAllowed(u)).join(" ") || "all"})`);
     for (const u of ["myapp://callback", "cursor://evil.example/oauth/callback"]) {
@@ -858,7 +861,7 @@ try {
     const pgA = await fetch(`${B}/oauth/consent?rid=${rid}`, { redirect: "manual", headers: { cookie } });
     const cspA = pgA.headers.get("content-security-policy") || "", htmlA = await pgA.text();
     ok(a.status === 303 && pgA.status === 200 && /form-action 'self' https:\/\/checkout\.stripe\.com cursor:;/.test(cspA) && !/ null/.test(cspA), "the consent page's form-action names the listed scheme, never a null origin");
-    ok(/the Cursor app on this device/.test(htmlA), "the consent page says the sign-in returns to the named app on this device");
+    ok(/the Grok Build \(formerly Cursor\) app on this device/.test(htmlA), "the consent page says the sign-in returns to the named app on this device");
     const csrf = (/name="csrf" value="([^"]+)"/.exec(htmlA) || [])[1];
     const deny = await fetch(`${B}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: SITE, "sec-fetch-site": "same-origin" }, body: new URLSearchParams({ rid, csrf, action: "deny" }).toString() });
     const back = deny.headers.get("location") || "";
@@ -1273,6 +1276,38 @@ try {
   console.error(`FAIL - crypto-on half threw: ${e?.stack || e}\n${cryptoSrv.log().slice(-3000)}`);
 } finally {
   await cryptoSrv.stop();
+}
+
+// The starter balance through the booted server (src/credits-starter.js wired
+// in server.js): a first sign-in at /mcp/credits is given one and told so, the
+// choose step lists it; a sign-in at /mcp/claude is given none.
+const starterSrv = await bootPaidServer({ label: "mcp-oauth-starter", env: { ...envFor(true), CREDITS_STARTER_BALANCE: "" }, args: ARGS });
+try {
+  const C = starterSrv.url, SITE = "https://agent402.tools", REDIRECT = "https://claude.ai/api/mcp/auth_callback";
+  const client = await (await fetch(`${C}/oauth/register`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ redirect_uris: [REDIRECT], client_name: "Claude" }) })).json();
+  const csrfIn = (html) => (/name="csrf" value="([^"]+)"/.exec(html) || [])[1];
+  async function signIn(resource, email, ip) {
+    const v = randomBytes(32).toString("base64url");
+    const hdr = { "x-forwarded-for": ip };
+    const a = await fetch(`${C}/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, state: "st-s", code_challenge_method: "S256", code_challenge: createHash("sha256").update(v).digest("base64url"), resource, scope: "credits:spend" })}`, { redirect: "manual", headers: hdr });
+    const s = { cookie: (a.headers.get("set-cookie") || "").split(";")[0], rid: new URL(a.headers.get("location") || "", C).searchParams.get("rid") };
+    const post = async (fields) => fetch(`${C}/oauth/consent`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", cookie: s.cookie, "sec-fetch-site": "same-origin", ...hdr }, body: new URLSearchParams({ rid: s.rid, ...fields }).toString() });
+    const emailStep = await (await fetch(`${C}/oauth/consent?rid=${s.rid}`, { headers: { cookie: s.cookie, ...hdr } })).text();
+    const codeStep = await (await post({ action: "email", email, csrf: csrfIn(emailStep) })).text();
+    const m = await waitMail(email, 1);
+    const code = (/\b(\d{6})\b/.exec(m?.text || "") || [])[1];
+    return (await post({ action: "code", code, csrf: csrfIn(codeStep) })).text();
+  }
+  const { STARTER_READY_TEXT } = await import("../src/credits-starter.js");
+  const first = await signIn(`${SITE}/mcp/credits`, "starter-first@example.com", "198.51.100.81");
+  ok(pageText(first).includes(STARTER_READY_TEXT.slice(0, 40)) && /Starter balance \(promotional credit\): \$0\.25/.test(pageText(first)), "booted: a first sign-in at /mcp/credits is given a $0.25 starter balance, told so, and the choose step lists it");
+  const dir = await signIn(`${SITE}/mcp/claude`, "starter-dir@example.com", "203.0.113.81");
+  ok(!pageText(dir).includes(STARTER_READY_TEXT.slice(0, 40)) && !/Starter balance/.test(pageText(dir)), "booted: a sign-in at /mcp/claude is given none");
+} catch (e) {
+  fail++;
+  console.error(`FAIL - starter half threw: ${e?.stack || e}\n${starterSrv.log().slice(-3000)}`);
+} finally {
+  await starterSrv.stop();
   stripeStub.close(); mailSink.close();
 }
 

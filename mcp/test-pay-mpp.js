@@ -19,6 +19,10 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { Challenge } from "mppx";
 import { createPayAny } from "./pay-any.js";
+import { fundChallengeMessage } from "./fund-link.js";
+import { privateKeyToAccount as fundAccountOf } from "viem/accounts";
+import { recoverMessageAddress } from "viem";
+import { randomBytes } from "node:crypto";
 import { OutsideCaps } from "./outside-caps.js";
 import { readReceipts } from "./receipt-log.js";
 import { createLinkPayer, linkPayEnabled, linkApprovalUrl, linkCliEnv } from "./link-pay.js";
@@ -69,7 +73,7 @@ const seller = createServer((req, res) => {
   res.end("{}");
 });
 // ---- the stub Agent402 service ----------------------------------------------
-const svc = { indexed: true, verdict: "high", onramp: true, lookups: [], onrampBodies: [] };
+const svc = { indexed: true, verdict: "high", onramp: true, lookups: [], onrampBodies: [], signedOk: 0, challengeOrigin: null };
 const service = createServer((req, res) => {
   const u = new URL(req.url, "http://x");
   const json = (s, b) => { res.writeHead(s, { "content-type": "application/json" }); res.end(JSON.stringify(b)); };
@@ -81,8 +85,22 @@ const service = createServer((req, res) => {
     if (u.pathname === "/api/reputation") return svc.indexed ? json(200, { reputation: { verdict: svc.verdict } }) : json(404, {});
     if (u.pathname === "/api/payee-screen") return json(200, { listed: u.searchParams.get("address").toLowerCase() === LISTED, loaded: true });
     if (u.pathname === "/api/onramp-session" && req.method === "POST" && svc.onramp) {
-      svc.onrampBodies.push(JSON.parse(raw || "{}"));
-      return json(200, { onrampUrl: svc.onrampUrl || "https://pay.coinbase.com/buy/select-asset?sessionToken=t0k3n&defaultNetwork=base&defaultAsset=USDC" });
+      // The service's proof step: an unsigned request gets a challenge; a link
+      // only for a signature of it that recovers to the named address.
+      const b = JSON.parse(raw || "{}");
+      svc.onrampBodies.push(b);
+      if (b.message === undefined) {
+        const expSeconds = Math.floor(Date.now() / 1000) + 300;
+        const nonce = expSeconds.toString(16).padStart(8, "0") + randomBytes(24).toString("hex");
+        const origin = svc.challengeOrigin || `http://127.0.0.1:${service.address().port}`;
+        const message = fundChallengeMessage({ origin, network: b.network, address: b.address, nonce, expSeconds });
+        return json(401, { code: "signature_required", challenge: { message } });
+      }
+      return recoverMessageAddress({ message: b.message, signature: b.signature }).then((who) => {
+        if (who !== b.address) return json(401, { code: "bad_signature" });
+        svc.signedOk++;
+        json(200, { onrampUrl: svc.onrampUrl || "https://pay.coinbase.com/buy/select-asset?sessionToken=t0k3n&defaultNetwork=base&defaultAsset=USDC" });
+      }, () => json(401, { code: "bad_signature" }));
     }
     json(404, {});
   });
@@ -91,11 +109,11 @@ await new Promise((r) => seller.listen(0, "127.0.0.1", r));
 await new Promise((r) => service.listen(0, "127.0.0.1", r));
 const SELLER = `http://127.0.0.1:${seller.address().port}`;
 const SERVICE = `http://127.0.0.1:${service.address().port}`;
-const reset = () => { svc.indexed = true; svc.verdict = "high"; svc.onramp = true; svc.onrampUrl = null; svc.lookups = []; svc.onrampBodies = []; seen.paid = []; };
+const reset = () => { svc.indexed = true; svc.verdict = "high"; svc.onramp = true; svc.onrampUrl = null; svc.lookups = []; svc.onrampBodies = []; svc.signedOk = 0; svc.challengeOrigin = null; seen.paid = []; };
 
 const minted = [];
 const goodMint = async (challenge) => { minted.push(challenge.request); return mintTempoTestCredential(new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(challenge) } })); };
-function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredential = goodMint, link = null, general = () => 5, dir = tmp(), walletAddress = async () => "0x000000000000000000000000000000000000bEEF" } = {}) {
+function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredential = goodMint, link = null, general = () => 5, dir = tmp(), walletSigner = async () => { const a = fundAccountOf("0x" + "5d".repeat(32)); return { address: a.address, signMessage: (message) => a.signMessage({ message }) }; } } = {}) {
   const fullEnv = { AGENT402_ALLOW_PRIVATE_URLS: "1", AGENT402_TELEMETRY: "off", ...env };
   const caps = new OutsideCaps({ file: join(dir, "spend.json"), env: fullEnv });
   const spent = [], held = [];
@@ -104,7 +122,7 @@ function payer({ env = {}, wallets = { evm: true, solana: false }, tempoCredenti
     const { privateKeyToAccount } = await import("viem/accounts");
     registerExactEvmScheme(client, { signer: privateKeyToAccount("0x" + "4c".repeat(32)) });
   };
-  const p = createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env: fullEnv, caps, wallets, registerSchemes, tempoCredential, link, walletAddress, generalAllowance: general, onSpent: (u) => spent.push(u), onHeld: (u, until) => held.push({ u, until }) });
+  const p = createPayAny({ base: SERVICE, fetchImpl: fetch, dir, env: fullEnv, caps, wallets, registerSchemes, tempoCredential, link, walletSigner, generalAllowance: general, onSpent: (u) => spent.push(u), onHeld: (u, until) => held.push({ u, until }) });
   return { ...p, caps, dir, spent, held };
 }
 
@@ -231,9 +249,16 @@ routes.set("/x-other", { x402: true, paid: () => ({ status: 402, headers: { "con
   const p = payer();
   const a = await p.payFetch({ url: `${SELLER}/x-short` });
   ok(a.walletShort === true && a.fundWallet?.onrampUrl?.startsWith("https://pay.coinbase.com/") && a.fundWallet.network === "base", `a short wallet gets a one-time funding link (${JSON.stringify(a.fundWallet)})`);
-  ok(svc.onrampBodies.length === 1 && svc.onrampBodies[0].address === "0x000000000000000000000000000000000000bEEF" && svc.onrampBodies[0].network === "base" && Object.keys(svc.onrampBodies[0]).length === 2, "the service is sent this wallet's address and network only");
+  const FUND_ADDR = fundAccountOf("0x" + "5d".repeat(32)).address;
+  ok(svc.onrampBodies.length === 2 && svc.onrampBodies[0].address === FUND_ADDR && svc.onrampBodies[0].network === "base" && Object.keys(svc.onrampBodies[0]).length === 2, "the first request sends this wallet's address and network only");
+  ok(Object.keys(svc.onrampBodies[1]).sort().join(",") === "address,message,network,signature" && svc.onrampBodies[1].address === FUND_ADDR && svc.signedOk === 1, "the second sends the challenge signed by this wallet, and the link is made for it");
   const o = await p.payFetch({ url: `${SELLER}/x-other` });
-  ok(!o.walletShort && !o.fundWallet && svc.onrampBodies.length === 1, "CONTROL: another refusal asks for no link");
+  ok(!o.walletShort && !o.fundWallet && svc.onrampBodies.length === 2, "CONTROL: another refusal asks for no link");
+  // A challenge that is not this service's own message for this wallet is never signed.
+  svc.challengeOrigin = "https://other-site.example";
+  const forged = await p.payFetch({ url: `${SELLER}/x-short` });
+  ok(forged.walletShort === true && !forged.fundWallet && svc.onrampBodies.length === 3 && svc.signedOk === 1, "a challenge naming another site is not signed: no second request, no link");
+  svc.challengeOrigin = null;
   svc.onramp = false;
   const off = await p.payFetch({ url: `${SELLER}/x-short` });
   ok(off.walletShort === true && !off.fundWallet, "a service with no onramp route: short is said, no link");

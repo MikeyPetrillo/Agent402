@@ -17,6 +17,13 @@ import { connectorWires } from "./connector-pay.js";
 import { stockQuoteEnabled } from "./tools/stock-provider.js";
 import { firstFit } from "./seo-meta.js";
 import { AWS_MARK_NOTICE } from "./mark-notices.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { REPORT_GROUND_MODEL } from "./report-synth-model.js";
+// The ADK example's Gemini model: the current one our report kits search with
+// (Google's own id, no vendor prefix), so the page never names a model the
+// upstream has dated for retirement.
+const ADK_EXAMPLE_MODEL = REPORT_GROUND_MODEL.replace(/^google\//, "");
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 // Prepaid credits are only presented as a way to pay while packs are sold.
 const CREDITS_ON = creditsSalesEnabled();
 export const CREDITS_HELD = CREDITS_ON ? "a prepaid credits key" : "a credits key bought earlier";
@@ -347,7 +354,7 @@ const tools = await agent402Tools();   // free tier: proof-of-work, no wallet
 
 const agent = new LlmAgent({
   name: "x402-agent",
-  model: "gemini-3.6-flash",
+  model: "${ADK_EXAMPLE_MODEL}",
   tools,
   instruction: "Use agent402_find to discover the right tool, then agent402_call to invoke it.",
 });`,
@@ -628,19 +635,19 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
   },
   {
     slug: "mcp",
-    meta: `agent402-mcp: an MCP server for Claude, Cursor and any MCP client, paying for tools with a wallet${CREDITS_ON ? ", a prepaid credits key" : ""} or proof-of-work.`,
+    meta: `agent402-mcp: an MCP server for Claude, Grok Build and any MCP client, paying for tools with a wallet${CREDITS_ON ? ", a prepaid credits key" : ""} or proof-of-work.`,
     name: "MCP server",
     short: "MCP",
     pkg: "agent402-mcp",
     dir: "mcp",
-    what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Cursor and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
-    install: "npx -y agent402-mcp@0.23.4",
+    what: "An MCP server for any MCP client (Claude Desktop, Claude Code, Grok Build (formerly Cursor) and others). Flagship tools are listed as first-class MCP tools and the rest of the catalog is reachable through `catalog.search`, `catalog.find` and `catalog.call`, with skill packs surfaced as MCP prompts. The hosted connector at /mcp needs no install at all.",
+    install: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
     lang: "json",
     example: `{
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"],
+      "args": ["-y", "agent402-mcp@${AGENT402_MCP_VERSION}"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -649,7 +656,7 @@ worker = agent402_worker_config(x402_fetch=my_signed_fetch, x402_client=my_x402_
   "mcpServers": {
     "agent402": {
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "agent402-mcp@0.23.4"],
+      "args": ["/c", "npx", "-y", "agent402-mcp@${AGENT402_MCP_VERSION}"],
       "env": { "AGENT_KEY": "0xYOUR_EVM_PRIVATE_KEY" }
     }
   }
@@ -663,8 +670,8 @@ claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
 # Claude Code, local server paying from a wallet
 # Use a new wallet holding only a few dollars of USDC. Never your main wallet.
 # setup asks for the key once (hidden) and stores it in the OS keychain
-npx -y agent402-mcp@0.23.4 setup
-claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup
+claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
 
 # no stored key: the local server still runs the pure-CPU tools by proof-of-work`,
     exposes: [
@@ -675,7 +682,7 @@ claude mcp add agent402 -s user -- npx -y agent402-mcp@0.23.4
     ],
     payment: [
       "`AGENT_KEY` (EVM) or `SOLANA_AGENT_KEY`: the server signs an x402 payment on a chain the tool accepts and retries.",
-      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}, sent as \`Authorization: Bearer a402_...\`; the list price is debited only on a 200.`,
+      `\`AGENT402_CREDITS_KEY\`: ${CREDITS_HELD}, sent as \`Authorization: Bearer a402_...\`; the list price is debited only on ${SUCCESS_ANSWER}.`,
       "Neither: the pure-CPU tools pay with proof-of-work (about 0.2 s of CPU).",
       "`AGENT402_MAX_PER_CALL` is on by default ($5 per call, `0` or `off` disables it) and `AGENT402_BUDGET` is an opt-in session cap; both are enforced on the payment that is signed." + (connectorWires().names.length ? ` The hosted /mcp connector is also payable in the call over ${connectorWires().phrase}, from an MCP client that speaks it.` : ""),
     ],
@@ -727,7 +734,7 @@ const verdict = await a.call("sql-guard", { sql: "UPDATE users SET plan = 'pro' 
     payment: [
       "Free pure-CPU tools: built-in proof-of-work, no wallet.",
       "Wallet-only tools: pass `mppClient`, an mppx client, to pay over MPP (USDC on Base or Celo, or natively on Tempo), and `x402Client`, the @x402/core client behind an `@x402/fetch` fetch, to pay over x402. Under the spending caps ($5 per call by default) the client pays with them itself, held to the amount signed.",
-      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on a 200.`,
+      `\`creditsKey\`: ${CREDITS_HELD} (\`a402_...\`) pays from its balance, debited only on ${SUCCESS_ANSWER}.`,
     ],
     tools: ["extract", "hash", "sql-guard", "whois", "search"],
     guides: ["x402-in-5-minutes", "x402-and-mpp", "buying-at-volume"],
@@ -799,9 +806,9 @@ npx agent402-tollbooth   # testnet dry run; for mainnet, drop TOLLBOOTH_NETWORK 
     formerly: "agent402-openclaw",
     dir: "openclaw",
     what: "An OpenClaw plugin that adds Agent402 as a model provider: the routed `auto` model and every model the gateway lists, priced per call. A loopback proxy pays Agent402 and forwards, so OpenClaw only ever sees a local OpenAI-compatible URL. The same key or wallet reaches the tool catalog.",
-    install: "openclaw plugins install agent402-model-provider",
+    install: "openclaw plugins install npm:agent402-model-provider",
     lang: "bash",
-    example: `openclaw plugins install agent402-model-provider
+    example: `openclaw plugins install npm:agent402-model-provider
 npx agent402-model-provider setup --write   # no key? it creates a wallet and prints the address to fund
 openclaw gateway restart`,
     walletExample: `# ${CREDITS_ON ? `pay by ${creditsPayShort()} instead: buy a credits pack, then` : "already hold a credits key? use it instead of a wallet"}
@@ -876,9 +883,9 @@ function toolsFor(i, catalog) {
   return (i.tools || []).map((s) => bySlug.get(s)).filter(Boolean);
 }
 
-const H2 = 'style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 12px;"';
+const H2 = 'style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);"';
 const pre = (code) => codeBlock(`<code>${code}</code>`, { html: true, style: "margin:0" });
-const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 8px;"';
+const LI = 'style="color:var(--muted);font-size:var(--fs-base);line-height:1.65;margin:0 0 var(--sp-2);"';
 const A = 'style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);"';
 
 /** The line under a third-party framework's page title: the framework's name
@@ -917,9 +924,9 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
     author: siteOrgRef(baseUrl),
   };
 
-  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:14px 16px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <div style="display:flex;justify-content:space-between;gap:10px;align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
-      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:4px;"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
+  const toolCards = tools.map((t) => `<a href="/tools/${esc(t.slug)}" class="ml-card" style="gap:var(--sp-1);padding:var(--sp-3h) var(--sp-4);">
+      <div style="display:flex;justify-content:space-between;gap:var(--sp-2);align-items:baseline;"><span style="font-weight:700;font-size:var(--fs-base);">${esc(t.name || t.slug)}</span><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${esc(displayPrice(t.price))}</span></div>
+      <div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-1);"><span>${esc(t.slug)}</span>${t.modelBacked ? "<span>model-backed</span>" : ""}</div>
     </a>`).join("\n");
 
   const learnLinks = (i.learn || ["x402", "mpp"]).filter((s) => LEARN_LABELS[s])
@@ -929,56 +936,56 @@ export function integrationPage(baseUrl, slug, catalog, guideTitles = {}) {
   <div class="ml-col ml-col-980">
     ${crumbs.nav}
     <h1 class="ml-h1-display">${esc(heading)}</h1>
-    ${markNotice ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 10px;max-width:760px;">${esc(markNotice)}</p>` : ""}
-    <div style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--accent);margin-bottom:18px;">${esc(i.pkg)} &middot; ${esc(registryLabel(i))} &middot; MIT${i.formerly ? ` &middot; formerly ${esc(i.formerly)}` : ""}</div>
-    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 34px;max-width:760px;">${inline(i.what)}</p>
+    ${markNotice ? `<p class="ml-mark-notice" style="color:var(--faint);font-size:var(--fs-xs);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(markNotice)}</p>` : ""}
+    <div style="font-family:var(--font-mono);font-size:var(--fs-md);color:var(--accent);margin-bottom:var(--sp-4h);">${esc(i.pkg)} &middot; ${esc(registryLabel(i))} &middot; MIT${i.formerly ? ` &middot; formerly ${esc(i.formerly)}` : ""}</div>
+    <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.7;margin:0 0 var(--sp-6);max-width:var(--measure);">${inline(i.what)}</p>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Install</h2>
       ${pre(esc(i.install))}
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Example</h2>
       ${pre(esc(i.example))}
-      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
+      ${i.windowsExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-4) 0 var(--sp-2);"><strong style="color:var(--ink);">On Windows,</strong> <code>npx</code> is a <code>.cmd</code> script a client cannot start directly, so the same entry runs through <code>cmd</code>:</p>
       ${pre(esc(i.windowsExample))}` : ""}
-      ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:16px 0 10px;"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
+      ${i.noWalletExample ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-4) 0 var(--sp-2);"><strong style="color:var(--ink);">No wallet yet?</strong> ${inline(NO_WALLET_NOTE)}</p>
       ${pre(esc(i.noWalletExample))}` : ""}
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>What it exposes</h2>
-      <ul style="padding-left:20px;margin:0;">${i.exposes.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
+      <ul style="padding-left:var(--sp-4h);margin:0;">${i.exposes.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
     </section>
 
-    <section style="margin-bottom:34px;">
+    <section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>How payment works</h2>
-      <ul style="padding-left:20px;margin:0 0 16px;">${i.payment.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
+      <ul style="padding-left:var(--sp-4h);margin:0 0 var(--sp-4);">${i.payment.map((e) => `<li ${LI}>${inline(e)}</li>`).join("")}</ul>
       ${i.walletExample ? `${pre(esc(i.walletExample))}` : ""}
-      ${/AGENT_KEY/.test(`${i.example || ""}\n${i.walletExample || ""}`) ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:14px 0 0;">${getWalletShortHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` })}</p>` : ""}
-      <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:14px 0 0;">${i.settleNote ? esc(i.settleNote) : `Failed calls and refunds, rail by rail: <a href="/how-to-pay" ${A}>How to pay</a>.`} Background: ${learnLinks}.</p>
+      ${/AGENT_KEY/.test(`${i.example || ""}\n${i.walletExample || ""}`) ? `<p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-3h) 0 0;">${getWalletShortHtml({ link: (href, label) => `<a href="${esc(href)}" ${A}>${esc(label)}</a>` })}</p>` : ""}
+      <p style="color:var(--muted);font-size:var(--fs-base);line-height:1.6;margin:var(--sp-3h) 0 0;">${i.settleNote ? esc(i.settleNote) : `Failed calls and refunds, rail by rail: <a href="/how-to-pay" ${A}>How to pay</a>.`} Background: ${learnLinks}.</p>
     </section>
 
-    ${config.length ? `<section id="config" style="margin-bottom:34px;">
+    ${config.length ? `<section id="config" style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Configuration</h2>
-      <div style="overflow-x:auto;margin-bottom:14px;"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">
-        <thead><tr>${["Option", "Type", "Description"].map((h) => `<th style="text-align:left;color:var(--faint);font-weight:500;padding:8px 10px;border-bottom:1px solid var(--hairline);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.08em;font-family:var(--font-mono);">${h}</th>`).join("")}</tr></thead>
-        <tbody>${config.map((c) => `<tr><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);">${esc(c.option)}</code></td><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(c.type)}</code></td><td style="padding:8px 10px;border-bottom:1px solid var(--hairline);color:var(--ink);">${esc(c.desc)}</td></tr>`).join("")}</tbody>
+      <div style="overflow-x:auto;margin-bottom:var(--sp-3h);"><table style="width:100%;border-collapse:collapse;font-size:var(--fs-md);">
+        <thead><tr>${["Option", "Type", "Description"].map((h) => `<th style="text-align:left;color:var(--faint);font-weight:500;padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.08em;font-family:var(--font-mono);">${h}</th>`).join("")}</tr></thead>
+        <tbody>${config.map((c) => `<tr><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);">${esc(c.option)}</code></td><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);"><code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);">${esc(c.type)}</code></td><td style="padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);color:var(--ink);">${esc(c.desc)}</td></tr>`).join("")}</tbody>
       </table></div>
       ${pre(config.map((c) => `// ${esc(c.desc)}\n${esc(c.example)}`).join("\n\n"))}
-      ${(i.worksWith || []).length ? `<p class="ml-meta" style="margin:14px 0 0;"><span>works with</span>${i.worksWith.map((w) => `<span>${esc(w)}</span>`).join("")}</p>` : ""}
+      ${(i.worksWith || []).length ? `<p class="ml-meta" style="margin:var(--sp-3h) 0 0;"><span>works with</span>${i.worksWith.map((w) => `<span>${esc(w)}</span>`).join("")}</p>` : ""}
     </section>` : ""}
 
-    ${tools.length ? `<section style="margin-bottom:34px;">
+    ${tools.length ? `<section style="margin-bottom:var(--sp-6);">
       <h2 ${H2}>Tools to try first</h2>
-      <div class="ip-tools" style="display:grid;grid-template-columns:repeat(${tools.length % 3 === 1 && tools.length > 1 ? 2 : 3},minmax(0,1fr));gap:10px;">
+      <div class="ip-tools ml-grid">
 ${toolCards}
       </div>
-      <p style="color:var(--muted);font-size:var(--fs-md);margin:12px 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
+      <p style="color:var(--muted);font-size:var(--fs-md);margin:var(--sp-3) 0 0;">Every tool, price and input schema: <a href="/tools" ${A}>our tools</a>.</p>
     </section>` : ""}
 
-    <section style="margin-bottom:10px;">
+    <section style="margin-bottom:var(--sp-2);">
       <h2 ${H2}>Links</h2>
       <ul style="list-style:none;padding:0;margin:0;">
         <li ${LI}><a href="${esc(registryUrl(i))}" rel="noopener" ${A}>${esc(i.pkg)} on ${esc(registryLabel(i))}</a></li>
@@ -991,6 +998,6 @@ ${toolCards}
   </div>
   ${ledgerFooterCompact()}`;
 
-  const extraCss = `@media (max-width:720px){.ip-tools{grid-template-columns:minmax(0,1fr)!important}}`;
+  const extraCss = "";
   return ledgerShell({ title, description, canonical, baseUrl, activePath: "/integrations", jsonLd: [crumbs.ld, codeLd], extraCss, body });
 }

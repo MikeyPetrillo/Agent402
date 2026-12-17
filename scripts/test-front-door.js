@@ -182,9 +182,9 @@ function assertAccess(label, text, powCount, wires) {
   {
     ok(paidWiresPhrase() === `${coins} over x402 or MPP (Tempo settles in its own stablecoins)`, "unit: Tempo on, the access line scopes Tempo's own coins");
     ok(/Tempo push payment/.test(tempoAgents), "unit: Tempo on, the recovery line names the Tempo push exception");
-    ok(/or Tempo \(PathUSD, native\)/.test(llmsSummary()), "unit: Tempo on (its default currency, PathUSD), the llms.txt summary names Tempo with PathUSD");
+    ok(/or Tempo \(pathUSD, native\)/.test(llmsSummary()), "unit: Tempo on (its default currency, pathUSD), the llms.txt summary names Tempo with pathUSD");
     process.env.TEMPO_CURRENCY = "usdc,pathusd";
-    ok(/or Tempo \(USDC\.e or PathUSD, native\)/.test(llmsSummary()), "unit: Tempo on with USDC.e and PathUSD configured, the llms.txt summary names both");
+    ok(/or Tempo \(USDC\.e or pathUSD, native\)/.test(llmsSummary()), "unit: Tempo on with USDC.e and pathUSD configured, the llms.txt summary names both");
   }
   ok(offAgents.includes(`When a call fails: [${AGENTS_MD_PATH}](${RECOVERY_ANCHOR})`) && RECOVERY_ANCHOR === "#when-a-call-fails", `unit: /agents.md links its own recovery heading by fragment (${RECOVERY_ANCHOR})`);
   ok(offAgents.includes(`## ${RECOVERY_HEADING}\n`), "unit: the fragment's heading is on the page");
@@ -441,7 +441,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
     ok(about.lead === frontDoorLead({ mpp, card: false }) && !/by card/.test(about.lead), `${tag} server.describe: lead is the front door's lead, no card while credits are off`);
     const payInfo = await describeOf(B, "payment.info");
     ok(!("payByCard" in about) && !("payByCard" in payInfo) && !/Pay by card/.test(JSON.stringify(about) + JSON.stringify(payInfo)), `${tag} server.describe and payment.info: no card path while credits are off`);
-    ok(/Start with a live page \(browser\.render, slug extract, slug fetch-json\)/.test(about.startHere?.firstJob || "") && NOT_FEATURED.every((x) => !(about.startHere?.firstJob || "").includes(x)), `${tag} server.describe: firstJob features a live page first and neither ${NOT_FEATURED.join(" nor ")}`);
+    ok(/Start with the weather \(weather\.current, slug weather-risk-brief\), a live page \(browser\.render, slug extract, slug fetch-json\)/.test(about.startHere?.firstJob || "") && NOT_FEATURED.every((x) => !(about.startHere?.firstJob || "").includes(x)), `${tag} server.describe: firstJob features the weather first, then a live page, and neither ${NOT_FEATURED.join(" nor ")}`);
   }
 
   // The unpaid 402: the access line and the guide lead the body; the header carries none of it.
@@ -597,7 +597,7 @@ async function readSurfaces(B, tag, { mpp = false, door402 = true } = {}) {
   const llmsFull = await (await fetch(`${B}/llms-full.txt`)).text();
   ok(llms.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true, short: true })} `), "prod: /llms.txt opens with the front door's lead, the card first while credits are on sale, and the connector sign-in");
   ok(llmsFull.includes(`> ${frontDoorLead({ mpp: true, card: true })} ${cardPaySentence(BASE_URL, { card: true, connector: true })} ${leadSentence({ mpp: true, receipts: true })}`), "prod: /llms-full.txt carries the lead, the card sentence and the lead sentence with both wires and the receipt clause (the key is loaded)");
-  ok(/or Tempo \(USDC\.e or PathUSD, native\)/.test(llms) && /`stripe` charge/.test(llms) && /\*\*MPP: start here\.\*\*/.test(llms), "prod: /llms.txt carries Tempo with both currencies, the card method and the MPP start-here block");
+  ok(/or Tempo \(USDC\.e or pathUSD, native\)/.test(llms) && /`stripe` charge/.test(llms) && /\*\*MPP: start here\.\*\*/.test(llms), "prod: /llms.txt carries Tempo with both currencies, the card method and the MPP start-here block");
   ok(FIRST_CALL_FREE_COPY.test(llms) && /Prices by chain: /.test(llms) && /publishes each settlement on its public index/.test(llms) && /Ink/.test(llms), "prod: /llms.txt carries the allowance clause, the chain premium and the public index lines");
   ok(/- \[\/api\/decide\]\(/.test(llms), "prod: the key-gated decide route is in the catalog and on /llms.txt");
   // Live controls: each switch this boot turns on renders its line, so the

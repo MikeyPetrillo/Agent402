@@ -12,7 +12,7 @@
 //   node scripts/test-registry-listing-pass.js
 import assert from "node:assert/strict";
 import { CHAINS, coverageFor } from "./listing-coverage.js";
-import { selectPass, candidatesOf, quoteOf, quoteRoutes, ceilingPolicy, routeKeyOf, preferenceHonored, receiptOf, parseArgs, main, DEFAULT_MAX_PRICE_USD, DEFAULT_MAX_SPEND_USD, SETTLE_VIA, isMultipartExample, premiumOf, supportsExact, legHeaders, keyEnvFor, boughtKeyOf, purchasesOf, loadPurchaseMemory, oneAttemptOnly, mayRetry, DEFAULT_REBUY_AFTER_DAYS, parseInputs, purposefulInputFor, identifyingHeaders, keptBody, BODY_KEEP_BYTES } from "./registry-listing-pass.js";
+import { selectPass, candidatesOf, quoteOf, quoteRoutes, ceilingPolicy, routeKeyOf, preferenceHonored, receiptOf, parseArgs, main, DEFAULT_MAX_PRICE_USD, DEFAULT_MAX_SPEND_USD, SETTLE_VIA, isMultipartExample, premiumOf, supportsExact, legHeaders, keyEnvFor, boughtKeyOf, purchasesOf, loadPurchaseMemory, oneAttemptOnly, mayRetry, statusAsWritten, DEFAULT_REBUY_AFTER_DAYS, parseInputs, purposefulInputFor, identifyingHeaders, keptBody, BODY_KEEP_BYTES } from "./registry-listing-pass.js";
 import { pickArtifacts, fetchMemory, MEMORY_ARTIFACTS } from "./listing-pass-memory.js";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -394,9 +394,18 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
   {
     ok(oneAttemptOnly({ slug: "route-execute-max", priceUsd: 0.01 }) && oneAttemptOnly({ slug: "memory-write", priceUsd: 0.002 }) && oneAttemptOnly({ slug: "research", priceUsd: 0.1 }) && oneAttemptOnly({ slug: "x", priceUsd: 0.25 }) && !oneAttemptOnly({ slug: "hash", priceUsd: 0.001 }), "lasting effects, route-execute tiers, report products and routes at $0.25 or more get one attempt");
     ok(mayRetry({ slug: "hash", priceUsd: 0.001 }, 503) && mayRetry({ slug: "hash", priceUsd: 0.001 }, 504) && !mayRetry({ slug: "hash", priceUsd: 0.001 }, 502) && !mayRetry({ slug: "hash", priceUsd: 0.001 }, 500) && !mayRetry({ slug: "route-execute-max", priceUsd: 3.3 }, 503), "only 503 and 504 are retried");
+    const viaCdn = (status, original) => ({ status, headers: new Headers(original ? { "X-Agent402-Original-Status": String(original) } : {}) });
+    ok(statusAsWritten(viaCdn(503, 502)) === 502 && statusAsWritten(viaCdn(503, 504)) === 504 && statusAsWritten(viaCdn(503)) === 503 && statusAsWritten(viaCdn(200, 999)) === 200
+      && !mayRetry({ slug: "hash", priceUsd: 0.001 }, statusAsWritten(viaCdn(503, 502))), "a 502 sent through the CDN as 503 is read as the 502 it was, and is not retried");
     const fail = (status) => () => new Response("", { status });
     const r502 = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash"], { env: ENV, answer: fail(502) });
     ok(r502.code === 1 && r502.buys.length === 1, `a 502 is not retried (${r502.buys.length} attempts)`);
+    {
+      const outFile = join(mkdtempSync(join(tmpdir(), "listing-cdn-")), "pass.json");
+      const r502cdn = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash", "--out", outFile], { env: ENV, answer: () => new Response("", { status: 503, headers: { "X-Agent402-Original-Status": "502" } }) });
+      const rec = JSON.parse(readFileSync(outFile, "utf8")).records[0];
+      ok(r502cdn.code === 1 && r502cdn.buys.length === 1 && rec?.status === 502 && /^HTTP 502/.test(rec?.error), `a 502 the CDN sent as 503 is recorded as the 502 it was and not retried (${r502cdn.buys.length} attempts, ${rec?.error})`);
+    }
     const r503 = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash"], { env: ENV, answer: fail(503) });
     ok(r503.code === 1 && r503.buys.length === 2, `a 503 on a cheap route is retried once (${r503.buys.length} attempts)`);
     const exec = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "route-execute-max,report"], { env: ENV, answer: fail(503) });

@@ -533,7 +533,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(/registerWalletBlocklistHook\(server\);\s*\n\s*registerClientGoneSettleHook\(server\);/.test(payments), "payments.js registers the client-gone settle hook beside the wallet blocklist");
   ok(/transportContext\?\.request\?\.adapter\?\.req/.test(payments) && /if \(!req \|\| !chargeCancelledForClientGone\(req\)\) return;/.test(payments) && /reason: "client_disconnected"/.test(payments), "the x402 hook aborts only when the charge is cancelled (gone + ticket)");
   const belt = server.indexOf("if (clientGoneBeforeFirstByte(req)) throw clientGoneError(");
-  const handlerCall = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(() => tool.handler(input, req)))");
+  const handlerCall = server.indexOf("? await runInAbortableScope(() => runAsCallerOf(req, () => runAsRouteCall(runRoute))");
   ok(belt > 0 && handlerCall > belt && handlerCall - belt < 2500, "the dispatcher's belt runs immediately before the handler call");
   ok(belt > 0 && handlerCall > belt && !/\bawait\b/.test(server.slice(belt, handlerCall).replace(/\/\/[^\n]*/g, "")), "nothing between the belt and the handler call awaits");
   // The caller scope (src/dispatch-caller.js) starts the handler in the same
@@ -606,7 +606,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     ok(regs.every((r) => /^passingHook\(HOOK_NAMES\.[A-Za-z]+, /.test(r)), `nothing that can abort or skip a settle registers an onBeforeSettle between the mark hook and the timing hook (only passingHook notes: ${regs.length})`);
     ok(/registerClientGoneSettleHook\(server\);\s*\n\s*registerInflightCoverSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerFirstCallAllowanceSettleHook\(server\);\s*\n(\s*\/\/[^\n]*\n)*\s*registerSettlementClaimHooks\(server\);/.test(payments), "the client-gone hook, the allowance skip and the authorization claim keep their order");
   }
-  for (const [name, src, call] of [["mpp-tempo", tempo, "markSettleSent(req);\n        if (earlyConfirm) {"], ["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth);"]]) {
+  for (const [name, src, call] of [["mpp-tempo", tempo, "markSettleSent(req);\n        if (earlyConfirm) {"], ["mpp-stripe", stripeGate, "markSettleSent(req);\n      const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
     ok(check > 0 && src.indexOf(call) > check && src.indexOf(call) - check < 2200, `${name}: the charge is marked sent right before the ${name === "mpp-tempo" ? "broadcast" : "capture"}, after the cancelled-charge check`);
   }
@@ -618,13 +618,13 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
     const credits = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
     ok(/chargeCancelledForClientGone\(req\)\) \{ releaseHold\(\); return; \}\s*\n(\s*\/\/[^\n]*\n)*\s*markSettleSent\(req\);/.test(credits), "credits: the debit is marked sent right after the cancelled-charge check");
   }
-  ok(/const who = payer \|\| \(req\.mppTempoSender \? `tempo:\$\{req\.mppTempoSender\}` : req\.creditsKeyId \? `credits:\$\{req\.creditsKeyId\}` : null\);\s*\n\s*return \[who, `ip:\$\{clientIp\(req\)\}`\];/.test(server), "ticket keys: the verified payer (never the Tempo source hint) AND always the client IP");
+  ok(/const who = payer \|\| \(req\.mppTempoSender \? `tempo:\$\{req\.mppTempoSender\}` : req\.creditsKeyId \? `credits:\$\{req\.creditsKeyId\}` : null\);\s*\n\s*return \[who, hangupAddressKey\(clientIp\(req\)\)\];/.test(server), "ticket keys: the verified payer (never the Tempo source hint) AND always the client IP, by its /64 (hangupAddressKey)");
   ok(!/mppTempoPayer/.test(server.slice(server.indexOf("function hangupForgivenessKeys("), server.indexOf("function hangupForgivenessKeys(") + 600)), "the ticket keys never read the client-supplied Tempo payer hint");
   // Both post-handler broadcasts (the early-confirm race and the relay-only
   // path, after direct mode's last party screen)
   // path) come after the check; the push-credential finalize earlier in the
   // file runs before any handler and is covered by the tempoSettled rule.
-  for (const [name, src, calls] of [["mpp-tempo", tempo, ["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"]], ["mpp-stripe", stripeGate, ["const b = await settle(auth);"]]]) {
+  for (const [name, src, calls] of [["mpp-tempo", tempo, ["Promise.resolve(broadcast(auth))", "b = await broadcast(auth);"]], ["mpp-stripe", stripeGate, ["const b = await settle(auth, lowered ? { amountCents: captureCents } : undefined);"]]]) {
     const check = src.indexOf("if (chargeCancelledForClientGone(req)) {");
     ok(check > 0 && calls.every((c) => src.indexOf(c) > check && src.indexOf(c) - check < 3600), `${name}: the cancelled-charge check precedes the ${name === "mpp-tempo" ? "broadcast" : "capture"}`);
   }
@@ -632,7 +632,7 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(/const denied = hangupTicketDenial\(req\);[\s\S]{0,1400}\$\{denied \? `; not forgiven: \$\{denied\}` : ""\}/.test(server), "the owed line names why the run was not forgiven");
   ok(/priceFor: \(method, path, req\) => \{[\s\S]{0,700}longRunning: isLongRunningSlug\(def\.slug\), runSeconds: routeRunSeconds\(def\.slug\) \} : null;\s*\n\s*\},\s*\n\s*\/\/ Input check before the relay round trip/.test(server), "the Tempo GATE's priceFor carries longRunning and the route's run seconds (not only the challenge appender)");
   // The composite's client-gone signal aborts only when the charge is cancelled.
-  ok(/\? await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)\), \{ signal: clientGoneCtl\.signal \}\)/.test(server), "the dispatcher runs a composite with the client-gone signal ({ signal })");
+  ok(/\? await runInAbortableScope\(\(\) => runAsCallerOf\(req, \(\) => runAsRouteCall\(runRoute\)\), \{ signal: clientGoneCtl\.signal \}\)/.test(server) && /const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/.test(server), "the dispatcher runs a composite with the client-gone signal ({ signal })");
   ok(/responseOnce\(res, "close", \(\) => \{ if \(chargeCancelledForClientGone\(req\)\) ctl\.abort\(clientGoneError\(\)\); \}\);/.test(server), "the dispatcher aborts the composite's signal only when the charge is cancelled");
   const gatewayKit = readFileSync(new URL("../src/tools/llm-gateway-kit.js", import.meta.url), "utf8");
   const imagesKit = readFileSync(new URL("../src/tools/llm-images-fast-kit.js", import.meta.url), "utf8");

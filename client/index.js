@@ -49,18 +49,23 @@ export { MAX_POW_DIFFICULTY, MAX_POW_TRIES_FACTOR, solvePowAsync } from "./pow-s
 // `User-Agent: agent402-client/<version>` - a standard header, no extra
 // network calls - so a seller can attribute traffic (and settled payments)
 // to this SDK. Product token only; nothing about the caller rides along.
-const VERSION = "0.15.1";
+const VERSION = "0.15.2";
 const USER_AGENT = `agent402-client/${VERSION}`;
 // A package built on this SDK (an adapter) names itself first: its own
 // product token, then this one. Anything that is not one well-formed token
 // is ignored and the SDK's own token is sent alone.
 const PRODUCT_TOKEN_RE = /^[A-Za-z0-9.-]{1,40}\/[A-Za-z0-9.-]{1,20}$/;
 const userAgentOf = (product) => (typeof product === "string" && PRODUCT_TOKEN_RE.test(product) ? `${product} ${USER_AGENT}` : USER_AGENT);
-// 32MB: about a hundred times any realistic response from this catalog (the
-// largest is a base64 image at a few MB), so it cannot break a legitimate
-// caller, while still stopping the class it exists for. A ceiling that is off
-// by default protects nobody, so this one is on; pass null to disable it.
-const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+// 96 MB: above the largest answer this catalog makes (a generated clip of
+// up to 48 MB, or a picture upscaled to 4096 px a side, in base64: at most
+// about 91 MB; src/job-result-ceiling.js, held by
+// scripts/test-job-result-ceiling.js), so a paid answer is never refused
+// after its payment, and no larger than what a paid call's replay keeps
+// (src/idempotency-limits.js IDEM_MAX_BODY_BYTES, held by
+// scripts/test-idempotency-large.js), while still stopping the class it exists for. A ceiling
+// that is off by default protects nobody, so this one is on; pass null to
+// disable it.
+export const DEFAULT_MAX_RESPONSE_BYTES = 96 * 1024 * 1024;
 // The per-call ceiling a client gets when the caller sets none: it covers
 // every catalog price on the default host and stops a 402 that asks for far
 // more. 0, "off" or null turns it off; a malformed value keeps it and warns.
@@ -93,14 +98,55 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const DISCOVERY_ATTEMPTS = 3;
 const DISCOVERY_MAX_WAIT_MS = 5000;
 
-/** The wait (ms) a shed 503 asks for, or null when `r` is not one. */
-async function shedRetryWaitMs(r, maxWaitMs = DISCOVERY_MAX_WAIT_MS) {
+/** A failed answer's JSON body (a shed 503's retry hint, a refusal's reason,
+ *  charged: true or false) read under the same ceiling as an answer: the
+ *  client's maxResponseBytes, 96 MB by default (null reads it whole). The
+ *  declared content-length is refused before a byte is read and the stream is
+ *  counted as it arrives. A cancel is not awaited: on a clone (a tee) it
+ *  settles only once the other branch is read or canceled too, and the
+ *  refusal must not wait for that. */
+async function boundedJsonOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
+  if (cap == null) return r.json();
+  const drop = (p) => { try { Promise.resolve(p).catch(() => {}); } catch { /* already gone */ } };
+  const declared = Number(r?.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > cap) {
+    try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
+    throw new ResponseTooLargeError(declared, cap, { slug: "response body", source: "content-length" });
+  }
+  // A stub with no stream and no text() is read with its own json(), as
+  // _readJson reads one.
+  if ((!r?.body || typeof r.body.getReader !== "function") && typeof r?.text !== "function") return r.json();
+  if (!r.body || typeof r.body.getReader !== "function") {
+    const text = String(await r.text());
+    const size = Buffer.byteLength(text, "utf8");
+    if (size > cap) throw new ResponseTooLargeError(size, cap, { slug: "response body", source: "body" });
+    return JSON.parse(text);
+  }
+  const reader = r.body.getReader();
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > cap) {
+      try { drop(reader.cancel()); } catch { /* already gone */ }
+      throw new ResponseTooLargeError(received, cap, { slug: "response body", source: "stream" });
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+/** The wait (ms) a shed 503 asks for, or null when `r` is not one. Its body
+ *  is read under `maxBytes` (boundedJsonOf); one past it is not retried. */
+async function shedRetryWaitMs(r, maxWaitMs = DISCOVERY_MAX_WAIT_MS, maxBytes = DEFAULT_MAX_RESPONSE_BYTES) {
   if (!r || r.status !== 503) return null;
   const header = r.headers && typeof r.headers.get === "function" ? r.headers.get("retry-after") : null;
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await boundedJsonOf(typeof r.clone === "function" ? r.clone() : r, maxBytes);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -149,6 +195,22 @@ const EVM_ADDR = /^0x[0-9a-fA-F]{40}$/;
 export const WALLET_HINT_HEADER = "X-Agent402-Wallet";
 /** The request header that proves the named wallet: `<unix seconds>.<signature>`. */
 export const WALLET_PROOF_HEADER = "X-Agent402-Wallet-Proof";
+/** The request header a paid call names its wallet's network in (a chain name
+ *  or a CAIP-2 id), so a server that tailors its 402 leads with that network's
+ *  accepts. A preference only: it names no wallet and changes no price. */
+export const NETWORK_HINT_HEADER = "X-Agent402-Network";
+// Where withNetworkPreference records the preference on the client it wraps,
+// so a client built over that x402Client sends the first one as the hint.
+const NETWORK_PREFERENCE = Symbol.for("agent402.networkPreference");
+/** The hint value for a chain name or CAIP-2 id: a known chain name as its
+ *  lowercase name, anything else as given; null when it is empty, longer than
+ *  80 characters or holds a character outside letters, digits, `:`, `-`, `_`. */
+export function networkHintValue(network) {
+  if (typeof network !== "string") return null;
+  const t = network.trim();
+  if (!t || t.length > 80 || !/^[A-Za-z0-9:_-]+$/.test(t)) return null;
+  return Object.prototype.hasOwnProperty.call(NETWORK_CAIP2, t.toLowerCase()) ? t.toLowerCase() : t;
+}
 /**
  * The text the wallet signs (EIP-191 personal_sign) for a proof: the server's
  * host name, the route as METHOD and path, the wallet in lowercase and the
@@ -310,7 +372,7 @@ export class Agent402 {
    *        deposit in Circle Gateway; `networks` (chain names, as withNetworkPreference takes)
    *        limits which chains' batched accepts it signs (default: any EVM chain offered). Off
    *        by default. A 402 with no batched accept falls back to `fetch` or `creditsKey`.
-   * @param {number|null} [opts.maxResponseBytes=33554432]
+   * @param {number|null} [opts.maxResponseBytes=100663296]
    *        Hard ceiling on a response body, enforced BEFORE it is parsed. null disables it.
    * @param {{id: string, validate: function, timeoutMs?: number}|null} [opts.outputValidator=null]
    *        A delivery contract the buyer owns. `id` is a stable name for the
@@ -334,7 +396,7 @@ export class Agent402 {
     maxPerCallUsd = undefined, dailyLimitUsd = null, maxPerHostUsd = null, maxTotalUsd = null, creditsKey = null, x402Client = null, mppClient = null, payNetworks = null,
     maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES, outputValidator = null,
     respondAsync = "auto", asyncTimeoutMs = DEFAULT_ASYNC_TIMEOUT_MS, onProgress = null, gateway = null, userAgent = null, retryResets = true,
-    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null } = {}) {
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, walletSigner = null, network = null } = {}) {
     this.userAgent = userAgentOf(userAgent);
     this.respondAsync = respondAsync;
     this.gateway = normalizeGateway(gateway);
@@ -349,6 +411,10 @@ export class Agent402 {
     const canProve = (s) => !!s && typeof s.signMessage === "function" && EVM_ADDR.test(String(s.address || ""));
     this.walletSigner = canProve(walletSigner) ? walletSigner : (canProve(this.gateway?.signer) ? this.gateway.signer : null);
     this.walletAddress = this.walletSigner ? String(this.walletSigner.address) : null;
+    // The network the wallet pays on, named on paid calls (X-Agent402-Network):
+    // `network`, else the first network withNetworkPreference set on the
+    // x402Client. Never sent on a free read.
+    this.networkHint = networkHintValue(network ?? (Array.isArray(x402Client?.[NETWORK_PREFERENCE]) ? x402Client[NETWORK_PREFERENCE][0] : null));
     this.asyncTimeoutMs = numOrNull(asyncTimeoutMs) ?? DEFAULT_ASYNC_TIMEOUT_MS;
     this.onProgress = typeof onProgress === "function" ? onProgress : null;
     this.creditsKey = typeof creditsKey === "string" && /^a402_[A-Za-z0-9_-]{32,64}$/.test(creditsKey) ? creditsKey : null;
@@ -588,6 +654,62 @@ export class Agent402 {
   }
 
   /**
+   * Read a body's bytes under the same ceiling as _readJson: the declared
+   * content-length first, then the stream as it arrives.
+   */
+  async _readBytes(r, { maxBytes, slug, paid = false } = {}) {
+    const cap = maxBytes === undefined ? this.maxResponseBytes : (maxBytes === null ? null : numOrNull(maxBytes));
+    const whole = async () => {
+      if (typeof r.arrayBuffer === "function") return Buffer.from(await r.arrayBuffer());
+      return Buffer.from(String(await r.text()), "utf8");
+    };
+    if (cap == null) return whole();
+    const declared = Number(r.headers?.get?.("content-length"));
+    if (Number.isFinite(declared) && declared > cap) {
+      throw new ResponseTooLargeError(declared, cap, { slug, paid, source: "content-length" });
+    }
+    if (!r.body || typeof r.body.getReader !== "function") {
+      const buf = await whole();
+      if (buf.length > cap) throw new ResponseTooLargeError(buf.length, cap, { slug, paid, source: "body" });
+      return buf;
+    }
+    const reader = r.body.getReader();
+    const chunks = [];
+    let received = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.length;
+      if (received > cap) {
+        try { await reader.cancel(); } catch { /* already gone */ }
+        throw new ResponseTooLargeError(received, cap, { slug, paid, source: "stream" });
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+  }
+
+  /**
+   * Read a delivered answer: a JSON body (or one with no content type, as
+   * before) is parsed and returned as it always was; any other body (an
+   * image, audio, a zip, a CSV) is returned as a BinaryAnswer holding its
+   * bytes and content type, so a paid binary answer is never lost to a
+   * JSON parse after the payment settled.
+   */
+  async _readAnswer(r, { maxBytes, slug, paid = false } = {}) {
+    const contentType = String(r?.headers?.get?.("content-type") || "");
+    if (!isNonJsonContentType(contentType)) return this._readJson(r, { maxBytes, slug, paid });
+    const bytes = await this._readBytes(r, { maxBytes, slug, paid });
+    // A textual answer that is JSON (a server or a test double that labels
+    // JSON as text/plain) is the parsed value, exactly as before bytes were
+    // kept; only a body JSON cannot read becomes a BinaryAnswer.
+    if (TEXTUAL_TYPE.test(contentType.split(";")[0].trim())) {
+      try { return JSON.parse(Buffer.from(bytes).toString("utf8")); } catch { /* not JSON: kept as text below */ }
+    }
+    return new BinaryAnswer({ contentType, bytes, headers: r.headers });
+  }
+
+  /**
    * GET a discovery surface, retrying a shed 503 (see DISCOVERY_ATTEMPTS).
    * Returns the response once it is 2xx; otherwise throws an Error naming the
    * operation, the surface and the last status, with `.status`, `.surface`
@@ -601,7 +723,7 @@ export class Agent402 {
       r = await this.f(`${this.baseUrl}${path}`);
       if (r.ok) return r;
       if (attempts >= DISCOVERY_ATTEMPTS) break;
-      const wait = await shedRetryWaitMs(r);
+      const wait = await shedRetryWaitMs(r, DISCOVERY_MAX_WAIT_MS, this.maxResponseBytes);
       if (wait == null) break;
       await this._sleep(wait);
     }
@@ -616,7 +738,7 @@ export class Agent402 {
   async _loadCatalog() {
     if (this._catalog) return this._catalog;
     const r = await this._discoveryGet("could not load catalog", "/api/pricing");
-    const j = await r.json();
+    const j = await boundedJsonOf(r, this.maxResponseBytes);
     const m = new Map();
     for (const e of j.endpoints || []) m.set(e.slug, { method: e.method, path: e.path, computePayable: e.computePayable, price: e.price, quoted: e.quoted === true || Boolean(e.pricedByModel), async: e.async && typeof e.async === "object" ? e.async : null });
     this._catalog = m;
@@ -626,7 +748,7 @@ export class Agent402 {
   /** Resolve a task description to the best-matching tools (route, price, schema, example). */
   async find(task, { k = 5 } = {}) {
     const r = await this._discoveryGet("find", `/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-    return (await r.json()).results || [];
+    return (await boundedJsonOf(r, this.maxResponseBytes)).results || [];
   }
 
   /**
@@ -655,7 +777,7 @@ export class Agent402 {
     const qs = new URLSearchParams({ q: task == null ? "" : String(task), k: String(kParam), include: includeParam });
     if (network) qs.set("network", String(network));
     const r = await this._discoveryGet("route", `/api/route?${qs.toString()}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /**
@@ -668,7 +790,7 @@ export class Agent402 {
    */
   async findWorkflows(task, { k = 2 } = {}) {
     const r = await this._discoveryGet("findWorkflows", `/api/find?q=${encodeURIComponent(task)}&k=${k}`);
-    return (await r.json()).packs || [];
+    return (await boundedJsonOf(r, this.maxResponseBytes)).packs || [];
   }
 
   /**
@@ -679,7 +801,7 @@ export class Agent402 {
   async getWorkflowPrompt(slug, args = {}) {
     const qs = new URLSearchParams(Object.entries(args).map(([k, v]) => [k, String(v)])).toString();
     const r = await this._discoveryGet(`getWorkflowPrompt("${slug}")`, `/api/skill-packs/${encodeURIComponent(slug)}/prompt${qs ? `?${qs}` : ""}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /**
@@ -700,7 +822,7 @@ export class Agent402 {
     const sortParam = sort === "calls" ? "calls" : "usd";
     const includeParam = include === "all" ? "all" : "external";
     const r = await this._discoveryGet("topSellers", `/api/leaderboard?top=${top}&sort=${sortParam}&include=${includeParam}`);
-    const snap = await r.json();
+    const snap = await boundedJsonOf(r, this.maxResponseBytes);
     return {
       window: snap.windowLabel || snap.windowServed || "24h",
       asOf: snap.asOf,
@@ -742,7 +864,7 @@ export class Agent402 {
       body: JSON.stringify({ walletAddress }),
     });
     if (!r.ok) throw new Error(`builder code registration failed: HTTP ${r.status}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   /** Solve a proof-of-work challenge object (from a 402 body) into an
@@ -762,7 +884,9 @@ export class Agent402 {
 
   /**
    * Call a tool by slug; pays automatically (PoW for free tools, x402 for
-   * wallet-only) and returns the parsed JSON result.
+   * wallet-only) and returns the parsed JSON result; an answer that is not
+   * JSON (an image, audio, a zip, a CSV) comes back as a BinaryAnswer
+   * ({ binary: true, contentType, bytes, size, headers, text? }).
    *
    * `maxUsd` allows this one call to pay up to that amount: it replaces the
    * per-call cap for the call (a dailyLimitUsd or maxPerHostUsd you set
@@ -825,6 +949,7 @@ export class Agent402 {
       // send, whose signed retry resends them). A signer that cannot sign
       // sends neither.
       if (this.walletSigner && (paid || tool.computePayable === false)) Object.assign(headers, await this._walletProofHeaders(tool));
+      if (this.networkHint && (paid || tool.computePayable === false)) headers[NETWORK_HINT_HEADER] = this.networkHint;
       const { url, init: request } = requestOf(this.baseUrl, tool, params);
       if (request.headers) Object.assign(headers, request.headers);
       // A request that can carry a payment never follows a redirect: followed,
@@ -927,14 +1052,14 @@ export class Agent402 {
             // The same signed payment is sent ONCE more (the seller runs it at
             // no further charge); its amount counts once, as settled spend,
             // whether or not that resend is served.
-            let charged = await settledFirstFailureOf(r);
+            let charged = await settledFirstFailureOf(r, this.maxResponseBytes);
             if (charged) {
               const header = guarded ? paymentHeaderOf(ctx.lastPayload) : null;
               let resent = false;
               if (header) {
                 resent = true;
                 r = await collect(await paidSend({ ...asyncHeaders, ...header }));
-                if (!r.ok) charged = (await settledFirstFailureOf(r)) || charged;
+                if (!r.ok) charged = (await settledFirstFailureOf(r, this.maxResponseBytes)) || charged;
               }
               this._spendHold(reservation, null, { settleLast: true });
               settled = true;
@@ -1008,11 +1133,11 @@ export class Agent402 {
           const r = await collect(await paidSend({ Authorization: `Bearer ${this.creditsKey}`, ...asyncHeaders }));
           if (r.status === 402) {
             answered = true;
-            const body = await r.json().catch(() => ({}));
+            const body = await boundedJsonOf(r, this.maxResponseBytes).catch(() => ({}));
             throw this._fail(slug, r, `call "${slug}" refused by credits: ${body.error || "payment required"}${body.balanceUsd != null ? ` (balance $${body.balanceUsd})` : ""} ${body.topup ? ` - top up at ${body.topup}` : body.topupNote ? ` - ${body.topupNote}` : ""}`);
           }
           if (!r.ok) {
-            answered = r.status < 500 || (await notChargedOf(r));
+            answered = r.status < 500 || (await notChargedOf(r, this.maxResponseBytes));
             throw this._fail(slug, r, await this._failureDetail(slug, r));
           }
           this._spendSettle(reservation);
@@ -1154,14 +1279,14 @@ export class Agent402 {
   /** Read a delivered answer (bounded), check it against the contract, and
    *  only then admit it to the cache. */
   async _deliverResponse(slug, response, cacheKey, cache, validator, { maxResponseBytes, paid } = {}) {
-    const body = await this._readJson(response, { maxBytes: maxResponseBytes, slug, paid });
+    const body = await this._readAnswer(response, { maxBytes: maxResponseBytes, slug, paid });
     await this._assertOutput(slug, body, validator, { paid, cacheHit: false });
     return this._store(cacheKey, body, cache);
   }
 
   async _powChallenge(slug) {
     const r = await this._discoveryGet(`proof-of-work challenge for "${slug}"`, `/api/pow/challenge?slug=${encodeURIComponent(slug)}`);
-    return r.json();
+    return boundedJsonOf(r, this.maxResponseBytes);
   }
 
   _store(key, val, cache) { if (this._cache && cache) this._cache.set(key, val); return val; }
@@ -1292,7 +1417,7 @@ export class Agent402 {
    *  cut the detail at 2,000 characters and 0.8.5 said so when it cut, and
    *  the same review measured a 2,517-character seller error reaching the
    *  model without its end (2026-09-16). The body is already bounded before
-   *  it is parsed (maxResponseBytes, 32 MB default), so a second cut here
+   *  it is parsed (maxResponseBytes, 96 MB default), so a second cut here
    *  protected nothing and lost the part of the message an agent needs to
    *  act on. A body that is not JSON contributes nothing but its status. */
   /** A refusal a caller can branch on: `status` (the HTTP status), `slug` and
@@ -1306,7 +1431,7 @@ export class Agent402 {
   async _failureDetail(slug, r, when = "") {
     let detail = "";
     try {
-      const body = await r.json();
+      const body = await boundedJsonOf(r, this.maxResponseBytes);
       // A refused payment that says what went wrong carries that sentence in
       // `detail` (an RFC 9457 problem) or `hint` (an x402 refusal), with no
       // `error`; a seller's plain error keeps its place first.
@@ -1574,19 +1699,19 @@ const NO_GATEWAY_ACCEPT = Symbol("no-gateway-accept");
  *  from a copy, so the answer's own body is still there for its message. */
 /** True when a failed answer says in its body that nothing was charged
  *  (charged: false). Read from a copy. */
-async function notChargedOf(r) {
+async function notChargedOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
     if (!copy) return false;
-    const body = await copy.json();
+    const body = await boundedJsonOf(copy, cap);
     return !!body && typeof body === "object" && body.charged === false;
   } catch { return false; }
 }
-async function settledFirstFailureOf(r) {
+async function settledFirstFailureOf(r, cap = DEFAULT_MAX_RESPONSE_BYTES) {
   try {
     const copy = typeof r?.clone === "function" ? r.clone() : null;
     if (!copy) return null;
-    const body = await copy.json();
+    const body = await boundedJsonOf(copy, cap);
     return body && typeof body === "object" && body.charged === true && body.retry === "same-payment" ? body : null;
   } catch { return null; }
 }
@@ -1605,8 +1730,53 @@ function chargedFailure(slug, r, body, detail, { resent = false } = {}) {
   });
 }
 
+/** True for a content type that names a body other than JSON. No content
+ *  type at all stays on the JSON path, as it always was. */
+export function isNonJsonContentType(contentType) {
+  const type = String(contentType || "").split(";")[0].trim().toLowerCase();
+  if (!type) return false;
+  return !(type === "application/json" || type.endsWith("+json") || type === "text/json");
+}
+
+const TEXTUAL_TYPE = /^(text\/|application\/(xml|javascript|x-ndjson|yaml|x-yaml)\b|[^;]*\+xml\b)/i;
+
+/**
+ * An answer whose body is not JSON (an image, audio, a zip, a CSV), as
+ * call() returns it: `contentType` (without parameters), `bytes` (a Buffer,
+ * a Uint8Array), `size`, `headers` (lower-cased names) and, for a textual
+ * type, `text` (the body decoded as UTF-8). `binary` is always true, so
+ * `if (out.binary)` tells it from a parsed JSON answer.
+ */
+export class BinaryAnswer {
+  constructor({ contentType, bytes, headers } = {}) {
+    const full = String(contentType || "application/octet-stream");
+    this.binary = true;
+    this.contentType = full.split(";")[0].trim().toLowerCase() || "application/octet-stream";
+    this.bytes = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+    this.size = this.bytes.length;
+    const kept = {};
+    if (headers && typeof headers.forEach === "function") headers.forEach((v, k) => { kept[String(k).toLowerCase()] = String(v); });
+    else if (headers && typeof headers === "object") for (const [k, v] of Object.entries(headers)) kept[String(k).toLowerCase()] = String(v);
+    this.headers = kept;
+    if (TEXTUAL_TYPE.test(this.contentType)) this.text = this.bytes.toString("utf8");
+  }
+
+  /** The bytes as base64 (to embed in JSON or a data: URL). */
+  toBase64() { return this.bytes.toString("base64"); }
+
+  /** JSON.stringify gives the same envelope a job's binary answer carries:
+   *  { contentType, encoding: "base64", data, size }, or { contentType, text }
+   *  for a textual type, so a framework that stringifies a tool's output
+   *  never prints a byte array. */
+  toJSON() {
+    return this.text !== undefined
+      ? { contentType: this.contentType, text: this.text }
+      : { contentType: this.contentType, encoding: "base64", data: this.toBase64(), size: this.size };
+  }
+}
+
 async function readJsonQuietly(r) {
-  try { return await (typeof r?.clone === "function" ? r.clone() : r).json(); } catch { return null; }
+  try { return await boundedJsonOf(typeof r?.clone === "function" ? r.clone() : r); } catch { return null; }
 }
 
 function normalizeGateway(value) {
@@ -1731,7 +1901,7 @@ async function challengeEnvelope(res) {
   const fromHeader = decodeChallengeHeader(res?.headers?.get?.("payment-required"));
   if (fromHeader) return fromHeader;
   let body = null;
-  try { body = await res.json(); } catch { body = null; }
+  try { body = await boundedJsonOf(res); } catch { body = null; }
   return acceptsOf(body) ? body : null;
 }
 
@@ -1879,6 +2049,7 @@ export function withNetworkPreference(client, networks) {
   // Every id each preference names, in preference order, once each.
   const prefs = [...new Set((networks || []).flatMap((n) => networkIdsOf(n)))];
   if (!prefs.length) return client;
+  try { client[NETWORK_PREFERENCE] = (networks || []).map(String); } catch { /* a frozen client sends no hint */ }
   const orig = client.createPaymentPayload.bind(client);
   client.createPaymentPayload = (paymentRequired) => {
     const list = Array.isArray(paymentRequired?.accepts) ? paymentRequired.accepts : [];

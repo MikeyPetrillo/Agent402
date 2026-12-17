@@ -113,9 +113,9 @@ try {
 // list, or name none at all. The wiki is static markdown, so every page of it is read.
 {
   const { readFileSync, readdirSync } = await import("node:fs");
-  const TYPED = /USDC\.e[\s,)(]{1,4}(?:(?:or|and|then)\s+)?\(?PathUSD|USDC\.e\/PathUSD|PathUSD[\s,)(]{1,4}(?:(?:or|and)\s+)?\(?USDC\.e|USDC\.e first, then PathUSD/;
+  const TYPED = /USDC\.e[\s,)(]{1,4}(?:(?:or|and|then)\s+)?\(?[Pp]athUSD|USDC\.e\/[Pp]athUSD|[Pp]athUSD[\s,)(]{1,4}(?:(?:or|and)\s+)?\(?USDC\.e|USDC\.e first, then [Pp]athUSD/; // either spelling (Tempo writes pathUSD)
   // Control: the forms the wiki used to carry are each caught.
-  for (const t of ["hold USDC.e or PathUSD on Tempo", "| USDC.e, PathUSD |", "you need USDC.e (or PathUSD) on", "offers USDC.e first, then PathUSD", "USDC.e/PathUSD"]) await ok(TYPED.test(t), `control: the guard catches ${JSON.stringify(t)}`);
+  for (const t of ["hold USDC.e or PathUSD on Tempo", "| USDC.e, PathUSD |", "you need USDC.e (or PathUSD) on", "offers USDC.e first, then PathUSD", "USDC.e/PathUSD", "hold USDC.e or pathUSD on Tempo"]) await ok(TYPED.test(t), `control: the guard catches ${JSON.stringify(t)}`);
   const wiki = readdirSync(new URL("../wiki/", import.meta.url)).filter((f) => f.endsWith(".md")).map((f) => `wiki/${f}`);
   await ok(wiki.length > 10, `the wiki is read (${wiki.length} pages)`);
   for (const f of ["src/mcp-http.js", "src/agentcore-page.js", "src/learn.js", "src/skill-md.js", "src/agentic-finance.js", "README.md", ...wiki]) {

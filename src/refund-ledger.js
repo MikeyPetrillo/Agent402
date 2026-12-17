@@ -195,6 +195,13 @@ const reopenHeld = db.prepare(`
   WHERE evidence = @evidence AND status = 'void' AND note = @held
 `);
 const renoteVoid = db.prepare("UPDATE refunds SET note = @to WHERE evidence = @evidence AND status = 'void' AND note = @from");
+// A served debt's void row (a push claim held and then served) whose answer
+// turned out partial: the part not delivered is owed under the same evidence,
+// once, while the note still reads the served void's (owePartOfVoid).
+const owePartOfVoidRow = db.prepare(`
+  UPDATE refunds SET status = 'owed', resolvedAt = NULL, priceUsd = @priceUsd, httpStatus = 200, hangupReason = NULL, note = @note
+  WHERE evidence = @evidence AND status = 'void' AND note = @from
+`);
 const selectByStatus = db.prepare("SELECT * FROM refunds WHERE status = ? ORDER BY id DESC LIMIT ?");
 const selectAll = db.prepare("SELECT * FROM refunds ORDER BY id DESC LIMIT ?");
 const resolveRow = db.prepare(`
@@ -413,6 +420,13 @@ const OWED_CHANGES = {
            WHERE evidence = $1 AND status = 'void' AND note = $2 RETURNING *),
          m AS (UPDATE ${T("refund_marks")} SET state = 'owed' WHERE evidence = $1 AND state = 'void'
                AND (EXISTS (SELECT 1 FROM r) OR EXISTS (SELECT 1 FROM ${T("refunds")} x WHERE x.evidence = $1 AND x.status = 'owed')))
+         SELECT * FROM r`,
+  // A served void row whose answer was partial (owePartOfVoid): the part not
+  // delivered is owed, and so is the row's mark, so a send can claim it.
+  owePart: () => `WITH r AS (
+           UPDATE ${T("refunds")} SET status = 'owed', resolved_at = NULL, price_usd = $3, http_status = 200, hangup_reason = NULL, note = $4, updated_at = ${PG_NOW_MS}
+           WHERE evidence = $1 AND status = 'void' AND note = $2 RETURNING *),
+         m AS (UPDATE ${T("refund_marks")} SET state = 'owed' WHERE evidence IN (SELECT evidence FROM r))
          SELECT * FROM r`,
   // A held claim that was served: its note says so, so reopen never matches it.
   renoteVoid: () => `UPDATE ${T("refunds")} SET note = $3, updated_at = ${PG_NOW_MS} WHERE evidence = $1 AND status = 'void' AND note = $2 RETURNING *`,
@@ -1269,6 +1283,23 @@ export function renoteVoidRefund(evidence, from, to) {
   if (!ev || !from || !to) return refuse();
   if (USE_PG) return owedChange("renote-void", "renoteVoid", [ev, from, noNul(String(to).slice(0, 200))]);
   try { return renoteVoid.run({ evidence: ev, from, to: String(to).slice(0, 200) }).changes > 0; } catch { return false; }
+}
+
+/** A second debt on a transaction whose row was voided because its call was
+ *  served: the answer it served was partial (a stream this server's own time
+ *  limit cut, src/stream-cap-cut.js), so `priceUsd`, the part not delivered,
+ *  is owed. The row is the one the transaction already has (its evidence is
+ *  unique): while it is still void with exactly the note `from`, it is owed
+ *  again at `priceUsd` with `note`, once (its note no longer matches). Never
+ *  touches an owed, sending or paid row: an owed one already repays the whole
+ *  charge, a sent one sent it. True when it did; database mode: a Promise. */
+export function owePartOfVoid(evidence, { from, priceUsd, note } = {}) {
+  const ev = evidenceKey(String(evidence || ""));
+  const usd = usd6(Number(priceUsd));
+  if (!ev || typeof from !== "string" || !from || !(usd >= 0.000001) || typeof note !== "string" || !note.trim()) return refuse();
+  const n = noNul(note.trim().slice(0, 200));
+  if (USE_PG) return owedChange("owe-part-of-void", "owePart", [ev, from, usd, n]);
+  try { return owePartOfVoidRow.run({ evidence: ev, from, priceUsd: usd, note: n }).changes > 0; } catch { return false; }
 }
 
 /** Rewrite an OWED row's note from `from` to `to`, exactly once: the row

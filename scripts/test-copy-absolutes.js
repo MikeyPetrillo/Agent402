@@ -578,21 +578,20 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   delete process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD;
   const live = mod.routingProofSentence();
   ok(/proven on-chain settlement/.test(live), "the sentence still leads with the proof requirement");
-  ok(/one exception/.test(live) && /\$0\.05 a call on Base/.test(live) && /\$0\.01 a call on Solana/.test(live),
-     "with the tier on its live default the sentence NAMES the exception and each chain's ceiling");
-  ok(/at most \$0\.25 a day per seller, \$5\.00 a day in all/.test(live), "...and Base's per-seller and lane-wide daily caps beside Base's figure");
-  // README cannot call the function, so its typed figures are pinned to the defaults here.
+  ok(/one exception/.test(live) && /on Base and Solana/.test(live),
+     "with the tier on its live default the sentence NAMES the exception and the chains it runs on");
+  ok(!/\$\d/.test(live) && !/a day per seller|a day in all/.test(live),
+     "...and never the figures that bound it: public text says the tier is bounded, not its recipe");
+  // README cannot call the function: its seller line says the same, with no figure.
   {
-    const { BASE_UNPROVEN_DEFAULT_USD, BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD, BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD } = await import("../src/base-unproven.js");
-    const { svmUnprovenAllowanceAtomic } = await import("../src/solana-buyer.js");
-    const { usdFigure: fig } = await import("../src/price-usd.js");
     const readme = (read("README.md") || "").replace(/\n> ?/g, " ").replace(/\s+/g, " ");
-    ok(readme.includes(`calls priced at ${fig(BASE_UNPROVEN_DEFAULT_USD)} or less on Base (up to ${fig(BASE_UNPROVEN_SELLER_DAILY_DEFAULT_USD)} a day per seller and ${fig(BASE_UNPROVEN_LANE_DAILY_DEFAULT_USD)} a day in all) or ${fig(Number(svmUnprovenAllowanceAtomic()) / 1e6)} or less on Solana`),
-       "README's seller line quotes the shipped unproven ceilings, the per-seller daily cap and the lane total, each in usdFigure's format");
+    const line = (readme.match(/\*\*Selling an x402 API\?\*\*.*?buyer's receipt\./) || [""])[0];
+    ok(/marked unproven on the buyer's receipt/.test(line) && !/\$\d/.test(line),
+       "README's seller line names the unproven tier and quotes none of its ceilings or caps");
   }
-  ok(/after every proven candidate/.test(live) && /flagged unproven/.test(live),
-     "...and says the two things that make the exception bounded: ordering and the receipt flag");
-  ok(/on Base/.test(live) && /on Solana/.test(live), "both chains' tiers are named while both are on");
+  ok(/small per-call ceiling/.test(live) && /flagged unproven/.test(live) && !/after every proven|proven (?:candidates?|sellers?) first/.test(live),
+     "...and says the two things that make the exception bounded, the ceiling and the receipt flag, never the router's order");
+  ok(/\bBase\b/.test(live) && /\bSolana\b/.test(live), "both chains' tiers are named while both are on");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "off";
   ok(/on Base/.test(mod.routingProofSentence()) && !/on Solana/.test(mod.routingProofSentence()), "switching one chain's tier off drops only that chain from the sentence");
@@ -601,18 +600,12 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ok(!/exception/.test(off), "switch the tier off and the absolute comes back on its own, rather than being stale in the other direction");
 
   process.env.SOR_SVM_UNPROVEN_MAX_USD = "0.25";
-  ok(/\$0\.25/.test(mod.routingProofSentence()), "the ceiling is read from the env the router reads, not typed");
+  ok(/on Solana/.test(mod.routingProofSentence()) && !/\$0\.25/.test(mod.routingProofSentence()), "the tier's state is read from the env the router reads, and its ceiling is never printed");
   delete process.env.SOR_SVM_UNPROVEN_MAX_USD;
   process.env.SOR_BASE_UNPROVEN_MAX_USD = "0.03";
-  ok(/\$0\.03 a call on Base/.test(mod.routingProofSentence()), "the Base ceiling is read from its own env too");
-  process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD = "0.4";
-  ok(/at most \$0\.40 a day per seller/.test(mod.routingProofSentence()), "the per-seller daily cap is read from its env");
-  process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD = "off";
-  ok(!/a day per seller/.test(mod.routingProofSentence()), "switched off, the daily cap is not claimed");
+  ok(/on Base/.test(mod.routingProofSentence()) && !/\$0\.03/.test(mod.routingProofSentence()), "the Base tier is read from its own env too, its ceiling unprinted");
   process.env.SOR_BASE_UNPROVEN_DAILY_USD = "12";
-  ok(/\$12\.00 a day in all/.test(mod.routingProofSentence()), "the lane-wide daily cap is read from its env");
-  process.env.SOR_BASE_UNPROVEN_DAILY_USD = "off";
-  ok(!/a day in all/.test(mod.routingProofSentence()), "switched off, the lane-wide cap is not claimed");
+  ok(!/\$12/.test(mod.routingProofSentence()), "a lane-wide daily cap set in its env is never printed");
   delete process.env.SOR_BASE_UNPROVEN_DAILY_USD;
   delete process.env.SOR_BASE_UNPROVEN_SELLER_DAILY_USD;
 
@@ -856,7 +849,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ];
   const MUST_PASS = [
     "On Base we route ONLY to sellers with proven settled volume",
-    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet is tried only after every proven candidate.",
+    "Sellers are routable on proven on-chain settlement, with one exception: a Solana seller with no settlement history yet can also be paid, under a small per-call ceiling.",
     "no LLM in the serving path of the utility tools - the same input always yields the same output",
     "The deterministic tools run no model in their serving path",
     "the leaderboard ranks sellers by settlements actually observed on chain",
@@ -1001,7 +994,8 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/async-jobs.js", [2, "the job notice scoped to x402 with the settle-first sentence, and the unfinished-run summary, which says a paid and settled call is recorded as owed and only otherwise that nothing was charged"]],
     ["src/cdn-sync-window.js", [1, "a refusal before every gate that carries the push exception itself"]],
     ["src/paid-answer-contract.js", [1, `${POLICY}: the answer contract's rule names each rail (x402 scoped to a stablecoin), the Tempo push exception (and Lightning's while it is on) and the settle-first sentence`]],
-    ["src/challenge-life.js", [1, "a card or Tempo pull challenge refused before the run: nothing ran"]],
+    ["src/challenge-life.js", [2, "a card or Tempo pull challenge, or a Tempo pull transaction, refused before the run: nothing ran"]],
+    ["src/rail-validity.js", [1, "a Solana or Algorand payment that expires before its run and settlement, refused before the run: nothing ran"]],
     ["src/avm-validity.js", [1, "an Algorand payment refused before the run for its validity window"]],
     ["src/evm-validity.js", [1, "an EVM authorization refused before the run for its validity window"]],
     ["src/inflight-cover.js", [6, "the cover admission's refusals before the handler (src/inflight-cover.js), for payments taken after the handler"]],
@@ -1047,7 +1041,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     ["src/x402-buyer.js", [3, LOG]],
     ["src/tools/weather-kit.js", [1, LOG]],
     ["src/tools/attest-kit.js", [2, POLICY_AND_SUMMARY]],
-    ["src/tools/cdp-kit.js", [1, "SQL_WALK_CHARGE, the walk's billing rule in its description, with the Tempo exception"]],
+    ["src/tools/cdp-kit.js", [2, "SQL_WALK_CHARGE, the walk's billing rule in its description, and SQL_V2_TYPE_READ, the v2 routes' unread-column-types refusal rule in theirs, each with the Tempo push exception (and Lightning's while a Lightning wire is on)"]],
     ["src/tools/dub-kit.js", [1, POLICY]],
     ["src/tools/image-gen-kit.js", [2, POLICY]],
     ["src/tools/llm-images-fast-kit.js", [6, POLICY]],
@@ -1064,7 +1058,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/avm-validity.js": "edaedc34a4d5",
     "src/cdn-sync-window.js": "3a140c7b17d4",
     "src/paid-answer-contract.js": "b764004046f0",
-    "src/challenge-life.js": "49662e5b39dd",
+    "src/challenge-life.js": "6ccbfa3f2e1a",
     "src/conformance.js": "16f4212b1d19",
     "src/credits-account.js": "6d9e5be31612",
     "src/credits.js": "28c9ea17a39c",
@@ -1077,7 +1071,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/hangup-settlement.js": "39b7a8f9bd39",
     "src/idempotency.js": "aae111b2e1fc",
     "src/inflight-cover.js": "757b7352f77d",
-    "src/ledger-catalog.js": "ad7b15abca2d",
+    "src/ledger-catalog.js": "909cec093d07",
     "src/mcp-http.js": "84c9e4cd1409",
     "src/mcp-oauth.js": "d6e99eb92b8e",
     "src/mcp-tasks.js": "b47407f605f5",
@@ -1093,26 +1087,27 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/plan-sketch.js": "4cadea04b304",
     "src/prepayment-refusal.js": "160294f17ecd",
     "src/push-refusal-body.js": "8063db9fb6ca",
-    "src/referral-gate.js": "0ece5181eede",
+    "src/referral-gate.js": "a1df79aa7a15",
     "src/refund-lookup.js": "af094b08a40a",
     "src/returning-wallet.js": "608dd5b31b28",
     "src/sanctions-screen.js": "b85694d37ee4",
     "src/search-landings.js": "1f5673d60270",
     "src/server.js": "78a9651a38cf",
     "src/settle-compliance.js": "681d7db3bda8",
-    "src/settlement-footnote.js": "ea911a42a05a",
+    "src/settlement-footnote.js": "96b8bfcfbd81",
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
     "src/svm-facilitator-split.js": "3afac15f3c3a",
     "src/svm-funding-refusal.js": "c00679c3beff",
+    "src/rail-validity.js": "81e605cfdaed",
     "src/svm-layout-refusal.js": "3b7cebfee586",
     "src/tempo-buyer.js": "1407c610e202",
     "src/tools/attest-kit.js": "243d4273ba49",
-    "src/tools/cdp-kit.js": "1f443f83824d",
+    "src/tools/cdp-kit.js": "d76645ba3223",
     "src/tools/decide-kit.js": "c75892754664",
     "src/tools/dub-kit.js": "1dd69d7461ab",
     "src/tools/image-gen-kit.js": "32918e4812a3",
-    "src/tools/llm-gateway-kit.js": "71fef294fd20",
-    "src/tools/llm-images-fast-kit.js": "28e50891d34d",
+    "src/tools/llm-gateway-kit.js": "4f2cab7c70bc",
+    "src/tools/llm-images-fast-kit.js": "162a3bb260e0",
     "src/tools/price-webhook-kit.js": "55e2ba78b2cf",
     "src/tools/redact-chat-kit.js": "87fae8e1a36b",
     "src/tools/search.js": "aa3228d46d93",
@@ -1169,7 +1164,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
   ok(wrong.length === 0, `no served module types a "not charged" claim outside the kept list${wrong.length ? ` - ${wrong.join(" || ")}` : ""}`);
   // The sentence is printed where it is true: the direct dispatchers mark a
   // route call, every in-process executor marks its step.
-  ok(/runAsRouteCall\(\(\) => tool\.handler\(input, req\)\)/.test(serverSource() || "") && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
+  ok(/const runHandler = \(\) => withRunWindowCeiling\(req, \(\) => tool\.handler\(input, req\)\);/.test(serverSource() || "") && (serverSource().match(/runAsRouteCall\(runRoute\)/g) || []).length === 2 && /runAsRouteCall\(\(\) => entry\.def\.handler\(params, callReq\)\)/.test(read("src/mcp-http.js") || ""),
      "the HTTP tool route and the hosted connector run the handler as a route call");
   const steps = [["src/tools/decide-kit.js", /runAsStep\(\(\) => Promise\.resolve\(def\.handler\(toolParams\)\)\)/], ["src/tools/decide-kit.js", /runAsStep\(\(\) => router\.handler\(/], ["src/tools/route-execute.js", /runAsStep\(\(\) => def\.handler\(params\)\)/], ["src/tools/skill-runner.js", /runAsStep\(\(\) => handler\(input\)\)/], ["src/tools/bundle-kit.js", /runAsStep\(\(\) => legTool\(slug\)\.handler\(input, ctx\)\)/]];
   for (const [rel, re] of steps) ok(re.test(read(rel) || ""), `${rel} runs its step marked (${re.source.slice(0, 40)})`);
@@ -1606,7 +1601,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     && /`same-payment` means send the same payment again, and `fresh-authorization` means sign a new one/.test(readme),
     "the client README names the retry verbs and the unconfirmed settlement");
   const wiki = flat(readFileSync(join(root, "wiki/Paying-with-x402.md"), "utf8"));
-  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature; `watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
+  ok(/`same-payment` means send the same payment again after `Retry-After`, with no new signature\.\s*-\s*`watch-transaction` \(the body lists `transactions`\) and `check-wallet` \(it lists none\) mean the settlement is not confirmed/.test(wiki)
     && /`fresh-authorization` means sign a new payment/.test(wiki),
     "the wiki's Paying-with-x402 page names the retry verbs and the unconfirmed settlement");
   // The owed answer (settled-refund-owed) is named wherever the verbs are:

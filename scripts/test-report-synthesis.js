@@ -8,6 +8,7 @@ import { REPORT_TIERS } from "../src/report-tiers.js";
 import { LINKEDIN_WORDS } from "../src/tools/linkedin-article-kit.js";
 import { stoppedForLength, trimToCompleteBlock, completeSynthesis, proseOf, SHORTENED_NOTE, lengthRetryNote, settleWithin, reportChat, reportReasoning, stripLeadingTitle } from "../src/report-synthesis.js";
 import { REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL } from "../src/report-synth-model.js";
+import { setRetiringClockForTest } from "../src/tools/llm-gateway-kit.js";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const resp = (content, finish, cost = 0.01) => ({ choices: [{ message: { content }, finish_reason: finish }], usage: { cost } });
@@ -115,12 +116,15 @@ for (const kit of registryKits) {
   const hadKey = process.env.OPENROUTER_API_KEY;
   process.env.OPENROUTER_API_KEY = "test-key-not-real";
   globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return new Response(JSON.stringify(resp("ok.", "stop")), { status: 200, headers: { "content-type": "application/json" } }); };
+  // gemini-3.6-flash keeps its own efforts only while it is served as itself
+  // (to 2027-01-28, RETIRING_MODELS); the scheduled dates are read a day before it.
+  setRetiringClockForTest(() => Date.parse("2027-01-27T00:00:00Z"));
   try {
     for (const model of [REPORT_SYNTH_MODEL, REPORT_SYNTH_PRIOR_MODEL, "google/gemini-3.1-flash-lite", "google/gemini-3.6-flash"]) {
       await reportChat({ model, messages: [{ role: "user", content: "x" }], max_tokens: 100, reasoning: reportReasoning(model) }, 5_000);
       await reportChat({ model, messages: [{ role: "user", content: "x" }], max_tokens: 100, reasoning: { enabled: false } }, 5_000);
     }
-  } finally { globalThis.fetch = realFetch; if (hadKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = hadKey; }
+  } finally { setRetiringClockForTest(null); globalThis.fetch = realFetch; if (hadKey === undefined) delete process.env.OPENROUTER_API_KEY; else process.env.OPENROUTER_API_KEY = hadKey; }
   const of = (m) => sent.filter((b) => b.model === m).map((b) => JSON.stringify(b.reasoning));
   ok(of(REPORT_SYNTH_MODEL).length === 2 && of(REPORT_SYNTH_MODEL).every((r) => r === JSON.stringify({ effort: "low" })), `the report model (reasoning mandatory) is sent its lowest effort, never enabled:false, both from the helper and from a body that still says enabled:false (${of(REPORT_SYNTH_MODEL).join(" ")})`);
   ok(of("google/gemini-3.6-flash").every((r) => r === JSON.stringify({ effort: "minimal" })), `another mandatory model gets its own lowest effort (${of("google/gemini-3.6-flash").join(" ")})`);

@@ -54,20 +54,45 @@ export function lightningFacts() {
     floor: usdText(lightningMinPriceUsd()),
     minutes: minutes(),
     offer: `One 402 carries one BOLT11 invoice for the route's price in whole sats at the current BTC/USD rate, rounded up, payable for ${minutes()} minutes; each Lightning option on that 402 offers the same invoice. Your wallet pays it and learns the preimage, and the retry presents the preimage as the proof.`,
-    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, routes that spend before their payment settles, long-running or metered routes, or marketplace copies.`,
-    missing: "When an invoice cannot be made in time (the wallet or the BTC/USD rate is unavailable, or the per-minute invoice budget is spent), the 402 goes out without the Lightning option and every other way to pay is unchanged.",
+    where: `Lightning pays this server's own tools priced ${usdText(lightningMinPriceUsd())} or more. It is not offered on identity-bound routes, routes that buy from an outside seller, routes whose effect outlives the answer, long-running routes, routes metered by how much each request uses, or marketplace copies.`,
+    missing: "When an invoice cannot be issued for a request, its 402 carries every other way to pay, unchanged.",
     final: "A Lightning payment is final before the tool runs: each invoice pays for one run, and a proof sent again is refused.",
     payer: "Lightning names no payer: the receipt names the payment hash and nothing else.",
     owed: `A run that answers 400 or more, or whose buyer left before its first byte, is recorded as owed under the payment hash, and its failure body says \`charged: true\`, \`refundOwed: true\`, the \`paymentHash\` and the \`refundClaim\` URL. An invoice paid and never presented, or presented after it expired, is owed the same way.`,
-    claim: `Claim it with \`POST ${LIGHTNING_REFUND_CLAIM_PATH}\` and JSON \`{ preimage, offerProof, invoice }\`: \`offerProof\` is ${listOr(wires.map((w) => `${OFFER_PROOF[w.key]} (${w.name})`))}, so the preimage alone claims nothing; \`invoice\` is a BOLT11 invoice for exactly the sats paid (or no amount), on this server's network, payable for at least 24 hours. Refunds are sent by hand, in sats, to that invoice. \`GET ${LIGHTNING_REFUND_CLAIM_PATH}?paymentHash=<hex>\` reads the refund's status.`,
+    claim: `Claim it with \`POST ${LIGHTNING_REFUND_CLAIM_PATH}\` and JSON \`{ preimage, offerProof, invoice }\`: \`offerProof\` is ${listOr(wires.map((w) => `${OFFER_PROOF[w.key]} (${w.name})`))}, so the preimage alone claims nothing; \`invoice\` is a BOLT11 invoice for exactly the sats paid (or no amount), on this server's network, payable for at least 24 hours. Refunds are paid in sats to that invoice. \`GET ${LIGHTNING_REFUND_CLAIM_PATH}?paymentHash=<hex>\` reads the refund's status.`,
   };
 }
+
+/** The page for a buyer paying in sats (src/lightning-page.js), offered while any wire is on. */
+export const LIGHTNING_PAGE_PATH = "/lightning";
+export const lightningPageOffered = () => lightningAnyEnabled();
 
 /** The wiki page every listing links. */
 export const LIGHTNING_DOCS_PATH = "/docs/Lightning";
 /** The route kinds the rail never offers Lightning on (lightningOfferRefusal
  *  in src/lightning-rail.js and the price read in server.js), as keys. */
 export const LIGHTNING_NOT_OFFERED = Object.freeze(["identity-bound", "buys-from-outside-seller", "effect-outlives-answer", "spends-before-settlement", "long-running", "metered", "marketplace-copy", "under-floor"]);
+/** Each kind in LIGHTNING_NOT_OFFERED as a buyer reads it (/lightning).
+ *  `under-floor` is the floor itself, which the page states as a price.
+ *  `spends-before-settlement` has no sentence of its own: every route it
+ *  catches is long-running, buys from another seller or is keyed to the
+ *  paying wallet (src/composite-spend-guard.js spendsBeforeSettlement and
+ *  src/third-party-routes.js paysThirdParty), so those lines already name it
+ *  (scripts/test-lightning-not-offered.js holds the list to the rail's reasons). */
+export const LIGHTNING_NOT_OFFERED_PLAIN = Object.freeze({
+  "identity-bound": "Tools keyed to the paying wallet, such as memory and your own usage record (a Lightning payment names no payer).",
+  "buys-from-outside-seller": "Calls that buy from another seller for you.",
+  "effect-outlives-answer": "Calls whose effect lasts after the answer, such as a memory write.",
+  "spends-before-settlement": null,
+  "long-running": "Long-running jobs, such as research reports and video.",
+  "metered": "Calls metered by how much each request uses.",
+  "marketplace-copy": "Copies of our tools sold through a marketplace.",
+  "under-floor": null,
+});
+/** The route kinds Lightning is not offered on, as sentences, in list order. */
+export function lightningNotOfferedPlain() {
+  return LIGHTNING_NOT_OFFERED.map((k) => LIGHTNING_NOT_OFFERED_PLAIN[k]).filter(Boolean);
+}
 const plainWire = (w) => w.name.replace(/`/g, "");
 
 /** Lightning beside the other ways to pay (/, /pricing, /api/rails). Null
@@ -146,7 +171,7 @@ export function lightningClaimSnippet(baseUrl) {
   return `curl -X POST ${baseUrl}${LIGHTNING_REFUND_CLAIM_PATH} \\
   -H 'Content-Type: application/json' \\
   -d '{"preimage":"<64 hex>","offerProof":"<from your 402>","invoice":"<BOLT11 for the sats>"}'
-# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are sent by hand, in sats, to this invoice."}
+# {"claimed":true,"paymentHash":"...","sats":...,"refund":"owed","note":"Refunds are paid in sats to this invoice."}
 
 curl "${baseUrl}${LIGHTNING_REFUND_CLAIM_PATH}?paymentHash=<hex>"
 # {"paymentHash":"...","refund":"owed","claimed":true}`;

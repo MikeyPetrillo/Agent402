@@ -68,7 +68,7 @@ export async function runSetup({ input = process.stdin, output = process.stdout,
   const dir = configDir({ env, platform });
   let kind = keyStoreKind({ env, platform, run });
   if (kind === "off") { say("AGENT402_KEY_STORE=off turns every key store off, so setup has nowhere to keep the key. Unset it and run setup again."); return 1; }
-  say("Agent402 setup: store your wallet key once, so Claude, Cursor or any MCP client can pay per call with no AGENT_KEY in its config.");
+  say("Agent402 setup: store your wallet key once, so Claude, Grok Build or any MCP client can pay per call with no AGENT_KEY in its config.");
   say("The key stays on this computer and is never printed.");
   say("");
   let key = null;
@@ -99,7 +99,7 @@ export async function runSetup({ input = process.stdin, output = process.stdout,
   say("Claude Code, run:");
   say(`  ${s.claudeCode}`);
   say("");
-  say("Claude Desktop (claude_desktop_config.json) or Cursor (~/.cursor/mcp.json), add:");
+  say("Claude Desktop (claude_desktop_config.json) or Grok Build, formerly Cursor (~/.cursor/mcp.json), add:");
   say(s.claudeDesktop.split("\n").map((l) => `  ${l}`).join("\n"));
   say("");
   say("Restart the client. The server reads the stored key whenever AGENT_KEY is not set. Each call is capped at $5 unless AGENT402_MAX_PER_CALL says otherwise.");

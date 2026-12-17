@@ -55,7 +55,11 @@ export function prefixedElement(xml, name) {
   const o = search(open, s, 0);
   if (!o) return null;
   const c = search(close, s, o.end);
-  return c ? s.slice(o.end, c.at).trim() : null;
+  if (!c) return null;
+  // A filer may wrap a value in a CDATA section (an issuer name holding "&"):
+  // the value is the section's text, never the markup around it.
+  const v = s.slice(o.end, c.at).trim();
+  return v.startsWith("<![CDATA[") && v.endsWith("]]>") ? v.slice(9, -3).trim() : v;
 }
 
 // SEC Form 13F's <value> field unit changed effective 2023-01-03: pre-cutoff

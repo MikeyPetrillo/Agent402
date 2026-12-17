@@ -78,10 +78,14 @@ export function isPaymentVerdictReason(reason) {
 // before_settle_hook_error), a facilitator's HTTP error or billing refusal
 // on our account, a reverted transfer (the settler's own gas can cause it),
 // a settle still pending, a check that could not complete (*_unverifiable),
-// and requirements that are ours (invalid_network, invalid_payment_requirements).
+// requirements that are ours (invalid_network, invalid_payment_requirements),
+// and a facilitator's answer our client could not read (invalid_json,
+// invalid_verify_response, invalid_settle_response, invalid_balances_response,
+// invalid_supported_*: src/circle-facilitator.js, src/gateway-nanopayments.js,
+// src/circle-supported.js), which name our side or theirs, never the payment.
 // The receipt a buyer gets carries a code-shaped reason
 // (src/facilitator-diagnostics.js), so only codes are read here.
-const SETTLE_NOT_BUYER = /(?:transaction|simulation|verification)_failed$|_unverifiable$|_check_failed$|_hook_error$|^invalid_(?:network|scheme|payment_requirements|x402_version|transaction_state)$|_requirements$|_not_configured$|_auth_store$|_unauthenticated$|_broadcast$|_verifier_error$|^unsupported_|credits/i;
+const SETTLE_NOT_BUYER = /(?:transaction|simulation|verification)_failed$|_unverifiable$|_check_failed$|_hook_error$|^invalid_(?:network|scheme|payment_requirements|x402_version|transaction_state)$|_requirements$|_not_configured$|_auth_store$|_unauthenticated$|_broadcast$|_verifier_error$|^unsupported_|^invalid_json$|^invalid_(?:[a-z0-9]+_)?response$|^invalid_supported_|credits/i;
 const SETTLE_BUYER_EXTRA = /^(?:insufficient_(?:funds|balance)|duplicate_authorization|transaction_served_elsewhere)$|_insufficient_(?:funds|balance)$|(?:^|_)expired$/i;
 
 /** True when a failed settle's `errorReason` is a definite verdict on the

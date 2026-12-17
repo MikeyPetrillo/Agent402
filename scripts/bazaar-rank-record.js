@@ -35,7 +35,7 @@ import { SEARCH_URL, SEARCH_LIMIT, OUR_HOST, PAUSE_MS, RUN_DEADLINE_MS, getJson,
 /** The eighteen buyer queries: the ones a 2026-12 read found us missing or
  *  low on, then the hero tools' plain nouns (src/hero-descriptions.js). */
 export const RANK_QUERIES = Object.freeze([
-  "web search", "scrape url to markdown", "pdf to markdown", "weather", "crypto price", "llm chat completion", "twitter", "wallet portfolio",
+  "web search", "scrape url to markdown", "pdf to markdown", "weather", "crypto price", "llm chat completion", "x tweet search", "wallet portfolio",
   "news search", "weather forecast", "token price", "whois", "dns lookup", "perp funding rate", "onchain sql", "image generation", "text to speech", "sec filings",
 ]);
 export const TOP = 5;

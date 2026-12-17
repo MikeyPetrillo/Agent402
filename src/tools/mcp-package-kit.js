@@ -20,6 +20,7 @@
 import { noteSourceRead } from "../read-time.js";
 import { safeFetch } from "./fetch-guard.js";
 import { partialFields } from "../partial-answer.js";
+import { AGENT402_MCP_VERSION } from "../mcp-flagship.js";
 
 const REGISTRY = "https://registry.npmjs.org";
 // A popular package's document carries every version ever published plus the
@@ -346,7 +347,7 @@ export const MCP_PACKAGE_TOOLS = [
       input: { package: "@modelcontextprotocol/server-filesystem" },
       inputSchema: {
         properties: {
-          package: { type: "string", maxLength: 512, description: "npm package name, name@version, or an npx / npm exec command line (\"npx -y agent402-mcp@0.23.4\")." },
+          package: { type: "string", maxLength: 512, description: `npm package name, name@version, or an npx / npm exec command line (\"npx -y agent402-mcp@${AGENT402_MCP_VERSION}\").` },
           version: { type: "string", maxLength: 64, description: "Exact version or dist-tag to check (default latest). Must agree with any version in `package`." },
         },
         required: ["package"],

@@ -1,6 +1,6 @@
 # agent402-client
 
-> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402 - see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
+> **Payment wires:** every paid endpoint accepts **x402** and **MPP** (Machine Payments Protocol) on the same 402; see [[Paying with x402]] and [[Paying with MPP]]. Agent402 is the applied layer of [[Agentic Finance]]: agents that pay and get paid on their own.
 
 [`agent402-client`](https://www.npmjs.com/package/agent402-client) is the buyer-side SDK for Agent402 and any Agent402 instance: resolve a task to a tool, then call it, with payment handled for you. MIT licensed, no runtime dependencies.
 

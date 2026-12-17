@@ -27,7 +27,7 @@ export function signingHalted() {
 export function assertSigningAllowed(what = "this payment") {
   if (!signingHalted()) return;
   const e = new Error(
-    `Outbound signing is halted on this server (SIGNING_HALTED), so ${what} was not attempted. `
+    `Outbound signing is halted on this server, so ${what} was not attempted. `
     + `Outbound signing never started.${notChargedHere()} Try again later or contact the operator if this persists.`,
   );
   e.statusCode = 503;

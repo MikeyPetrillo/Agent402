@@ -12,10 +12,17 @@
 //
 // This boots THIS tree in paid mode with every rail in RAILS, both Tempo
 // currencies, card, upto, the Circle Gateway option, the builder code, MPP
-// sessions, signed offers with their second (ML-DSA-65) signature and the
-// three Lightning wires (MPP `lightning`, x402 `lnbtc`, L402) on a test
-// wallet, against local stubs, and:
+// sessions, signed offers with their second (ML-DSA-65) signature, the Base
+// payment channel (batch-settlement), the CASHCAT accept (a stub Robinhood
+// Chain node quoting it) and the three Lightning wires (MPP `lightning`, x402
+// `lnbtc`, L402) on a test wallet, against local stubs, and:
 //   - proves each of those offers is really on the 402s it reads (controls);
+//   - fails when a configured payment option is left off a route without a
+//     word: /api/gateway-status acceptsWithheld reads none, the cap cuts
+//     nothing past its stated order, and the channel, CASHCAT and Lightning
+//     entries are on every route that carries their family (until
+//     2026-12-14 the channel and CASHCAT were withheld for a listing's room,
+//     silently, from most production 402s);
 //   - reads every catalog route's unpaid 402 over a raw socket and counts the
 //     bytes up to the end of the header block, and fails any route over
 //     MAX_LOCAL_HEADER_BYTES: Node's limit, less what production's 402 adds
@@ -32,12 +39,14 @@
 //
 //   node scripts/test-402-header-budget.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
+import { waitUntil } from "./lib/wait-until.js";
 import { createServer, request as httpRequest } from "node:http";
 import { connect } from "node:net";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { generatePrivateKey } from "viem/accounts";
 import { Challenge } from "mppx";
 import { bootPaidWires } from "./lib/paid-wires-rig.js";
+import { stubChain, CC } from "./lib/cashcat-chain-rig.js";
 import { RAILS } from "../src/rails.js";
 import { OFFER_BODY_FIELD, OFFER_PQ_BODY_FIELD, verifyOffer, verifyOfferPostQuantum } from "../src/offer-signing.js";
 import { createMcpMppLoopback } from "../src/mcp-mpp.js";
@@ -83,6 +92,8 @@ const SUPPORTED = {
     ...RAILS.filter((r) => r.chainId && r.caip2 !== ARC).map((r) => exact(r.caip2)),
     { x402Version: 2, scheme: "upto", network: BASE, extra: { facilitatorAddress: FACILITATOR_ADDRESS } },
     exact(SOL, { feePayer: "FAC42xNoVBZctsRJqwNcRZnXCwmGZvfHcZLD7hQPXuwu" }),
+    // The channel kind on Base, with the receiver authorizer the facilitator holds.
+    { x402Version: 2, scheme: "batch-settlement", network: BASE, extra: { receiverAuthorizer: "0x00000000000000000000000000000000000a1b2c", withdrawDelay: 86400 } },
   ],
   "/avm/supported": [exact(RAILS.find((r) => r.name === "Algorand").caip2, { feePayer: "A".repeat(58) })],
   "/up/api.circle.com/v1/facilitator/x402/supported": [{ ...exact(ARC, { name: "USDC", version: "2" }), asset: CIRCLE_USDC[ARC] }],
@@ -98,6 +109,9 @@ const stub = createServer((req, res) => {
 });
 await new Promise((r) => stub.listen(0, "127.0.0.1", r));
 const F = `http://127.0.0.1:${stub.address().port}`;
+// Robinhood Chain's node for the CASHCAT quote (pinned pools, token code).
+const chain = stubChain();
+await new Promise((r) => chain.server.listen(0, "127.0.0.1", r));
 
 const rig = await bootPaidWires({ label: "402-header-budget", env: {
   BASE_URL: "https://agent402.tools", // the host rides in every resource URL and realm
@@ -109,6 +123,10 @@ const rig = await bootPaidWires({ label: "402-header-budget", env: {
   // Key-gated routes mount with placeholders (only the unpaid 402 is read).
   X_BEARER_TOKEN: "placeholder", NEYNAR_API_KEY: "placeholder", TYPESAFE_API_KEY: "placeholder", BRAVE_API_KEY: "placeholder", RUGCHECK_TOOLS: "on", OPENROUTER_TTS_ENABLED: "true",
   TEMPO_CURRENCY: "usdc,pathusd",
+  // The Base channel and the CASHCAT accept, as production configures them.
+  X402_BATCH_SETTLEMENT_NETWORKS: BASE, X402_BATCH_SETTLEMENT_STORE: "memory",
+  ROBINHOOD_CASHCAT_ACCEPT: "on", ROBINHOOD_RELAYER_KEY: generatePrivateKey(), ROBINHOOD_CASHCAT_MIN_PRICE_USD: "0", ROBINHOOD_RELAYER_MIN_PRICE_USD: "0",
+  EVM_RPC_4663: `http://127.0.0.1:${chain.server.address().port}`,
   STRIPE_SECRET_KEY: "sk_test_header_budget_placeholder", STRIPE_PROFILE_ID: "profile_header_budget",
   // MPP sessions offered as production runs them after this release: an
   // operator key and no MPP_SESSION_SLUGS allowlist (pinned empty, so a shell
@@ -163,35 +181,47 @@ async function paddingRelay(pad) {
   return { url: `http://127.0.0.1:${relay.address().port}`, close: () => { relay.closeAllConnections?.(); relay.close(); } };
 }
 
+const isCashcat = (a) => String(a?.asset || "").toLowerCase() === CC.toLowerCase();
 let code = 1;
 try {
+  // The CASHCAT accept joins a 402 once the first quote is read.
+  const quoted = await waitUntil(async () => {
+    const r = await fetch(`${rig.url}/api/uuid`);
+    await r.arrayBuffer();
+    try { return JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8")).accepts.some(isCashcat); } catch { return false; }
+  }, { deadlineMs: 90_000, stepMs: 1000 });
+  ok(quoted, "the CASHCAT quote is read and its accept is on a 402");
   const pricing = await (await fetch(`${rig.url}/api/pricing`)).json();
   const endpoints = (pricing.endpoints || []).filter((e) => e.path && e.method);
   const rows = [];
   const queue = [...endpoints];
-  const seen = { lnbtc: 0, l402: 0, mppLightning: 0, tempo: 0, evm: 0, session: 0, card: 0, gateway: 0, upto: 0, offer: 0 };
+  const seen = { lnbtc: 0, l402: 0, mppLightning: 0, tempo: 0, evm: 0, session: 0, card: 0, gateway: 0, upto: 0, offer: 0, channel: 0, cashcat: 0 };
   const networks = new Set();
   const worker = async () => {
     while (queue.length) {
       const e = queue.shift();
       const r = await rawRead(e.path, e.method).catch(() => null);
       if (!r || r.status !== 402 || !r.headers["payment-required"]) continue;
-      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0, offerHeaders: Object.keys(r.headers).filter((n) => /offer/i.test(n) && n !== "x-payment-offers"), head: r.head };
+      const row = { slug: e.slug, path: e.path, method: e.method, bytes: r.bytes, session: false, lightning: 0, lnbtc: false, mppLightning: false, channel: false, cashcat: false, usdg4663: false, upto: false, accepts: 0, quoted: !!e.quoted, offerHeaders: Object.keys(r.headers).filter((n) => /offer/i.test(n) && n !== "x-payment-offers"), head: r.head };
       rows.push(row);
       let pr = null;
       try { pr = JSON.parse(Buffer.from(r.headers["payment-required"], "base64").toString("utf8")); } catch { /* counted as missing below */ }
+      row.accepts = pr?.accepts?.length || 0;
       for (const a of pr?.accepts || []) {
         networks.add(a.network);
-        if (String(a.network).startsWith("lnbtc:")) { seen.lnbtc++; row.lightning++; }
+        if (String(a.network).startsWith("lnbtc:")) { seen.lnbtc++; row.lightning++; row.lnbtc = true; }
+        if (a.scheme === "batch-settlement") { seen.channel++; row.channel = true; }
+        if (isCashcat(a)) { seen.cashcat++; row.cashcat = true; }
+        else if (a.network === "eip155:4663" && a.scheme === "exact") row.usdg4663 = true;
         if (a.extra?.name === "GatewayWalletBatched") seen.gateway++;
-        if (a.scheme === "upto") seen.upto++;
+        if (a.scheme === "upto") { seen.upto++; row.upto = true; }
       }
       const www = r.headers["www-authenticate"] || "";
       if (/^L402 |, L402 /.test(www)) { seen.l402++; row.lightning++; }
       let list = [];
       try { list = Challenge.deserializeList(www.replace(/^L402 [^,]*, [^,]*(, |$)/, "")); } catch { list = []; }
       for (const c of list) {
-        if (c.method === "lightning") { seen.mppLightning++; row.lightning++; }
+        if (c.method === "lightning") { seen.mppLightning++; row.lightning++; row.mppLightning = true; }
         if (c.method === "tempo" && c.intent === "session") { seen.session++; row.session = true; }
         else if (c.method === "tempo") seen.tempo++;
         if (c.method === "evm") seen.evm++;
@@ -207,13 +237,30 @@ try {
   ok(seen.lnbtc > 0 && seen.l402 > 0 && seen.mppLightning > 0, `the three Lightning wires are on (lnbtc ${seen.lnbtc}, L402 ${seen.l402}, MPP lightning ${seen.mppLightning})`);
   ok(seen.tempo > 0 && seen.evm > 0 && seen.session > 0 && seen.card > 0, `MPP Tempo, evm, session and card challenges are on (${seen.tempo}, ${seen.evm}, ${seen.session}, ${seen.card})`);
   ok(seen.gateway > 0 && seen.upto > 0, `the Gateway batched and upto accepts are on (${seen.gateway}, ${seen.upto})`);
+  // Nothing configured is left off a route without a word.
+  const gs = await (await fetch(`${rig.url}/api/gateway-status`)).json();
+  ok(gs.acceptsWithheld?.status === "none", `/api/gateway-status acceptsWithheld reads none: no configured accept is left off for a listing's room (${JSON.stringify(gs.acceptsWithheld)})`);
+  ok(["none", "by-order"].includes(gs.capDropped?.status), `the 16-accept cap cuts nothing past its stated order (${JSON.stringify(gs.capDropped)})`);
+  // The channel and CASHCAT ride on most routes: every fixed-price route that
+  // carries the 4663 USDG accept and the channel carries CASHCAT (a route
+  // priced per request, or a metered tier that offers upto, carries none:
+  // src/cashcat-accept.js cashcatRouteEligible),
+  // and every route with MPP lightning carries the x402 lnbtc entry.
+  ok(seen.channel > 400 && seen.cashcat > 400, `the Base channel and CASHCAT are on most routes (${seen.channel} and ${seen.cashcat} of ${rows.length})`);
+  const noCashcat = rows.filter((r) => !r.quoted && !r.upto && r.channel && r.usdg4663 && !r.cashcat).map((r) => r.slug);
+  ok(noCashcat.length === 0, `every fixed-price route with the channel and the 4663 USDG accept carries CASHCAT${noCashcat.length ? ` (missing on ${noCashcat.slice(0, 5).join(", ")})` : ""}`);
+  const noChannel = rows.filter((r) => r.cashcat && !r.channel && r.accepts < 16).map((r) => r.slug);
+  ok(noChannel.length === 0, `every route with CASHCAT carries the channel unless the cap's order took it at 16 accepts${noChannel.length ? ` (missing on ${noChannel.slice(0, 5).join(", ")})` : ""}`);
+  const noLnbtc = rows.filter((r) => r.method === "GET" && r.mppLightning && !r.lnbtc).map((r) => r.slug);
+  ok(noLnbtc.length === 0 && rows.some((r) => r.lnbtc && r.channel && r.cashcat), `every GET route with MPP lightning carries the lnbtc entry, beside the channel and CASHCAT${noLnbtc.length ? ` (missing on ${noLnbtc.slice(0, 5).join(", ")})` : ""}`);
   rows.sort((a, b) => b.bytes - a.bytes);
   const largest = rows[0];
   // With no allowlist, sessions are offered on every eligible route, not a
   // named few, and the largest 402 is measured with a session challenge and
   // all three Lightning wires on it.
   ok(rows.filter((r) => r.session).length > 100, `MPP sessions are offered with no allowlist (${rows.filter((r) => r.session).length} of ${rows.length} routes)`);
-  ok(largest.session && largest.lightning >= 3, `the largest 402 (${largest.slug}) carries a session challenge and every Lightning wire (session ${largest.session}, Lightning ${largest.lightning})`);
+  const largestGet = rows.find((r) => r.method === "GET");
+  ok(largest.session && largestGet.session && largestGet.lightning >= 3, `the largest 402 (${largest.slug}) carries a session challenge, and the largest GET 402 (${largestGet.slug}) a session challenge and every Lightning wire (session ${largestGet.session}, Lightning ${largestGet.lightning})`);
   const bodyRes = await fetch(`${rig.url}${largest.path}`, { method: largest.method, headers: { "content-type": "application/json" }, ...(largest.method === "POST" ? { body: "{}" } : {}) });
   const largestPr = JSON.parse(Buffer.from(bodyRes.headers.get("payment-required") || "", "base64").toString("utf8") || "null");
   const body = await bodyRes.json().catch(() => ({}));
@@ -254,6 +301,7 @@ try {
 } finally {
   await rig.stop();
   stub.closeAllConnections?.(); stub.close();
+  chain.server.closeAllConnections?.(); chain.server.close();
 }
 console.log(`\ntest-402-header-budget: ${pass} passed, ${fail} failed`);
 process.exit(code);

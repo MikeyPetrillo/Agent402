@@ -237,12 +237,13 @@ ok((o.sellerProvided?.fields || []).join(",") === "data.attributes" && o.sellerP
   ok(deliveryObservation(o, "POST", "/r")?.calls === 1 && deliveryObservation(o, "POST", "/r")?.keptRate === 1, "control: a whole body is observed as before");
 }
 // The published delivery_failing reason says what the memo records: never a
-// timeout (a paid leg that times out is not recorded), and two requests.
+// timeout (a paid leg that times out is not recorded), and different
+// requests; it states no count (verdict reasons carry no figure).
 {
   const { DISPATCH_REASONS, dispatchLegend } = await import("../src/dispatch-eligibility.js");
   const reason = DISPATCH_REASONS.delivery_failing;
-  ok(!/timeout|no answer/i.test(reason) && /two different requests/.test(reason), `the delivery_failing reason names no timeout and says two different requests (${reason.slice(0, 90)})`);
-  ok(/two different requests/.test(JSON.stringify(dispatchLegend())), "and so does the legend");
+  ok(!/timeout|no answer/i.test(reason) && /for different requests/.test(reason) && !/\btwo\b/i.test(reason), `the delivery_failing reason names no timeout and no count, and says different requests (${reason.slice(0, 90)})`);
+  ok(/for different requests/.test(JSON.stringify(dispatchLegend())), "and so does the legend");
 }
 
 // --- an unpaid 200: an answer, or an error envelope with no content ---------

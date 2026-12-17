@@ -67,6 +67,11 @@ const fb = makeFeedbackHandler({ ledger, send });
 const flush = () => new Promise((r) => setTimeout(r, 10));
 
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: "wrong", step: 1, outcome: "success" }), 403, "do not match", "a wrong token is refused");
+// The token's age is read on the handler's own clock, the one its saved
+// feedback carries: eight days on, that clock refuses the token, and a clock
+// at the decision's day accepts it whatever day the suite runs.
+throwsWith(() => makeFeedbackHandler({ ledger, send, now: () => Date.now() + 8 * 86_400_000 })({ decisionId: "d1", feedbackToken: tok, step: 1, outcome: "success" }), 403, "do not match", "the handler's own clock, eight days on, refuses the token");
+ok(sent.length === 0, "control: a refused late report reaches no service");
 throwsWith(() => fb({ decisionId: "nope", feedbackToken: tok, step: 1, outcome: "success" }), 403, "do not match", "an unknown decision gets the SAME refusal (nothing to enumerate)");
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: tok, step: 9, outcome: "success" }), 400, "step", "an unknown step is refused");
 throwsWith(() => fb({ decisionId: "d1", feedbackToken: tok, step: 1, outcome: "meh" }), 400, "outcome", "an unknown outcome is refused");
@@ -135,6 +140,31 @@ ok(ledger.db.prepare("SELECT tool_id FROM feedback WHERE decision_id='d1' AND st
   const mcp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
   const wiring = server.slice(server.indexOf("decideFeedback: decideEnabled()"), server.indexOf("decideFeedback: decideEnabled()") + 400);
   ok(/decideFeedbackLimiter\.check\(ctx\.ip/.test(wiring) && /decideFeedback\(args, \{ ip \}\)/.test(mcp), "decide.feedback over MCP is checked against the same per-IP limiter as the HTTP route");
+}
+
+// ---- the state database's ledger is async: the route and the connector await it ----
+{
+  const { decideFeedbackAnswer } = await import("../src/tools/decide-kit.js");
+  const plan = [{ step: 1, tool: { id: "t1" }, fallbacks: [] }];
+  const asyncLedger = { async: true, feedbackTokenOk: async (id, tok) => id === "d1" && tok === "good", getDecision: async () => ({ plan, payer: "0xabc" }), saveFeedback: async () => false };
+  const fb = makeFeedbackHandler({ ledger: asyncLedger, send: async () => ({}) });
+  let unhandled = 0;
+  const onRej = () => { unhandled++; };
+  process.on("unhandledRejection", onRej);
+  const refused = await decideFeedbackAnswer(fb, { decisionId: "d1", feedbackToken: "wrong", step: 1, outcome: "success" });
+  ok(refused.status === 403 && /do not match/.test(refused.body.error), `a wrong token on the async ledger answers 403 with the refusal (${JSON.stringify(refused)})`);
+  const good = await decideFeedbackAnswer(fb, { decisionId: "d1", feedbackToken: "good", step: 1, outcome: "success" });
+  ok(good.status === 200 && good.body.ok === true && good.body.toolId === "t1", `control: the right token on the async ledger answers the verdict, not {} (${JSON.stringify(good)})`);
+  const broke = await decideFeedbackAnswer(async () => { throw new Error("db down postgres://u:p@h"); }, {});
+  ok(broke.status === 500 && broke.body.error === "feedback failed", "a ledger failure answers 500 with no detail");
+  await new Promise((r) => setTimeout(r, 20));
+  process.off("unhandledRejection", onRej);
+  ok(unhandled === 0, `no refusal escapes as an unhandled rejection (${unhandled})`);
+  const { readFileSync } = await import("node:fs");
+  const server = serverSource();
+  const route = server.slice(server.indexOf('app.post("/api/decide/feedback"'), server.indexOf('app.post("/api/decide/feedback"') + 900);
+  ok(/async \(req, res\)/.test(route) && /await decideFeedbackAnswer\(_decideFeedback, req\.body\)/.test(route), "the HTTP route awaits the feedback answer");
+  ok(/mcpJsonResult\(await decideFeedback\(args, \{ ip \}\)\)/.test(readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8")), "the connector awaits decide.feedback before it answers");
 }
 
 // ---- the ledger needs a single writer ----

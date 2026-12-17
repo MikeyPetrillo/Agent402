@@ -21,8 +21,15 @@
 // THE LINK is the job's id (48 hex characters from 24 random bytes), which is
 // the only credential it carries, for as long as the job is kept. Its path is
 // under /r/, with the other private links: no analytics, no referrer, no index.
+// The id is also the run's MCP task id: tasks/get reads by it (what the page
+// shows), but only the balance that started the run may cancel it
+// (`startedBy`, a digest of the grant's key id kept on the record; `mayCancel`).
 import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
+import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
+import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
+import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
 import { openGrantHandle, openLoopbackCall, closeLoopbackCall, cutLoopbackCall, onceCallerDone } from "./mcp-loopback.js";
@@ -33,6 +40,19 @@ import { renderAnswerHtml } from "./answer-share.js";
 import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 
 export const CREDITS_JOB_PATH = "/r/job";
+/** Who started a run, as its record keeps it: a digest of the connector
+ *  grant's key id (never the id itself), or null for a grant with none. */
+export function jobStarterOf(grant) {
+  const keyId = grant?.keyId;
+  return typeof keyId === "string" && keyId ? createHash("sha256").update(`credits-job-starter\0${keyId}`).digest("hex") : null;
+}
+/** True when `grant` may cancel the run `rec`: the grant pays from the same
+ *  key that started it. A record with no starter (made before this field)
+ *  and a request with no grant are refused. */
+export function mayCancel(rec, grant) {
+  const mine = jobStarterOf(grant);
+  return Boolean(mine && typeof rec?.startedBy === "string" && rec.startedBy === mine);
+}
 const ID_RE = /^[0-9a-f]{48}$/;
 // The connector answers once the price is held and the handler has had this
 // long to refuse its input; a gate that never reports a hold is not waited for
@@ -71,17 +91,17 @@ export function mediaOf(body) {
 }
 
 const PAGE_CSS = `
-.cj{max-width:760px;margin:0 auto;padding:32px 16px 48px}
-.cj h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;line-height:1.2;margin:0 0 8px;color:var(--ink);text-wrap:balance}
-.cj p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:8px 0}
-.cj video,.cj img,.cj audio{display:block;width:100%;height:auto;margin:20px 0;border-radius:var(--radius)}
+.cj{max-width:760px;margin:0 auto;padding:var(--sp-6) var(--sp-4) var(--sp-7)}
+.cj h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;line-height:1.2;margin:0 0 var(--sp-2);color:var(--ink);text-wrap:balance}
+.cj p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:var(--sp-2) 0}
+.cj video,.cj img,.cj audio{display:block;width:100%;height:auto;margin:var(--sp-4h) 0;border-radius:var(--radius)}
 .cj audio{height:54px}
 .cj .btn{min-height:44px}
-.cj-text{margin:20px 0;color:var(--ink);overflow-wrap:break-word}
+.cj-text{margin:var(--sp-4h) 0;color:var(--ink);overflow-wrap:break-word}
 .cj-text p,.cj-text li{color:var(--ink);font-size:var(--fs-md);line-height:1.6}
 .cj-text a{color:var(--accent)}
-.cj-table{overflow-x:auto;margin:16px 0}.cj-table table{border-collapse:collapse;font-size:var(--fs-sm)}
-.cj-table th,.cj-table td{border-bottom:1px solid var(--hairline);padding:8px 12px 8px 0;text-align:left;vertical-align:top}
+.cj-table{overflow-x:auto;margin:var(--sp-4) 0}.cj-table table{border-collapse:collapse;font-size:var(--fs-sm)}
+.cj-table th,.cj-table td{border-bottom:1px solid var(--hairline);padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;text-align:left;vertical-align:top}
 .cj-src{list-style:none;padding:0}
 .cj-json{white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink)}
 `;
@@ -117,7 +137,7 @@ export const CREDITS_JOBS_PER_BALANCE = 8;
  * @param {string} o.baseUrl
  * @param {(slug: string) => object|null} [o.defOf]  the catalog def, for its name and run time
  */
-export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log }) {
+export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null, holdWaitMs = HOLD_WAIT_MS, refusalWaitMs = REFUSAL_WAIT_MS, log = console.log, readBudget = jobReadBudget }) {
   const running = new Map(); // grant id -> jobs in flight
   const runningByBalance = new Map(); // key id -> jobs in flight, across its grants
   // A call's idempotency key (under its grant, tool and input) -> its job: a
@@ -139,7 +159,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if (!o.idempotencyKey) return begin(o);
     const key = createHash("sha256").update(JSON.stringify([o.grant.id, o.grant.keyId, o.def.slug, String(o.idempotencyKey), o.params ?? null])).digest("hex");
     const id = await keyed.get(key);
-    const prior = id ? await read(id).catch(() => null) : null;
+    const prior = id ? await read(id, { meta: true }).catch(() => null) : null;
     const others = id ? callers.get(id) : null;
     if ((prior?.status === "working" || prior?.status === "completed") && !others?.gone) {
       if (others?.open) { others.open++; onceCallerDone(o.signal, (delivered) => { others.done(delivered, "link"); if (others.over && !others.open) callers.delete(id); }); }
@@ -163,15 +183,20 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     if ((running.get(grant.id) || 0) >= ASYNC_JOBS_PER_CLIENT) return refused(`This connection already has ${ASYNC_JOBS_PER_CLIENT} long runs in progress. ${NOT_CHARGED} Try again when one is finished.`);
     const balance = String(grant.keyId ?? grant.id);
     if ((runningByBalance.get(balance) || 0) >= CREDITS_JOBS_PER_BALANCE) return refused(`This balance already has ${CREDITS_JOBS_PER_BALANCE} long runs in progress across its connected apps. ${NOT_CHARGED} Try again when one is finished.`);
+    // The memory a large answer (a video, an image) may take is reserved
+    // before the run (src/job-result-ceiling.js) and given back with its place.
+    const releaseResult = reserveJobResult(def.slug, params);
+    if (!releaseResult) return refused(`Too many large results are being prepared right now. ${NOT_CHARGED} Try again in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.`);
     running.set(grant.id, (running.get(grant.id) || 0) + 1);
     runningByBalance.set(balance, (runningByBalance.get(balance) || 0) + 1);
     const free = () => {
+      releaseResult();
       const n = (running.get(grant.id) || 1) - 1; if (n > 0) running.set(grant.id, n); else running.delete(grant.id);
       const b = (runningByBalance.get(balance) || 1) - 1; if (b > 0) runningByBalance.set(balance, b); else runningByBalance.delete(balance);
     };
     const controller = new AbortController(), runKey = newRunKey();
     let rec = null;
-    try { rec = await jobs.create({ slug: def.slug, controller, runKey, extra: { paidFrom: "credits", ...(named ? { named: true } : {}) } }); } catch { rec = null; }
+    try { rec = await jobs.create({ slug: def.slug, controller, runKey, extra: { paidFrom: "credits", startedBy: jobStarterOf(grant), ...(named ? { named: true } : {}) } }); } catch { rec = null; }
     if (!rec) { free(); return refused(`This run could not be recorded, so it was not started. ${NOT_CHARGED} Try again in a minute.`); }
 
     const mine = { open: 1, gone: false, got: null, done(delivered, kind) {
@@ -207,7 +232,7 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
         r = await loopback({
           def, params, ip, signal: controller.signal, heartbeatToken, callId, runKey, // no idempotency key: this job is the one copy of its answer (keyed, above)
           progressKey: sink.key,
-          timeoutMs: jobs.RUN_TIMEOUT_MS + 60_000, // past this run's own bound, which voids the hold first
+          timeoutMs: jobs.RUN_TIMEOUT_MS + CREDITS_JOB_LOOPBACK_EXTRA_MS, // past this run's own bound, which voids the hold first (src/run-limits.js)
           grantHandle: openGrantHandle(grant, { onHold, onCharge, voided: () => { deciding = !voided; return voided; } }),
         });
       } catch (e) {
@@ -255,8 +280,11 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
       + `The link works for ${inWords(store().TTL_MS)}, and anyone who has it can open it. Show the link as it is. Do not call this tool again to check on the run: that starts and charges another one.`;
   }
 
-  async function read(id) {
-    const rec = ID_RE.test(String(id)) ? await store().get(String(id)) : null;
+  /** The record, or with `meta` the record without its result (a caller that
+   *  needs its state, not its answer, never loads the answer). */
+  async function read(id, { meta = false } = {}) {
+    const st = store();
+    const rec = ID_RE.test(String(id)) ? await (meta && typeof st.getMeta === "function" ? st.getMeta(String(id)) : st.get(String(id))) : null;
     return rec && rec !== "expired" && rec.paidFrom !== "credits" ? null : rec;
   }
 
@@ -288,10 +316,29 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     ? { title: "This result is no longer available", body: `<p>A result is kept for at most ${esc(inWords(store().TTL_MS))}.</p>` }
     : { title: "No result at this link", body: "<p>Check that the whole link was copied. A link stops working after a while.</p>" }));
   const unread = (res) => headers(res).set("Retry-After", "5").status(503).type("html").send(page({ title: "Try again in a moment", body: "<p>The result could not be read right now.</p>" }));
+  const busy = (res) => headers(res).set("Retry-After", String(JOB_READ_BUSY_RETRY_SECONDS)).status(503).type("html").send(page({ title: "Try again in a moment", body: `<p>Many large results are being read right now. Try again in ${JOB_READ_BUSY_RETRY_SECONDS} seconds: the result is kept until the link expires.</p>` }));
 
-  async function pageHandler(req, res) {
-    let rec;
-    try { rec = await read(req.params.id); } catch { return unread(res); }
+  // A page or file read of a large result holds its size from the process's
+  // read budget (src/job-read-budget.js) until it is answered, as a job poll
+  // does: reads of one job share one hold and one read of its record, and a
+  // read the budget cannot hold answers 503 with Retry-After. Nothing is run
+  // or charged by a read: the job was paid when it ran.
+  async function withRecord(req, res, fn) {
+    const id = String(req.params.id || "");
+    // The link is the credential: a page or file read proves only its
+    // address (src/dispatch-caller.js provenCallerKeysOf).
+    const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: provenCallerKeysOf(req) });
+    try {
+      if (ID_RE.test(id) && !hold.reserve(await storeSizeOf(store(), id), provisionalBytesOf(store()))) return busy(res);
+      let rec;
+      try { rec = await hold.load(() => read(id)); } catch (e) { return e?.loadTimedOut ? busy(res) : unread(res); }
+      const done = rec && rec !== "expired" && rec.status === "completed";
+      if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy(res);
+      return await fn(rec, hold);
+    } finally { hold.release(); }
+  }
+
+  const pageHandler = (req, res) => withRecord(req, res, (rec) => {
     if (!rec || rec === "expired") return gone(res, rec);
     const def = defOf(rec.slug), name = shortName(def, rec.slug);
     if (rec.status === "working") {
@@ -315,29 +362,41 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     return headers(res).set(isAi(rec) ? { [AI_GENERATED_HEADER]: "true" } : {}).type("html").send(page({
       title: name, body: `${shown}${ai}<p><a class="btn btn-primary" href="${file}?download=1">Download</a></p>${cost}<p>Save it now: this link stops working ${esc(inWords(store().TTL_MS))} after the run was started.</p>${REPORT}`,
     }));
-  }
+  });
   const isAi = (rec) => rec.result?.headers?.[AI_GENERATED_HEADER.toLowerCase()] === "true" || rec.result?.body?.aiGenerated === true;
 
-  /** The finished file, with byte ranges (a phone's player asks for them). */
-  async function fileHandler(req, res) {
-    let rec;
-    try { rec = await read(req.params.id); } catch { return unread(res); }
+  /** The finished file, with byte ranges (a phone's player asks for them).
+   *  A file kept as plain base64 is decoded only for the bytes asked for, a
+   *  slice at a time (src/job-read-budget.js sendBase64Span). */
+  const fileHandler = (req, res) => withRecord(req, res, async (rec, hold) => {
     if (!rec || rec === "expired" || rec.status !== "completed") return gone(res, rec === "expired" ? rec : null);
     const media = mediaOf(rec.result?.body);
     const type = media ? media.type.toLowerCase() : "application/json";
-    const bytes = media ? Buffer.from(media.b64, "base64") : Buffer.from(JSON.stringify(rec.result?.body ?? null, null, 2));
+    const layout = media ? await hold.memo("b64", () => base64Layout(media.b64)) : null;
+    let bytes = null, size;
+    if (layout?.clean) size = layout.bytes;
+    else {
+      bytes = media ? Buffer.from(media.b64, "base64") : Buffer.from(JSON.stringify(rec.result?.body ?? null, null, 2));
+      if (!hold.grow(hold.bytes + bytes.length)) return busy(res);
+      size = bytes.length;
+    }
     const inline = SHOWN.test(type) && req.query.download === undefined;
     headers(res).set("Content-Type", SHOWN.test(type) || !media ? type : "application/octet-stream").set("Accept-Ranges", "bytes")
       .set("Content-Disposition", `${inline ? "inline" : "attachment"}; filename="${rec.slug.replace(/[^a-z0-9-]/gi, "")}.${EXT[type] || (/^[a-z]+\/([a-z0-9]{2,5})$/.exec(type) || [])[1] || "bin"}"`);
     if (isAi(rec)) res.set(AI_GENERATED_HEADER, "true");
-    const range = req.headers.range ? req.range(bytes.length) : undefined;
-    if (range === -1) return res.status(416).set("Content-Range", `bytes */${bytes.length}`).end();
+    const range = req.headers.range ? req.range(size) : undefined;
+    if (range === -1) return res.status(416).set("Content-Range", `bytes */${size}`).end();
+    let from = 0, to = size - 1;
     if (Array.isArray(range) && range.type === "bytes" && range.length === 1) {
-      const { start: from, end: to } = range[0];
-      return res.status(206).set("Content-Range", `bytes ${from}-${to}/${bytes.length}`).set("Content-Length", String(to - from + 1)).end(bytes.subarray(from, to + 1));
+      ({ start: from, end: to } = range[0]);
+      res.status(206).set("Content-Range", `bytes ${from}-${to}/${size}`);
     }
-    return res.set("Content-Length", String(bytes.length)).end(bytes);
-  }
+    res.set("Content-Length", String(Math.max(0, to - from + 1)));
+    if (size === 0 || req.method === "HEAD") return res.end();
+    // A player closes a range as it seeks, so only a cut for pace marks the caller slow.
+    const pace = hold.pace({}, { markOnClose: false });
+    return bytes ? sendBytesSpan(res, bytes, from, to, pace) : sendBase64Span(res, media.b64, from, to, pace);
+  });
 
   function mount(app) {
     app.get(`${CREDITS_JOB_PATH}/:id`, pageHandler);
@@ -345,10 +404,18 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
   }
   /** The operator's early removal: the page and its file then answer 410. */
   async function remove(id) {
-    const rec = await read(id);
+    const rec = await read(id, { meta: true });
     return rec ? store().remove(id) : null;
   }
-  return { start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id) };
+  return {
+    start, startedText, taskOf, urlOf, mount, remove, cancel: (id) => store().cancel(id),
+    // What a connector read of a credits task reserves before it reads it (src/job-read-budget.js).
+    resultBytesHint: (id) => storeHintOf(store(), id),
+    resultSizeOf: (id) => storeSizeOf(store(), id),
+    // A credits task's state without its result (the connector's tasks/cancel).
+    metaOf: (id) => read(id, { meta: true }),
+    get largestResultBytes() { return provisionalBytesOf(store()); },
+  };
 }
 
 // A text answer: a report's own prose with its sources, else the fields as they are.

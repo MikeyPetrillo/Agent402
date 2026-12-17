@@ -26,6 +26,7 @@ paths:
   - "src/seller-load.js"
   - "src/user-agents.js"
   - "src/operator-key.js"
+  - "src/seller-eye.js"
 ---
 
 # Seller index, router and route-execute
@@ -105,7 +106,9 @@ Loaded when an index, discovery, router or buyer file is read.
   costliest at both byte caps under the image's NODE_OPTIONS. Depth is never a refusal to split (the
   splitter and the rebuild use explicit stacks). A registry list read in one fetch is parsed the same way
   and folded 1,000 rows per lane turn; a manifest crawl whose list passes 2,000 rows runs its merge,
-  vouch, stamp and carry passes, its route list and its quote pick as lane steps. A parse or walk
+  vouch, stamp and carry passes, its route list and its quote pick as lane steps, and a manifest catalogue
+  of more than 200 entries is read a step of 100 entries at a time (`crawlManifestRows`, `crawl-walk
+  manifest-rows`; the registration re-price and the seller eye read it the same way). A parse or walk
   stretch of 100 ms or more logs `[x402-index] crawl parse|walk ... <origin hash> <file or row count>
   [<size class>]: longest=` (never the host; a walk over rows has no size class). A new whole-document walk in the crawl goes through
   `crawlWalk` or `crawlWalkLaned` (`scripts/test-crawl-parse-off-loop.js`). The probe-example walk, the
@@ -120,6 +123,18 @@ Loaded when an index, discovery, router or buyer file is read.
   slice ends them (`scripts/test-crawl-cycle-heap-turns.js` lists them apart and bounds the rest);
   a stall inside such a window carries `gc-marking` among its turns (`markingDuring`, `src/loop-lag.js`;
   the stall ring keeps it beside three named turns).
+- **An operation too large to read:** an OpenAPI operation that reaches a container (an object's keys or
+  an array's items) of more than `OPERATION_CONTAINER_MAX` entries (`src/operation-size.js`, 32768, the
+  builder's `LARGE_CONTAINER_OVER`), in its own subtree or through same-document `$ref`s, is not read by
+  the rows, payment-signal, probe-example or annotation walks: the per-operation readers each read every
+  key of every container they open in one step. The rows walk counts it (`operationsTooLarge`, the index
+  block of `/__operator/heap.json`) and logs `[x402-index] crawl walk rows <origin hash> openapi: <n>
+  operations not read (operation-too-large: ...)`. The document's `paths` map is never counted. The
+  off-loop builder lists such containers as it closes them (`builtLargeOf`; the parser child opens any
+  container past the cap, so none arrives whole), a document parsed in place is scanned once in steps,
+  and only a document holding one walks its operations, in steps, with reference targets remembered per
+  document. Each operation's readers run as three steps (payment, response contract, request contract).
+  Every other operation is read exactly as before (`scripts/test-operation-size.js`).
 - **Unchanged documents:** a scheduled manifest-branch read whose manifest and OpenAPI are the ones
   the entry was derived from (a 304, or the same body hash) and whose registry rows hash the same parses
   nothing and runs no derivation pass: the stored rows stand, and the quote probes (writing a copy of any
@@ -596,7 +611,19 @@ Loaded when an index, discovery, router or buyer file is read.
   (`src/router-worker-thread.js` imports `x402-index.js` and holds a replica of the stores a
   query reads, fed by the index's replica observer); `routeQueryAsync` stays the entry point and
   runs in-thread when no worker is loaded. `ROUTER_WORKERS` (default 1; 0 with the crawler off),
-  `ROUTER_QUERY_DEADLINE_MS` (default 10000). Status on `/__operator/perf.json`.
+  `ROUTER_QUERY_DEADLINE_MS` (default 10000), which times a query's own run, never its wait in the
+  queue. The worker reads every row's verdicts while it builds, before it is marked loaded, so its
+  first queries cost what warm ones do; the main thread still defers them. After a deploy, the
+  production log line `[router-pool] worker <id> loaded: <n> tools indexed in <ms> ms` should read
+  well under 30 s. Status on `/__operator/perf.json`.
+- **Backlog turns:** in-thread, queries that would scan the index's unindexed backlog take turns in
+  arrival order (`backlogTurn`, `src/x402-index.js`). The holder reports its turn through `onTurn`,
+  and `serveCachedDiscovery`'s busy limit (`DISCOVERY_COMPUTE_DEADLINE_MS`) counts only the wait
+  for a turn, with at least 5 s after it; a turn held past `DISCOVERY_TURN_MAX_MS` (default 60000,
+  under the edge's origin timeout) answers the busy 503 with Retry-After. Either way the caller's
+  `signal` aborts: a queued query scans nothing and a running one ends at its next slice, so the
+  turn passes on. /api/route passes `onTurn` and `signal`; /api/find's miss hint passes `signal`
+  only. The worker path gets neither (its own `ROUTER_QUERY_DEADLINE_MS`).
 - **Seller fields:** every entry the index cache stores (crawl, Bazaar fallback, pull, warm start, the
   router worker's replica) is cleaned once in `IndexCache.set` (`cleanSellerEntry`): a seller field
   read as text holds a string (a number or boolean becomes its text, anything else is dropped) and a
@@ -717,6 +744,16 @@ Loaded when an index, discovery, router or buyer file is read.
   https link on the seller's exact host (under its own path for a seller listed with a path) and
   dropped on a row the listing screen flags; the detail then carries `sellerDocsUrlLegend`. The index
   never fetches it, and it changes no price, quote, routing or payment. `?seller=` is its only surface.
+- **Seller's-eye check** (`src/seller-eye.js`): compares each seller's record as `?seller=` serves it
+  with the documents the crawl already holds for it (`sellerEyeEvidence`) and makes no request to a
+  seller. On with the crawl (`X402_INDEX_CRAWL`) unless `SELLER_EYE=off`. The first run is
+  `SELLER_EYE_FIRST_MS` (default 1800000, 30 minutes) after the index is ready, then every
+  `SELLER_EYE_INTERVAL_MS` (default 21600000, six hours; under 60000 reads as the default). A run reads
+  `SELLER_EYE_CHUNK_ROWS` (50) rows a slice of the shared background turn and stops once it has spent
+  `SELLER_EYE_RUN_CPU_MS` (default 60000) of CPU; the next run continues where it stopped. Counts per
+  seller and rule on `/__operator/seller-eye.json`; the word `sellerEye` reads attention when one
+  seller's mismatches were found on two checks of it in a row, paged by the status Worker; a rule named
+  in `SELLER_EYE_RULES_OFF` is counted and left out of the word (`scripts/test-seller-eye.js`).
 
 ## Algorand seller catalog
 - `ALGORAND_SELLERS_WARM` (default on; `off` skips the boot warm-up), `ALGORAND_SELLERS_MAX_PAGES` (default 80, at most 500 pages a listing), `ALGORAND_SELLERS_BG_BUILD_MAX_MS` (default 10 minutes for a background build), `ALGORAND_SELLERS_BG_READ_TIMEOUT_MS` (default 60 s a read), `ALGORAND_SELLERS_TTL_MS` (default 30 minutes). The timer rebuilds only when the router read the catalog since the last build started; each build logs the pages it read.

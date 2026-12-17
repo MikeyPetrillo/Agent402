@@ -8,15 +8,26 @@
 //      land it and a later removal could miss where it went).
 //   2. The store recovers: the flush lands the row with every attempt and
 //      the journal holds nothing for it.
+//   3. A graceful exit during the outage: a process counts 20 attempts on one
+//      row, the newer copies queued behind an unanswered one, runs the
+//      shutdown's flush round (flushSanctionsEvents with flushJournals) and
+//      exits at once: the journal holds all 20 for the replay.
+//   4. Between copies: the copy already durable stays in the journal while a
+//      newer one is on its way (a hard kill then), and when this process never
+//      sees the newer one durable (Redis writes paused past the journal's time limit, the
+//      local fallback refusing): an older copy goes only once a newer one is.
 // Works whichever way the persistence gate reads (entries in Redis, or on the
-// local fallback while Redis persistence is off); the log names which.
+// local fallback while Redis persistence is off); the log names which. The
+// never-durable case in 4 needs Redis to take entries (a failure under CI).
 //
 //   STATE_DATABASE_URL=postgres://... REDIS_URL=redis://... node scripts/test-sanctions-journal-redis-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requireTestPg } from "./lib/test-pg.js";
+import { maxOf } from "./lib/spread-safe.js";
 requireTestPg({ label: "test-sanctions-journal-redis-pg" });
 if (!String(process.env.REDIS_URL || "").trim()) {
   const msg = "test-sanctions-journal-redis-pg: no REDIS_URL; start a local Redis (redis-server --port 26379 --save '' --appendonly yes) and export REDIS_URL=redis://127.0.0.1:26379";
@@ -74,6 +85,62 @@ try {
     ok(s?.attempts === 2 && EV.sanctionsEventWriteLimits().pending === 0, `once the store takes it, the row lands with both attempts (${s?.attempts})`);
     ok(left.length === 0, `...and the journal holds nothing more for it (${left.length} left)`);
   } finally { EV.__setSanctionsStoreHookForTests(null); }
+
+  // 3 and 4: another process, with the store away, exits through the
+  // shutdown's flush round or is killed between copies; this one reads what
+  // its journal holds, as the next process's replay would.
+  const WRITER = `
+const { awaitJournalRedisGate } = await import(${JSON.stringify(new URL("../src/ledger-journal-redis.js", import.meta.url).href)});
+await awaitJournalRedisGate({ timeoutMs: 5000 });
+const LM = await import(${JSON.stringify(new URL("../src/ledger-mirror.js", import.meta.url).href)});
+const EV = await import(${JSON.stringify(new URL("../src/sanctions-events.js", import.meta.url).href)});
+EV.__setSanctionsStoreHookForTests(async (source) => { if (source === "flush") throw new Error("case: store away"); });
+const ev = { kind: "screen-hit", address: process.env.CASE_ADDRESS, rail: "x402", route: "POST /api/exit" };
+await EV.recordSanctionsEvent(ev);
+await EV.__sanctionsJournalSettledForTests();
+if (process.env.CASE_MODE === "stuck") {
+  // Redis takes no write for a second (past the journal's time limit); the
+  // local fallback's path cannot be written: the newer copies are never durable.
+  const { createClient } = await import("redis");
+  const admin = createClient({ url: process.env.REDIS_URL });
+  admin.on("error", () => {});
+  await admin.connect();
+  await admin.sendCommand(["CLIENT", "PAUSE", "1000", "WRITE"]);
+}
+for (let i = 1; i < 20; i++) EV.recordSanctionsEvent(ev);
+if (process.env.CASE_MODE === "kill") process.kill(process.pid, "SIGKILL");
+if (process.env.CASE_MODE === "stuck") {
+  await EV.__sanctionsJournalSettledForTests();
+  // Past the pause: a removal sent meanwhile has run (Redis may still run the
+  // timed-out write of a newer copy then; this process never saw it durable).
+  await new Promise((r) => setTimeout(r, 1500));
+  process.exit(0);
+}
+await Promise.allSettled([EV.flushSanctionsEvents(), LM.flushJournals()]);
+process.exit(0);
+`;
+  const runWriter = (mode, address, env = {}) => spawnSync(process.execPath, ["--input-type=module", "-e", WRITER], { env: { ...process.env, CASE_MODE: mode, CASE_ADDRESS: address, ...env }, encoding: "utf8", timeout: 60_000 });
+  const heldFor = async (address) => (await EV.__sanctionsJournalEntriesForTests()).filter((e) => e.payload?.address === address).map((e) => e.payload.attempts);
+  for (let run = 1; run <= 3; run++) {
+    const address = "0x" + (0xc0 + run).toString(16).repeat(20);
+    const w = runWriter("exit", address);
+    const copies = await heldFor(address);
+    ok(w.status === 0 && Math.max(0, maxOf(copies)) === 20 && copies.length <= 2, `a graceful exit during the outage leaves the journal holding all 20 attempts (run ${run}: copies ${JSON.stringify(copies)}, exit ${w.status})`);
+  }
+  {
+    const address = "0x" + "d7".repeat(20);
+    const w = runWriter("kill", address);
+    const copies = await heldFor(address);
+    ok(w.signal === "SIGKILL" && copies.length >= 1 && Math.max(0, maxOf(copies)) >= 1, `a kill between copies leaves the copy already durable in the journal (copies ${JSON.stringify(copies)}, ${w.signal})`);
+  }
+  // The older copy must be in Redis for this one (its local path refuses).
+  if (gate.open) {
+    const address = "0x" + "d8".repeat(20);
+    const w = runWriter("stuck", address, { SANCTIONS_EVENTS_FILE: "/dev/null/sanctions-case.jsonl", LEDGER_JOURNAL_REDIS_OP_MS: "300" });
+    const copies = await heldFor(address);
+    ok(w.status === 0 && copies.includes(1), `a newer copy this process never saw durable leaves the older copy in the journal (copies ${JSON.stringify(copies)}, exit ${w.status})`);
+  } else if (process.env.CI) ok(false, `the never-durable case needs Redis to take journal entries (gate ${gate.reason}); the lane turns append-only on first`);
+  else console.log(`# the never-durable case needs Redis to take journal entries (gate ${gate.reason}); not run`);
   exit = fail ? 1 : 0;
 } catch (e) {
   console.error(`FAIL - threw: ${e?.stack || e}`);

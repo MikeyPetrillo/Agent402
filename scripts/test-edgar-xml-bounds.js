@@ -275,6 +275,14 @@ if (OFF) {
   ok(g2.worst < 100, `the filing watch's text of 240 KB of unclosed comments: worst turn ${g2.worst.toFixed(0)} ms (bound 100), ${de ? `refused: ${de.message}` : `${d?.text?.length} chars`}`);
 }
 
+// A value a filer wrapped in CDATA reads as its text; a plain value and a
+// value that only mentions CDATA mid-text read unchanged.
+if (X) {
+  ok(X.prefixedElement("<ns1:nameOfIssuer><![CDATA[MARSH & MCLENNAN COS INC]]></ns1:nameOfIssuer>", "nameOfIssuer") === "MARSH & MCLENNAN COS INC", "a CDATA-wrapped issuer name reads as its text");
+  ok(X.prefixedElement("<nameOfIssuer>APPLE INC</nameOfIssuer>", "nameOfIssuer") === "APPLE INC", "control: a plain issuer name reads unchanged");
+  ok(X.prefixedElement("<nameOfIssuer>A <![CDATA[x]]> B</nameOfIssuer>", "nameOfIssuer") === "A <![CDATA[x]]> B", "control: a section inside other text is not unwrapped");
+}
+
 globalThis.fetch = realFetch;
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -28,6 +28,8 @@ import { formatUnits } from "./alchemy-data-kit.js";
 import sha3 from "js-sha3"; // CommonJS — default import, then destructure (same as b20-kit)
 const { keccak256 } = sha3;
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS, isUpstreamFailure, budgetSpentError, budgetSpent, currentBudget } from "../upstream-deadline.js";
+import { markSourceOutage, markIfSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { CHAIN_READ_HOSTS } from "./rpc-read-hosts.js";
 
 // DEADLINES (src/upstream-deadline.js): each read has its own cap, composed
 // with the handler budget, so a fallback walk over several public nodes ends
@@ -81,14 +83,23 @@ function takeAddress(raw, field = "address") {
 
 async function alchemyFetch(url, opts = {}, step = "data") {
   const ctx = { label: "Chain", step, timeoutMs: ALCHEMY_READ_MS, tag: "[chain]" };
-  const res = await upstreamFetch(url, {
-    ...opts,
-    headers: { "Content-Type": "application/json", Accept: "application/json", ...(opts.headers || {}) },
-  }, ctx);
-  if (res.status === 429) throw bad("Chain rate limit reached upstream - retry shortly", 503);
-  if (!res.ok) throw bad(`Chain upstream error (HTTP ${res.status})`, 502);
+  // The node's own failure (no answer, no connection, its 5xx or 429) is
+  // marked sourceOutage (src/source-outage.js); a 4xx or an unreadable body
+  // is not.
+  let res;
+  try {
+    res = await upstreamFetch(url, {
+      ...opts,
+      headers: { "Content-Type": "application/json", Accept: "application/json", ...(opts.headers || {}) },
+    }, ctx);
+  } catch (err) { throw markIfSourceOutage(err); }
+  if (res.status === 429) throw markSourceOutage(bad("Chain rate limit reached upstream - retry shortly", 503));
+  if (!res.ok) {
+    const err = bad(`Chain upstream error (HTTP ${res.status})`, 502);
+    throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
+  }
   try { return await bodyUnderDeadline(res.json(), ctx); }
-  catch (err) { if (err?.statusCode) throw err; throw bad("Chain upstream returned non-JSON", 502); }
+  catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad("Chain upstream returned non-JSON", 502); }
 }
 
 async function jsonRpc(network, method, params) {
@@ -179,6 +190,7 @@ export const PUBLIC_RPCS = Object.freeze({
   optimism: ["https://optimism-rpc.publicnode.com"],
 });
 
+
 // The raw relays (evm-rpc, eth-call, chain-storage, event-logs) read Base
 // only, through Base's own public endpoint: the one lane they use. Every other
 // chain answers 400 naming Base (pickRelayNetwork); the named reads keep every
@@ -268,10 +280,13 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         text = await bodyUnderDeadline(res.text(), ctx);
       } catch (e) {
         if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
-        lastErr = e; continue; // deadline / transport -> next endpoint
+        lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
       }
+      // A lane's own failure (its 5xx or 429) is marked sourceOutage
+      // (src/source-outage.js); the walk's answer keeps the mark of its last.
+      const laneFailed = (err) => (isSourceFailureStatus(res.status) ? markSourceOutage(err) : err);
       let data;
-      try { data = JSON.parse(text); } catch { lastErr = new Error(`non-JSON from upstream (HTTP ${res.status})`); continue; }
+      try { data = JSON.parse(text); } catch { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
       if (data.error) {
         const msg = redactSecrets(String(data.error.message || "unknown node error")).slice(0, 300);
         // A JSON-RPC error is normally an ANSWER (a revert, a bad param) and is
@@ -292,7 +307,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         // A public node's own size limit on a log query ("block range is too
         // large", "query returned more than 10000 results") is the node's
         // plan, not the answer: the next endpoint (the keyed lane last) is asked.
-      if (!isRevert && (res.status === 429 || data.error.code === 429 || /api key|tenant disabled|\b403\b|rate limit|too many requests|archive requests require|personal token|block range|range (?:is )?too (?:large|wide|big)|returned more than|exceeds? (?:the )?(?:max(?:imum)?|limit)|limit exceeded|request limit reached/i.test(msg))) { lastErr = new Error(`provider refused: ${msg}`); continue; }
+      if (!isRevert && (res.status === 429 || data.error.code === 429 || /api key|tenant disabled|\b403\b|rate limit|too many requests|archive requests require|personal token|block range|range (?:is )?too (?:large|wide|big)|returned more than|exceeds? (?:the )?(?:max(?:imum)?|limit)|limit exceeded|request limit reached/i.test(msg))) { lastErr = laneFailed(new Error(`provider refused: ${msg}`)); continue; }
         const err = bad(`Node error: ${msg}`, 502);
         // Carry the JSON-RPC error code so callers (tx-simulate) can tell a
         // revert verdict (code 3) from node-side failures like rate limits.
@@ -300,7 +315,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
         throw err;
       }
       if (data.result !== undefined) return data.result;
-      lastErr = new Error(`HTTP ${res.status} from upstream`);
+      lastErr = laneFailed(new Error(`HTTP ${res.status} from upstream`));
     }
   }
   // Every endpoint ended at its deadline or could not be reached: that is the
@@ -314,7 +329,8 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
   if (keyedOnly) {
     throw Object.assign(bad(`Chain data for ${network.name} is busy right now; retry in ${SINGLE_LANE_RETRY_AFTER_S} s.${notChargedHere()}`, 503), { retryAfter: SINGLE_LANE_RETRY_AFTER_S, attribution: "upstream" });
   }
-  throw bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
+  const unavailable = bad(`RPC upstream unavailable for ${network.name}${lastErr ? ` (${redactSecrets(String(lastErr.message)).slice(0, 120)})` : ""}`, 502);
+  throw lastErr?.sourceOutage === true ? markSourceOutage(unavailable) : unavailable;
 }
 
 // evm-rpc method whitelist — HARD, read-only only. Tighter than
@@ -390,7 +406,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Look up the native coin balance (ETH/MATIC) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract - ready to display in a UI or feed into a portfolio tool.",
+      "Look up the native coin balance (ETH/MATIC) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract: ready to display in a UI or feed into a portfolio tool.",
     tags: ["crypto", "wallet", "balance", "erc20", "evm", "base", "ethereum", "token", "balances"],
     discovery: {
       bodyType: "json",
@@ -551,7 +567,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Return the most recent asset transfers (incoming + outgoing) for a wallet address - native coin, ERC-20, ERC-721, ERC-1155 - already merged and sorted newest first. Each row carries the block, tx hash, counterparty, asset, and decimal value. Cap is 100 per direction; widen the window via `fromBlock` if you need deeper history.",
+      "Return the most recent asset transfers (incoming + outgoing) for a wallet address (native coin, ERC-20, ERC-721, ERC-1155) already merged and sorted newest first. Each row carries the block, tx hash, counterparty, asset, and decimal value. Cap is 100 per direction; widen the window via `fromBlock` if you need deeper history.",
     tags: ["crypto", "wallet", "transactions", "history", "transfers", "evm"],
     discovery: {
       bodyType: "json",
@@ -614,7 +630,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Return the NFTs owned by a wallet address on a given network. Each row carries the collection name, contract address, token ID, image URL (where available), and ERC-721 vs ERC-1155 standard. Up to 100 per call - paginate with `pageKey` from the previous response.",
+      "Return the NFTs owned by a wallet address on a given network. Each row carries the collection name, contract address, token ID, image URL (where available), and ERC-721 vs ERC-1155 standard. Up to 100 per call: paginate with `pageKey` from the previous response.",
     tags: ["crypto", "nft", "wallet", "erc721", "erc1155", "evm"],
     discovery: {
       bodyType: "json",
@@ -734,7 +750,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Live gas price snapshot for a chain - slow / standard / fast tiers in gwei, plus the latest base fee. Sampled from eth_feeHistory (last 4 blocks, 25th/50th/90th percentile priority fees). Use to estimate before broadcasting a transaction from another tool.",
+      "Live gas price snapshot for a chain: slow / standard / fast tiers in gwei, plus the latest base fee. Sampled from eth_feeHistory (last 4 blocks, 25th/50th/90th percentile priority fees). Use to estimate before broadcasting a transaction from another tool.",
     tags: ["crypto", "gas", "fees", "evm", "transaction"],
     discovery: {
       bodyType: "json",
@@ -788,10 +804,13 @@ export const CHAIN_TOOLS = [
     route: "POST /api/eth-call",
     name: "Read-only JSON-RPC passthrough",
     slug: "eth-call",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org", "base-rpc.publicnode.com"],
     category: "crypto",
     price: "$0.002",
     description:
-      "Escape hatch for power users: forward an arbitrary read-only JSON-RPC method to Base (network \"base\"; other chains answer 400, use the named reads there). Method must be in our read-only whitelist (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getTransactionReceipt, eth_chainId, eth_blockNumber, etc.). Mutating methods (eth_sendTransaction, eth_sendRawTransaction) are rejected - sign and broadcast through your own provider.",
+      "Escape hatch for power users: forward an arbitrary read-only JSON-RPC method to Base (network \"base\"; other chains answer 400, use the named reads there). Method must be in our read-only whitelist (eth_call, eth_getLogs, eth_getBlockByNumber, eth_getTransactionReceipt, eth_chainId, eth_blockNumber, etc.). Mutating methods (eth_sendTransaction, eth_sendRawTransaction) are rejected: sign and broadcast through your own provider.",
     tags: ["crypto", "rpc", "json-rpc", "evm", "eth-call", "advanced"],
     discovery: {
       bodyType: "json",
@@ -848,10 +867,13 @@ export const CHAIN_TOOLS = [
     route: "POST /api/evm-rpc",
     name: "Base EVM RPC (read-only)",
     slug: "evm-rpc",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org"],
     category: "crypto",
     price: "$0.002",
     description:
-      "Read-only JSON-RPC against Base mainnet (network \"base\"), read through Base's own public endpoint; any other chain answers 400 naming Base - one paid call, no node or API key of your own. Prefer the named reads (block-number, chain-info, block-info, event-logs, erc721-owner, contract-code) for common tasks - they validate inputs and cost less; use this when you need a whitelisted method they do not wrap. Whitelisted methods only: eth_blockNumber, eth_gasPrice, eth_getBalance, eth_getTransactionCount, eth_getBlockByNumber, eth_getTransactionByHash, eth_getTransactionReceipt, eth_call, eth_getCode, eth_getStorageAt, eth_chainId, eth_feeHistory, net_version. Mutating, signing, subscription, and unbounded methods (eth_getLogs) are rejected. Results over 200KB serialized return 413 - narrow the query.",
+      "Read-only JSON-RPC against Base mainnet (network \"base\"), read through Base's own public endpoint; any other chain answers 400 naming Base: one paid call, no node or API key of your own. Prefer the named reads (block-number, chain-info, block-info, event-logs, erc721-owner, contract-code) for common tasks: they validate inputs and cost less; use this when you need a whitelisted method they do not wrap. Whitelisted methods only: eth_blockNumber, eth_gasPrice, eth_getBalance, eth_getTransactionCount, eth_getBlockByNumber, eth_getTransactionByHash, eth_getTransactionReceipt, eth_call, eth_getCode, eth_getStorageAt, eth_chainId, eth_feeHistory, net_version. Mutating, signing, subscription, and unbounded methods (eth_getLogs) are rejected. Results over 200KB serialized return 413: narrow the query.",
     tags: ["crypto", "rpc", "json-rpc", "evm", "base"],
     discovery: {
       bodyType: "json",
@@ -915,10 +937,13 @@ export const CHAIN_TOOLS = [
     route: "GET /api/block-number",
     name: "Latest block number",
     slug: "block-number",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
-      "The latest block number on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet: returns network, blockNumber (integer) and hex. The cheapest possible on-chain read - the hello world of paid chain access. For block number plus chain id and gas price in one call use chain-info. Keyless multi-endpoint failover. ?network=base",
+      "The latest block number on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet: returns network, blockNumber (integer) and hex. The cheapest possible on-chain read: the hello world of paid chain access. For block number plus chain id and gas price in one call use chain-info. Keyless multi-endpoint failover. ?network=base",
     tags: ["crypto", "block", "number", "latest", "height", "rpc", "evm", "chain"],
     discovery: {
       input: { network: "base" },
@@ -939,6 +964,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/chain-info",
     name: "Chain info snapshot",
     slug: "chain-info",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
@@ -974,6 +1002,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/block-info",
     name: "Block info",
     slug: "block-info",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.001",
     description:
@@ -1018,10 +1049,13 @@ export const CHAIN_TOOLS = [
     route: "GET /api/erc721-owner",
     name: "NFT owner lookup (ERC-721 ownerOf)",
     slug: "erc721-owner",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.002",
     description:
-      "Who owns this NFT? Calls ownerOf(tokenId) on any ERC-721 contract on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Complements nft-holdings (which lists a WALLET's NFTs) - this answers by TOKEN. Keyless multi-endpoint failover. ?contract=0x…&tokenId=123&network=ethereum",
+      "Who owns this NFT? Calls ownerOf(tokenId) on any ERC-721 contract on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Complements nft-holdings (which lists a WALLET's NFTs): this answers by TOKEN. Keyless multi-endpoint failover. ?contract=0x…&tokenId=123&network=ethereum",
     tags: ["crypto", "nft", "erc721", "owner", "ownerof", "token", "rpc", "evm"],
     discovery: {
       input: {
@@ -1065,6 +1099,9 @@ export const CHAIN_TOOLS = [
     route: "GET /api/contract-code",
     name: "Contract bytecode check",
     slug: "contract-code",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: CHAIN_READ_HOSTS,
     category: "crypto",
     price: "$0.002",
     description:
@@ -1101,10 +1138,13 @@ export const CHAIN_TOOLS = [
     route: "POST /api/event-logs",
     name: "Contract event logs",
     slug: "event-logs",
+    // The lanes it reads (chainReadLanes): a sweep reads a lane's marked outage
+    // by its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["mainnet.base.org", "base-rpc.publicnode.com", "base-mainnet.g.alchemy.com"],
     category: "crypto",
     price: "$0.003",
     description:
-      "Fetch contract event logs (eth_getLogs) on Base (network \"base\"; other chains answer 400) - bounded so it always answers: block range capped at 2000 blocks (default: the last 100, auto-narrowed for busy contracts), at most 200 logs returned (truncated flag set if more matched). Filter by contract address and optional topic0 (event signature hash). Keyless multi-endpoint failover.",
+      "Fetch contract event logs (eth_getLogs) on Base (network \"base\"; other chains answer 400): bounded so it always answers: block range capped at 2000 blocks (default: the last 100, auto-narrowed for busy contracts), at most 200 logs returned (truncated flag set if more matched). Filter by contract address and optional topic0 (event signature hash). Keyless multi-endpoint failover.",
     tags: ["crypto", "event", "events", "logs", "getlogs", "transfer", "topic", "rpc", "evm"],
     discovery: {
       bodyType: "json",

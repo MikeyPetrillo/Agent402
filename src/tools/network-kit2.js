@@ -59,16 +59,30 @@ function pickHost(input, keys = ["domain", "host", "hostname", "url", "email"]) 
 // handler (domain-audit-pro's certificate probe included). No key, or the
 // hour's reads spent: crt.sh alone answers.
 export const CERTSPOTTER_HOURLY_MAX = 100;
-// With crt.sh alone, a failure or an empty list inside this long is asked
-// once more.
+// With crt.sh alone, an empty list that came back inside this long is a quick
+// one (two in a row are the answer's "no certificates").
 const CRT_RETRY_WITHIN_MS = 3000;
+// With crt.sh alone, the reads one call may make while the log fails or
+// answers an empty list it may not have finished. Its front end answers a
+// degraded request in well under a second (a 404 or 502, or []) and the next
+// one with rows: a call that stopped at its second or third quick read gave
+// up with most of its window unspent while the log was answering other
+// requests (the strict sweep read 3 rows beside a call that had read 404, []
+// and 502). Reads are spaced by a pause that doubles from CRT_PAUSE_MS, so a
+// degraded spell is not met with a burst, and no read starts with less than
+// CRT_MIN_ROOM_MS of the window left. A 429, a 503 or an answer carrying
+// Retry-After is never asked again, and every read after a call's second one
+// is held to a pace shared by every call (CRT_MINUTE_MAX, below).
+export const CRT_MAX_READS = 5;
+const CRT_PAUSE_MS = 500;
+const CRT_MIN_ROOM_MS = 1000;
 // ONE WINDOW FOR THE WHOLE CALL. The log's answer time has two modes: under a
 // second, or many seconds (a healthy answer measured at 8 s; some reads get no
 // answer in a minute). A fixed cap per read sat just above the slow mode, so a
 // healthy slow answer was reported as a failure. Every read of a call now
 // shares one window: a read waits for whatever the window has left, so a
-// single slow read gets all of it and the one retry of a fast failure gets
-// the rest. The window is sized to the callers that wait on this handler, the
+// single slow read gets all of it and the reads after a failure or an empty
+// list share the rest. The window is sized to the callers that wait on this handler, the
 // shortest first: a 20 s client limit in the example sweep and the 20 s
 // probe limit of the domain audit, the 20 s budget the keyless data kits
 // answer in (src/upstream-deadline.js HANDLER_BUDGET_MS: an answer on the
@@ -76,7 +90,7 @@ const CRT_RETRY_WITHIN_MS = 3000;
 // connector's request deadline behind them. Two seconds under the shortest
 // leaves room for the round trip.
 export const CERT_LOG_WINDOW_MS = 18_000;
-const certLogTiming = { windowMs: CERT_LOG_WINDOW_MS, retryWithinMs: CRT_RETRY_WITHIN_MS, hedgeMs: 1500 };
+const certLogTiming = { windowMs: CERT_LOG_WINDOW_MS, retryWithinMs: CRT_RETRY_WITHIN_MS, hedgeMs: 1500, pauseMs: CRT_PAUSE_MS, minRoomMs: CRT_MIN_ROOM_MS };
 /** Test seam: run the handler on a scaled clock. Returns the restore. */
 export function setCertLogTimingForTests(t = {}) {
   const before = { ...certLogTiming };
@@ -108,6 +122,70 @@ export function takeCertspotterRead(now = Date.now()) {
 /** Test seam: forget the hour's reads. */
 export function resetCertspotterReads() { certspotterReads.length = 0; }
 
+// crt.sh publishes no usage policy; its operator's latest word in its own
+// group is a per-address limit of a few requests a minute. A call's FIRST read
+// always goes, and so does its first repeat read, the one asking again that a
+// quick failure has always had (a buyer is never refused for the reads of
+// others): neither is counted, so no caller's failing calls can take another
+// caller's retry. Each read after those two takes one of CRT_MINUTE_MAX reads
+// in any rolling minute, counted across every call of the handler in this
+// process: with that many such reads in the last minute, a call stops at the
+// read it has (its answer is the one it would give at CRT_MAX_READS). The
+// count is per process, like the Cert Spotter hour's: this
+// module keeps no shared store, so the minute's reads are divided by
+// RATE_LIMIT_REPLICAS (as src/shared-limit.js divides its budgets), and the
+// replicas together stay within the one figure. A crt.sh answer that carries Retry-After (any status), a 429
+// or a 503 is the log saying it is busy: it ends that call's reads and stops
+// every call's repeat reads, the first repeat read included, until
+// Retry-After passes (CRT_BUSY_DEFAULT_MS without a readable one, at most
+// CRT_BUSY_MAX_MS).
+export const CRT_MINUTE_MAX = Math.max(1, Math.floor(5 / Math.max(1, Number(process.env.RATE_LIMIT_REPLICAS) || 1)));
+const CRT_MINUTE_MS = 60_000;
+export const CRT_BUSY_DEFAULT_MS = 60_000;
+const CRT_BUSY_MAX_MS = HOUR_MS;
+const crtReadTimes = []; // the newest CRT_MINUTE_MAX send times (ms), oldest first
+let crtBusyUntil = 0;
+function pruneCrtReads(now) {
+  while (crtReadTimes.length && now - crtReadTimes[0] >= CRT_MINUTE_MS) crtReadTimes.shift();
+}
+/** Whether the log said it is busy and its wait has not passed: no repeat
+ *  read goes, a call's first repeat read included. */
+export function crtBusyNow(now = Date.now()) {
+  return now < crtBusyUntil;
+}
+/** Whether a repeat read past a call's first could go now (reads nothing
+ *  into the count). */
+export function crtRepeatAllowed(now = Date.now()) {
+  if (crtBusyNow(now)) return false;
+  pruneCrtReads(now);
+  return crtReadTimes.length < CRT_MINUTE_MAX;
+}
+/** Take one repeat read past a call's first from the minute's allowance;
+ *  false when the log said it is busy and its wait has not passed, or the
+ *  minute's reads are spent. Only these reads are counted, so the count never
+ *  holds more than CRT_MINUTE_MAX. */
+export function takeCrtRepeatRead(now = Date.now()) {
+  if (!crtRepeatAllowed(now)) return false;
+  crtReadTimes.push(now);
+  return true;
+}
+/** A Retry-After value (delay seconds or an HTTP date) as a wait in ms, or
+ *  null when absent or unreadable. */
+export function retryAfterMs(value, now = Date.now()) {
+  const v = String(value ?? "").trim();
+  if (!v) return null;
+  if (/^\d+$/.test(v)) return Number(v) * 1000;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? Math.max(0, at - now) : null;
+}
+/** The log said it is busy: no repeat read, of any call, until the wait passes. */
+export function noteCrtBusy(waitMs, now = Date.now()) {
+  const ms = Math.min(CRT_BUSY_MAX_MS, Math.max(0, waitMs ?? CRT_BUSY_DEFAULT_MS));
+  crtBusyUntil = Math.max(crtBusyUntil, now + ms);
+}
+/** Test seam: forget the minute's reads and any busy wait. */
+export function resetCrtReads() { crtReadTimes.length = 0; crtBusyUntil = 0; }
+
 async function certTransparencyHandler(body) {
   const domain = pickHost(body);
   if (!domain) throw bad('Missing "domain". Send {"domain":"example.com"} (also accepts host/hostname/url/email)');
@@ -118,9 +196,9 @@ async function certTransparencyHandler(body) {
   // (CERT_LOG_WINDOW_MS, counted from the handler's first read) passes. Maps a
   // non-ok upstream to a retryable 502 (5xx, and crt.sh's mislabelled 404 — see
   // below) or a client 422; the window passing throws a bare AbortError.
-  const { windowMs, retryWithinMs, hedgeMs } = certLogTiming;
+  const { windowMs, retryWithinMs, hedgeMs, pauseMs, minRoomMs } = certLogTiming;
   const windowEndsAt = Date.now() + windowMs;
-  async function fetchJson(url, label, extraHeaders = {}) {
+  async function fetchJson(url, label, extraHeaders = {}, meta = null) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, windowEndsAt - Date.now()));
     try {
@@ -129,13 +207,27 @@ async function certTransparencyHandler(body) {
         dispatcher: ssrfDispatcher,
         headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...extraHeaders },
       });
+      // The log saying it is busy (see noteCrtBusy): Retry-After on any
+      // answer, a 429 or a 503. The call's reads end and repeat reads pause.
+      if (meta) {
+        const retryAfter = res.headers?.get?.("retry-after") ?? null;
+        if (retryAfter != null || res.status === 429 || res.status === 503) {
+          meta.busy = true;
+          noteCrtBusy(retryAfterMs(retryAfter));
+        }
+      }
       // crt.sh's nginx front-end mislabels backend failures: a timed-out query
       // comes back as HTTP 404 whose BODY is a "502 Bad Gateway" page. A real
       // no-results query returns 200 with [], so 404 here is never a genuine
       // answer — treat it as a retryable upstream failure, not a client error.
       // A 429 is the log rate-limiting this server, never a fault in the
       // caller's domain: an upstream failure too.
-      if (!res.ok) throw bad(`${label} returned HTTP ${res.status}`, res.status >= 500 || res.status === 404 || res.status === 429 ? 502 : 422);
+      if (!res.ok) {
+        const e = bad(`${label} returned HTTP ${res.status}`, res.status >= 500 || res.status === 404 || res.status === 429 ? 502 : 422);
+        if (res.status === 429) e.rateLimited = true;
+        if (meta?.busy) e.busy = true;
+        throw e;
+      }
       const text = await res.text();
       try { return JSON.parse(text); } catch { throw bad(`${label} returned non-JSON - try again later`, 502); }
     } finally {
@@ -195,7 +287,11 @@ async function certTransparencyHandler(body) {
   const HEDGE_MS = hedgeMs;
 
   const csKey = certspotterKey();
-  const crtRead = () => fetchJson(crtUrl, "crt.sh").then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now() }));
+  const crtRead = () => {
+    const meta = { busy: false };
+    return fetchJson(crtUrl, "crt.sh", {}, meta).then((rows) => ({ source: "crt.sh", ...mapCrtSh(rowsOf(rows, "crt.sh")), doneAt: Date.now(), busy: meta.busy }),
+      (e) => { if (meta.busy && e && typeof e === "object") e.busy = true; throw e; });
+  };
   const crtStarted = Date.now();
   const crtP = crtRead();
   let csP = null;
@@ -211,42 +307,53 @@ async function certTransparencyHandler(body) {
 
   let result, hedgeTimer;
   if (!csKey) {
-    // crt.sh alone. A fast upstream failure (its front end answers a backend
-    // failure in well under a second) is asked once more; then its failure is
-    // the answer's. An EMPTY list is asked once more however long it took, in
-    // what is left of the window: a degraded backend can answer [] for a
-    // domain that holds certificates, quickly or after many seconds, a false
-    // "no certificates". Only empty lists that each came back quickly are the
-    // answer (a real empty one, as far as the log can say). An empty list
-    // that came back slowly, or whose second read could not finish in the
-    // window, is a 502 that says the list may be unfinished; an empty list
-    // then a failure is the failure's.
-    let err = null;
-    try { result = await crtP; } catch (e) { err = e; }
-    const firstMs = Date.now() - crtStarted;
-    const emptyFirst = result?.total === 0;
-    if (emptyFirst || (!result && err?.statusCode === 502 && firstMs < retryWithinMs)) {
-      result = null;
-      const secondStarted = Date.now();
-      try { result = await crtRead(); err = null; } catch (e) { err = e; }
-      const slowEmpty = (emptyFirst && firstMs >= retryWithinMs) || Date.now() - secondStarted >= retryWithinMs;
-      if (result?.total === 0 && slowEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-      if (!result && emptyFirst && err?.name === "AbortError") throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-      // A quick failure then a quick empty list is ONE empty read, not the two
-      // an empty answer stands on: it is asked once more in what is left of
-      // the window. Rows serve; a second quick empty list is the answer; a
-      // slow one, a failure or no answer in the window is the unfinished
-      // list's 502, never "no certificates".
-      if (result?.total === 0 && !emptyFirst) {
-        const thirdStarted = Date.now();
-        let third = null;
-        try { third = await crtRead(); } catch { /* the one empty read does not stand alone */ }
-        if (!third || (third.total === 0 && Date.now() - thirdStarted >= retryWithinMs)) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
-        result = third;
+    // crt.sh alone. Its front end answers a degraded request quickly (a 404
+    // or 502, or an empty list for a domain that holds certificates) and the
+    // next request with rows, and a healthy answer can take many seconds. So
+    // a failure or an empty list is asked again, after a pause that doubles,
+    // while the window has room and the call has reads left (CRT_MAX_READS):
+    // rows serve at once; two quick empty lists in a row are the answer (a
+    // real empty one, as far as the log can say). A 429, a client error, a
+    // read that could not connect or the window passing ends the reads, and
+    // so does the log saying it is busy (for every call, until its wait
+    // passes) or, past the call's first repeat read, which always goes, the
+    // minute's repeat reads being spent (CRT_MINUTE_MAX, shared by every
+    // call). With
+    // no rows and no such answer, a call that read an empty list is a 502 that
+    // says the list may be unfinished, never "no certificates"; one that read
+    // none answers the log's last failing status, else the window's passing.
+    let err = null, statusErr = null, sawEmpty = false, quickEmpties = 0, reads = 0;
+    let pending = crtP, readStarted = crtStarted;
+    for (;;) {
+      reads++;
+      let read = null;
+      try { read = await pending; err = null; } catch (e) { err = e; if (e?.statusCode) statusErr = e; }
+      const quick = Date.now() - readStarted < retryWithinMs;
+      if (read && read.total > 0) { result = read; break; }
+      if (read) {
+        sawEmpty = true;
+        quickEmpties = quick ? quickEmpties + 1 : 0;
+        if (quickEmpties >= 2) { result = read; break; }
+      } else {
+        quickEmpties = 0;
+        if (err?.statusCode !== 502 || err.rateLimited) break;
       }
+      if (read?.busy || err?.busy) break;
+      if (reads >= CRT_MAX_READS) break;
+      const pause = pauseMs * 2 ** (reads - 1);
+      if (windowEndsAt - Date.now() - pause < minRoomMs) break;
+      // The call's first repeat read is its own; later ones share the minute's.
+      const ownRepeat = reads === 1;
+      if (ownRepeat ? crtBusyNow() : !crtRepeatAllowed()) break;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+      if (ownRepeat ? crtBusyNow() : !takeCrtRepeatRead()) break;
+      readStarted = Date.now();
+      pending = crtRead();
     }
     if (!result) {
+      if (sawEmpty) throw bad(CERT_LOG_UNFINISHED_MESSAGE, 502);
       if (err?.statusCode) throw err;
+      if (statusErr && err?.name === "AbortError") throw statusErr;
       throw bad(err?.name === "AbortError" ? certLogTimeoutMessage(windowMs) : `Could not reach a cert transparency log: ${err?.message}`, 502);
     }
   } else try {
@@ -809,7 +916,7 @@ export const NETWORK_TOOLS2 = [
     upstreamHosts: ["crt.sh"],
     price: "$0.005",
     description:
-      "Search public Certificate Transparency logs for every cert issued to a domain. A public CT search service is queried first; a second, independent one is asked only where this deployment holds its key and only if the first is slow or fails, and `source` names the one that answered (their coverage windows differ). Returns the cert list plus a deduped subdomain set extracted from the SANs - the fastest way to enumerate subdomains for a security audit. No key required.",
+      "Search public Certificate Transparency logs for every cert issued to a domain. A public CT search service is queried first; a second, independent one is asked only where this deployment holds its key and only if the first is slow or fails, and `source` names the one that answered (their coverage windows differ). Returns the cert list plus a deduped subdomain set extracted from the SANs: the fastest way to enumerate subdomains for a security audit. No key required.",
     tags: ["security", "ssl", "tls", "certificates", "subdomain-discovery", "audit"],
     discovery: {
       bodyType: "json",
@@ -943,7 +1050,7 @@ export const NETWORK_TOOLS2 = [
     category: "network",
     price: "$0.001",
     description:
-      "Look up the Autonomous System (ASN), its owner name, prefix, registry country, registry, and allocation date for an IPv4 address - or for a hostname (which is resolved first). Uses a free public DNS-based IP→ASN mapping service; no HTTPS upstream, no auth, no rate-limit headaches. The owner name is a second lookup with its own 3 second limit: when it cannot be read, owner is null and ownerUnavailable is true, and ownerLookup names the query.",
+      "Look up the Autonomous System (ASN), its owner name, prefix, registry country, registry, and allocation date for an IPv4 address, or for a hostname (which is resolved first). Uses a free public DNS-based IP→ASN mapping service; no HTTPS upstream, no auth, no rate-limit headaches. The owner name is a second lookup with its own 3 second limit: when it cannot be read, owner is null and ownerUnavailable is true, and ownerLookup names the query.",
     tags: ["security", "network", "asn"],
     discovery: {
       bodyType: "json",

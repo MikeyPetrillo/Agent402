@@ -39,7 +39,7 @@ jobs:
         # that needs the full-access operator token; the issue-filing step
         # below only needs values already resolved into step outputs.
         env:
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_BRAVE_RECONCILE || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           [ -n "$OP_TOKEN" ] || { echo "::error::no AGENT402_OPERATOR_TOKEN - cannot read the meter"; exit 1; }
           CODE="$(curl -s --max-time 30 -o /tmp/opstats.json -w '%{http_code}' \

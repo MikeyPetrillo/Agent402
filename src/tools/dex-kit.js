@@ -147,7 +147,7 @@ export const DEX_TOOLS = [
     category: "crypto",
     price: "$0.001",
     description:
-      "Look up the Uniswap V3 pool address for a token pair + fee tier on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Pass either order (tokenA/tokenB) - the factory sorts internally. Returns 0x0…0 if no pool has been deployed for that combination yet.",
+      "Look up the Uniswap V3 pool address for a token pair + fee tier on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Pass either order (tokenA/tokenB): the factory sorts internally. Returns 0x0…0 if no pool has been deployed for that combination yet.",
     tags: ["crypto", "uniswap", "dex", "v3", "pool", "evm"],
     discovery: {
       bodyType: "json",
@@ -284,7 +284,7 @@ export const DEX_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Spot quote for swapping through a Uniswap V3 pool at the current tick. amountIn is in human units (not wei). zeroForOne=true sends token0 → token1; false sends token1 → token0. Returns amountOut net of the pool's fee tier. NOTE: this is a single-tick spot quote - slippage from depleting concentrated liquidity is NOT modeled. Use for indicative pricing; for production swaps quote against the Uniswap SDK.",
+      "Spot quote for swapping through a Uniswap V3 pool at the current tick. amountIn is in human units (not wei). zeroForOne=true sends token0 → token1; false sends token1 → token0. Returns amountOut net of the pool's fee tier. NOTE: this is a single-tick spot quote, slippage from depleting concentrated liquidity is NOT modeled. Use for indicative pricing; for production swaps quote against the Uniswap SDK.",
     tags: ["crypto", "uniswap", "dex", "v3", "quote", "swap", "evm"],
     discovery: {
       bodyType: "json",

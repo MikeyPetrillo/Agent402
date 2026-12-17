@@ -65,6 +65,8 @@ const PAGES = [
   { path: "/docs",         titleSubstr: "Docs" },
   { path: "/x402-test",    titleSubstr: "Test your x402 client" },
   { path: "/weather",     titleSubstr: "Weather tools" },
+  { path: "/memory",      titleSubstr: "Memory for agents" },
+  { path: "/alerts",      titleSubstr: "Alerts by webhook" },
   { path: "/markets",     titleSubstr: "market data" },
   { path: "/security",    titleSubstr: "Security" },
   { path: "/trust",       titleSubstr: "Trust" },
@@ -80,6 +82,7 @@ const PAGES = [
   { path: "/integrations/claude-code", titleSubstr: "Agent402 models in Claude Code" },
   { path: "/integrations/codex-cli", titleSubstr: "Agent402 models in Codex CLI" },
   { path: "/integrations/aider", titleSubstr: "Agent402 models in Aider" },
+  { path: "/integrations/grok-build", titleSubstr: "Agent402 tools in Grok Build (formerly Cursor)" },
   { path: "/integrations/opencode", titleSubstr: "Agent402 models in OpenCode" },
   { path: "/101",         titleSubstr: "101" },
   { path: "/mpp-marketplace", titleSubstr: "MPP marketplace" },
@@ -154,6 +157,12 @@ try {
     const res = await fetch(`${BASE}${path}`, { redirect: "manual" });
     ok(res.status === 301, `${path} → 301 (got ${res.status})`);
     ok(res.headers.get("location") === "/marketplace", `${path} Location is /marketplace (got ${res.headers.get("location")})`);
+  }
+
+  // Cursor is now Grok Build: the page's former address moves to its new one.
+  {
+    const res = await fetch(`${BASE}/integrations/cursor`, { redirect: "manual" });
+    ok(res.status === 301 && res.headers.get("location") === "/integrations/grok-build", `/integrations/cursor → 301 /integrations/grok-build (got ${res.status} ${res.headers.get("location")})`);
   }
 
   // Both old economy pages folded into the marketplace: /x402-economy (the
@@ -409,7 +418,7 @@ try {
   // /markets: card blurbs end on a whole word, and the hero offers no
   // playground run for a tool the playground cannot run.
   const marketsHtml = await (await fetch(`${BASE}/markets`)).text();
-  const blurbs = [...marketsHtml.matchAll(/<a class="mk-card"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim());
+  const blurbs = [...marketsHtml.matchAll(/<a class="mk-card[^"]*"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => m[1].trim());
   ok(blurbs.length > 5 && blurbs.every((b) => /[.!?)]$/.test(b) && !/(?:…|\.\.\.)$/.test(b)), `/markets card blurbs end on a sentence, never an ellipsis (${blurbs.filter((b) => !/[.!?)]$/.test(b) || /(?:…|\.\.\.)$/.test(b)).slice(0, 2).join(" | ")})`);
   const heroSlug = (marketsHtml.match(/href="\/tools\/([a-z0-9-]+)">Docs \+ sample output/) || [])[1];
   if (heroSlug && bySlug.get(heroSlug) && !bySlug.get(heroSlug).computePayable) ok(!marketsHtml.includes(`/playground?slug=${heroSlug}`), "/markets does not send a paid hero tool to the playground");
@@ -467,8 +476,9 @@ try {
     ok(/<a class="ml-nav-link[^"]*" href="\/tools"[^>]*>Tools<\/a><button type="button" class="mlnav-toggle"/.test(navHtml), `${p} nav names /tools "Tools", its panel's button beside it`);
     ok(/href="\/tools" class="mlc-fl">tools<\/a>/.test(footHtml), `${p} footer names /tools "tools"`);
     ok(!/>catalog</.test(chrome), `${p} nav/footer never label /tools "catalog"`);
-    // Company is a plain top-level header link (with Pricing and Status), not a footer row.
-    ok(/<a class="ml-nav-link[^"]*" href="\/company"(?: aria-current="page")?>Company<\/a>/.test(navHtml) && !/href="\/company["#]/.test(footHtml), `${p} header links /company as a plain link; the footer does not repeat it`);
+    // Company is a tap-menu row and one footer link (trust), not a bar word:
+    // the bar holds the keyboard budget (scripts/test-a11y-controls.js).
+    ok(/<a href="\/company"(?: aria-current="page")? class="ml-mm-link[^"]*">Company<\/a>/.test(navHtml) && !/<a class="ml-nav-link[^"]*" href="\/company"/.test(navHtml) && (footHtml.match(/href="\/company["#]/g) || []).length === 1, `${p} the tap menu lists /company, the bar does not, and the footer links it once`);
     ok(/© \d{4} <a href="https:\/\/havok\.holdings" rel="noopener"[^>]*>Havok Holdings LLC(?:<span class="ml-ext" aria-hidden="true"> ↗<\/span>)?<\/a>/.test(footHtml), `${p} footer links the copyright entity to https://havok.holdings`);
     // Reports stay a plain link; the header's one button is the primary action
     // (src/ledger-chrome.js NAV_PRIMARY_ACTION), left to the hero on the home page.
@@ -507,7 +517,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
   for (const sm of ["/sitemap.xml", "/sitemap-pages.xml"]) {
     const xml = await (await fetch(`${BASE}${sm}`)).text();
     if (sm === "/sitemap-pages.xml") ok(/\/faq<\/loc>/.test(xml), `${sm} lists /faq`);
-    for (const old of Object.keys(MOVED)) ok(!xml.includes(`${old}</loc>`), `${sm} does not list ${old}`);
+    for (const old of Object.keys(MOVED)) ok(!new RegExp(`<loc>https?://[^/<]+${old}</loc>`).test(xml), `${sm} does not list ${old}`); // the moved page itself, not a longer path ending in its name
   }
 }
 

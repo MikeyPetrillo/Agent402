@@ -27,11 +27,18 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 // The loaders that may request an analytics library, and the gate each one reads.
 // main: window.a402Consent from assets/js/analytics-consent.js, which carries GPC.
-// own: a loader on another origin that applies the same rule itself.
+// own: a loader that applies the same rule itself (another origin's, or one
+// outside the consent strip).
 export const LOADERS = {
   "assets/js/ga-loader.js": "main",
   "assets/js/posthog-loader.js": "main",
   "services/live/public/ga-loader.js": "own",
+  // The CDN's page-speed beacon: not gated on a grant (it sets no cookie and
+  // is never served in the asked-first region), so it applies the own rule
+  // itself: Global Privacy Control, the stored "No thanks" and the region
+  // answer (src/cdn-rum.js; behavior in scripts/test-cdn-rum.js). The consent
+  // module renders beside it, so that "No thanks" is on its page.
+  "assets/js/cdn-rum-loader.js": "own",
 };
 
 // Code that loads an analytics library: a script src naming a tag host, or the
@@ -86,9 +93,10 @@ for (const [f, kind] of Object.entries(LOADERS)) {
 }
 
 // ---- a page that includes a main-site loader includes the consent module ----------
+// (the beacon's loader too: its "No thanks" lives in the module's strip)
 for (const f of files.filter((x) => x.startsWith("src/"))) {
   const text = readFileSync(join(ROOT, f), "utf8");
-  const includes = /<script[^\n>]*?(?:ga|posthog)-loader\.js/.test(text);
+  const includes = /<script[^\n>]*?(?:ga|posthog|cdn-rum)-loader\.js/.test(text);
   if (!includes) continue;
   ok(/analytics-consent\.js/.test(text), `${f} includes a main-site loader and the consent module beside it`);
 }

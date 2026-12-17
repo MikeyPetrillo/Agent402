@@ -121,8 +121,8 @@ const postProbe = (token) =>
   const gateUses = [...serverSrc.matchAll(/statusProbeAuthed\(/g)].length;
   ok(gateUses === 3, `statusProbeAuthed is declared once and called from exactly two routes, the probe write and the selfcheck fresh read (found ${gateUses} occurrences)`);
   ok(/app\.get\("\/api\/selfcheck"[\s\S]{0,400}?isOperator: \(req\) => statusProbeAuthed\(req\)/.test(serverSrc), "the second is /api/selfcheck's fresh-run check, which only shortens its cache");
-  ok(/app\.post\("\/api\/status\/probe"[\s\S]{0,400}?statusProbeAuthed\(req\)/.test(serverSrc),
-    "and the one caller is POST /api/status/probe");
+  ok(/app\.post\("\/api\/status\/probe", \(req, res, next\) => \(statusProbeAuthed\(req\) \? next\(\) : res\.status\(404\)[^\n]*?express\.json\(/.test(serverSrc),
+    "and the one caller is POST /api/status/probe, checked before its body is parsed");
 
   // 5. It must not authenticate an operator SESSION either - a login with it
   //    would hand over everything above through the cookie instead.

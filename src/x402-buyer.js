@@ -56,7 +56,6 @@ import { readBytesCapped, readTextCapped, declaredLength, discardBody, decodeUtf
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { spendWindowCeilings, noteSpendWindowOver, noteSpendWindowRefused } from "./router-spend-window.js";
 import { reserveUnprovenSellerSpend, releaseUnprovenSellerSpend, unprovenAllowanceAtomicFor } from "./base-unproven.js";
-import { usdFigure } from "./price-usd.js";
 import { EVM_BUYER_CHAINS, isEvmBuyerChain, evmBuyerChainEnabled, evmAcceptDomainCheck } from "./evm-buyer-chains.js";
 import { markNotSellerBody } from "./response-observation.js";
 import { spendRefusalFields } from "./refusal-reason.js";
@@ -64,12 +63,12 @@ import { noteSellerDeliveryOutcome } from "./seller-reputation.js";
 import { noteFundingReading } from "./funding-runway.js";
 import { paymentIdentifierPlan, withPaymentIdentifier, paymentIdentifierOf, newPaymentId } from "./payment-identifier-buyer.js";
 
-/** The buyer-visible 409 when a Base unproven daily cap refuses: every figure
- *  through usdFigure, as the lane's other sentences print them. */
+/** The buyer-visible 409 when a Base unproven daily cap refuses. It names which
+ *  cap and never a figure: neither the cap nor what the lane has spent. */
 const capChainName = (chain) => String(chain || "base").replace(/^./, (c) => c.toUpperCase());
 export function unprovenCapMessage(payTo, capped, chain = "base") {
   const which = capped.code === "unproven_lane_daily_cap" ? "daily cap across all sellers" : "daily cap per seller";
-  return `Seller ${String(payTo).slice(0, 10)}… is below the ${capChainName(chain)} settlement floor and has reached the unproven lane's ${which} (${usdFigure(capped.spentUsd)} of ${usdFigure(capped.capUsd)} in 24 h) - not paid`;
+  return `Seller ${String(payTo).slice(0, 10)}… is below the ${capChainName(chain)} settlement floor and has reached the unproven lane's ${which} - not paid`;
 }
 
 function bad(message, statusCode = 400) {
@@ -231,7 +230,7 @@ let buyerPromise = null;
  *  fresh clone never tries to pay upstream without a funded wallet. */
 export async function getUpstreamBuyer() {
   const pk = (process.env.X402_UPSTREAM_BUYER_KEY || "").trim();
-  if (!pk) throw bad("Upstream buyer wallet not configured (X402_UPSTREAM_BUYER_KEY) - this path pays an upstream x402 seller and cannot run without a funded spending wallet", 503);
+  if (!pk) throw bad("Upstream buyer wallet not configured on this server - this path pays an upstream x402 seller and cannot run without a funded spending wallet", 503);
   buyerPromise ??= (async () => {
     const [{ privateKeyToAccount }, { x402Client, x402HTTPClient }, { registerExactEvmScheme }] = await Promise.all([
       import("viem/accounts"), import("@x402/core/client"), import("@x402/evm/exact/client"),
@@ -281,7 +280,7 @@ export function avmSchemeAcceptingLegacyNetwork(inner) {
 
 export async function getUpstreamBuyerAvm() {
   const mnemonic = (process.env.ALGORAND_UPSTREAM_BUYER_MNEMONIC || "").trim();
-  if (!mnemonic) throw bad("Algorand upstream buyer wallet not configured (ALGORAND_UPSTREAM_BUYER_MNEMONIC) - this path pays an Algorand x402 seller and cannot run without a funded AVM spending wallet", 503);
+  if (!mnemonic) throw bad("Algorand upstream buyer wallet not configured on this server - this path pays an Algorand x402 seller and cannot run without a funded AVM spending wallet", 503);
   avmBuyerPromise ??= (async () => {
     const [{ x402Client, x402HTTPClient }, { ExactAvmScheme }, { toClientAvmSigner }, algosdk, { AlgorandClient }] = await Promise.all([
       import("@x402/core/client"), import("@x402/avm/exact/client"), import("@x402/avm"),
@@ -1123,6 +1122,21 @@ export function atomicForMessage(v) {
  * A 200 on the bare request means the endpoint is free — returned with no
  * spend. Only a 402 triggers a payment; anything else is a 502.
  */
+/** The `error` a seller's PAYMENT-REQUIRED header names on a refused paid
+ *  retry (base64 JSON, x402 v2), control characters removed and capped at
+ *  200 characters, or null. For the server log only: never relayed to a
+ *  buyer (a seller's words are its own). Never throws. */
+export function paymentRequiredErrorOf(res) {
+  try {
+    const h = res?.headers?.get?.("payment-required");
+    if (typeof h !== "string" || !h || h.length > 64 * 1024) return null;
+    const env = JSON.parse(Buffer.from(h, "base64").toString("utf8"));
+    const e = env && typeof env === "object" && typeof env.error === "string" ? env.error : null;
+    const clean = e ? e.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 200) : "";
+    return clean || null;
+  } catch { return null; }
+}
+
 export async function payX402(url, { maxAtomic, method = "GET", body, headers = {}, timeoutMs = PAY_X402_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, chain = "base", provenPayTo = null, evidenceWallets = null, sellerProof = null, notDebited = null, allowUnproven = false, refusalMaxWaitMs = refusalMaxWaitMsDefault(), memoizeDelivery = false, payer = null, slug = null, signBy = null, sellerKey = null, deadlineMs = null, minLegMs = PAY_X402_MIN_LEG_MS, now = Date.now, onSigned = recordSignedPurchase } = {}) {
   assertSigningAllowed("an external x402 payment");
   // A seller the router lists and never buys from is never paid, whoever
@@ -1830,7 +1844,11 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         why = refusalText.slice(0, 400).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
       } catch { why = "(body unreadable)"; }
       const where = (() => { try { return new URL(url).host; } catch { return "seller"; } })();
-      console.warn(`[x402-buyer] ${where} rejected the paid retry: HTTP ${paid.status} content-type=${paid.headers.get("content-type") || "-"} body=${why || "(empty)"}`);
+      // A v2 seller's refusal says WHY in its PAYMENT-REQUIRED `error` (its
+      // verify's reason code), which its body often leaves out: logged
+      // beside the body, server-side only, like the body.
+      const prError = paymentRequiredErrorOf(paid);
+      console.warn(`[x402-buyer] ${where} rejected the paid retry: HTTP ${paid.status} content-type=${paid.headers.get("content-type") || "-"} body=${why || "(empty)"}${prError ? ` payment-required-error=${prError}` : ""}`);
       // DELIVERY vs REFUSAL. A 5xx with no settle receipt is the seller's own
       // backend failing AFTER our credential reached it: whether or not the
       // payment settled, the buyer got nothing, and every buyer we send there

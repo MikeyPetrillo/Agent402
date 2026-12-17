@@ -25,6 +25,8 @@ const LISTENING = /listening on :(\d+)/;
  *
  * @param {object} [o]
  * @param {Record<string,string>} [o.env]      merged over process.env (and the own stores); PORT is always "0"
+ * @param {string[]} [o.unset]                 names left out of the child's environment (a key the
+ *                                            parent holds that the child must not see at all)
  * @param {string|false} [o.stores]          a label: every file store goes to a fresh temp dir and the
  *                                            state database is off (ownStoreEnv); false keeps the caller's stores
  * @param {string} [o.entry]                   script to run, relative to the repo root
@@ -36,12 +38,16 @@ const LISTENING = /listening on :(\d+)/;
  * @returns {Promise<{ child, port: number, url: string, log: () => string, exited: () => object|null, stop: () => Promise<void> }>}
  *          rejects with the log tail when the child exits or never becomes ready
  */
-export async function bootServer({ env = {}, stores = "boot", entry = "src/server.js", args = [], readyPath = "/health", timeoutMs = 120_000, ipc = false } = {}) {
+export async function bootServer({ env = {}, unset = [], stores = "boot", entry = "src/server.js", args = [], readyPath = "/health", timeoutMs = 120_000, ipc = false } = {}) {
   let log = "";
   let exited = null;
+  // PAYMENT_LOCAL_SIGNATURE_CHECK off unless the suite says otherwise
+  // (scripts/lib/local-signature-check.js).
+  const childEnv = { ...process.env, PAYMENT_LOCAL_SIGNATURE_CHECK: process.env.PAYMENT_LOCAL_SIGNATURE_CHECK ?? "off", ...(stores ? ownStoreEnv(stores) : {}), ...env, PORT: "0" };
+  for (const k of unset) if (k !== "PORT") delete childEnv[k];
   const child = spawn(process.execPath, [...args, entry], {
     cwd: ROOT,
-    env: { ...process.env, ...(stores ? ownStoreEnv(stores) : {}), ...env, PORT: "0" },
+    env: childEnv,
     stdio: ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
   });
   child.stdout.on("data", (d) => { log += d; });

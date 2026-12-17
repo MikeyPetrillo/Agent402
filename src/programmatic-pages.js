@@ -527,47 +527,48 @@ export const FAMILIES = {
 
 // --- shared page furniture --------------------------------------------------
 export const PROGRAMMATIC_CSS = `
-.pg-glance{margin:18px 0 22px;}
-.pg-glance h2{font-size:var(--fs-lg);margin:0 0 8px;}
-.pg-h2{font-size:var(--fs-lg);font-weight:700;margin:22px 0 8px;}
-.pg-glance p{margin:0 0 10px;line-height:1.6;text-wrap:balance;}
+.pg-glance{margin:var(--sp-4h) 0 var(--sp-5);}
+.pg-glance h2{font-size:var(--fs-lg);margin:0 0 var(--sp-2);}
+.pg-h2{font-size:var(--fs-lg);font-weight:700;margin:var(--sp-5) 0 var(--sp-2);}
+.pg-glance p{margin:0 0 var(--sp-2);line-height:1.6;text-wrap:balance;}
 .pg-chg{color:var(--muted);font-size:var(--fs-xs);}
 
-  .pg-meta{font-size:var(--fs-sm);color:var(--muted);margin-top:12px;line-height:1.55;max-width:76ch}.pg-meta-tags{display:flex;flex-wrap:wrap;row-gap:2px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);line-height:1.6;max-width:none}.pg-meta-tags>span{white-space:nowrap}${sepRowCss(".pg-meta-tags", 8, { balance: true })}
-  .pg-table-wrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);margin-top:18px}
+  .pg-meta{font-size:var(--fs-sm);color:var(--muted);margin-top:var(--sp-3);line-height:1.55;max-width:var(--measure)}.pg-meta-tags{display:flex;flex-wrap:wrap;row-gap:var(--sp-0h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);line-height:1.6;max-width:none}.pg-meta-tags>span{white-space:nowrap}${sepRowCss(".pg-meta-tags", 8, { balance: true })}
+  .pg-table-wrap{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);margin-top:var(--sp-4h)}
   .pg-table{border-collapse:collapse;width:100%;min-width:640px;font-size:var(--fs-md)}
-  .pg-table th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:500;padding:12px 14px;border-bottom:1px solid var(--hairline);white-space:nowrap}
-  .pg-table td{padding:11px 14px;border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
+  .pg-table th{text-align:left;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);font-weight:500;padding:var(--sp-3) var(--sp-3h);border-bottom:1px solid var(--hairline);white-space:nowrap}
+  .pg-table td{padding:var(--sp-3) var(--sp-3h);border-bottom:1px solid var(--hairline);color:var(--muted);vertical-align:top}
   .pg-table tr:last-child td{border-bottom:0}
   .pg-table td.num{font-family:var(--font-mono);text-align:right;white-space:nowrap;color:var(--ink)}
-  .pg-table td.who{color:var(--ink)}.pg-who-name{display:block;white-space:nowrap}.pg-who-role{display:block;color:var(--muted);font-size:var(--fs-sm);margin-top:2px;min-width:13em}.pg-table td.kind{white-space:nowrap}
-  .pg-buy{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:26px;margin-top:26px;box-shadow:inset 0 1px 0 var(--card-inset),0 1px 2px rgba(0,0,0,.08)}
-  .pg-buy h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 8px;color:var(--ink)}
-  .pg-buy p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 16px;font-weight:300}
+  .pg-table td.who{color:var(--ink)}.pg-who-name{display:block;white-space:nowrap}.pg-who-role{display:block;color:var(--muted);font-size:var(--fs-sm);margin-top:var(--sp-0h);min-width:13em}.pg-table td.kind{white-space:nowrap}
+  .pg-buy{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:var(--sp-5);margin-top:var(--sp-5);box-shadow:inset 0 1px 0 var(--card-inset),0 1px 2px rgba(0,0,0,.08)}
+  .pg-buy h2{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink)}
+  .pg-buy p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 var(--sp-4);font-weight:300}
   /* The headline carries a filer's name, often long capitals: on a phone it steps down a size and the panel's padding narrows, so the name's last words share a line. */
-  @media (max-width:600px){.pg-buy{padding:18px}.pg-buy h2{font-size:var(--fs-lg)}}
+  @media (max-width:600px){.pg-buy{padding:var(--sp-4h)}.pg-buy h2{font-size:var(--fs-lg)}}
   /* A report landing page is a detail page: its h1 is Geist 800 like the report it sells (the sample's
      own h1), not the storefront's serif. The title carries a filer's or fund's name, so on a phone it
      steps down to the catalog-name size (DESIGN.md "Wrap"). The h1 is the shell's .ml-h1. */
   @media (max-width:600px){.hero h1{font-size:var(--fs-2xl)}}
-  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;margin-top:16px;line-height:1.7;overflow-x:auto;display:block}
+  .pg-agent{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);background:var(--chip-bg);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3) var(--sp-3h);margin-top:var(--sp-4);line-height:1.7;overflow-x:auto;display:block}
   .pg-agent>span{white-space:nowrap;display:block}
-  .pg-links{display:flex;gap:10px;flex-wrap:wrap;margin-top:22px}
+  .pg-agent code{font:inherit;color:var(--ink);background:none;border:0;padding:0}
+  .pg-links{display:flex;gap:var(--sp-2);flex-wrap:wrap;margin-top:var(--sp-5)}
   @media (max-width:1023px){.pg-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.pg-links a:last-child:nth-child(odd){grid-column:1/-1}}
   @media (max-width:600px){.pg-links{grid-template-columns:minmax(0,1fr)}}
-  .pg-links a{font-size:var(--fs-md);color:var(--ink);text-decoration:none;border:1px solid var(--dash);border-radius:var(--radius);padding:8px 14px}
+  .pg-links a{font-size:var(--fs-md);color:var(--ink);text-decoration:none;border:1px solid var(--dash);border-radius:var(--radius);padding:var(--sp-2) var(--sp-3h)}
   .pg-links a:hover{border-color:var(--ink)}
-  .pg-note{color:var(--faint);font-size:var(--fs-sm);line-height:1.6;margin-top:22px;font-weight:300}
-  .pg-empty{border:1px dashed var(--dash);border-radius:var(--radius);padding:22px;color:var(--muted);margin-top:18px;font-weight:300}
-  .pg-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-top:20px}
-  .pg-grid a{display:block;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:12px 14px;text-decoration:none;color:var(--ink);font-size:var(--fs-base)}
+  .pg-note{color:var(--faint);font-size:var(--fs-sm);line-height:1.6;margin-top:var(--sp-5);font-weight:300}
+  .pg-empty{border:1px dashed var(--dash);border-radius:var(--radius);padding:var(--sp-5);color:var(--muted);margin-top:var(--sp-4h);font-weight:300}
+  .pg-grid{gap:var(--sp-2);margin-top:var(--sp-4h)}
+  .pg-grid a{gap:var(--sp-0h);padding:var(--sp-3) var(--sp-3h);font-size:var(--fs-base)}
   .pg-grid a:hover{border-color:var(--ink)}
-  .pg-grid a span{display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-top:3px}
-  .pg-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:20px}
-  @media (max-width:1023px){.pg-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.pg-fact:last-child:nth-child(odd){grid-column:1/-1}}
-  .pg-fact{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);padding:14px 16px}
+  .pg-grid .pg-name{text-wrap:balance}
+  .pg-grid .pg-sub{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint)}
+  .pg-facts{margin-top:var(--sp-4h)}
+  .pg-fact{gap:0}
   .pg-fact .l{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
-  .pg-fact .v{font-size:var(--fs-lg);color:var(--ink);margin-top:5px;line-height:1.35;font-variant-numeric:tabular-nums;text-wrap-style:balance}
+  .pg-fact .v{font-size:var(--fs-lg);color:var(--ink);margin-top:var(--sp-1);line-height:1.35;font-variant-numeric:tabular-nums;text-wrap-style:balance}
   @media (max-width:600px){.pg-fact .v{font-size:var(--fs-md)}}
 `;
 
@@ -585,8 +586,8 @@ function buySection({ family, input, headline, blurb, alertKind = null }) {
   <p>${esc(blurb)}</p>
   <button class="btn btn-primary" data-buy-product="${esc(family.product)}" data-buy-input="${esc(input)}">Get the full report, $${esc(price)} →</button>
   <div class="err" id="err-buy"></div>
-  <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(input))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
-  <p class="note pg-meta-tags" style="margin-top:12px;"><span><a href="/tools/${esc(family.toolSlug)}" style="color:var(--muted);">Sample output and API docs</a></span><span><a href="/reports" style="color:var(--muted);">all reports</a></span></p>
+  <div class="pg-agent"><span>agents: <code>${esc(family.route)}</code></span> <span>with <code>${esc(family.agentBody(input))}</code></span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
+  <p class="note pg-meta-tags" style="margin-top:var(--sp-3);"><span><a href="/tools/${esc(family.toolSlug)}" style="color:var(--muted);">Sample output and API docs</a></span><span><a href="/reports" style="color:var(--muted);">all reports</a></span></p>
 </div>`;
 }
 
@@ -724,17 +725,17 @@ export function fundPage({ slug, data, baseUrl, degraded = false }) {
     `What ${name} holds: the latest SEC Form 13F-HR portfolio, position count and top holdings by reported value, straight from EDGAR.`,
     `The latest 13F-HR holdings of ${name} from SEC EDGAR, top holdings shown free.`,
   ]);
-  const facts = data ? `<div class="pg-facts">
-  <div class="pg-fact"><div class="l">Period</div><div class="v">${esc(data.reportDate || "")}</div></div>
-  <div class="pg-fact"><div class="l">Filed</div><div class="v">${esc(data.filedDate || "")}</div></div>
-  <div class="pg-fact"><div class="l">Positions</div><div class="v">${esc(data.totalHoldings == null ? "not shown" : fmtInt(data.totalHoldings))}</div></div>
-  <div class="pg-fact"><div class="l">Reported value</div><div class="v">${esc(data.totalValueUsd == null ? "not shown" : fmtUsd(data.totalValueUsd))}</div></div>
+  const facts = data ? `<div class="pg-facts ml-grid ml-grid-4">
+  <div class="pg-fact ml-card"><div class="l">Period</div><div class="v">${esc(data.reportDate || "")}</div></div>
+  <div class="pg-fact ml-card"><div class="l">Filed</div><div class="v">${esc(data.filedDate || "")}</div></div>
+  <div class="pg-fact ml-card"><div class="l">Positions</div><div class="v">${esc(data.totalHoldings == null ? "not shown" : fmtInt(data.totalHoldings))}</div></div>
+  <div class="pg-fact ml-card"><div class="l">Reported value</div><div class="v">${esc(data.totalValueUsd == null ? "not shown" : fmtUsd(data.totalValueUsd))}</div></div>
 </div>` : "";
   const holdings = data?.holdings || [];
   const table = holdings.length
     ? `<div class="pg-table-wrap"><table class="pg-table">
 <thead><tr><th>#</th><th>Issuer</th><th>Class</th><th>CUSIP</th><th>Value</th><th>Shares</th><th>Weight</th></tr></thead>
-<tbody>${holdings.map((h, i) => `<tr><td class="num">${i + 1}</td><td class="who">${esc(h.issuer || "")}</td><td>${esc(h.titleOfClass || "")}</td><td class="num">${esc(h.cusip || "")}</td><td class="num">${esc(fmtUsd(h.valueUsd))}</td><td class="num">${esc(fmtInt(h.shares))}</td><td class="num">${esc(fmtPct(h.weight))}</td></tr>`).join("")}</tbody></table></div>`
+<tbody>${holdings.map((h, i) => `<tr><td class="num">${i + 1}</td><td class="who ml-nowrap">${esc(h.issuer || "")}</td><td class="ml-nowrap">${esc(h.titleOfClass || "")}</td><td class="num">${esc(h.cusip || "")}</td><td class="num">${esc(fmtUsd(h.valueUsd))}</td><td class="num">${esc(fmtInt(h.shares))}</td><td class="num">${esc(fmtPct(h.weight))}</td></tr>`).join("")}</tbody></table></div>`
     : `<div class="pg-empty">${degraded || !data ? "SEC EDGAR could not be read for this manager just now. Try again shortly, or buy the full report, which reads the filing at request time." : esc(data.holdingsNote || "No holdings table was available for this filing.")}</div>`;
   const body = `
 <section class="hero">
@@ -783,9 +784,9 @@ function dossierFinancials(data) {
 function dossierActivity(data) {
   const a = data?.activity;
   if (!a?.recent?.length) return "";
-  const forms = (a.byForm || []).filter(({ form }) => !isOfferingNoise(form)).slice(0, 8).map(({ form, n }) => `<div class="pg-fact"><div class="l">${esc(formName(form))}</div><div class="v">${esc(String(n))}</div></div>`).join("");
+  const forms = (a.byForm || []).filter(({ form }) => !isOfferingNoise(form)).slice(0, 8).map(({ form, n }) => `<div class="pg-fact ml-card"><div class="l">${esc(formName(form))}</div><div class="v">${esc(String(n))}</div></div>`).join("");
   const items = (a.eightKItems || []).length ? `<p class="pg-meta">8-K items in the last 12 months: ${(a.eightKItems || []).map(({ item, label, n }) => `${esc(label)} (Item ${esc(item)}, ${esc(String(n))})`).join(" · ")}.</p>` : "";
-  return `<h2>Filing activity</h2>${a.total ? `<p class="pg-meta">${esc(a.total.toLocaleString("en-US"))} filings since ${esc(a.since)}${a.offeringNoise ? `, ${esc(a.offeringNoise.toLocaleString("en-US"))} of them prospectus supplements and free writing prospectuses (not listed below)` : ""}. By form:</p><div class="pg-facts">${forms}</div>` : ""}${items}
+  return `<h2>Filing activity</h2>${a.total ? `<p class="pg-meta">${esc(a.total.toLocaleString("en-US"))} filings since ${esc(a.since)}${a.offeringNoise ? `, ${esc(a.offeringNoise.toLocaleString("en-US"))} of them prospectus supplements and free writing prospectuses (not listed below)` : ""}. By form:</p><div class="pg-facts ml-grid ml-grid-4">${forms}</div>` : ""}${items}
 <div class="pg-table-wrap"><table class="pg-table"><thead><tr><th>Filed</th><th>Form</th><th>Document</th><th>Period</th></tr></thead><tbody>${a.recent.map((r) => `<tr><td class="num">${esc(r.filingDate || "")}</td><td class="num">${esc(r.form)}</td><td>${r.url ? `<a href="${esc(r.url)}" rel="nofollow">${esc(documentLabel(r.form, r.description))}</a>` : esc(documentLabel(r.form, r.description))}</td><td class="num">${esc(r.reportDate || "")}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
@@ -804,8 +805,8 @@ export function dossierPage({ ticker, data, baseUrl, degraded = false }) {
     `Due-diligence starting point for ${ticker}: company identity, industry classification and the latest 10-K and 10-Q dates from SEC EDGAR.`,
     `${ticker} due diligence from SEC EDGAR: company identity and the latest 10-K and 10-Q dates.`,
   ]);
-  const fact = (l, v) => (v ? `<div class="pg-fact"><div class="l">${esc(l)}</div><div class="v">${esc(v)}</div></div>` : "");
-  const facts = data ? `<div class="pg-facts">
+  const fact = (l, v) => (v ? `<div class="pg-fact ml-card"><div class="l">${esc(l)}</div><div class="v">${esc(v)}</div></div>` : "");
+  const facts = data ? `<div class="pg-facts ml-grid ml-grid-4">
   ${fact("CIK", data.cik)}
   ${fact("Filer status", data.category || "")}
   ${fact("Industry (SIC)", data.industry ? `${data.industry}${data.sic ? ` (${data.sic})` : ""}` : "")}
@@ -892,7 +893,7 @@ export function hubPage({ kind, baseUrl }) {
   const canonical = `${baseUrl}/reports/${kind}`;
   const items = kind === "fund"
     ? SEED_MANAGERS.map((m) => ({ href: `/reports/fund/${m.slug}`, label: m.name, sub: "13F-HR" }))
-    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: kind === "insider" ? "Form 4" : "EDGAR profile" }));
+    : SEED_TICKERS.map((t) => ({ href: `/reports/${kind}/${t}`, label: t, sub: "" }));
   const others = Object.keys(HUBS).filter((k) => k !== kind).map((k) => ({ href: `/reports/${k}`, label: HUBS[k].h1 }));
   const body = `
 <section class="hero">
@@ -901,12 +902,12 @@ export function hubPage({ kind, baseUrl }) {
   <p class="lede">${esc(h.lede)}</p>
 </section>
 <section>
-  <div class="pg-grid">${items.map((i) => `<a href="${esc(i.href)}">${esc(i.label)}<span>${esc(i.sub)}</span></a>`).join("")}</div>
-  <div class="pg-buy" style="margin-top:30px;">
+  <div class="pg-grid ml-grid ml-grid-4">${items.map((i) => `<a class="ml-card" href="${esc(i.href)}"><span class="pg-name">${esc(i.label)}${i.sub ? `</span><span class="pg-sub">${esc(i.sub)}</span>` : ""}</a>`).join("")}</div>
+  <div class="pg-buy" style="margin-top:var(--sp-6);">
     <h2>Want the whole thing, not the teaser?</h2>
     <p>${esc(h.buy())}</p>
     <a class="btn btn-primary" href="/reports">Buy a report, $${esc(cardUsd(family.product))} →</a>
-    <div class="pg-agent"><span>agents: ${esc(family.route)}</span> <span>with ${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
+    <div class="pg-agent"><span>agents: <code>${esc(family.route)}</code></span> <span>with <code>${esc(family.agentBody(kind === "fund" ? "Berkshire Hathaway" : "AAPL"))}</code></span> <span>over x402 or MPP, ${esc(family.agentPrice())}</span></div>
   </div>
   ${crossLinks([...others, ...(kind === "insider" ? [{ href: "/insider-trades-api", label: "Insider trades by API" }] : []), { href: "/reports", label: "All reports" }, ...(monitorSalesEnabled() ? [{ href: "/monitors", label: "Standing monitors" }] : [])])}
   <p class="pg-note">${esc(DISCLAIMER)}${h.offList ? ` ${esc(h.offList)}` : ""}</p>

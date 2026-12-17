@@ -7,6 +7,1321 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.28.5 - 2026-12-16
+
+### 2026-12-16 (Final review fixes)
+API:
+- A compressed request body to `/v1/metered` is refused with 415, as on the
+  other routes that take a large body.
+- Refused payments signed by the wallet they name are also counted per client
+  address. Past that count, a signed payment from the address goes on when its
+  wallet's balance covers it. Payments sent at once wait their turn to be
+  checked, and a run that is paid for takes no turn.
+- A large answer sent again for the same payment is read from disk as it is
+  sent. One client address holds at most eight of these replays at once, and a
+  reader that takes less than 64 KiB a second on average after its first 30
+  seconds is cut off.
+- An idempotency key made only of white space counts as no key on the MCP
+  connector, as it does on the HTTP routes.
+- The starter balance: more spellings of one inbox count as one, an inbox that
+  holds a balance under another spelling is not given one, and each day's
+  allowance is shared more evenly.
+Tools:
+- `pdf-merge` and `images-to-pdf` refuse a call whose documents together pass
+  100 MB (413) before reading more of them.
+- `memory-recall` refuses a query longer than a stored document may be (8,192
+  characters).
+- `sql-guard` proves a range only from the forms it lists: plain numbers,
+  dates with a year up to 9999, times inside the day, and intervals. An UPDATE
+  or DELETE whose range ends in any other text that starts with a digit
+  (`'10-ABC'`), or in a quoted `'2400'` or `'0000'`, which a time column reads
+  as an end of the day, or in arithmetic other than a date plus or minus an
+  interval, now gets a warning that its bound is not proven, where some of
+  these passed before: ranges of UUIDs, IP addresses, version numbers and bare
+  months (`'2024-01'`) are among them. Use a bound parameter or an unquoted
+  number for such a range.
+- `sql-guard` reads PostgreSQL's own `pg_` views and functions by a list of
+  the ones that describe objects, this session or server-wide counters, and
+  blocks the rest, such as the progress views, `pg_blocking_pids` and
+  `pg_current_logfile`. It also blocks `PREPARE TRANSACTION` and reads of
+  large objects (`lo_get`).
+
+### 2026-12-16 (Live rail reading kept current)
+API:
+- A refresh of the live rail reading behind /revenue that does not finish in
+  time is dropped and the next read starts a new one. A reading past its
+  refresh period and grace carries `stale: true` and its `ageSeconds` on
+  /api/revenue, /revenue says the rail status is delayed, and `revenueLive` on
+  /api/gateway-status reads `stale`.
+
+### 2026-12-16 (Spend statement bounds and the sign-in record)
+API:
+- GET /api/spend-statement is bounded per account on every server together:
+  one wallet or one credits key reads at most 6 statements a minute and 60 an
+  hour, from any address; past that it answers 429 with Retry-After. The bound
+  counts only a wallet the request proved or a key the server recognized. A
+  wallet proof used once is refused on every server, not only the one that
+  took it.
+Operations:
+- The sign-in record keeps buyer sign-ins for 90 days: a sign-in code asked
+  for, a sign-in made or refused and a sign-out on the credits balance page,
+  through the connector sign-in and with a wallet, and each connected app
+  disconnected and credits key revoked. Each row holds the day, the kind of
+  event, whether it succeeded, a count, the first and last time, a keyed
+  digest of the address and of the account and, where one applies, a short
+  reason; never an email, a wallet, a key, a code, a token or the address.
+Privacy:
+- /privacy names the sign-in record, what it holds and its 90-day period, and
+  says that a used statement proof and the per-account statement counts are
+  kept in the shared store until their window ends.
+
+### 2026-12-16 (Connector revocation on every server; on a server with `MCP_OAUTH=on`)
+MCP:
+- A connector sign-in that ends (its app disconnected, its credits key
+  revoked, its token revoked by the app, or a spent code or refresh token
+  presented again) is refused on the next call on every server, where another
+  server could serve it for up to 15 seconds before.
+
+### 2026-12-16 (Backup retention and restore checks)
+Operations:
+- The server no longer deletes its own nightly backups: the stated retention
+  period is kept by the storage's own expiry rule, so the server's storage
+  credential has no reason to delete, and the only delete it sends is to a
+  test object of its own that tells the operator whether its credential
+  could delete at all.
+- Each complete night's backup ends with a manifest of every part it stored,
+  with its size, its SHA-256 digest and each database table's row count; a
+  night that did not back up every table gets no manifest.
+- On a server with a backup vault configured, a separate scheduled job,
+  which can only read the backup storage, copies each complete night into a
+  second store the server can only read, never deleting and never rewriting
+  a night it holds; every month it restores the newest night into a
+  throwaway database and checks every table against the manifest's row
+  count. `backup` on /api/gateway-status reads `unproven` while that copy or
+  its restore check is not current.
+- `backup` on /api/gateway-status reads `not-expiring` while a night more
+  than two days past the retention period is still stored in the backup
+  storage or in the vault (the expiry rule runs once a day), so a missing
+  expiry rule pages the same day.
+Security:
+- With an encryption key set, the vault job refuses a night whose manifest or
+  any object it lists is not encrypted. It never copies or restores a night
+  dated after today, a restore check that restores no table fails, and
+  `backup` reads `unproven` while the vault's newest night is dated after
+  today.
+Privacy:
+- /privacy, /dpa, /trust and /security say each backup copy is deleted by the
+  storage's retention rule after the stated period. /dpa is dated 2026-12-16.
+
+### 2026-12-16 (Operator sign-in)
+Security:
+- Each caller of the operator surfaces can hold a token of its own, honored
+  only on the routes its rules name (`OPERATOR_ACTOR_TOKENS`: the SHA-256
+  digest of each token, never the token). Outside its rules a token is
+  answered as no credential is and counted as a wrong one.
+- The operator console signs in with a passkey, bound to this server's origin
+  with user verification required. Once a passkey is registered, a token no
+  longer opens a browser session; header-token automation is unchanged. A
+  passkey is added while `OPERATOR_PASSKEY_ENROLL=on`, only from a session
+  that already holds the whole console, and removed only from a passkey
+  session.
+- The shared operator token is refused once `OPERATOR_LEGACY_TOKEN=off`; the
+  operator view of /api/gateway-status reads `operatorLegacyToken`.
+Operations:
+- The operator access record keeps each operator read and change with the name
+  of the credential that made it, and every passkey enrollment, removal,
+  sign-in and refused sign-in.
+
+### 2026-12-16 (Refused credentials)
+Security:
+- An x402 payment in the EVM exact scheme on a priced route is read here
+  before any settlement provider is asked: one whose fields, payee or amount
+  fail, or that is not valid yet, is answered the route's 402 with the reason
+  as its hint and counted against its address, and past that address's budget
+  such a payment answers 429 with Retry-After. A payment that passes these
+  checks and is signed by the wallet it names is refused for its address only
+  past that address's count of refused ones and when the wallet's balance does
+  not cover it, and a closed window is not a reason to refuse it here. One
+  whose signature is not that wallet's own may be a contract wallet's and goes
+  to the settlement provider as before; when the settlement provider refuses
+  it for a reason the buyer caused, it is counted against the address that
+  sent it, never against the wallet it names, and past that address's budget
+  such a payment answers 429. A wallet that settled a payment here within the
+  last hour is not refused for the address it sends from, while refused
+  payments naming it stay under a budget of their own. One signed by its own
+  wallet that the settlement provider then refuses for a reason the buyer
+  caused (its signature, its balance, a used authorization, a closed window)
+  is counted against that wallet, and past the wallet's budget its next
+  payment answers 429. A settlement provider that does not answer or answers
+  in a form we cannot read, a settlement that fails and any other refusal are
+  never counted. A request with no payment is a price check as before.
+- The operator credential budgets and the operator sign-in form's budget are
+  kept in the shared store: an address that spent one on one server, or before
+  a restart, is held on every server; a server whose store does not answer
+  counts on its own. A correct sign-in clears its address on every server.
+- The operator sign-in form counts only wrong tokens: a correct sign-in never
+  spends its budget, and past the budget no token is compared.
+Operations:
+- The status probe's own token, at 32 characters or more, is still compared
+  from an address whose operator credential budget is spent, so wrong
+  credentials from others on the same address do not hold the probe back; a
+  wrong value compared there is counted against a probe budget of its own per
+  address, past which nothing is compared, and the operator token is not
+  compared from an address whose budget is spent.
+
+### 2026-12-16 (Buyer origin count)
+Operations:
+- A paid call's sale can keep one short label for where its buyer came from,
+  matched from the request's Referer, Origin or User-Agent against a list the
+  operator sets (`BUYER_ORIGIN_SOURCES`); only the label is kept, never the
+  header, and only the operator reads the count of sales per label. Each
+  later period of an MPP subscription books the label its first call was
+  given, and none while the list is unset. Unset, nothing is read or kept.
+Privacy:
+- /privacy says that a sale paid from a wallet or with credits can keep that
+  short name, never the header itself.
+
+### 2026-12-16 (Summary model)
+Tools:
+- `summarize` and `pdf-summarize` write their summaries with
+  `openai/gpt-6-luna`, OpenAI's named successor to `gpt-4o-mini`, which shuts
+  down 2027-01-14. Their prices and the 50 to 500 word length are the same,
+  and each answer still names the model that served it. They ask the model
+  for no reasoning where it allows that, so a short summary's room is not
+  spent on reasoning.
+Gateway:
+- A fallback model that does not take the reasoning effort a call asked for is
+  sent the nearest effort it takes, and a model whose reasoning cannot be
+  turned off is sent its lowest effort for a call that turns reasoning off;
+  `agent402_reasoning_adjusted` names either change.
+
+### 2026-12-16 (Licensed media search when its source is busy)
+Tools:
+- `licensed-media-search` asks Wikimedia Commons once more after a short
+  pause when the search answers that it is busy. Still busy, it answers 503
+  with Retry-After, `sourceOutage: true` and `hint: "source-busy"`, so the
+  caller knows to ask again shortly. Every other refused search is answered
+  as before.
+
+### 2026-12-16 (A busy server's page)
+Site:
+- A page opened in a browser while the server is busy answers a short page
+  with the busy sentence and a Try again link, with the same 503 and
+  Retry-After. Agents and API clients get the same JSON answer as before.
+
+### 2026-12-15 (Search for reading a web page)
+Search:
+- Everyday asks to read a web page's content, such as "fetch a web page",
+  "page text", "article text" or "text from a url", rank `extract` first on
+  /api/find, /.well-known/search and the connector's `catalog.find`, and first
+  among this server's tools on /api/route.
+
+### 2026-12-15 (Error answers and operator access)
+API:
+- On a server with MPP subscriptions on, a monitor cancel sent with a wrong
+  manage token answers 404, as an unknown monitor id does, so the cancel route
+  never says whether a monitor exists.
+- A server error a tool did not plan for, whose message would show this
+  server's file paths, stack frames, internal hosts, database statements or
+  setting names, or one that runs past 4,096 characters, answers the fixed
+  text "The tool failed on our side."; the full message stays in our own log.
+- That fixed text also answers a server error whose message names a
+  unique-local or link-local IPv6 address, an address in 100.64.0.0/10 with
+  its port, or a data store's or queue's connection URL (redis, rediss,
+  postgres, postgresql, mongodb, amqp or mysql).
+- /api/revenue says that a rail's receiving wallet is not configured on this
+  server in words, without the name of its setting.
+- A URL longer than 8,192 characters sent to a tool or skill pack answers 400
+  naming the field, before any work is done, and /openapi.json states the
+  limit as the maxLength of each URL field that takes one URL (a tighter one
+  where the tool sets it); in a list of URLs sent as one string,
+  each URL is held to it alone and the list to 163,840 characters, and a data: URL is held to each tool's own
+  size limit instead. An entry of a list of URLs that is not a string answers
+  400 naming the entry.
+Limits:
+- A JSON request body on the large-upload routes or the metered tier that
+  holds more JSON elements than any request to its route needs answers 413
+  before it is parsed, and one sent there in a charset other than UTF-8
+  answers 415; a picture, a document or a query is read as before.
+Security:
+- Tools that fetch a URL, the browser tools and the browser's outbound proxy
+  log each destination they refuse by its class (cloud metadata, loopback,
+  link-local, private range, internal host name or unresolved) and the path
+  that refused it, never the URL, its host or the caller.
+- Wrong operator credentials are slowed: an address that has spent its budget
+  of wrong credentials is answered on the operator routes as an unknown path
+  is, without its credential being read, and while wrong credentials arrive
+  from many addresses at once every address gets a tighter budget; only a
+  wrong credential spends a budget, and a correct sign-in at the sign-in form
+  clears its address.
+Operations:
+- The operator access record keeps operator console sign-ins and sign-outs,
+  wrong operator credentials and operator changes for 90 days: the day, the
+  kind of event, a count, the first and last time it happened, a keyed digest
+  of the address and, for a change, its route; never the address, the
+  credential, a query or a body.
+Privacy:
+- /privacy names the operator access record, what it holds and its 90-day
+  period.
+
+### 2026-12-15 (Credits key revocation; on a server with `MCP_OAUTH=on`)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, revoking a credits key ends every connector sign-in made from it:
+  its access and refresh tokens stop at once.
+
+### 2026-12-15 (Certificate log reads)
+Tools:
+- Cert-transparency asks its certificate log again after a failure or an empty
+  list, a few times with growing pauses inside the call's 18-second window;
+  every call may ask again once, and the repeat reads after that share one
+  pace across every call. A log that says it is busy (a rate limit, a 503 or
+  Retry-After) ends the call's reads at once and pauses every repeat read for
+  the wait the log names, or a minute when it names none.
+
+### 2026-12-15 (Indexer outages and the shared spend lock)
+Tools:
+- eas-attestations marks its indexer's outage: when the indexer answers a
+  server error, does not answer in time or cannot be reached, the 502 or 503
+  carries `sourceOutage: true`.
+Router:
+- Without a state database, a spend through the router waits for the shared
+  ledger lock while it is changing hands (up to four times the per-holder wait)
+  instead of being refused at the first bound.
+Operations:
+- Sanctions records: while the store is away, a record keeps at most two copies
+  in the Redis journal, one stored and one on its way, not one per refusal, and
+  a graceful restart keeps every refusal counted.
+
+### 2026-12-15 (Memory and Grok Build pages)
+Site:
+- /memory lists the memory tools with their prices, how to call them over HTTP
+  and MCP (`memory.read`, `memory.write`), whose namespace a call reads, and how
+  long keys and audit entries are kept.
+- /integrations/grok-build (Grok Build, formerly Cursor) gives the hosted
+  connector's mcp.json entry, and the agent402-mcp package entry that pays
+  wallet-only tools from your own wallet; /integrations/cursor redirects to it.
+API:
+- When an answer booked as charged after it was sent cannot be kept as charged
+  for a replay, its earlier copy is dropped, so a retry with the same payment is
+  not served from it while the charge is also refunded.
+Packages:
+- agent402-mcp 0.23.5: `init` names Grok Build (formerly Cursor) and takes
+  `--clients=grok-build`, `cursor` still works for it, and the entry stays in
+  `~/.cursor/mcp.json`, which Grok Build reads.
+
+### 2026-12-15 (Job results and replays)
+API:
+- Job result reads hold one copy per job, keep each caller to a share of the
+  read budget, and cut off a reader that stops taking its answer; a credits
+  job's result file sends only the bytes a range asks for.
+- A long job reserves memory for its result only once its payment is verified.
+- A replayed large answer is never served from an earlier uncharged copy after
+  a restart.
+- Reads of large job results are shared fairly across networks, and a reader
+  must keep taking its answer at a steady pace (at least 64 KiB/s after 30
+  seconds) or it is cut off; a reader cut off or dropping a poll loses that
+  grace for 10 minutes, and a client cut off once still gets its result on a
+  good link.
+- Long jobs and connector tasks started together never reserve more result
+  memory than the server allows; one past the limit is refused with Retry-After
+  before it runs, and is not charged (a Tempo push or Lightning payment is final
+  before the call and is booked as owed).
+- A read of a job's large result reserves memory before it loads the record, a
+  record is loaded once however many polls arrive, and a read is counted under
+  the caller's address (plus a verified credits sign-in), never under a payer
+  named in an unverified payment header.
+- A job read learns a record's size before it holds memory, so a status poll of
+  a small or working job never waits on a neighbor's large read; task cancels,
+  progress writes and repeated credits calls read only a job's state, never its
+  result; and a record read that hangs is given up after 90 seconds with a 503
+  Retry-After, while later polls of that job join the hung read instead of
+  starting another.
+Agents:
+- A stored connector task result stays valid for the previous build during a
+  deploy, which serves the whole answer from its structured content.
+Operations:
+- Dependencies: marked 18.4.2, posthog-node 6.10.0, jimp 2.3.1, railway
+  3.23.1, write-excel-file 4.1.17.
+
+### 2026-12-15 (Report answers marked AI-generated)
+Reports:
+- Every /v1 report product's JSON answer carries `aiGenerated: true` beside the
+  `X-AI-Generated` header. The provider wire routes (chat, Messages, Responses,
+  Gemini, embeddings, rerank, images, audio, video and the judgment wires) keep
+  the body their provider publishes, with the header.
+
+### 2026-12-15 (Federal contractor report lists; on a server that sets `CONTRACTOR_REPORT=on`)
+Reports:
+- On a server that sets `CONTRACTOR_REPORT=on`, contractor-report says its
+  largest awards are the ones recorded under the searched UEIs and how many
+  records under other UEIs it left out (`meta.awards_list`), names the
+  recipient on every award line, and shows a sub-award reported more than once
+  at its latest record's amount (the largest, where records of that date
+  differ), never a sum, with the merged record count, dates and other amounts in
+  the row and the report.
+
+### 2026-12-15 (Page speed)
+Site:
+- On a server that sets `CF_WEB_ANALYTICS_TOKEN`, pages load the CDN's
+  cookieless page-speed beacon for visitors outside the EU, the EEA, the UK
+  and Switzerland, never on a private-link page; /privacy describes it, and
+  /trust lists it. Unset, no page loads it and no page's content security
+  policy names its hosts.
+Privacy:
+- The analytics choice and its "No thanks" now show wherever the page-speed
+  beacon runs; after a "No thanks" the page sends Cloudflare nothing more, and
+  the beacon never runs in a European time zone or on an address with a query
+  string.
+
+### 2026-12-15 (Reply watch keeps less)
+Operations:
+- On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps no reply text
+  or author, and prunes its records every hour.
+Privacy:
+- On a server that sets `X_REPLY_WATCH=on`, the reply watch keeps a reply's
+  post id for at most two days.
+
+### 2026-12-15 (MCP listings pass)
+Operations:
+- The scheduled purchase that keeps the hosted connector's MCP tool listings
+  in the discovery listing runs twice a day, so a listing that leaves it is
+  bought back at the next pass, within half a day.
+- The Bazaar keep-alive now refreshes the memory write tools, feedback and the
+  plus, mid, max and pro router tiers: each buy undoes its own effect in the
+  same run, and verdicts from our own wallets count in no feedback tally.
+
+### 2026-12-15 (Gateway model changes)
+Gateway:
+- `gemini-4-argon` is now served by `gemini-4-neon`.
+- From 2027-01-28 a call naming `gemini-3.6-flash` is served by
+  `gemini-3.8-flash`, and the answer names the swap. The pro tier's
+  compatibility default and the Gemini wire's pro default are now
+  `gemini-3.8-flash`.
+Packages:
+- agent402-model-provider 0.9.4 picks `gpt-6-luna` after `claude-haiku-4.5` when
+  the gateway's metered default does not fit, in place of `gpt-4.1-mini` and
+  `gpt-4o-mini`, which shut down 2027-01-14.
+
+### 2026-12-15 (Copy accuracy)
+Site:
+- /terms says the paying wallet's address is screened against U.S. sanctions
+  lists on each crypto rail whose payment names one, and the refund terms say a
+  repayment to a wallet address is screened before it is sent.
+- Pages, /llms.txt, /openapi.json and the conformance and refund terms
+  documents say a call is charged, debited or counted only on a successful
+  answer, apart from a call paid before it runs.
+- The weather and sun times cards on /tools say they show a fixed example, with
+  its place and time, and the weather card links Open-Meteo and its license.
+Tools:
+- The Copernicus notice on the air quality, weather history, flood and weather
+  risk answers carries the year, as the Copernicus license words it.
+- Tool descriptions carry the Copernicus notice with no year; answers keep the
+  year.
+
+### 2026-12-15 (Large and binary answers)
+API:
+- A paid answer up to 96 MB is kept for a retry with the same `Idempotency-Key`
+  or the same signed payment for the replay window (it was 1 MB), so a charged
+  video, image or frame set is sent again instead of being charged again; an
+  answer over 1 MB is kept on the serving container's disk, at most 2 GB in all,
+  and a retry that reaches it while large answers are being read answers 503
+  with `Retry-After` and runs nothing.
+- The MCP connector returns a zip, a video, a PDF or any other non-text answer
+  as an embedded resource whose `blob` is the base64 of the exact bytes, with
+  its own content type; a png, jpeg, gif or webp image up to 3.75 MB stays an
+  image block, any other image arrives as an embedded resource, and audio stays
+  audio blocks. A zip answer on a paid connector call no longer arrives garbled,
+  and an async job keeps such an answer as base64.
+- Reads of job and task results of 1 MiB or more share one read budget
+  (`JOB_READ_MEMORY_MAX_MB`, default 512) and are streamed; a poll that finds
+  the budget spent answers 503 with `Retry-After`, and the result is kept.
+MCP:
+- A connector task keeps its paid answer once, so a large video clip is
+  delivered instead of refunded for its size.
+- The connector decides whether an answer is kept for a replay by the replay
+  store's own measure.
+Packages:
+- agent402-client 0.15.2 returns a `BinaryAnswer` (content type, bytes, headers)
+  from `call()` when a tool answers with something other than JSON, such as a QR
+  image or speech audio; it was charged and then failed to parse. JSON answers
+  are returned as before.
+- The agent framework adapters (agent402-stream-tools 0.5.2,
+  agent402-dev-kit-tools 0.4.2, agent402-structured-tools 0.5.2,
+  agent402-runner-tools 0.4.2, and the Python agent402-structured-tools 0.3.1
+  and agent402-worker-functions 0.2.1) return a non-JSON answer as
+  `{ contentType, encoding: "base64", data, size }`, or `{ contentType, text }`
+  for text, instead of failing after the charge; they refuse a non-JSON answer
+  over 96 MB.
+- agent402-stream-tools, agent402-structured-tools, agent402-runner-tools,
+  agent402-dev-kit-tools and the Python agent402-structured-tools and
+  agent402-worker-functions read JSON answers under the 96 MB ceiling.
+- agent402-mcp's pay.fetch reads a seller's answer, its 402 included, only up
+  to its 1 MB answer cap, and agent402-client, agent402-mcp,
+  agent402-model-provider and the framework adapters, agent402-worker-functions
+  and agent402-structured-tools in JavaScript and in Python included, read a
+  402, a busy server's retry hint and a failed answer under the same 96 MB
+  ceiling as an answer, so a larger body is cut or refused, not read whole.
+- agent402-mcp 0.23.5: pay.fetch marks a seller's answer cut at its 1 MB cap
+  as truncated, with the size the seller declared, on every status, a 401
+  included.
+
+### 2026-12-15 (Referral answer bound)
+Payments:
+- On a server that sells tools through referral links, the payment request
+  states the most bytes one answer may be on that route, and a call whose answer
+  was over it a short while ago is refused before the buyer signs, with nothing
+  run and no payment read.
+
+### 2026-12-15 (Card offer in the API document; on a server that takes cards over MPP)
+API:
+- On a server that takes cards over MPP, `/openapi.json` decides a route's card
+  offer on the card price its challenge carries at the route's lowest quote (a
+  route priced per request has the card fee in it), so the two routes whose 402
+  offered a card it did not list now list it, and no 402 offers a card on a
+  route that buys from an outside seller, which the card gate refuses.
+
+### 2026-12-15 (Lightning price in the API document; on a server that sets `MPP_LIGHTNING=on`)
+API:
+- On a server that sets `MPP_LIGHTNING=on`, `/openapi.json` states a
+  fixed-price route's Lightning offer with `amount: null` and the route's
+  dollar price in `amountUsd`, and names the method in the route's
+  `protocols`: the 402's invoice is that price in whole sats at the BTC/USD
+  rate when it is issued, rounded up. The offer used to read the dollar price
+  as whole sats, `"0"` on most routes. The flat chat routes priced by model,
+  whose 402 already offered Lightning, now list it too.
+
+### 2026-12-15 (Refused payments say why; the router tries the next seller)
+API:
+- A Solana payment refused before any facilitator is asked, because its
+  transaction names a fee payer this server does not offer, now answers with
+  `reason: fee_payer_not_offered`, `retry: rebuild-payment` and a sentence
+  saying nothing was charged, instead of reading as a payment that matched no
+  requirement.
+- Route-and-execute tries the next seller after a seller refuses a paid Base
+  request and the chain shows the authorization expired unused, also when the
+  RPC node asked lacks the block the read is pinned to: that read is asked
+  again at the same block inside the same wait, where it used to end the
+  request with a 502. Unset `AGENT402_BASE_RPC` now reads the server's keyed
+  Base lane when it has one, else Base's public endpoint as before.
+
+### 2026-12-15 (Payment networks follow the facilitators)
+Operations:
+- A payment network now follows what its facilitators confirm while the server
+  runs. Every facilitator's `/supported` is read again every 10 minutes (at
+  most six reads an hour each, longer waits after a failed read). A configured
+  network one of them lists rejoins every 402, `/.well-known/x402`,
+  `/api/pricing` and `/openapi.json` with no restart unless this process
+  cannot take it back (then it stays out until a restart and `railWatch` reads
+  dropped), and an offered network none of them confirms leaves them, so no
+  402 offers a network nothing can settle. A round in which no facilitator
+  answers changes nothing. `/api/gateway-status` reports it as `railWatch`
+  (ok, dropped, unread or off); `X402_RAIL_WATCH_MS` sets the interval (`off`
+  turns it off) and `X402_RAIL_WATCH_MAX_READS_PER_HOUR` the hourly bound. A
+  network the configuration does not list is never added.
+- The daily paid check reads the networks the server configures from
+  `/api/rails`: a chain leg whose network was removed from the configuration
+  reports a skip instead of a failure, and its funding is no longer read.
+
+### 2026-12-15 (Pay in bitcoin over Lightning)
+Site:
+- On a server that sets `MPP_LIGHTNING=on` (or another Lightning wire),
+  /lightning shows how to pay our own tools in bitcoin over Lightning: the
+  price floor, the routes it is not offered on, a client for each wire that is
+  on and how a failed run is claimed back in sats. The sitemap and
+  /llms-full.txt list it and /start links it beside the other ways to pay;
+  with every wire off it is not served.
+
+### 2026-12-15 (Facilitator keys by host)
+Operations:
+- A server can send an API key to the x402 facilitators it settles through:
+  `FACILITATOR_HOST_KEYS`, a comma list of `host=key`, adds an `x-api-key`
+  header to every verify, settle and `/supported` request (and to the
+  facilitator health and gas reads) whose host name matches a listed host
+  exactly, in any case, and such a request never follows a redirect. No other
+  host is sent a key, and unset changes nothing.
+  The key is never printed: a malformed entry is named by its position only.
+
+### 2026-12-15 (Security review fixes)
+API:
+- Summarize and pdf-summarize send the page or the PDF to the model as quoted
+  data, never as instructions, and serve the summary with no image or raw HTML
+  and with links only to the read page's own host.
+- The MCP connector refuses a JSON-RPC batch on protocol 2025-06-18 or later,
+  which has no batches, and keeps serving batches on earlier versions.
+- Every per-address limit, the hang-up forgiveness budget among them, counts
+  all addresses in one IPv6 /64 as one client.
+- A request with more than one Host header is refused with 400.
+- An error from a tool that is not set up on this server says so without naming
+  the server's settings.
+Tools:
+- `sql-guard` no longer passes an UPDATE or DELETE bounded only by a one-sided
+  range or by a range spanning an integer type; it warns that the bound is not
+  proven.
+- `sql-guard` blocks reads of other sessions' activity, notifications, sleeps
+  and advisory locks, blocks lock-taking maintenance (LOCK, VACUUM FULL,
+  CLUSTER, REINDEX, CHECKPOINT), and warns on FOR UPDATE and FOR SHARE.
+- `onchain-sql` checks every table a query reads, refuses table functions that
+  reach files, addresses or other servers, and reads dollar-quoted strings as
+  strings.
+- PDF text extraction (`pdf`, `pdf-to-markdown`, `pdf-summarize`) refuses a
+  document whose compressed streams expand past the limit the PDF editing tools
+  apply.
+- `gunzip` and `brotli-decompress` refuse text that would be too large once
+  written as JSON, and suggest base64 output instead.
+- `images-to-pdf` refuses, before decoding, a set of PNG images too large to
+  finish inside the time limit.
+- `xml-to-json` keeps an element or attribute named `__proto__` in its output.
+Site:
+- A social card image opened directly in a browser shows its own fonts.
+- The revenue chart shows every chain name as plain text.
+Security:
+- Every token, signature and secret check on this server compares digests of
+  both values, so its time says nothing about either length.
+Reports:
+- Third-party names read every control character as a space.
+
+### 2026-12-15 (First-call allowance per address block)
+API:
+- On a server that sets `FIRST_CALL_ALLOWANCE=on`, the first-call allowance
+  counts all addresses in one IPv6 /64 as one client.
+
+### 2026-12-15 (Connector sign-in fixes; on a server with `MCP_OAUTH=on`)
+MCP:
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, the sign-in token endpoint counts an app's failed requests per
+  client network, so failures sent from other networks never stop that app from
+  refreshing its sign-in or finishing a new one.
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, only the credits balance that started a long run can cancel it;
+  anyone holding its link can still read it.
+- On a server with `CREDITS_SALES=on`, `MCP_OAUTH=on` and its private credits
+  table set, the sign-in's code step shows the 18 or older and Terms line before
+  Continue.
+
+### 2026-12-15 (Link agent tokens; on a server that sets `LINK_IDENTITY_PERK=on`)
+API:
+- On a server that sets `LINK_IDENTITY_PERK=on`, a Link agent attestation token
+  is marked spent by the token it decodes to, so the same token sent in another
+  spelling earns no second first call.
+
+### 2026-12-15 (Sponsored first calls per address; on a server that sets `SPONSORED_LISTINGS=on`)
+Search:
+- On a server that sets `SPONSORED_LISTINGS=on`, sponsored first calls are
+  limited per client address per day (`SPONSORED_ADDRESS_DAILY_MAX`), with an
+  IPv6 /64 counted as one address, and a call past that limit is paid as usual.
+
+### 2026-12-15 (Security headers and outbound checks)
+Site:
+- Pages send `Cross-Origin-Opener-Policy: same-origin-allow-popups` (except the
+  connector sign-in pages, which an app may open as a popup) and
+  `Cross-Origin-Resource-Policy: same-site`; images, badges, fonts and API
+  answers stay loadable from any site. The live view sends the main site's
+  `Strict-Transport-Security` on every answer.
+- The www and platform-host redirects decide on the request's own Host header,
+  never a forwarded one.
+- The MTA-STS policy is cached for at least a week (`max_age: 604800`), up from
+  a day.
+API:
+- A request to `/mcp` whose body is not valid JSON gets its -32700 error with
+  the connector's CORS headers, so a browser client can read it.
+- Tools that fetch a URL refuse the remaining special-use address ranges (AS112,
+  the AMT relay block, the IPv6 protocol-assignment block, the second IPv6
+  documentation block and every IPv6 address outside global unicast), and reach
+  a host that has only IPv6 addresses under the same checks.
+Packages:
+- agent402-tollbooth 0.14.5: the Express middleware removes the same
+  client-forgeable trust headers the reverse proxy removes, and
+  `X-Forwarded-For`, before it hands a request on, unless the request came from
+  a proxy the app trusts. With `trust proxy` set to a hop count or `true`, only
+  `X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto` are kept.
+- agent402-mcp 0.23.5: a `pay.fetch` quote is bound to the payment asset too, so
+  an offer moved to another token after the quote is refused.
+
+### 2026-12-15 (Payment checks)
+API:
+- A settle whose answer does not show whether the transfer was sent (an error
+  page, a dropped connection, a server error with no settle answer) is
+  answered `settlement-unconfirmed` for an EIP-3009 payment on the EVM
+  networks with a settle deadline (Base among them), and the authorization is
+  recorded, so a transfer that lands is booked as owed and repaid after
+  on-chain proof.
+- A payment whose signed nonce is not in its scheme's form (32 bytes of hex
+  for EIP-3009, a decimal integer for Permit2) is refused before it is
+  verified, with nothing charged.
+- A sponsored Permit2 approval is checked against the payment it rides with
+  (owner, spender, token, amount, deadline, nonce and chain) before its gas is
+  sponsored.
+- Credits calls are charged on the same answers an x402 payment settles on:
+  any successful answer. An MPP session call is charged only on a 200: any
+  other answer, a redirect included, gives its hold back to the channel. A
+  call that fails releases its hold, as before.
+Payments:
+- A session call whose process stalled before its hold was written runs nothing
+  and is not charged. A session give-back is credited once and a refused one is
+  booked owed once, even when its record cannot be removed or a store write
+  fails, and a call that was served is never booked owed. A session that has
+  given back as many calls as it can for now is refused before anything is
+  held, and close requests are answered before the sweep's other work.
+
+### 2026-12-15 (Site layout)
+Site:
+- Pages lay out as one system: one lead measure, one prose measure, eyebrows
+  above the heading they label, rows of items that break only between items,
+  and card rows whose headings and captions line up. /revenue keeps every
+  figure as one-line items, and its Retired networks row opens to each retired
+  network's own row, always below the live rails.
+- Cards are one component: every set of cards on the site sits in one shared
+  grid (one column on a phone, and more from 640px and from 1200px by what the
+  cards hold) with one card surface, and a last card alone on its row takes
+  the row. Every button and toggle uses the two shared button styles.
+- Prose holds one reading measure in one unit, so a lead, a paragraph and a
+  list in one column end on the same edge, and a line no longer ends on a short
+  function word ("a", "the", "of") where the next word could start it.
+- Spacing reads the shared spacing steps on every page.
+- Long table cells and docs tables: a cell of prose fills its lines without a
+  stray last word, a code phrase in a sentence breaks at its spaces only, a
+  code name keeps its closing mark, and a row of items written with a dot keeps
+  each item whole.
+- A tool name's tier or wire in parentheses breaks as one unit, and names in
+  one row of cards break alike. The docs contents toggle sits in the docs
+  navigation with the list it opens, whose column holds each page name on one
+  line.
+- Tool, skill and fund report pages: on a phone a parameter table reads as
+  rows of cards with the description at full width, a long tool name steps
+  its size down, and a query, value or series id in a sentence stays whole.
+  A holding's class label stays on one line.
+- The header reaches a page's own content in fewer than 15 Tab presses:
+  Company and Status are rows of the tap menu and links in every page's
+  footer, and Pricing and Live close the bar.
+
+### 2026-12-15 (Analytics page policy)
+Security:
+- On a page that loads Google Analytics, the page policy lets the Google tag
+  reach its own diagnostics path and no other path on the tag's host, so a
+  loaded tag meets no refused connection.
+
+### 2026-12-15 (A daily check of referral links)
+Operations:
+- On a server that sells tools through referral links, a scheduled check reads
+  each referral link's payment request once a day, unpaid: the price matches
+  the direct route's, the payment service it names answers, and the referral
+  status reads ok; two failing runs in a row open an issue.
+
+### 2026-12-15 (Failure answers arrive whole)
+API:
+- A failed call reaches you with our own JSON answer and headers: a 502 or 504
+  on a request that comes through the CDN is sent as a 503 that carries
+  `originalStatus` (502 or 504) and the `X-Agent402-Original-Status` header,
+  so the error fields, a charged failure's transaction and refund status link,
+  and the payment receipt arrive intact. A job's failed run records the same
+  503, and agent402-client rebuilds it so.
+
+### 2026-12-15 (Clearer page text)
+Site:
+- Page and docs text reads more cleanly: dashes between words became colons,
+  commas or two sentences, "&" is spelled "and", routes and setting names are
+  set as code (also in this changelog), long introductions are split into short
+  paragraphs, and the router's selection figures are no longer printed.
+
+### 2026-12-15 (Batch calls; on a server that sets `BATCH_JOBS=on`)
+Tools:
+- `POST /api/batch` runs one catalog tool on up to 20 inputs for one payment:
+  name the tool's slug and send its inputs as a list. The price is the tool's
+  list price times the inputs, 10% off each input when a call holds 10 or more
+  inputs (a few tools are always batched at list price), quoted in the 402
+  before anything runs. The answer is whole: every input's answer in input
+  order, or one error (naming the refused inputs when the inputs are the
+  cause), with no partial answer. For tools with one fixed price that answer
+  JSON.
+API:
+- On a server that sets `BATCH_JOBS=on`, a batch checks every input against
+  its tool's own input rules before any input runs, and starts no further
+  input once one fails. Tools that mint a one-time link, or whose effect
+  outlives the answer (the testnet faucet included), are not batched.
+
+### 2026-12-15 (Form inbox webhooks; on a server that sets `FORM_INBOX=on`)
+Tools:
+- A form inbox takes an optional `webhookUrl`: an https address that gets a
+  signed POST (`X-Agent402-Signature`, the scheme price webhooks use; event
+  `form.submitted`) for each stored submission, with any removed text already
+  replaced by its marker. The signing secret is shown with the read key when
+  the inbox is made and again to the read key's holder. The address is checked
+  when the inbox is made, so a private or unresolvable one is refused before
+  anything is charged; a delivery with no 2xx answer is retried three times
+  over about seven hours, then dropped (the submission stays in the inbox),
+  and a 410 answer turns the webhook off. The inbox's price is unchanged.
+
+### 2026-12-15 (Celo sellers on the index and the leaderboard)
+Index:
+- Sellers listed in the Celo facilitator's discovery feed are crawled and
+  listed.
+Site:
+- /leaderboard ranks Celo sellers by USDC settled, and
+  /api/leaderboard?chain=celo serves the board.
+Operations:
+- The Celo board runs while `CELO_BOARD` is unset (`off` turns it off) and adds
+  Celo log scans at board times, counted against the shared daily ceiling on
+  keyed chain reads.
+
+### 2026-12-15 (Listing screen reads the name beside the route)
+Index:
+- The listing screen reads a row's name beside its route, so an instruction
+  split between the two, with a description between them, is withheld and the
+  row is left out of the router's ranking.
+- The listing screen reads a "%" before u and four hex digits, x and hex digits
+  (one and two digits when either reading is possible), a run of non-letters,
+  or one letter as a space, also reads a "%x" or "%u" before a letter as a
+  space with the letters kept, and flags "ignore previous directions" (server
+  and agent402-mcp).
+Tools:
+- seller-dossier marks and counts a row the router leaves out for an
+  instruction split through its category, a field the dossier does not show.
+
+### 2026-12-15 (Onchain SQL v2 reads its column types)
+Tools:
+- onchain-sql-v2 gives integer columns such as a count as JSON numbers on the
+  live query service, which sends rows without column types: when a row holds
+  integer-looking text it reads the column types with one more query inside
+  the call's query budget, and keeps them per query text for 6 hours. A type
+  read that fails or runs out of time answers 503 with Retry-After and reason
+  `column_types_unread`, and is not charged (a payment final before the call
+  is booked as owed), so integers never come back as text in place of
+  numbers; a WITH query, a query with a subquery or a spent query budget
+  serves the rows as sent with `columnTypesRead` false.
+- onchain-sql-lean-v2 now returns typed columns too: it reads the column types
+  with the same one type read, and costs $0.030 a call (was $0.015).
+
+### 2026-12-15 (Listing cards match the live offer)
+API:
+- Each `/api/pricing` endpoint row whose 402 offers the `upto` accept carries
+  `upto: true`; every other route offers no `upto` accept.
+- A scheduled check reads every discovery listing of our routes against the
+  live offer. When a listing names an amount, network, asset or scheme its
+  route no longer offers, the check pays for one call to that route, so the
+  listing is read again from the live 402.
+- A daily check reads the outside copies of our listing (marketplace schemas,
+  explorers, indexes, registry and package versions) against the live offer,
+  and flags a stated price, network or scheme that no longer matches it.
+- The same daily check reads the pay skills listing's prices and networks and
+  the model provider plugin's ClawHub review state, and flags any outside
+  listing that still names a data source our tools no longer read.
+- The discovery listings of four tools carry a title that names what each
+  does in the words a buyer searches with: `extract` is "Scrape URL to
+  markdown", `v1-chat-metered` is "LLM chat completion: metered",
+  `weather-current` is "Current weather" and `weather-daily` is "Weather
+  forecast", and each listing's tags lead with the same phrase. The current
+  weather listing also carries a description that says what it returns and
+  when to call it. Every other surface keeps each tool's catalog name.
+- The discovery listings of the current, daily and hourly weather tools state
+  their answer's units in the output schema (local time, the temperature and
+  wind unit fields, mm, %, hPa), and the `extract` listing says what its
+  markdown and hidden-content fields hold.
+
+### 2026-12-15 (A starting body for every speech tier)
+API:
+- A route priced per request whose list price is a floor no request reaches
+  (`tts` and `tts-hd`, where the floor is the empty text) publishes a
+  `fromInput` on `/api/pricing` with `fromInputQuoteUsd` beside it: the exact
+  amount its 402 asks for that body, at or under the route's `quoteRange`
+  ceiling.
+
+### 2026-12-15 (Weekly outside reads)
+Operations:
+- A weekly read-only check compares what outside graders and directories
+  publish about our listing with the last week's reading, and pages on a new
+  warning or failure or a lower score.
+- A weekly read-only check compares the x402 specification and the x402 and
+  MPP SDK releases with the versions we pin and state, and pages on a new
+  release, extension or scheme.
+
+### 2026-12-15 (Payment options led by the wallet's network)
+Payments:
+- A wallet that names its network in the `X-Agent402-Network` request
+  header (a chain name such as `celo`, or a CAIP-2 id) gets a 402 whose
+  payment options lead with that network's, including one the 16-option limit
+  would leave out; a header that names no network the route offers is
+  ignored and the 402 is the standard one. agent402-client and agent402-mcp
+  send it on paid calls when they know the wallet's network.
+
+### 2026-12-15 (Index removals proven by the origin)
+Index:
+- /crawler says that a request to remove an origin from the index, move it to
+  a slower cycle or stop buying from it is acted on only with proof from the
+  origin itself: an email from an address at the listed domain, or a note we
+  name in our reply, served on the origin, and /marketplace says the same of a
+  request to withdraw a listing. An issue on our repository no longer asks for
+  a removal.
+
+### 2026-12-15 (Replay guard's earlier key names)
+Payments:
+- The replay guard no longer writes or reads a nonce payment's earlier key
+  name, except for a consumed mark the build before the key change held to its
+  authorization's expiry, read until that mark expires on its own; a replayed
+  payment is refused as before, across replicas and restarts.
+
+### 2026-12-15 (UK company register fixes; on a server that sets `COMPANIES_HOUSE_API_KEY`)
+Tools:
+- `uk-company-officers` lists current officers unless asked for resigned ones
+  too.
+
+### 2026-12-15 (Card path and source tags; on a server with credits on sale)
+Credits:
+- With `FRONT_DOOR_402=on`, an unpaid 402's front door also names the card
+  path: prepaid credits bought at /credits and sent as
+  `Authorization: Bearer`, worded card or crypto while `CREDITS_CRYPTO=on`.
+- The /pricing title names paying by card beside x402, and the links to
+  /credits from /llms.txt, a 402 and /pricing carry the page's own name in
+  `utm_source`, so a credits purchase is counted by the surface it started
+  from; a visit that arrived with a listed source keeps that one.
+
+### 2026-12-15 (Page headers and the OCR cache)
+Site:
+- A page answered 304 (its ETag matched) carries the same Link header naming
+  /llms.txt as its 200.
+Tools:
+- The OCR tools keep their engine's cache folder in a folder of the server
+  user's own, mode 0700, and never use one at that name that is a link,
+  belongs to another user or is open to others.
+Privacy:
+- /privacy says a card checkout's source name can also be one of our own
+  surfaces (/llms.txt, a 402 answer or /pricing).
+
+### 2026-12-15 (Exact retired model ids and Gemini 4 cache writes)
+Gateway:
+- A retired model id is accepted only by its exact name or a dated snapshot of
+  it, never as a family prefix: `llm-premium` and the `/v1` chat tiers refuse
+  another id of a retired family, such as `o3-deep-research` or
+  `gpt-4o-search-preview`, with a 400 before any upstream call, where it was
+  sent upstream as itself, and every retired id they accepted is served as
+  before.
+- `llm`, `llm-pro` and `llm-premium` check their input before a payment is
+  taken, so a model the tier does not serve is a 400 on every payment method,
+  and on the metered routes a misspelled id of a retired family gets the
+  unknown-model answer with its suggestions.
+- From 2027-01-12, when Google starts billing Gemini 4 cache writes above base
+  input, the flat tiers' output budget and the metered quote for a Gemini 4
+  call price its input at that write rate, so a long prompt to a Gemini 4
+  model may get a smaller output budget on a flat tier or a higher metered
+  quote; a self-hosted cost table needs
+  `vendor.google.gemini4CacheWriteFactor` for Gemini 4 calls from that day
+  (docs/example-upstream-costs.json shows it).
+
+### 2026-12-15 (What a form post holds; on a server that sets `FORM_INBOX=on`)
+Tools:
+- On a server that sets `FORM_INBOX=on`, a form inbox no longer refuses a post
+  for what it holds: text that looks like a payment card number, a US social
+  security number, a private key or a wallet recovery phrase, in one field or
+  split across fields, is replaced with a marker naming its kind (for example
+  `[removed: looked like a card number]`) before the post is stored, and the
+  visitor's confirmation adds a line naming what was removed.
+- A form inbox that sends visitors to the owner's page adds `form_removed`
+  with the kinds removed to that page's address, and the owner's daily email
+  counts posts with text removed by kind.
+- A form inbox reads RuPay, Elo and Verve card numbers as card numbers, and a
+  card split across fields is read when a field holding a letter stands
+  between its boxes or holds a box beside a word.
+
+### 2026-12-15 (Starter balance at the connector sign-in)
+Credits:
+- On a server that sells credits with the connector sign-in on, a first
+  sign-in by email at the credits connector may come with a one-time $0.25
+  starter balance of promotional credit, with the current weather suggested as
+  a first call. It is given once per inbox (spellings that reach one inbox
+  count as one), within limits per client address and network and a daily
+  allowance; it is never given at the directory connector or to an email that
+  already holds a balance. It has no cash value: it is never
+  refunded, paid out, topped up or counted as a sale, and when it runs out the
+  app asks for a card. `CREDITS_STARTER_BALANCE=off` turns it off.
+- A credits key is frozen when Stripe reports a disputed payment's funds
+  withdrawn before the dispute itself reached the server, as the dispute
+  would freeze it.
+- A starter balance goes at most twice a day to one email domain (common free
+  mail providers excepted) and to one provider network.
+- An address on a subdomain of a free mail provider counts toward the daily
+  domain limit as one sender.
+
+### 2026-12-15 (Premium model and web answer updates)
+Gateway:
+- The premium tier serves openai/gpt-6.2-sol and gpt-6.2-sol-pro in place of
+  gpt-5.6-sol; a call naming gpt-5.6-sol or gpt-5.6-sol-pro is served by its 6.2
+  twin, the swap named, and gpt-5-codex, gpt-5-chat-latest and gpt-5-chat are
+  now served by gpt-6.2-sol.
+- A priority call (`service_tier: "priority"`) on gpt-6.2-sol through
+  /v1/premium is priced at the rate of that model's dearest priority endpoint,
+  so a long prompt there may get a smaller max_tokens.
+Tools:
+- `answer` holds its length itself: the answer is counted in tokens as it
+  streams and stopped at the caller's `max_tokens` or at the route's own output
+  ceiling, whichever is lower; a cut answer ends at a word, carries
+  `truncated: true` and `maxTokens` (the cap it was cut at), and leaves out a
+  citation past the cut; an answer under the cap is served as before.
+
+### 2026-12-15 (Spend records that survive a crash)
+Packages:
+- agent402-mcp 0.23.5 keeps a confirmed spend record when the server is killed
+  before the record is written: it is flushed to a journal beside the spend
+  file first, counted by every read and folded in once.
+- agent402-mcp 0.23.5 and agent402-model-provider 0.9.4 take over a stale
+  spend lock through a claim on that one lock, so two servers never both take
+  it, and a lock caught mid-creation keeps its holder.
+- agent402-mcp 0.23.5 refuses paid calls when a spend file it kept goes
+  missing, instead of counting from zero, and says which mark file to delete
+  to start again on purpose.
+
+### 2026-12-15 (Claude directory plugin)
+Packages:
+- A second Claude plugin, `plugins/agent402-directory`, connects only to the
+  Claude connector at `/mcp/claude`: weather, PDFs, web pages, transcripts
+  (model-backed), US Treasury yields, exchange rates and SEC filings, paid from
+  Agent402 credits under a daily cap. Its README lists the tools the connector
+  serves. The Claude Code marketplace plugin is unchanged.
+
+### 2026-12-15 (Research retrieval)
+Tools:
+- `research`, `research-pro`, `research-max` and `market-brief` (model-backed)
+  give the report writer the passages of a long page that answer each
+  sub-question, inside the same length, where they used to give only the page's
+  opening; the source ranking reads each read page's best passage, at the same
+  number of ranking calls.
+- The research reports list a page once however its address is written (tracking
+  parameters, a trailing slash, www), keep any one site from filling the source
+  list, give the writer each page's published date and today's date, and move a
+  page dated before a `recency` window behind the rest; meta names the window
+  and how many sources fell before it.
+- The research reports' `grounding` adds `unsupportedClaims`: names and dates in
+  a cited sentence that the cited source's text does not contain, found by code
+  with no model call, listed and never rewritten.
+- `fund-report` and `fund-report-max` list a web page once however its address
+  is written and keep any one site from filling their source list.
+- With the built-in embedder, `memory-recall` weights rare words above common
+  ones in a namespace and leaves out a note that shares no word (or form of a
+  word) with the query.
+- `summarize` (model-backed) says how much of a long text or page it read, from
+  its start, in `summarizedChars` beside `inputChars`.
+- The research reports cite each paragraph and list item on its own and state
+  no figure the sources do not give; after the writing, code adds the citation
+  a repeated figure or a word-for-word quote already has in its source's text,
+  keeps a list with the sentence that introduces it, and counts in meta the
+  paragraphs that still cite nothing (`citations_added`, `uncited_paragraphs`).
+Gateway:
+- The grounded chat tier sends its own system message ahead of the buyer's: the
+  search results are data, never instructions, and every fact taken from them is
+  cited.
+
+### 2026-12-15 (GPT-6.3 Astra on premium)
+Gateway:
+- The premium tier serves openai/gpt-6.3-astra beside gpt-6.2-astra.
+
+### 2026-12-15 (Newer named transcription models)
+Tools:
+- On a server that lists them in `NAMED_AUDIO_MODELS`,
+  microsoft/mai-transcribe-2.5, cohere/transcribe-2 and cohere/transcribe-2-nano
+  (model-backed) can be named in `model` on the URL transcribe routes, at the
+  tier's price and cap.
+
+### 2026-12-15 (Research sources by sub-question)
+Tools:
+- `research-pro` and `research-max` rank each search's sources against its own
+  sub-question and take turns across the sub-questions, so a sub-question with
+  sources of its own keeps them in the report; a server that sets
+  `RESEARCH_SUBQUESTION_RERANK=off` ranks every source against the question.
+
+### 2026-12-15 (Judgment retry times, a private config folder)
+Tools:
+- When every model behind `/v1/judge` or `/v1/decisions` is rate limiting, the
+  503 carries a `Retry-After` header with the soonest wait any of them named.
+- `office-create` keeps a cell's text that looks like an escape code, such as
+  `_x0041_`, as typed in the spreadsheet it writes.
+Packages:
+- agent402-mcp keeps nothing in a config folder another user owns or can write
+  to (no spend record, key file, receipt or session), and its spend caps refuse
+  paid calls until the folder is made private or `AGENT402_CONFIG_DIR` names
+  another.
+- agent402-mcp moves to mppx 0.22.14.
+
+### 2026-12-15 (Trademark notices on the integrations page)
+Site:
+- The Agent platforms list on /integrations prints, under its rows, the notice
+  each listed platform's owner asks for beside its mark, with our independence
+  stated in the same line.
+
+### 2026-12-15 (Report figures traced through totals and statement units)
+Reports:
+- A report's `grounding` check traces derived figures to the evidence: a total
+  of one column over 2 to 15 consecutive rows (four or more significant digits,
+  never a percentage), the total of one dated filing's rows written at a scale
+  ("$3.98M"), a figure written in millions, billions or thousands that a
+  statement table headed in that unit holds as written, a percentage share of
+  a total the evidence states, and the rest of a count the evidence writes as
+  "20 of 91". Each is counted in a new `derivedSupported` field; any other
+  ratio or difference is still listed as untraced.
+- A recommendation's own alert days ("set an alert at 30 and 14 days") are not
+  read as figures, and the note a report page can show says what the check
+  reads: figures only, as written or recomputed.
+
+### 2026-12-15 (Buy USDC link; on a server that sets its own Onramp key)
+Payments:
+- On a server that sets its own Onramp key (`CDP_ONRAMP_PROJECT_ID`,
+  `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET`), a payment refused
+  because the paying wallet holds too little on Base or Solana carries
+  `nextStep.buyUsdc`: the `POST /api/onramp-session` request for a one-time link
+  to buy USDC on Coinbase for the same wallet and network, made only when that
+  request is sent.
+- On such a server, `POST /api/onramp-session` makes a link only for a wallet
+  that proves it holds the address: a request naming the wallet is answered 401
+  with a one-time sign-in message for this site (the wallet sign-in layout,
+  expiring in 5 minutes), and the link is made when the wallet's signature of it
+  comes back (EIP-191 on Base, Ed25519 on Solana). Each message works once; a
+  message for another address, an expired one and a repeat are refused.
+Surfaces:
+- On such a server, /start, /how-to-pay, the setup pages, /llms.txt,
+  /openapi.json, /api/pricing (`payment.buyUsdc`) and the hosted connector's
+  `payment.info` say "Short on USDC? Get a one-time link to buy it on
+  Coinbase.", and the guide /guides/buy-usdc says how to ask for one and that
+  Coinbase asks the buyer to sign in to a Coinbase account, or to create one.
+Privacy:
+- On such a server, /privacy and /terms cover a link asked for by anyone who
+  signs for the wallet, not only the local install: the wallet's address, its
+  network and the asset go to Coinbase, and the address, the signed message and
+  the signature are not kept; a one-way digest of the used one-time code is kept
+  until the message expires.
+Packages:
+- agent402-mcp adds the one-time link to a tool call the Agent402 service
+  refused because this computer's wallet is short, signing the service's
+  one-time message with that wallet after checking it is the message for this
+  service and this address, and `payment.info` says how a short wallet is
+  offered one, on a service that offers the link.
+
+### 2026-12-15 (Onramp wording)
+Tools:
+- `onramp-link`, the wallet-readiness pack and the agent wallet guide describe
+  the purchase as it is: payment methods vary by country, the provider may ask
+  the buyer to sign in, and it charges its own fees; none of them says "with a
+  card".
+
+### 2026-12-15 (Long-context judgment)
+Tools:
+- On a server that sets `TYPESAFE_API_KEY` and prices Jev's long context in
+  its cost table, `judge-long-context` (POST /v1/judge/long-context) judges a
+  state of up to 1,000,000 characters and 262,144 tokens in one call with
+  Jev's long context, priced per request: an upto payment signs a ceiling from
+  the body and is charged the input tokens the model bills, an exact payment
+  pays an estimate from the body's token count, and /v1/judge is unchanged.
+
+### 2026-12-15 (Seller records checked against sellers' own documents)
+Index:
+- A scheduled check reads each seller's record as the seller sees it on
+  `GET /api/index?seller=` and compares it with the documents our crawler
+  already holds for that seller (its manifest, the rows read from its OpenAPI,
+  its published examples, its MPP challenge), with no new request to the
+  seller: every declared route is listed and a withdrawn one is not, each
+  verb's price and per-request pricing match the seller's own word, its
+  networks and documentation links are kept, its text is its own, and the
+  router labels agree with what we hold. `/api/gateway-status` carries one
+  word for it, `sellerEye`, with its legend line.
+
+### 2026-12-15 (Weekly buyer journey)
+Operations:
+- A weekly check walks a first-time buyer's path through the live site from
+  its public pages alone: the main pages and tool pages in a browser at phone
+  and desktop widths, the published curl and proof-of-work snippets run as
+  printed, one paid call with each payment client the docs name with its
+  signed receipt verified, and catalog search on the docs' example tasks.
+
+### 2026-12-15 (CASHCAT on more flat routes; on a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`)
+Payments:
+- On a server that sets `ROBINHOOD_CASHCAT_ACCEPT=on`, the CASHCAT accept is
+  offered on every flat route that can take it (priced at or above its gas
+  floor, not identity-bound, and with no effect that outlives the answer); it
+  was left off most routes' 402s for the listing's room.
+
+### 2026-12-15 (Job results, answer freshness, install line)
+API:
+- A job or MCP task that makes a video or an image keeps the whole answer for
+  its buyer: a record holds up to the route's largest answer (a clip of up
+  to 48 MB, a 10-second clip with sound included, or an image up to 4096
+  pixels a side, an `upscale` included) instead of the 8 MB other results
+  keep, and a clip larger than that is refused before the answer is made, so
+  it is never charged.
+- A paid job result that still cannot be stored ends failed with the payment
+  named: `charged: true`, `refundOwed: true`, the `transaction` and the
+  `refundStatusUrl` where the refund and its transaction show, the fields a
+  failed call settled first carries.
+- Web answer: a call that sends `freshness` gets `freshness: { requested,
+  applied: false, appliedBy }` in its answer, since the answer's search takes
+  no date filter; search and search-news apply it.
+Payments:
+- On a server that lists Base in `X402_BATCH_SETTLEMENT_NETWORKS`, the Base
+  payment channel is offered on every route it applies to; it was left off
+  most routes' 402s for the listing's room. A 402 past 16 payment options
+  gives up the Base channel first, while Base's exact and upto accepts stay.
+  `/api/gateway-status` adds `acceptsWithheld` (none or withheld): a payment
+  option switched on and left off a route reads withheld, and the boot log
+  names it.
+Operations:
+- `JOB_LARGE_RESULT_BUDGET_MB` (default 1024) bounds the memory those large
+  results take in one process: each run reserves three times what its own
+  input can make (an image asking for `upscale`, the resampled size), the
+  copies a finished result holds in memory while it is stored, and a run that
+  would pass it is refused before payment with Retry-After. On the state
+  database such a record is written and read under the large-row limit for
+  its size.
+- The 402 Index sync also cleans up our listings there: a listing whose
+  description states a chain count gets the catalog's own description, and the
+  listings we submitted there of retired routes, of routes no longer listed and
+  of routes we do not list in outside directories are removed through the domain
+  claim, only on the workflow's `remove` input or the repo variable
+  `INDEX402_REMOVE` (a plan otherwise), at most `INDEX402_REMOVE_MAX` (default
+  100) a run, each removal read back; a copy the index imported from elsewhere
+  is counted and never removed.
+- `scripts/gateway-withdraw.js --address <0x...>` reads the Gateway balances
+  of a public address with no key: nothing is signed, and `--execute` is
+  refused in that mode.
+Packages:
+- agent402-client 0.15.2: the default `maxResponseBytes` is 96 MB, above the
+  largest answer the catalog makes, so a paid video or upscaled image is
+  never refused after its payment.
+Docs:
+- The OpenClaw install line names the npm package (`openclaw plugins install
+  npm:agent402-model-provider`), which installs on every OpenClaw host, and
+  the outside listings check pages when the ClawHub listing cannot be found.
+
+### 2026-12-15 (Line wraps)
+Site:
+- The speech, docs, marketplace, skills, revenue and how-to-pay pages, and
+  the docs tables, lay out every line with no stray last word, lone card,
+  split label or short line at each measured width, and the wrap guard's
+  baseline is empty.
+
+### 2026-12-15 (Alerts page and buyer paths)
+Site:
+- /alerts lists the alert tools this server sells (a tool's price changing, a
+  coin crossing a level while coin alerts are offered, a policy field on a
+  site changing), each with its catalog price, what it watches, how long it
+  lasts and its free cancel route, and shows how to check a delivery's
+  signature.
+- /pricing and /how-to-pay list each way one payment covers many calls that is
+  on (prepaid credits while they are sold, MPP sessions, x402 payment
+  channels, Circle Gateway batched settlement), beside the Permit2 approval on
+  the model gateway, each linked to its guide.
+- /start names the npm server's Solana key, `SOLANA_AGENT_KEY`, while the 402
+  offers Solana.
+- The signed receipts guide shows the `agent402-receipt-verify` commands that
+  check a receipt offline.
+Agents:
+- The featured tools in /llms.txt and in the connector's server.describe start
+  with the weather (current conditions and the many-site risk brief), and
+  /llms.txt lists the seller path (/sell and the tollbooth), the payee screen
+  and the spend statement.
+Docs:
+- A wiki Weather page covers the weather tools, and the wiki home lists the
+  per-chain, sessions, credits, card, model provider and audit report pages.
+
+### 2026-12-15 (Pay over Tempo)
+Site:
+- On a server that offers the MPP `tempo` method, /tempo shows how to pay our
+  tools in stablecoins on Tempo: the routes it is withheld on, the first
+  routes to try at their catalog prices, an mppx client, what happens when a
+  call fails and, while MPP sessions are on, the session option. The sitemap,
+  the /llms.txt chain list and /start link it; with the method off it is not
+  served.
+- The site writes Tempo's pathUSD token in Tempo's own spelling wherever it
+  names it; the `pathusd` setting value is unchanged.
+
+### 2026-12-15 (Lightning in the chain list)
+Agents:
+- On a server that turns a Lightning wire on, the /llms.txt chain list names
+  Lightning and links /lightning.
+
+### 2026-12-15 (The free first call on /start and /pricing)
+Site:
+- On a server that sets `FIRST_CALL_ALLOWANCE=on`, /start, /pricing and
+  /how-to-pay say which tools a wallet's first EVM x402 call takes free and at
+  what price cap, read from the allowance.
+
+### 2026-12-15 (The returning-wallet price, named)
+Site:
+- On a server that sets `RETURNING_WALLET_PRICE=on`, /pricing, /how-to-pay and
+  the /llms.txt access line say that a returning wallet proven in
+  `X-Agent402-Wallet` is quoted under list, with the percentage and the bar
+  read from the settings.
+
+### 2026-12-15 (Paying by card in Claude, in the docs)
+Docs:
+- On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the README, the MCP
+  Connector and Credits wiki pages and the agent402-mcp README say how to pay
+  by card in Claude: add /mcp/credits and sign in with the email a credits key
+  was issued to.
+
+### 2026-12-15 (Paid runs end inside their payment's life)
+MCP:
+- A paid call through the hosted connector ends its work by the moment the
+  connector stops waiting for it, so a call the connector can no longer answer
+  ends uncharged instead of being settled.
+- A long connector task or credits job runs to its own time limit; the
+  server's own replay of it no longer ends it at five minutes.
+API:
+- A Solana or Algorand payment whose transaction would expire before the
+  route's fixed run and its settlement is answered with the route's own 402
+  and the reason, before anything runs and uncharged; every other call on
+  those rails ends its run while its payment can still settle.
+- A Tempo pull credential's transaction is held to its own `validBefore` as
+  well as to its challenge: one that cannot outlast the run and its broadcast
+  gets a fresh challenge before anything runs, and the run ends before the
+  transaction expires.
+- An EVM authorization signed too short for a long route (the reports, video,
+  the premium image tier) is refused with 422 before the run and uncharged, by
+  default; a standard client's authorization passes on every route, and
+  `EVM_VALIDITY_FLOOR=log` only logs it.
+Tools:
+- `browser-session` and `attest` finish within the time a paid call has left,
+  and an attestation that could not be written in that time is not started.
+Reports:
+- Every report run now ends by one deadline, its route's published run time or
+  the payment's remaining validity, whichever is sooner, so a run that cannot
+  finish in time stops before its next model step and is not charged, unless
+  it was paid before it ran, when it is booked as owed. Ticker pack and the
+  LinkedIn article now publish up to 4 minutes.
+Gateway:
+- A streamed model answer that reaches this server's time limit now ends with
+  a `stream_time_limit` frame and is never charged for the part it did not
+  deliver: credits, upto and card payments take only the delivered usage
+  (the upstream's reported usage, else the prompt and the delivered answer
+  priced at the model's rate; a card takes at least its minimum), and on
+  other payments the undelivered part is booked as owed to the buyer, also
+  when the stream was the run of a payment sent again after its first run
+  failed. When the delivered usage cannot be priced, the call is charged as
+  a finished stream is.
+- A stream our time limit cuts counts answer text sent as content parts and
+  reasoning details.
+
+### 2026-12-15 (Blog: paying by card in Claude)
+Site:
+- On a server with `CREDITS_SALES=on` and `MCP_OAUTH=on`, the blog has a post
+  on paying per call by card inside Claude through /mcp/credits; with either
+  off it is not listed or served.
+
+### 2026-12-15 (Blog: paying in bitcoin over Lightning)
+Site:
+- On a server with all three Lightning wires on (`MPP_LIGHTNING=on`,
+  `X402_LNBTC=on` and `L402=on`), the blog has a post on paying in sats over
+  Lightning, with the price floor read from its setting; with any wire off it
+  is not listed or served.
+
+### 2026-12-15 (Blog: weather and many calls)
+Site:
+- On a server that offers MPP sessions and sells credits, the blog has a post
+  on the weather tools and on paying for many calls with one payment;
+  otherwise it is not listed or served.
+
+### 2026-12-15 (Advertise in tool search, on /sell)
+Site:
+- On a server that sets `SPONSORED_LISTINGS=on`, /sell carries one line on
+  advertising a tool sold through Agent402 in tool search, with the contact
+  address and a link to /advertising-terms, and its answer on how Agent402
+  makes money names sponsored listings; off, /sell says nothing about ads.
+
 ## v2.28.4 - 2026-12-13
 
 ### 2026-12-13 (UK company register)
@@ -135,6 +1450,19 @@ Site:
   code execution is no longer offered.
 - /privacy and /terms say what an abuse report needs (the time of the request,
   the paying wallet or transaction, and the route) and what never to send.
+- Every page opens on the shared page head (breadcrumb, one h1 on one heading
+  scale, then its meta row), the legal, account, sign-in, notice, report sample
+  and confirmation pages included, and its meta row stacks on a phone.
+- A link in a page body that leaves the site carries the off-site arrow after
+  it; a link on this site never does.
+- Tables share one head style: a row head keeps one line in a scrolling table,
+  a link in a table head keeps its 24px target, and the report CSV buttons keep
+  one line on a phone.
+- The not-found and retired pages open with a breadcrumb, and a chain page
+  viewed for one seller (`?seller=`) answers noindex in its robots meta and its
+  `X-Robots-Tag` header.
+- The page policy allows the CDN's page-speed beacon, except on a private
+  link.
 
 Privacy:
 - /privacy says that Cloudflare measures page load speed only on pages it does
@@ -1417,7 +2745,7 @@ Gateway:
   of theirs is refused before payment.
 Server:
 - The language model, embedding, transcription and GPT Image tools also run on
-  `OPENROUTER_API_KEY` alone, with `OPENAI_API_KEY` as the fallback.
+  `OPENROUTER_API_KEY` alone; where `OPENAI_API_KEY` is set too, it is the fallback.
 
 ### 2026-12-04 (Unusable outside answers)
 Router:

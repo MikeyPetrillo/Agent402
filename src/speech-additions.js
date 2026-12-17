@@ -1,9 +1,9 @@
 // Speech and transcription models a buyer can name, beside the default chains.
 //
-// Each is a newer model from a provider this server already sends speech or
-// transcription to. None is in a default chain: a call reaches one only by
-// naming it in `model`, and the route's own chain or model still serves every
-// other call.
+// Each is a speech or transcription model OpenRouter serves (the Cohere
+// transcribers are the one provider here that no chain uses). None is in a
+// default chain: a call reaches one only by naming it in `model`, and the
+// route's own chain or model still serves every other call.
 //
 // THE GATE. A model here is served, and listed, only while ALL THREE hold:
 //   1. NAMED_AUDIO_MODELS names it (a comma list of model ids, or `all`;
@@ -84,17 +84,46 @@ export const STT_ADDITIONS = Object.freeze([
   Object.freeze({ id: "mistralai/voxtral-mini-transcribe-3-0", aliases: Object.freeze(["voxtral-mini-transcribe-3-0", "voxtral-mini-transcribe"]), listedPer: "second" }),
   Object.freeze({ id: "mistralai/voxtral-small-transcribe-3-0", aliases: Object.freeze(["voxtral-small-transcribe-3-0", "voxtral-small-transcribe"]), listedPer: "second" }),
   Object.freeze({ id: "microsoft/mai-transcribe-2", aliases: Object.freeze(["mai-transcribe-2"]), listedPer: "hour" }),
+  // Measured 2026-12-13 by supervised paid calls (two clips each):
+  // mai-transcribe-2.5's listing is per audio hour, billed per audio second (a
+  // part second bills as a whole one), as mai-transcribe-2's is; the two Cohere
+  // models' listing is per audio second, billed on the exact duration. The
+  // Cohere models list no ZDR endpoint, so they are sent without `zdr` (the
+  // flag would refuse every call); `data_collection: "deny"` still goes on
+  // every request (src/openrouter-audio-policy.js).
+  Object.freeze({ id: "microsoft/mai-transcribe-2.5", aliases: Object.freeze(["mai-transcribe-2.5"]), listedPer: "hour" }),
+  Object.freeze({ id: "cohere/transcribe-2", aliases: Object.freeze(["cohere-transcribe-2"]), listedPer: "second", zdr: false }),
+  Object.freeze({ id: "cohere/transcribe-2-nano", aliases: Object.freeze(["cohere-transcribe-2-nano"]), listedPer: "second", zdr: false }),
+  // google/gemini-transcribe-1 (Google, 2026-12-10) is not on the upstream's
+  // transcription list (read 2026-12-13), so it cannot be measured or added.
+  // A model added here without `listedPer` is PENDING: never served or listed,
+  // whatever NAMED_AUDIO_MODELS says (`all` included), and its row is not a
+  // required key, until the supervised call that measures it declares
+  // `listedPer` and adds `sttPerMinute.<id>` to the table and to REQUIRED in
+  // the same change.
 ]);
 
 /** The listing units `listedPer` may name, as audio minutes per unit. */
 export const LISTED_UNIT_MINUTES = Object.freeze({ second: 1 / 60, minute: 1, hour: 60 });
 
-/** Every model id here (the audio policy and the live guard read it). */
-export const ADDITION_MODEL_IDS = Object.freeze([...SPEECH_ADDITIONS.map((m) => m.id), ...STT_ADDITIONS.map((m) => m.id)]);
-/** The private cost rows the additions read, as [section, key]. */
+
+/** A transcription model is measured once its listing unit is declared;
+ *  until then it is pending and never served. */
+export const sttMeasured = (m) => Object.hasOwn(LISTED_UNIT_MINUTES, String(m?.listedPer));
+/** The transcription models still waiting on their supervised call. */
+export const PENDING_STT_IDS = Object.freeze(STT_ADDITIONS.filter((m) => !sttMeasured(m)).map((m) => m.id));
+/** Every servable model id here (the audio policy, NAMED_AUDIO_MODELS and
+ *  the live guard read it); a pending model is not one. */
+export const ADDITION_MODEL_IDS = Object.freeze([...SPEECH_ADDITIONS.map((m) => m.id), ...STT_ADDITIONS.filter(sttMeasured).map((m) => m.id)]);
+/** The servable additions sent under zdr:true: every one but those marked
+ *  `zdr: false` (a model with any non-ZDR endpoint, which the flag would
+ *  refuse; the live guard holds both sides to the listing). */
+export const ADDITION_ZDR_IDS = Object.freeze([...SPEECH_ADDITIONS, ...STT_ADDITIONS.filter(sttMeasured)].filter((m) => m.zdr !== false).map((m) => m.id));
+/** The private cost rows the servable additions read, as [section, key] (a
+ *  pending model's row is not read, so it is not listed). */
 export const ADDITION_COST_KEYS = Object.freeze([
   ...SPEECH_ADDITIONS.map((m) => Object.freeze(["speech", m.id])),
-  ...STT_ADDITIONS.map((m) => Object.freeze(["sttPerMinute", m.id])),
+  ...STT_ADDITIONS.filter(sttMeasured).map((m) => Object.freeze(["sttPerMinute", m.id])),
 ]);
 
 /** The model ids NAMED_AUDIO_MODELS turns on: a comma list, or `all`; unset or `off`: none. */
@@ -152,5 +181,5 @@ export function admittedSpeechAdditions({ priceUsd, maxChars, costs = upstreamCo
  *  and `maxMinutes`, each held to its own cap where it declares one. */
 export function admittedSttAdditions({ priceUsd, maxMinutes, tierSlug = null, costs = upstreamCosts(), env = process.env } = {}) {
   const on = namedAudioModelsOn(env);
-  return STT_ADDITIONS.filter((m) => on.has(m.id) && withinMargin(sttMaxMinutesFor(m, tierSlug, maxMinutes), costs?.sttPerMinute?.[m.id], priceUsd));
+  return STT_ADDITIONS.filter((m) => sttMeasured(m) && on.has(m.id) && withinMargin(sttMaxMinutesFor(m, tierSlug, maxMinutes), costs?.sttPerMinute?.[m.id], priceUsd));
 }

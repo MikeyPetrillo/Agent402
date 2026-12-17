@@ -3,6 +3,7 @@
 //   discovery, mimeType?, handler(input) -> result | { __binary, contentType } }
 // Handlers receive merged { ...query, ...body } and throw { statusCode: 400 }
 // (via bad()) for invalid input.
+import { limiterKey } from "../rate-limit.js";
 import { createHash, createHmac, randomBytes, randomUUID, randomInt } from "node:crypto";
 import { isKind, sourceFieldMissing } from "./source-field.js";
 import { resolveMx, Resolver } from "node:dns/promises";
@@ -359,7 +360,7 @@ const encodingTools = [
     slug: "jwt-decode",
     category: "encoding",
     price: "$0.001",
-    description: "Decode a JWT without verification: header (algorithm), payload claims (subject, issuer, expiration), expiry status, and time remaining. (Decoding only - signatures are NOT verified.)",
+    description: "Decode a JWT without verification: header (algorithm), payload claims (subject, issuer, expiration), expiry status, and time remaining. (Decoding only: signatures are NOT verified.)",
     tags: ["jwt", "token", "auth", "decode"],
     discovery: {
       bodyType: "json",
@@ -417,7 +418,7 @@ const encodingTools = [
     slug: "uuid", aliases: ["unique-id", "unique-identifiers", "time-ordered-id", "sortable-id", "uuid-v7", "timestamp-id", "embedded-timestamp"],
     category: "identifiers",
     price: "$0.001",
-    description: "Generate UUIDs, the standard unique identifier format: returns version and uuids[] (lowercase, hyphenated). ?version=4 (default) or 7 (time-ordered, sortable by creation time - the better choice for database keys), ?count=1..100.",
+    description: "Generate UUIDs, the standard unique identifier format: returns version and uuids[] (lowercase, hyphenated). ?version=4 (default) or 7 (time-ordered, sortable by creation time, the better choice for database keys), ?count=1..100.",
     tags: ["uuid", "id", "identifier", "unique", "generator"],
     discovery: {
       input: { version: "7", count: "3" },
@@ -673,11 +674,11 @@ function deepDiff(a, b, path = "", out = []) {
 const dataTools = [
   {
     route: "POST /api/json-format",
-    name: "JSON validate & format",
+    name: "JSON validate and format",
     slug: "json-format", aliases: ["pretty-print", "prettify", "minify", "indent"],
     category: "conversion",
     price: "$0.001",
-    description: "Validate, pretty-print (any indentation, 0-8 spaces), or minify JSON, optionally with object keys sorted. canonical: true returns the RFC 8785 (JCS) canonical form - keys sorted, no whitespace, ECMAScript number and string serialization - plus its SHA-256, for hashing and signing. Numbers are read as IEEE-754 doubles and a duplicate key keeps its last value. Returns parse errors with position when invalid.",
+    description: "Validate, pretty-print (any indentation, 0-8 spaces), or minify JSON, optionally with object keys sorted. canonical: true returns the RFC 8785 (JCS) canonical form (keys sorted, no whitespace, ECMAScript number and string serialization) plus its SHA-256, for hashing and signing. Numbers are read as IEEE-754 doubles and a duplicate key keeps its last value. Returns parse errors with position when invalid.",
     tags: ["json", "format", "validate", "canonical", "pretty-print", "minify", "sort-keys"],
     discovery: {
       bodyType: "json",
@@ -825,7 +826,7 @@ const dataTools = [
     slug: "yaml-to-json",
     category: "conversion",
     price: "$0.001",
-    description: "Parse YAML into JSON (safe schema - no code execution).",
+    description: "Parse YAML into JSON (safe schema, no code execution).",
     tags: ["yaml", "json", "convert", "config"],
     discovery: {
       bodyType: "json",
@@ -920,7 +921,7 @@ const dataTools = [
       // the square of the input. The pool's waiting room is fair by caller:
       // the client address, read through req.ip alone.
       if (text.length <= MARKDOWN_INLINE_MAX_CHARS) return renderMarkdown(text);
-      return runMarkdown(text, { caller: typeof req?.ip === "string" ? req.ip : "" });
+      return runMarkdown(text, { caller: typeof req?.ip === "string" ? limiterKey(req.ip) : "" });
     },
   },
   {
@@ -1420,7 +1421,7 @@ const timeTools = [
     slug: "time",
     category: "time",
     price: "$0.001",
-    description: "Current time: UTC ISO, epoch seconds/ms, day of week/year, ISO week - optionally rendered in any IANA timezone via ?tz=.",
+    description: "Current time: UTC ISO, epoch seconds/ms, day of week/year, ISO week, optionally rendered in any IANA timezone via ?tz=.",
     tags: ["time", "clock", "timezone", "utc"],
     discovery: {
       input: { tz: "America/New_York" },

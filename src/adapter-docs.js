@@ -44,28 +44,26 @@ export function adapterDocsIndex(baseUrl) {
   const description = "Docs for each agent framework adapter: OpenAI, Anthropic, Vercel AI SDK, LangChain, LlamaIndex, Google ADK, OpenAI Agents, Strands and the GAME framework.";
 
   const cards = ADAPTERS.map((a) => `
-    <a class="ml-ad-card" href="${esc(a.href)}">
-      <h3 style="margin:0 0 6px;font-size:var(--fs-lg);font-weight:600;color:var(--ink);">${esc(a.name)}</h3>
-      <code style="display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:8px;">${esc(a.pkg)}</code>
-      <p style="margin:0 0 10px;color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(a.tagline)}</p>
+    <a class="ml-ad-card ml-card" href="${esc(a.href)}">
+      <h3 style="margin:0 0 var(--sp-1);font-size:var(--fs-lg);font-weight:600;color:var(--ink);">${esc(a.name)}</h3>
+      <code style="display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);">${esc(a.pkg)}</code>
+      <p style="margin:0 0 var(--sp-2);color:var(--muted);font-size:var(--fs-md);line-height:1.5;">${esc(a.tagline)}</p>
       <span data-md="skip" style="color:var(--accent);font-size:var(--fs-md);font-weight:600;">View docs &rarr;</span>
     </a>`).join("\n");
 
   const extraCss = `
-  .ml-ad-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.25rem;margin-bottom:3rem}
-  .ml-ad-grid>:last-child:nth-child(odd){grid-column:1/-1}
-  @media(max-width:680px){.ml-ad-grid{grid-template-columns:1fr}}
-  .ml-ad-card{background:var(--card);border:1px solid var(--hairline);padding:1.5rem 1.6rem;text-decoration:none;color:var(--ink);transition:border-color var(--dur-fast);display:block;border-radius:var(--radius);}
+  .ml-ad-grid{margin-bottom:3rem}
+  .ml-ad-card{transition:border-color var(--dur-fast)}
   .ml-ad-card:hover{border-color:var(--accent)}`;
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Docs", "/docs"], ["Adapters", "/docs/adapters"]]);
   const body = `
-  <div style="max-width:1180px;margin:0 auto;padding:50px 30px 64px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Framework Adapters.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:620px;margin:0 0 36px;">Plug Agent402 into your agent framework. Each adapter returns native tool objects: free tools pay with proof-of-work, and paid tools pay through the payment fetch you pass in. More integrations (Coinbase AgentKit, ElizaOS and the Python LangChain and GAME packages) are on <a href="/integrations" style="color:var(--ink);">/integrations</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-7);">Plug Agent402 into your agent framework. Each adapter returns native tool objects: free tools pay with proof-of-work, and paid tools pay through the payment fetch you pass in. More integrations (Coinbase AgentKit, ElizaOS and the Python LangChain and GAME packages) are on <a href="/integrations" style="color:var(--ink);">/integrations</a>.</p>
 
-    <div class="ml-ad-grid">
+    <div class="ml-ad-grid ml-grid ml-grid-2">
 ${cards}
     </div>
 

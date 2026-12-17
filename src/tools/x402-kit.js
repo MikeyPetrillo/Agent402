@@ -50,6 +50,8 @@ import { createPublicClient, custom } from "viem";
 import { mainnet } from "viem/chains";
 import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
+import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
+import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
 import { serveSellerRow, sellerRowMarker } from "../listing-text.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
@@ -217,8 +219,15 @@ async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false 
   const lanes = x402RpcLanes(net.key);
   if (!lanes.length) throw bad(net.noLane?.reason || `${net.key} chain reads are not supported: no RPC lane serves it`, net.noLane?.status || 400);
   let lastErr, revert = null;
+  // Whether every lane failed on its own side (no answer, no connection, its
+  // 5xx or 429): then the answer is marked sourceOutage
+  // (src/source-outage.js). A JSON-RPC error answer, another status, a body
+  // over our cap or an unreadable one is an answer to the request we sent,
+  // and the walk's answer is not marked.
+  let sourceSide = true;
   for (let attempt = 0; attempt < passes && !revert; attempt++) {
     for (const url of lanes) {
+      let status = 0;
       try {
         const r = await fetch(url, {
           method: "POST",
@@ -227,22 +236,30 @@ async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false 
           signal: AbortSignal.timeout(15000),
           dispatcher: ssrfDispatcher,
         });
+        status = r.status;
         const text = await boundedText(r);
-        let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); continue; }
+        let j; try { j = JSON.parse(text); } catch { lastErr = new Error(`${url}: non-JSON`); if (!isSourceFailureStatus(r.status)) sourceSide = false; continue; }
         if (j.result !== undefined) return j.result;
         if (revertsAreAnswers && j.error && (j.error.code === 3 || /revert/i.test(String(j.error.message || "")))) {
           revert = Object.assign(new Error(String(j.error.message || "execution reverted")), { code: j.error.code ?? 3, data: j.error.data });
           break;
         }
         lastErr = new Error(`${url}: ${JSON.stringify(j.error ?? j).slice(0, 120)}`);
-      } catch (e) { lastErr = e; }
+        if (!isSourceFailureStatus(r.status)) sourceSide = false;
+      } catch (e) {
+        lastErr = e;
+        // No answer or no connection is the lane's side; a body past our cap
+        // (boundedText's 502) after an answer is not.
+        if (status && !isSourceFailureStatus(status)) sourceSide = false;
+      }
     }
     if (!revert && attempt < passes - 1) await sleep(1000 * (attempt + 1));
   }
   if (revert) throw revert;
   // lastErr.message can embed the RPC URL, which for the Alchemy robinhood
   // endpoint carries ALCHEMY_API_KEY — redact before it reaches the buyer/log.
-  throw bad(`${net.key} RPC unavailable: ${redactSecrets(String(lastErr?.message ?? "")).slice(0, 200)}`, 502);
+  const unavailable = bad(`${net.key} RPC unavailable: ${redactSecrets(String(lastErr?.message ?? "")).slice(0, 200)}`, 502);
+  throw sourceSide && lastErr ? markSourceOutage(unavailable) : unavailable;
 }
 
 const NETWORK_PARAM = { type: "string", description: `chain: ${NETWORK_NAMES.join(" | ")} (default base)` };
@@ -255,7 +272,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/x402-market-pulse", name: "x402 market pulse", slug: "x402-market-pulse", category: "payments", price: "$0.001",
     description:
-      "Live cross-provider x402 market sentiment. topProviders: the top x402 sellers ecosystem-wide, ranked by REAL on-chain activity (Agent402 included and flagged isSelf:true). Pick the lens with sort: 'usd' (revenue, default - whale-skewable), 'buyers' (distinct paying wallets - broadest adoption/reach), or 'calls' (raw volume). Every row carries all metrics plus callsPerBuyer (intensity), so revenue and actual ecosystem usage are both visible. topToolCategories: the tool-category supply mix the whole market offers (from every indexed seller's manifest). Per-tool purchase counts are not on-chain, so demand is provider-level - the honest whole-market read. ?top=10&sort=buyers",
+      "Live cross-provider x402 market sentiment. topProviders: the top x402 sellers ecosystem-wide, ranked by REAL on-chain activity (Agent402 included and flagged isSelf:true). Pick the lens with sort: 'usd' (revenue, default, whale-skewable), 'buyers' (distinct paying wallets, broadest adoption/reach), or 'calls' (raw volume). Every row carries all metrics plus callsPerBuyer (intensity), so revenue and actual ecosystem usage are both visible. topToolCategories: the tool-category supply mix the whole market offers (from every indexed seller's manifest). Per-tool purchase counts are not on-chain, so demand is provider-level: the honest whole-market read. ?top=10&sort=buyers",
     tags: ["x402", "market", "sentiment", "leaderboard", "ecosystem", "providers", "intelligence", "discovery"],
     discovery: {
       input: { top: 10, sort: "usd" },
@@ -335,7 +352,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/x402-quote", name: "x402 quote", slug: "x402-quote", category: "payments", price: "$0.002",
     description:
-      "Probe any URL and decode its HTTP 402 payment requirements (price, asset, network, pay-to) into clean JSON - what an agent needs to decide whether/how to pay. Read-only; does not pay. ?url=https://api.example.com/paid&method=GET",
+      "Probe any URL and decode its HTTP 402 payment requirements (price, asset, network, pay-to) into clean JSON: what an agent needs to decide whether/how to pay. Read-only; does not pay. ?url=https://api.example.com/paid&method=GET",
     tags: ["x402", "402", "payment-required", "quote", "discovery"],
     discovery: {
       input: { url: "https://agent402.tools/api/hash", method: "POST" },
@@ -398,8 +415,11 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/usdc-balance", name: "USDC balance", slug: "usdc-balance", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
-      "Read the USDC balance of any address on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, or Arc (Monad has no read lane). Read-only on-chain call. The minimal single-token read for payment flows - for EVERY token a wallet holds in one call use wallet-balance. ?address=0x…&network=base",
+      "Read the USDC balance of any address on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, or Arc (Monad has no read lane). Read-only on-chain call. The minimal single-token read for payment flows: for EVERY token a wallet holds in one call use wallet-balance. ?address=0x…&network=base",
     tags: ["usdc", "balance", "wallet", "erc20", "multichain"],
     discovery: {
       input: { address: "0xaBF4FAbd7c416fB67202E5f9002389Fc75e2a9D0", network: "base" },
@@ -418,6 +438,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/tx-status", name: "Transaction status", slug: "tx-status", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Check the confirmation status of a transaction by hash on Base/Polygon/Arbitrum One/OP Mainnet/Ethereum/Celo/Avalanche C-Chain/Sei/Arc/Robinhood Chain (Monad has no read lane): success / failed / pending / not found, with block, from, to, gas used. Read-only. ?hash=0x…&network=base",
     tags: ["transaction", "status", "receipt", "confirmation", "multichain", "robinhood", "usdg"],
@@ -446,8 +469,11 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/gas-estimate", name: "Gas price", slug: "gas-estimate", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
-      "Current gas price on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, Arc, or Robinhood Chain (Monad has no read lane) - for an agent budgeting a transaction: returns network, gasPriceGwei and gasPriceWei (decimal strings) from the chain's own eth_gasPrice, the node's suggested all-in price per gas unit. Multiply by the gas a transaction uses (21000 for a plain transfer) for its fee. Read-only. ?network=base",
+      "Current gas price on Base, Polygon, Arbitrum One, OP Mainnet, Ethereum, Celo, Avalanche C-Chain, Sei, Arc, or Robinhood Chain (Monad has no read lane): for an agent budgeting a transaction: returns network, gasPriceGwei and gasPriceWei (decimal strings) from the chain's own eth_gasPrice, the node's suggested all-in price per gas unit. Multiply by the gas a transaction uses (21000 for a plain transfer) for its fee. Read-only. ?network=base",
     tags: ["gas", "gas-price", "fees", "gwei", "multichain", "robinhood", "usdg"],
     discovery: {
       input: { network: "base" },
@@ -463,6 +489,9 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/x402-verify", name: "Verify x402 settlement", slug: "x402-verify", category: "payments", price: "$0.004",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: X402_READ_HOSTS,
     description:
       "Confirm a USDC payment actually settled: given a tx hash (and network), returns whether it succeeded and the USDC transfers it contains (from, to, amount). Optionally check it paid a specific address at least a minimum amount. Read-only proof of payment. ?hash=0x…&network=base&to=0x…&min=0.001",
     tags: ["x402", "verify", "settlement", "receipt", "usdc", "proof", "multichain"],
@@ -503,7 +532,7 @@ export const X402_TOOLS = [
   {
     route: "POST /api/transfer-authorization", name: "Build USDC transfer authorization", slug: "transfer-authorization", category: "payments", price: "$0.003",
     description:
-      "Build the EIP-3009 transferWithAuthorization typed data for a gasless USDC transfer on Base/Polygon/Arbitrum One/OP Mainnet/Ethereum/Monad/Celo/Avalanche C-Chain/Sei/Arc - the exact EIP-712 object an agent signs with its OWN key to authorize an x402 payment. We construct it; we never sign or send. Non-custodial.",
+      "Build the EIP-3009 transferWithAuthorization typed data for a gasless USDC transfer on Base/Polygon/Arbitrum One/OP Mainnet/Ethereum/Monad/Celo/Avalanche C-Chain/Sei/Arc: the exact EIP-712 object an agent signs with its OWN key to authorize an x402 payment. We construct it; we never sign or send. Non-custodial.",
     tags: ["x402", "eip-3009", "eip-712", "usdc", "transfer", "authorization", "gasless", "multichain"],
     discovery: {
       bodyType: "json",
@@ -550,8 +579,11 @@ export const X402_TOOLS = [
   },
   {
     route: "GET /api/ens-resolve", name: "ENS resolve", slug: "ens-resolve", category: "payments", price: "$0.001",
+    // The lanes it reads (x402RpcLanes): a sweep reads a lane's marked outage by
+    // its own JSON-RPC call (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["ethereum-rpc.publicnode.com", "eth-mainnet.g.alchemy.com"],
     description:
-      "Resolve an ENS name (e.g. vitalik.eth) to its Ethereum address - so an agent can turn a human-readable recipient into a payable address. Read-only on Ethereum mainnet. ?name=vitalik.eth",
+      "Resolve an ENS name (e.g. vitalik.eth) to its Ethereum address, so an agent can turn a human-readable recipient into a payable address. Read-only on Ethereum mainnet. ?name=vitalik.eth",
     tags: ["ens", "resolve", "ethereum", "name", "address", "lookup"],
     discovery: {
       input: { name: "vitalik.eth" },
@@ -581,7 +613,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/x402-audit", name: "x402 security audit", slug: "x402-audit", category: "payments", price: "$0.01",
     description:
-      "Grade any x402 seller's payment-security posture from the outside - a read-only black-box check mapped to the 'Five Attacks on x402' failure modes. Probes the URL's 402 challenge (never pays) and scores TLS transport, gated-response cache hygiene (Attack III / cache leakage), error/info-leak hygiene, and payment-terms well-formedness, then returns a letter grade with per-check findings and an honest note on what only insider/active testing can confirm. ?url=https://api.example.com/paid&method=GET",
+      "Grade any x402 seller's payment-security posture from the outside: a read-only black-box check mapped to the 'Five Attacks on x402' failure modes. Probes the URL's 402 challenge (never pays) and scores TLS transport, gated-response cache hygiene (Attack III / cache leakage), error/info-leak hygiene, and payment-terms well-formedness, then returns a letter grade with per-check findings and an honest note on what only insider/active testing can confirm. ?url=https://api.example.com/paid&method=GET",
     tags: ["x402", "audit", "security", "posture", "cache", "tls", "grade", "five-attacks"],
     discovery: {
       input: { url: "https://agent402.tools/api/hash", method: "POST" },
@@ -631,7 +663,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/x402-trending", name: "x402 trending sellers", slug: "x402-trending", category: "payments", price: "$0.005",
     description:
-      "Momentum radar for the x402 seller ecosystem - which sellers are heating up, graded for wash-trade resistance. Reads the on-chain leaderboard, refreshed " + leaderboardCadence() + " (real Base USDC settlements) and adds per-seller signals the raw board doesn't have: organicScore (uniqueBuyers/callsSettled - 1000 calls from 2 buyers smells like self-dealing, 1000 from 400 is organic demand) and avgTicketUsd. Rank by sort: 'usd' (revenue, default), 'calls' (volume), 'organic' (buyer diversity - the honest-demand lens), or 'buyers' (reach). include='external' (default) excludes Agent402's own row; 'all' keeps it. Once ~7 days of persisted snapshots accrue, each row also carries deltaVsPrevWeek + trend (rising/flat/cooling/new) - the wow envelope says whether those are live; deltas are never faked. ?sort=organic&limit=10",
+      "Momentum radar for the x402 seller ecosystem, which sellers are heating up, graded for wash-trade resistance. Reads the on-chain leaderboard, refreshed " + leaderboardCadence() + " (real Base USDC settlements) and adds per-seller signals the raw board doesn't have: organicScore (uniqueBuyers/callsSettled, 1000 calls from 2 buyers smells like self-dealing, 1000 from 400 is organic demand) and avgTicketUsd. Rank by sort: 'usd' (revenue, default), 'calls' (volume), 'organic' (buyer diversity, the honest-demand lens), or 'buyers' (reach). include='external' (default) excludes Agent402's own row; 'all' keeps it. Once ~7 days of persisted snapshots accrue, each row also carries deltaVsPrevWeek + trend (rising/flat/cooling/new): the wow envelope says whether those are live; deltas are never faked. ?sort=organic&limit=10",
     tags: ["x402", "trending", "momentum", "sellers", "leaderboard", "organic", "wash-trading", "ecosystem", "discovery"],
     discovery: {
       input: { sort: "usd", limit: 10, include: "external" },
@@ -668,7 +700,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/demand-radar", name: "agent demand radar", slug: "demand-radar", category: "research", price: "$0.005",
     description:
-      "What agents want that no one is serving yet - the paid intelligence layer over Agent402's agent-demand board, for x402 sellers deciding what to build next. Ranks the aggregated wish clusters (searches that found nothing + explicit tool requests) and adds the analysis the free aggregate beacon (/api/wishes, counts only) doesn't have: signalType classifies each cluster as 'explicit-request' (agents proactively asked - build it), 'discoverability' (dominated by find-misses - the capability may exist but ranking failed, so improve discovery before building), or 'mixed'; nearThreshold marks clusters within 2 signals of the build threshold (the strongest build signals), with gapToThreshold as the exact distance; obvious operator/CI test traffic is flagged noise:true, never silently dropped. Every row also carries the board's own qualification read: callers (distinct day-scoped callers), spanHours (first to last signal) and qualified:true when the cluster clears the bar the free /api/wishes counts (qualifyMinCallers distinct callers AND either two signal sources or qualifyMinSpanHours of span) - a repeated submission from one caller never qualifies, however many times it asks. sort: 'count' (default) or 'recent' (by lastSeen); minCount filters low-signal noise; qualifiedOnly:true keeps only qualified clusters (qualifiedClusters in the envelope is the same count the free beacon reports). ?sort=count&limit=10",
+      "What agents want that no one is serving yet: the paid intelligence layer over Agent402's agent-demand board, for x402 sellers deciding what to build next. Ranks the aggregated wish clusters (searches that found nothing + explicit tool requests) and adds the analysis the free aggregate beacon (/api/wishes, counts only) doesn't have: signalType classifies each cluster as 'explicit-request' (agents proactively asked, build it), 'discoverability' (dominated by find-misses, the capability may exist but ranking failed, so improve discovery before building), or 'mixed'; nearThreshold marks clusters within 2 signals of the build threshold (the strongest build signals), with gapToThreshold as the exact distance; obvious operator/CI test traffic is flagged noise:true, never silently dropped. Every row also carries the board's own qualification read: callers (distinct day-scoped callers), spanHours (first to last signal) and qualified:true when the cluster clears the bar the free /api/wishes counts (qualifyMinCallers distinct callers AND either two signal sources or qualifyMinSpanHours of span), a repeated submission from one caller never qualifies, however many times it asks. sort: 'count' (default) or 'recent' (by lastSeen); minCount filters low-signal noise; qualifiedOnly:true keeps only qualified clusters (qualifiedClusters in the envelope is the same count the free beacon reports). ?sort=count&limit=10",
     pageSummary:
       "Ranked clusters of what agents asked for and no tool served yet, for sellers deciding what to build. Clusters aggregate searches that found nothing and explicit tool requests. Each carries signalType ('explicit-request', 'discoverability' when find-misses dominate, or 'mixed'), nearThreshold and gapToThreshold (distance to the build threshold), noise:true on operator or CI test traffic, and the board's qualification read: callers (distinct, day-scoped), spanHours and qualified. A repeated submission from one caller never qualifies. sort: 'count' (default) or 'recent'; minCount filters low counts; qualifiedOnly:true keeps qualified clusters. The free /api/wishes gives counts only. ?sort=count&limit=10",
     tags: ["demand", "market-intelligence", "x402", "agents", "wishes", "research"],
@@ -712,7 +744,7 @@ export const X402_TOOLS = [
   {
     route: "GET /api/bestsellers", name: "Agent402 bestsellers", slug: "bestsellers", category: "research", price: "$0.005",
     description:
-      "What agents actually pay for on a 500+ tool x402 catalog - the paid intelligence layer over Agent402's own sales ledger, the one demand signal that never reaches the chain (settlements are on-chain; WHICH tool was bought is not). Aggregate sales totals are free at /api/sales; this adds the per-tool layer they deliberately omit: pick the window (days 1-90) and the ranking lens with sort: 'buyers' (distinct paying wallets, default - the whale/wash-resistant read), 'sales' (volume), or 'organic' (buyers-per-sale diversity grade, same metric as x402-trending); every row carries all lenses plus organicScore and a trend vs the previous same-length window (deltaSales + rising/flat/cooling/new - never faked: a row with no prior-window sales says 'new'). Canary/burner/heartbeat traffic is excluded at the source, and if this tool ranks in its own chart the row is flagged isSelf:true rather than hidden - buying the chart puts you on the chart. Rows carry counts, never a dollar figure per tool. ?sort=buyers&days=30&limit=10",
+      "What agents actually pay for on a 500+ tool x402 catalog: the paid intelligence layer over Agent402's own sales ledger, the one demand signal that never reaches the chain (settlements are on-chain; WHICH tool was bought is not). Aggregate sales totals are free at /api/sales; this adds the per-tool layer they deliberately omit: pick the window (days 1-90) and the ranking lens with sort: 'buyers' (distinct paying wallets, default, the whale/wash-resistant read), 'sales' (volume), or 'organic' (buyers-per-sale diversity grade, same metric as x402-trending); every row carries all lenses plus organicScore and a trend vs the previous same-length window (deltaSales + rising/flat/cooling/new, never faked: a row with no prior-window sales says 'new'). Canary/burner/heartbeat traffic is excluded at the source, and if this tool ranks in its own chart the row is flagged isSelf:true rather than hidden: buying the chart puts you on the chart. Rows carry counts, never a dollar figure per tool. ?sort=buyers&days=30&limit=10",
     tags: ["bestsellers", "demand", "market-intelligence", "sales", "x402", "catalog", "trending", "discovery"],
     discovery: {
       input: { days: 30, sort: "buyers", limit: 10 },

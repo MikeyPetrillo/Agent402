@@ -8,29 +8,29 @@ export function contributePage(baseUrl) {
     "A contributor guide for Agent402: how to add a tool kit, write a guide, or submit a skill pack.";
 
   const extraCss = `
-.ct-wrap{max-width:860px;margin:0 auto;padding:56px 30px}
-.ct-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.ct-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px}
+.ct-wrap{max-width:860px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ct-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.ct-subtitle{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
 
-.ct-section{margin-bottom:48px}
-.ct-section h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 12px;color:var(--ink)}
-.ct-section h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:24px 0 8px;color:var(--ink)}
-.ct-section p{color:var(--muted);margin:0 0 12px;font-size:var(--fs-base);line-height:1.55}
-.ct-section ul,.ct-section ol{margin:0 0 16px;padding:0 0 0 22px;font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
-.ct-section li{margin-bottom:6px}
-.ct-section li code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:2px 7px;font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
+.ct-section{margin-bottom:var(--sp-7)}
+.ct-section h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
+.ct-section h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-lg);margin:var(--sp-5) 0 var(--sp-2);color:var(--ink)}
+.ct-section p{color:var(--muted);margin:0 0 var(--sp-3);font-size:var(--fs-base);line-height:1.55}
+.ct-section ul,.ct-section ol{margin:0 0 var(--sp-4);padding:0 0 0 var(--sp-5);font-size:var(--fs-base);line-height:1.55;color:var(--muted)}
+.ct-section li{margin-bottom:var(--sp-1)}
+.ct-section li code{font-family:var(--font-mono);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);font-size:var(--fs-sm);border:1px solid var(--hairline);border-radius:var(--radius);}
 
 
-.ct-label{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:8px}
+.ct-label{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-bottom:var(--sp-2)}
 
-.ct-note{background:var(--card);border:1px solid var(--hairline);padding:18px 22px;margin:16px 0 24px;font-size:var(--fs-md);line-height:1.55;color:var(--muted);border-radius:var(--radius);}
+.ct-note{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4h) var(--sp-5);margin:var(--sp-4) 0 var(--sp-5);font-size:var(--fs-md);line-height:1.55;color:var(--muted);border-radius:var(--radius);}
 .ct-note strong{color:var(--accent);font-weight:700}
 
-.ct-divider{border:none;border-top:1px solid var(--hairline);margin:40px 0}
+.ct-divider{border:none;border-top:1px solid var(--hairline);margin:var(--sp-7) 0}
 
-.ct-bottom{background:var(--card);border:1px solid var(--hairline);padding:32px;text-align:center;margin-top:48px;border-radius:var(--radius);}
-.ct-bottom h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 12px;color:var(--ink)}
-.ct-bottom p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 6px}
+.ct-bottom{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-6);text-align:center;margin-top:var(--sp-7);border-radius:var(--radius);}
+.ct-bottom h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:0 0 var(--sp-3);color:var(--ink)}
+.ct-bottom p{color:var(--muted);font-size:var(--fs-base);line-height:1.55;margin:0 0 var(--sp-1)}
 .ct-bottom a{color:var(--accent);text-decoration:none}
 .ct-bottom a:hover{text-decoration:underline}
 
@@ -46,13 +46,13 @@ export function contributePage(baseUrl) {
 <!-- Section 1: Add a tool kit -->
 <div class="ct-section">
 <h2>Add a tool kit</h2>
-<p>A tool kit is a JavaScript file in <code>src/tools/</code> that exports an array of tool objects. Each utility tool is a self-contained, deterministic function - no LLM in the serving path (the model-backed gateway and report kits are the exception and say so on their tool page).</p>
+<p>A tool kit is a JavaScript file in <code>src/tools/</code> that exports an array of tool objects. Each utility tool is a self-contained, deterministic function, no LLM in the serving path (the model-backed gateway and report kits are the exception and say so on their tool page).</p>
 
-<h3>Step 1 - Create the file</h3>
+<h3>Step 1: Create the file</h3>
 <p>Add a file in <code>src/tools/</code> that exports a named array of tool objects:</p>
 
 <span class="ct-label">src/tools/my-kit.js</span>
-<div class="ml-code" style="margin:0 0 24px"><pre><code>// my-kit.js - example tool kit
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code>// my-kit.js - example tool kit
 export const MY_TOOLS = [
   {
     route: "POST /api/reverse-string",
@@ -90,27 +90,27 @@ export const MY_TOOLS = [
   },
 ];</code></pre></div>
 
-<h3>Step 2 - Wire it into the server</h3>
+<h3>Step 2: Wire it into the server</h3>
 <p>Open <code>src/server.js</code>, add the import, and spread the array into <code>ALL_KIT</code>:</p>
 
 <span class="ct-label">src/server.js</span>
-<div class="ml-code" style="margin:0 0 24px"><pre><code>import { MY_TOOLS } from "./tools/my-kit.js";
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code>import { MY_TOOLS } from "./tools/my-kit.js";
 
 const ALL_KIT = [...KIT, ...KIT2, /* ... existing kits ... */ ...MY_TOOLS];</code></pre></div>
 
-<h3>Step 3 - Test</h3>
+<h3>Step 3: Test</h3>
 <p>Every tool must answer its own example in CI. Run the suite locally:</p>
 
-<div class="ml-code" style="margin:0 0 24px"><pre><code># Boot the server in free mode
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code># Boot the server in free mode
 FREE_MODE=true PORT=3000 node src/server.js
 
 # In another terminal, run all tool tests
 TARGET_URL=http://localhost:3000 node scripts/test-all.js</code></pre></div>
 
-<h3>Step 4 - Record the route</h3>
+<h3>Step 4: Record the route</h3>
 <p>Every route ever published is recorded so a retired one can answer 410 with its replacement. Record the new route, then run the two guards CI runs on it.</p>
 
-<div class="ml-code" style="margin:0 0 24px"><pre><code>node scripts/published-slugs.js --write
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code>node scripts/published-slugs.js --write
 node scripts/sync-count.js --check
 node scripts/test-retired-routes.js</code></pre></div>
 
@@ -120,16 +120,16 @@ node scripts/test-retired-routes.js</code></pre></div>
 
 <h3>Tool object shape</h3>
 <ul>
-  <li><code>route</code> - HTTP method and path, e.g. <code>"POST /api/my-tool"</code></li>
-  <li><code>name</code> - human-readable name</li>
-  <li><code>slug</code> - URL-safe identifier, unique across the catalog</li>
-  <li><code>category</code> - one of the existing categories (text, data, web, finance, etc.)</li>
-  <li><code>price</code> - USDC price string, e.g. <code>"$0.001"</code></li>
-  <li><code>description</code> - what the tool does, one or two sentences</li>
-  <li><code>tags</code> - array of lowercase keyword strings for discovery</li>
-  <li><code>discovery.inputSchema</code> - JSON Schema describing the input</li>
-  <li><code>discovery.input</code> - example input (used by CI to test the tool)</li>
-  <li><code>handler(input)</code> - function that returns JSON or throws an <code>Error</code> with <code>.statusCode</code></li>
+  <li><code>route</code>: HTTP method and path, e.g. <code>"POST /api/my-tool"</code></li>
+  <li><code>name</code>: human-readable name</li>
+  <li><code>slug</code>: URL-safe identifier, unique across the catalog</li>
+  <li><code>category</code>: one of the existing categories (text, data, web, finance, etc.)</li>
+  <li><code>price</code>: USDC price string, e.g. <code>"$0.001"</code></li>
+  <li><code>description</code>: what the tool does, one or two sentences</li>
+  <li><code>tags</code>: array of lowercase keyword strings for discovery</li>
+  <li><code>discovery.inputSchema</code>: JSON Schema describing the input</li>
+  <li><code>discovery.input</code>: example input (used by CI to test the tool)</li>
+  <li><code>handler(input)</code>: function that returns JSON or throws an <code>Error</code> with <code>.statusCode</code></li>
 </ul>
 </div>
 
@@ -149,7 +149,7 @@ node scripts/test-retired-routes.js</code></pre></div>
 </ol>
 
 <span class="ct-label">Guide format in src/guides.js</span>
-<div class="ml-code" style="margin:0 0 24px"><pre><code>{
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code>{
   slug: "my-guide",
   title: "How to do X with Agent402",
   description: "A practical walkthrough of doing X.",
@@ -167,7 +167,7 @@ curl -X POST https://agent402.tools/api/my-tool \\\\
 }</code></pre></div>
 
 <span class="ct-label">wiki/ file format</span>
-<div class="ml-code" style="margin:0 0 24px"><pre><code># Your Guide Title
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code># Your Guide Title
 
 Standard Markdown. CI syncs this to the GitHub wiki automatically.
 
@@ -193,18 +193,18 @@ Use ## for top-level sections within the guide.
 
 <h3>Pack shape</h3>
 <ul>
-  <li><code>slug</code> - URL-safe identifier, e.g. <code>"security-audit"</code></li>
-  <li><code>title</code> - human-readable name</li>
-  <li><code>tagline</code> - one-sentence summary of what the pack solves</li>
-  <li><code>useCase</code> - when to reach for this pack</li>
-  <li><code>promptArgs</code> - the prompt arguments, each an object with <code>name</code>, <code>description</code>, <code>required</code> and <code>substitute</code></li>
-  <li><code>toolSlugs</code> - ordered array of tool slugs the pack orchestrates</li>
-  <li><code>workflow</code> - array of strings, one per step, describing what each tool contributes</li>
-  <li><code>claudePrompt</code> - a copy-pastable Claude prompt that exercises the pack</li>
+  <li><code>slug</code>: URL-safe identifier, e.g. <code>"security-audit"</code></li>
+  <li><code>title</code>: human-readable name</li>
+  <li><code>tagline</code>: one-sentence summary of what the pack solves</li>
+  <li><code>useCase</code>: when to reach for this pack</li>
+  <li><code>promptArgs</code>: the prompt arguments, each an object with <code>name</code>, <code>description</code>, <code>required</code> and <code>substitute</code></li>
+  <li><code>toolSlugs</code>: ordered array of tool slugs the pack orchestrates</li>
+  <li><code>workflow</code>: array of strings, one per step, describing what each tool contributes</li>
+  <li><code>claudePrompt</code>: a copy-pastable Claude prompt that exercises the pack</li>
 </ul>
 
 <span class="ct-label">Example skill pack in src/skills.js</span>
-<div class="ml-code" style="margin:0 0 24px"><pre><code>{
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code>{
   slug: "domain-health",
   title: "Domain health check",
   tagline:
@@ -234,7 +234,7 @@ Use ## for top-level sections within the guide.
 <h3>Testing skill packs</h3>
 <p>Skill packs are validated by <code>scripts/test-mcp-all.js</code>, which checks that <code>prompts/list</code> returns all packs and <code>prompts/get</code> renders each one without errors. The underlying tools are covered by the standard <code>test-all.js</code> suite.</p>
 
-<div class="ml-code" style="margin:0 0 24px"><pre><code># Boot the server and run the MCP test suite
+<div class="ml-code" style="margin:0 0 var(--sp-5)"><pre><code># Boot the server and run the MCP test suite
 FREE_MODE=true PORT=3000 node src/server.js
 TARGET_URL=http://localhost:3000 node scripts/test-mcp-all.js
 

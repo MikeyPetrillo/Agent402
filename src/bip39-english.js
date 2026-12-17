@@ -1,6 +1,6 @@
 // The BIP-39 English word list (2,048 words), the public standard a wallet
 // recovery phrase is written in (bitcoin/bips, bip-0039/english.txt). Read by
-// the form inbox value rules (src/form-inbox.js) to refuse a recovery phrase
+// the form inbox value rules (src/form-inbox.js) to mask a recovery phrase
 // posted as a value. scripts/test-form-inbox.js holds it to the
 // standard file's SHA-256 (2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda,
 // the words joined by newlines with a final newline).

@@ -132,9 +132,15 @@ ok(defaultOf("PLANTED_MUL", ["const a = Number(process.env.PLANTED_MUL || 24 * 3
 ok(defaultOf("PLANTED_MUL2", ["envMs(\"PLANTED_MUL2\", 10 * 60_000)"]) === "600000" && defaultOf("PLANTED_EXP", ["envMs(\"PLANTED_EXP\", 3 * 864e5)"]) === "259200000", "the helper shape and exponent literals are evaluated too");
 ok(defaultOf("PLANTED_SCALED", ["Number(process.env.PLANTED_SCALED || 10) * 1000"]) === "10", "a factor outside the fallback's parentheses is not part of the default");
 ok(defaultOf("PLANTED_NAMED", ["process.env.PLANTED_NAMED || 24 * HOUR_MS"]) === null && defaultOf("PLANTED_CALL", ["process.env.PLANTED_CALL || 60 * 1000 * Math.max(1, 2)"]) === null, "a tail that names a constant or a call prints no default");
+// A name that is itself another setting's fallback does not own the chain's
+// literal (POW_SECRET read as TRAFFIC_HASH_SALT's fallback printed "traffic",
+// the traffic salt's last resort, while its own unset value is a random secret).
+ok(["process.env.PLANTED_A || process.env.PLANTED_B || \"x\"", "env.PLANTED_A ?? env.PLANTED_B ?? 'x'", "process.env[\"PLANTED_A\"] || process.env[\"PLANTED_B\"] || 5"].every((t) => defaultOf("PLANTED_B", [t]) === null), "a fallback name in a chain is given no default from the chain's literal");
+ok(defaultOf("PLANTED_A", ["process.env.PLANTED_A || \"x\""]) === "x" && defaultOf("PLANTED_B", ["const n = a || 1; const b = process.env.PLANTED_B || \"y\";"]) === "y", "control: a chain's first name and a plain fallback still read their literal");
 {
   const cell = (n) => text.split("\n").find((l) => l.startsWith(`| \`${n}\` |`))?.split(" | ")[2]?.trim();
   ok(cell("HANGUP_FORGIVE_WINDOW_MS") === "`86400000`" && cell("SANCTIONS_LIST_TIMEOUT_MS") === "`600000`", "the reference prints multiplied defaults whole (HANGUP_FORGIVE_WINDOW_MS, SANCTIONS_LIST_TIMEOUT_MS)");
+  ok(cell("POW_SECRET") === "", `POW_SECRET prints no default (its unset value is a random secret per process; got ${cell("POW_SECRET")})`);
   const shortMs = names.filter((n) => /_MS$/.test(n) && /^`([1-9]\d?)`$/.test(cell(n) || ""));
   ok(shortMs.length === 0, `no millisecond default reads as a bare one- or two-digit number (a first factor printed alone)${list(shortMs)}`);
 }
@@ -164,6 +170,12 @@ ok(defaultOf("PLANTED_NAMED", ["process.env.PLANTED_NAMED || 24 * HOUR_MS"]) ===
     CREDITS_DAILY_MAX_USD: async () => unset(["CREDITS_DAILY_MAX_USD"], async () => String((await import("../src/credits-sales.js")).creditsDailyMaxCents() / 100)),
     FUNNEL_FOUND_CAP: async () => unset(["FUNNEL_FOUND_CAP"], async () => String((await import("../src/funnel-sources.js?cap")).FOUND_CAP)),
     FUNNEL_FOUND_WINDOW_MS: async () => unset(["FUNNEL_FOUND_WINDOW_MS"], async () => String((await import("../src/funnel-sources.js?window")).FOUND_WINDOW_MS)),
+    // The sponsored first call's per-address count with the variable unset.
+    SPONSORED_ADDRESS_DAILY_MAX: async () => unset(["SPONSORED_ADDRESS_DAILY_MAX"], async () => String((await import("../src/sponsored-listing.js")).addressDailyMax())),
+    // The EVM validity floor's mode on a paid server with the variable unset.
+    EVM_VALIDITY_FLOOR: async () => (await import("../src/evm-validity.js")).evmValidityMode({}),
+    // The task and job run bound the loopback dispatcher's waits are derived from (src/run-limits.js).
+    AGENT402_MCP_TASK_RUN_MS: async () => unset(["AGENT402_MCP_TASK_RUN_MS"], async () => String((await import("../src/run-limits.js")).taskRunMs())),
     // With no keyed lane configured, the first Solana endpoint read (src/rpc-terms.js).
     SOLANA_RPC_URL: async () => unset(["SOLANA_RPC_URL", "ALCHEMY_API_KEY"], async () => (await import("../src/rpc-terms.js")).defaultSolanaRpcs({})[0] ?? null),
   };

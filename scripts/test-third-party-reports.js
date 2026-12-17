@@ -12,6 +12,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { NOTICE, buildSellerDossierTool } from "../src/tools/seller-dossier.js";
 import { readFileSync } from "node:fs";
+import { targetOrBoot } from "./lib/target-or-boot.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -57,22 +58,29 @@ ok(Object.isFrozen(NOTICE), "the notice is frozen: a caller cannot edit it out o
 // ledgerLeaderboardPage. A guard that greps the module its author happened to
 // edit certifies only that module. Render the page a visitor gets instead.
 {
-  // Defaults to the booted server the CI lane already runs on :3000, like every
-  // other page test here. Reading only TARGET_URL would make these three
-  // assertions skip in CI - inert, which is the failure this guard exists to
-  // catch. A server that is not up fails the check rather than skipping it.
-  const target = process.env.TARGET_URL || "http://localhost:3000";
-  const up = await fetch(`${target}/health`).then((r) => r.ok).catch(() => false);
-  if (!up) {
-    ok(false, `leaderboard render check could not reach a server at ${target} (boot one, or set TARGET_URL)`);
-  } else {
-    const html = await fetch(`${target}/leaderboard`).then((r) => r.text());
-    ok(/not asserting that any flagged row is inauthentic/i.test(html),
-      "rendered /leaderboard says plainly what a concentration flag does NOT mean");
-    ok(/help@agent402\.tools/.test(html) && /correct or withdraw/i.test(html),
-      "rendered /leaderboard names a correction route");
-    ok(/an assessment of any business/i.test(html),
-      "rendered /leaderboard disclaims assessing the business");
+  // The page TARGET_URL names, else a server this suite boots itself on port 0
+  // (scripts/lib/target-or-boot.js). A server that does not come up fails the
+  // check rather than skipping it: a skipped check is the inert guard this
+  // block exists to replace.
+  let target = null;
+  try { target = await targetOrBoot("third-party-reports"); } catch (e) { ok(false, `leaderboard render check could not boot a server (${String(e.message).slice(0, 200)})`); }
+  if (target) {
+    try {
+      const up = await fetch(`${target.url}/health`).then((r) => r.ok).catch(() => false);
+      if (!up) {
+        ok(false, `leaderboard render check could not reach a server at ${target.url}`);
+      } else {
+        const html = await fetch(`${target.url}/leaderboard`).then((r) => r.text());
+        ok(/not asserting that any flagged row is inauthentic/i.test(html),
+          "rendered /leaderboard says plainly what a concentration flag does NOT mean");
+        ok(/help@agent402\.tools/.test(html) && /correct or withdraw/i.test(html),
+          "rendered /leaderboard names a correction route");
+        ok(/an assessment of any business/i.test(html),
+          "rendered /leaderboard disclaims assessing the business");
+      }
+    } finally {
+      await target.stop();
+    }
   }
 }
 

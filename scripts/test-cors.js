@@ -108,6 +108,22 @@ try {
   // ...and an operator preflight is NOT short-circuited into a 204 success.
   const opPre = await fetch(`${base}/__operator/stats`, { method: "OPTIONS", headers: { origin: "https://example.com", "access-control-request-method": "GET" } });
   ok(opPre.status !== 204 || !opPre.headers.get("access-control-allow-origin"), "operator preflight is not granted");
+
+  // The connector's parse error (the JSON parser runs before the connector's
+  // own CORS) carries that CORS, so a browser client reads the -32700.
+  for (const p of ["/mcp", "/mcp/credits"]) {
+    const bad = await fetch(`${base}${p}`, { method: "POST", headers: { origin: "https://client.example", "content-type": "application/json" }, body: "{not json" });
+    const body = await bad.json().catch(() => null);
+    ok(bad.status === 400 && body?.error?.code === -32700, `${p}: a body that does not parse answers the JSON-RPC -32700 (${bad.status})`);
+    ok(bad.headers.get("access-control-allow-origin") === "*" && /mcp-session-id/i.test(bad.headers.get("access-control-expose-headers") || "") && /DELETE/.test(bad.headers.get("access-control-allow-methods") || ""), `${p}: the parse error carries the connector's CORS (${bad.headers.get("access-control-allow-origin")})`);
+    ok(!bad.headers.get("access-control-allow-credentials"), `${p}: the parse error never allows credentials`);
+  }
+  // Controls: a well-formed connector call carries the same CORS, and a page
+  // or a lookalike path's error is not given it.
+  const good = await fetch(`${base}/mcp`, { method: "POST", headers: { origin: "https://client.example", "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  ok(good.status === 200 && good.headers.get("access-control-allow-origin") === "*", `control: a well-formed /mcp call carries the connector's CORS (${good.status})`);
+  const look = await fetch(`${base}/mcpfoo`, { method: "POST", headers: { origin: "https://client.example", "content-type": "application/json" }, body: "{not json" });
+  ok(!look.headers.get("access-control-allow-origin"), `control: a lookalike path's parse error gets no allow-origin (${look.status})`);
 } finally {
   srv?.child.kill("SIGKILL");
 }

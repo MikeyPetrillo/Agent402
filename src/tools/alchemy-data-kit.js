@@ -497,7 +497,7 @@ export const ALCHEMY_DATA_TOOLS = [
     category: "crypto",
     price: "$0.003",
     description:
-      "Recent token transfers for a wallet on Base, Ethereum and other EVM chains, newest first. Filtered transfer log for an EVM address: one direction (in or out), optional counterparty, a category subset (external / internal / erc20 / erc721 / erc1155 / specialnft), an optional contract filter (e.g. only USDC), a block range, and a cursor for paging. One indexed query per call - the cheap way to ask 'every USDC transfer into this wallet' or 'all transfers from A to B' without scanning logs. Values are exact decimal strings scaled by the token's decimals; each row carries the block timestamp.",
+      "Recent token transfers for a wallet on Base, Ethereum and other EVM chains, newest first. Filtered transfer log for an EVM address: one direction (in or out), optional counterparty, a category subset (external / internal / erc20 / erc721 / erc1155 / specialnft), an optional contract filter (e.g. only USDC), a block range, and a cursor for paging. One indexed query per call: the cheap way to ask 'every USDC transfer into this wallet' or 'all transfers from A to B' without scanning logs. Values are exact decimal strings scaled by the token's decimals; each row carries the block timestamp.",
     tags: ["crypto", "transfers", "erc20", "erc721", "erc1155", "wallet", "history", "evm", "ethereum", "base", "logs"],
     discovery: {
       bodyType: "json",
@@ -614,7 +614,7 @@ export const ALCHEMY_DATA_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "ERC-20 balances of one wallet for a NAMED list of token contracts (1-20) - the targeted complement to the full-portfolio wallet-balance tool. One balance read for the whole list plus symbol/decimals per contract (cached an hour server-side), so 'how much USDC and WETH does this wallet hold on Base?' is a single cheap call with exact decimal strings, not a portfolio dump.",
+      "ERC-20 balances of one wallet for a NAMED list of token contracts (1-20): the targeted complement to the full-portfolio wallet-balance tool. One balance read for the whole list plus symbol/decimals per contract (cached an hour server-side), so 'how much USDC and WETH does this wallet hold on Base?' is a single cheap call with exact decimal strings, not a portfolio dump.",
     tags: ["crypto", "erc20", "balance", "balances", "wallet", "usdc", "evm", "ethereum", "base"],
     discovery: {
       bodyType: "json",
@@ -676,7 +676,7 @@ export const ALCHEMY_DATA_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "How much of an ERC-20 token a spender contract is approved to move from an owner wallet - the approval check an agent runs before a swap, a bridge, or an x402 transferWithAuthorization flow. Returns the allowance as an exact decimal string scaled by the token's decimals, the raw uint256, and an `unlimited` flag for max-uint style approvals.",
+      "How much of an ERC-20 token a spender contract is approved to move from an owner wallet: the approval check an agent runs before a swap, a bridge, or an x402 transferWithAuthorization flow. Returns the allowance as an exact decimal string scaled by the token's decimals, the raw uint256, and an `unlimited` flag for max-uint style approvals.",
     tags: ["crypto", "erc20", "allowance", "approval", "approve", "spender", "wallet", "evm", "security"],
     discovery: {
       bodyType: "json",
@@ -836,7 +836,7 @@ export const ALCHEMY_DATA_TOOLS = [
     category: "crypto",
     price: "$0.005",
     description:
-      "Every transaction receipt in one block, fetched as a single upstream read and summarized: tx count, succeeded vs failed, total gas used, total fees, log count, contract creations, tx-type mix - plus compact per-transaction rows (hash, from, to, status, gas used, effective gas price, fee, log count) capped at 300. Block analytics, failed-tx hunting, or 'who paid what in block N' without N separate receipt calls.",
+      "Every transaction receipt in one block, fetched as a single upstream read and summarized: tx count, succeeded vs failed, total gas used, total fees, log count, contract creations, tx-type mix, plus compact per-transaction rows (hash, from, to, status, gas used, effective gas price, fee, log count) capped at 300. Block analytics, failed-tx hunting, or 'who paid what in block N' without N separate receipt calls.",
     tags: ["crypto", "block", "receipts", "transactions", "gas", "analytics", "evm", "ethereum", "base"],
     discovery: {
       bodyType: "json",

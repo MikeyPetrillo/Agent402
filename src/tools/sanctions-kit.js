@@ -30,6 +30,7 @@ import { createJsonDocument } from "../json-document.js";
 import { trackStoreReady } from "../state-db.js";
 import { markResaleCleared } from "../resale-terms.js";
 import { notChargedHere } from "../not-charged.js";
+import { markSourceOutage } from "../source-outage.js";
 
 const REFRESH_MS = Math.max(3600_000, Number(process.env.SANCTIONS_REFRESH_MS) || 12 * 3600_000);
 // A parse the payment-party screen fetched within this window is taken as is
@@ -42,7 +43,7 @@ const RETRY_MS = Math.max(1000, Number(process.env.SANCTIONS_LIST_RETRY_MS) || 5
 const bad = (msg, code) => { const e = new Error(msg); e.statusCode = code; return e; };
 
 let lastAttemptAt = 0;
-let state = { addresses: new Map(), names: [], fetchedAt: null, error: null, loading: null, bytes: 0, publishDate: null };
+let state = { addresses: new Map(), names: [], fetchedAt: null, error: null, errorSourceOutage: false, loading: null, bytes: 0, publishDate: null };
 
 // THE PAYOUT MAP. The router's payout screen (screenAddressForPayment) reads
 // its own copy of the digital currency address map, not `state`: a copy that
@@ -156,7 +157,7 @@ async function adoptList(list) {
   const heldAddresses = Math.max(state.addresses?.size || 0, payout.addresses.size);
   if (heldAddresses && addresses.size * 2 < heldAddresses) throw new Error(`OFAC SDN parsed to ${addresses.size} digital currency addresses against ${heldAddresses} held; a drop past half is treated as a bad export`);
   if (state.names?.length && names.length * 2 < state.names.length) throw new Error(`OFAC SDN parsed to ${names.length} entries against ${state.names.length} held; a drop past half is treated as a bad export`);
-  state = { addresses, names, fetchedAt: list.fetchedAt, error: null, loading: state.loading, bytes: list.bytes, publishDate: list.publishDate };
+  state = { addresses, names, fetchedAt: list.fetchedAt, error: null, errorSourceOutage: false, loading: state.loading, bytes: list.bytes, publishDate: list.publishDate };
   if (!payout.fetchedAt || list.fetchedAt > payout.fetchedAt) {
     payout = { addresses, fetchedAt: list.fetchedAt, publishDate: list.publishDate || null, source: "fetch" };
     await new Promise((resolve) => setImmediate(resolve));
@@ -196,6 +197,8 @@ export async function loadSanctions({ fetchImpl = fetch, now = () => Date.now(),
       if (list.fetchedAt !== state.fetchedAt) await adoptOnce(list);
     } catch (e) {
       state.error = String(e?.message || e).slice(0, 200);
+      // The list's host failing (src/ofac-sdn.js marks it), not a parse.
+      state.errorSourceOutage = e?.sourceOutage === true;
       state.loading = null;
       if (!state.fetchedAt) throw e; // nothing cached: the caller must be refused, never served an empty list
     }
@@ -254,6 +257,14 @@ async function awaitList() {
   clearTimeout(t);
 }
 
+// No list is held, so the call is refused. When no load is running and the
+// last one failed on the list host's side (src/ofac-sdn.js marks it), the
+// refusal is marked sourceOutage (src/source-outage.js).
+function listsUnavailable() {
+  const err = bad(SANCTIONS_VERDICTS.lists_unavailable, 503);
+  return !state.loading && state.errorSourceOutage ? markSourceOutage(err) : err;
+}
+
 const LISTS = [{ list: "OFAC SDN", authority: "US Treasury OFAC", url: "https://sanctionslist.ofac.treas.gov/" }];
 // The caveat travels IN the answer - documentation nobody reads is not a
 // control. It is VERDICT-AWARE: emitting the miss caveat on a match produced
@@ -273,11 +284,14 @@ const envelope = (matched) => (noteSourceRead(state.fetchedAt), {
 export const SANCTIONS_TOOLS = [
   {
     route: "GET /api/sanctions/wallet",
-    name: "Sanctions screening - crypto address",
+    name: "Sanctions screening: crypto address",
     slug: "sanctions-wallet",
+    // The SDN export's host (src/ofac-sdn.js): a sweep reads its marked outage
+    // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["sanctionslistservice.ofac.treas.gov"],
     category: "chain",
     price: "$0.002",
-    description: "Is this blockchain address on the OFAC SDN list? Screens any address against every Digital Currency Address OFAC publishes (Bitcoin, Ethereum, Tron, USDT, USDC, Monero, Litecoin and more). A match names the sanctioned entity and its SDN id. A miss is reported as 'not on the lists checked, as of this date' and is never a clearance - the answer carries that caveat in the payload. Deterministic: a cached copy of the published list, no model in the path.",
+    description: "Is this blockchain address on the OFAC SDN list? Screens any address against every Digital Currency Address OFAC publishes (Bitcoin, Ethereum, Tron, USDT, USDC, Monero, Litecoin and more). A match names the sanctioned entity and its SDN id. A miss is reported as 'not on the lists checked, as of this date' and is never a clearance: the answer carries that caveat in the payload. Deterministic: a cached copy of the published list, no model in the path.",
     tags: ["sanctions", "ofac", "compliance", "screening", "wallet", "aml"],
     discovery: {
       inputSchema: { type: "object", properties: { address: { type: "string", maxLength: 120, description: "The blockchain address to screen" }, asset: { type: "string", description: "Optional asset hint (BTC, ETH, TRX...). Only affects case handling for chains whose addresses are case-sensitive" } }, required: ["address"] },
@@ -295,7 +309,7 @@ export const SANCTIONS_TOOLS = [
       if (!raw) throw bad("address is required", 400);
       if (raw.length > 120) throw bad("address is too long to be an address", 400);
       await awaitList();
-      if (!state.fetchedAt) throw bad(SANCTIONS_VERDICTS.lists_unavailable, 503);
+      if (!state.fetchedAt) throw listsUnavailable();
       const key = normalizeAddress(raw, input?.asset);
       const hit = lookupAddress(state.addresses, raw, input?.asset);
       return {
@@ -309,11 +323,14 @@ export const SANCTIONS_TOOLS = [
   },
   {
     route: "GET /api/sanctions/name",
-    name: "Sanctions screening - name",
+    name: "Sanctions screening: name",
     slug: "sanctions-name",
+    // The SDN export's host (src/ofac-sdn.js): a sweep reads its marked outage
+    // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
+    upstreamHosts: ["sanctionslistservice.ofac.treas.gov"],
     category: "chain",
     price: "$0.004",
-    description: "Screen a person or company name against the OFAC SDN list. Returns exact and substring matches with the SDN entry id and type, so every hit can be checked against the published list itself. Matching is exact, substring, or all-tokens (every word of your query appears as a whole word in the entry, in any order - so 'Vladimir Putin' finds 'PUTIN, Vladimir Vladimirovich'). Never a fuzzy similarity score, because a confident near-miss on a common surname is a liability rather than an answer; each hit says which of the three it was. A miss is 'not on the lists checked, as of this date', never a clearance.",
+    description: "Screen a person or company name against the OFAC SDN list. Returns exact and substring matches with the SDN entry id and type, so every hit can be checked against the published list itself. Matching is exact, substring, or all-tokens (every word of your query appears as a whole word in the entry, in any order, so 'Vladimir Putin' finds 'PUTIN, Vladimir Vladimirovich'). Never a fuzzy similarity score, because a confident near-miss on a common surname is a liability rather than an answer; each hit says which of the three it was. A miss is 'not on the lists checked, as of this date', never a clearance.",
     tags: ["sanctions", "ofac", "compliance", "screening", "kyc", "aml"],
     discovery: {
       inputSchema: { type: "object", properties: { name: { type: "string", maxLength: 200, description: "Person or company name to screen" }, limit: { type: "number", description: "Max matches to return (default 25)" } }, required: ["name"] },
@@ -325,7 +342,7 @@ export const SANCTIONS_TOOLS = [
       if (!q) throw bad("name is required", 400);
       if (q.length > 200) throw bad("name is too long to screen", 400);
       await awaitList();
-      if (!state.fetchedAt) throw bad(SANCTIONS_VERDICTS.lists_unavailable, 503);
+      if (!state.fetchedAt) throw listsUnavailable();
       const limit = Math.max(1, Math.min(100, Number(input?.limit) || 25));
       const r = screenName(q, state.names, { limit });
       return {
@@ -437,7 +454,7 @@ export function __storePayoutForTests() { return storePayout(); }
 /** Test seam: the payout store's document (its flush). */
 export function __payoutDocForTests() { return getPayoutDoc(); }
 /** Test seam: forget the downloaded list too. */
-export function __resetSanctionsForTests() { state = { addresses: new Map(), names: [], fetchedAt: null, error: null, loading: null, bytes: 0, publishDate: null }; lastAttemptAt = 0; adoptChain = Promise.resolve(); adopting = null; __resetPayoutListForTests(); }
+export function __resetSanctionsForTests() { state = { addresses: new Map(), names: [], fetchedAt: null, error: null, errorSourceOutage: false, loading: null, bytes: 0, publishDate: null }; lastAttemptAt = 0; adoptChain = Promise.resolve(); adopting = null; __resetPayoutListForTests(); }
 
 let refreshTimer = null;
 

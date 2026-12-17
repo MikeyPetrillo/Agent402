@@ -181,6 +181,26 @@ try {
     ok(!h("content-security-policy") || framing(h("content-security-policy")), `${path}: any CSP it carries has frame-ancestors`);
   }
 
+  // Cross-origin policies: pages and own scripts are same-site resources and
+  // pages hold no opener handle; what other sites load (the logo, fonts) and
+  // what agents read (JSON, the 402) carry neither; the connector sign-in
+  // chain keeps its opener.
+  {
+    const coop = (r) => r.headers.get("cross-origin-opener-policy"), corp = (r) => r.headers.get("cross-origin-resource-policy");
+    for (const path of ["/", "/privacy", "/status", "/no-such-page-here"]) {
+      const { r } = await get(path, { headers: { accept: "text/html" } });
+      ok(coop(r) === "same-origin-allow-popups" && corp(r) === "same-site", `${path}: COOP same-origin-allow-popups and CORP same-site (${r.status}; ${coop(r)}, ${corp(r)})`);
+    }
+    const js = await get("/js/ga-loader.js");
+    ok(js.r.status === 200 && corp(js.r) === "same-site" && !coop(js.r), `/js/ga-loader.js: CORP same-site, no COOP (${corp(js.r)}, ${coop(js.r)})`);
+    const oauth = await get("/oauth/authorize", { headers: { accept: "text/html" } });
+    ok(!coop(oauth.r), `/oauth/authorize: no COOP, so an app's sign-in popup keeps its opener (${oauth.r.status}; ${coop(oauth.r)})`);
+    const unpaid = await get("/api/hash", { method: "POST", headers: J, body: JSON.stringify({ text: "x" }) });
+    for (const [label, r] of [["/logo.svg", (await get("/logo.svg")).r], ["/api/pricing", (await get("/api/pricing")).r], ["/llms.txt", (await get("/llms.txt")).r], ["the 402", unpaid.r]]) {
+      ok(!coop(r) && !corp(r), `${label}: no COOP and no CORP, loadable and readable from another site as before (${r.status}; ${coop(r)}, ${corp(r)})`);
+    }
+  }
+
   // The icon is the rasterized mark where the host can rasterize it and a
   // redirect to the SVG where it cannot: either answer carries the set.
   {
@@ -215,6 +235,24 @@ try {
     // The server still answers after both.
     const { r } = await get("/health");
     ok(r.status === 200 && srv.exited() === null, "the server answers /health after the refused requests");
+  }
+
+  // A request with more than one Host field (RFC 9112 section 3.2): 400 from
+  // the app's first middleware on every surface class, a paid route and /mcp
+  // included, with the always-on headers. The control: one Host field on the
+  // same paths is answered as before.
+  {
+    const J1 = '{"text":"a"}';
+    const jsonHead = (b) => `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(b)}\r\n`;
+    for (const [method, path, extra, body] of [["GET", "/", "", ""], ["POST", "/api/hash", jsonHead(J1), J1], ["POST", "/api/hash", `${jsonHead(J1)}X-Payment: e30=\r\n`, J1], ["POST", "/mcp", jsonHead("{}"), "{}"], ["GET", "/__operator/routes.json", `X-Operator-Token: ${TOKEN}\r\n`, ""]]) {
+      const two = rawHeaders(await raw(`${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n${extra}Connection: close\r\n\r\n${body}`));
+      ok(two.status === 400 && missingAlways(two.get).length === 0 , `${method} ${path} with two Host fields: 400 with the always-on headers (${two.status}; missing: ${missingAlways(two.get).join(", ") || "none"})`);
+      ok(!two.get("payment-required") && !two.get("www-authenticate"), `${method} ${path} with two Host fields: no payment challenge is offered (${two.get("payment-required") ? "PAYMENT-REQUIRED" : "none"})`);
+    }
+    const one = rawHeaders(await raw(`POST /api/hash HTTP/1.1\r\nHost: 127.0.0.1\r\n${jsonHead(J1)}Connection: close\r\n\r\n${J1}`));
+    ok(one.status === 402 && !!one.get("payment-required"), `control: one Host field on a paid route answers its 402 challenge as before (${one.status})`);
+    const page = rawHeaders(await raw("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"));
+    ok(page.status === 200 && missingAlways(page.get).length === 0, `control: one Host field on a page answers 200 (${page.status})`);
   }
 } catch (e) {
   failed++;

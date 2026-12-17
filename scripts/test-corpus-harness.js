@@ -163,7 +163,7 @@ ok(await T({ status: 404, body: { error: "Price feed upstream: not found (check 
 // A keyless boot: a pack whose every step says "not configured" answers 502,
 // and that is configuration, not an outside host (three packs read as upstream
 // 21 nights running after the equities feed went key-gated on 2026-09-20).
-ok(await T({ status: 502, body: { error: 'No step in the "trend-analysis" pack succeeded, so there is nothing to return (not charged). stock-history: Market data is not configured on this server (DATABENTO_API_KEY unset).; stats-summary: "values" must be a non-empty array' }, tier: 1 }) === "skipped", "a pack 502 whose steps are not configured is skipped");
+ok(await T({ status: 502, body: { error: 'No step in the "trend-analysis" pack succeeded, so there is nothing to return (not charged). stock-history: Market data is not available here: this tool\'s upstream is not configured on this server.; stats-summary: "values" must be a non-empty array' }, tier: 1 }) === "skipped", "a pack 502 whose steps are not configured is skipped");
 ok(await T({ status: 502, body: { error: 'No step in the "x" pack succeeded, so there is nothing to return (not charged). edgar-search: EDGAR upstream HTTP 500' }, tier: 1 }) === "upstream", "a pack 502 whose steps hit an upstream stays upstream");
 
 // pace: cases sharing a paceKey share ONE clock across files. Three per-file

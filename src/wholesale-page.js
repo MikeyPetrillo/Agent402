@@ -10,23 +10,23 @@ import { REFUND_TERMS_PATH } from "./refund-terms-path.js";
 import { ERROR_CODES, ERROR_CODE_SCOPE, ERROR_CODE_NOT_CARRIED } from "./stable-error-code.js";
 import { toolReliabilityEnabled, TOOL_RELIABILITY_PATH } from "./tool-reliability.js";
 
-const P = (html) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;">${html}</p>`;
+const P = (html) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${html}</p>`;
 const CODE = (t) => `<code style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);">${esc(t)}</code>`;
 
 function section(h, inner) {
   return `
-<section style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <div style="display:grid;grid-template-columns:260px minmax(0,1fr);gap:30px;padding-bottom:36px;border-bottom:1px solid var(--hairline);" class="ws-2col">
-    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(h)}</h2>
+<section style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+  <div style="display:grid;grid-template-columns:260px minmax(0,1fr);gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="ws-2col">
+    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(h)}</h2>
     <div style="min-width:0;">${inner}</div>
   </div>
 </section>`;
 }
 
 function table(head, rows) {
-  const th = head.map((h) => `<th style="text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline);">${esc(h)}</th>`).join("");
-  const tr = rows.map((r) => `<tr>${r.map((c) => `<td style="font-size:var(--fs-sm);color:var(--muted);padding:8px 12px 8px 0;border-bottom:1px solid var(--hairline);vertical-align:top;">${c}</td>`).join("")}</tr>`).join("");
-  return `<div style="overflow-x:auto;margin:0 0 14px;"><table style="border-collapse:collapse;width:100%;min-width:520px;"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
+  const th = head.map((h) => `<th style="text-align:left;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline);">${esc(h)}</th>`).join("");
+  const tr = rows.map((r) => `<tr>${r.map((c) => `<td style="font-size:var(--fs-sm);color:var(--muted);padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline);vertical-align:top;">${c}</td>`).join("")}</tr>`).join("");
+  return `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);"><table style="border-collapse:collapse;width:100%;min-width:520px;"><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table></div>`;
 }
 
 /** `tempoPush`: whether a Tempo push credential is offered (src/server.js
@@ -48,10 +48,10 @@ export function wholesalePage(baseUrl, catalog = {}, powSlugs = new Set(), { tem
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Wholesale", "/wholesale"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Wholesale tool data.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Build a product on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes your integration can branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Build on these tools: one versioned JSON read per tool family gives each tool's price, the credit to keep with its answers, its measured success rate and latency, and the error codes to branch on. Start at <a href="${esc(index)}" style="color:var(--ink);">${esc(index)}</a>.</p>
   </div>
 </header>
 ${section("Families", `${P(`Each family lists only sources whose answers may be passed on: public-domain government data, CC BY 4.0 weather data with its credit, and our own computation. Every tool row carries ${CODE("credit")}, each tool's credit line: keep it with every answer you pass on, beside any credit the answer itself carries (an answer that resolved a place name carries the GeoNames credit).`)}${families}`)}

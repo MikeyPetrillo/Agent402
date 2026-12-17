@@ -163,6 +163,8 @@ const OL = guardsTable().mcpOAuth;
 const srv = await bootPaidServer({ label: "mcp-oauth-pages", args: ["--import", "./scripts/lib/stripe-stub-preload.js"], env: {
   STRIPE_SECRET_KEY: "sk_test_stub", STRIPE_STUB_PORT: String(stripeStub.address().port), STRIPE_WEBHOOK_SECRET: "",
   CREDITS_SALES: "on", MCP_OAUTH: "on", CREDITS_GUARDS_JSON: process.env.CREDITS_GUARDS_JSON,
+  // The pages are read from an email with no balance; the starter balance has its own suite.
+  CREDITS_STARTER_BALANCE: "off",
   ZEPTOMAIL_URL: `http://127.0.0.1:${mailSink.address().port}/send`, ZEPTOMAIL_TOKEN: "t", RESEND_API_KEY: "", EMAIL_FROM: "credits@agent402.tools", COMPANY_POSTAL_ADDRESS: "PO Box 1, Test Town, NC 00000",
   BASE_URL: "https://agent402.tools", AGENT402_MCP_MAX_PER_MIN: "999999", AGENT402_MCP_MAX_PER_HOUR: "9999999",
   // One trusted hop, as in production, so a test browser can stand at an address of its own.
@@ -224,6 +226,18 @@ try {
   const email = "pages@example.com";
   r = await post(S, { action: "email", email }, r.html);
   oneH1(r.html, "code step");
+  // Continue on this step is where a first sign-in's starter balance records
+  // the Terms as accepted (src/mcp-oauth.js offerStarter): the age and Terms
+  // line is in the code form, before its button, not only on the Allow step.
+  {
+    const els = elements(r.html);
+    const input = els.find((e) => e.attrs.id === "oc-code");
+    const form = input?.parents.find((p) => p.tag === "form");
+    const terms = els.find((e) => e.tag === "a" && e.attrs.href === "/terms" && form && e.parents.includes(form));
+    const button = form && els.find((e) => e.tag === "button" && e.parents.includes(form));
+    const codeForm = r.html.slice(r.html.indexOf('name="action" value="code"'), r.html.indexOf(">Continue<"));
+    ok(Boolean(terms && button && terms.at < button.at) && /18 or older/.test(codeForm) && codeForm.includes('href="/terms"'), "code step: the 18 or older and Terms line is in the code form, before Continue");
+  }
   const code = await waitCode(email, 1);
   ok(/^\d{6}$/.test(code || ""), "setup: a code is mailed");
   const wrong = code === "000000" ? "111111" : "000000";

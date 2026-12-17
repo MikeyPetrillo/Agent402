@@ -5,8 +5,15 @@
 //   - cost bounds: cache-like files excluded; per-run budget holds oversize
 //     files VISIBLY (named in status, never silently dropped); the
 //     total-stored bill guard refuses uploads outright and surfaces
-//   - retention: date prefixes older than keepDays are pruned, newer ones
-//     and foreign keys are untouched; same-day keys overwrite (no growth)
+//   - retention: this process never deletes a backup (the bucket's lifecycle
+//     rule does): every older day and foreign key survives a run, the only
+//     DELETE it sends is the probe's own sentinel key, and the run reads
+//     not-expiring while a day past the rule is still stored; same-day keys
+//     overwrite (no growth)
+//   - the night's manifest goes up last, lists every object with its size
+//     and the SHA-256 of the stored bytes, and is not written for a held night
+//   - the delete probe: deleteRefused false where the bucket allows a DELETE,
+//     true where it refuses one
 //   - priority: the refund ledger uploads before bulk when budget is tight
 //   - not-configured mode: zero network calls, plan still readable
 //   - SigV4: requests carry a well-formed AWS4-HMAC-SHA256 authorization
@@ -45,6 +52,8 @@ const sizeOverride = new Map(); // key -> reported size (lets the stub claim GB 
 const requests = [];
 // Bucket pushback: while `left` is above zero every PUT answers 503 SlowDown.
 const slowDown = { left: 0, hits: 0 };
+// The credential's delete right: while set, every DELETE answers 403 AccessDenied.
+const bucketRules = { refuseDelete: false };
 const stub = createServer((req, res) => {
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
@@ -59,6 +68,7 @@ const stub = createServer((req, res) => {
       return;
     }
     if (req.method === "PUT") { objects.set(key, body); res.writeHead(200).end(); }
+    else if (req.method === "DELETE" && bucketRules.refuseDelete) res.writeHead(403, { "content-type": "application/xml" }).end("<Error><Code>AccessDenied</Code></Error>");
     else if (req.method === "DELETE") { objects.delete(key); sizeOverride.delete(key); res.writeHead(204).end(); }
     else if (req.method === "GET" && url.searchParams.get("list-type") === "2") {
       const prefix = url.searchParams.get("prefix") || "";
@@ -92,7 +102,7 @@ process.env.BACKUP_DATA_DIR = dataDir;
 process.env.BACKUP_KEEP_DAYS = "14";
 
 process.env.BACKUP_ENCRYPTION_KEY = "ab".repeat(32); // 32-byte test key built at runtime (no key-shaped literal in the tree for the secret scanner)
-const { backupPlan, runBackup, backupStatus, backupConfigured, backupAlarmStatus, adoptNewerStatus, decryptBackupBuffer, parseEncKey, retryDelayMs, isBucketPushback, credentialHint } = await import("../src/backup.js");
+const { backupPlan, runBackup, backupStatus, backupConfigured, backupAlarmStatus, backupGatewayStatus, adoptNewerStatus, decryptBackupBuffer, parseEncKey, retryDelayMs, isBucketPushback, credentialHint, readManifest, DELETE_PROBE_KEY } = await import("../src/backup.js");
 // A rejected signature names the stored credentials as the usual cause; any other failure gets no hint.
 ok(/BACKUP_S3_SECRET/.test(credentialHint("list failed: HTTP 403 <Code>SignatureDoesNotMatch</Code>")), "a SignatureDoesNotMatch names the stored credentials");
 ok(credentialHint("PUT x: HTTP 500 internal") === "", "a non-credential failure gets no credential hint");
@@ -146,11 +156,46 @@ ok(objects.has(`backups/${day}/agent402-refunds.db.gz.enc`) && !objects.has(`bac
 }
 ok(objects.has(`backups/${day}/notes.json.gz.enc`), "plain file uploaded (encrypted)");
 ok(!requests.some((r) => r.key.includes("x402-index-cache")), "excluded cache never uploaded");
-ok(!objects.has(`backups/${oldDay}/stale.db.gz`), `retention pruned the ${oldDay} prefix`);
-ok(objects.has(`backups/${recentDay}/fresh.db.gz`), "recent prefix survives retention");
+ok(objects.has(`backups/${oldDay}/stale.db.gz`), `the run deletes no backup: the ${oldDay} day older than keepDays is still stored (the lifecycle rule removes it)`);
+ok(objects.has(`backups/${recentDay}/fresh.db.gz`), "a recent day is untouched");
 ok(objects.has("unrelated/keep.txt"), "foreign keys outside backups/ untouched");
-ok(run1.pruned === 1, `exactly one object pruned (got ${run1.pruned})`);
-ok(backupAlarmStatus() === "ok", "after a clean run the alarm word is ok");
+{
+  const deletes = requests.filter((r) => r.method === "DELETE");
+  ok(deletes.length === 1 && deletes.every((r) => r.key === DELETE_PROBE_KEY) && DELETE_PROBE_KEY.startsWith("backup-probe/"), `the only DELETE the run sends is the probe's sentinel key, outside backups/ (${deletes.map((r) => r.key).join(", ")})`);
+  ok(run1.retention === "not-expiring" && backupStatus().retention === "not-expiring", `a day past keepDays still stored reads retention not-expiring (${run1.retention})`);
+  ok(backupAlarmStatus() === "not-expiring" && backupGatewayStatus().status === "not-expiring", `...and the public backup word reads not-expiring, which both observers page on (${backupAlarmStatus()})`);
+  ok(backupStatus().deleteRefused === false && backupGatewayStatus({ full: true }).deleteRefused === false, "a credential the bucket lets delete reads deleteRefused false on the operator view");
+  ok(!("deleteRefused" in backupGatewayStatus()) && !("retention" in backupGatewayStatus()) && Object.keys(backupGatewayStatus()).join() === "status", "the public entry is the one word");
+  ok(!objects.has(DELETE_PROBE_KEY), "the sentinel is gone after an allowed delete");
+}
+{
+  const mk = `backups/${day}/_manifest.json.gz.enc`;
+  ok(run1.manifest === mk && objects.has(mk) && !objects.has(`backups/${day}/_manifest.json.gz`), `the night's manifest is written, encrypted (${run1.manifest})`);
+  const { createHash } = await import("node:crypto");
+  const man = readManifest(objects.get(mk), parseEncKey(process.env.BACKUP_ENCRYPTION_KEY), { encrypted: true });
+  const sha = (b) => createHash("sha256").update(b).digest("hex");
+  const listed = man.objects.map((o) => o.key).sort();
+  const stored = [...objects.keys()].filter((k) => k.startsWith(`backups/${day}/`) && k !== mk).sort();
+  ok(man.day === day && listed.join() === stored.join() && listed.length >= 3, `it lists every object of the night (${listed.length})`);
+  ok(man.objects.every((o) => o.bytes === objects.get(o.key).length && o.sha256 === sha(objects.get(o.key))), "...each with the stored size and the SHA-256 of the stored bytes");
+  const mkPut = requests.filter((r) => r.method === "PUT" && r.key.startsWith(`backups/${day}/`)).map((r) => r.key);
+  ok(mkPut[mkPut.length - 1] === mk, "...and it is the night's last upload");
+  let wrongKey = null; try { readManifest(objects.get(mk), parseEncKey("cd".repeat(32)), { encrypted: true }); } catch (e) { wrongKey = e; }
+  ok(wrongKey, "a manifest does not open under another key");
+}
+// A bucket that refuses the delete right (a write-only credential) reads true.
+{
+  bucketRules.refuseDelete = true;
+  const r = await runBackup({ log: () => {} });
+  ok(r.ok === true && backupStatus().deleteRefused === true, `a credential refused DELETE reads deleteRefused true (${backupStatus().deleteRefused})`);
+  ok(objects.has(DELETE_PROBE_KEY) && [...objects.keys()].filter((k) => k.startsWith("backup-probe/")).length === 1, "...the one sentinel stays, under its own prefix");
+  bucketRules.refuseDelete = false;
+  objects.delete(DELETE_PROBE_KEY);
+  objects.delete(`backups/${oldDay}/stale.db.gz`); // what the lifecycle rule would remove
+  const r2 = await runBackup({ log: () => {} });
+  ok(r2.ok === true && r2.retention === "expiring", `with nothing past keepDays stored, retention reads expiring (${r2.retention})`);
+}
+ok(backupAlarmStatus() === "ok", "after a clean run the alarm word is ok (the control: once the lifecycle rule removed the old day, retention reads expiring and the word is ok)");
 ok(backupAlarmStatus(Date.now() + 27 * 3600_000) === "stale", "27 h after the last success the alarm word is stale");
 ok(backupAlarmStatus(Date.now() + 25 * 3600_000) === "ok", "25 h after it, still ok");
 
@@ -372,13 +417,13 @@ ok(stateAfterRun1.every((k) => run2Puts.includes(k)) && new Set(run2Puts).size =
 {
   const { readFileSync } = await import("node:fs");
   const server = serverSource();
-  ok(/\n\s+backup: \{ status: \(\(\) => \{ try \{ return backupAlarmStatus\(\); \}/.test(server), "/api/gateway-status publishes backup.status from backupAlarmStatus()");
+  ok(/\n\s+backup: \(\(\) => \{ try \{ return backupGatewayStatus\(\{ full \}\); \}/.test(server), "/api/gateway-status publishes the backup entry from backupGatewayStatus (the operator view adds the detail)");
   const hb = readFileSync(new URL("../.github/workflows/heartbeat.yml", import.meta.url), "utf8");
   const leg = hb.slice(hb.indexOf("Offsite backup check"), hb.indexOf("Offsite backup check") + 3000);
   ok(/\.backup\.status/.test(leg), "the heartbeat reads backup.status");
-  ok(/held\|failed\|stale\|unencrypted\|unconfigured\) sleep 30; WORD=\$\(read_bk\)/.test(leg), "...re-reads once before paging");
+  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|not-expiring\|unproven\) sleep 30; WORD=\$\(read_bk\)/.test(leg), "...re-reads once before paging");
   ok(/TITLE="Scheduled check needs review: offsite-backup"/.test(leg) && !/BACKUP_S3_/.test(leg), "...the issue is the neutral title and names no bucket variable");
-  ok(/held\|failed\|stale\|unencrypted\|unconfigured\)\n\s+if \[ -z "\$OPEN" \]; then\n\s+node scripts\/check-issue\.js --title "\$TITLE"/.test(leg) && /ok\)\n\s+if \[ -n "\$OPEN" \]; then\n\s+gh issue close/.test(leg), "...opens an issue on held/failed/stale/unencrypted and closes it on ok");
+  ok(/held\|failed\|stale\|unencrypted\|unconfigured\|not-expiring\|unproven\)\n\s+if \[ -z "\$OPEN" \]; then\n\s+node scripts\/check-issue\.js --title "\$TITLE"/.test(leg) && /ok\)\n\s+if \[ -n "\$OPEN" \]; then\n\s+gh issue close/.test(leg), "...opens an issue on held/failed/stale/unencrypted/unconfigured/not-expiring/unproven and closes it on ok");
 }
 
 db.close();

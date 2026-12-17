@@ -24,6 +24,19 @@ export function browserCrossSite(req, ownOrigin) {
 
 export const OWN_ORIGIN_ONLY_ERROR = "this tool is not served to pages on other sites";
 
+/** Why a tool cannot be run by slug from inside another answer or another
+ *  front door (a batch, a plan, the router, a marketplace gate), or null.
+ *  Those paths cannot judge the page that sent the request: the tool's own
+ *  route (and its /ref copy, by path) and the connector (by its tool call)
+ *  are where an own-origin-only tool is served. Every place that runs a
+ *  catalog handler chosen by slug reads this
+ *  (scripts/test-own-origin-only.js lists them). */
+export function ownOriginOnlyRefusalOf(def) {
+  return def && typeof def === "object" && def.ownOriginOnly === true
+    ? "mints a one-time link on this server's key: call it directly"
+    : null;
+}
+
 /** The lower-cased paths that serve an own-origin-only tool: each route's
  *  path and its /ref copy. */
 export function ownOriginOnlyPaths(catalog) {

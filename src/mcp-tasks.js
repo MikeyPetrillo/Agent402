@@ -65,13 +65,18 @@ import { dataRoot } from "./data-root.js";
 import { PUSH_EXCEPTION } from "./tempo-push-debts.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { randomBytes } from "node:crypto";
-import { unlinkSync, readdirSync } from "node:fs";
+import { unlinkSync, readdirSync, statSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
 import { basename, join, resolve, sep } from "node:path";
-import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady } from "./state-db.js";
+import { stateDbEnabled, stateDbSchema, stateQuery, records, leases, importOnce, trackStoreReady, largeRowTimeoutMs, isStatementTimeout } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { positiveNum as num } from "./env-num.js";
+import { taskRunMs } from "./run-limits.js";
 import { noticeFinished, noticeForget } from "./job-notify.js";
+import { jobResultCeilingBytes, JOB_ANSWER_MAX_BYTES, JOB_RECORD_ENVELOPE_BYTES, producedNoun } from "./job-result-ceiling.js";
+import { refundStatusUrlOf } from "./payment-reject.js";
+import { JsonTextOf, jsonBytesOf } from "./job-read-budget.js";
+import { maxOf } from "./spread-safe.js";
 
 /** The error of a finished run whose result the store could not keep. */
 export const UNRETAINED = "Result could not be retained.";
@@ -152,11 +157,48 @@ export function createTaskResult(rec) {
   return { resultType: "task", ...publicTask(rec) };
 }
 
+/** The field a stored text block carries in place of its text: the path, in
+ *  the result's structuredContent, of the value the text is the pretty JSON
+ *  of ("" for structuredContent itself, "result" for its `result`). A tool
+ *  result's text block repeats its structuredContent, so a record keeps the
+ *  value once and the text is made from it when the result is read
+ *  (storedResultView). Never on the wire. */
+export const STORED_TEXT_OF = "org.agent402/textOf";
+
+/** A tool result as it is stored: a text block that is the pretty JSON of
+ *  structuredContent (or of its `result`) keeps only the path, beside an
+ *  empty `text`. The empty text keeps the block a valid text block for a
+ *  build that does not know the marker (the previous build in a deploy's
+ *  overlap, or a rollback, reading the shared task store): its MCP SDK
+ *  refuses a text block with no `text`, and it serves this one with its
+ *  structuredContent, which holds the answer whole
+ *  (scripts/test-mcp-tasks.js reads one with main's module). */
+export function storedJsonResult({ content, structuredContent, ...rest }, path) {
+  return { ...rest, content: [{ type: "text", text: "", [STORED_TEXT_OF]: path }, ...content.slice(1)], structuredContent };
+}
+
+/** A stored result as a caller reads it: each stored text block is the text
+ *  again (a JsonTextOf, written from the value when the answer is sent;
+ *  src/job-read-budget.js). Any other result is answered as it is. */
+export function storedResultView(result) {
+  if (!result || typeof result !== "object" || !Array.isArray(result.content)) return result;
+  if (!result.content.some((b) => b && typeof b === "object" && Object.hasOwn(b, STORED_TEXT_OF))) return result;
+  const sc = result.structuredContent;
+  const content = result.content.map((b) => {
+    if (!b || typeof b !== "object" || !Object.hasOwn(b, STORED_TEXT_OF)) return b;
+    const path = b[STORED_TEXT_OF];
+    const value = path === "" ? sc : path === "result" && sc && typeof sc === "object" ? sc.result : undefined;
+    const { [STORED_TEXT_OF]: _drop, ...block } = b;
+    return { ...block, text: new JsonTextOf(value) };
+  });
+  return { ...result, content };
+}
+
 /** GetTaskResult: the DetailedTask variant for the current status, FLAT, plus
  *  `resultType: "complete"`. `result` on completed, `error` on failed. */
 export function detailedTask(rec) {
   const out = { resultType: "complete", ...publicTask(rec) };
-  if (rec.status === "completed") out.result = rec.result ?? {};
+  if (rec.status === "completed") out.result = storedResultView(rec.result ?? {});
   if (rec.status === "failed") out.error = rec.error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
   // input_required would carry `inputRequests` here. This connector never
   // elicits (it is stateless and authless), so a task never enters that state.
@@ -171,12 +213,6 @@ export const isTerminal = (s) => TERMINAL.has(String(s || ""));
 
 function readJson(path) {
   try { return JSON.parse(privateReadFile(path)); } catch { return null; }
-}
-function writeJsonAtomic(path, obj) {
-  try {
-    privateWriteAtomic(path, JSON.stringify(obj)); // private to this user, never through a link (src/private-file.js)
-    return true;
-  } catch { return false; }
 }
 
 // AN INTERRUPTED RUN'S PAYMENT. A run that dies with its process almost
@@ -296,16 +332,25 @@ const ORPHAN_SALE_TAIL_MS = 60_000;
  *  /terms print what the server runs with: taskRetentionPublic()). */
 export const TASK_TTL_DEFAULT_MS = 60 * 60_000;                 // 1h
 export const TASK_MAX_RESULT_DEFAULT_BYTES = 8 * 1024 * 1024;
+/** How many result sizes a store remembers for its read budget (the oldest go first: unknown again). */
+const RESULT_SIZE_HINTS_MAX = 20_000;
 export function taskRetentionPublic() {
   const ttlMs = num(process.env.AGENT402_MCP_TASK_TTL_MS, TASK_TTL_DEFAULT_MS);
   const maxBytes = num(process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
   const minutes = Math.round(ttlMs / 60_000);
   const keptFor = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minutes`;
-  return { ttlMs, maxBytes, keptFor, maxSize: `${Math.round(maxBytes / (1024 * 1024))} MB` };
+  // A route that answers a video or an image inline keeps up to its own
+  // worst case (src/job-result-ceiling.js).
+  const mediaMaxBytes = Math.max(maxBytes, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
+  const mb = (b) => `${Math.round(b / (1024 * 1024))} MB`;
+  return { ttlMs, maxBytes, keptFor, maxSize: mb(maxBytes), mediaMaxBytes, mediaMaxSize: mb(mediaMaxBytes) };
 }
 // What a record taken down early no longer holds.
-const REMOVED_FIELDS = ["result", "error", "statusMessage"];
-export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true" } = {}) {
+const REMOVED_FIELDS = ["result", "error", "statusMessage", "payment"];
+// A file record's state file (createFileTaskStore readMeta), and its format.
+const META_SUFFIX = ".meta";
+const META_VERSION = 1;
+export function createTaskStore({ dir, now = () => Date.now(), log = console.log, onChargedFailure = null, chargeOf = salesLedgerChargeOf, bootId = BOOT_ID, limits = {}, label = "mcp-tasks", freeMode = process.env.FREE_MODE === "true", resultCeilingOf = jobResultCeilingBytes, origin = "" } = {}) {
   const root = dir || DEFAULT_DIR();
   try { ensurePrivateDir(root); } catch { /* writes fail loudly below */ }
 
@@ -313,7 +358,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   // credential, so the exposure window is part of the security posture.
   const TTL_MS = num(limits.ttlMs ?? process.env.AGENT402_MCP_TASK_TTL_MS, TASK_TTL_DEFAULT_MS);
   const POLL_MS = num(limits.pollMs ?? process.env.AGENT402_MCP_TASK_POLL_MS, 5_000);
-  const RUN_TIMEOUT_MS = num(limits.runMs ?? process.env.AGENT402_MCP_TASK_RUN_MS, 6 * 60_000);   // > the 4 min worst case
+  const RUN_TIMEOUT_MS = taskRunMs(limits.runMs);   // > the 4 min worst case (src/run-limits.js)
   const MAX_ACTIVE = num(limits.maxActive ?? process.env.AGENT402_MCP_TASK_MAX_ACTIVE, 64);
   const MAX_RESULT_BYTES = num(limits.maxResultBytes ?? process.env.AGENT402_MCP_TASK_MAX_RESULT_BYTES, TASK_MAX_RESULT_DEFAULT_BYTES);
   // How long an orphan stays working while the sales ledger has not loaded
@@ -321,6 +366,41 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   const ORPHAN_LEDGER_WAIT_MS = num(limits.ledgerWaitMs, 5 * 60_000);
 
   const runs = new Map(); // taskId -> AbortController for the live loopback
+  // taskId -> the bytes of the result its record holds, as far as this
+  // process knows: a record it created (none yet) or settled, or one a sweep
+  // read (its stored resultBytes). What a read of it reserves from the read
+  // budget before it reads the record (src/job-read-budget.js). Bounded;
+  // resultBytesHint answers null for a record it does not know (a restart's
+  // older record, a run on another process, one pushed out), and that read
+  // takes a provisional hold of the largest record (largestResultBytes).
+  const resultSizes = new Map();
+  const noteResultSize = (id, bytes) => {
+    const n = Number(bytes);
+    if (typeof id !== "string" || !id || !Number.isFinite(n) || n < 0) return;
+    resultSizes.delete(id);
+    resultSizes.set(id, n);
+    while (resultSizes.size > RESULT_SIZE_HINTS_MAX) resultSizes.delete(resultSizes.keys().next().value);
+  };
+  const forgetResultSize = (id) => { resultSizes.delete(String(id || "")); };
+  const resultBytesHint = (id) => { const n = resultSizes.get(String(id || "")); return n === undefined ? null : n; };
+  // The size a record's stored resultBytes says (a sweep's read, the result
+  // itself left out), or null when it does not say.
+  const storedResultBytesOf = (rec) => {
+    if (!rec || typeof rec !== "object") return null;
+    if (rec.removed || rec.status === "failed" || rec.status === "cancelled") return 0;
+    if (rec.status !== "completed") return null;
+    const n = Number(rec.resultBytes);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  // A record as getMeta answers it: everything but its result.
+  const withoutResult = (rec) => {
+    if (!rec || typeof rec !== "object") return rec;
+    const { result: _result, ...rest } = rec;
+    return rest;
+  };
+  /** The largest record this store keeps: a read of a record whose size it
+   *  does not know holds this much until the record is read. */
+  const largestResultBytes = Math.max(MAX_RESULT_BYTES, maxOf(Object.values(JOB_ANSWER_MAX_BYTES).map((b) => b + JOB_RECORD_ENVELOPE_BYTES)));
   const expired = (rec) => rec.ttlMs != null && now() - (rec.createdAtMs || 0) > rec.ttlMs;
   // No sale under the run's key. The words state what the books hold, not
   // what the chain holds: a settlement sent just before the restart can land
@@ -375,8 +455,10 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
   // the caller's own internal fields (src/credits-jobs.js).
   const newRecord = (slug, runKey = null, extra = null) => {
     const iso = new Date(now()).toISOString();
+    const taskId = newTaskId();
+    noteResultSize(taskId, 0); // created here: no result until this process settles it
     return {
-      taskId: newTaskId(),
+      taskId,
       status: "working",
       statusMessage: `Running ${slug}. This usually takes 30 seconds to a few minutes.`,
       createdAt: iso,
@@ -425,17 +507,37 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       const body = result ?? {};
       let bytes = Infinity;
       try { bytes = Buffer.byteLength(JSON.stringify(body)); } catch { /* unserialisable: stays Infinity */ }
-      if (bytes <= MAX_RESULT_BYTES) { rec.result = body; return { bytes, fits: true }; }
+      // The route's own ceiling: a job that answers a video or an image keeps
+      // up to its worst case (src/job-result-ceiling.js), never less than the store's.
+      let cap = MAX_RESULT_BYTES;
+      try { cap = Math.max(MAX_RESULT_BYTES, Number(resultCeilingOf(rec.slug, MAX_RESULT_BYTES)) || 0); } catch { /* the store's own */ }
+      // The size is kept beside the result, so a sweep after a restart
+      // knows it without reading the result (storedResultBytesOf).
+      if (bytes <= cap) { rec.result = body; rec.resultBytes = bytes; noteResultSize(rec.taskId, bytes); return { bytes, fits: true }; }
+      noteResultSize(rec.taskId, 0); // not kept (markUnretained)
       return { bytes, fits: false };
     }
     if (status === "failed") rec.error = error || { code: TASK_INTERNAL_ERROR, message: "Task failed." };
+    noteResultSize(rec.taskId, 0);
     return { bytes: 0, fits: true };
   }
-  function markUnretained(rec) {
+  // A paid result that could not be kept: what was produced, and, on a
+  // receipt that proves the charge (the refund ledger's own test), that the
+  // payment is booked to be repaid, with its free refund lookup: the fields
+  // the settle-first failure body uses (src/settle-first-body.js).
+  function markUnretained(rec, receipt = null) {
     delete rec.result;
     rec.status = "failed";
-    rec.statusMessage = "The report was produced but could not be stored for delivery.";
-    rec.error = { code: TASK_INTERNAL_ERROR, message: UNRETAINED };
+    const noun = producedNoun(rec.slug);
+    const charged = !!receipt && typeof receipt === "object" && receipt.success === true;
+    const tx = charged && typeof receipt.transaction === "string" ? receipt.transaction : null;
+    const refundStatusUrl = tx ? refundStatusUrlOf(origin, tx) : null;
+    rec.statusMessage = charged
+      ? `The ${noun} was produced and the payment settled, but the ${noun} could not be stored for delivery. The payment is booked in our refund ledger to be repaid${refundStatusUrl ? `; its status, and the refund transaction once it is sent, are at ${refundStatusUrl}` : ""}.`
+      : `The ${noun} was produced but could not be stored for delivery.`;
+    const payment = charged ? { charged: true, refundOwed: true, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) } : null;
+    rec.error = { code: TASK_INTERNAL_ERROR, message: UNRETAINED, ...(payment ? { data: payment } : {}) };
+    if (payment) rec.payment = payment;
   }
   function reportCharged(rec, bytes, receipt, priceUsd, why = null, onLost = null) {
     // We hold a delivered 200 we cannot hand over (it cannot be retained, or
@@ -467,9 +569,65 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     const read = (id) => (TASK_ID_RE.test(id) ? readJson(recPath(id)) : null);
 
+    // THE RECORD'S STATE, APART FROM ITS RESULT. Beside each record file a
+    // small state file (`<id>.meta`) holds the record without its result,
+    // and the size of the record file it was written with. It is written
+    // after the record, so a state file is the record's own only while it
+    // is no older than the record file and names that file's size: then a
+    // read of the state (getMeta, tasks/cancel, tasks/update, a credits
+    // replay's link, the sweep and the live count) never parses the result.
+    // Anything else (no state file, a record from before them, a write cut
+    // between the two files) reads the record once and writes its state.
+    const metaPath = (id) => {
+      if (!TASK_ID_RE.test(id)) throw new Error("refusing to build a task path from a non-task id");
+      return join(root, `${id}${META_SUFFIX}`);
+    };
+    let metaReads = 0, metaRebuilds = 0;
+    function writeMeta(rec, recordBytes) {
+      const meta = withoutResult(rec);
+      // A finished record with no stored size (one from before them): its result is measured once, here.
+      if (meta.status === "completed" && storedResultBytesOf(meta) === null) meta.resultBytes = jsonBytesOf(rec.result ?? null);
+      const p = metaPath(rec.taskId);
+      try { privateWriteAtomic(p, JSON.stringify({ v: META_VERSION, recordBytes, meta })); }
+      catch { try { unlinkSync(p); } catch { /* a stale state file is not read: its size or age differs */ } }
+      return meta;
+    }
+    // Every record's state as this process last wrote or swept it, without its
+    // result: the live count and the timed prune read this, never the directory.
+    const known = new Map(); // id -> state
+    // `refused`: the run's payment was refused (401, 402, 429), so nothing can be owed on it.
+    const stateOf = (meta) => ({ ...meta, error: undefined, refused: meta.status === "failed" && !meta.payment && [401, 402, 429].includes(Number(meta.error?.httpStatus)) });
+    const FILE_RECORDS_MAX = num(limits.maxRecords, 5000);
+    const unlinkRecord = (id) => {
+      known.delete(id);
+      for (const p of [recPath(id), metaPath(id)]) {
+        if (resolve(p).startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
+      }
+    };
+    /** The record without its result, from its state file when that is the
+     *  record's own, else from the record (read once, its state written). */
+    function readMeta(id) {
+      if (!TASK_ID_RE.test(id)) return null;
+      let rs, ms = null;
+      try { rs = statSync(recPath(id)); } catch { return null; }
+      try { ms = statSync(metaPath(id)); } catch { /* none yet */ }
+      if (ms && ms.mtimeMs >= rs.mtimeMs) {
+        const m = readJson(metaPath(id));
+        if (m && m.v === META_VERSION && m.recordBytes === rs.size && m.meta && typeof m.meta === "object" && m.meta.taskId === id) { metaReads++; return m.meta; }
+      }
+      const rec = read(id);
+      if (!rec || typeof rec !== "object" || rec.taskId !== id) return null;
+      metaRebuilds++;
+      return writeMeta(rec, rs.size);
+    }
+
     function write(rec) {
       rec.lastUpdatedAt = new Date(now()).toISOString();
-      return writeJsonAtomic(recPath(rec.taskId), rec);
+      let text;
+      try { text = JSON.stringify(rec); } catch { return false; }
+      try { privateWriteAtomic(recPath(rec.taskId), text); } catch { return false; } // private to this user, never through a link (src/private-file.js)
+      known.set(rec.taskId, stateOf(writeMeta(rec, Buffer.byteLength(text))));
+      return true;
     }
 
     /** Boot sweep + TTL prune. Runs once at construction, BEFORE any tasks/get can
@@ -502,14 +660,25 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       let files = [];
       const orphans = [];
       try { files = readdirSync(root); } catch { return { orphaned, pruned }; }
+      const names = new Set(files);
       for (const f of files) {
+        // A state file whose record is gone.
+        if (f.endsWith(META_SUFFIX)) {
+          const id = f.slice(0, -META_SUFFIX.length);
+          if (TASK_ID_RE.test(id) && !names.has(`${id}.json`)) { try { unlinkSync(join(root, f)); } catch { /* gone */ } }
+          continue;
+        }
         if (!f.endsWith(".json")) continue;
         const id = f.slice(0, -5);
         if (!TASK_ID_RE.test(id)) continue;
-        const rec = readJson(join(root, f));
-        if (!rec || !rec.taskId) { try { unlinkSync(join(root, f)); } catch { /* gone */ } continue; }
-        if (expired(rec)) { try { unlinkSync(join(root, f)); pruned++; } catch { /* gone */ } continue; }
-        if (rec.status === "working" && rec.owner !== bootId && !runs.has(rec.taskId)) {
+        // The record's state, never its result (readMeta).
+        const meta = readMeta(id);
+        if (!meta || !meta.taskId) { unlinkRecord(id); continue; }
+        if (expired(meta)) { forgetResultSize(id); unlinkRecord(id); pruned++; continue; }
+        // The size a read of it reserves (an older record's is measured once, by readMeta).
+        noteResultSize(meta.taskId, storedResultBytesOf(meta) ?? 0);
+        const rec = meta.status === "working" && meta.owner !== bootId && !runs.has(meta.taskId) ? read(id) : null; // a working record holds no result
+        if (rec && rec.status === "working") {
           // The run died with its process: failed, rather than a handle that
           // polls forever. Whether its payment settled first is read from the
           // sales ledger (orphanSale); until it answers, the words claim
@@ -518,7 +687,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
           Object.assign(rec, orphanWords(undefined));
           if (write(rec)) orphans.push(rec.taskId);
           orphaned++;
-        }
+        } else known.set(id, stateOf(meta));
       }
       if (orphaned || pruned) log(`[${label}] boot sweep: ${orphaned} interrupted run(s) resolved as failed, ${pruned} expired task(s) pruned`);
       if (orphans.length) orphansChecked = checkOrphans(orphans);
@@ -528,17 +697,31 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Live (non-terminal, unexpired) task count - the disk/abuse bound. */
     function activeCount() {
       let n = 0;
-      let files = [];
-      try { files = readdirSync(root); } catch { return n; }
-      for (const f of files) {
-        if (!f.endsWith(".json")) continue;
-        const rec = readJson(join(root, f));
-        if (rec && rec.status === "working" && !expired(rec)) n++;
-      }
+      for (const rec of known.values()) if (rec.status === "working" && !expired(rec)) n++;
       return n;
     }
-
     const atCapacity = () => activeCount() >= MAX_ACTIVE;
+
+    // Records past their life go on a timer, as the state database's do.
+    function pruneExpired() {
+      let n = 0;
+      for (const [id, rec] of known) if (expired(rec) && !runs.has(id)) { forgetResultSize(id); unlinkRecord(id); n++; }
+      return n;
+    }
+    const pruneTimer = setInterval(pruneExpired, 60_000);
+    pruneTimer.unref?.();
+    /** Room for one more record: past FILE_RECORDS_MAX the oldest ones
+     *  whose payment was refused go first. Any other record
+     *  never goes before its life ends, so a store full of those refuses. */
+    function makeRoom() {
+      if (known.size < FILE_RECORDS_MAX) return true;
+      pruneExpired();
+      for (const [id, rec] of known) {
+        if (known.size < FILE_RECORDS_MAX) return true;
+        if (rec.refused) { forgetResultSize(id); unlinkRecord(id); }
+      }
+      return known.size < FILE_RECORDS_MAX;
+    }
 
     /**
      * Durably create a task. The spec forbids returning a CreateTaskResult before
@@ -546,6 +729,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      * reports failure rather than handing out a handle that does not exist.
      */
     function create({ slug, controller = null, runKey = null, extra = null } = {}) {
+      if (!makeRoom()) return null;
       const rec = newRecord(slug, runKey, extra);
       if (!write(rec)) return null;             // fail closed: no handle without durability
       if (controller) runs.set(rec.taskId, controller);
@@ -560,26 +744,46 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       // here, and the catch covers the file being gone either way.
       if (expired(rec)) {
         // The record's own id (48 hex characters, matched by read()) names the
-        // file, and the resolved path must still sit under the store root.
-        const p = resolve(recPath(rec.taskId));
-        if (p.startsWith(resolve(root) + sep)) { try { unlinkSync(p); } catch { /* gone */ } }
+        // files, and each resolved path must still sit under the store root.
+        unlinkRecord(rec.taskId);
         return "expired";
       }
       return rec.removed ? "expired" : rec;
+    }
+    /** As get, without the result, which is never read: a caller that needs
+     *  the record's state, not its answer (tasks/cancel, a replayed call's
+     *  link). */
+    function getMeta(id) {
+      const rec = readMeta(String(id || ""));
+      if (!rec || !servedHere(rec)) return null;
+      if (expired(rec)) { unlinkRecord(rec.taskId); return "expired"; }
+      return rec.removed ? "expired" : rec;
+    }
+    /** The bytes a read of the record's result takes, before it is read: the
+     *  size this store knows, else the file's own size (the record whole, so
+     *  never less than its result); 0 when there is no file. */
+    function resultSizeOf(id) {
+      const known = resultBytesHint(id);
+      if (known !== null) return known;
+      if (!TASK_ID_RE.test(String(id || ""))) return 0;
+      try { return statSync(recPath(String(id))).size; } catch { return 0; }
     }
 
     /** Terminal transition. A terminal task NEVER transitions again (spec), so a
      *  late-arriving result can not overwrite a cancellation. */
     function settle(id, { status, result, error, statusMessage, receipt, priceUsd, onLost = null } = {}) {
-      const rec = read(id);
-      if (!rec) return false;
+      // A terminal record never changes: its state says so without its result.
+      const meta = readMeta(String(id || ""));
+      if (!meta) return false;
       runs.delete(id);
-      if (isTerminal(rec.status)) return false;
+      if (isTerminal(meta.status)) return false;
+      const rec = read(id);
+      if (!rec || isTerminal(rec.status)) return false;
       const t = transition(rec, { status, result, error, statusMessage });
       if (status === "completed") {
         const retained = t.fits && write(rec);
         if (!retained) {
-          markUnretained(rec);
+          markUnretained(rec, receipt);
           write(rec);
           reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
@@ -592,11 +796,13 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Delete a finished record's content now: its id then reads "expired".
      *  Answers "removed", "working" (nothing to delete yet) or null (unknown). */
     function remove(id) {
-      const rec = get(id);
+      // The state alone: the result is one of the fields removed.
+      const rec = getMeta(id);
       if (!rec || rec === "expired") return rec ? "removed" : null;
       if (!isTerminal(rec.status)) return "working";
       for (const k of REMOVED_FIELDS) delete rec[k];
       if (!write({ ...rec, removed: true })) throw new Error("the record could not be written");
+      noteResultSize(rec.taskId, 0);
       return "removed";
     }
 
@@ -606,6 +812,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     /** Progress on a working record (stage, steps, fraction); false when it
      *  is unknown or already terminal. Advisory: never a state transition. */
     function update(id, patch) {
+      // Only a working record takes progress, and it holds no result.
+      const meta = readMeta(String(id || ""));
+      if (!meta || meta.status !== "working") return false;
       const rec = read(id);
       if (!applyProgress(rec, patch)) return false;
       return write(rec);
@@ -619,13 +828,16 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
      *  the settle call itself is in flight, it is charged and that charge is
      *  owed in the refund ledger. */
     function cancel(id) {
-      const rec = read(id);
-      if (!rec) return false;
+      // The state first: a finished record's result is never read here.
+      const meta = readMeta(String(id || ""));
+      if (!meta) return false;
       const ctl = runs.get(id);
       if (ctl) { try { ctl.abort(); } catch { /* already aborted */ } }
       runs.delete(id);
       noticeForget(id);
-      if (isTerminal(rec.status)) return true;   // ack anyway; terminal states are immutable
+      if (isTerminal(meta.status)) return true;   // ack anyway; terminal states are immutable
+      const rec = read(id);                         // working: no result
+      if (!rec || isTerminal(rec.status)) return true;
       rec.status = "cancelled";
       // The paid request has already cleared the paywall. Cancelling closes its
       // loopback, and a request closed before its first byte is not settled
@@ -642,11 +854,13 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id),
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
       orphansChecked: () => orphansChecked,
-      backend: "file", ready: () => Promise.resolve(), close: () => {},
+      /** How many state reads came from a state file, and how many read the record and wrote one. */
+      metaStats: () => ({ reads: metaReads, rebuilds: metaRebuilds }),
+      backend: "file", ready: () => Promise.resolve(), close: () => clearInterval(pruneTimer), pruneExpired, records: () => known.size,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
-      _reset() { runs.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json")) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
+      _reset() { runs.clear(); known.clear(); try { for (const f of readdirSync(root)) if (f.endsWith(".json") || f.endsWith(META_SUFFIX)) unlinkSync(join(root, f)); } catch { /* nothing to clear */ } },
     };
   }
 
@@ -659,24 +873,46 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     const LEASE_TTL_MS = 90_000;
     const SWEEP_EVERY_MS = 60_000;
     const T = (t) => `${stateDbSchema()}.${t}`;
+    const largestRecordBytes = largestResultBytes;
     // Records this process created or settled: the synchronous capacity view.
     const mine = new Map(); // taskId -> rec
     const unloadedSince = new Map(); // orphan taskId -> when a sweep first found the sales ledger unloaded
     const timers = [];
     let closed = false;
 
-    const rowOf = async (id) => (TASK_ID_RE.test(id) ? records.get(collection, id) : null);
+    // A record holding a generated video or image is tens of megabytes
+    // (src/job-result-ceiling.js): its write runs under the large-row limit
+    // for its size, and a read the default limit cut is asked once more under
+    // the limit for the largest record, so a kept answer is never lost to a
+    // statement limit.
+    const rowOf = async (id) => {
+      if (!TASK_ID_RE.test(id)) return null;
+      try { return await records.get(collection, id); } catch (e) {
+        if (!isStatementTimeout(e)) throw e;
+        const r = await stateQuery(`SELECT body FROM ${T("records")} WHERE collection = $1 AND id = $2`, [collection, id], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) });
+        return r.rows[0] ? r.rows[0].body : null;
+      }
+    };
+    // The row without its result: what a caller that needs the record's
+    // state reads (its status, owner, progress), never the answer it holds.
+    const metaRowOf = async (id) => {
+      if (!TASK_ID_RE.test(id)) return null;
+      const r = await stateQuery(`SELECT body - 'result' AS body FROM ${T("records")} WHERE collection = $1 AND id = $2`, [collection, id], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) });
+      return r.rows[0] ? r.rows[0].body : null;
+    };
     const stamp = (rec) => { rec.lastUpdatedAt = new Date(now()).toISOString(); return rec; };
     const putRow = async (rec) => {
       // A terminal record never transitions again, so the write is conditional
       // on the status we read: a row another container already closed keeps
       // its own terminal state.
+      const text = JSON.stringify(rec);
       const r = await stateQuery(
         `INSERT INTO ${T("records")} (collection, id, body) VALUES ($1, $2, $3::jsonb)
          ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, updated_at = now()
          WHERE ${T("records")}.body->>'status' NOT IN ('completed', 'failed', 'cancelled')
          RETURNING id`,
-        [collection, rec.taskId, JSON.stringify(rec)],
+        [collection, rec.taskId, text],
+        text.length > MAX_RESULT_BYTES ? { timeoutMs: largeRowTimeoutMs(text.length) } : {},
       );
       return r.rowCount > 0;
     };
@@ -697,6 +933,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         await stateQuery(
           `INSERT INTO ${T("records")} (collection, id, body) VALUES ($1, $2, $3::jsonb) ON CONFLICT (collection, id) DO NOTHING`,
           [collection, id, text],
+          text.length > MAX_RESULT_BYTES ? { timeoutMs: largeRowTimeoutMs(text.length) } : {},
         );
         rows++; bytes += Buffer.byteLength(text);
       }
@@ -722,8 +959,12 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
         const rows = await records.list(collection, { limit: 100_000, omit: "result" });
         const alive = new Map(); // owner -> boolean
         for (const { id, body: rec } of rows) {
-          if (!rec || rec.taskId !== id) { await delRow(id); continue; }
-          if (expired(rec)) { if (await delRow(id)) pruned++; continue; }
+          if (!rec || rec.taskId !== id) { forgetResultSize(id); await delRow(id); continue; }
+          if (expired(rec)) { forgetResultSize(id); if (await delRow(id)) pruned++; continue; }
+          // The size a read of it reserves: a finished row's stored size (a
+          // working row of another process stays unknown: it may finish there).
+          const known = storedResultBytesOf(rec);
+          if (known !== null) noteResultSize(id, known);
           // A cancel written by another container (tasks/cancel reached the
           // replica that does not run the task): the live run here observes it
           // on this sweep and stops, as a cancel on this container would have.
@@ -831,6 +1072,37 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
       return rec.removed ? "expired" : rec;
     }
+    /** As get, without the result (read without it: the table answers the rest). */
+    async function getMeta(id) {
+      await ready;
+      const rec = await metaRowOf(String(id || ""));
+      if (!rec || !servedHere(rec)) return null;
+      if (expired(rec)) { await delRow(id); mine.delete(id); return "expired"; }
+      return rec.removed ? "expired" : rec;
+    }
+    /** The bytes a read of the record's result takes, before it is read: the
+     *  size this store knows, else the row's status and stored size, read
+     *  without the result (an older row with no stored size is measured in
+     *  the table); 0 for a row that is not there, not finished or removed. */
+    async function resultSizeOf(id) {
+      const known = resultBytesHint(id);
+      if (known !== null) return known;
+      const key = String(id || "");
+      if (!TASK_ID_RE.test(key)) return 0;
+      await ready;
+      const r = await stateQuery(
+        `SELECT body->>'status' AS status, (body ? 'removed') AS removed,
+                CASE WHEN jsonb_typeof(body->'resultBytes') = 'number' THEN (body->>'resultBytes')::bigint
+                     WHEN body ? 'result' THEN length((body->'result')::text) ELSE 0 END AS bytes
+         FROM ${T("records")} WHERE collection = $1 AND id = $2`,
+        [collection, key], { timeoutMs: largeRowTimeoutMs(largestRecordBytes) },
+      );
+      const row = r.rows[0];
+      if (!row) return 0;
+      const bytes = row.status === "completed" && !row.removed ? Math.max(0, Number(row.bytes) || 0) : 0;
+      if (isTerminal(row.status)) noteResultSize(key, bytes);
+      return bytes;
+    }
 
     /** As the file store's: one UPDATE, so every replica reads it at once. */
     async function remove(id) {
@@ -841,6 +1113,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
          WHERE collection = $1 AND id = $2 AND body->>'status' IN ('completed', 'failed', 'cancelled')`,
         [collection, id, REMOVED_FIELDS],
       );
+      if (r.rowCount) noteResultSize(id, 0);
       return r.rowCount ? "removed" : "working";
     }
 
@@ -864,7 +1137,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
       if (status === "completed") {
         if (t.fits) { try { stored = await putRow(stamp(rec)); } catch { stored = false; } }
         if (!stored) {
-          markUnretained(rec);
+          markUnretained(rec, receipt);
           try { await putRow(stamp(rec)); } catch { /* the row keeps its last state */ }
           reportCharged(rec, t.bytes, receipt, priceUsd, null, onLost);
         }
@@ -884,7 +1157,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     async function update(id, patch) {
       await ready;
       let rec;
-      try { rec = await rowOf(String(id || "")); } catch { return false; }
+      // A working row holds no result, and a finished one is not updated:
+      // its state is read without the result.
+      try { rec = await metaRowOf(String(id || "")); } catch { return false; }
       // The run's own progress write is the earliest point it reads the row:
       // a cancel another container wrote stops it here, ahead of the sweep.
       if (rec?.status === "cancelled" && runs.has(id)) { abortRun(id, rec); return false; }
@@ -895,7 +1170,9 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
     async function cancel(id) {
       await ready;
       let rec;
-      try { rec = await rowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
+      // Read without the result: a finished row is only acknowledged, and a
+      // working one holds none (its write is conditional on it still working).
+      try { rec = await metaRowOf(String(id || "")); } catch { rec = mine.get(id) || null; }
       if (!rec) return false;
       abortRun(id);
       noticeForget(id);
@@ -915,7 +1192,7 @@ export function createTaskStore({ dir, now = () => Date.now(), log = console.log
 
     return {
       create, get, remove, complete, fail, cancel, settle, sweep, update,
-      activeCount, atCapacity, isRunning: (id) => runs.has(id),
+      activeCount, atCapacity, isRunning: (id) => runs.has(id), resultBytesHint, largestResultBytes, getMeta, resultSizeOf,
       backend: "pg", collection, ready: () => ready, close, _renewLease: renewLease,
       bootId, TTL_MS, POLL_MS, RUN_TIMEOUT_MS, MAX_ACTIVE, MAX_RESULT_BYTES, dir: root,
       async _reset() {

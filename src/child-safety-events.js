@@ -52,8 +52,14 @@
 // it does not enforce yet.
 //
 // RETENTION. A row is kept until its preserveUntil: one year from the event,
-// moved to one year from the report when reported. A daily prune removes rows
-// past it; a new row is never pruned. A legal hold (POST
+// moved to one year from the report when reported. A prune at boot and then
+// daily (a deploy restarts the daily timer, so the boot run is the one that
+// keeps the year) removes rows past it; a new row is never pruned (it still
+// waits for a person, and the word reads due). A reported row whose wallet is
+// blocked is reduced, not removed: everything is dropped but the wallet, the
+// report id and the dates (retained: "wallet-block", preserveUntil null), so
+// the block outlives the record as /privacy says (a blocked wallet is kept on
+// the blocklist for as long as needed to enforce the block). A legal hold (POST
 // /__operator/child-safety-events/hold: until, reason) keeps a row past its
 // preserveUntil until the hold ends or is released (release, reason); the
 // prune never removes a row under a hold that has not ended. A hold also
@@ -428,17 +434,51 @@ export async function childSafetyOperatorView(now = Date.now(), { credits = null
   const notBlockable = reported.filter((r) => !normalizePayerAddress(r.payer) && !creditsKeyIdOf(r.payer)).map((r) => ({ id: r.id, reason: r.payer ? "the payer is neither a wallet nor a credits key" : "no payer was proven for this event" }));
   const block = { enforcing: runtimeBlockedWalletCount(), refreshMs: blockRead.refreshMs, lastReadAt: blockRead.at ? new Date(blockRead.at).toISOString() : null, readFailures: blockRead.failures, notEnforced, keysNotFrozen, notBlockable };
   const legalHolds = rows.filter((r) => underLegalHold(r, now)).length;
-  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, legalHolds, block, rows };
+  const blockRecords = rows.filter((r) => r.retained === WALLET_BLOCK_RETAINED).length;
+  return { word: wordOf(rows, now), backend: useDb() ? "pg" : "file", counts: { ...counts }, dayCap: CHILD_SAFETY_ROWS_PER_DAY, legalHolds, blockRecords, prune: { ...lastPrune }, block, rows };
 }
 
-/** Remove rows past their preserveUntil (never a new row). Answers how many. */
+/** The block record a pruned reported row is reduced to: the wallet, the
+ *  report id and the dates, nothing about the request. */
+export const WALLET_BLOCK_RETAINED = "wallet-block";
+function blockRecordOf(row, now) {
+  return {
+    id: row.id, kind: row.kind, status: "reported", payer: row.blockedWallet, blockedWallet: row.blockedWallet,
+    reportId: row.reportId ?? null, reportedAt: row.reportedAt ?? null, enforcement: { kind: "wallet-blocked", wallet: row.blockedWallet },
+    retained: WALLET_BLOCK_RETAINED, reducedAt: new Date(now).toISOString(), preserveUntil: null,
+  };
+}
+const lastPrune = { at: null, removed: 0, reduced: 0, failures: 0, error: null };
+
+/**
+ * Prune rows past their preserveUntil (never a new row, never one under a
+ * legal hold, never a block record). A reported row whose wallet is blocked
+ * is reduced to its block record; every other row is removed. Answers how
+ * many rows were pruned (removed plus reduced).
+ */
 export async function pruneChildSafetyEvents({ now = Date.now(), dry = false } = {}) {
-  const rows = await allRows();
-  const gone = rows.filter((r) => r.status !== "new" && Date.parse(r.preserveUntil) < now && !underLegalHold(r, now));
-  if (dry || !gone.length) return gone.length;
-  if (useDb()) await stateQuery(`DELETE FROM ${T()} WHERE collection = $1 AND id = ANY($2::text[])`, [CHILD_SAFETY_COLLECTION, gone.map((r) => r.id)]);
-  else { for (const r of gone) loadFile().delete(r.id); saveFile(); }
-  return gone.length;
+  try {
+    const rows = await allRows();
+    const due = rows.filter((r) => r.status !== "new" && r.retained !== WALLET_BLOCK_RETAINED && Date.parse(r.preserveUntil) < now && !underLegalHold(r, now));
+    if (dry || !due.length) { if (!dry) Object.assign(lastPrune, { at: new Date(now).toISOString(), removed: 0, reduced: 0, error: null }); return due.length; }
+    const keep = due.filter((r) => r.status === "reported" && normalizePayerAddress(r.blockedWallet));
+    const gone = due.filter((r) => !keep.includes(r));
+    for (const r of keep) {
+      const rec = blockRecordOf(r, now);
+      if (useDb()) await stateQuery(`UPDATE ${T()} SET body = $3::jsonb, updated_at = now() WHERE collection = $1 AND id = $2`, [CHILD_SAFETY_COLLECTION, r.id, JSON.stringify(rec)]);
+      else loadFile().set(r.id, rec);
+    }
+    if (gone.length) {
+      if (useDb()) await stateQuery(`DELETE FROM ${T()} WHERE collection = $1 AND id = ANY($2::text[])`, [CHILD_SAFETY_COLLECTION, gone.map((r) => r.id)]);
+      else for (const r of gone) loadFile().delete(r.id);
+    }
+    if (!useDb()) saveFile();
+    Object.assign(lastPrune, { at: new Date(now).toISOString(), removed: gone.length, reduced: keep.length, error: null });
+    return due.length;
+  } catch (e) {
+    lastPrune.failures++; lastPrune.error = String(e?.message || e).slice(0, 160);
+    throw e;
+  }
 }
 
 // ---- the block across replicas ------------------------------------------------
@@ -457,10 +497,13 @@ export async function refreshBlockedWallets(now = Date.now()) {
   } catch (e) { blockRead.failures++; throw e; }
 }
 
-/** Boot: block every wallet on a reported row, read it again on an interval, read the word, and prune daily. */
-export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 1000, blockRefreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS } = {}) {
-  let blocked = 0, read = false;
+/** Boot: block every wallet on a reported row, prune once, read it again on
+ *  an interval, read the word, and prune daily. The boot prune runs after the
+ *  block read, so a row reduced to its block record has already blocked. */
+export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 1000, blockRefreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS, now = Date.now() } = {}) {
+  let blocked = 0, read = false, pruned = null;
   try { blocked = await refreshBlockedWallets(); read = true; } catch (e) { console.warn(`[child-safety] boot read failed, retrying every ${blockRefreshMs} ms: ${String(e?.message || e).slice(0, 160)}`); }
+  try { pruned = await pruneChildSafetyEvents({ now }); } catch (e) { console.warn(`[child-safety] boot prune failed, next try in ${pruneEveryMs} ms: ${String(e?.message || e).slice(0, 160)}`); }
   await refreshChildSafetyWord();
   const t = setInterval(() => { pruneChildSafetyEvents().catch(() => {}); }, pruneEveryMs);
   t.unref?.();
@@ -475,10 +518,10 @@ export async function startChildSafetyEvents({ pruneEveryMs = 24 * 60 * 60 * 100
     timer.unref?.();
     blockRead.timer = timer;
   }
-  return { blocked };
+  return { blocked, pruned };
 }
 /** Stop the block refresh (tests and shutdown). */
 export function stopChildSafetyBlockRefresh() { if (blockRead.timer) clearInterval(blockRead.timer); blockRead.timer = null; }
 
 /** Test hook. */
-export function __resetChildSafetyForTests() { stopChildSafetyBlockRefresh(); blockRead.at = 0; blockRead.failures = 0; blockRead.refreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS; fileRows = null; seen.clear(); day = ""; dayRows = 0; wordCache = { at: 0, word: "unknown" }; for (const k of Object.keys(counts)) counts[k] = 0; }
+export function __resetChildSafetyForTests() { stopChildSafetyBlockRefresh(); blockRead.at = 0; blockRead.failures = 0; blockRead.refreshMs = CHILD_SAFETY_BLOCK_REFRESH_MS; fileRows = null; seen.clear(); Object.assign(lastPrune, { at: null, removed: 0, reduced: 0, failures: 0, error: null }); day = ""; dayRows = 0; wordCache = { at: 0, word: "unknown" }; for (const k of Object.keys(counts)) counts[k] = 0; }

@@ -29,8 +29,10 @@ export const TEMPO_PUSH_SHORT = "A Tempo push credential pays before the call; a
 /** The same rule stated for one route (a /tools/<slug> page): the settle-first
  *  sentence only where that route may settle first (`settlesFirst`, which
  *  server.js sets from the settle-first slugs), the push exception only where
- *  a Tempo push credential is offered. Plain text, safe to escape. */
-export function routeFailedCallLine({ rails = ["x402"], tempoPush = false, settlesFirst = false } = {}) {
+ *  a Tempo push credential is offered. Plain text, safe to escape. `subject`
+ *  names the routes the line is about (a page of one family, such as /memory,
+ *  states it for that family's routes). */
+export function routeFailedCallLine({ rails = ["x402"], tempoPush = false, settlesFirst = false, subject = "this route" } = {}) {
   const list = (Array.isArray(rails) && rails.length ? rails : ["x402"]);
-  return `On this route, a call ending in any status of 400 or above is not charged over ${listWords(list)}.${settleFirstClause({ settlesFirst })}${tempoPush ? ` ${TEMPO_PUSH_SHORT}` : ""}`;
+  return `On ${subject}, a call ending in any status of 400 or above is not charged over ${listWords(list)}.${settleFirstClause({ settlesFirst })}${tempoPush ? ` ${TEMPO_PUSH_SHORT}` : ""}`;
 }

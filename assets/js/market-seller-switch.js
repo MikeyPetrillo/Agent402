@@ -10,7 +10,9 @@
   if(!panel||!window.fetch||!window.history||!history.pushState||!document.createRange().createContextualFragment)return;
   function loading(on){panel.style.transition='opacity var(--dur-fast)';panel.style.opacity=on?'.5':'';}
   function mark(host){document.querySelectorAll('[data-seller-link]').forEach(function(a){var h=a.getAttribute('data-seller-host')||'';a.classList.toggle('sel',host?(h===host):(a.getAttribute('data-seller-local')==='1'));});}
-  function swap(html){panel.replaceChildren(document.createRange().createContextualFragment(html));}
+  // The panel's style attributes arrive as data-style (the page policy applies no
+  // style attribute); each is set through the element's style object instead.
+  function swap(html){var f=document.createRange().createContextualFragment(html);f.querySelectorAll('[data-style]').forEach(function(el){el.style.cssText=el.getAttribute('data-style');});panel.replaceChildren(f);}
   function load(host,push){
     loading(true);
     return fetch('/api/market/'+CHAIN+'/panel'+(host?('?seller='+encodeURIComponent(host)):''),{headers:{accept:'application/json'}})

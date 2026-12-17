@@ -64,6 +64,7 @@ export const ALLOW = {
   "scripts/test-sticky-chrome.js|Math.max|links.map((a) => a.getBoundingClientRect().right)": "the links of one header, read inside the browser page where no module can be imported",
   "scripts/test-sticky-chrome.js|Math.max|right": "the links of one header, read inside the browser page where no module can be imported",
   "scripts/test-wrap-quality.js|Math.max|lines.map((l) => l.w)": "the lines of one text block, read inside the browser page where no module can be imported",
+  "scripts/test-wrap-quality.js|Math.max|kids.map((c) => c.getBoundingClientRect().right)": "the cards of one grid, read inside the browser page where no module can be imported",
   "src/script-page.js|.push|r.pages": "text of the example script the page prints for a reader (one crawl page of at most 20 results per call), not code this server runs",
   "src/tools/page-images.js|.push|fromSrcset(img.getAttribute(\"srcset\"))": "the candidates of one srcset attribute, read inside the browser page where no module can be imported",
   "src/tools/page-images.js|.push|fromSrcset(s.getAttribute(\"srcset\"))": "the candidates of one srcset attribute, read inside the browser page where no module can be imported",

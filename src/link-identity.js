@@ -36,8 +36,10 @@
 // again (Link's docs leave that to the service), so a token is spent by the
 // claim it earns: the claim script refuses a token whose digest is already on
 // the shared store and writes the digest with the grant, for
-// AAT_SPENT_TTL_SECONDS. Only the SHA-256 digest of the token is kept, never
-// the token. A spent token falls back to the ordinary count.
+// AAT_SPENT_TTL_SECONDS. The digest is of the decoded token (its signed
+// input), never of the header text, so a respelled header is the same token.
+// Only that SHA-256 digest is kept, never the token. A spent token falls back
+// to the ordinary count.
 //
 // Nothing here creates a session, names a person or is logged with the token.
 import { createHash } from "node:crypto";
@@ -92,8 +94,24 @@ export function linkAttestationIntake() {
 /** Whether this request carried a PrivateToken credential (taken at intake). */
 export const carriesLinkAttestation = (req) => held.has(req);
 
-/** The SHA-256 digest (hex) of a token value: what the spent store keys on. */
-export const attestationDigest = (value) => createHash("sha256").update(String(value)).digest("hex");
+let sdkPromise = null;
+const linkSdk = () => (sdkPromise ||= import("@stripe/agent-identity").catch((e) => { sdkPromise = null; throw e; }));
+/**
+ * What the spent store keys on: the SHA-256 digest (hex) of the token's
+ * signed input (token type, nonce, challenge digest, key id), decoded from the
+ * Authorization value with Link's own parser. Every spelling of one token (the
+ * scheme's case, spaces, a quoted or bare value, TOKEN=, added auth-params,
+ * padding) decodes to the same bytes, so one token is one mark. Null when the
+ * value holds no well-formed token.
+ */
+export async function attestationDigest(value) {
+  const { parsePrivateTokenCredential, parseToken } = await linkSdk();
+  const raw = parsePrivateTokenCredential(String(value));
+  if (typeof raw === "string") return null;
+  const t = parseToken(raw);
+  if (typeof t === "string") return null;
+  return createHash("sha256").update(t.tokenInput).digest("hex");
+}
 
 let verifierPromise = null;
 /** The process's one verifier (one issuer key cache), loaded on first use. */
@@ -123,7 +141,11 @@ export async function linkAttestationOf(req, { verify = defaultVerify, timeoutMs
   let verdict;
   try {
     const r = await withLoopTimeout(Promise.resolve().then(() => verify(h.value)), timeoutMs, () => new Error("timed out"));
-    if (r && r.valid === true) verdict = { state: "verified", digest: attestationDigest(h.value) };
+    // A verdict of valid on a value that holds no well-formed token is
+    // refused: the spent mark needs the decoded token.
+    const digest = r && r.valid === true ? await attestationDigest(h.value) : null;
+    if (digest) verdict = { state: "verified", digest };
+    else if (r && r.valid === true) verdict = { state: "rejected", code: "malformed_protocol_input" };
     else {
       const code = String(r?.failures?.[0]?.code || "invalid");
       verdict = code === "issuer_unavailable" ? { state: "unavailable" } : { state: "rejected", code };

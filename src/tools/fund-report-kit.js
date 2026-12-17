@@ -15,16 +15,18 @@
 import { stepProgress } from "../job-progress.js";
 import { completeSynthesis, proseOf, reportChat, costOf, textOf, settleWithin, reportReasoning } from "../report-synthesis.js";
 import { checkReportGrounding, sanitizeReportProse, quotedMaterial, quotedSource, sourceLine, flatName, nameWithholder, QUOTED_MATERIAL_RULE, SOURCE_METADATA_RULE, stripInlineCites, webSourcesFrom } from "../report-grounding.js";
+import { canonicalUrl, capPerDomain, domainCapFor } from "../research-retrieval.js";
 import { bad, upstreamUserId } from "./llm-gateway-kit.js";
 import { recordCompositeUsage } from "../composite-spend-guard.js";
 import { get13fHoldings, resolveManager } from "./edgar-kit.js";
 import { testSeamOn } from "../test-seams.js";
 import { notChargedHere } from "../not-charged.js";
 
-import { reportSynthModel, REPORT_SYNTH_MODELS } from "../report-synth-model.js";
+import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
+import { pushAll } from "../spread-safe.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
-const GROUND = "google/gemini-3.6-flash"; // grounded web search + read. gemini-3.6-flash since 2026-09-23 (2.5-flash expires upstream 2026-10-20); it reasons by default, so the search call passes reasoning:low - measured: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
+const GROUND = REPORT_GROUND_MODEL; // grounded web search + read (src/report-synth-model.js); it reasons by default, so the search call passes reasoning:low - measured on gemini-3.6-flash: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
 
 // synthMaxTokens carries at least 3.5 output tokens per target word
 // (scripts/test-report-synthesis.js): holdings tables and figures run near 3,
@@ -168,8 +170,13 @@ function makeFundHandlerInner(tierSlug) {
     const sources = [];
     if (latest.informationTableUrl) sources.push({ title: `13F-HR holdings filed ${latest.filedDate || "?"} (period ${latest.reportDate || "?"}) - SEC EDGAR`, url: latest.informationTableUrl, kind: "sec" });
     if (prior && prior.informationTableUrl) sources.push({ title: `Prior 13F-HR holdings filed ${prior.filedDate || "?"} (period ${prior.reportDate || "?"}) - SEC EDGAR`, url: prior.informationTableUrl, kind: "sec" });
-    const seen = new Set(sources.map((s) => s.url));
-    for (const r of webGood) for (const s of r.sources) if (s.url && !seen.has(s.url)) { seen.add(s.url); sources.push(s); }
+    // Web sources: one entry per page (canonicalUrl), and at most
+    // domainCapFor(40) per site ahead of the cut at 40 (the rest move behind,
+    // never dropped), so one site cannot fill the list.
+    const seen = new Set(sources.map((s) => canonicalUrl(s.url)));
+    const web = [];
+    for (const r of webGood) for (const s of r.sources) { const key = s.url ? canonicalUrl(s.url) : null; if (key && !seen.has(key)) { seen.add(key); web.push(s); } }
+    pushAll(sources, capPerDomain(web, domainCapFor(40)));
     const numbered = sources.slice(0, 40).map((s, i) => ({ n: i + 1, ...s }));
     const maxCite = numbered.length;
 
@@ -280,13 +287,13 @@ const OUT_EXAMPLE = {
 export const FUND_TOOLS = [
   {
     route: "POST /v1/fund", name: "Fund portfolio report (13F, grounded)", slug: "fund-report", category: "llm", price: FUND_TIERS["fund-report"].price,
-    description: "Hand over an institutional manager (a fund name like \"Berkshire Hathaway\", a ticker, or a SEC CIK) and get one cited report on what they hold and what they BOUGHT, ADDED, TRIMMED, and EXITED last quarter - diffed from their two most recent SEC 13F-HR filings, with a downloadable holdings + changes appendix. Data a chatbot can't reach (parsed live off SEC EDGAR). One payment, one report. USDC (x402/MPP) or card (Stripe). Not cached. Information, not investment advice.",
+    description: "Hand over an institutional manager (a fund name like \"Berkshire Hathaway\", a ticker, or a SEC CIK) and get one cited report on what they hold and what they BOUGHT, ADDED, TRIMMED, and EXITED last quarter: diffed from their two most recent SEC 13F-HR filings, with a downloadable holdings + changes appendix. Data a chatbot can't reach (parsed live off SEC EDGAR). One payment, one report. USDC (x402/MPP) or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["research", "13f", "fund", "institutional", "holdings", "sec", "edgar", "portfolio", "hedge-fund", "premium", "agent"],
     discovery: { bodyType: "json", input: { manager: "Berkshire Hathaway" }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
     handler: makeFundHandler("fund-report"),
   },
   {
-    route: "POST /v1/fund/max", name: "Fund portfolio report - MAX (deep)", slug: "fund-report-max", category: "llm", price: FUND_TIERS["fund-report-max"].price,
+    route: "POST /v1/fund/max", name: "Fund portfolio report: MAX (deep)", slug: "fund-report-max", category: "llm", price: FUND_TIERS["fund-report-max"].price,
     description: "The deep tier (model-backed): the full holdings table, wider quarter-over-quarter change analysis, more grounded web research, and a longer cited report on the manager's positioning. USDC or card (Stripe). Not cached. Information, not investment advice.",
     tags: ["research", "13f", "fund", "institutional", "holdings", "sec", "edgar", "portfolio", "hedge-fund", "premium", "agent"],
     discovery: { bodyType: "json", input: { manager: "Scion Asset Management" }, inputSchema: SCHEMA, output: { example: { ...OUT_EXAMPLE, meta: { ...OUT_EXAMPLE.meta, tier: "fund-report-max" } } } },

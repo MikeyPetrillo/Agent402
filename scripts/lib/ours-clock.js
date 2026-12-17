@@ -21,6 +21,7 @@
 import { readFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { PerformanceObserver, constants } from "node:perf_hooks";
+import { pauseLog } from "./collector-pauses.js";
 
 export const threadCpuMs = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const SCHEDSTAT = (() => { const p = `/proc/self/task/${process.pid}/schedstat`; try { return /^\d+ \d+ \d+/.test(readFileSync(p, "utf8")) ? p : null; } catch { return null; } })();
@@ -155,10 +156,8 @@ export async function watchTurns(fn) {
 export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
   let worst = 0, worstWall = 0, last = performance.now(), lastOurs = oursMs();
   const long = []; // [start, end, reading] of each gap of LONG_GAP_MS or more
-  const pauses = []; // [start, end] of each collector pause
   const LONG_GAP_MS = 5;
-  const observer = lessCollector ? new PerformanceObserver((list) => { for (const e of list.getEntries()) pauses.push([e.startTime, e.startTime + e.duration]); }) : null;
-  observer?.observe({ entryTypes: ["gc"] });
+  const pauses = lessCollector ? pauseLog() : null; // read once the meter stops (scripts/lib/collector-pauses.js)
   const iv = setInterval(() => {
     const now = performance.now(), c = oursMs();
     worstWall = Math.max(worstWall, now - last);
@@ -170,13 +169,11 @@ export function gapMeter(everyMs = 2, { lessCollector = false } = {}) {
   return {
     stop() {
       clearInterval(iv);
-      if (!observer) return { worst, worstWall };
-      for (const e of observer.takeRecords()) pauses.push([e.startTime, e.startTime + e.duration]);
-      observer.disconnect();
+      if (!pauses) return { worst, worstWall };
+      pauses.stop();
       let worstLessCollector = 0, collectorInWorst = 0;
       for (const [a, b, reading] of long) {
-        let inGap = 0;
-        for (const [p, q] of pauses) if (q > a && p < b) inGap += Math.min(b, q) - Math.max(a, p);
+        const inGap = pauses.pausedIn(a, b);
         const own = Math.max(0, reading - inGap);
         if (own > worstLessCollector) { worstLessCollector = own; collectorInWorst = inGap; }
       }

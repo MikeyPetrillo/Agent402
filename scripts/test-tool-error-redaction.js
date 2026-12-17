@@ -17,7 +17,7 @@
 //
 //   node scripts/test-tool-error-redaction.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { oursMs, leastOurs } from "./lib/ours-clock.js";
+import { oursMs, leastOurs, bound } from "./lib/ours-clock.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -159,7 +159,7 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   const basicPair = Buffer.from(`fk-${PATH_KEY}f:pw123`).toString("base64");
   ok(!r(`echo ${basicKey}`).includes(basicKey.slice(0, 12)), "a secret's base64 form as a Basic user is redacted");
   const pairOut = r(`echo ${basicPair}`);
-  ok(!pairOut.includes(basicPair.slice(0, 12)) && !pairOut.includes(basicPair.slice(-6)), "...with the rest of its base64 run");
+  ok(!pairOut.includes(basicPair.slice(0, 12)) && !pairOut.includes(basicPair.slice(-8)), "...with the rest of its base64 run");
   const other = Buffer.from("someone:" + ["other", "Canary", "Pw"].join("")).toString("base64");
   ok(r(`Authorization: Basic ${other}`) === "Authorization: Basic [redacted]", "a Basic token in the text loses its credentials whatever their source");
   ok(!r(`hash salt salt-${PATH_KEY}g`).includes(PATH_KEY), "a *_SALT value is redacted");
@@ -217,21 +217,89 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
   Object.assign(process.env, saved);
 }
 
+// --- 1a. a 5xx's fixed-text rule reads private IPv6, CGNAT and store URLs ------
+// A fault that names a unique-local or link-local IPv6 address (a private
+// network's own), a shared-address-space (CGNAT) address with its port, or a
+// data store's connection URL is answered as FAULT_TEXT; a public IPv6
+// address, an outside URL, an address just outside 100.64.0.0/10 and the
+// words alone are answered unchanged. Each pattern is timed on 100,000
+// characters of the shapes that would make it rescan, read whole.
+{
+  const { holdsInternalDetail, faultAnswerText, redactSecrets: r, FAULT_TEXT } = await import("../src/tools/redact.js");
+  for (const [text, why] of [
+    ["connect ECONNREFUSED fd12:3456:789a:1::5:6379", "a unique-local IPv6 address with its port"],
+    ["connect ETIMEDOUT [fd7a:115c:a1e0::1]:5432", "a bracketed unique-local IPv6 address"],
+    ["connect EHOSTUNREACH fc00::2", "an fc00::/8 address"],
+    ["connect ECONNREFUSED fe80::1%eth0:6379", "a link-local IPv6 address"],
+    ["connect ECONNREFUSED FEC0::7:443", "a site-local IPv6 address, upper case"],
+    ["connect ECONNREFUSED 100.64.0.7:5432", "a CGNAT address at the start of the range"],
+    ["read ECONNRESET 100.127.255.254:6379", "a CGNAT address at the end of the range"],
+    ["Reached the max retries per request limit (redis://default:hunter2@cache:6379)", "a redis:// URL"],
+    ["Connection is closed. rediss://cache.example.net:6380", "a rediss:// URL"],
+    ["password authentication failed: postgres://app@db:5432/app", "a postgres:// URL"],
+    ["could not connect to postgresql://db.example.net/app", "a postgresql:// URL"],
+    ["MongoServerSelectionError: mongodb://10.1.2.3:27017", "a mongodb:// URL"],
+    ["querySrv ENOTFOUND mongodb+srv://u:pw@cluster0.example.net", "a mongodb+srv:// URL"],
+    ["amqp://guest:guest@queue:5672 refused", "an amqp:// URL"],
+  ]) ok(holdsInternalDetail(text) && faultAnswerText(text) === FAULT_TEXT, `a 5xx answers the fixed text for ${why}`);
+  for (const [text, why] of [
+    ["upstream 2001:4860:4860::8888 answered 503", "a public IPv6 address"],
+    ["upstream [2606:4700::6810:84e5]:443 answered 502", "a bracketed public IPv6 address"],
+    ["upstream answered 503 for https://api.example.test/v1/items/7?x=1", "a public URL"],
+    ["upstream 100.63.255.1:80 answered 503", "the address below 100.64.0.0/10"],
+    ["upstream 100.128.0.1:443 answered 503", "the address above 100.64.0.0/10"],
+    ["upstream 100.64.0.7 answered 503", "a CGNAT address with no port"],
+    ["fcfs: first come, first served; the fd12 handle; coffee:cafe:1", "words and hex that are not an address"],
+    ["the redis cache and the postgres store are busy; see https://redis.io/docs", "the stores' names and a public docs URL"],
+  ]) ok(!holdsInternalDetail(text) && faultAnswerText(text) === text, `control: a 5xx answers unchanged ${why}`);
+  // A connection URL's userinfo is a credential wherever it is answered (a
+  // 4xx text is not held to the fixed-text rule): redactSecrets takes it.
+  for (const url of ["postgres://app:hunter2pw@db.example.net:5432/app", "redis://:s3cr3tpass@cache:6379", "rediss://default:s3cr3tpass@cache:6380", "mongodb+srv://u:pAsSw0rd99@cluster0.example.net", "postgresql://app:hunter2pw@db/app"]) {
+    const out = r(`connect failed: ${url}`);
+    ok(out.includes(":[redacted]@") && !/hunter2pw|s3cr3tpass|pAsSw0rd99/.test(out), `redactSecrets takes the password of ${url.split(":")[0]}:// userinfo`);
+  }
+  ok(r("https://api.example.test/v1/items") === "https://api.example.test/v1/items", "control: a public URL with no userinfo passes redactSecrets unchanged");
+  // Linear on 100,000 characters of each shape, read whole by the patterns.
+  const N = 100_000;
+  const shapes = {
+    ula: "fd12:".repeat(N / 5), ulaRun: "fd12:a".repeat(N / 6) + "!", hexColons: "f".repeat(N) + ":", colons: ":".repeat(N),
+    linkLocal: "fe80:".repeat(N / 5), letters: "fcfd".repeat(N / 4), scheme: "redis:/".repeat(N / 7), schemes: "postgresql:".repeat(N / 11),
+    hexGroups: "ab:".repeat(N / 3) + "!", srv: "mongodb+".repeat(N / 8), cgnat: "100.64.".repeat(N / 7), cgnatPort: "100.64.1.1:".repeat(N / 11) + "x", digits: "100.".repeat(N / 4),
+  };
+  const LIMIT = bound(40, 2);
+  let worst = { ms: 0, name: "" };
+  for (const [name, shape] of Object.entries(shapes)) {
+    const { ms } = leastOurs(() => holdsInternalDetail(shape), { enough: LIMIT.ms / 4 });
+    if (ms > worst.ms) worst = { ms, name };
+  }
+  ok(worst.ms <= LIMIT.ms, `the new patterns hold no turn past the bound on 100,000-character inputs (worst ${worst.ms.toFixed(1)} ms on ${worst.name}; ${LIMIT.note})`);
+  // The control for the timer: a nested-quantifier form of the IPv6 rule
+  // (a run of groups before the closing literal) is over the bound on a
+  // 15,000-character prefix of the hex-group shape (the whole one would take
+  // seconds), so the timer reads a pattern that rescans.
+  const nested = /(?:[0-9a-f]{1,4}:)+fd12::\d/i;
+  const control = leastOurs(() => nested.test(shapes.hexGroups.slice(0, 15_000)), { attempts: 1 });
+  ok(control.ms > LIMIT.ms, `the control: a nested-quantifier IPv6 pattern is over the bound on a prefix of the same text (${control.ms.toFixed(1)} ms)`);
+}
+
 // --- 1b. every other buyer-facing error responder scrubs too -------------------
 // The discovery routes (/api/find, /api/route) cannot be made to throw from
 // outside, so their catch is read from source, with the wish and memory ones.
 {
   const { readFileSync } = await import("node:fs");
   const server = serverSource();
-  const discovery = server.slice(server.indexOf("async function serveCachedDiscovery("), server.indexOf("async function serveCachedDiscovery(") + 8000);
-  ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message");
+  // The whole function, to its closing brace at the start of a line, so the
+  // check reads its catch however long the body above it grows.
+  const discoveryAt = server.indexOf("async function serveCachedDiscovery(");
+  const discovery = server.slice(discoveryAt, server.indexOf("\n}\n", discoveryAt) + 3);
+  ok(/const errorMessage = redactSecrets\(err\?\.message\);\s+logToolError\(analyticsSlug, status, errorMessage[^;]*;\s+res\.status\(status\)\.json\(\{ error: status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage \}\)/.test(discovery), "the discovery catch answers and logs the scrubbed message (a 5xx through faultAnswerText)");
   const send = server.slice(server.indexOf("function sendToolError("), server.indexOf("function sendToolError(") + 1500);
-  ok(/const errorMessage = redactSecrets\(err\?\.message\)/.test(send) && /error: errorMessage \|\| "request failed"/.test(send) && !/err\?\.message \|\| "request failed"/.test(send), "sendToolError answers the scrubbed message");
+  ok(/const errorMessage = redactSecrets\(err\?\.message\)/.test(send) && /error: \(status >= 500 \? faultAnswerText\(errorMessage\) : errorMessage\) \|\| "request failed"/.test(send) && !/err\?\.message \|\| "request failed"/.test(send), "sendToolError answers the scrubbed message");
   const wish = server.slice(server.indexOf('app.post("/api/wish"'), server.indexOf('app.post("/api/wish"') + 600);
   ok(/json\(\{ error: redactSecrets\(err\?\.message\) \}\)/.test(wish), "/api/wish answers the scrubbed message");
   const mem = server.slice(server.indexOf("const memHandler = "), server.indexOf("const memHandler = ") + 2500);
   // The answer may carry the stable errorCode beside the scrubbed message (src/stable-error-code.js).
-  ok(/json\(\{ error: redactSecrets\(err\?\.message\)(?:, \.\.\.errorCodeField\(status\))? \}\)/.test(mem) && !/error: err\?\.message/.test(mem), "the memory routes answer the scrubbed message");
+  ok(/const message = redactSecrets\(err\?\.message\);\s+res\.status\(status\)\.json\(\{ error: status >= 500 \? faultAnswerText\(message\) : message(?:, \.\.\.errorCodeField\(status\))? \}\)/.test(mem) && !/error: err\?\.message/.test(mem), "the memory routes answer the scrubbed message (a 5xx through faultAnswerText)");
   // No route block answers or logs a thrown message raw: inside every app
   // route (literal paths, paths held in a named constant and the catalog binder's app[method](path, ...)), a
   // line that builds a json/send answer, a problem body, an error/detail/message field or a
@@ -390,6 +458,40 @@ try {
   const at = server.indexOf("function logToolError(");
   const fn = server.slice(at, at + 4000);
   ok(/console\.error\(`\[tool-error\][^`]*msg=\$\{stripControlChars\(message/.test(fn), "logToolError prints the message through stripControlChars");
+}
+
+// A skill pack's failed step answers its 5xx as the step's own route does
+// (src/tools/skill-runner.js stepErrorText, src/tool-error-fields.js
+// packFailureOf): the fixed text when it holds internal detail. Controls: the
+// same words at 4xx, and an upstream's relayed 5xx reason, are kept as said.
+{
+  const { __test: runner } = await import("../src/tools/skill-runner.js");
+  const { ALL_SKILL_PACKS } = await import("../src/skills.js");
+  const { toolErrorFields } = await import("../src/tool-error-fields.js");
+  const { FAULT_TEXT } = await import("../src/tools/redact.js");
+  const packIndex = new Map(ALL_SKILL_PACKS.map((p) => [p.slug, p]));
+  const FAULT = `connect ECONNREFUSED ${["state-db", "railway", "internal"].join(".")}:5432 in SELECT payer FROM sales\n    at digest (/app/node_modules/x/index.js:10:3)`;
+  const RELAYED = "the source answered HTTP 503; retry in a minute";
+  const throwing = (statusCode, message) => async () => { throw Object.assign(new Error(message), { statusCode }); };
+  const okH = async () => ({ ok: true });
+  const part = await runner.runPack("launch-pack", { url: "https://shop.example-launch.com/" }, { packIndex, catalog: {}, inlineHandlers: {
+    "launch-check": throwing(500, FAULT), "page-speed": throwing(400, FAULT), meta: throwing(502, RELAYED), "http-headers": okH } });
+  const stepOf = (slug) => part.steps.find((x) => x.slug === slug);
+  ok(stepOf("launch-check")?.error === FAULT_TEXT && stepOf("launch-check")?.statusCode === 500, "a partial answer's 5xx step holding internal detail reads the fixed text, its status kept");
+  ok(stepOf("page-speed")?.error === FAULT && stepOf("page-speed")?.statusCode === 400, "control: a 4xx step with the same words is answered as the tool said it");
+  ok(stepOf("meta")?.error === RELAYED && stepOf("meta")?.statusCode === 502, "control: an upstream's relayed 5xx reason is kept");
+  let err = null;
+  try {
+    await runner.runPack("launch-pack", { url: "https://shop.example-launch2.com/" }, { packIndex, catalog: {}, inlineHandlers: {
+      "launch-check": throwing(500, FAULT), "page-speed": throwing(502, RELAYED), meta: throwing(502, RELAYED), "http-headers": throwing(503, FAULT) } });
+  } catch (e) { err = e; }
+  const fs = toolErrorFields(err || {}).failedSteps || [];
+  ok(err?.statusCode === 502 && !/node_modules|SELECT|\.internal|\/app\//.test(err.message) && err.message.includes(RELAYED), "the all-steps-failed message carries no 5xx step's internal detail and keeps the relayed reason");
+  ok(fs.find((x) => x.slug === "launch-check")?.error === FAULT_TEXT && fs.find((x) => x.slug === "http-headers")?.error === FAULT_TEXT && fs.find((x) => x.slug === "meta")?.error === RELAYED,
+    "failedSteps carry the fixed text for a 5xx step's internal detail and the relayed reason as said");
+  // packFailureOf on its own, for a failedSteps list it did not build.
+  const own = toolErrorFields(Object.assign(new Error("x"), { statusCode: 502, pack: "launch-pack", failedSteps: [{ slug: "meta", statusCode: 500, error: FAULT }, { slug: "page-speed", statusCode: 422, error: FAULT }] })).failedSteps || [];
+  ok(own[0]?.error === FAULT_TEXT && own[1]?.error === FAULT.slice(0, 400), "packFailureOf answers a 5xx step's internal detail as the fixed text and keeps a 4xx step's words (control)");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

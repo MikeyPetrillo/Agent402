@@ -38,7 +38,10 @@ export const PAGE_BUDGETS = {
   "/": 80,
   "/101": 70,
   "/tools/uuid": 60,
-  "/tools": 64,
+  // 64 until the shell gained the keyboard search and WebMCP page-tool
+  // scripts on every page, and a larger site-chrome.js and shell stylesheet
+  // (about 14 KB gzip together); the catalog list itself did not grow.
+  "/tools": 76,
   "/proof": 60,
   "/scorecard": 60,
   "/leaderboard": 64,

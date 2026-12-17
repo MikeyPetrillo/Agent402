@@ -17,9 +17,9 @@ import { randomBytes } from "node:crypto";
 import { chmod } from "node:fs/promises";
 import { load } from "js-yaml";
 import {
-  KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
+  KEEPALIVE_CEILING_USD, usdMicros, exemptKind, fromInputOf, buyMicros, buyPriceUsd, aboveCeilingRoutes, passMicros, spendCapVerdict, routeCountVerdict,
   priceSnapshot, changedPriceRoutes, burnerLowWaterUsd, PRICE_CHANGE_MAX_ROUTES,
-  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
+  PRESENCE_MAX_SPEND_USD, PRESENCE_ABOVE_CEILING_MAX_SPEND_USD, REPEAT_USE_RUN_MAX_USD, BUYER_JOURNEY_RUN_MAX_USD, CLEANUP_BUYS, DECIDE_EXECUTE_CLEANUP_SLUGS,
 } from "./lib/keepalive-plan.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
@@ -27,7 +27,7 @@ import { EXECUTE_FROM_INPUT } from "../src/tools/decide-kit.js";
 import { LASTING_EFFECT_SLUG_LIST } from "../src/lasting-effect-slugs.js";
 import { LASTING_EFFECT_SLUG_LIST as SERVER_LASTING, defHasLastingEffect } from "../src/hangup-forgiveness.js";
 import { signedSpendBudget } from "./refresh-bazaar.js";
-import { run, presenceCheckMicros, mcpPassRoutes, repeatUseCheckMicros } from "./keepalive-plan.js";
+import { run, presenceCheckMicros, mcpPassRoutes, repeatUseCheckMicros, buyerJourneyMicros } from "./keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -75,6 +75,26 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(KEEPALIVE_CEILING_USD === 0.1 && usdMicros("$0.10") === 100_000 && usdMicros("free") === 0 && usdMicros(0.101) === 101_000, "prices read as integer micro-USD");
   const weekly = load(read(".github/workflows/bazaar-keepalive.yml"));
   ok(weekly.on.workflow_dispatch.inputs.max_price_usd.default === String(KEEPALIVE_CEILING_USD.toFixed(2)), `the tail starts where the weekly pass's ceiling ends (${weekly.on.workflow_dispatch.inputs.max_price_usd.default})`);
+}
+
+// --- the upto guard's Base reads use a permitted RPC, never viem's default --
+{
+  const src = read("scripts/refresh-bazaar.js");
+  ok(/export const BASE_READ_RPC_DEFAULT = PUBLICNODE_RPCS\.base;/.test(src) && /http\(process\.env\.BASE_RPC_URL \|\| BASE_READ_RPC_DEFAULT, /.test(src) && !/http\(process\.env\.BASE_RPC_URL \|\| undefined/.test(src), "the Permit2 allowance and nonce reads default to PublicNode's Base endpoint, never the chain's rate-limited default");
+}
+
+// --- the buy price: list, or a published fromInput quote above it ---------
+{
+  const tts = row("tts", "$0.005", { quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.006, quoteRange: { minUsd: 0.005, maxUsd: 0.12 } });
+  ok(buyMicros(tts) === 6000 && buyPriceUsd(tts) === 0.006 && exemptKind(tts) === null, "a fromInput published with its own quote above list is bought at that quote");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: undefined }) === 5000, "control: with no published quote the buy price is the list price");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: 0.5 }) === 5000, "a published quote above the row's ceiling is not read: the list price stands");
+  ok(buyMicros({ ...tts, quoteRange: undefined }) === 5000, "a published quote with no ceiling on the row is not read");
+  ok(buyMicros({ ...tts, fromInputQuoteUsd: 0.004 }) === 5000, "a published quote under list never lowers the buy price");
+  ok(buyMicros({ ...tts, fromInput: undefined }) === 5000, "a quote with no fromInput is not read");
+  ok(buyMicros(row("x", "$0.20")) === 200000, "a fixed-price route's buy price is its list price");
+  const hd = row("tts-hd", "$0.110", { quoted: true, fromInput: { text: "Hi" }, fromInputQuoteUsd: 0.111, quoteRange: { minUsd: 0.11, maxUsd: 0.24 } });
+  ok(aboveCeilingRoutes({ endpoints: [hd] }).map((r) => r.micros).join() === "111000", "the tail pass sizes a route by its buy price");
 }
 
 // --- a quoted route with a fromInput is bought; one without is not ----------
@@ -216,18 +236,24 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   // PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD before the margin.
   const tailOnly = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6);
   ok(tailOnly === 8, `control: the tail pass alone gives the mark of before (${tailOnly})`);
-  const want = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + REPEAT_USE_RUN_MAX_USD);
+  const want = burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + REPEAT_USE_RUN_MAX_USD + BUYER_JOURNEY_RUN_MAX_USD);
   const got = await lw({ FLOOR_USD: "2" });
   ok(got === String(want) && want > tailOnly, `the CLI prints the mark alone: the tail pass plus one presence check's and one repeat-use check's most at the default caps (${got}, want ${want})`);
-  ok(await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_MAX_USD: "", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "", BAZAAR_PRESENCE_MCP_MAX_USD: "", REPEAT_USE_CHECK_MAX_USD: "" }) === String(want), "empty repo variables read as the checks' defaults");
+  ok(await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_MAX_USD: "", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "", BAZAAR_PRESENCE_MCP_MAX_USD: "", REPEAT_USE_CHECK_MAX_USD: "", BUYER_JOURNEY_MAX_USD: "" }) === String(want), "empty repo variables read as the checks' defaults");
   const raised = await lw({ FLOOR_USD: "2", BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD: "20" });
-  ok(Number(raised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + 20 + REPEAT_USE_RUN_MAX_USD), `a raised cap above the ceiling raises the mark (${raised})`);
+  ok(Number(raised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + 20 + REPEAT_USE_RUN_MAX_USD + BUYER_JOURNEY_RUN_MAX_USD), `a raised cap above the ceiling raises the mark (${raised})`);
   // The daily repeat-use check buys with the same burner under its run cap.
   ok(repeatUseCheckMicros({}) === usdMicros(REPEAT_USE_RUN_MAX_USD) && repeatUseCheckMicros({ runCapUsd: "3" }) === 3_000_000, "the repeat-use check counts its run cap, the default when unset");
   const { RUN_MAX_USD_DEFAULT } = await import("./repeat-use-check.js");
   ok(RUN_MAX_USD_DEFAULT === REPEAT_USE_RUN_MAX_USD, "the repeat-use check's run cap default is the one low-water counts");
   const repeatRaised = await lw({ FLOOR_USD: "2", REPEAT_USE_CHECK_MAX_USD: "12" });
-  ok(Number(repeatRaised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + 12) && Number(repeatRaised) > Number(got), `a raised repeat-use run cap raises the mark (${repeatRaised})`);
+  ok(Number(repeatRaised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + 12 + BUYER_JOURNEY_RUN_MAX_USD) && Number(repeatRaised) > Number(got), `a raised repeat-use run cap raises the mark (${repeatRaised})`);
+  // The weekly buyer-journey check buys with the same burner under its run cap.
+  ok(buyerJourneyMicros({}) === usdMicros(BUYER_JOURNEY_RUN_MAX_USD) && buyerJourneyMicros({ runCapUsd: "4" }) === 4_000_000, "the buyer-journey check counts its run cap, the default when unset");
+  const { RUN_MAX_USD_DEFAULT: JOURNEY_DEFAULT } = await import("./buyer-journey.js");
+  ok(JOURNEY_DEFAULT === BUYER_JOURNEY_RUN_MAX_USD, "the buyer-journey check's run cap default is the one low-water counts");
+  const journeyRaised = await lw({ FLOOR_USD: "2", BUYER_JOURNEY_MAX_USD: "7" });
+  ok(Number(journeyRaised) === burnerLowWaterUsd(passMicros(aboveCeilingRoutes(CATALOG)) / 1e6 + PRESENCE_MAX_SPEND_USD + PRESENCE_ABOVE_CEILING_MAX_SPEND_USD + REPEAT_USE_RUN_MAX_USD + 7) && Number(journeyRaised) > Number(got), `a raised buyer-journey run cap raises the mark (${journeyRaised})`);
   // The MCP listing buy: at most the live listings' list prices together, less under a lower cap.
   const withMcp = [...CATALOG, row("pdf-to-markdown", "$0.02"), row("weather-current", "$0.003")];
   const pool = passMicros(mcpPassRoutes(withMcp));
@@ -235,6 +261,16 @@ const DOLLAR_FIGURE = /\$\s?\d/;
   ok(presenceCheckMicros(withMcp, {}) === usdMicros(PRESENCE_MAX_SPEND_USD) + usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) + pool, "unset, the MCP buy counts its listings' list prices together");
   ok(presenceCheckMicros(withMcp, { mcpCapUsd: "0.01" }) - presenceCheckMicros(withMcp, { mcpCapUsd: "0" }) === 10_000 && presenceCheckMicros(withMcp, { mcpCapUsd: "5" }) === presenceCheckMicros(withMcp, {}), "a set MCP cap counts itself, never more than the listings");
   ok(presenceCheckMicros(withMcp, { routeCapUsd: "1", aboveCapUsd: "4" }) === 1_000_000 + 4_000_000 + pool, "each cap counts as given");
+}
+
+// --- the presence check's split: a tier with its cleanup rule goes above the ceiling ---
+{
+  const split = aboveCeilingRoutes({ endpoints: CATALOG }, { withCleanup: true }).map((r) => r.slug);
+  ok(JSON.stringify(split) === JSON.stringify(["just-over", "decide-execute", "route-execute-max", "report", "pack", "route-execute-pro"]), `the presence check buys max and pro (and decide-execute, its rule) in the buy above the ceiling (${split.join(", ")})`);
+  ok(!["seller-payability", "flight-search", "attest", "memory-write", "flagged-buyer", "flagged-spender", "quoted-one", "model-one"].some((x) => split.includes(x)), "control: no exempt route without a cleanup rule joins it");
+  ok(!aboveCeilingRoutes({ endpoints: CATALOG }).some((r) => /^route-execute/.test(r.slug)), "the tail pass and the low-water mark still read the list without the tiers (the tail pass never buys them)");
+  ok(presenceCheckMicros(CATALOG, {}) === usdMicros(PRESENCE_MAX_SPEND_USD) + usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) && usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD) === 3_300_000, "the low-water mark counts one presence check at the raised cap above the ceiling");
+  ok(spendCapVerdict([{ micros: usdMicros("$3.30") }], PRESENCE_ABOVE_CEILING_MAX_SPEND_USD).ok && !spendCapVerdict([{ micros: usdMicros("$3.30") }], 3).ok, "route-execute-pro alone fits the default cap; the old one refused it");
 }
 
 // --- the caller path: refresh-bazaar buys exactly the plan, under the cap ----
@@ -449,6 +485,10 @@ async function signedPass({ routes, cap, maxPrice = "2", allowance = (1n << 256n
     const repeatBuy = Object.values(repeatWf.jobs || {}).flatMap((j) => j.steps || []).find((st) => /repeat-use-check\.js/.test(String(st.run || ""))) || {};
     ok(burnerStep.env?.REPEAT_USE_CHECK_MAX_USD === "${{ vars.REPEAT_USE_CHECK_MAX_USD }}" && repeatBuy.env?.REPEAT_USE_CHECK_MAX_USD === "${{ vars.REPEAT_USE_CHECK_MAX_USD }}",
       "the burner alarm hands low-water the repeat-use check's run cap variable, the one the check itself reads");
+    const journeyWf = load(read(".github/workflows/buyer-journey.yml"));
+    const journeyBuy = Object.values(journeyWf.jobs || {}).flatMap((j) => j.steps || []).find((st) => /^node scripts\/buyer-journey\.js$/m.test(String(st.run || ""))) || {};
+    ok(burnerStep.env?.BUYER_JOURNEY_MAX_USD === "${{ vars.BUYER_JOURNEY_MAX_USD }}" && journeyBuy.env?.BUYER_JOURNEY_MAX_USD === "${{ vars.BUYER_JOURNEY_MAX_USD }}",
+      "the burner alarm hands low-water the buyer-journey check's run cap variable, the one the check itself reads");
   }
   const claude = read("CLAUDE.md");
   ok(/`BAZAAR_PRICE_CHANGE_MAX_USD`/.test(claude) && /`BAZAAR_PRICE_CHANGE_MAX_ROUTES`[^\n]*default 100/.test(claude) && /`CANARY_BURNER_LOW_USD`[^\n]*floor/.test(claude), "CLAUDE.md documents both repo variables");
@@ -493,6 +533,244 @@ echo "$1 $2 $3" >> "$GH_LOG"
   ok(d.status === 0 && d.calls.length === 0 && /stand-in mark/.test(d.out), `an unreadable catalog (the floor stands in) never closes an open LOW issue (${d.calls.join(" | ")})`);
   const e = runHb({ open: true, balance: 30 });
   ok(e.status === 0 && e.calls.length === 1 && /^issue close 5/.test(e.calls[0]), `above the derived mark the open issue closes (${e.calls.join(" | ")})`);
+}
+
+// --- cleanup buys of the memory writers, feedback and two route-execute tiers --
+// Pure rules first: every request that could leave a key, a grant, a counted
+// verdict or an outside payment is refused before anything is signed.
+{
+  const { CLEANUP_STEPS, CLEANUP_SEQUENCES, cleanupContext, cleanupSequenceOf, sequenceMicros, planMicros, MEMORY_CLEANUP_SLUGS, ROUTE_EXECUTE_CLEANUP_TIERS, ROUTE_EXECUTE_KEEPALIVE_BODY,
+    KEEPALIVE_MEMORY_KEY, KEEPALIVE_MEMORY_TEXT, KEEPALIVE_GRANTEE, KEEPALIVE_GRANT_TTL_SECONDS } = await import("./lib/keepalive-plan.js");
+  const { collapseSequences, explicitSelection, sweepExemption } = await import("./refresh-bazaar.js");
+  const NINE = [...MEMORY_CLEANUP_SLUGS, "feedback", ...ROUTE_EXECUTE_CLEANUP_TIERS];
+  ok(NINE.length === 11 && NINE.every((s) => LASTING_EFFECT_SLUG_LIST.includes(s) && CLEANUP_BUYS[s]), `the eleven routes are lasting-effect routes with a cleanup rule (${NINE.join(", ")})`);
+  ok(ROUTE_EXECUTE_CLEANUP_TIERS.join() === "route-execute-plus,route-execute-mid,route-execute-max,route-execute-pro", "every route-execute tier but the base one (the paid canary buys it) has the cleanup rule");
+  ok(NINE.every((s) => sweepExemption(row(s, "$0.001")) === null), "MODE sweep keeps every one of them, held to its rule");
+  ok(["route-execute", "memory-write", "attest"].every((s) => !CLEANUP_BUYS[s] && sweepExemption(row(s, "$0.001")) !== null), "the base route-execute tier, memory-write and attest stay exempt");
+  ok(MEMORY_CLEANUP_SLUGS.every((s) => cleanupSequenceOf(s)?.name === "memory") && cleanupSequenceOf("feedback")?.name === "feedback" && !cleanupSequenceOf("route-execute-plus"), "the memory writers and feedback are bought through a sequence, the tiers alone");
+  ok(Object.values(CLEANUP_BUYS).filter((r) => r.sequence).every((r) => r.requestClean({}) === false && r.requestClean(null) === false), "a sequence route is never sent alone: its own request rule passes nothing");
+
+  const P = "0x" + "ab".repeat(20);
+  const ctx = () => cleanupContext(P);
+  const rc = (name, req, c = ctx()) => CLEANUP_STEPS[name].requestClean(req, c);
+  // Each built request passes its own rule.
+  const c1 = ctx(); c1.count = 3; c1.docIds.add("d1"); c1.subjectTx = "0x" + "1".repeat(64); c1.subjectSlug = "memory-read";
+  const built = { "memory-incr": [], "memory-cas": [], "memory-remember": [], "memory-forget": ["d1"], "memory-grant": [], "memory-revoke": [], "memory-read-list": [], "memory-read-key": [], "memory-grants": [], "memory-recall": [], feedback: [] };
+  ok(Object.entries(built).every(([n, a]) => { const r = CLEANUP_STEPS[n].request(c1, ...a); return r && CLEANUP_STEPS[n].requestClean(r, c1); }), "every step's own request passes its rule");
+  // Refused: a key elsewhere or in another namespace, a write that stays, a grant to anyone else or for longer.
+  const refusedMem = [
+    ["memory-incr", { body: { key: "other", by: 1 } }, "another key"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1, owner: "0x" + "cd".repeat(20) } }, "another wallet's namespace (owner)"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1, requestId: "r1" } }, "a requestId (kept a day)"],
+    ["memory-incr", { body: { key: KEEPALIVE_MEMORY_KEY, by: 1 }, query: { owner: "0x" + "cd".repeat(20) } }, "an owner in the query"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: 3, value: "x" } }, "a cas that writes a value"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: null, value: "x", ttlSeconds: 30 } }, "a lock acquire (the published example)"],
+    ["memory-cas", { body: { key: KEEPALIVE_MEMORY_KEY, expected: null } }, "a cas at no value"],
+    ["memory-remember", { body: { text: "something else", meta: { keepalive: true } } }, "other text"],
+    ["memory-remember", { body: { text: KEEPALIVE_MEMORY_TEXT, meta: { keepalive: true }, owner: "0x" + "cd".repeat(20) } }, "remember into another namespace"],
+    ["memory-forget", { body: { id: "not-ours" } }, "forget of a document this run did not store or find"],
+    ["memory-grant", { body: { grantee: "0x" + "cd".repeat(20), mode: "read", ttlSeconds: KEEPALIVE_GRANT_TTL_SECONDS } }, "a grant to anyone but the throwaway"],
+    ["memory-grant", { body: { grantee: KEEPALIVE_GRANTEE, mode: "readwrite", ttlSeconds: KEEPALIVE_GRANT_TTL_SECONDS } }, "a readwrite grant"],
+    ["memory-grant", { body: { grantee: KEEPALIVE_GRANTEE, mode: "read" } }, "a grant with no expiry"],
+    ["memory-revoke", { body: { grantee: "0x" + "cd".repeat(20) } }, "a revoke of another grantee"],
+    ["memory-read-list", { query: { owner: "0x" + "cd".repeat(20) } }, "a read of another namespace"],
+    ["memory-read-key", { query: { key: "other" } }, "a read of another key"],
+  ];
+  for (const [n, req, why] of refusedMem) ok(!rc(n, req), `refused before signing: ${n} with ${why}`);
+  const cf = ctx(); cf.subjectTx = "0x" + "1".repeat(64);
+  for (const [body, why] of [[{ tx: cf.subjectTx, verdict: "bad", reason: "it returned nothing at all" }, "a bad verdict"], [{ tx: cf.subjectTx, verdict: "good", reason: "fine" }, "a reason"], [{ tx: "0x" + "2".repeat(64), verdict: "good" }, "a transaction this run did not pay"]]) {
+    ok(!rc("feedback", { body }, cf), `refused before signing: feedback with ${why}`);
+  }
+  const reRule = CLEANUP_BUYS["route-execute-plus"];
+  ok(ROUTE_EXECUTE_CLEANUP_TIERS.every((s) => CLEANUP_BUYS[s] === reRule) && reRule.requestClean(JSON.parse(JSON.stringify(ROUTE_EXECUTE_KEEPALIVE_BODY))) && DECIDE_EXECUTE_CLEANUP_SLUGS.includes(ROUTE_EXECUTE_KEEPALIVE_BODY.slug), "the tiers' body names one of our own pure-CPU tools by slug");
+  for (const [body, why] of [
+    [{ ...ROUTE_EXECUTE_KEEPALIVE_BODY, include: "external" }, "include external"],
+    [{ task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }, "the published external example"],
+    [{ slug: "markdown-to-html", params: {}, target: "https://seller.example/x" }, "a target"],
+    [{ slug: "markdown-to-html", params: {}, maxUsd: 0.04 }, "a maxUsd"],
+    [{ task: "convert markdown", params: {} }, "a task (ranked, may resolve anywhere)"],
+    [{ slug: "dns", params: { name: "example.com" } }, "a tool that reaches the network"],
+  ]) ok(!reRule.requestClean(body), `route-execute tier refused before signing: ${why}`);
+  const good = { receipt: { slug: "markdown-to-html", seller: "internal", resolvedBy: "slug" }, result: { html: "<h1>x</h1>" } };
+  ok(reRule.answerClean(good), "an internal run of the listed tool is clean");
+  for (const [a, why] of [[{ ...good, receipt: { ...good.receipt, seller: "https://seller.example" } }, "an outside seller"], [{ ...good, receipt: { ...good.receipt, external: true } }, "external"], [{ ...good, receipt: { ...good.receipt, settleTx: "0x1" } }, "a settlement to a seller"], [{ ...good, purchaseReceipt: {} }, "a purchase receipt"]]) {
+    ok(!reRule.answerClean(a), `route-execute answer refused: ${why}`);
+  }
+  // Answers must name the paying wallet as the namespace they acted on.
+  const cx = ctx();
+  ok(CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: P }, cx) && !CLEANUP_STEPS["memory-incr"].answerClean({ key: KEEPALIVE_MEMORY_KEY, value: 1, owner: "0x" + "cd".repeat(20) }, cx), "a write that answers for another namespace fails its step");
+
+  // Sizing: the planned spend of a sequence, the collapse, the explicit list.
+  const prices = { "memory-incr": "$0.001", "memory-cas": "$0.001", "memory-remember": "$0.003", "memory-forget": "$0.001", "memory-grant": "$0.002", "memory-revoke": "$0.001", "memory-read": "$0.001", "memory-grants": "$0.001", "memory-recall": "$0.002", feedback: "$0.001", "route-execute-plus": "$0.05", "route-execute-mid": "$0.12", "route-execute-max": "$0.55", "route-execute-pro": "$3.30" };
+  const cat = Object.entries(prices).map(([s, p]) => ({ ...row(s, p), priceUsd: Number(p.slice(1)) }));
+  const micros = (s) => usdMicros(prices[s]);
+  const memMicros = sequenceMicros(CLEANUP_SEQUENCES.memory, micros);
+  ok(memMicros === CLEANUP_SEQUENCES.memory.plannedSteps.reduce((t, n) => t + micros(CLEANUP_STEPS[n].slug), 0) && memMicros > micros("memory-remember"), `the memory sequence is sized by every step it may pay, leftover removal included (${CLEANUP_SEQUENCES.memory.plannedSteps.length} steps)`);
+  ok(sequenceMicros(CLEANUP_SEQUENCES.memory, (s) => (s === "memory-recall" ? 0 : micros(s))) === null, "a step with no readable price leaves the sequence unpriced");
+  ok(planMicros(cat[0], cat) === memMicros && planMicros(cat.find((r) => r.slug === "feedback"), cat) === micros("memory-read") + micros("feedback") && planMicros(cat.find((r) => r.slug === "route-execute-mid"), cat) === micros("route-execute-mid"), "the presence check sizes a sequence route by its sequence, a tier by its price");
+  const col = collapseSequences(cat.filter((r) => NINE.includes(r.slug)), cat);
+  const lead = col.find((r) => r.sequence === "memory");
+  ok(col.length === 6 && lead.slug === "memory-incr" && lead.covers.length === 5 && Math.round(lead.priceUsd * 1e6) === memMicros && col.filter((r) => r.sequence).length === 2, `the eleven collapse to six buys: one memory run covering six routes, one feedback run, four tiers (${col.map((r) => r.slug).join(", ")})`);
+  ok(collapseSequences([cat[0]], cat.filter((r) => r.slug !== "memory-recall"))[0].priceUsd === Infinity, "a sequence whose step is unpriced is sized at Infinity, which no cap admits");
+  const ex = explicitSelection(cat, [...NINE, "memory-incr"]);
+  ok(ex.refused.length === 0 && ex.routes.length === 11, "MODE=slugs takes the eleven, each once");
+  const bad = explicitSelection([...cat, row("route-execute", "$0.01"), row("attest", "$0.01")], ["memory-incr", "route-execute", "attest", "no-such"]);
+  ok(bad.refused.length === 3 && /route-execute: route-execute/.test(bad.refused.join()) && /attest: lasting-effect/.test(bad.refused.join()) && /no-such: not in the catalog/.test(bad.refused.join()), `MODE=slugs refuses a slug with no cleanup rule or not in the catalog (${bad.refused.join(" | ")})`);
+  const rb = read("scripts/refresh-bazaar.js");
+  ok(/if \(MODE === "slugs"\) \{\s*process\.exit\(await runMissingMode\(\{ explicit: true \}\)\);/.test(rb) && /refusing the whole list; nothing is bought/.test(rb), "MODE=slugs runs the explicit selection and refuses the whole list on one bad entry");
+}
+
+// The same rules against the real server: a paid boot (a stub facilitator that
+// verifies and settles anything), the burner a fresh local key listed as one
+// of our own wallets. Each sequence is paid through the x402 client, then the
+// memory file and the public tally are read directly.
+{
+  const { CLEANUP_SEQUENCES, CLEANUP_BUYS: CB } = await import("./lib/keepalive-plan.js");
+  const { runCleanupSequence, buyMissingRoute, buyOnce } = await import("./refresh-bazaar.js");
+  const { bootServer } = await import("./lib/boot-server.js");
+  const { privateKeyToAccount, generatePrivateKey } = await import("viem/accounts");
+  const { x402Client } = await import("@x402/core/client");
+  const { ExactEvmScheme } = await import("@x402/evm/exact/client");
+  const { wrapFetchWithPayment } = await import("@x402/fetch");
+  const { disableVendorSpendControls } = await import("../src/x402-spend-controls.js");
+  const Database = (await import("better-sqlite3")).default;
+  const BASE = "eip155:8453";
+  const settled = [];
+  const fac = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const reply = (o) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(o)); };
+      let b = {}; try { b = JSON.parse(body || "{}"); } catch { b = {}; }
+      const payer = b?.paymentPayload?.payload?.authorization?.from || "0x" + "ab".repeat(20);
+      if (req.url === "/supported") return reply({ kinds: [{ x402Version: 2, scheme: "exact", network: BASE }], extensions: [], signers: {} });
+      if (req.url === "/verify") return reply({ isValid: true, payer });
+      if (req.url === "/settle") { settled.push({ payer: payer.toLowerCase(), payTo: String(b?.paymentRequirements?.payTo || "").toLowerCase() }); return reply({ success: true, transaction: `0x${String(settled.length).padStart(64, "0")}`, network: BASE, payer }); }
+      res.writeHead(404); res.end();
+    });
+  });
+  await new Promise((r) => fac.listen(0, "127.0.0.1", r));
+  const burner = privateKeyToAccount(generatePrivateKey());
+  const outsider = privateKeyToAccount(generatePrivateKey());
+  const BURNER = burner.address.toLowerCase();
+  const PAY_TO = "0x000000000000000000000000000000000000beef";
+  const memDir = mkdtempSync(join(tmpdir(), "ka-cleanup-mem-"));
+  const MEM_FILE = join(memDir, "memory.db");
+  let srv = null;
+  try {
+    srv = await bootServer({
+      stores: "keepalive-cleanup",
+      env: {
+        FREE_MODE: "", NODE_ENV: "test", NETWORK: "base", PAYMENT_NETWORKS: "base", WALLET_ADDRESS: PAY_TO,
+        FACILITATOR_URL: `http://127.0.0.1:${fac.address().port}`, PAYMENT_SETTLE_FALLBACK: "", CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "", CIRCLE_FACILITATOR_API_KEY: "",
+        MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "", POSTHOG_API_KEY: "", EMBEDDINGS_URL: "",
+        FIRST_CALL_ALLOWANCE: "", TRIAL_MODE: "", FACILITATOR_GAS_CHECK: "off", SOR_EXTERNAL_ENABLED: "",
+        X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", STATS_ALLOW_EPHEMERAL: "true",
+        MEMORY_DB_FILE: MEM_FILE,
+        // The burner is one of our own wallets, as the CI burner is in production.
+        OUR_WALLETS: BURNER,
+      },
+    });
+    const URL_ = srv.url;
+    const payFetchOf = (account) => {
+      // The vendor's own per-payment default is lifted as refresh-bazaar.js's
+      // buyer lifts it (its own caps hold each signature), so a tier priced
+      // over that default is bought as the presence buy would buy it.
+      const client = disableVendorSpendControls(new x402Client((_v, accepts) => accepts.find((a) => a.scheme === "exact" && a.network === BASE) || accepts[0]));
+      client.register(BASE, new ExactEvmScheme(account));
+      return wrapFetchWithPayment(fetch, client);
+    };
+    const payFetch = payFetchOf(burner);
+    const pricing = await (await fetch(`${URL_}/api/pricing`)).json();
+    const rows = pricing.endpoints || pricing.tools || [];
+    const bySlug = new Map(rows.map((r) => [r.slug, { slug: r.slug, path: r.path, method: String(r.method || "GET").toUpperCase(), priceUsd: Number(String(r.price).replace(/[^\d.]/g, "")) }]));
+    const quiet = { log: () => {}, warn: () => {} };
+    const memRows = () => {
+      const db = new Database(MEM_FILE, { readonly: true });
+      try {
+        const n = (sql, ...a) => db.prepare(sql).get(...a).n;
+        return { kv: n("SELECT COUNT(*) AS n FROM kv WHERE ns = ?", BURNER), docs: n("SELECT COUNT(*) AS n FROM docs WHERE ns = ?", BURNER), grants: n("SELECT COUNT(*) AS n FROM grants WHERE owner = ?", BURNER), requests: n("SELECT COUNT(*) AS n FROM requests WHERE ns = ?", BURNER) };
+      } finally { db.close(); }
+    };
+    const clean = (m) => m.kv === 0 && m.docs === 0 && m.grants === 0 && m.requests === 0;
+
+    // 1. The memory sequence ends with nothing in the burner's namespace.
+    const s0 = settled.length;
+    const order = [];
+    const spy = (pf, url, init, o) => { order.push(new URL(url).pathname.replace(/^\/api\/memory\/?/, "") || (init.method === "GET" ? "read" : "write")); return buyOnce(pf, url, init, o); };
+    const mem = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, buy: spy, ...quiet });
+    const m1 = memRows();
+    ok(mem.ok && mem.problems.length === 0, `the memory sequence is bought and ends clean (${mem.problems.join("; ")})`);
+    ok(clean(m1), `the burner's namespace holds no key, document, grant or request id after it (${JSON.stringify(m1)})`);
+    ok(settled.length - s0 === 9 && settled.slice(s0).every((x) => x.payer === BURNER && x.payTo === PAY_TO), `nine paid calls, every one from the burner to this server (${settled.length - s0})`);
+    ok(order.join() === "incr,cas,remember,forget,grant,revoke,read,grants,recall", `each closer runs right after its opener, then the final reads (${order.join()})`);
+
+    // 2. Answers lost after their writes landed: the final reads find what
+    // they left and remove it; the run fails (a step failed) but ends clean.
+    const lossy = async (pf, url, init, o) => {
+      const res = await buyOnce(pf, url, init, o);
+      if (/\/api\/memory\/(incr|remember|grant)$/.test(new URL(url).pathname) && !lossy.dropped?.has(new URL(url).pathname)) {
+        (lossy.dropped ||= new Set()).add(new URL(url).pathname);
+        return { status: 502, text: "" };
+      }
+      return res;
+    };
+    const lost = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, buy: lossy, ...quiet });
+    const m2 = memRows();
+    ok(!lost.ok && lost.problems.some((p) => /^memory-incr/.test(p)) && lost.problems.some((p) => /^memory-remember/.test(p)), `a run whose answers were lost fails (${lost.problems.join("; ")})`);
+    ok(clean(m2), `and still leaves nothing: the key, the document and the grant its lost answers wrote are removed (${JSON.stringify(m2)})`);
+    const after = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, ...quiet });
+    ok(after.ok && clean(memRows()), "the next run is clean again");
+
+    // 3. A run with no EVM payer (a Solana pass) buys nothing.
+    const s3 = settled.length;
+    const noPayer = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(1), payer: null, target: URL_, ...quiet });
+    ok(!noPayer.ok && settled.length === s3, "with no EVM payer nothing is signed");
+
+    // 4. A spend cap under the sequence stops it before the step that would pass it.
+    const capped = await runCleanupSequence(CLEANUP_SEQUENCES.memory, { bySlug, payFetch, budget: signedSpendBudget(0.0015), payer: BURNER, target: URL_, ...quiet });
+    ok(!capped.ok && capped.problems.some((p) => /over the spend cap/.test(p)) && clean(memRows()), "a budget too small for the sequence refuses its dearer steps, and what ran still ends clean");
+
+    // 5. Feedback: the verdict is recorded, and no public tally moves.
+    const outsiderFetch = payFetchOf(outsider);
+    const summary = async () => (await outsiderFetch(`${URL_}${bySlug.get("feedback-summary").path}?days=90`)).json();
+    const before = await summary();
+    const fb = await runCleanupSequence(CLEANUP_SEQUENCES.feedback, { bySlug, payFetch, budget: signedSpendBudget(1), payer: BURNER, target: URL_, ...quiet });
+    ok(fb.ok, `the feedback sequence is bought: a verdict on a call of its own run (${fb.problems.join("; ")})`);
+    const mid = await summary();
+    ok(JSON.stringify(mid.totals) === JSON.stringify(before.totals) && !mid.tools.some((t) => t.slug === "memory-read"), `the public tally (feedback-summary) does not count it (${JSON.stringify(mid.totals)})`);
+    // Control: an outside buyer's verdict on the same tool counts.
+    const sub = await outsiderFetch(`${URL_}${bySlug.get("memory-read").path}`);
+    const subTx = JSON.parse(Buffer.from(sub.headers.get("payment-response") || "", "base64").toString("utf8") || "{}").transaction;
+    const outFb = await outsiderFetch(`${URL_}${bySlug.get("feedback").path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tx: subTx, verdict: "good" }) });
+    const ctl = (await summary()).tools.find((t) => t.slug === "memory-read");
+    ok(outFb.status === 200 && ctl?.good === 1 && ctl?.raters === 1, `an outside wallet's verdict on the same tool counts (${outFb.status}, ${JSON.stringify(ctl)})`);
+
+    // 6. The route-execute tiers: one paid call each, its own body (never the
+    // published external example), run on our own tool, nothing paid to anyone else.
+    // Each is bought under the most the presence buy above the ceiling may sign.
+    const { ROUTE_EXECUTE_CLEANUP_TIERS: TIERS, KEEPALIVE_CEILING_USD: CEIL } = await import("./lib/keepalive-plan.js");
+    const dearest = rows.filter((r) => Object.hasOwn(CB, r.slug) && usdMicros(r.price) > usdMicros(CEIL)).reduce((m, r) => (usdMicros(r.price) > usdMicros(m?.price) ? r : m), null);
+    ok(dearest?.slug === "route-execute-pro" && usdMicros(dearest.price) <= usdMicros(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD), `the served catalog's dearest route with a cleanup rule fits the default cap above the ceiling alone (${dearest?.slug} ${dearest?.price})`);
+    for (const slug of TIERS) {
+      const t = { ...bySlug.get(slug), slug };
+      const results = { ok: 0, fail: 0, errors: [], bought: new Set(), failedPaths: [] };
+      const s6 = settled.length;
+      const sent = [];
+      const examples = new Map([[`POST ${t.path}`, { task: "weather forecast", include: "external", params: { lat: 1, lon: 2 } }]]);
+      await buyMissingRoute(t, { payFetch, examples, budget: signedSpendBudget(PRESENCE_ABOVE_CEILING_MAX_SPEND_USD), results, bySlug, payer: BURNER, target: URL_, buy: (pf, url, init, o) => { sent.push(init.body); return buyOnce(pf, url, init, o); }, ...quiet });
+      ok(sent.length === 1 && sent[0] === JSON.stringify(CB[slug].body), `${slug}: sends its cleanup body, never the published external example (${sent.join(" | ")})`);
+      ok(results.ok === 1 && results.fail === 0 && settled.length - s6 === 1 && settled.at(-1).payTo === PAY_TO, `${slug}: bought once, its answer confirmed an internal run, one settlement, to this server (${results.errors.join("; ")})`);
+    }
+    ok(clean(memRows()), "and the burner's namespace is still empty at the end");
+  } catch (e) {
+    fail++;
+    console.error(`FAIL - cleanup boot threw: ${e?.stack || e}`);
+    if (srv) for (const l of srv.log().split("\n").slice(-25)) console.error("  server:", l);
+  } finally {
+    if (srv) await srv.stop();
+    await new Promise((r) => fac.close(r));
+  }
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

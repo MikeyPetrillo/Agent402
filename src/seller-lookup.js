@@ -22,6 +22,7 @@
 // echoed), and nothing about dispatch, reputation or settlement.
 
 import { partialFields } from "./partial-answer.js";
+import { keyMemo } from "./key-memo.js";
 
 export const SELLER_REGISTER_PATH = "/api/index/register";
 export const SELLER_VERDICT_PATH = "/api/index";
@@ -105,7 +106,9 @@ function hostNameKeys(host) {
 
 // Per entry object: the crawler replaces an entry rather than editing it, so
 // an unchanged entry keeps its keys and a rebuild does not walk its tools.
-const keysByEntry = new WeakMap(); // entry -> { origin, keys }
+// Kept on the entry (src/key-memo.js), not in a WeakMap: an ephemeron per
+// entry is settled inside the full collection's pause.
+const keysByEntry = keyMemo("sellerLookupKeys"); // entry -> { origin, keys }
 let entryKeyBuilds = 0;
 /** Test hook: how many entries have had their keys built. */
 export function _entryKeyBuildsForTest() { return entryKeyBuilds; }

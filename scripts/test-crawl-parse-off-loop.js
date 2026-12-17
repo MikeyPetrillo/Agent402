@@ -465,6 +465,74 @@ for (const nested of [
 }
 __setCrawlParseForTest(null);
 
+// ---- 9. a large object's key names are kept as it is built, and the walks read them ----
+// Object.keys of the 665,000 paths a 12 MB document can hold is one stretch of
+// about 170 ms, and Object.values or Object.entries two to three times that: a
+// crawl walk that began with one could not yield inside it. The builder keeps
+// the names of an object that reaches 4,096 keys, exactly Object.keys.
+{
+  const { ownNames, _hasBuiltNamesForTest } = await import("../src/crawl-parse.js");
+  __setCrawlParseForTest({ minChars: 1, pieceBytes: 4096, minPieceBytes: 2048, maxPieceBytes: 8192 });
+  const pairs = (n, key) => Array.from({ length: n }, (_, j) => `"${key(j)}":${j}`).join(",");
+  const shapes = [
+    ["paths past the bound", `{${pairs(6000, (j) => `/p/${j}`)}}`, true],
+    ["repeated keys past the bound", `{${Array.from({ length: 6000 }, (_, j) => `"k${j % 4500}":${j}`).join(",")}}`, true],
+    ["an own __proto__ key, twice, past the bound", `{"__proto__":1,${pairs(5000, (j) => `/q/${j}`)},"__proto__":2}`, true],
+    ["an array-index key after the bound", `{${pairs(5000, (j) => `/r/${j}`)},"7":1}`, false],
+    ["an array-index key before the bound", `{"7":1,${pairs(5000, (j) => `/s/${j}`)}}`, false],
+    ["a key past the array-index range", `{${pairs(5000, (j) => `/t/${j}`)},"4294967295":1,"01":2}`, true],
+    ["under the bound", `{${pairs(4000, (j) => `/u/${j}`)}}`, false],
+  ];
+  for (const [what, text, kept] of shapes) {
+    const r = await within(parseOffLoop(text, { turn }), what);
+    const want = JSON.parse(text);
+    assert.ok(r.ok && r.pieces > 3, `${what}: parsed in pieces (${r.pieces})`);
+    assert.deepStrictEqual(r.value, want);
+    assert.deepStrictEqual(ownNames(r.value), Object.keys(want), `${what}: the names are Object.keys`);
+    assert.equal(_hasBuiltNamesForTest(r.value), kept, `${what}: a list kept: ${kept}`);
+  }
+  // Nested: a document's paths, and a large object inside one of them.
+  const nestedText = `{"openapi":"3.1.0","paths":{${pairs(4500, (j) => `/n/${j}`).replace(/:(\d+)/g, ':{"get":{"x":$1}}')},"/wide":{${pairs(4200, (j) => `x-w${j}`)}}}}`;
+  const nested = await within(parseOffLoop(nestedText, { turn }), "nested");
+  const nestedWant = JSON.parse(nestedText);
+  assert.deepStrictEqual(nested.value, nestedWant);
+  assert.ok(_hasBuiltNamesForTest(nested.value.paths) && _hasBuiltNamesForTest(nested.value.paths["/wide"]) && !_hasBuiltNamesForTest(nested.value));
+  assert.deepStrictEqual(ownNames(nested.value.paths), Object.keys(nestedWant.paths));
+  assert.deepStrictEqual(ownNames(nested.value.paths["/wide"]), Object.keys(nestedWant.paths["/wide"]));
+  ok(true, `an object of 4,096 keys or more keeps its key names as it is built, equal to Object.keys for ${shapes.length + 1} shapes (repeats, __proto__, array-index keys keep none)`);
+  __setCrawlParseForTest(null);
+
+  // The crawl's walks over a document's paths read those names: no whole-list
+  // read (Object.keys, values or entries) of 4,096 entries or more. The control:
+  // the same document parsed in place has no kept list, and the same walks read
+  // its paths whole, so the spy below sees the reads it is there to see.
+  const walkText = manyOperations(20_000);
+  const built = (await within(parseOffLoop(walkText, { turn }), "walk document")).value;
+  const inPlace = JSON.parse(walkText);
+  const walks = (doc) => {
+    const o = "https://walk.example";
+    const rows = idx.normaliseOpenapiTools(doc, o);
+    idx.openapiHasPaymentSignal(doc);
+    idx.unknownPaymentishKeys(doc);
+    idx.openapiAllOperationRoutes(doc, o);
+    idx.openapiProbeExamples(doc, o, new Map());
+    idx.manifestReadComplete({ paths: doc.paths });
+    return rows;
+  };
+  const wideReads = (doc) => {
+    const real = { keys: Object.keys, values: Object.values, entries: Object.entries };
+    const wide = [];
+    for (const k of ["keys", "values", "entries"]) Object[k] = (o) => { const r = real[k](o); if (r.length >= 4096) wide.push(k); return r; };
+    let rows;
+    try { rows = walks(doc); } finally { Object.assign(Object, real); }
+    return { wide, rows };
+  };
+  const onBuilt = wideReads(built), onInPlace = wideReads(inPlace);
+  ok(_hasBuiltNamesForTest(built.paths) && onInPlace.wide.length >= 5, `control: a document parsed in place has no kept list, and the walks read its paths whole (${onInPlace.wide.length} whole-list reads)`);
+  ok(onBuilt.wide.length === 0, `the crawl's path walks read a built document's paths by their kept names, never a whole-list copy (${onBuilt.wide.join(", ") || "none"})`);
+  ok(onBuilt.rows.length === 20_000 && JSON.stringify(onBuilt.rows) === JSON.stringify(onInPlace.rows), "and they give the same rows either way");
+}
+
 // The parse the existing lane pin reads is still a named span in its lane turn.
 const src = indexSource();
 ok(/span: \(fn\) => laneSpan\("crawl-parse", fn\)/.test(src) && /turn: crawlLaneTurn/.test(src), "each piece is rebuilt in a crawl-lane turn, as the named span crawl-parse");

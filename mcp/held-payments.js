@@ -40,7 +40,7 @@
 import { dirname } from "node:path";
 import { randomBytes } from "node:crypto";
 import { ensureConfigDir } from "./config-dir.js";
-import { readSpendFile, withPendingChanges, updateSpendFile } from "./spend-ledger.js";
+import { readSpendFile, withPendingChanges, updateSpendFile, SPEND_LEDGER_GONE } from "./spend-ledger.js";
 import { bookOutsideSpent } from "./outside-caps.js";
 import { MAX_VALIDITY_SECONDS } from "./known-assets.js";
 
@@ -68,7 +68,7 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
   const pruneOwn = (t) => { for (const [id, u] of own) if (u <= t) own.delete(id); };
   // A read counts this process's changes still waiting for the lock.
   const read = () => {
-    try { return { doc: withPendingChanges(file, readSpendFile(file)), ok: true }; } catch { return { doc: null, ok: false }; }
+    try { return { doc: withPendingChanges(file, readSpendFile(file)), ok: true }; } catch (e) { return { doc: null, ok: false, error: e }; }
   };
   const rowsOf = (doc) => (Array.isArray(doc?.held) ? doc.held.filter(rowOk) : []);
   // One read-modify-write under the spend file's lock (./spend-ledger.js
@@ -161,6 +161,13 @@ export function createHeldPayments({ file, now = () => Date.now(), pid = process
       let n = 0;
       for (const r of rowsOf(doc)) if (r.until > t && ++n >= ROWS_MAX) return true;
       return false;
+    },
+    /** Why the file cannot be read when that is because the spend ledger
+     *  went missing after it existed (./spend-ledger.js SPEND_LEDGER_GONE),
+     *  else null. */
+    goneProblem() {
+      const { error } = read();
+      return error?.code === SPEND_LEDGER_GONE ? error.message : null;
     },
     /** What every unexpired row this process does not hold in its memory
      *  holds now, in USD: another server's, running or stopped. */

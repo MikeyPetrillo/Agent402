@@ -17,8 +17,10 @@ import {
   bundleLegAnswer, bundleOutageVerdict, declaresUpstreamHosts, legRefusalStatus,
   hollowAnswerVerdict, HOLLOW_READS, declaredSourceVerdict, RUNNER_SOURCE_READS, packOutageVerdict, packUpstreamHosts,
   directReadWithin, timeoutDeadlineMs, upstreamDnsForSlug, declaresUpstreamDns, runnerDnsRead, RUNNER_PUBLIC_RESOLVERS, serverLogStepVerdict,
-  isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails,
+  isMarkedOutage, MARKED_SOURCE_READS, directMarkedReadFails, keyedMarkedSourceReads, markedSourceReads, ALCHEMY_KEYED_LANES,
+  isBusyMarkedOutage, busyPairEntries, markedReadState, directMarkedReadAnswer, isCommonsBusyCode,
 } from "./lib/upstream-outage.js";
+import { evmBalancesUrl } from "../src/tools/wallet-balances-rpc.js";
 import { certLogTimeoutMessage, CERT_LOG_WINDOW_MS } from "../src/tools/network-kit2.js";
 import { createPackGrader } from "./lib/pack-sweep-grade.js";
 import { BUNDLE_LEGS } from "../src/tools/bundle-kit.js";
@@ -110,10 +112,56 @@ try {
     ok(v.verdict === "upstream" && /solana-rpc\.publicnode\.com/.test(v.evidence) && /getSlot/.test(v.evidence), `sol-price's marked outage while the node fails the runner's own call too: excused (${v.evidence || v.reason})`);
     v = await verdictOf({ readMarkedFails: read(false) });
     ok(v.verdict === "fail" && /answers the runner's own JSON-RPC getSlot call/.test(v.reason), `control: the same answer while the node answers the runner FAILS (${v.reason})`);
-    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(true) });
+    // Commons is read by its answer (a busy rule): each read is { status, text }.
+    const ROWS = JSON.stringify({ query: { search: [{ title: "File:Light.jpg" }] } });
+    const BUSY = JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "Search is currently too busy. Please try again later." } });
+    const answer = (status, text) => async (entry) => { calls++; ok(typeof entry?.url === "string" && typeof entry.busy === "function", "the runner's Commons read is its listed entry"); return { status, text }; };
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(503, "down") });
     ok(v.verdict === "upstream" && /commons\.wikimedia\.org/.test(v.evidence), `licensed-media-search's marked refusal while Commons fails the runner's own search too: excused (${v.evidence || v.reason})`);
-    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedFails: read(false) });
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(200, ROWS) });
     ok(v.verdict === "fail" && /commons\.wikimedia\.org answers the runner's own GET read/.test(v.reason), `control: the same answer while Commons answers the runner FAILS (${v.reason})`);
+    // A busy Commons: the busy answer is judged by the runner's reads around the call.
+    const busyBody = { error: "Wikimedia Commons' search is busy right now and did not run this search - retry in 30 seconds", sourceOutage: true, hint: "source-busy", retryAfterSeconds: 30 };
+    const around = (...texts) => new Map([["commons.wikimedia.org", texts.map((t) => (typeof t === "string" ? { status: 200, text: t } : t))]]);
+    ok(isBusyMarkedOutage(503, busyBody) && !isBusyMarkedOutage(503, mediaBody) && !isBusyMarkedOutage(503, { error: "x", hint: "source-busy" }) && !isBusyMarkedOutage(400, busyBody), "a busy answer is a marked outage that says source-busy");
+    calls = 0;
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around(ROWS, BUSY), readMarkedAnswer: answer(200, ROWS) });
+    ok(v.verdict === "upstream" && /answers its source busy and declares commons\.wikimedia\.org, which answers the runner's own GET read busy too, read 2 times around the call/.test(v.evidence) && calls === 0, `a busy answer while the runner's read around the call is busy too: excused by the reads around it, no later read (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around({ status: 0, text: "" }, ROWS) });
+    ok(v.verdict === "upstream" && /fails the runner's own GET read too, read 2 times around the call/.test(v.evidence), `a busy answer while a read around the call gets no answer: excused (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, busyReads: around(ROWS, ROWS), readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "fail" && /commons\.wikimedia\.org answers the runner's own GET read with rows, read 2 times around the call/.test(v.reason) && calls === 0, `control: a busy answer while every read around the call gets rows FAILS, whatever a later read says (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "upstream" && calls === 1, `with no reads kept around the call, one read now is made: busy excuses a busy answer (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: busyBody, readMarkedAnswer: answer(200, ROWS) });
+    ok(v.verdict === "fail" && calls === 2, `control: with no reads kept, one read now with rows FAILS a busy answer (${v.reason})`);
+    // A tool error that is not busy is never excused by a busy read.
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, busyReads: around(BUSY, BUSY) });
+    ok(v.verdict === "fail" && /busy, which is the source answering/.test(v.reason), `control: a marked refusal that is not busy FAILS while every read around the call is busy (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, readMarkedAnswer: answer(200, BUSY) });
+    ok(v.verdict === "fail", `control: a marked refusal that is not busy FAILS while a read now is busy (${v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 502, body: mediaBody, busyReads: around(BUSY, { status: 503, text: "down" }) });
+    ok(v.verdict === "upstream", `a marked refusal that is not busy, while a read around the call fails outright: excused as before (${v.evidence || v.reason})`);
+    v = await verdictOf({ slug: "licensed-media-search", status: 500, body: busyBody, busyReads: around(BUSY) });
+    ok(v.verdict === "fail", "control: a busy-marked 500 is no marked outage and FAILS while the runner reads busy");
+    v = await verdictOf({ slug: "licensed-media-search", status: 503, body: { error: busyBody.error, hint: "source-busy" }, busyReads: around(BUSY) });
+    ok(v.verdict === "fail", "control: busy words with no sourceOutage mark FAIL while the runner reads busy");
+    // The runner's read states and the busy codes, held equal to the tool's.
+    const commons = MARKED_SOURCE_READS["commons.wikimedia.org"];
+    ok(markedReadState(commons, { status: 200, text: ROWS }) === "answers" && markedReadState(commons, { status: 200, text: BUSY }) === "busy"
+      && markedReadState(commons, { status: 200, text: JSON.stringify({ error: { code: "maxlag" } }) }) === "busy"
+      && markedReadState(commons, { status: 200, text: JSON.stringify({ error: { code: "cirrussearch-backend-error" } }) }) === "fails"
+      && markedReadState(commons, { status: 429, text: "" }) === "fails" && markedReadState(commons, { status: 0, text: "" }) === "fails",
+    "a Commons read is rows (answers), a busy code (busy), or anything else (fails)");
+    const { isBusyCode } = await import("../src/tools/licensed-media-kit.js");
+    const codes = ["cirrussearch-too-busy-error", "cirrussearch-regex-too-busy-error", "maxlag", "ratelimited", "RATELIMITED", "cirrussearch-backend-error", "cirrussearch-busy", "cirrussearch-", "badvalue", "readonly", "maxlag2", "xcirrussearch-too-busy-error", "cirrussearch-too-busy-error ", "", null, undefined];
+    ok(codes.every((c) => isBusyCode(c) === isCommonsBusyCode(c)) && codes.filter((c) => isBusyCode(c)).length === 6, "the runner's busy codes are the tool's");
+    ok(JSON.stringify(busyPairEntries("licensed-media-search").map(([h]) => h)) === JSON.stringify(["commons.wikimedia.org"]) && busyPairEntries("sol-price").length === 0 && busyPairEntries("cert-transparency").length === 0, "only a declared host with a busy rule is read around the call");
+    const sweep = readFileSync(join(ROOT, "scripts", "test-non-metered-examples.js"), "utf8");
+    const sAt = (...parts) => sweep.indexOf(parts.join(""));
+    ok(sAt("const besideBusy = busyEntries.map(([h, e]) => ", "directMarkedReadAnswer(e)") > 0 && sAt("const besideBusy", " = ") < sAt("const res = await fetch(url, { ...init, ", "signal: AbortSignal.timeout(timeout) });")
+      && sAt("isBusyMarkedOutage(out.status, out.body) ? await ", "Promise.all(busyEntries.map(") > 0 && sAt("t1: r.t1, ...(r.busyReads ? { busyReads: ", "r.busyReads } : {}) });") > 0,
+    "the sweep reads a busy source beside each attempt, again after a busy answer, and grades by those reads");
     calls = 0;
     v = await verdictOf({ slug: "licensed-media-search", status: 502, body: { error: mediaBody.error }, readMarkedFails: read(true) });
     ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && calls === 0, `control: the same words with no mark FAIL without a read, whatever the source does (${v.reason})`);
@@ -137,12 +185,137 @@ try {
     const rpcAt = (s2) => ({ ...MARKED_SOURCE_READS["solana-rpc.publicnode.com"], url: `http://127.0.0.1:${s2.address().port}/` });
     ok(!(await directMarkedReadFails(rpcAt(live))) && node.last?.method === "POST" && JSON.parse(node.last.body).method === "getSlot", "the runner's JSON-RPC read (a POST of getSlot) of a node that answers a slot does not fail");
     ok(await directMarkedReadFails(rpcAt(sick)) && await directMarkedReadFails(rpcAt(gone)) && await directMarkedReadFails({ ...rpcAt(live), url: "http://127.0.0.1:1/" }), "a JSON-RPC error with no result, a 503 or no answer fails the runner's read");
+    const commonsBusy = await node(200, JSON.stringify({ error: { code: "cirrussearch-too-busy-error", info: "busy" } }));
+    const commonsRows = await node(200, JSON.stringify({ query: { search: [{ title: "File:A.jpg" }] } }));
+    const commonsAt = (s2) => ({ ...MARKED_SOURCE_READS["commons.wikimedia.org"], url: `http://127.0.0.1:${s2.address().port}/` });
+    const busyRead = await directMarkedReadAnswer(commonsAt(commonsBusy));
+    ok(busyRead.status === 200 && markedReadState(commonsAt(commonsBusy), busyRead) === "busy" && !(await directMarkedReadFails(commonsAt(commonsBusy))) && !(await directMarkedReadFails(commonsAt(commonsRows))) && node.last?.method === "GET",
+      "the runner's Commons read: a busy answer is read as busy, which is not a failed read, and rows are rows");
+    const busyVerdict = await upstreamOutageVerdict({ slug: "licensed-media-search", status: 502, body: { error: "Wikimedia Commons could not run this search - retry shortly", sourceOutage: true }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), markedReads: { ...MARKED_SOURCE_READS, "commons.wikimedia.org": commonsAt(commonsBusy) } });
+    ok(busyVerdict.verdict === "fail", `control (live stub): a refusal that is not busy FAILS while the runner's own read of Commons answers busy (${busyVerdict.reason})`);
+    const busyExcused = await upstreamOutageVerdict({ slug: "licensed-media-search", status: 503, body: { error: "busy", sourceOutage: true, hint: "source-busy" }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), markedReads: { ...MARKED_SOURCE_READS, "commons.wikimedia.org": commonsAt(commonsBusy) } });
+    ok(busyExcused.verdict === "upstream", `a busy answer is excused while the runner's own read of Commons answers busy (${busyExcused.evidence || busyExcused.reason})`);
+    for (const s2 of [commonsBusy, commonsRows]) s2.close();
     const apiUp = await node(200, '{"batchcomplete":true,"query":{"search":[{"title":"File:Lighthouse.jpg"}]}}');
     const apiErr = await node(200, '{"error":{"code":"internal_api_error_Elastica","info":"search backend"}}');
     const apiAt = (s2) => ({ ...MARKED_SOURCE_READS["commons.wikimedia.org"], url: `http://127.0.0.1:${s2.address().port}/w/api.php?action=query` });
     ok(!(await directMarkedReadFails(apiAt(apiUp))) && node.last?.method === "GET", "the runner's Commons read (a GET) of an API that answers a search does not fail");
     ok(await directMarkedReadFails(apiAt(apiErr)) && await directMarkedReadFails(apiAt(gone)) && await directMarkedReadFails(apiAt(live)), "an API error answer, a 503, or a 200 that holds no search fails the runner's read");
     for (const s2 of [live, sick, gone, apiUp, apiErr]) s2.close();
+  }
+
+  // ---- a marked outage of a tool that declares several readable sources: only the one the call failed on
+  {
+    const reads = [];
+    const read = (fails) => async (entry) => { reads.push(new URL(entry.url).hostname); return fails; };
+    const body = { error: "RPC upstream unavailable for base (HTTP 503 from upstream)", sourceOutage: true };
+    const log = join(work, "marked-lanes.jsonl");
+    const row = (host, extra = {}) => JSON.stringify({ t: 1000, host, method: "POST", keyed: /alchemy/.test(host), ...(/alchemy/.test(host) ? {} : { url: `https://${host}/` }), ...extra });
+    const bn = (o) => upstreamOutageVerdict({ slug: "block-number", status: 502, body, t0: 900, t1: 1100, logPath: log, ...o });
+    ok([...upstreamHostsForSlug("block-number")].filter((h) => Object.hasOwn(MARKED_SOURCE_READS, h)).length > 1, "block-number declares several lanes the runner can read");
+    writeFileSync(log, `${row("base-rpc.publicnode.com", { status: 503 })}\n`);
+    let v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "base-rpc.publicnode.com" && reads.join() === "base-rpc.publicnode.com", `the lane the call failed on, failing the runner's own call too: excused, and only it is read (${v.evidence || v.reason})`);
+    reads.length = 0;
+    v = await bn({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && /base-rpc\.publicnode\.com answers the runner's own JSON-RPC eth_chainId call/.test(v.reason), `control: the same lane answering the runner FAILS (${v.reason})`);
+    reads.length = 0;
+    writeFileSync(log, "");
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /no failed request to a declared host/.test(v.reason) && reads.length === 0, `control: no failed request recorded during the call FAILS without a read, whatever every lane does (${v.reason})`);
+    writeFileSync(log, `${row("base-mainnet.g.alchemy.com", { status: 503 })}\n${row("base-rpc.publicnode.com", { status: 503, t: 2000 })}\n${row("api.example.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, `control: a failure on the keyed lane, one outside the call's window, or on a host it does not declare FAILS (${v.reason})`);
+    writeFileSync(log, `${row("mainnet.base.org", { status: 200 })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, "control: a row that is no failure (a 200) is no evidence");
+    writeFileSync(log, `${row("mainnet.base.org", { error: "TimeoutError" })}\n`);
+    v = await bn({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "mainnet.base.org", "a lane that gave the call no answer counts as failed");
+    reads.length = 0;
+    v = await bn({ body: { error: body.error }, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same answer with no mark FAILS without a read");
+
+    // eas-attestations: an indexer that gave the call no answer is graded by
+    // the runner's own read of that indexer, and only that one.
+    {
+      const easBody = { error: "EAS is unreachable from here (attestations read failed before any answer). Nothing was charged. Retry shortly.", sourceOutage: true };
+      const eas = (o) => upstreamOutageVerdict({ slug: "eas-attestations", status: 503, body: easBody, t0: 900, t1: 1100, logPath: log, ...o });
+      ok(declaresUpstreamHosts("eas-attestations") && [...upstreamHostsForSlug("eas-attestations")].every((h) => Object.hasOwn(MARKED_SOURCE_READS, h)), "eas-attestations declares its indexers, each with a runner read");
+      writeFileSync(log, `${row("easscan.org", { error: "TypeError" })}\n`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: read(true) });
+      ok(v.verdict === "upstream" && v.hosts?.[0] === "easscan.org" && reads.join() === "easscan.org", `an indexer that gave the call no answer and fails the runner's own read: excused (${v.evidence || v.reason})`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: read(false) });
+      ok(v.verdict === "fail" && /easscan\.org answers the runner's own POST read/.test(v.reason), `control: the indexer answering the runner FAILS, so a failure of ours is never excused (${v.reason})`);
+      writeFileSync(log, `${row("base.easscan.org", { error: "TypeError" })}\n`);
+      reads.length = 0;
+      v = await eas({ readMarkedFails: async (entry) => { reads.push(new URL(entry.url).hostname); return new URL(entry.url).hostname === "easscan.org"; } });
+      ok(v.verdict === "fail" && reads.join() === "base.easscan.org", `control: a failure on another indexer is read on that indexer alone (${v.reason})`);
+      reads.length = 0;
+      writeFileSync(log, `${row("easscan.org", { error: "TypeError" })}\n`);
+      v = await eas({ body: { error: easBody.error }, readMarkedFails: read(true) });
+      ok(v.verdict === "fail" && v.reason === "not an upstream-error answer" && reads.length === 0, "control: the same EAS answer with no mark FAILS without a read");
+    }
+
+    // One readable source: the host is known, no row is needed.
+    const sanc = { error: "we could not load one or more lists, so this answer would be incomplete and is refused rather than reported as no match", sourceOutage: true };
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "sanctionslistservice.ofac.treas.gov", `a single declared source failing the runner's own read: excused (${v.evidence || v.reason})`);
+    v = await upstreamOutageVerdict({ slug: "sanctions-name", status: 503, body: sanc, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(false) });
+    ok(v.verdict === "fail", `control: the source answering the runner FAILS (${v.reason})`);
+    // crypto-price declares CoinGecko's hosts by a spread beside its check's host: one of them the runner can read.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "crypto-price", status: 502, body: { error: "CoinGecko upstream HTTP 503 - try again later", sourceOutage: true }, t0: 900, t1: 1100, logPath: join(work, "no-such-log.jsonl"), readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && reads.join() === "api.coingecko.com", `crypto-price's marked CoinGecko outage is read on the keyless host alone (${v.evidence || v.reason})`);
+    // A tool whose only sources are keyed lanes: the mark never excuses it.
+    reads.length = 0;
+    v = await upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: log, readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason) && reads.length === 0, `control: a tool that reads keyed lanes only FAILS with its mark (${v.reason})`);
+
+    // The keyed lanes, read with a key of the RUNNER's own (never the server's).
+    const runnerKey = "runnerOwnKey0123456789";
+    const kenv = { OUTAGE_READ_ALCHEMY_API_KEY: runnerKey, OUTAGE_READ_COINGECKO_API_KEY: "cgRunnerKey0123456789" };
+    ok(Object.keys(keyedMarkedSourceReads({})).length === 0 && Object.keys(keyedMarkedSourceReads({ ALCHEMY_API_KEY: runnerKey, COINGECKO_API_KEY: runnerKey, SOLANA_RPC_URL: "https://solana-mainnet.g.alchemy.com/v2/x" })).length === 0,
+      "control: without a runner key of its own there is no keyed read, and the server's key variables are never read");
+    ok(Object.keys(keyedMarkedSourceReads({ OUTAGE_READ_ALCHEMY_API_KEY: "short", OUTAGE_READ_COINGECKO_API_KEY: "bad key\nx-other: 1" })).length === 0, "control: a key of another shape reads nothing");
+    const K = keyedMarkedSourceReads(kenv);
+    const wbHosts = [...upstreamHostsForSlug("wallet-balances")].sort();
+    ok(wbHosts.every((h) => Object.hasOwn(ALCHEMY_KEYED_LANES, h)) && wbHosts.every((h) => K[h]?.keyed === true), `every lane wallet-balances declares has a keyed read with the runner's key (${wbHosts.join(", ")})`);
+    ok(["base", "ethereum", "base-sepolia"].every((n) => { const u = evmBalancesUrl(n, { ALCHEMY_API_KEY: runnerKey }); return K[new URL(u).hostname]?.url === u && K[new URL(u).hostname].body?.method === "eth_chainId"; }),
+      "the EVM lane reads are the URLs wallet-balances builds (src/tools/wallet-balances-rpc.js evmBalancesUrl), with eth_chainId");
+    ok(K["solana-mainnet.g.alchemy.com"]?.body?.method === "getSlot" && K["solana-devnet.g.alchemy.com"]?.body?.method === "getSlot", "the Solana lanes are read with getSlot");
+    ok(K["pro-api.coingecko.com"]?.url === "https://pro-api.coingecko.com/api/v3/ping" && K["pro-api.coingecko.com"].headers?.["x-cg-pro-api-key"] === kenv.OUTAGE_READ_COINGECKO_API_KEY, "CoinGecko's keyed host is pinged with the runner's key in the pro header");
+    ok(!Object.keys(K).some((h) => Object.hasOwn(MARKED_SOURCE_READS, h)) && Object.keys(markedSourceReads(kenv)).length === Object.keys(MARKED_SOURCE_READS).length + Object.keys(K).length, "the keyed reads sit beside the keyless table, never in it");
+    const wlog = join(work, "keyed-lanes.jsonl");
+    writeFileSync(wlog, `${JSON.stringify({ t: 1000, host: "base-mainnet.g.alchemy.com", method: "POST", keyed: true, status: 503 })}\n`);
+    const wb = (o) => upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: wlog, markedReads: markedSourceReads(kenv), ...o });
+    reads.length = 0;
+    v = await wb({ readMarkedFails: read(true) });
+    ok(v.verdict === "upstream" && v.hosts?.[0] === "base-mainnet.g.alchemy.com" && reads.join() === "base-mainnet.g.alchemy.com", `wallet-balances' marked outage on the lane the call failed on, failing the runner's keyed read too: excused (${v.evidence || v.reason})`);
+    ok(!String(v.evidence).includes(runnerKey) && /keyed JSON-RPC eth_chainId call/.test(v.evidence), "the verdict names the host and the kind of read, never the key");
+    v = await wb({ readMarkedFails: read(false) });
+    ok(v.verdict === "fail" && !String(v.reason).includes(runnerKey), `control: the lane answering the runner's keyed read FAILS (${v.reason})`);
+    writeFileSync(wlog, `${JSON.stringify({ t: 1000, host: "eth-mainnet.g.alchemy.com", method: "POST", keyed: true, status: 200 })}\n`);
+    reads.length = 0;
+    v = await wb({ readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && reads.length === 0, `control: no failed request to a keyed lane during the call FAILS unread (${v.reason})`);
+    v = await upstreamOutageVerdict({ slug: "wallet-balances", status: 502, body: { error: "Chain RPC error (HTTP 503)", sourceOutage: true }, t0: 900, t1: 1100, logPath: wlog, markedReads: markedSourceReads({}), readMarkedFails: read(true) });
+    ok(v.verdict === "fail" && /declares no host the runner can read/.test(v.reason), "control: the same answer on a runner with no key of its own FAILS");
+    // The keyed read itself sends the key where the lane takes it, against a loopback stub.
+    const cgStub = await listen((req, res) => { cgStub.last = req.headers["x-cg-pro-api-key"]; res.writeHead(200, { "content-type": "application/json" }); res.end('{"gecko_says":"(V3) To the Moon!"}'); });
+    ok(!(await directMarkedReadFails({ ...K["pro-api.coingecko.com"], url: `http://127.0.0.1:${cgStub.address().port}/api/v3/ping` })) && cgStub.last === kenv.OUTAGE_READ_COINGECKO_API_KEY, "the runner's keyed ping carries its key header and passes on a ping answer");
+    cgStub.close();
+
+    // The runner's EVM lane read itself, against loopback stubs.
+    const lane = (status, text) => listen((req, res) => { let b = ""; req.on("data", (c) => { b += c; }); req.on("end", () => { lane.last = JSON.parse(b || "{}"); res.writeHead(status, { "content-type": "application/json" }); res.end(text); }); });
+    const evmUp = await lane(200, '{"jsonrpc":"2.0","id":1,"result":"0x2105"}');
+    const evmErr = await lane(200, '{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"header not found"}}');
+    const evmAt = (s2) => ({ ...MARKED_SOURCE_READS["mainnet.base.org"], url: `http://127.0.0.1:${s2.address().port}/` });
+    ok(!(await directMarkedReadFails(evmAt(evmUp))) && lane.last?.method === "eth_chainId", "the runner's lane read (a POST of eth_chainId) of a node that answers its chain id does not fail");
+    ok(await directMarkedReadFails(evmAt(evmErr)), "a JSON-RPC error with no result fails the runner's lane read");
+    for (const s2 of [evmUp, evmErr]) s2.close();
   }
 
   // ---- keyed requests are never re-read

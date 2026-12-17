@@ -95,6 +95,42 @@ await check("the dry run is the default: the plan carries a bounded expiry (sour
   assert.equal(SELLER.length, 42);
 });
 
+await check("--address reads balances and plans with no key: the key is never read, --execute is refused, a bad address is refused", async () => {
+  const ADDR = "0x00000000000000000000000000000000000ab0de";
+  const noKey = { ...env }; delete noKey.GATEWAY_SELLER_KEY;
+  const s = stub();
+  const out = [], err = [];
+  // The env is a proxy that fails the run if GATEWAY_SELLER_KEY is ever read.
+  let keyRead = false;
+  const watched = new Proxy({ ...noKey, GATEWAY_SELLER_KEY: KEY }, { get(t, k) { if (k === "GATEWAY_SELLER_KEY") keyRead = true; return t[k]; } });
+  const code = await runWithdraw({ argv: ["--address", ADDR], env: watched, fetchImpl: s.fetchImpl, log: (m) => out.push(String(m)), error: (m) => err.push(String(m)) });
+  assert.equal(code, 0, err.join("\n"));
+  assert.equal(keyRead, false, "GATEWAY_SELLER_KEY is not read in read-only mode");
+  const text = out.join("\n");
+  assert.match(text, new RegExp(`seller ${ADDR}`));
+  assert.match(text, /Gateway USDC available: /);
+  assert.match(text, /plan: [0-9.]+ USDC from the eip155:8453 domain to 0x00000000000000000000000000000000000ab0de/);
+  assert.match(text, /read only \(--address\): no key was read and nothing was signed/);
+  const asked = s.calls.find((c) => c.url === `${GATEWAY_API_BASE}/v1/balances`);
+  assert.ok(asked && asked.body.sources.every((x) => x.depositor.toLowerCase() === ADDR), "the balances read names the given address");
+  assert.ok(!s.calls.some((c) => c.url.endsWith("/v1/transfer")), "nothing submitted");
+  // With no key in the shell at all, the same read runs.
+  const bare = await run(["--address", ADDR], { envOver: { GATEWAY_SELLER_KEY: "" } });
+  assert.equal(bare.code, 0, bare.err);
+  // --execute needs the key: refused before any read.
+  const ex = await run(["--address", ADDR, "--execute"], { envOver: { GATEWAY_SELLER_KEY: "" } });
+  assert.equal(ex.code, 2);
+  assert.match(ex.err, /--execute needs GATEWAY_SELLER_KEY/);
+  assert.equal(ex.calls.length, 0);
+  const badAddr = await run(["--address", "0xnope"], { envOver: { GATEWAY_SELLER_KEY: "" } });
+  assert.equal(badAddr.code, 2);
+  assert.equal(badAddr.calls.length, 0);
+  // Control: with no --address and no key, the run still refuses and names the read-only mode.
+  const none = await run([], { envOver: { GATEWAY_SELLER_KEY: "" } });
+  assert.equal(none.code, 2);
+  assert.match(none.err, /--address <0x address> to read balances with no key/);
+});
+
 await check("--execute signs an intent whose maxBlockHeight is the source block plus --expiry-blocks (stub Gateway refuses; nothing minted)", async () => {
   const r = await run(["--from", "base", "--execute", "--expiry-blocks", "500"]);
   assert.equal(r.code, 1, "the stub refuses the transfer");

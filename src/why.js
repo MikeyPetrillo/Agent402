@@ -19,6 +19,12 @@ import { MAX_FULL_PER_SUB_30D } from "./monitor-scheduler.js";
 import { REPO_URL } from "./repo-link.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
 import { ERC8004_AGENT_ID } from "./tools/a2a-card.js";
+// A paragraph break inside a point's text `p`: the wiki page prints it as a
+// blank line, the /docs details as a new <p>, and the one-line surfaces as a space.
+const WHY_PARAGRAPH = "\n\n";
+/** A point's text on one line. */
+function whyTextFlat(text) { return String(text).split(WHY_PARAGRAPH).join(" "); }
+
 export const WHY_POINTS = [
   {
     id: "actual",
@@ -26,7 +32,7 @@ export const WHY_POINTS = [
     t: "Pay for usage, under a quoted ceiling.",
     h: "Pay for what the model used, with the ceiling quoted first.",
     s: "Metered calls quote a ceiling; upto settles usage plus the quote's fixed part, with a receipt on each settled call.",
-    p: "On the metered gateway every 402 quotes this exact request from its own body. A wallet that can pay with the upto scheme settles actual usage plus the per-request fixed part the quote carries, under that ceiling; provider discounts such as prompt-cache reads pass through. Every settled x402 or MPP response carries a receipt. A JSON answer bought with an EVM wallet can then be attested on Base by that same wallet: POST /api/attest with the settlement transaction writes an Ethereum Attestation Service record of the tool, the response digest and the payment, from our wallet, so an agent can prove afterwards what it acted on. Streamed and binary answers carry no digest, and wallet-scoped routes such as memory are never attested.",
+    p: "On the metered gateway every 402 quotes this exact request from its own body. A wallet that can pay with the upto scheme settles actual usage plus the per-request fixed part the quote carries, under that ceiling; provider discounts such as prompt-cache reads pass through. Every settled x402 or MPP response carries a receipt. A JSON answer bought with an EVM wallet can then be attested on Base by that same wallet: `POST /api/attest` with the settlement transaction writes an Ethereum Attestation Service record of the tool, the response digest and the payment, from our wallet, so an agent can prove afterwards what it acted on. Streamed and binary answers carry no digest, and wallet-scoped routes such as memory are never attested.",
     links: [["/tools/v1-chat-metered", "the metered tier"], ["/guides/openclaw-model-provider", "OpenClaw setup"]],
     more: [],
   },
@@ -36,7 +42,7 @@ export const WHY_POINTS = [
     t: "A failed x402 call is not charged.",
     h: "A failed x402 call is not charged, and the response shows it.",
     s: "Settlement runs after the answer and an error cancels it; a keyed retry replays the paid answer instead of paying twice.",
-    p: `Settlement runs after the handler answers and an error status cancels it, so a failed call is answered with no payment receipt, or with a receipt marked success:false, and is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} A call paid before it ran answers \`charged: true\`.` : ""} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION} A retry that carries the same idempotency key and the same payment credential replays the paid answer instead of paying again. A settled receipt on an error response is detected by our own alarm and recorded as a debt in a refund ledger, never written off silently. A Tempo push payment is sent before the call runs, so a call that then fails or is not served is recorded as a refund owed the same way. Anyone holding the settlement transaction can check it for free at /api/refunds/lookup and see our refund transaction once it is sent.`,
+    p: `Settlement runs after the handler answers and an error status cancels it, so a failed call is answered with no payment receipt, or with a receipt marked success:false, and is not charged.${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE} A call paid before it ran answers \`charged: true\`.` : ""} ${LATE_SETTLE_EXCEPTION} ${UNCONFIRMED_RECEIPT_EXCEPTION}${WHY_PARAGRAPH}A retry that carries the same idempotency key and the same payment credential replays the paid answer instead of paying again. A settled receipt on an error response is detected by our own alarm and recorded as a debt in a refund ledger, never written off silently. A Tempo push payment is sent before the call runs, so a call that then fails or is not served is recorded as a refund owed the same way. Anyone holding the settlement transaction can check it for free at \`/api/refunds/lookup\` and see our refund transaction once it is sent.`,
     links: [["/x402-test", "check a payment"], ["/guides/x402-and-mpp", "how it settles"]],
     more: [],
   },
@@ -87,7 +93,7 @@ export const WHY_POINTS = [
     t: "Everything is checkable.",
     h: "Everything is checkable.",
     s: "Outside uptime probes, a daily real-money canary, published transactions, open source and an on-chain operator identity.",
-    p: `Uptime is observed by two probes outside production, a real-money canary buys through every on-chain rail daily, transactions are published by rail and by wire, and the whole server is open source and self-hostable. The deterministic tools are pure code with no model in their path - parsers, hashes, math, a real browser - and the ones that DO run a model are named rather than blended in: the /v1 gateway tiers, the report products, the image, speech, transcription, embedding and AI-answer tools, the Decide planner, and the judgment model that can pick among the router's shortlisted candidates. Every 402 also carries the SHAPE of the answer before you pay: its first x402 accept declares an outputSchema, so an agent can check what came back against what was promised instead of taking a status code on trust. The operator is identified on-chain too: Agent402 is agent ${ERC8004_AGENT_ID} in the ERC-8004 Identity Registry on Base, and /.well-known/agent-registration.json is the record that registration points at, beside an A2A agent card at /.well-known/agent-card.json. So an agent can resolve who serves this catalog from the chain rather than from this page.`,
+    p: `Uptime is observed by two probes outside production, a real-money canary buys through every on-chain rail daily, transactions are published by rail and by wire, and the whole server is open source and self-hostable. The deterministic tools are pure code with no model in their path (parsers, hashes, math, a real browser), and the ones that DO run a model are named rather than blended in: the \`/v1\` gateway tiers, the report products, the image, speech, transcription, embedding and AI-answer tools, the Decide planner, and the judgment model that can pick among the router's shortlisted candidates. Every 402 also carries the SHAPE of the answer before you pay: its first x402 accept declares an outputSchema, so an agent can check what came back against what was promised instead of taking a status code on trust. The operator is identified on-chain too: Agent402 is agent ${ERC8004_AGENT_ID} in the ERC-8004 Identity Registry on Base, and \`/.well-known/agent-registration.json\` is the record that registration points at, beside an A2A agent card at \`/.well-known/agent-card.json\`. So an agent can resolve who serves this catalog from the chain rather than from this page.`,
     links: [["/proof", "receipts"], ["/status", "status"]],
     more: [["/revenue", "transactions"], ["/.well-known/agent-registration.json", "on-chain identity"], [REPO_URL, "source"]],
   },
@@ -109,7 +115,7 @@ export const WHY_COMPARE = {
 
 /** One-line-per-point plain text for agent surfaces (llms.txt, MCP instructions). */
 export function whyPointsPlain() {
-  return WHY_POINTS.map((w) => `${w.h} ${w.p}`);
+  return WHY_POINTS.map((w) => `${w.h} ${whyTextFlat(w.p)}`);
 }
 
 /** JSON-LD for the #why section: the points as an ItemList anchored
@@ -121,7 +127,7 @@ export function whyJsonLd(baseUrl) {
     "@type": "ItemList",
     "@id": `${at}#why`,
     name: `Why pay here: ${countWord(WHY_POINTS.length)} things that are different about Agent402`,
-    itemListElement: WHY_POINTS.map((w, i) => ({ "@type": "ListItem", position: i + 1, name: w.h, description: w.p, url: `${at}#why-${w.id}` })),
+    itemListElement: WHY_POINTS.map((w, i) => ({ "@type": "ListItem", position: i + 1, name: w.h, description: whyTextFlat(w.p), url: `${at}#why-${w.id}` })),
   };
 }
 
@@ -129,26 +135,27 @@ export function whyJsonLd(baseUrl) {
 export const WHY_SECTION_CSS = `
   #why, #why-compare, .why-pt { scroll-margin-top: 90px; }
   .why-list { border-top:1px solid var(--hairline); }
-  .why-pt { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:10px 48px;padding:20px 0;border-bottom:1px solid var(--hairline); }
-  .why-pt .why-k { font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);white-space:nowrap;margin:0 0 6px; }
+  .why-pt { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--sp-2) var(--sp-7);padding:var(--sp-4h) 0;border-bottom:1px solid var(--hairline); }
+  .why-pt .why-k { font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);white-space:nowrap;margin:0 0 var(--sp-1); }
   .why-pt h3 { font-weight:600;font-size:var(--fs-lg);line-height:1.3;letter-spacing:-.01em;margin:0;color:var(--ink); }
-  .why-pt .why-body { display:flex;flex-direction:column;gap:10px;min-width:0; }
-  .why-pt .why-body > p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0;max-width:76ch; }
-  .why-pt .why-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 22px; }
+  .why-pt .why-body { display:flex;flex-direction:column;gap:var(--sp-2);min-width:0; }
+  .why-pt .why-body > p { font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure); }
+  .why-pt .why-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-1) var(--sp-5); }
   .why-pt .why-row > * { white-space:nowrap; }
   .why-pt .why-row > details { white-space:normal; }
-  .why-pt .why-row > details[open] { flex-basis:100%; }
+  /* details takes its own line under the proof links, so the row never ends on it alone. */
+  .why-pt .why-row > details { flex-basis:100%; }
   .why-pt a.why-proof { display:inline-flex;align-items:flex-end;min-height:24px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash); }
   .why-pt details summary { cursor:pointer;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);list-style:none; }
   .why-pt details summary::-webkit-details-marker { display:none; }
-  .why-pt details[open] summary { margin-bottom:8px; }
-  .why-pt details[open] summary.ml-tap { margin-bottom:4px; }
-  .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:76ch; }
+  .why-pt details[open] summary { margin-bottom:var(--sp-2); }
+  .why-pt details[open] summary.ml-tap { margin-bottom:var(--sp-1); }
+  .why-pt details p { font-size:var(--fs-sm);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure); }
   .why-pt details p strong { color:var(--ink);font-weight:500; }
-  @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:8px; } }
+  @media (max-width:900px){ .why-pt { grid-template-columns:minmax(0,1fr);gap:var(--sp-2); } }
   .why-cmp-wrap { overflow-x:auto;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius); }
   .why-cmp { width:100%;min-width:640px;border-collapse:collapse;margin:0;font-size:var(--fs-md); }
-  .why-cmp th, .why-cmp td { text-align:left;vertical-align:top;padding:11px 16px;border-bottom:1px solid var(--hairline); }
+  .why-cmp th, .why-cmp td { text-align:left;vertical-align:top;padding:var(--sp-3) var(--sp-4);border-bottom:1px solid var(--hairline); }
   .why-cmp thead th { font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);white-space:nowrap; }
   .why-cmp tbody tr:nth-child(even) th, .why-cmp tbody tr:nth-child(even) td { background:var(--card-zebra); }
   .why-cmp tbody tr:last-child th, .why-cmp tbody tr:last-child td { border-bottom:none; }
@@ -167,8 +174,10 @@ function whyCompareHtml() {
 /** The rows, each a kicker and a one-line heading on the left; on the
  * right one sentence, at most two proof links, and the full claim (with any
  * further proof links) behind "details". */
-/** A point's text as HTML: escaped, with a `field` in backticks set as code. */
-export function whyTextHtml(text) { return esc(text).replace(/`([^`<]+)`/g, "<code>$1</code>"); }
+/** A point's text as HTML: escaped, with a `field` in backticks set as code,
+ *  and each paragraph break closing one <p> and opening the next (the caller
+ *  wraps the whole in one <p>). */
+export function whyTextHtml(text) { return String(text).split(WHY_PARAGRAPH).map((t) => esc(t).replace(/`([^`<]+)`/g, "<code>$1</code>")).join("</p><p>"); }
 function whyPointsHtml() {
   const linkHtml = ([href, label]) => `<a class="why-proof" href="${esc(href)}">${esc(label)} &rarr;</a>`;
   return WHY_POINTS.map((w) => `
@@ -185,11 +194,11 @@ function whyPointsHtml() {
  * side-by-side table. The home page shows three short claims that link here. */
 export function whyDocsSectionHtml() {
   return `<section id="why">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 12px;color:var(--ink);">Why pay here.</h2>
-      <p style="font-size:var(--fs-md);color:var(--muted);max-width:76ch;margin:0 0 22px;">${countWord(WHY_POINTS.length).replace(/^./, (c) => c.toUpperCase())} claims, each linked to the surface that proves it.</p>
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink);">Why pay here.</h2>
+      <p style="font-size:var(--fs-md);color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">${countWord(WHY_POINTS.length).replace(/^./, (c) => c.toUpperCase())} claims, each linked to the surface that proves it.</p>
       <div class="why-list">${whyPointsHtml()}
       </div>
-      <details class="doc-more" id="why-compare" style="margin-top:28px;"><summary>Side by side with the other ways in</summary>
+      <details class="doc-more" id="why-compare" style="margin-top:var(--sp-6);"><summary>Side by side with the other ways in</summary>
       ${whyCompareHtml()}
       </details>
       </section>

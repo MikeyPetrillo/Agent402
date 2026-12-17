@@ -33,7 +33,7 @@ t node scripts/test-ci-apt-sources.js
 # Gateway settle-failure breaker (per-payer + global refusal before any upstream call, finish-listener outcomes, source pins - offline)
 t node scripts/test-gateway-settle-breaker.js
 
-# @step 2: Offline suites (11 scripts, one process each)
+# @step 2: Offline suites (13 scripts, one process each)
 # Economy history unit tests (daily upsert idempotency + week-over-week math — offline)
 t node scripts/test-x402-economy.js
 # The live CDP check excuses a kit failure only when the runner's direct read of CDP fails too (offline, stub reads)
@@ -54,5 +54,9 @@ t node scripts/test-catalog-changes.js
 t node scripts/test-bazaar-listing-parity.js
 # A published package whose shipped files changed since the merge base with main has a new version (git diff only, no registry; needs the full-depth checkout above)
 t node scripts/test-package-version-bump.js
+# A large replay answer's reference never reaches the base build as a body: the base build's own middleware reads a store this tree wrote (needs the full-depth checkout above)
+t node scripts/test-idempotency-large-rollback.js
+# No suite rots with the calendar: named and newly dated suites run 40 days ahead through the clock-shift preload, a failure only shifted is date rot (needs the full-depth checkout above for the merge base)
+t node scripts/test-date-rot.js
 # Bing sitemap registration script: lists then submits only the missing feeds (stubbed, offline)
 t node scripts/test-submit-sitemaps.js

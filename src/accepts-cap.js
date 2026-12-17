@@ -9,11 +9,16 @@
 // list is held to it (capAccepts below; scripts/test-accepts-cap.js).
 export const MAX_ACCEPTS_PER_402 = 16;
 
-/** The plain accepts a list over the cap gives up first, in order. Empty
- *  since 2026-12-14 (OP Mainnet, its one entry, is no longer a payment
- *  network, and every list fits the cap); kept as the mechanism for a list
- *  that outgrows it. Only when the list is still over the cap is the tail cut. */
-export const CAP_DROP_FIRST = Object.freeze([]);
+/** The accepts a list over the cap gives up first, in order (never a Gateway
+ *  batched accept). One entry since 2026-12-14, when the channel and CASHCAT
+ *  accepts stopped being withheld for a listing's room: a route that offers
+ *  upto, the channel, CASHCAT and the Lightning entry beside every plain
+ *  accept (funding-screener) announces 17, and the Base channel gives way,
+ *  since the same 402 keeps Base's exact accept and its upto accept, the
+ *  other way to pay for what a call used. Each other entry would take a whole
+ *  way to pay off the route (a chain, a token, Lightning). Only when the list
+ *  is still over the cap is the tail cut. */
+export const CAP_DROP_FIRST = Object.freeze([Object.freeze({ scheme: "batch-settlement", network: "eip155:8453" })]);
 
 /** A route's accepts held to MAX_ACCEPTS_PER_402. A list over the cap first
  *  loses the accepts named in CAP_DROP_FIRST (a plain exact accept only; a
@@ -22,13 +27,25 @@ export const CAP_DROP_FIRST = Object.freeze([]);
  *  optional accept is built LAST (the Gateway batched accepts, the channel,
  *  CASHCAT), so a cut keeps every plain accept a stock client takes first. */
 export function capAccepts(list, dropFirst = CAP_DROP_FIRST) {
+  const max = capInForce();
   let out = list;
   for (const d of dropFirst) {
-    if (out.length <= MAX_ACCEPTS_PER_402) break;
+    if (out.length <= max) break;
     const i = out.findIndex((a) => a && a.scheme === d.scheme && a.network === d.network && !a.extra?.verifyingContract);
     if (i >= 0) out = [...out.slice(0, i), ...out.slice(i + 1)];
   }
-  return out.length > MAX_ACCEPTS_PER_402 ? out.slice(0, MAX_ACCEPTS_PER_402) : out;
+  return out.length > max ? out.slice(0, max) : out;
+}
+
+// A test seam, never read outside NODE_ENV=test: ACCEPTS_CAP_TEST_MAX (2 to
+// 16) lowers the cap, so a paid-mode boot can show what a cut does with the
+// rails a test can stand up (scripts/test-tailored-402.js). Read once.
+let capMemo = null;
+function capInForce() {
+  if (capMemo !== null) return capMemo;
+  const n = process.env.NODE_ENV === "test" ? Number(process.env.ACCEPTS_CAP_TEST_MAX) : NaN;
+  capMemo = Number.isInteger(n) && n >= 2 && n < MAX_ACCEPTS_PER_402 ? n : MAX_ACCEPTS_PER_402;
+  return capMemo;
 }
 
 // ---- What the cap removes, said out loud ------------------------------------
@@ -138,6 +155,68 @@ export function capDroppedStatus({ full = false, nameOf = (n) => n } = {}) {
   if (!full) return { status: r.status };
   const named = (x) => ({ ...x, name: nameOf(x.network) });
   return { status: r.status, routes: r.routes, routesCut: r.routesCut, shapes: r.shapes, byOrder: r.byOrder.map(named), tail: r.tail.map(named) };
+}
+
+// ---- What the listing budget withholds, said out loud ------------------------
+//
+// Before the cap, the paywall may leave a configured accept off a route for
+// its listing's room (upto past the first network, the BNB Chain accept, the
+// Gateway batched accepts past the default networks). The paywall compares,
+// per route, the accepts its switches configure with the ones it announces
+// (summarizeWithheld); /api/gateway-status reads one word (acceptsWithheld:
+// none or withheld) and the boot log names what is left off. The channel and
+// CASHCAT accepts were left off this way, silently, until 2026-12-14.
+
+/** Configured against announced, per route: entries are { route,
+ *  configured, announced }. Returns { status, routes, routesWithheld, kinds:
+ *  [{ key, network, routes }] }. Pure. */
+export function summarizeWithheld(entries, { isCashcat = () => false } = {}) {
+  const byKey = new Map();
+  const keyOf = (a) => acceptKey(a, { isCashcat });
+  let routes = 0, routesWithheld = 0;
+  for (const { configured, announced } of entries || []) {
+    if (!Array.isArray(configured) || !Array.isArray(announced)) continue;
+    routes++;
+    const left = new Map();
+    for (const a of announced) { const k = keyOf(a); left.set(k, (left.get(k) || 0) + 1); }
+    const missing = [];
+    for (const a of configured) {
+      const k = keyOf(a);
+      if (left.get(k) > 0) { left.set(k, left.get(k) - 1); continue; }
+      missing.push({ key: k, network: String(a?.network || "") });
+    }
+    if (!missing.length) continue;
+    routesWithheld++;
+    for (const m of missing) {
+      const row = byKey.get(m.key) || { ...m, routes: 0 };
+      row.routes++;
+      byKey.set(m.key, row);
+    }
+  }
+  const kinds = [...byKey.values()];
+  return { status: kinds.length ? "withheld" : "none", routes, routesWithheld, kinds };
+}
+
+let lastWithheld = null;
+/** Set by the paywall with the cap report. */
+export function setWithheldReport(report) { lastWithheld = report && typeof report === "object" ? report : null; }
+/** The last report, or null before the paywall built one. */
+export function withheldReport() { return lastWithheld; }
+
+/** /api/gateway-status `acceptsWithheld`: one word publicly (none,
+ *  withheld; off before a paywall computed it); the operator view adds the
+ *  kinds left off and on how many routes. */
+export function acceptsWithheldStatus({ full = false, nameOf = (n) => n } = {}) {
+  const r = lastWithheld;
+  if (!r) return { status: "off" };
+  if (!full) return { status: r.status };
+  return { status: r.status, routes: r.routes, routesWithheld: r.routesWithheld, kinds: r.kinds.map((k) => ({ ...k, name: nameOf(k.network) })) };
+}
+
+/** The boot log's clause for it: "withheld: none" or "withheld: base upto (3 of 600 routes), ...". */
+export function withheldLogClause(report, nameOf = (n) => n) {
+  if (!report || !report.kinds.length) return "withheld: none";
+  return `withheld: ${report.kinds.map((k) => `${nameOf(k.network)} ${k.key.split("@")[0]} (${k.routes} of ${report.routes} routes)`).join(", ")}`;
 }
 
 /** The boot log's clause: "cap-dropped: optimism exact (412 routes by order), ..." or "cap-dropped: none". */

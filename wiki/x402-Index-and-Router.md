@@ -1,27 +1,27 @@
-# x402 Index & Smart Order Router
+# x402 Index and Smart Order Router
 
-Agent402 is not only a seller of 500+ tools - it's also a **routing layer for
+Agent402 is not only a seller of 500+ tools: it's also a **routing layer for
 the whole x402 ecosystem**. It crawls public x402 sellers, tracks their health,
 and lets a buyer ask *"find me the cheapest healthy tool that does X"* across
 every seller it knows about.
 
-Three surfaces, all **free** (mounted outside the paywall - discovery primitives
+Three surfaces, all **free** (mounted outside the paywall: discovery primitives
 shouldn't cost money, by the same logic as `/api/find`):
 
 | Surface | What it returns |
 |---|---|
 | `GET /marketplace` | HTML dashboard over the indexed sellers: tool count, network, last-fetched time, rolling health, discovery sources. (`GET /index` is the old path and now answers `301 → /marketplace`; follow redirects or just use `/marketplace`.) |
 | `GET /api/index` | The same data as JSON, **one page at a time** (250 max): per-seller `health`, `routable`, totals. `complete: false` and a `Link` header with `rel="next"` while sellers remain, `sellerCount` for the total. `?seller=<host>` returns ONE origin unpaged, with its rolling `history` |
-| `POST /api/route` | Smart Order Router / neutral x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers, ranked by match score, then health, then distinct payers over the last 30 days, then price, then the curated flag (the order each result lists in `why.tiebreaks`); when the judgment model is enabled it reorders the top of that list (at most two rows per seller, plus the best matches from the local catalog) so the listing that actually does the task comes first, the cheapest among equally good ones, and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
+| `POST /api/route` | Smart Order Router / neutral x402 discovery API: `{ query, top, include }` → top-N matching tools across sellers; the router chooses among the sellers listed for the task, and when the judgment model is enabled it picks the listing that actually does the task and reports it in `judged`. `include` = `all` (default) / `external` (exclude Agent402 itself) / `local` |
 | `GET /api/reputation` | One seller's reputation as this server measured it over 30 days (`?seller=<host>`): manifest and 402 uptime, responsiveness, price matches listing and delivery (measured from purchases Agent402's router made for buyers), as a verdict and one word per metric; the paid `GET /api/seller-reputation` has the scores, samples and history ([[Seller-Reputation]]) |
-| `GET /api/leaderboard` | Top N of the on-chain ranking of sellers by **Base USDC settled volume** (25 default, 50 ceiling, `totalSellers` for the full count) - see [[x402-Leaderboard]] |
+| `GET /api/leaderboard` | Top N of the on-chain ranking of sellers by **Base USDC settled volume** (25 default, 50 ceiling, `totalSellers` for the full count); see [[x402-Leaderboard]] |
 
 And one **paid** executing surface built on the same resolver:
 
 | Surface | What it does |
 |---|---|
-| `POST /api/route/execute` ($0.01) | Resolve a task description (or explicit slug) to the best-matching catalog tool and run it in the same call. Returns `{result, receipt}` - the receipt names the dispatched slug, its price (capped at $0.005 underlying), and how it was resolved. Underlying tool errors pass through with their own status codes. Wallet-only. |
-| `POST /api/route/execute-plus` ($0.05) | Same contract, mid budget: underlying tools priced up to $0.04 - the proportional rung, so a $0.02 tool costs $0.05 through the router rather than $0.55. |
+| `POST /api/route/execute` ($0.01) | Resolve a task description (or explicit slug) to the best-matching catalog tool and run it in the same call. Returns `{result, receipt}`: the receipt names the dispatched slug, its price (capped at $0.005 underlying), and how it was resolved. Underlying tool errors pass through with their own status codes. Wallet-only. |
+| `POST /api/route/execute-plus` ($0.05) | Same contract, mid budget: underlying tools priced up to $0.04 (the proportional rung), so a $0.02 tool costs $0.05 through the router rather than $0.55. |
 | `POST /api/route/execute-mid` ($0.12) | Same contract for the band above it: underlying tools priced up to $0.10. |
 | `POST /api/route/execute-max` ($0.55) | Same contract, top budget: underlying tools priced up to $0.50. |
 | `POST /api/route/execute-pro` ($3.30) | Same contract for the report-sized tools: underlying tools priced up to $3.00. |
@@ -71,17 +71,17 @@ seller is paid. Both are `4xx`, so they cancel settlement and cost nothing.
 
 ### External execution: run any proven x402 or MPP seller in one call
 
-With `include: "external"`, route-execute goes beyond this host's catalog: it resolves the best **external** seller for the task - an x402 seller from the open index, or an **MPP seller on Tempo** from the live-verified [MPP marketplace](https://agent402.tools/mpp-marketplace) - buys the result from them with Agent402's own spending wallet over the seller's wire (x402 or MPP), and sells it to you. One payment from you, one request, cross-vendor and cross-protocol settlement underneath.
+With `include: "external"`, route-execute goes beyond this host's catalog: it resolves the best **external** seller for the task (an x402 seller from the open index, or an **MPP seller on Tempo** from the live-verified [MPP marketplace](https://agent402.tools/mpp-marketplace)), buys the result from them with Agent402's own spending wallet over the seller's wire (x402 or MPP), and sells it to you. One payment from you, one request, cross-vendor and cross-protocol settlement underneath.
 
-The reliability filter is the point. The open ecosystem is full of endpoints that answer a 402 but never deliver a paid result, so route-execute ranks sellers with **proven settled volume** first (on Base: on-chain completed deliveries on the [[x402-Leaderboard]]; on Algorand: verification counts from the Algorand facilitator; on Tempo/MPP: recent inbound USDC.e transfers to the seller's own recipient, read on-chain) and then probes the candidate for a live 402 before committing. A Base or Solana seller with no history yet is tried only after every proven candidate, under a small per-call ceiling (on Base, also a rolling daily cap per seller), and flagged unproven on the receipt. External settlement is **chain-matched**: pay on Base and the router pays a Base seller from its Base spending wallet; pay on Solana and it pays a Solana seller from its SVM wallet; pay on Algorand and it pays an Algorand seller from its AVM wallet; pay over MPP on Tempo and it pays a Tempo/MPP seller from its Tempo wallet - the chain you fund is the chain it spends. (An operator can additionally let Base buyers fall through to Tempo/MPP sellers.) A payment on a chain without a spending wallet gets an honest 409 naming the supported chains, and on x402 a 4xx/5xx cancels your settlement, so you are not charged for a failure. Relayed bodies are marked `untrustedContent` (the seller's output, not ours). Default remains local-only: external routing is an explicit opt-in. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
+The reliability filter is the point. The open ecosystem is full of endpoints that answer a 402 but never deliver a paid result, so route-execute buys from sellers with **proven settled volume** (on Base: on-chain completed deliveries on the [[x402-Leaderboard]]; on Algorand: verification counts from the Algorand facilitator; on Tempo/MPP: recent inbound USDC.e transfers to the seller's own recipient, read on-chain) and then probes the candidate for a live 402 before committing. A Base or Solana seller with no history yet can also be paid, under a small per-call ceiling (on Base, also a rolling daily cap per seller), and is flagged unproven on the receipt. External settlement is **chain-matched**: pay on Base and the router pays a Base seller from its Base spending wallet; pay on Solana and it pays a Solana seller from its SVM wallet; pay on Algorand and it pays an Algorand seller from its AVM wallet; pay over MPP on Tempo and it pays a Tempo/MPP seller from its Tempo wallet, the chain you fund is the chain it spends. (An operator can additionally let Base buyers fall through to Tempo/MPP sellers.) A payment on a chain without a spending wallet gets an honest 409 naming the supported chains, and on x402 a 4xx/5xx cancels your settlement, so you are not charged for a failure. Relayed bodies are marked `untrustedContent` (the seller's output, not ours). Default remains local-only: external routing is an explicit opt-in. Some calls are paid before they run; a failed one can be retried free with the same payment, or is owed and refunded after review. An owed refund is reviewed within 7 days.
 
-The full walkthrough - tiers, selection mechanics, chain matching, and a real production receipt with both on-chain settlement transactions - is the [Smart Order Router guide](https://agent402.tools/guides/smart-order-router).
+The full walkthrough (tiers, selection mechanics, chain matching, and a real production receipt with both on-chain settlement transactions) is the [Smart Order Router guide](https://agent402.tools/guides/smart-order-router).
 
 ## How a seller gets into the Index
 
-1. **Local catalog** - the Agent402 server's own tools are always present (no network).
-2. **Operator seeds** - origins listed in the `X402_INDEX_SEEDS` env (comma-separated) get crawled every 30 minutes.
-3. **Auto-discovery** - every hour, the indexer pulls public x402 discovery registries (the list is `discoverySources` on [`/api/index`](https://agent402.tools/api/index)) and adds new origins to the crawl set, capped at 50,000 sellers as a sanity guard. Crawls run through a worker pool with a concurrency limit (`CRAWL_CONCURRENCY = 25`) so a large seed list never floods outbound.
+1. **Local catalog**: the Agent402 server's own tools are always present (no network).
+2. **Operator seeds**: origins listed in the `X402_INDEX_SEEDS` env (comma-separated) get crawled every 30 minutes.
+3. **Auto-discovery**: every hour, the indexer pulls public x402 discovery registries (the list is `discoverySources` on [`/api/index`](https://agent402.tools/api/index)) and adds new origins to the crawl set, capped at 50,000 sellers as a sanity guard. Crawls run through a worker pool with a concurrency limit (`CRAWL_CONCURRENCY = 25`) so a large seed list never floods outbound.
 
 The crawler runs on a production boot only (`NODE_ENV=production`, which the image sets, or Railway's production environment), never under `FREE_MODE` or `CI`; `X402_INDEX_CRAWL=on` starts it on any other boot and `off` keeps it off. The MPP index reads `MPP_INDEX_CRAWL` the same way. A local or test server crawls nothing by default.
 
@@ -90,16 +90,11 @@ when present, runs every request through the SSRF guard (`safeFetch`), caps
 response sizes, and records the outcome in a **rolling 5-entry history** per
 seller.
 
-**What the manifest carries.** A JSON object with a `resources` array (`tools`,
-`endpoints`, `services`, `items` and `resourceCatalog` are read the same way).
-Each entry is a route URL, or an object with `resource` (or `url`, `endpoint`,
-`path`), an optional `method` and `description`, and an `accepts` list in the
-shape the route's 402 returns (`scheme`, `network`, `amount` in base units,
-`asset`, `payTo`). A one-route manifest may put `resource` and `accepts` at the
-top level; `x402Version` is optional. With no manifest the crawler reads
-`/openapi.json`, then `/agents.json`, then priced Markdown link entries in
-`/llms.txt`. The example on [/sell](https://agent402.tools/sell#manifest) is
-parsed by the crawler's own reader in `scripts/test-sell-page.js`.
+**What the manifest carries.** A JSON object with a `resources` array (`tools`, `endpoints`, `services`, `items` and `resourceCatalog` are read the same way).
+
+Each entry is a route URL, or an object with `resource` (or `url`, `endpoint`, `path`), an optional `method` and `description`, and an `accepts` list in the shape the route's 402 returns (`scheme`, `network`, `amount` in base units, `asset`, `payTo`). A one-route manifest may put `resource` and `accepts` at the top level; `x402Version` is optional.
+
+With no manifest the crawler reads `/openapi.json`, then `/agents.json`, then priced Markdown link entries in `/llms.txt`. The example on [/sell](https://agent402.tools/sell#manifest) is parsed by the crawler's own reader in `scripts/test-sell-page.js`.
 
 **Same origin only.** Only routes on the registered origin are listed: an entry
 naming another host is skipped, so one site cannot list another's endpoints. A
@@ -110,14 +105,14 @@ its own seller and serves its manifest there.
 
 A buyer routed to a dead seller wastes money. The router takes that seriously:
 
-- **Excluded:** a seller whose last `HEALTH_WINDOW` (5) crawl outcomes include any errors is **not routable** and is skipped by `/api/route`.
-- **Brand new:** sellers with no history yet *are* routable - benefit of the doubt for newcomers.
-- **Ranked:** at equal match score, healthier sellers rank first, then sellers with more distinct payers over the last 30 days, then the cheaper one (the full order is in the table above).
+- **Excluded:** a seller whose recent crawls failed is **not routable** and is skipped by `/api/route`.
+- **Brand new:** sellers with no history yet *are* routable: benefit of the doubt for newcomers.
+- **Chosen among listed sellers:** the router chooses among the sellers listed for the task.
 - **Snapshot:** `GET /api/index` exposes each seller's `health` (0..1) and `routable` flag, a page at a time. The rolling `history` those are derived from is on the single-origin view, `GET /api/index?seller=<host>`, so an operator can audit the decisions for any seller they name; the bulk listing withholds it deliberately, and says so rather than returning it empty.
 - **Seller docs link:** a tool row on `GET /api/index?seller=<host>` carries `sellerDocsUrl` when the seller's own OpenAPI operation names `externalDocs.url`. It is unverified: kept only as an https link on the seller's exact host, never fetched, and it changes no price, quote, routing or payment (`sellerDocsUrlLegend` says so on the same answer).
 
 The unit tests for these guarantees live in [`scripts/test-router-health.js`](https://github.com/MikeyPetrillo/Agent402/blob/main/scripts/test-router-health.js)
-(eight scenarios, offline - they seed the in-memory cache directly via a test
+(eight scenarios, offline: they seed the in-memory cache directly via a test
 escape hatch).
 
 ### Trust evidence for one seller (`GET /api/x402/seller-trust`, $0.005)
@@ -144,7 +139,7 @@ payTo), settlement evidence kept per source instead of summed into one
 misleading total, the dispatch verdict per chain with its reason and any recent
 refusal or delivery failure, and what each route delivered when our router
 called it, paid calls and the unpaid non-answers it refused to resell alike.
-Written flags, no score. Also offline - nothing is fetched from the seller.
+Written flags, no score. Also offline: nothing is fetched from the seller.
 Each catalog row's delivery record is `responseDelivery`; the deprecated
 `ourPaidCalls` carries the same value.
 
@@ -164,31 +159,31 @@ The request forms (everything, outside sellers only, this catalog only) and ever
 
 - **Neutral discovery layer.** `include:"external"` lets buyers explicitly route to non-Agent402 sellers. The ranking has no first-party term, which makes the same endpoint usable as a public discovery API for the whole protocol, not just our catalog.
 - **One integration, the whole ecosystem.** A buyer that integrates Agent402's `agent402-client` SDK or the hosted `/mcp` connector already has access to 500+ local tools *and* can route across every other x402 seller without per-seller wiring.
-- **Discoverability that compounds.** Sellers don't have to register with Agent402 - appearing in any public x402 registry is enough. The Index pulls them in automatically.
+- **Discoverability that compounds.** Sellers don't have to register with Agent402: appearing in any public x402 registry is enough. The Index pulls them in automatically.
 - **Trust signals are checkable.** Health scores are derived from real crawl outcomes, not self-reports. The `history` they are computed from is in `/api/index?seller=<host>` for anyone to verify, one origin at a time. Agent402 advertises this surface in its own [`/.well-known/x402` manifest](https://agent402.tools/.well-known/x402) under the `discovery` field so other indexes and agents can find the router programmatically.
 
 ## Related
 
-- [[Architecture]] - where the indexer sits in the request flow
-- [[Operations]] - 3-rail attribution (USDC / PoW / Heartbeat) on the operator dashboard
-- [[x402-Leaderboard]] - on-chain ranking from the same discovery walk
-- [`/api/find`](https://agent402.tools/api/find) - local-only resolver (older, simpler)
+- [[Architecture]]: where the indexer sits in the request flow
+- [[Operations]]: 3-rail attribution (USDC / PoW / Heartbeat) on the operator dashboard
+- [[x402-Leaderboard]]: on-chain ranking from the same discovery walk
+- [`/api/find`](https://agent402.tools/api/find): local-only resolver (older, simpler)
 
-## x402 Index - Find · Route · Leaderboard
+## x402 Index: Find · Route · Leaderboard
 
 Agent402 is also **the open routing + ranking layer for the whole x402
 ecosystem**: it crawls public x402 sellers (the local catalog + an
 auto-discovered set from the [x402 Bazaar](https://docs.cdp.coinbase.com/x402/bazaar) (Coinbase Developer Platform),
-refreshed hourly) and exposes them through three free surfaces - same logic as
+refreshed hourly) and exposes them through three free surfaces: same logic as
 `/api/find`: discovery primitives shouldn't cost money.
 
 | Surface | What |
 |---|---|
 | [`GET /api/find?q={task}`](https://agent402.tools/api/find) | Resolve a task to the best-matching tools (route, price, schema, ready example) |
-| [`POST /api/route`](https://agent402.tools/api/route) | Smart Order Router: `{ query, top, include }` → ranked tools across sellers (match score, then **health**, then price; a judgment model then moves the listing that actually does the task to the top, cheapest among equally good ones, reported in `judged`). `include=external` excludes Agent402 itself |
-| [`GET /api/leaderboard`](https://agent402.tools/api/leaderboard) | **On-chain ranking** of x402 sellers by Base USDC settled volume (callsSettled, totalUsd, uniqueBuyers per seller). **Top N only** - 25 default, 50 ceiling, `totalSellers` for the full count. Pipeline: Bazaar → `eth_getLogs` → per-call ceiling → aggregate. The snapshot refreshes every 12 hours |
+| [`POST /api/route`](https://agent402.tools/api/route) | Smart Order Router: `{ query, top, include }` → matching tools across sellers (the router chooses among the sellers listed for the task; a judgment model can pick the listing that actually does the task, reported in `judged`). `include=external` excludes Agent402 itself |
+| [`GET /api/leaderboard`](https://agent402.tools/api/leaderboard) | **On-chain ranking** of x402 sellers by Base USDC settled volume (callsSettled, totalUsd, uniqueBuyers per seller). **Top N only**: 25 default, 50 ceiling, `totalSellers` for the full count. Pipeline: Bazaar → `eth_getLogs` → per-call ceiling → aggregate. The snapshot refreshes every 12 hours |
 | [`/marketplace`](https://agent402.tools/marketplace) | Public HTML dashboard: every seller, tool count, network, last-fetched, rolling health |
-| [`GET /api/index`](https://agent402.tools/api/index) | The seller index as JSON (totals, per-seller health/routable flags). **Paginated** - one page of 250 max, `complete: false` and a `Link` header with `rel="next"` while more remain, `sellerCount` for the total. One origin, unpaged and with its crawl history: `?seller=<host>` |
+| [`GET /api/index`](https://agent402.tools/api/index) | The seller index as JSON (totals, per-seller health/routable flags). **Paginated**: one page of 250 max, `complete: false` and a `Link` header with `rel="next"` while more remain, `sellerCount` for the total. One origin, unpaged and with its crawl history: `?seller=<host>` |
 | [`/stellar`](https://agent402.tools/stellar) · [`/algorand`](https://agent402.tools/algorand) | Per-chain marketplace pages: sellers and tools settling on that rail specifically |
 
 ```bash
@@ -211,14 +206,12 @@ A manifest-priced route is also read live once and then weekly, so the chains
 its 402 actually offers reach the row even when the seller's manifest lags.
 
 **Health-aware:** sellers whose last few crawls errored are excluded from the
-router (a buyer routed to a dead seller wastes money). Healthier sellers also
-break ties at equal match score and price, so flaky-but-cheap sellers lose to
-reliable ones. Brand-new sellers (no history yet) get the benefit of the doubt.
+router (a buyer routed to a dead seller wastes money). Brand-new sellers (no history yet) get the benefit of the doubt.
 
 **Judged fit:** the lexical score rewards a listing whose name repeats the task's
 words, so one seller's twenty narrow routes could out-rank a general tool that
-does the job. A judgment model now reads a shortlist - at most two rows per
-seller, plus the best matches from the local catalog - and moves the listing that
+does the job. A judgment model now reads a shortlist: at most two rows per
+seller, plus the best matches from the local catalog, and moves the listing that
 actually does the task to the top; when several do it equally well, the cheapest
 wins. It chooses only among sellers the settlement gate admitted, it can say "none
 of these" (route-execute then refuses before anything is paid), and it fails open
@@ -226,18 +219,18 @@ to the lexical order. The tools themselves still run no model; this is only how
 the router chooses.
 
 Operators get **3-rail attribution** on the dashboard ([`/api/stats`](https://agent402.tools/api/stats),
-`/__operator`, token-gated - it answers 404 without the operator token): USDC vs. proof-of-work vs.
-heartbeat-probe traffic are counted separately - and the heartbeat rail is gated
+`/__operator`, token-gated: it answers 404 without the operator token): USDC vs. proof-of-work vs.
+heartbeat-probe traffic are counted separately, and the heartbeat rail is gated
 on a `POW_SECRET`-signed token (not a spoofable User-Agent), so the operator
 view reflects real external demand.
 
-**For API sellers:** [`/sell`](https://agent402.tools/sell) is the front door -
+**For API sellers:** [`/sell`](https://agent402.tools/sell) is the front door:
 list an existing x402-speaking API on the index for free with
 [`POST /api/index/register`](https://agent402.tools/sell) (health-routed, 0%
 take, self-serve, no signup), or install [`agent402-tollbooth`](https://github.com/MikeyPetrillo/Agent402/tree/main/tollbooth) to
 put a pay-per-crawl gate in front of a site that isn't x402-native yet.
 
-**From code**, the [`agent402-client`](https://github.com/MikeyPetrillo/Agent402/tree/main/client) npm package wraps all of this -
+**From code**, the [`agent402-client`](https://github.com/MikeyPetrillo/Agent402/tree/main/client) npm package wraps all of this:
 `find()` a tool, then `call()` it, paying automatically (a built-in proof-of-work
 for free tools, your x402 wallet for paid ones), with caching and idempotent
 retries:

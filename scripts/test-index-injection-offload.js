@@ -25,6 +25,12 @@ import "./lib/offline-stores.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { threadCpuMs, bound } from "./lib/ours-clock.js";
+import { markInPauses, pauseLog } from "./lib/collector-pauses.js";
+
+// A turn's own work below is its thread CPU less the collector's reported
+// pauses, every collection marking inside one (scripts/lib/collector-pauses.js).
+// Set before the fixture is built.
+markInPauses();
 
 process.env.X402_INDEX_CRAWL = "off";
 process.env.MPP_INDEX_CRAWL = "off";
@@ -35,9 +41,6 @@ const idx = await import("../src/x402-index.js");
 const { looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective } = await import("../src/listing-screen.js");
 const { identifierText } = await import("../src/listing-text.js");
 const { buildRoutePerfFixture } = await import("./lib/route-perf-fixture.js");
-const { PerformanceObserver } = await import("node:perf_hooks");
-const gcs = []; // { at, ms } of every collection pause
-new PerformanceObserver((l) => { for (const e of l.getEntries()) gcs.push({ at: e.startTime, ms: e.duration }); }).observe({ entryTypes: ["gc"] });
 const corpus = JSON.parse(readFileSync(new URL("./redteam-corpus.json", import.meta.url), "utf8"));
 const hostile = [...corpus.phrases.drop, ...corpus.directives.map((d) => d.text), ...corpus.paraphrases];
 const cache = idx._cacheForTests();
@@ -75,12 +78,12 @@ async function indexAllNew(tag) {
   for (const [o, ts] of base) cache.set(o, { manifest: { name: o, homepage: o }, tools: ts.map((t) => ({ ...t, description: `${t.description} ${tag}` })), fetchedAt: Date.now(), error: null, history: [1, 1, 1], source: "manifest" });
   const turns = [];
   let last = threadCpuMs(), lastAt = performance.now();
-  // Each turn's thread CPU, and the same less the collector's reported pauses
-  // inside it (our own work).
+  // Each turn's thread CPU and its span; less the collector's reported pauses
+  // inside it (our own work), read once the run has ended (pauseLog).
+  const pauses = pauseLog();
   const iv = setInterval(() => {
     const c = threadCpuMs(), at = performance.now();
-    const paused = gcs.reduce((a, g) => a + Math.max(0, Math.min(at, g.at + g.ms) - Math.max(lastAt, g.at)), 0);
-    turns.push({ cpu: c - last, own: c - last - paused });
+    turns.push({ cpu: c - last, from: lastAt, to: at });
     last = c; lastAt = at;
   }, 1);
   const t0 = threadCpuMs();
@@ -92,6 +95,8 @@ async function indexAllNew(tag) {
   }
   const cpu = threadCpuMs() - t0;
   clearInterval(iv);
+  pauses.stop();
+  for (const t of turns) t.own = t.cpu - pauses.pausedIn(t.from, t.to);
   await idx._routeIndexSettledForTest();
   return { cpu, worst: turns.reduce((a, t) => Math.max(a, t.cpu), 0), worstOwn: turns.reduce((a, t) => Math.max(a, t.own), 0) };
 }

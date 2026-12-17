@@ -29,9 +29,13 @@
 // rails in OFFER_RAILS (each with a payment checked before the call and nothing
 // taken after it), for a buyer that holds the call's price, never called the
 // tool (the sales ledger) and has no redemption record on it; at most
-// WALLET_DAILY_MAX sponsored calls per wallet per UTC day and SERVICE_DAILY_MAX
-// in all; never our own wallets or the sponsor's declared ones. A cap never
-// refuses a call: the call is paid at the normal price.
+// WALLET_DAILY_MAX sponsored calls per wallet per UTC day, at most
+// SPONSORED_ADDRESS_DAILY_MAX (default ADDRESS_DAILY_MAX) per client address
+// per UTC day (limiterKey: an IPv6 /64 is one address, so fresh wallets from
+// one network share one count; kept as a keyed digest in the day row, which
+// lives two UTC days) and SERVICE_DAILY_MAX in all; never our own wallets or
+// the sponsor's declared ones; a call whose client address cannot be read
+// takes none. A cap never refuses a call: the call is paid at the normal price.
 //
 // THE FEE. Each redemption draws the tool's list price plus FEE_BPS (50%) from
 // the campaign's prepaid budget (`redemptionCharge`), reserved at the claim and
@@ -70,7 +74,8 @@ import { allowanceOf, attachGrant, detachGrant, grantPaymentOf, isOwnGrantPayer,
 import { paymentHeaderOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { OFFER_HEADER, OFFER_HEADER_VALUE, chargeWaived } from "./charge-waiver.js";
-import { hasLastingEffect } from "./hangup-forgiveness.js";
+import { hasLastingEffect, hangupKeyDigest } from "./hangup-forgiveness.js";
+import { limiterKey } from "./rate-limit.js";
 import { isLongRunningSlug } from "./composite-spend-guard.js";
 import { asyncProfileOf } from "./slow-routes.js";
 import { wantsAsync, LOOPBACK_HEADER } from "./async-jobs.js";
@@ -107,6 +112,22 @@ export const OFFER_BODY_FIELD = "sponsoredOffer";
 /** The fee on each redemption, in basis points of the call's list price. */
 export const FEE_BPS = 5_000;
 export const WALLET_DAILY_MAX = 20;
+/** Sponsored first calls one client address (an IPv6 /64) takes per UTC day
+ *  by default; SPONSORED_ADDRESS_DAILY_MAX (a whole number of at least 1)
+ *  overrides it, anything else reads as this. */
+export const ADDRESS_DAILY_MAX = 3;
+export function addressDailyMax(env = process.env) {
+  const raw = String(env.SPONSORED_ADDRESS_DAILY_MAX ?? "").trim();
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(n) && n >= 1 ? n : ADDRESS_DAILY_MAX;
+}
+/** The key a client address is counted under: a keyed one-way digest of the
+ *  address as limiterKey reads it (an IPv6 /64 is one address, an IPv4
+ *  address as given), never the address; null when there is none. */
+export function sponsoredAddressKey(ip) {
+  if (typeof ip !== "string" || !ip.trim()) return null;
+  return hangupKeyDigest(`ip:${limiterKey(ip.trim())}`);
+}
 export const SERVICE_DAILY_MAX = 500;
 export const ADVERTISER_DAILY_USD = 500;
 /** A claim not closed in this time (a crash) is given back by the next claim. */
@@ -282,7 +303,7 @@ const bodyOf = (b) => {
   for (const k of ["campaigns", "holds", "days", "marks"]) if (!out[k] || typeof out[k] !== "object" || Array.isArray(out[k])) out[k] = {};
   return out;
 };
-const dayRow = (body, day) => (body.days[day] ||= { service: 0, wallets: {}, advertisers: {} });
+const dayRow = (body, day) => { const r = (body.days[day] ||= { service: 0, wallets: {}, advertisers: {} }); r.addresses ||= {}; return r; };
 const leftMicro = (c) => c.budgetMicro - c.committedMicro - c.heldMicro;
 /** A buyer identity as stored: an EVM address lowercased, every other
  *  identity (a rail-prefixed Solana, Stellar or Algorand address, a credits
@@ -315,6 +336,7 @@ function giveBack(body, h) {
   if (d) {
     d.service = Math.max(0, d.service - 1);
     if (d.wallets[h.payer]) d.wallets[h.payer] = Math.max(0, d.wallets[h.payer] - 1);
+    if (h.address && d.addresses?.[h.address]) d.addresses[h.address] = Math.max(0, d.addresses[h.address] - 1);
     if (d.advertisers[h.advertiser]) d.advertisers[h.advertiser] = Math.max(0, d.advertisers[h.advertiser] - h.chargeMicro);
   }
 }
@@ -420,7 +442,12 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
           const end = campaignEndMs(c, now);
           if (end != null && end < cutoff && !Object.values(b.holds).some((h) => h.campaign === id)) { delete b.campaigns[id]; removed++; }
         }
-        return removed ? b : SKIP_UPDATE;
+        // The day counters (wallet and address digests among them) live two
+        // UTC days, also when no claim comes to prune them.
+        const keep = new Set([dayOf(now), dayOf(now - DAY_MS)]);
+        let days = 0;
+        for (const day of Object.keys(b.days)) if (!keep.has(day)) { delete b.days[day]; days++; }
+        return removed || days ? b : SKIP_UPDATE;
       }, { fallback: emptyBody() });
       if (r?.ok && r.changed !== false) take(r.body);
       return removed;
@@ -433,10 +460,13 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
         return Object.hasOwn(b.marks, markId(slug, payer));
       } catch { return true; }
     },
-    /** Claim one redemption for `payer` on `slug`: every cap checked and
-     *  reserved in one update. `{ hold }` or `{ reason }`. */
-    async claim({ slug, payer, listMicro, now = Date.now() }) {
+    /** Claim one redemption for `payer` on `slug` from the client address
+     *  `address` (req.ip): every cap checked and reserved in one update.
+     *  `{ hold }` or `{ reason }`; no address claims nothing. */
+    async claim({ slug, payer, address, listMicro, now = Date.now(), addressMax = addressDailyMax() }) {
       const p = buyerKeyOf(payer);
+      const a = sponsoredAddressKey(address);
+      if (!a) return { reason: "no client address" };
       const { chargeMicro, feeMicro } = redemptionCharge(listMicro);
       return update((b) => {
         pruneHolds(b, now);
@@ -445,16 +475,18 @@ export function createSponsorStore({ doc = null, marks = null } = {}) {
         if (Object.hasOwn(b.marks, markId(slug, p)) || Object.values(b.holds).some((h) => h.slug === slug && h.payer === p)) return { reason: "redeemed" };
         if (dr.service >= SERVICE_DAILY_MAX) return { reason: "service cap" };
         if ((dr.wallets[p] || 0) >= WALLET_DAILY_MAX) return { reason: "wallet cap" };
+        if ((dr.addresses[a] || 0) >= addressMax) return { reason: "address cap" };
         const c = Object.values(b.campaigns)
           .filter((x) => x.slug === slug && !x.excludedWallets?.includes(p))
           .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
           .find((x) => campaignServing(x, { now, chargeMicro, advertiserDayMicro: dr.advertisers[x.sponsor.domain] || 0 }));
         if (!c) return { reason: "no campaign" };
-        const hold = { id: randomBytes(8).toString("hex"), campaign: c.id, slug, payer: p, advertiser: c.sponsor.domain, chargeMicro, feeMicro, listMicro, day, at: now };
+        const hold = { id: randomBytes(8).toString("hex"), campaign: c.id, slug, payer: p, address: a, advertiser: c.sponsor.domain, chargeMicro, feeMicro, listMicro, day, at: now };
         b.holds[hold.id] = hold;
         c.heldMicro += chargeMicro;
         dr.service += 1;
         dr.wallets[p] = (dr.wallets[p] || 0) + 1;
+        dr.addresses[a] = (dr.addresses[a] || 0) + 1;
         dr.advertisers[c.sponsor.domain] = (dr.advertisers[c.sponsor.domain] || 0) + chargeMicro;
         return { hold, sponsor: { ...c.sponsor }, campaign: c.id };
       });
@@ -685,7 +717,7 @@ export async function claimSponsoredFirstCall(req, res, def, { store, synthetic 
     if (before) return null;
     if (await store.redeemed(def.slug, pay.payer)) return null;
     const listMicro = listMicroOf(def);
-    const got = await store.claim({ slug: def.slug, payer: pay.payer, listMicro, now });
+    const got = await store.claim({ slug: def.slug, payer: pay.payer, address: typeof req.ip === "string" && req.ip ? req.ip : (req.socket?.remoteAddress || null), listMicro, now });
     if (!got?.hold) return null;
     if (pay.rail === "x402-evm-exact") {
       let balance = null;
@@ -758,7 +790,7 @@ export async function sponsoredReport(store, { now = Date.now(), redis = sharedR
   return {
     enabled: sponsoredListingsEnabled(),
     feeBps: FEE_BPS,
-    caps: { walletPerDay: WALLET_DAILY_MAX, servicePerDay: SERVICE_DAILY_MAX, advertiserDailyUsdDefault: ADVERTISER_DAILY_USD },
+    caps: { walletPerDay: WALLET_DAILY_MAX, addressPerDay: addressDailyMax(), servicePerDay: SERVICE_DAILY_MAX, advertiserDailyUsdDefault: ADVERTISER_DAILY_USD },
     today: { day: today, redemptionsClaimed: dr.service || 0, holds: Object.keys(snap.holds || {}).length },
     impressionsNote: "impressions are counted in the shared store by UTC day (impressionsShared false: this process's own count since its start); our own searches are not counted",
     campaigns,

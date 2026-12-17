@@ -92,15 +92,15 @@ export const BADGE_STYLES = [
 /** CSS for the #badges section (appended to the docs page's extraCss). */
 export const BADGES_SECTION_CSS = `
   #badges { scroll-margin-top: 110px; }
-  .bdg-row { display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px;align-items:start;padding:16px 20px;border-bottom:1px solid var(--hairline); }
+  .bdg-row { display:grid;grid-template-columns:200px minmax(0,1fr);gap:var(--sp-4h);align-items:start;padding:var(--sp-4) var(--sp-4h);border-bottom:1px solid var(--hairline); }
   .bdg-row:last-child { border-bottom:none; }
-  @media (max-width:740px){ .bdg-row { grid-template-columns:minmax(0,1fr);gap:10px; } }
-  .ml-docs-main .bdg-row h3 { font-family:var(--font-body);font-weight:600;font-size:var(--fs-md);margin:0 0 4px;color:var(--ink); }
-  .ml-docs-main .bdg-row p { font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 10px; }
-  .bdg-label { display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 4px; }
-  .bdg-row .ml-code { margin:0 0 10px; }
+  @media (max-width:740px){ .bdg-row { grid-template-columns:minmax(0,1fr);gap:var(--sp-2); } }
+  .ml-docs-main .bdg-row h3 { font-family:var(--font-body);font-weight:600;font-size:var(--fs-md);margin:0 0 var(--sp-1);color:var(--ink); }
+  .ml-docs-main .bdg-row p { font-size:var(--fs-sm);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-2); }
+  .bdg-label { display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-1); }
+  .bdg-row .ml-code { margin:0 0 var(--sp-2); }
   .bdg-row .ml-code:last-child { margin-bottom:0; }
-  .bdg-row .ml-code > pre { padding-top:12px;padding-bottom:12px;padding-left:12px;line-height:1.55;overflow-wrap:anywhere;word-break:break-all; }`;
+  .bdg-row .ml-code > pre { padding-top:var(--sp-3);padding-bottom:var(--sp-3);padding-left:var(--sp-3);line-height:1.55;overflow-wrap:anywhere;word-break:break-all; }`;
 
 /** The Badges section of /docs: each style's preview and its Markdown and
  * HTML embed, each a shared code block (codeBlock, ledger-chrome.js). */
@@ -118,7 +118,7 @@ export function badgesSectionHtml(baseUrl) {
   }).join("");
   return `<!-- BADGES -->
       <section>
-      <h2 id="badges" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;">Badges.</h2>
+      <h2 id="badges" style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);">Badges.</h2>
       <details class="doc-more"><summary>Badge styles and snippets for a README or site</summary>
       <div>${rows}
       </div>

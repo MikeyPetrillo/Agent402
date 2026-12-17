@@ -6,7 +6,8 @@
 // middleware in a throwaway Express app with the four answer shapes.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import express from "express";
-import { securityHeaders, headIsHtml, clientErrorHead, answerClientError } from "../src/security-headers.js";
+import net from "node:net";
+import { securityHeaders, headIsHtml, clientErrorHead, answerClientError, refuseRepeatedHost, hostFieldCount, withFontDataSource } from "../src/security-headers.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -41,6 +42,25 @@ for (const [p, t] of Object.entries(INERT)) app.get(p, (_req, res) => res.type(t
 app.get("/api/sse", (_req, res) => { res.setHeader("Content-Type", "text/event-stream"); res.flushHeaders(); res.write("data: 1\n\n"); setTimeout(() => res.end(), 20); });
 app.get("/api/sse-svg-stream", (_req, res) => { res.setHeader("Content-Type", "image/svg+xml"); res.flushHeaders(); res.write(SVG); setTimeout(() => res.end(), 20); });
 app.get("/api/empty", (_req, res) => res.status(204).end());
+// Cross-origin policies: a page, an own script, an image other sites load, the
+// sign-in chain an app opens as a popup, a page in a mounted router, a 304 of a page.
+app.get("/js/site.js", (_req, res) => res.type("application/javascript").send("1"));
+app.get("/logo.svg", (_req, res) => res.type("image/svg+xml").send(SVG));
+app.get("/badge.png", (_req, res) => res.type("image/png").send(Buffer.from("x")));
+app.get("/fonts/a.woff2", (_req, res) => res.type("font/woff2").send(Buffer.from("x")));
+app.get("/oauth/authorize", (_req, res) => res.type("html").send("<p>sign in</p>"));
+app.get("/oauth/consent/bought", (_req, res) => res.type("html").send("<p>bought</p>"));
+app.get("/oauthish", (_req, res) => res.type("html").send("<p>not the sign-in chain</p>"));
+app.get("/page-own-coop", (_req, res) => res.set("Cross-Origin-Opener-Policy", "unsafe-none").set("Cross-Origin-Resource-Policy", "cross-origin").type("html").send("<p>own</p>"));
+{
+  const r = express.Router();
+  r.get("/consent", (_req, res) => res.type("html").send("<p>mounted</p>"));
+  app.use("/oauth", r);
+}
+app.get("/page-304", (_req, res) => { res.type("html"); res.status(304); res.removeHeader("content-type"); res.end(); });
+// An SVG card on a page path embeds its fonts as data: URLs (src/server.js BRAND_FONT_STYLE).
+app.get("/card.svg", (_req, res) => res.type("image/svg+xml").send(SVG));
+app.get("/card-304.svg", (_req, res) => { res.type("image/svg+xml"); res.status(304); res.removeHeader("content-type"); res.end(); });
 const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -78,6 +98,47 @@ for (const p of [...Object.keys(INERT), "/api/sse", "/api/empty", "/api/json", "
 }
 ok(!(await head("/page")).get("content-security-policy").includes("sandbox"), "a page keeps the site policy");
 
+// An SVG on a page path, opened directly, may load the data: fonts it embeds;
+// every other answer's font-src is unchanged.
+{
+  const fontSrc = (h) => ((h.get("content-security-policy") || "").split(";").find((d) => /^\s*font-src\b/.test(d)) || "").trim();
+  for (const p of ["/card.svg", "/logo.svg", "/card-304.svg"]) {
+    h = await head(p);
+    ok(fontSrc(h) === "font-src 'self' data:" && /default-src 'self'/.test(h.get("content-security-policy")), `${p}: an SVG on a page path names data: in font-src and keeps the rest of the site policy (${fontSrc(h)})`);
+  }
+  for (const p of ["/page", "/api/page", "/page-304", "/oauthish"]) {
+    h = await head(p);
+    ok(fontSrc(h) === "font-src 'self'", `control: ${p} keeps font-src 'self' (${fontSrc(h)})`);
+  }
+  ok((await head("/api/svg")).get("content-security-policy") === "default-src 'none'; sandbox", "control: an SVG on an API path keeps the sandboxed policy");
+  const once = withFontDataSource("default-src 'self'; font-src 'self'");
+  ok(withFontDataSource(once) === once && withFontDataSource("default-src 'none'") === "default-src 'none'", "data: is added once, and a policy with no font-src is left as it is");
+}
+
+// Cross-Origin-Resource-Policy and Cross-Origin-Opener-Policy.
+{
+  const coop = (h) => h.get("cross-origin-opener-policy"), corp = (h) => h.get("cross-origin-resource-policy");
+  for (const p of ["/page", "/api/page", "/v1/page-writehead", "/oauthish"]) {
+    h = await head(p);
+    ok(coop(h) === "same-origin-allow-popups" && corp(h) === "same-site", `${p}: a document carries COOP same-origin-allow-popups and CORP same-site (${coop(h)}, ${corp(h)})`);
+  }
+  h = await head("/page-304");
+  ok(coop(h) === "same-origin-allow-popups" && corp(h) === "same-site", `a 304 of a page is decided as the page (${coop(h)}, ${corp(h)})`);
+  h = await head("/js/site.js");
+  ok(corp(h) === "same-site" && !coop(h), `an own page script carries CORP same-site and no COOP (${corp(h)}, ${coop(h)})`);
+  for (const p of ["/oauth/authorize", "/oauth/consent/bought", "/oauth/consent"]) {
+    h = await head(p);
+    ok(!coop(h) && corp(h) === "same-site" && allDoc(h), `${p}: the sign-in chain an app opens as a popup keeps its opener (no COOP), still CORP and the document set (${coop(h)})`);
+  }
+  h = await head("/page-own-coop");
+  ok(coop(h) === "unsafe-none" && corp(h) === "cross-origin", "a route's own COOP and CORP are left as they are");
+  // Controls: what other sites load and what agents read carry neither.
+  for (const p of ["/logo.svg", "/badge.png", "/fonts/a.woff2", "/api/json", "/api/png", "/api/svg", "/mcp", "/api/sse", "/api/empty"]) {
+    h = await head(p);
+    ok(!coop(h) && !corp(h), `${p} (${h.get("content-type") || "no type"}): no COOP, no CORP, so another site may still load it`);
+  }
+}
+
 const fake = { getHeader: () => "application/json" };
 ok(headIsHtml(fake, [200, { "content-type": "TEXT/HTML; charset=utf-8" }]), "headIsHtml reads a header object passed to writeHead, any case");
 ok(!headIsHtml(fake, [200, "OK", ["content-type", "text/html"]]), "headIsHtml ignores a non-object argument");
@@ -114,6 +175,44 @@ const fakeSocket = (o) => ({ writes: [], destroyed: 0, write(x) { this.writes.pu
   const throws = fakeSocket({ writable: true, write() { throw new Error("EPIPE"); } });
   answerClientError(err, throws);
   ok(throws.destroyed === 1, "a write that throws still closes the socket");
+}
+
+// More than one Host field: 400 with the three headers before any later
+// middleware or route runs, counted in any case. The control: one Host field
+// is answered by the route as before.
+{
+  ok(hostFieldCount(["Host", "a", "HOST", "b"]) === 2 && hostFieldCount(["Host", "a", "X-Host", "b", "Hosts", "c"]) === 1 && hostFieldCount(undefined) === 0, "hostFieldCount counts Host fields in any case and nothing else");
+  let reached = 0;
+  const hostApp = express();
+  hostApp.use(refuseRepeatedHost());
+  hostApp.use(securityHeaders());
+  hostApp.use((_req, _res, next) => { reached++; next(); });
+  hostApp.get("/", (req, res) => res.type("text/plain").send(`host=${req.headers.host}`));
+  const hs = hostApp.listen(0, "127.0.0.1");
+  await new Promise((r) => hs.once("listening", r));
+  const raw = (bytes) => new Promise((resolve, reject) => {
+    const s = net.connect(hs.address().port, "127.0.0.1", () => s.write(bytes));
+    let out = "";
+    const t = setTimeout(() => { s.destroy(); reject(new Error("no close within 10 s")); }, 10_000);
+    s.on("data", (d) => { out += d; });
+    s.on("error", () => {});
+    s.on("close", () => { clearTimeout(t); resolve(out); });
+  });
+  const parse = (out) => {
+    const [headText, body = ""] = out.split("\r\n\r\n");
+    const lines = headText.split("\r\n");
+    const m = new Map(lines.slice(1).map((l) => [l.slice(0, l.indexOf(":")).toLowerCase(), l.slice(l.indexOf(":") + 1).trim()]));
+    return { status: Number(lines[0].split(" ")[1]) || 0, get: (k) => m.get(k), body };
+  };
+  for (const [label, hosts] of [["two Host fields", "Host: a.example\r\nHost: b.example\r\n"], ["Host and HOST", "Host: a.example\r\nHOST: b.example\r\n"], ["the same host twice", "Host: a.example\r\nhost: a.example\r\n"]]) {
+    const before = reached;
+    const r = parse(await raw(`GET / HTTP/1.1\r\n${hosts}Connection: keep-alive\r\n\r\n`));
+    ok(r.status === 400 && reached === before && !/host=/.test(r.body), `${label}: 400 before any later middleware runs (${r.status}, ${r.body.trim()})`);
+    ok(ALWAYS.every((n) => r.get(n)) && r.get("connection") === "close", `${label}: the 400 carries the always-on headers and closes (${ALWAYS.filter((n) => !r.get(n)).join(", ") || "all"})`);
+  }
+  const one = parse(await raw("GET / HTTP/1.1\r\nHost: a.example\r\nConnection: close\r\n\r\n"));
+  ok(one.status === 200 && /host=a\.example/.test(one.body) && ALWAYS.every((n) => one.get(n)), `control: one Host field is answered by the route (${one.status}, ${one.body.trim()})`);
+  hs.close();
 }
 
 server.close();

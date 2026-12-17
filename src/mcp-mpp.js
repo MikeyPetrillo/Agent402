@@ -29,6 +29,7 @@ import { PROGRESS_HEADER } from "./job-progress.js";
 import { mcpLoopbackHeaders } from "./mcp-loopback.js";
 import { tempoSenderOf } from "./mpp-tempo.js";
 import { loopbackFetch } from "./loopback-dispatcher.js";
+import { isTextualContentType } from "./answer-content-type.js";
 
 export const MCP_PAYMENT_REQUIRED_CODE = -32042;
 // mppx 0.9.1+ ("Fixed MCP payment errors to use the specification-defined
@@ -139,15 +140,43 @@ export function dubTranslationOf(headerValue) {
   } catch { return null; }
 }
 
+// A file name ending for the embedded resource's address, so a client that
+// saves it picks a sensible name; unknown types get none.
+const RESOURCE_EXTENSIONS = Object.freeze({
+  "application/zip": ".zip", "application/x-zip-compressed": ".zip", "application/pdf": ".pdf",
+  "application/gzip": ".gz", "application/x-tar": ".tar", "video/mp4": ".mp4", "video/webm": ".webm",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp",
+  "image/bmp": ".bmp", "image/x-icon": ".ico", "image/vnd.microsoft.icon": ".ico", "image/svg+xml": ".svg",
+});
+/** The image types a host renders as an image block (the types a model
+ *  request takes); any other image is an embedded resource. */
+export const INLINE_IMAGE_TYPES = Object.freeze(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+/** The most bytes an image block carries: its base64 stays within 5 MB, the
+ *  most one image in a model request may be. A larger image is an embedded
+ *  resource, delivered whole. */
+export const INLINE_IMAGE_MAX_BYTES = Math.floor((5 * 1024 * 1024 * 3) / 4);
+const extensionOf = (mimeType) => RESOURCE_EXTENSIONS[mimeType] || "";
+
 /** The MCP result for a binary tool answer, on the direct and the paid
- *  loopback path alike: audio bytes are an audio block, anything else an
- *  image block, and a named answer header is kept in structuredContent.
- *  A dub's translation is also a text block after the audio and the
- *  `translation` field beside `headers`, so the app can show the words.
- *  `headers` is a plain object or a fetch Headers. */
+ *  loopback path alike: a png, jpeg, gif or webp image within
+ *  INLINE_IMAGE_MAX_BYTES is an image block, audio bytes an audio block, and
+ *  anything else (another image type, a larger image, a zip, a video, a PDF,
+ *  octet-stream) an
+ *  embedded resource whose `blob` is the base64 of the bytes, with its own
+ *  mimeType, so a client never reads a zip as a picture. A named answer
+ *  header is kept in structuredContent. A dub's translation is also a text
+ *  block after the audio and the `translation` field beside `headers`, so
+ *  the app can show the words. `headers` is a plain object or a fetch Headers. */
 export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
-  const mimeType = String(contentType || "").split(";")[0];
-  const kind = /^audio\//i.test(mimeType) ? "audio" : "image";
+  const mimeType = String(contentType || "").split(";")[0].trim().toLowerCase() || "application/octet-stream";
+  const size = Buffer.byteLength(Buffer.from(bytes));
+  const kind = /^audio\//.test(mimeType) ? "audio" : INLINE_IMAGE_TYPES.includes(mimeType) && size <= INLINE_IMAGE_MAX_BYTES ? "image" : "resource";
+  const data = Buffer.from(bytes).toString("base64");
+  const block = kind === "resource"
+    ? { type: "resource", resource: { uri: `agent402://answer/${encodeURIComponent(String(slug || "tool"))}${extensionOf(mimeType)}`, mimeType, blob: data } }
+    : { type: kind, data, mimeType };
   const read = (name) => {
     if (!headers) return null;
     if (typeof headers.get === "function") return headers.get(name);
@@ -159,10 +188,10 @@ export function mcpBinaryResult({ slug, bytes, contentType, headers }) {
   const dub = kept["X-Dub-Translation"] ? dubTranslationOf(kept["X-Dub-Translation"]) : null;
   return {
     content: [
-      { type: kind, data: Buffer.from(bytes).toString("base64"), mimeType },
+      block,
       ...(dub ? [{ type: "text", text: `Translation${dub.targetLanguage ? ` (${dub.targetLanguage})` : ""}: ${dub.translation}` }] : []),
     ],
-    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
+    structuredContent: { slug, result: { contentType: mimeType, encoding: "base64", size, note: `Binary payload is in the ${kind} content block`, ...(Object.keys(kept).length ? { headers: kept } : {}), ...(dub ? { translation: dub.translation } : {}) } },
   };
 }
 
@@ -183,7 +212,13 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
     // A paid replay also names its call (`callId`, openLoopbackCall), so a
     // settled answer the connector stopped waiting for is booked as owed. A
     // task run names its key (`runKey`), which the route books on its sale.
-    const headers = { Accept: "application/json, */*", "X-Forwarded-For": String(ip || "127.0.0.1"), ...mcpLoopbackHeaders({ callId, runKey, grantHandle }) };
+    // The moment this replay stops being waited for (effectiveTimeout from
+    // now) rides beside the marker: the route ends its run's window by it
+    // (src/mcp-loopback.js MCP_DEADLINE_HEADER), so a run the connector would
+    // drop ends uncharged instead of settling an answer nobody receives.
+    const effectiveTimeout = Number(callTimeoutMs) > 0 ? Number(callTimeoutMs) : timeoutMs;
+    const deadlineAtMs = Date.now() + Math.floor(effectiveTimeout);
+    const headers = { Accept: "application/json, */*", "X-Forwarded-For": String(ip || "127.0.0.1"), ...mcpLoopbackHeaders({ callId, runKey, grantHandle, deadlineAtMs }) };
     // Our own signed probe marker, forwarded verbatim from the MCP request so a
     // synthetic check over the connector is booked as internal, exactly as it
     // is on a direct HTTP call. The paid route verifies it (isSyntheticRequest);
@@ -208,8 +243,7 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
       headers["Content-Type"] = "application/json";
       body = JSON.stringify(params || {});
     }
-    const effectiveTimeout = Number(callTimeoutMs) > 0 ? Number(callTimeoutMs) : timeoutMs;
-    const signals = [AbortSignal.timeout(effectiveTimeout)];
+    const signals = [AbortSignal.timeout(Math.max(1, deadlineAtMs - Date.now()))];
     if (signal) signals.push(signal);
     const res = await fetchImpl(url, { method: m, headers, body, signal: AbortSignal.any(signals), redirect: "manual" });
     const contentType = res.headers.get("content-type") || "";
@@ -217,7 +251,9 @@ export function createMcpMppLoopback({ port, host = "127.0.0.1", fetchImpl = loo
     if (/application\/(problem\+)?json/i.test(contentType)) {
       const t = await res.text();
       try { out.json = JSON.parse(t); } catch { out.text = t; }
-    } else if (/^(image|audio|video)\//i.test(contentType) || /octet-stream/i.test(contentType)) {
+    } else if (!isTextualContentType(contentType)) {
+      // Any answer that is not text (an image, audio, video, a zip, a PDF,
+      // octet-stream) is read as bytes: decoding a zip as UTF-8 garbles it.
       out.bytes = Buffer.from(await res.arrayBuffer());
     } else {
       out.text = await res.text();

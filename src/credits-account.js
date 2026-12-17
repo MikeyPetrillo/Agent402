@@ -40,18 +40,20 @@
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
 import { mailboxKey } from "./mailbox-key.js";
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { readFileSync } from "node:fs";
 import { SKIP_UPDATE } from "./json-document.js";
 import { cleanSaleSource } from "./sale-source.js";
 import { escapeHtml, headerText } from "./email-text.js";
 import { creditsGuards } from "./credits-guards.js";
-import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE } from "./credits-sales.js";
+import { CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, personalUseNote, creditsPersonalAllOn, CREDITS_HELP_EMAIL, creditsFeedbackHref, creditsPayPhrase, REFUND_HELD_SENTENCE, STARTER_NO_CASH_SENTENCE } from "./credits-sales.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { CREDITS_CLOSED } from "./wind-down.js";
 import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
 import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
+import { noteSignInEvent } from "./sign-in-record.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
@@ -88,7 +90,7 @@ export const validEmail = (e) => e.length <= 254 && EMAIL_RE.test(e);
 const digest = (s) => createHash("sha256").update(String(s)).digest("hex");
 const b64 = (s) => Buffer.from(s).toString("base64url");
 const unb64 = (s) => { try { return Buffer.from(String(s), "base64url").toString("utf8"); } catch { return ""; } };
-const sameBytes = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && timingSafeEqual(x, y); };
+const sameBytes = (a, b) => secretEqual(String(a), String(b));
 
 /** The signing key the page's tokens use, derived from the card processor's secret (no extra variable to set). */
 export const accountSecretFrom = (stripeSecret) => (stripeSecret ? createHmac("sha256", String(stripeSecret)).update("credits-account-signing").digest() : null);
@@ -599,6 +601,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     const r = account.requestSignIn(req.body?.email, clientIp(req), { pack: req.body?.pack, source: req.body?.source });
+    if (r.status === 200 || r.status === 429) noteSignInEvent("balance-code", { outcome: r.status === 200 ? "ok" : "limited", ip: clientIp(req), subject: typeof req.body?.email === "string" ? `email:${req.body.email.trim().slice(0, 320)}` : null });
     if (r.status === 429) res.set("Retry-After", String(retryAfterSecondsOf(r.retryAfter)));
     if (r.status === 200 && r.pending) res.setHeader("Set-Cookie", codeCookie(r.pending, Math.floor(SIGN_IN_TTL_MS / 1000)));
     res.status(r.status).json(r.status === 200 ? { ok: true, message: r.message } : { error: r.message });
@@ -616,6 +619,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     const v = await account.verifyCode(readCookie(req, CODE_COOKIE), req.body?.code, clientIp(req)).catch(() => ({ status: "unavailable" }));
+    if (v.status !== "unavailable") noteSignInEvent("balance-sign-in", { outcome: v.status === "ok" ? "ok" : v.status === "locked" ? "limited" : "fail", ip: clientIp(req), subject: v.email ? `email:${v.email}` : null, reason: v.status === "ok" ? "code" : v.status });
     if (v.status === "ok") {
       res.setHeader("Set-Cookie", [cookie(v.sid, Math.floor(SESSION_MAX_MS / 1000)), codeCookie("", 0)]);
       return res.json({ ok: true });
@@ -637,6 +641,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res).set("Referrer-Policy", "no-referrer");
     if (!sameOriginWrite(req, siteOrigin)) return res.status(403).type("html").send(page.notice("Open the link again", `<p>Sign in from the link in your email. <a href="${ACCOUNT_PATH}">Back to your balance</a>.</p>`));
     const s = await account.redeem(String(req.body?.t || "")).catch(() => null);
+    noteSignInEvent("balance-sign-in", { outcome: s ? "ok" : "fail", ip: clientIp(req), subject: s?.email ? `email:${s.email}` : null, reason: "link" });
     if (!s) return res.status(400).type("html").send(page.notice("This sign-in link has expired", `<p>${LINK_LIFE_NOTE()} <a href="${ACCOUNT_PATH}">Ask for a new one</a>.</p>`));
     res.setHeader("Set-Cookie", cookie(s.sid, Math.floor(SESSION_MAX_MS / 1000)));
     res.redirect(303, ACCOUNT_PATH);
@@ -646,6 +651,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     noStore(res);
     if (refuseCross(req, res)) return;
     await account.signOut(readCookie(req, ACCOUNT_COOKIE)).catch(() => {});
+    if (readCookie(req, ACCOUNT_COOKIE)) noteSignInEvent("balance-sign-out", { ip: clientIp(req) });
     res.setHeader("Set-Cookie", cookie("", 0));
     res.json({ ok: true });
   });
@@ -753,13 +759,14 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
   const REFUND_SAID = {
     refunded: (r) => `The unspent balance was refunded to the payment method that paid ($${Number(r.refundedUsd || 0).toFixed(2)}); the balance is closed.`,
     nothing_to_refund: () => "This balance holds nothing unspent; nothing was refunded.",
+    promotional: () => `${STARTER_NO_CASH_SENTENCE} Nothing was refunded, and the balance keeps working.`,
     pending: (r) => `The refund of $${Number(r.refundUsd || 0).toFixed(2)} is recorded and the balance is closed, but the refund has not gone through yet. Ask again to retry; if it still cannot be sent, we refund it by hand.`,
     in_flight: () => "A call on this balance is still running; ask again when it ends. Nothing moved.",
     disputed: () => "The payment for this balance is under a dispute, so the dispute settles what goes back to the card.",
     blocked: () => REFUND_HELD_SENTENCE,
     unknown: () => "No balance with that id is on this account.",
   };
-  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
+  const REFUND_HTTP = { refunded: 200, nothing_to_refund: 200, promotional: 200, pending: 202, in_flight: 409, disputed: 409, blocked: 403, unknown: 404 };
   app.post(`${ACCOUNT_PATH}/refund`, async (req, res, next) => {
     if (!salesOn()) return next();
     noStore(res);

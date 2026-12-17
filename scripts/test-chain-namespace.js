@@ -18,8 +18,8 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { CHAIN_VERB_ROUTES, CHAIN_OWN_ROUTES, VERBS_NOT_FOLDED, chainVerbOf, chainRouteFor, chainNamespaceMap, chainNamespaceMiddleware, chainVerbAliasesByRoute } from "../src/chain-namespace.js";
 import { serverSource } from "./lib/server-source.js";
+import { targetOrBoot } from "./lib/target-or-boot.js";
 
-const TARGET = process.env.TARGET_URL || "http://localhost:3000";
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`ASSERT FAIL - ${m}`); } };
 
@@ -87,12 +87,14 @@ ok(chainRouteFor("not-a-verb") === null, "an unknown verb resolves to nothing an
 }
 
 // --- 6. against the BOOTED server ---------------------------------------
+// The lane's server (TARGET_URL, test-unit-a4), else one this suite boots on
+// port 0 (scripts/lib/target-or-boot.js). A server that does not answer is a
+// failure, never a pass that read no route.
+const target = await targetOrBoot("chain-namespace");
+const TARGET = target.url;
 const res = await fetch(`${TARGET}/api/pricing`).catch(() => null);
 if (!res || !res.ok) {
-  // The lane boots a server before this suite (test-unit-a4): under CI a
-  // missing one is a failure, never a pass that read no route.
-  if (process.env.CI) ok(false, `a server answers at ${TARGET} for the booted half (CI)`);
-  else console.error(`SKIP: no server at ${TARGET}`);
+  ok(false, `a server answers at ${TARGET} for the booted half`);
 } else {
   const pricing = await res.json();
   const live = new Map(pricing.endpoints.map((e) => [e.path, e]));
@@ -178,5 +180,6 @@ if (!res || !res.ok) {
   ok([...chainVerbAliasesByRoute().values()].flat().includes(victim), "the live set is unchanged by the fixture call");
 }
 
+await target.stop();
 console.log(`\n${pass} passed, ${fail} failed`);
 assert.equal(fail, 0);

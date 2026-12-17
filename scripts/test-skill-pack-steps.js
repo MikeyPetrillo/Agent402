@@ -200,8 +200,10 @@ for (const pack of SKILL_PACKS) {
   try { await runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": async () => { throw Object.assign(new Error("our own parse error"), { statusCode: 500 }); } } }); } catch (x) { e3 = x; }
   const ours = packFailureOf(e3)?.failedSteps || [];
   ok(ours.length >= 3 && ours.every((st) => st.blocked === undefined && st.starved === undefined && st.attribution === undefined && st.statusCode === 500), `steps that ran and failed with our own error are neither marked nor attributed (${ours.length} steps)`);
-  // The fields are bounded and checked.
-  const big = packFailureOf({ pack: "p", failedSteps: Array.from({ length: 90 }, (_, i) => ({ slug: `s-${i}`, statusCode: 502, error: "x".repeat(5000), attribution: "Upstream <b>", after: ["../x"], blocked: true, starved: true })) });
+  // The fields are bounded and checked. The message is under the fault text
+  // rule's scan bound (src/tools/redact.js FAULT_TEXT_SCAN_MAX), so it is a
+  // 5xx step's own words, cut to the field's cap.
+  const big = packFailureOf({ pack: "p", failedSteps: Array.from({ length: 90 }, (_, i) => ({ slug: `s-${i}`, statusCode: 502, error: "x".repeat(4000), attribution: "Upstream <b>", after: ["../x"], blocked: true, starved: true })) });
   ok(big.failedSteps.length === 40 && big.failedSteps[0].error.length === 400 && big.failedSteps[0].attribution === undefined && big.failedSteps[0].after.length === 0 && big.failedSteps[0].blocked === true && big.failedSteps[0].starved === undefined && packFailureOf({ pack: "Bad Pack", failedSteps: [{ slug: "a" }] }) === null && packFailureOf(new Error("x")) === null,
     "the fields are bounded: at most forty steps, a capped message, checked slugs and attribution words, and none for any other error");
   // A step's message is scrubbed like the answer's own (src/tools/redact.js):
@@ -214,6 +216,40 @@ for (const pack of SKILL_PACKS) {
   const leaked = (packFailureOf(e4)?.failedSteps || []).map((st) => st.error);
   ok(leaked.length >= 1 && leaked.every((t) => !t.includes(FAKE_CREDITS_KEY.slice(8)) && !t.includes(FAKE_QUERY_KEY) && t.includes("a402_[redacted]") && /api_key=\[redacted\]/.test(t)), `a key-shaped string in a step's message is removed from failedSteps[].error (${String(leaked[0]).slice(0, 120)})`);
   ok(!JSON.stringify(toolErrorFields(e4)).includes(FAKE_CREDITS_KEY.slice(8)) && !JSON.stringify(toolErrorFields(e4)).includes(FAKE_QUERY_KEY), "...and from the answer's fields whole");
+  // A pack whose steps' 5xx reasons run long together keeps its lead and its
+  // "Nothing was charged" sentence: each reason is cut to the step field's
+  // cap and the reasons together so the message stays inside the fault text
+  // rule's scan bound (src/tools/redact.js), never answered as the fixed text.
+  {
+    const { runAsRouteCall, NOT_CHARGED } = await import("../src/not-charged.js");
+    const { faultAnswerText, redactSecrets, FAULT_TEXT, FAULT_TEXT_SCAN_MAX } = await import("../src/tools/redact.js");
+    const { PACK_STEP_ERROR_CHARS } = await import("../src/tool-error-fields.js");
+    const longStep = async () => { throw Object.assign(new Error("the feed sent a malformed row " + "q".repeat(3000)), { statusCode: 502 }); };
+    let el = null;
+    try { await runAsRouteCall(() => runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": longStep } })); } catch (x) { el = x; }
+    const m = String(el?.message || "");
+    const steps = packFailureOf(el)?.failedSteps || [];
+    const raw = steps.length * 3000;
+    ok(el?.statusCode === 502 && steps.length >= 3 && raw > FAULT_TEXT_SCAN_MAX, `fixture: ${steps.length} steps' reasons run ${raw} characters together, past the bound`);
+    ok(m.length <= FAULT_TEXT_SCAN_MAX - 512 && /^No step in the "macro-snapshot" pack succeeded, so there is nothing to return\./.test(m) && m.includes(NOT_CHARGED), `the long pack message keeps its lead and the not-charged sentence inside the bound (${m.length} characters)`);
+    ok(faultAnswerText(redactSecrets(m)) === m && faultAnswerText(redactSecrets(m)) !== FAULT_TEXT, "the route answers that message as written, not the fixed fault text");
+    const parts = m.split("; ").filter((r) => r.includes("us-macro-series: "));
+    ok(parts.length === steps.length && parts.every((r) => r.slice(r.indexOf("us-macro-series: ")).length <= "us-macro-series: ".length + PACK_STEP_ERROR_CHARS), "each step's reason in the message is cut to the step field's cap");
+    // Many steps: the reasons together are cut, with a note that failedSteps holds the rest.
+    const { packFailureMessage } = await import("../src/tools/skill-runner.js");
+    const lead = `No step in the "p" pack succeeded, so there is nothing to return.${NOT_CHARGED}`;
+    const many = packFailureMessage(lead, Array.from({ length: 40 }, (_, i) => ({ slug: `s-${i}`, error: "r".repeat(1000) })));
+    ok(many.length <= FAULT_TEXT_SCAN_MAX - 512 && many.startsWith(lead + " s-0: ") && many.endsWith("; more in failedSteps") && faultAnswerText(redactSecrets(many)) === many, `forty long reasons are cut together inside the bound, the lead kept (${many.length} characters)`);
+    // A key that straddles a step's cut is scrubbed before the cut, so no fragment of it survives.
+    const keyTail = "a402_" + "A1b2C3d4E5f6G7h8".repeat(3);
+    const straddle = packFailureMessage(lead, [{ slug: "s-key", error: "x".repeat(PACK_STEP_ERROR_CHARS - 20) + " " + keyTail }]);
+    ok(!/a402_(?!\[redacted\])[A-Za-z0-9]/.test(straddle), `a credits key across a step's cut leaves no fragment (${straddle.slice(-40)})`);
+    // Control: short reasons are carried whole, with no note.
+    let es = null;
+    try { await runAsRouteCall(() => runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": async () => { throw Object.assign(new Error("the feed sent a malformed row"), { statusCode: 502 }); } } })); } catch (x) { es = x; }
+    const ms = String(es?.message || "");
+    ok(ms.includes(NOT_CHARGED) && !ms.includes("more in failedSteps") && (ms.match(/us-macro-series: the feed sent a malformed row/g) || []).length === (packFailureOf(es)?.failedSteps || []).length, `control: short reasons are carried whole (${ms.slice(0, 120)})`);
+  }
   // A partial answer's envelope is unchanged: the facts ride the refusal only.
   const partial = await runPack("macro-snapshot", {}, { packIndex, catalog: {}, inlineHandlers: { "us-macro-series": async (i) => { if (i.seriesId === "UNRATE") throw Object.assign(new Error(REFUSED), { statusCode: 503, attribution: "upstream" }); return { observations: [] }; } } });
   const pf = partial.steps.find((st) => !st.ok);

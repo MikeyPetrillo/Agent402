@@ -18,7 +18,6 @@ import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { agentReportPriceRange, cardReportPriceRange, reportLadderProse } from "../src/report-tiers.js";
 import { PACK_PRICE_RANGE } from "../src/skills.js";
 import { TIERS } from "../src/tools/llm-gateway-kit.js";
-import { routeTiebreakProse } from "../src/route-order.js";
 import { IMAGE_TIERS } from "../src/tools/llm-images-fast-kit.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -73,17 +72,35 @@ const wiki = readdirSync(join(ROOT, "wiki")).filter((f) => f.endsWith(".md")).ma
   // The README's gateway section, which carried the sentence, lives on wiki/LLM-Gateway.md.
   for (const f of ["wiki/Buying-at-Volume.md", "wiki/LLM-Gateway.md"]) check(f, readFileSync(join(ROOT, f), "utf8"));
 }
-// A model id the LLM-Gateway-Models page says is served as itself until its upstream
-// expiration: the day and the successor are the ones RETIRING_MODELS holds.
+// Every model id the LLM-Gateway-Models retired-ids section names is mapped
+// as RETIRING_MODELS maps it: a sentence that names an id names its successor,
+// and a "From <date> a call naming" sentence carries that id's own date. The
+// wording is dated by the day a mapping starts, so it is true before and after.
 {
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
-  const gw = (wiki.find(([f]) => f === "LLM-Gateway-Models.md")?.[1] || "").replace(/\s+/g, " ");
-  const stated = [...gw.matchAll(/`([a-z0-9./-]{3,80})` is served as itself until its upstream expiration on (\d{4}-\d{2}-\d{2}), then by `([a-z0-9./-]{3,80})`/g)];
-  ok(stated.length >= 1, `LLM-Gateway-Models names a model served as itself until its expiration (${stated.length})`);
-  for (const [, id, until, use] of stated) {
-    const r = RETIRING_MODELS[id];
-    ok(r?.asItselfUntil === true && r.until === until && r.use === use, `LLM-Gateway-Models' ${id}: until ${until}, then ${use} (RETIRING_MODELS: ${r ? `${r.until}, ${r.use}${r.asItselfUntil ? "" : ", not served as itself"}` : "no entry"})`);
-  }
+  const gw = (wiki.find(([f]) => f === "LLM-Gateway-Models.md")?.[1] || "");
+  const section = (gw.split("## Retired model ids")[1] || "").split("\n## ")[0].replace(/\s+/g, " ");
+  const sentences = section.split(/(?<=[a-z0-9`)])\.\s+(?=[A-Z`])/);
+  const checkSection = (sents) => {
+    const bad = [];
+    let dated = 0;
+    for (const sent of sents) {
+      const ids = [...sent.matchAll(/`([a-z0-9./-]{3,80})`/g)].map((m) => m[1]);
+      const from = sent.match(/^From (\d{4}-\d{2}-\d{2}) a call naming /);
+      for (const id of ids) {
+        const r = RETIRING_MODELS[id];
+        if (!r) continue;
+        if (!ids.includes(r.use)) bad.push(`${id}: successor ${r.use} not named beside it`);
+        if (from) { dated++; if (r.until !== from[1]) bad.push(`${id}: page says from ${from[1]}, table ${r.until}`); }
+      }
+    }
+    return { bad, dated };
+  };
+  const { bad, dated } = checkSection(sentences);
+  ok(sentences.length >= 3 && dated >= 3, `LLM-Gateway-Models' retired-ids section is read (${sentences.length} sentences, ${dated} dated mappings)`);
+  ok(bad.length === 0, `LLM-Gateway-Models' retired ids match RETIRING_MODELS (${bad.join("; ") || "all"})`);
+  const ctl = checkSection(["From 2030-01-01 a call naming `anthropic/claude-opus-4.5` is served by `anthropic/claude-opus-5.5`", "`openai/gpt-5` is served by `openai/gpt-6-luna`"]);
+  ok(ctl.bad.length === 2 && ctl.dated === 1, `control: a wrong date and a wrong successor are both caught (${ctl.bad.length})`);
 }
 // The funding refusal classes as the Paying-with-x402 page documents them:
 // each class the hints carry, the retry verb they share, the rails a
@@ -157,11 +174,10 @@ for (const [f, text] of wiki) {
           `${f}: row ${slugs.slice(0, 3).join(", ")}${slugs.length > 3 ? ", ..." : ""} says $${range[1]} to $${range[2]}, the catalog spans $${minOf(ps)} to $${maxOf(ps)}`);
       }
     }
-    // 5. the router's order, wherever a page spells it out
-    if (/then ordered by crawl health/.test(line)) {
-      orderSeen++;
-      ok(line.includes(routeTiebreakProse()), `${f}: the router order names every step (${routeTiebreakProse()})`);
-    }
+    // 5. the router's order is never spelled out on a wiki page (it is the
+    // why.tiebreaks contract field; scripts/test-router-recipe-copy.js)
+    if (/chooses among the sellers listed for the task/.test(line)) orderSeen++;
+    if (/then ordered by crawl health|shortlisted by how well/.test(line)) ok(false, `${f}: a line spells out the router's order`);
   }
 }
 ok(cardSeen >= 3 && agentSeen >= 2 && monthSeen >= 3 && rowsSeen >= 10 && orderSeen >= 2,

@@ -31,27 +31,60 @@ const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
   // server files
   "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_.*|pg_settings_.*|pg_config|pg_extension_config_dump|pg_export_snapshot",
-  // large objects, written or moved to and from files; a sequence set by hand
-  "lo_(?:import|export|unlink|put|truncate|truncate64|creat|create|from_bytea)|lowrite|setval",
+  // a table's pages read raw, past its own permissions
+  "get_raw_page(?:_fork)?|heap_(?:page_items|page_item_attrs|tuple_infomask_flags)|tuple_data_split|page_(?:header|checksum)|fsm_page_contents|bt_(?:metap|page_stats|multi_page_stats|page_items)|(?:brin|gin|gist|hash)_(?:page_[a-z]+|page_opaque_info|metapage_info|revmap_data|leafpage_items|bitmap_info)",
+  // large objects, read, written or moved to and from files; a sequence set by hand
+  "lo_(?:import|export|unlink|put|get|open|close|lseek|lseek64|tell|tell64|truncate|truncate64|creat|create|from_bytea)|lowrite|loread|setval",
   // other sessions, the server, its settings, log, replication and statistics
   "pg_(?:terminate|cancel)_backend|pg_log_.*|pg_reload_conf|pg_rotate_logfile(?:_old)?|pg_promote|pg_switch_wal|pg_wal_replay_(?:pause|resume)|pg_backup_(?:start|stop)|pg_create_restore_point",
   "pg_(?:create|copy|drop)_.*replication_slot|pg_replication_(?:slot_advance|origin_.*)|pg_sync_replication_slots|pg_logical_(?:emit_message|slot_.*)|pg_stat_reset.*|pg_(?:restore|clear)_(?:relation|attribute)_stats|pg_import_system_collations|heap_force_.*|pg_truncate_visibility_map|pg_logfile_rotate|binary_upgrade_.*",
+  // other sessions' queries and activity, messages to them, locks they wait on, a connection held asleep
+  "pg_stat_get_activity|pg_stat_get_backend_.*|pg_stat_statements(?:_info|_reset)?|pg_notify|pg_sleep(?:_for|_until)?|pg_(?:try_)?advisory_.*",
+].join("|")})$`);
+
+// PostgreSQL's own pg_ functions a query may call: ones that read a value's type or
+// size, an object's definition, this session or this transaction. Every other pg_ name
+// (other sessions' locks, progress and transactions, the server's state and files, and
+// what a later release adds) is server access, so a name missing here is refused, not passed.
+const OWN_PG_FUNCTION = new RegExp(`^pg_(?:${[
+  "typeof|backend_pid|client_encoding|my_temp_schema|trigger_depth|is_in_recovery|jit_available|has_role|input_is_valid|input_error_info",
+  "column_(?:size|compression|is_updatable)|(?:relation|table|total_relation|indexes|database|tablespace)_size|size_(?:pretty|bytes)",
+  "get_(?:constraintdef|expr|function_arg_default|function_arguments|function_identity_arguments|function_result|function_sqlbody|functiondef|indexdef|keywords|catalog_foreign_keys|object_address|partition_constraintdef|partkeydef|replica_identity_index|ruledef|serial_sequence|statisticsobjdef(?:_columns|_expressions)?|triggerdef|userbyid|viewdef)",
+  "[a-z_]+_is_visible|(?:index|indexam|index_column)_has_property|describe_object|identify_object(?:_as_address)?|options_to_table",
+  "partition_(?:ancestors|root|tree)|sequence_(?:last_value|parameters)|relation_is_(?:publishable|updatable)|collation_(?:for|actual_version)",
+  "char_to_encoding|encoding_(?:to_char|max_length)|timezone_(?:abbrevs|names)(?:_.*)?|available_extension(?:s|_versions)|extension_update_paths",
+  "current_(?:snapshot|xact_id|xact_id_if_assigned)|snapshot_(?:xip|xmax|xmin)|visible_in_snapshot|prepared_statement|cursor|event_trigger_(?:ddl_commands|dropped_objects|table_rewrite_oid|table_rewrite_reason)",
 ].join("|")})$`);
 
 // Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
 const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
-// Relations that hold credentials or the server's own files and connections.
-const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$|^pg_(?:settings|stats(?:_ext(?:_exprs)?)?|statistic(?:_ext_data)?|authid|shadow|user_mappings?|hba_file_rules|ident_file_mappings|file_settings|subscription|replication_slots|shmem_allocations.*|backend_memory_contexts|config|stat_(?:ssl|gssapi|replication|replication_slots|wal_receiver|subscription))$/;
+// Relations that hold credentials, named where they do not start with pg_.
+const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$/;
+// PostgreSQL's own pg_ relations a query may read: the catalog of objects, and the
+// counters kept per table, index and function or for the whole server. Every other pg_ name (credentials,
+// settings, files, other sessions' queries, locks, progress and prepared transactions,
+// column statistics, large objects, and what a later release adds) is server access.
+const OWN_PG_RELATION = new RegExp(`^pg_(?:${[
+  "aggregate|am|amop|amproc|attrdef|attribute|auth_members|available_extension(?:s|_versions)|cast|class|collation|constraint|conversion|cursors|database|default_acl|depend|description|enum|event_trigger|extension|foreign_(?:data_wrapper|server|table)|group",
+  "index|indexes|inherits|init_privs|language|matviews|namespace|opclass|operator|opfamily|parameter_acl|partitioned_table|policies|policy|prepared_statements|proc|publication(?:_namespace|_rel|_tables)?|range|rewrite|roles|rules|seclabels?|sequences?|shdepend|shdescription|shseclabel",
+  "statistic_ext|tables|tablespace|timezone_(?:abbrevs|names)|transform|trigger|ts_(?:config|config_map|dict|parser|template)|type|user|views",
+  "stat(?:io)?_(?:xact_)?(?:all|sys|user)_(?:tables|indexes|sequences|functions)|stat_database(?:_conflicts)?",
+  "stat_(?:archiver|bgwriter|checkpointer|io|recovery_prefetch|slru|subscription_stats|wal)",
+].join("|")})$`);
+// An extension's views, in whatever schema it was installed.
+const EXTENSION_RELATION = /^pg_(?:stat_(?:statements(?:_info)?|monitor|kcache(?:_detail)?)|buffercache(?:_.*)?|wait_sampling_.*)$/;
 
 // Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
 const SERVER_SETTING = /^(?:data_directory|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
 // Functions f.g can call as g(f).
-const calledByName = (name) => SYSTEM_FUNCTION.test(name) || name === "current_setting";
+const isSystemCall = (name) => SYSTEM_FUNCTION.test(name) || (/^pg_/.test(name) && !OWN_PG_FUNCTION.test(name));
+const calledByName = (name) => isSystemCall(name ?? "") || name === "current_setting";
 
 // Statement nodes that are a risk by being there.
 const NODE_RISKS = new Map(Object.entries({
   "unread-statement": "DoStmt CallStmt ExecuteStmt",
-  "server-access": "LoadStmt AlterSystemStmt",
+  "server-access": "LoadStmt AlterSystemStmt NotifyStmt ListenStmt",
+  "lock-or-maintenance": "LockStmt ClusterStmt ReindexStmt CheckPointStmt",
   "drop-object": "DropStmt DropdbStmt DropTableSpaceStmt DropOwnedStmt DropSubscriptionStmt",
   truncate: "TruncateStmt",
   "privilege-change": "GrantStmt GrantRoleStmt CreateRoleStmt AlterRoleStmt AlterRoleSetStmt DropRoleStmt ReassignOwnedStmt SecLabelStmt AlterDefaultPrivilegesStmt CreateUserMappingStmt AlterUserMappingStmt DropUserMappingStmt",
@@ -153,12 +186,14 @@ function settingRisk(name, value) {
   return SERVER_SETTING.test(name) ? "server-access" : null;
 }
 
-// EXPLAIN runs its statement when any ANALYZE in its options is not switched off.
-const explainRuns = (options = []) => options.some(({ DefElem: o }) => {
-  if (o.defname.toLowerCase() !== "analyze") return false;
+// An option is on when it is named and not switched off: EXPLAIN runs its
+// statement under ANALYZE, and VACUUM rewrites its tables under FULL.
+const optionOn = (options = [], name) => options.some(({ DefElem: o }) => {
+  if (o?.defname.toLowerCase() !== name) return false;
   const v = o.arg && Object.values(o.arg)[0];
   return !v || !("sval" in v ? /^(?:false|off|0)$/i.test(v.sval) : "boolval" in v ? !v.boolval : !v.ival);
 });
+const explainRuns = (options) => optionOn(options, "analyze");
 
 /** The risk ids in one statement's tree, and whether it writes. */
 function judgeTree(root) {
@@ -206,7 +241,14 @@ function judgeTree(root) {
         if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
         break;
       case "RangeVar": case "relation":
-        if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && SERVER_RELATION.test(n.relname)) ids.add("server-access");
+        if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && (SERVER_RELATION.test(n.relname) || (/^pg_/.test(n.relname) && !OWN_PG_RELATION.test(n.relname)))) ids.add("server-access");
+        if (EXTENSION_RELATION.test(n.relname) || n.schemaname === "cron") ids.add("server-access");
+        break;
+      case "VacuumStmt": // FULL rewrites each table under a lock no other session passes
+        if (optionOn(n.options, "full")) ids.add("lock-or-maintenance");
+        break;
+      case "LockingClause": // FOR UPDATE, FOR SHARE: rows other sessions wait on until the transaction ends
+        ids.add("row-lock");
         break;
       case "CreateFunctionStmt": {
         // A LANGUAGE sql body held as a string is read as SQL and every
@@ -240,7 +282,9 @@ function judgeTree(root) {
       }
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
-        if (SYSTEM_FUNCTION.test(name) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
+        // A name in the caller's own schema is the caller's function, unless it is a system one's.
+        const own = n.funcname.length > 1 && n.funcname.at(-2).String.sval !== "pg_catalog";
+        if ((own ? SYSTEM_FUNCTION.test(name) : isSystemCall(name)) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
         if (name === "current_setting") {
           const setting = n.args?.[0]?.NamedArgExpr ? undefined : plain(n.args?.[0]);
           if (setting === undefined || SERVER_SETTING.test(setting)) ids.add("server-access");
@@ -266,6 +310,8 @@ function judgeTree(root) {
         if (n.target === "DISCARD_ALL") ids.add("privilege-change");
         break;
       case "TransactionStmt":
+        // PREPARE TRANSACTION keeps its locks after the session ends, until someone finishes it.
+        if (n.kind === "TRANS_STMT_PREPARE") ids.add("lock-or-maintenance");
         if (/_PREPARED$/.test(n.kind)) ids.add("unread-statement");
         break;
       case "AlterTableCmd":
@@ -307,7 +353,7 @@ function judgeStatement(text, tree) {
   const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
   const named = creates ? "ddl" : KIND_OF.get(verb) ?? "other"; // SELECT INTO and EXPLAIN ANALYZE CREATE TABLE AS create too
   if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
-  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access");
+  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access") || ids.has("lock-or-maintenance");
   // In a statement that changes something, a condition that is always true, anywhere, is the shape an injection leaves.
   if (mutating && tautology) ids.add("tautological-where");
   return {

@@ -9,8 +9,9 @@
 //      (through `claude mcp add`, or, with no `claude` command on the PATH as
 //      for Claude Code in the desktop app, the user-level entry in ~/.claude.json
 //      when that file exists), Claude Desktop (claude_desktop_config.json in
-//      its own folder), Codex (~/.codex/config.toml), Cursor
-//      (~/.cursor/mcp.json) and OpenCode (~/.config/opencode/opencode.json).
+//      its own folder), Codex (~/.codex/config.toml), Grok Build (formerly
+//      Cursor; it still reads ~/.cursor/mcp.json, so `cursor` stays an alias
+//      of `grok-build`) and OpenCode (~/.config/opencode/opencode.json).
 //      Each change is shown exactly before it is made and needs a yes (or
 //      --yes); a file it edits is backed up beside itself first. An agent402
 //      entry already there is never rewritten, and a file it cannot read as
@@ -42,8 +43,10 @@ import { openStdioSession, resultText } from "./stdio-call.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const VERSION = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
-export const CLIENTS = ["claude-code", "claude-desktop", "codex", "cursor", "opencode"];
-const CLIENT_NAMES = { "claude-code": "Claude Code", "claude-desktop": "Claude Desktop", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+export const CLIENTS = ["claude-code", "claude-desktop", "codex", "grok-build", "opencode"];
+// A former name still given to --clients, read as the client it now names.
+export const CLIENT_ALIASES = { cursor: "grok-build" };
+const CLIENT_NAMES = { "claude-code": "Claude Code", "claude-desktop": "Claude Desktop", codex: "Codex", "grok-build": "Grok Build (formerly Cursor)", opencode: "OpenCode" };
 export const SERVER_NAME = "agent402";
 export const PROOF_SLUG = "hash";
 export const PROOF_TEXT = "agent402";
@@ -54,7 +57,8 @@ Sets up agent402-mcp for your MCP clients, then proves it with one free call.
 
   --wallet            make a new spending wallet on this computer (never replaces one already stored)
   --no-wallet         skip the wallet: free proof-of-work tools only
-  --clients=<list>    any of ${CLIENTS.join(",")} (default: the ones found on this computer)
+  --clients=<list>    any of ${CLIENTS.join(",")} (default: the ones found on this computer;
+                      cursor still works, for grok-build)
   --yes, -y           make every change shown without asking
   --no-check          skip the free proof-of-work call
   --help, -h          print this and change nothing`;
@@ -69,7 +73,7 @@ export function parseInitArgs(argv) {
     else if (a === "--no-wallet") opts.wallet = false;
     else if (a === "--no-check") opts.check = false;
     else if (a.startsWith("--clients=")) {
-      const list = a.slice("--clients=".length).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const list = a.slice("--clients=".length).split(",").map((s) => s.trim().toLowerCase()).filter(Boolean).map((c) => CLIENT_ALIASES[c] || c);
       const bad = list.filter((c) => !CLIENTS.includes(c));
       if (bad.length || !list.length) return { ok: false, error: `--clients takes any of ${CLIENTS.join(", ")}${bad.length ? ` (not ${bad.join(", ")})` : ""}` };
       opts.clients = [...new Set(list)];
@@ -129,7 +133,7 @@ export function detectClients({ home = homedir(), env = process.env, run = runCo
   if (!run("claude", ["--version"]).missing || existsSync(p.claudeJson)) found.push("claude-code");
   if (existsSync(p.claudeDesktopDir)) found.push("claude-desktop");
   if (existsSync(p.codexDir)) found.push("codex");
-  if (existsSync(p.cursorDir)) found.push("cursor");
+  if (existsSync(p.cursorDir)) found.push("grok-build");
   if (existsSync(p.opencodeDir) || !run("opencode", ["--version"]).missing) found.push("opencode");
   return found;
 }
@@ -162,9 +166,10 @@ function codexTable(text) {
  * "missing" (the client's command is not installed).
  */
 export function planClient(client, { home = homedir(), env = process.env, run = runCommand, version = VERSION, platform = process.platform } = {}) {
+  client = CLIENT_ALIASES[client] || client;
   const p = clientPaths({ home, env, platform });
   if (client === "claude-desktop") {
-    // Same rule as Cursor's file: shown first, backed up, our one entry only.
+    // Same rule as Grok Build's file: shown first, backed up, our one entry only.
     const path = p.claudeDesktop;
     const entry = claudeDesktopEntry(version, platform);
     const show = JSON.stringify({ mcpServers: { [SERVER_NAME]: entry } }, null, 2);
@@ -214,18 +219,18 @@ export function planClient(client, { home = homedir(), env = process.env, run = 
       return writeConfig(path, next, now != null);
     } };
   }
-  if (client === "cursor" || client === "opencode") {
-    const isCursor = client === "cursor";
-    let path = isCursor ? p.cursor : p.opencode;
+  if (client === "grok-build" || client === "opencode") {
+    const isGrokBuild = client === "grok-build";
+    let path = isGrokBuild ? p.cursor : p.opencode;
     // OpenCode also reads opencode.jsonc; one with comments is never rewritten.
-    if (!isCursor && !existsSync(path) && existsSync(p.opencodeJsonc)) path = p.opencodeJsonc;
-    const key = isCursor ? "mcpServers" : "mcp";
-    const entry = isCursor ? cursorEntry(version) : opencodeEntry(version);
+    if (!isGrokBuild && !existsSync(path) && existsSync(p.opencodeJsonc)) path = p.opencodeJsonc;
+    const key = isGrokBuild ? "mcpServers" : "mcp";
+    const entry = isGrokBuild ? cursorEntry(version) : opencodeEntry(version);
     const show = JSON.stringify({ [key]: { [SERVER_NAME]: entry } }, null, 2);
     const obj = readJsonObject(path);
     if (obj == null || (obj[key] != null && (typeof obj[key] !== "object" || Array.isArray(obj[key])))) return { client, kind: "file", where: path, show, state: "unreadable" };
     if (obj[key] && Object.prototype.hasOwnProperty.call(obj[key], SERVER_NAME)) return { client, kind: "file", where: path, show, state: same(obj[key][SERVER_NAME], entry) ? "same" : "conflict" };
-    return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, key, entry, { base: isCursor ? {} : { $schema: "https://opencode.ai/config.json" } }) };
+    return { client, kind: "file", where: path, show, state: "add", apply: () => setJsonEntry(path, key, entry, { base: isGrokBuild ? {} : { $schema: "https://opencode.ai/config.json" } }) };
   }
   throw new Error(`unknown client ${client}`);
 }
@@ -386,7 +391,7 @@ export async function runInit({ argv = [], input = process.stdin, output = proce
     say(`  Claude Code: claude ${claudeCodeArgs().join(" ")}`);
     say(`  Claude Desktop (${clientPaths({ home, env, platform }).claudeDesktop}): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: claudeDesktopEntry(VERSION, platform) } })}`);
     say(`  Codex (~/.codex/config.toml):\n${codexBlock().trimEnd().split("\n").map((l) => `    ${l}`).join("\n")}`);
-    say(`  Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry() } })}`);
+    say(`  Grok Build, formerly Cursor (~/.cursor/mcp.json): ${JSON.stringify({ mcpServers: { [SERVER_NAME]: cursorEntry() } })}`);
     say(`  OpenCode (~/.config/opencode/opencode.json): ${JSON.stringify({ mcp: { [SERVER_NAME]: opencodeEntry() } })}`);
   }
   let pendingWrites = 0;

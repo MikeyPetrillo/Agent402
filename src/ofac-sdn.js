@@ -37,6 +37,7 @@
 // nothing, and each reader keeps its previous good copy.
 import { registerMemoryStore } from "./memory-stores.js";
 import { envAtLeast as envMs } from "./env-num.js";
+import { markSourceOutage, isSourceFailureStatus } from "./source-outage.js";
 
 export const SDN_LIST_DEFAULT_URL = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML";
 export const SDN_MAX_BYTES = 96 * 1024 * 1024; // the export is ~30 MB; far past that is a surprise worth refusing
@@ -316,9 +317,18 @@ export async function loadSdnList({ maxAgeMs = 0, fetchImpl = globalThis.fetch, 
   if (held && maxAgeMs > 0 && now() - held.fetchedAt < maxAgeMs) return held;
   if (inFlight) return inFlight;
   inFlight = (async () => {
-    const res = await fetchImpl(sdnListUrl(), { headers: { accept: "application/xml, text/xml" }, redirect: "follow", signal: AbortSignal.timeout(sdnFetchTimeoutMs()) });
-    if (!res.ok) throw new Error(`fetch answered HTTP ${res.status}`);
-    const { parsed, chars } = await parseSdnResponse(res, SDN_MAX_BYTES);
+    // The source's own failure (no answer, no connection, its 5xx or 429, a
+    // download cut off by the timeout) is marked sourceOutage
+    // (src/source-outage.js), so the screening tools can say so; another
+    // status, an oversize body or a parse that fails is not.
+    let res;
+    try { res = await fetchImpl(sdnListUrl(), { headers: { accept: "application/xml, text/xml" }, redirect: "follow", signal: AbortSignal.timeout(sdnFetchTimeoutMs()) }); }
+    catch (e) { throw markSourceOutage(e instanceof Error ? e : new Error(String(e))); }
+    if (!res.ok) throw Object.assign(new Error(`fetch answered HTTP ${res.status}`), { upstreamStatus: res.status, ...(isSourceFailureStatus(res.status) ? { sourceOutage: true } : {}) });
+    let read;
+    try { read = await parseSdnResponse(res, SDN_MAX_BYTES); }
+    catch (e) { throw e?.name === "TimeoutError" || e?.name === "AbortError" ? markSourceOutage(e) : e; }
+    const { parsed, chars } = read;
     // A parse that yields nothing is a FORMAT CHANGE, not an empty list:
     // serving "no match" off it would make every screen read as clean.
     if (!parsed.entries.length) throw new Error("parsed to zero entries; treated as a format change, not an empty list");

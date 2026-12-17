@@ -13,6 +13,7 @@ import { connectorWires, connectorPayText, connectorLongCallText, X402_MCP_PAYME
 import { mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { articleDates } from "./page-dates.js";
 import { firstFit } from "./seo-meta.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
 // Copy that names a prepaid key as a way in reads the switch that sells it:
 // while sales are off, a key is something a buyer already holds.
 const PREPAID = creditsSalesEnabled() ? "a prepaid key" : "a prepaid key bought earlier";
@@ -273,7 +274,7 @@ export const LEARN = [
         P(`Agent payments replace the account with the payment. The price is stated in the response, the agent pays for that one request, and the payer address on the settled payment is the only identity involved.`),
       ]],
       ["The pieces", [
-        `<ul><li><strong>A price the agent can read.</strong> An HTTP 402 with machine-readable terms (x402's ${C("PAYMENT-REQUIRED")}, MPP's ${C("WWW-Authenticate: Payment")}), plus catalogs such as /api/pricing and /openapi.json that list prices up front.</li><li><strong>A way to pay.</strong> A stablecoin authorization signed by the agent's own key, a prepaid credits key sent as a Bearer token, or, for pure-CPU tools here, a short proof-of-work puzzle.</li><li><strong>A receipt.</strong> A header on the answer that names the settlement, so spend can be reconciled call by call.</li><li><strong>Limits.</strong> Per-call and daily ceilings enforced by the client before it signs anything.</li></ul>`,
+        `<ul><li><strong>A price the agent can read.</strong> An HTTP 402 with machine-readable terms (x402's ${C("PAYMENT-REQUIRED")}, MPP's ${C("WWW-Authenticate: Payment")}), plus catalogs such as <code>/api/pricing</code> and <code>/openapi.json</code> that list prices up front.</li><li><strong>A way to pay.</strong> A stablecoin authorization signed by the agent's own key, a prepaid credits key sent as a Bearer token, or, for pure-CPU tools here, a short proof-of-work puzzle.</li><li><strong>A receipt.</strong> A header on the answer that names the settlement, so spend can be reconciled call by call.</li><li><strong>Limits.</strong> Per-call and daily ceilings enforced by the client before it signs anything.</li></ul>`,
       ]],
       ["Limits belong in the client", [
         P(`An agent that can pay can overspend, so the checks that matter run before a payment is signed. The buyer SDK, the MCP server and the AgentKit and elizaOS integrations here take a per-call ceiling and a daily or per-session ceiling and refuse a 402 that asks for more; the buyer SDK also reserves the price of a call before sending it, so concurrent calls cannot overshoot.`),
@@ -299,7 +300,7 @@ export const LEARN = [
         P(`That shape suits callers whose usage is irregular or unpredictable, which describes most agents. It also suits sellers, because a stranger can buy a single call with no onboarding.`),
       ]],
       ["The price comes first", [
-        P(`Every priced route answers an unpaid request with a 402 carrying its price, so a caller always knows the cost before paying. Catalogs list the same prices ahead of time: /api/pricing and /openapi.json on this server, and ${C("/api/find")} returns the price with each match.`),
+        P(`Every priced route answers an unpaid request with a 402 carrying its price, so a caller always knows the cost before paying. Catalogs list the same prices ahead of time: <code>/api/pricing</code> and <code>/openapi.json</code> on this server, and ${C("/api/find")} returns the price with each match.`),
         { code: PRICING_ENTRY },
         P(`Some routes price a request by its size rather than a flat fee. The metered model routes quote each request from its body, and a buyer paying through a Permit2 allowance settles actual usage plus the per-request fixed part the quote carries (${PREPAID} is debited actual usage), under that quote.`),
       ]],
@@ -324,7 +325,7 @@ export const LEARN = [
     sections: [
       ["Two places payment can happen", [
         P(`The Model Context Protocol lets an assistant discover and call tools. It does not itself say how a tool gets paid for, so there are two practical patterns, and this server supports both.`),
-        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C("npx -y agent402-mcp@0.23.4")}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
+        `<ol><li><strong>A local MCP server pays underneath.</strong> The assistant talks to a stdio server on your machine (${C(`npx -y agent402-mcp@${AGENT402_MCP_VERSION}`)}). When a tool call hits a 402, that server pays it with the key you configured and returns the result. The assistant never sees the payment.</li><li><strong>A hosted connector asks, and the client pays.</strong> The assistant talks to a remote MCP endpoint (${C("https://agent402.tools/mcp")}). A wallet-only tool answers with the payment offer attached, and a client that speaks ${CONNECTOR.phrase || "x402 or MPP, where the instance takes one in the call,"} pays and repeats the call.</li></ol>`,
       ]],
       ["The local server", [
         P(`Configure one of three things: ${C("AGENT_KEY")} (an EVM key holding USDC, signing x402 payments), ${C("AGENT402_CREDITS_KEY")} (${creditsSalesEnabled() ? "a prepaid card-credits key" : "a prepaid card-credits key bought earlier"}, sent as a Bearer token and debited only on success), or nothing, in which case the pure-CPU tools pay with proof-of-work. ${C("AGENT402_MAX_PER_CALL")} and ${C("AGENT402_BUDGET")} are checked before any payment is signed.`),
@@ -332,7 +333,7 @@ export const LEARN = [
   "mcpServers": {
     "agent402": {
       "command": "npx",
-      "args": ["-y", "agent402-mcp@0.23.4"],
+      "args": ["-y", "agent402-mcp@${AGENT402_MCP_VERSION}"],
       "env": { "AGENT_KEY": "0xYOUR_FUNDED_KEY", "AGENT402_MAX_PER_CALL": "0.05" }
     }
   }
@@ -364,19 +365,19 @@ export const LEARN_BY_GLOSSARY_ID = Object.fromEntries(LEARN.map((l) => [l.gloss
 const LEARN_CSS = `
 .lp-body{max-width:780px}
 .lp-body p,.lp-body li{font-size:var(--fs-lg);line-height:1.7;color:var(--muted)}
-.lp-body p{margin:0 0 16px}
-.lp-body ul,.lp-body ol{padding-left:22px;margin:0 0 18px}
-.lp-body li{margin:0 0 8px}
-.lp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:38px 0 14px;color:var(--ink)}
+.lp-body p{margin:0 0 var(--sp-4)}
+.lp-body ul,.lp-body ol{padding-left:var(--sp-5);margin:0 0 var(--sp-4h)}
+.lp-body li{margin:0 0 var(--sp-2)}
+.lp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .lp-body code{font-family:var(--font-mono);font-size:var(--fs-code-inline);color:var(--ink)}
 .lp-body strong{color:var(--ink)}
-.lp-links a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}
+.lp-links a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent)}p.lp-links a{white-space:nowrap}
 `;
 
 function renderBlock(b) {
   if (typeof b === "function") return renderBlock(b());
   if (typeof b === "string") return b;
-  if (b && b.code) return codeBlock(`<code>${esc(b.code)}</code>`, { html: true, style: "margin:0 0 18px" });
+  if (b && b.code) return codeBlock(`<code>${esc(b.code)}</code>`, { html: true, style: "margin:0 0 var(--sp-4h)" });
   return "";
 }
 
@@ -411,8 +412,8 @@ export function learnPage(baseUrl, slug) {
   <article class="ml-col ml-col-1000">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:860px;">${esc(l.term)}</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 8px;max-width:780px;">${esc(l.summary)}</p>
-    ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 8px;max-width:780px;">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--ink);margin:0 0 var(--sp-2);max-width:var(--measure);">${esc(l.summary)}</p>
+    ${l.guide ? `<p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-2);max-width:var(--measure);">For an explainer on ${esc(l.guide[1])}, read ${guideLink(GUIDE_EXPLAINERS[l.guide[0]], esc(l.guide[2]))} on ${GUIDE_SITE_NAME}.</p>` : ""}
     <div class="lp-body">
 ${sections}
       <h2>Related</h2>
@@ -435,16 +436,16 @@ export function learnIndex(baseUrl) {
     name: "Learn",
     itemListElement: LEARN.map((l, i) => ({ "@type": "ListItem", position: i + 1, url: `${baseUrl}/learn/${l.slug}`, name: l.term })),
   };
-  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" style="display:block;border:1px solid var(--hairline);background:var(--card);padding:20px 22px;text-decoration:none;color:var(--ink);border-radius:var(--radius);">
-      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 8px;">${esc(l.term)}</h2>
+  const cards = LEARN.map((l) => `<a href="/learn/${l.slug}" class="ml-card">
+      <h2 style="font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-2);">${esc(l.term)}</h2>
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0;">${esc(l.summary)}</p>
     </a>`).join("\n");
   const body = `
-  <section style="max-width:1180px;margin:0 auto;padding:52px 30px 64px;">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">How agents pay for APIs</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:720px;margin:0 0 34px;">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
-    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;">
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Six explainers, each with a working example. For one-paragraph definitions of every term, see the <a href="/glossary" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">glossary</a>; to wire payments into a framework, see <a href="/integrations" style="color:var(--ink);text-decoration:none;border-bottom:1px solid var(--accent);">integrations</a>. For an explainer on x402 and MPP, read ${guideLink(GUIDE_SITE, GUIDE_SITE_NAME)}.</p>
+    <div class="lr-cards ml-grid ml-grid-2">
 ${cards}
     </div>
   </section>

@@ -10,7 +10,7 @@
 // rows and are unchanged: this is the served form only.
 import { payeeAddressOk } from "./payee-address.js";
 import { solanaPayeeSettled } from "./solana-leaderboard.js";
-import { addSellerProvided } from "./listing-text.js";
+import { addSellerProvided, networkIdOk } from "./listing-text.js";
 
 export const PAYEES_ENVELOPE_MAX = 16;
 const isSolana = (net) => String(net).trim().toLowerCase().startsWith("solana");
@@ -26,6 +26,9 @@ export function splitPayees(m, { list = false, settled = solanaPayeeSettled } = 
   const shown = {}, unproven = [];
   if (!m || typeof m !== "object") return { shown: m, unproven };
   for (const [net, v] of Object.entries(m)) {
+    // A payee is served under a network only when the key is one
+    // (networkIdOk): a phrase written as a network key is never shown.
+    if (!networkIdOk(net)) continue;
     const addrs = list ? (Array.isArray(v) ? v : []) : [v];
     const kept = [];
     for (const a of addrs) {

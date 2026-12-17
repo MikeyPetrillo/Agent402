@@ -33,7 +33,7 @@
 // Run: BURNER_KEY=0x... node scripts/refresh-bazaar.js
 //   or KEY_FILE=/tmp/agent-key node scripts/refresh-bazaar.js
 // Optional env:
-//   MODE              "stale" (default), "missing", "mcp" (below), or "sweep" (pay EVERY route
+//   MODE              "stale" (default), "missing", "mcp" or "slugs" (below), or "sweep" (pay EVERY route
 //                     priced <= MAX_PRICE_USD once — for settlement-driven
 //                     registration on PAY_NETWORK, e.g. PayAI's Solana index)
 //   PAY_NETWORK       "base" (default, BURNER_KEY) or "solana"
@@ -45,6 +45,9 @@
 //                     keep-alive passes its own, which admits priced routes
 //                     that bill upstream credit per call)
 //   SLUGS             comma-separated slug filter for missing-mode (register only these)
+//   STALE_SLUGS       missing-mode: slugs (each also in SLUGS) bought though their
+//                     card is listed, because what the card says is stale
+//                     (scripts/lib/card-drift.js; the presence check writes it)
 //   MISSING_CHAIN     missing-mode chain filter (alias or CAIP-2, e.g. "solana"),
 //     or --chain       a route is missing when no Bazaar row for it carries an
 //                     accept on that chain, and only routes sold on that chain
@@ -55,6 +58,16 @@
 //   EXPECT_NAME       (default "Agent402.tools")
 //   MAX_SPEND_USD     missing-mode cost ceiling (default 5)
 //   DRY_RUN=1         list the work without paying
+//
+// MODE=slugs buys exactly the routes an explicit SLUGS list names, each once,
+// listed or not, at any price (MAX_SPEND_USD still caps the run, and each
+// signature is held to its route's, or its step's, list price): a slug not in
+// the catalog, or an exempt kind with no cleanup rule (keepalive-plan.js
+// CLEANUP_BUYS), refuses the whole run before anything is signed. A
+// lasting-effect route is bought only through its cleanup rule; the memory
+// writers and feedback through their cleanup sequence (one run of it covers
+// every route of the sequence the list names). For a one-off refresh of
+// named cards after a deploy.
 //
 // MODE=mcp buys MCP tool listings (scripts/lib/mcp-listings.js): the hosted
 // connector's fixed-price flagship tools, each listed as an MCP tool beside its
@@ -94,6 +107,7 @@ import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, signedEvmValueOf, signedAtomicOf } from "./lib/buyer-guard.js";
 import { knownAsset } from "../client/known-assets.js";
 import { createHmac } from "node:crypto";
+import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
 // The keep-alive pays production from our own burner. It sends the signed
 // X-Heartbeat-Token (when the job holds POW_SECRET) so every accounting
 // surface books these settlements as ours, not as outside demand.
@@ -107,7 +121,7 @@ import { readFileSync, existsSync, appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { chainOf, routeSellsOn, walkAgreed, BAZAAR_REGISTRY_URL } from "./listing-coverage.js";
 import { requestExampleOf, multipartBodyFrom, MULTIPART_TYPE } from "../src/openapi-request.js";
-import { usdMicros, passMicros, spendCapVerdict, fromInputOf, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst } from "./lib/keepalive-plan.js";
+import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, cleanupBuyOf, exemptKind, batchSignCapMicros, stalestFirst, cleanupSequenceOf, sequenceMicros, cleanupContext, CLEANUP_STEPS, CLEANUP_SEQUENCES } from "./lib/keepalive-plan.js";
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
@@ -166,6 +180,9 @@ const UPSTREAM_FREE_EXTRA = new Set((process.env.UPSTREAM_FREE_EXTRA || "memory-
 const costsNothingUpstream = (t) =>
   t.computePayable || [...UPSTREAM_FREE_EXTRA].some((p) => t.slug === p || t.slug.startsWith(p));
 const SLUGS_FILTER = process.env.SLUGS ? new Set(process.env.SLUGS.split(",").map(s => s.trim())) : null;
+// Listed routes whose card is stale (the presence check's stale_slugs): bought
+// once like a missing route, and only when SLUGS names them too.
+const STALE_SLUGS = new Set((process.env.STALE_SLUGS || "").split(",").map((x) => x.trim()).filter(Boolean));
 // REQUIRE_SLUGS=1: a caller that passes a computed list (the tail pass, the
 // deploy job's price-change buy) refuses to run on an empty one, which would
 // otherwise mean "no filter" and sweep every route under the price ceiling.
@@ -302,7 +319,10 @@ async function loadCatalog() {
     method: (t.method || "GET").toUpperCase(),
     path: t.path,
     price: t.price,
-    priceUsd: priceToUsd(t.price),
+    // What one buy may pay: the list price, or a quoted route's published
+    // fromInput quote above it (keepalive-plan.js buyPriceUsd). The price
+    // filters, the pass estimate and each signature's cap all read it.
+    priceUsd: fromInputOf(t) ? buyPriceUsd(t) : priceToUsd(t.price),
     // A slow route (its row's async block) is paid with Prefer: respond-async
     // up front: sent bare, it signs a payment the 400 throws away, and the
     // signed-spend budget, which counts every signature, refuses the retry.
@@ -326,6 +346,7 @@ async function loadCatalog() {
     // which the buy never pays; its fromInput is quoted inside it.
     fromInput: fromInputOf(t),
     quoted: t.quoted === true,
+    pricedByModel: t.pricedByModel === true,
   }));
 }
 
@@ -472,21 +493,61 @@ export function sweepExemption(t) {
   return null;
 }
 
-export async function runMissingMode({ sweep = false } = {}) {
-  const needFeed = !sweep || STALE_DAYS > 0;
+/** The routes a cleanup sequence buys together (keepalive-plan.js
+ *  CLEANUP_SEQUENCES), collapsed to one buy each: the first of a sequence's
+ *  routes leads it, carries the sequence's planned spend as its price (every
+ *  step, leftover removal included, at its list price from the same catalog;
+ *  unreadable = Infinity, which no cap admits) and the paths of the others,
+ *  which its run refreshes too. Applied before the batch stride, so one
+ *  sequence is bought by one job. Pure. */
+export function collapseSequences(routes, catalog) {
+  const bySlug = new Map(catalog.map((t) => [t.slug, t]));
+  const out = [], lead = new Map();
+  for (const t of routes) {
+    const seq = cleanupSequenceOf(t.slug);
+    if (!seq) { out.push(t); continue; }
+    const have = lead.get(seq.name);
+    if (have) { have.covers.push(t.path); continue; }
+    const micros = sequenceMicros(seq, (s) => usdMicros(bySlug.get(s)?.priceUsd));
+    const l = { ...t, sequence: seq.name, covers: [], priceUsd: micros === null ? Infinity : micros / 1e6 };
+    lead.set(seq.name, l);
+    out.push(l);
+  }
+  return out;
+}
+
+/** MODE=slugs: the routes an explicit SLUGS list names, each once, or the
+ *  reasons the whole list is refused: a slug not in the catalog, or one no
+ *  keep-alive buys (an exempt kind with no cleanup rule). Pure. */
+export function explicitSelection(catalog, asked) {
+  const bySlug = new Map(catalog.map((t) => [t.slug, t]));
+  const routes = [], refused = [];
+  for (const slug of [...new Set(asked)]) {
+    const t = bySlug.get(slug);
+    if (!t) { refused.push(`${slug}: not in the catalog`); continue; }
+    const kind = exemptKind(t);
+    if (kind && !cleanupBuyOf(slug)) { refused.push(`${slug}: ${kind}, with no cleanup rule`); continue; }
+    routes.push(t);
+  }
+  return { routes, refused };
+}
+
+export async function runMissingMode({ sweep = false, explicit = false } = {}) {
+  if (explicit) sweep = true;
+  const needFeed = !explicit && (!sweep || STALE_DAYS > 0);
   const [catalog, feed, examples] = await Promise.all([
     loadCatalog(),
     needFeed ? readOurRows() : Promise.resolve(null),
     loadOpenapiExamples(),
   ]);
   const registered = sweep ? new Set() : registeredPaths(feed.items);
-  const freshness = STALE_DAYS > 0 ? freshnessOf(feed.items) : new Map();
+  const freshness = STALE_DAYS > 0 && feed ? freshnessOf(feed.items) : new Map();
   // A path we have never listed has no freshness reading, and that is exactly
   // the case that needs a settlement - so an unknown path is treated as stale,
   // never as fresh. Same rule as the rest of this repo: a missing measurement
   // is not a passing one.
   const isStale = (t) => {
-    if (!(STALE_DAYS > 0)) return true;
+    if (!(STALE_DAYS > 0) || explicit) return true;
     const age = freshness.get(t.path);
     return age === undefined || age >= STALE_DAYS * 86400000;
   };
@@ -495,9 +556,21 @@ export async function runMissingMode({ sweep = false } = {}) {
   // first so a timeout loses the least coverage. missing = only routes the
   // Bazaar has never seen, expensive first so skill packs register before a
   // timeout.
-  const missing = catalog
+  let selected;
+  if (explicit) {
+    const asked = SLUGS_FILTER ? [...SLUGS_FILTER].filter(Boolean) : [];
+    if (!asked.length) { console.error("refresh-bazaar: MODE=slugs needs an explicit SLUGS list. Nothing is bought without one."); return 2; }
+    const sel = explicitSelection(catalog, asked);
+    if (sel.refused.length) {
+      for (const r of sel.refused) console.error(`  refused ${r}`);
+      console.error("refresh-bazaar: refusing the whole list; nothing is bought.");
+      return 2;
+    }
+    selected = sel.routes;
+  }
+  const missing = collapseSequences(selected || catalog
     .filter((t) => t.onChain)
-    .filter((t) => sweep || !registered.has(t.path))
+    .filter((t) => sweep || !registered.has(t.path) || STALE_SLUGS.has(t.slug))
     .filter((t) => !SLUGS_FILTER || SLUGS_FILTER.has(t.slug))
     .filter((t) => t.priceUsd <= MAX_PRICE_USD)
     .filter((t) => !UPSTREAM_FREE_ONLY || costsNothingUpstream(t))
@@ -506,9 +579,10 @@ export async function runMissingMode({ sweep = false } = {}) {
     .filter((t) => !SLUG_PREFIX || t.slug.startsWith(SLUG_PREFIX))
     .filter((t) => isStale(t))
     .filter((t) => !sweep || !sweepExemption(t))
-    .sort((a, b) => (sweep ? a.priceUsd - b.priceUsd : b.priceUsd - a.priceUsd))
-    // Batch stride (applied after sort so each batch is a price-balanced slice).
-    .filter((_, i) => inBatch(i, BATCH_COUNT, BATCH_INDEX));
+    .sort((a, b) => (sweep ? a.priceUsd - b.priceUsd : b.priceUsd - a.priceUsd)), catalog)
+    // Batch stride (applied after sort so each batch is a price-balanced
+    // slice; an explicit list is one batch).
+    .filter((_, i) => explicit || inBatch(i, BATCH_COUNT, BATCH_INDEX));
   // A sweep batch buys its stalest listings first: if it runs out of time or
   // budget, what is left is the freshest, never a listing about to age out.
   if (sweep && freshness.size) missing.splice(0, missing.length, ...stalestFirst(missing, (t) => freshness.get(t.path)));
@@ -518,7 +592,7 @@ export async function runMissingMode({ sweep = false } = {}) {
   console.log(
     sweep
       ? `Catalog: ${catalog.length} · sweeping ${missing.length} routes under the price ceiling via ${PAY_NETWORK}${batchNote}`
-      : `Catalog: ${catalog.length} · already on Bazaar: ${registered.size}${chainNote} · missing: ${missing.length}${batchNote}`
+      : `Catalog: ${catalog.length} · already on Bazaar: ${registered.size}${chainNote} · missing: ${missing.length}${STALE_SLUGS.size ? " (listed routes whose card is stale included)" : ""}${batchNote}`
   );
   if (!missing.length) {
     console.log("Nothing to register.");
@@ -554,6 +628,7 @@ export async function runMissingMode({ sweep = false } = {}) {
   // scheduled pass's cap (bazaar-keepalive.yml) leaves room for that margin.
   const budget = signedSpendBudget(Math.min(usdMicros(MAX_SPEND_USD), batchSignCapMicros(missing.map((t) => ({ micros: usdMicros(t.priceUsd) })))) / 1e6);
   const payFetch = await buildPayFetch(budget);
+  const bySlug = new Map(catalog.map((t) => [t.slug, t]));
   console.log(`Buying ${missing.length} routes …`);
 
   // `bought` records the paths whose settlement we actually observed, so the
@@ -571,7 +646,7 @@ export async function runMissingMode({ sweep = false } = {}) {
       continue;
     }
     budget.forRoute(t.priceUsd);
-    await buyMissingRoute(t, { payFetch, examples, budget, results, headers: heartbeatHeaders(), progress: i % 50 === 0 || i === missing.length - 1 ? `[${i + 1}/${missing.length}] ` : null });
+    await buyMissingRoute(t, { payFetch, examples, budget, results, bySlug, payer: payFetch.payer, headers: heartbeatHeaders(), progress: i % 50 === 0 || i === missing.length - 1 ? `[${i + 1}/${missing.length}] ` : null });
   }
   budget.forRoute(null);
   console.log(`\n${sweep ? "Sweep" : "Registration"} pass complete: ${results.ok} ok, ${results.fail} failed, ${budget.signatures} signature(s).`);
@@ -620,18 +695,36 @@ function jsonBodyOf(init) {
  *  a plan run complete on our own tools alone).
  *  Pure over the fetches and the clock it is given, so a test runs it with a
  *  stub payer. */
-export async function buyMissingRoute(t, { payFetch, examples, budget, results, headers = {}, progress = null, buy = buyOnce, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, warn = console.warn } = {}) {
+export async function buyMissingRoute(t, { payFetch, examples, budget, results, bySlug = new Map(), payer = null, target = TARGET, headers = {}, progress = null, buy = buyOnce, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log, warn = console.warn } = {}) {
   const key = `${t.method} ${t.path}`;
   const cleanup = cleanupBuyOf(t.slug);
   const failed = (why) => { warn(`  FAIL ${key} → ${why}`); results.fail++; results.errors.push(`${t.path}: ${why}`); results.failedPaths.push(t.path); };
+  // A sequence route: its sequence is paid step by step and refreshes every
+  // route it covers; the run counts as bought only when it ended clean.
+  if (cleanup?.sequence) {
+    const seq = CLEANUP_SEQUENCES[cleanup.sequence];
+    const covered = [t.path, ...(t.covers || [])];
+    const run = seq ? await runCleanupSequence(seq, { bySlug, payFetch, budget, payer, headers, buy, target, log, warn }) : { ok: false, problems: ["no such sequence"] };
+    for (const p of covered) {
+      if (run.ok) { results.ok++; results.bought.add(p); continue; }
+      results.fail++; results.errors.push(`${p}: cleanup sequence ${cleanup.sequence} did not end clean`); results.failedPaths.push(p);
+    }
+    if (run.ok) log(`  OK ${key}: the ${cleanup.sequence} sequence was bought and ended clean (${covered.length} route(s))`);
+    else warn(`  FAIL ${key} → the ${cleanup.sequence} sequence did not end clean: ${run.problems.join("; ").slice(0, 600)}`);
+    return;
+  }
+  // A cleanup rule with a body of its own sends that body, never the example.
+  const requestOf = () => (cleanup?.body
+    ? { url: `${target}${t.path}`, init: { method: t.method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(cleanup.body) } }
+    : sweepRequest(t, examples, { target, headers }));
   if (cleanup) {
-    const { init } = await sweepRequest(t, examples, { headers });
+    const { init } = await requestOf();
     if (!cleanup.requestClean(jsonBodyOf(init))) { failed("not bought: its request is outside the route's cleanup rule (it could leave an effect behind)"); return; }
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     budget.refused = null;
     try {
-      const { url, init } = await sweepRequest(t, examples, { headers });
+      const { url, init } = await requestOf();
       const res = await buy(payFetch, url, init, { maxSeconds: t.asyncMaxSeconds });
       if (res.status === 200) {
         results.ok++;
@@ -673,6 +766,59 @@ export async function buyMissingRoute(t, { payFetch, examples, budget, results, 
       return;
     }
   }
+}
+
+/** The settlement transaction a paid answer's receipt names, or null. */
+export function receiptTxOf(res) {
+  const h = res?.headers?.get?.("payment-response") || res?.headers?.get?.("x-payment-response");
+  if (!h) return null;
+  try {
+    const tx = JSON.parse(Buffer.from(String(h), "base64").toString("utf8"))?.transaction;
+    return typeof tx === "string" && tx.length > 0 && tx.length <= 200 ? tx : null;
+  } catch { return null; }
+}
+
+/** One cleanup sequence (keepalive-plan.js CLEANUP_SEQUENCES), paid step by
+ *  step. Each step's request is built from what the run learned, refused
+ *  unsigned unless it passes the step's rule (CLEANUP_STEPS), and paid once
+ *  (no retry: a write whose answer was lost is found by the final reads and
+ *  removed), each signature held to that step's list price and to what is
+ *  left of the pass's budget; its 200 must pass the step's answer rule. The
+ *  writes are bound to the signed EIP-3009 payer, so a run with no EVM payer
+ *  (PAY_NETWORK=solana) buys nothing. Resolves { ok, problems }. Pure over
+ *  the fetch it is given, so a test runs it against a local paid boot. */
+export async function runCleanupSequence(seq, { bySlug, payFetch, budget, payer, headers = {}, buy = buyOnce, target = TARGET, log = console.log, warn = console.warn } = {}) {
+  const ctx = cleanupContext(payer);
+  if (!ctx.payer || !/^0x[0-9a-f]{40}$/.test(ctx.payer)) return { ok: false, problems: ["no EVM payer: every write of the sequence is bound to the signed EIP-3009 payer, so nothing was bought"] };
+  const call = async (name, c, arg) => {
+    const rule = CLEANUP_STEPS[name];
+    const row = rule ? bySlug.get(rule.slug) : null;
+    if (!row) return { ok: false, why: "its route is not in the catalog" };
+    const req = rule.request(c, arg);
+    if (!req) return { ok: false, why: "nothing to send (an earlier answer was not read)" };
+    const isGet = row.method === "GET";
+    if (!rule.requestClean(req, c) || (isGet ? req.body !== undefined : req.query !== undefined && Object.keys(req.query).length > 0)) {
+      return { ok: false, why: "refused before signing: the request is outside the step's rule" };
+    }
+    if (!budget.fits(row.priceUsd)) return { ok: false, why: "not bought: over the spend cap" };
+    budget.forRoute(row.priceUsd);
+    budget.refused = null;
+    const url = `${target}${row.path}${isGet && Object.keys(req.query || {}).length ? "?" + new URLSearchParams(req.query).toString() : ""}`;
+    const init = isGet ? { method: "GET", headers: { ...headers } } : { method: row.method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(req.body) };
+    let res;
+    try { res = await buy(payFetch, url, init, {}); } catch (e) {
+      return { ok: false, why: budget.refused ? "refused by the spend cap or the step's list price" : String(e?.message || e).slice(0, 160) };
+    }
+    if (res.status !== 200) return { ok: false, why: `HTTP ${res.status}` };
+    let answer = null;
+    try { answer = await res.res?.json(); } catch { answer = null; }
+    if (!rule.answerClean(answer, c, req)) return { ok: false, why: "the answer did not confirm the step's rule" };
+    rule.learn?.(answer, c);
+    return { ok: true, answer, tx: receiptTxOf(res.res) };
+  };
+  const problems = await seq.run(call, ctx);
+  budget.forRoute(null);
+  return { ok: problems.length === 0, problems };
 }
 
 /** Decide whether a `missing` pass actually left work undone.
@@ -845,7 +991,11 @@ export function preferExactAccept(_version, accepts) {
 // `budget` (signedSpendBudget), every signature is capped by it and counted.
 async function buildPayFetch(budget = null) {
   const { wrapFetchWithPayment } = await import("@x402/fetch");
-  return wrapFetchWithPayment(fetch, await buildPayClient(budget));
+  const client = await buildPayClient(budget);
+  const f = wrapFetchWithPayment(fetch, client);
+  // The EVM payer (lowercase), which the cleanup sequences' answers must name.
+  f.payer = client.payerAddress || null;
+  return f;
 }
 
 // x402 upto moves the buyer's USDC through the canonical Permit2 contract, so
@@ -872,10 +1022,17 @@ export const PERMIT2_MISSING = "Permit2 allowance missing for upto buys";
 export const PERMIT2_NO_SPONSORING = `${PERMIT2_MISSING}: the 402 declares no ${EIP2612_GAS_SPONSORING_KEY} on Base, so a one-time approval is needed`;
 const BASE_NETWORK = "eip155:8453";
 const NONCES_ABI = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] }];
+// The Base reads go to BASE_RPC_URL when set, else PublicNode's Base endpoint
+// (src/rpc-terms.js: terms that permit this use). Never viem's chain default:
+// that public endpoint is rate limited, and from the shared CI runners it
+// answered the allowance read with a body that is not JSON on every pass of
+// run 49297735752 ("could not be read (SyntaxError)"), so the guard never
+// knew the burner's allowance.
+export const BASE_READ_RPC_DEFAULT = PUBLICNODE_RPCS.base;
 async function baseReadClient() {
   const { createPublicClient, http, getAddress } = await import("viem");
   const { base } = await import("viem/chains");
-  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined, { timeout: 15_000 }) });
+  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || BASE_READ_RPC_DEFAULT, { timeout: 15_000 }) });
   return { client, addr: (a) => getAddress(String(a).toLowerCase()) };
 }
 export async function readPermit2AllowanceOnBase({ token, owner, spender = PERMIT2_ADDRESS }) {
@@ -982,6 +1139,7 @@ export async function buildPayClient(budget = null, { key = null, readAllowance 
     const { registerExactEvmScheme } = await import("@x402/evm/exact/client");
     const { UptoEvmScheme } = await import("@x402/evm/upto/client");
     const account = privateKeyToAccount(key || loadKey());
+    client.payerAddress = account.address.toLowerCase();
     registerExactEvmScheme(client, { signer: account });
     // x402 upto on Base (a Permit2 signature): its signed maximum is held by
     // the same guard as an exact signature, to the route's planned list price
@@ -1160,8 +1318,11 @@ async function main() {
   if (MODE === "sweep") {
     process.exit(await runMissingMode({ sweep: true }));
   }
+  if (MODE === "slugs") {
+    process.exit(await runMissingMode({ explicit: true }));
+  }
   if (MODE !== "stale") {
-    console.error(`Unknown MODE="${MODE}". Use "stale", "missing", "sweep", or "mcp".`);
+    console.error(`Unknown MODE="${MODE}". Use "stale", "missing", "sweep", "slugs", or "mcp".`);
     process.exit(2);
   }
   const stale = await loadStaleRoutes();

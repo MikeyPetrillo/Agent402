@@ -122,6 +122,12 @@ export async function privateReadTextAsync(file, { encoding = "utf8" } = {}) {
     return await fh.readFile(encoding ? { encoding } : undefined);
   } finally { await fh.close().catch(() => {}); }
 }
+/** A FileHandle for reading a private file, checked as privateOpen checks it; the caller closes it. */
+export async function privateOpenAsync(file) {
+  let fh;
+  try { fh = await openAsync(file, C.O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } catch (e) { throw linkRefusal(e, file); }
+  try { await checkHandle(fh, file); return fh; } catch (e) { await fh.close().catch(() => {}); throw e; }
+}
 /** A drop-in for readFileSync(file, "utf8") on a private file: throws ENOENT when absent, EPRIVATEFILE when refused. */
 export function privateReadFile(file, opts) {
   const text = privateReadText(file, opts);
@@ -359,17 +365,36 @@ function tryLock(lockPath, token, staleMs) {
 function lockCarries(lockPath, token) {
   try { return JSON.parse(lockText(lockPath) || "null")?.token === token; } catch { return false; }
 }
+/** The token of the take that holds the lock at `lockPath`, or null. */
+function holderToken(lockPath) {
+  try { const t = JSON.parse(lockText(lockPath) || "null")?.token; return typeof t === "string" ? t : null; } catch { return null; }
+}
 /**
  * Take the lock at `lockPath`: a release function, or null when it is still
  * held by a live holder after `waitMs`. The release function's `held()` is
  * true while the lock is still this take's (read it right before the write
  * the lock protects). Throws when the lock file cannot be made (ENOENT for a
  * missing directory, EPRIVATEFILE for a refused path).
+ *
+ * `maxWaitMs` (optional, above `waitMs`): `waitMs` then bounds ONE holder,
+ * not the whole wait. A waiter behind a line that is moving (the lock passes
+ * from take to take) keeps its place up to `maxWaitMs`, and is refused only
+ * when one take keeps the lock `waitMs` while it watches, or at `maxWaitMs`.
+ * A holder that is descheduled mid-hold on a busy machine keeps the lock for
+ * a while, and the waiters behind it in line each wait for every take ahead:
+ * with one bound on the whole wait, those waits added up past it although
+ * no holder was stuck (the spend guard's four-process burst read
+ * spend_ledger_unreadable that way, CI 2026-12-15). Without `maxWaitMs` the
+ * wait is bounded by `waitMs` alone, as it always was.
  */
-export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, stepMs = 2 } = {}) {
+export function privateLockSync(lockPath, { waitMs = 2000, maxWaitMs = 0, staleMs = 10_000, stepMs = 2 } = {}) {
   const token = randomBytes(16).toString("hex");
   const wait = Math.max(0, Number(waitMs) || 0);
-  const deadline = Date.now() + wait;
+  const maxWait = Math.max(wait, Number(maxWaitMs) || 0);
+  const start = Date.now();
+  const deadline = start + maxWait;
+  // The take this waiter last saw holding the lock, and since when.
+  let seen = null, seenAt = start;
   // The turn: a taker that found the lock held claims `<lock>.next`, and every
   // other taker steps aside while a live waiter holds it, so a holder that
   // releases and takes again at once cannot win every gap and starve a waiter
@@ -413,7 +438,13 @@ export function privateLockSync(lockPath, { waitMs = 2000, staleMs = 10_000, ste
         release.held = () => !released && lockCarries(lockPath, token);
         return release;
       }
-      if (Date.now() >= deadline) return null;
+      const now = Date.now();
+      if (now >= deadline) return null;
+      if (maxWait > wait) {
+        const holder = holderToken(lockPath);
+        if (holder !== seen) { seen = holder; seenAt = now; }
+      }
+      if (now - seenAt >= wait) return null;
       // A turn just claimed is tried at once: the lock may be free already.
       if (!queued && line.first() && (queued = createLock(next, token))) continue;
       Atomics.wait(LOCK_SLEEP, 0, 0, Math.max(1, Math.min(stepMs, deadline - Date.now())));

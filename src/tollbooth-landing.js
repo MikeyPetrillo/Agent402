@@ -26,38 +26,38 @@ export function tollboothLandingPage(baseUrl) {
   const canonical = `${baseUrl}/tollbooth`;
 
   const extraCss = `
-  .tb-wrap { max-width:1180px; margin:0 auto; padding:56px 30px; }
-  .lede { color:var(--muted); margin:0 0 32px; font-size:var(--fs-lg); line-height:1.6; }
+  .tb-wrap { max-width:1180px; margin:0 auto; padding:var(--sp-8) var(--sp-6); }
+  .lede { color:var(--muted); margin:0 0 var(--sp-6); font-size:var(--fs-lg); line-height:1.6; }
   .lede a { color:var(--accent); text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px; }
   .lede a:hover { text-decoration:underline; }
-  h2 { font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 12px;color:var(--accent); }
-  .config { background:var(--card); border:1px solid var(--hairline); padding:18px; margin:0 0 14px; display:grid; gap:14px; grid-template-columns:1fr 160px 1fr; align-items:end;border-radius:var(--radius); }
+  h2 { font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3);color:var(--accent); }
+  .config { background:var(--card); border:1px solid var(--hairline); padding:var(--sp-4h); margin:0 0 var(--sp-3h); display:grid; gap:var(--sp-3h); grid-template-columns:1fr 160px 1fr; align-items:end;border-radius:var(--radius); }
   .config label { display:block; }
-  .config .k { color:var(--faint); font-family:var(--font-mono); font-size:var(--fs-xs); letter-spacing:.06em; text-transform:uppercase; margin-bottom:6px; }
-  .config input, .config select { width:100%; box-sizing:border-box; background:var(--paper); color:var(--ink); border:1px solid var(--control); padding:9px 11px; font:inherit; font-family:var(--font-mono); font-size:var(--fs-base); }
+  .config .k { color:var(--faint); font-family:var(--font-mono); font-size:var(--fs-xs); letter-spacing:.06em; text-transform:uppercase; margin-bottom:var(--sp-1); }
+  .config input, .config select { width:100%; box-sizing:border-box; background:var(--paper); color:var(--ink); border:1px solid var(--control); padding:var(--sp-2) var(--sp-3); font:inherit; font-family:var(--font-mono); font-size:var(--fs-base); }
   .config input:focus, .config select:focus { outline:none; border-color:var(--accent); }
   @media (max-width:720px){ .config { grid-template-columns:1fr; } }
-  .install + .install { margin-top:10px; }
+  .install + .install { margin-top:var(--sp-2); }
   .kw { color:var(--on-panel-violet); } .str { color:var(--accent-lit); } .com { color:var(--on-panel-faint); } .num { color:var(--on-panel-warn); }
-  .phase { display:grid; gap:12px; grid-template-columns:repeat(3,1fr); margin:18px 0; }
-  @media (max-width:720px){ .phase { grid-template-columns:1fr; } }
-  .step { background:var(--card); border:1px solid var(--hairline); padding:14px;border-radius:var(--radius); }
-  .step h3 { margin:0 0 4px; font-size:var(--fs-base); color:var(--ink); }
+  .phase { margin:var(--sp-4h) 0; }
+  .step h3 { margin:0 0 var(--sp-1); font-size:var(--fs-base); color:var(--ink); }
   .step .mode { font-family:var(--font-mono); color:var(--accent); font-size:var(--fs-md); }
-  .step p { margin:6px 0 0; color:var(--muted); font-size:var(--fs-md); }
-  .links { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
-  .links a { background:var(--card); border:1px solid var(--hairline); padding:8px 12px; color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap;border-radius:var(--radius); }
+  .step p { margin:var(--sp-1) 0 0; color:var(--muted); font-size:var(--fs-md); }
+  /* Whole links in a balanced line box: a row that wraps splits evenly and never ends on one link alone. */
+  .links { display:block; text-wrap:balance; margin:var(--sp-3h) 0 var(--sp-3); }
+  .links a { display:inline-block; margin:0 var(--sp-2) var(--sp-2) 0; background:var(--card); border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); color:var(--ink); text-decoration:none; font-size:var(--fs-md); white-space:nowrap;border-radius:var(--radius); }
+  .links a:last-child { margin-right:0; }
   .links a:hover { border-color:var(--accent); color:var(--accent); }
-  @media (max-width:480px){ .links { flex-direction:column; } .links a { white-space:normal; } }
-  .deploy { display:grid; gap:10px; grid-template-columns:repeat(2,1fr); }
+  @media (max-width:480px){ .links { display:flex; flex-direction:column; gap:var(--sp-2); } .links a { margin:0; white-space:normal; } }
+  .deploy { display:grid; gap:var(--sp-2); grid-template-columns:repeat(2,1fr); }
   @media (max-width:720px){ .deploy { grid-template-columns:1fr; } }
-  .deploy a { background:var(--card); border:1px solid var(--hairline); padding:14px; color:var(--ink); text-decoration:none;border-radius:var(--radius); }
+  .deploy a { background:var(--card); border:1px solid var(--hairline); padding:var(--sp-3h); color:var(--ink); text-decoration:none;border-radius:var(--radius); }
   .deploy a:hover { border-color:var(--accent); }
   .deploy a .t { font-weight:600; }
-  .deploy a .s { color:var(--muted); font-size:var(--fs-md); display:block; margin-top:4px; }
+  .deploy a .s { color:var(--muted); font-size:var(--fs-md); display:block; margin-top:var(--sp-1); }
   a { color:var(--accent); text-decoration:none; }
   a:hover { text-decoration:underline; }
-  .note { color:var(--muted); font-size:var(--fs-md); margin-top:8px; }
+  .note { color:var(--muted); font-size:var(--fs-md); margin-top:var(--sp-2); }
   code { font-family:var(--font-mono); font-size:var(--fs-code-inline); }
   `;
 
@@ -80,10 +80,10 @@ export function tollboothLandingPage(baseUrl) {
   </label>
   <label><span class="k">Mode</span>
     <select id="mode">
-      <option value="observe" selected>observe: true - count, never charge</option>
-      <option value="bots">bots - charge known AI crawlers</option>
-      <option value="strict">strict - charge known AI crawlers and anything not a browser</option>
-      <option value="all">all - charge every client</option>
+      <option value="observe" selected>observe: true (count, never charge)</option>
+      <option value="bots">bots: charge known AI crawlers</option>
+      <option value="strict">strict: charge known AI crawlers and anything not a browser</option>
+      <option value="all">all: charge every client</option>
     </select>
   </label>
 </div>
@@ -98,10 +98,10 @@ export function tollboothLandingPage(baseUrl) {
 <p class="note">The reverse proxy (<code>npx agent402-tollbooth</code>) and the Cloudflare Worker also serve a dashboard at <code>/__tollbooth</code> with JSON at <code>/__tollbooth/stats</code>. On the proxy, <code>TOLLBOOTH_ADMIN_TOKEN</code> gates both and is read from an <code>Authorization: Bearer</code> header; on the Worker, <code>TOLLBOOTH_STATS_TOKEN</code> gates the JSON the same way.</p>
 
 <h2>3 · Roll out safely</h2>
-<div class="phase">
-  <div class="step"><h3>Phase 1 · 24h</h3><div class="mode">observe: true</div><p>Nothing is blocked. <code>gate.stats()</code> counts what you <i>would</i> charge.</p></div>
-  <div class="step"><h3>Phase 2 · ongoing</h3><div class="mode">mode: "bots"</div><p>Known AI crawler user-agents (the default list in <a href="${repoUrl("blob/main/tollbooth/bots.js")}" rel="noopener">bots.js</a>) get a 402. People pass.</p></div>
-  <div class="step"><h3>Phase 3 · optional</h3><div class="mode">mode: "strict" / "all"</div><p><code>strict</code> charges anything that is not a real browser; <code>all</code> charges every client, people included, except what your <code>free()</code> predicate allows. Proof-of-work keeps the page reachable without a wallet; <code>adaptive: true</code> raises its difficulty under load.</p></div>
+<div class="phase ml-grid">
+  <div class="step ml-card"><h3>Phase 1 · 24h</h3><div class="mode">observe: true</div><p>Nothing is blocked. <code>gate.stats()</code> counts what you <i>would</i> charge.</p></div>
+  <div class="step ml-card"><h3>Phase 2 · ongoing</h3><div class="mode">mode: "bots"</div><p>Known AI crawler user-agents (the default list in <a href="${repoUrl("blob/main/tollbooth/bots.js")}" rel="noopener">bots.js</a>) get a 402. People pass.</p></div>
+  <div class="step ml-card"><h3>Phase 3 · optional</h3><div class="mode">mode: "strict" / "all"</div><p><code>strict</code> charges anything that is not a real browser; <code>all</code> charges every client, people included, except what your <code>free()</code> predicate allows. Proof-of-work keeps the page reachable without a wallet; <code>adaptive: true</code> raises its difficulty under load.</p></div>
 </div>
 
 <h2>Not running Express?</h2>

@@ -13,7 +13,6 @@
 // single verify + single settle per purchase (no double-settle), HMAC tamper
 // and expiry rejection in the translator.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { isDeepStrictEqual } from "node:util";
 import { Challenge, Credential, PaymentRequest, Receipt, x402 } from "mppx";
@@ -22,10 +21,8 @@ import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { verifyTypedData } from "viem";
 import { translateCredential, translateCredentialDetailed, challengeHeaderFromPaymentRequired, acceptFromChallenge } from "../src/mpp-shim.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3077;
-const FAC_PORT = 3078;
-const B = `http://127.0.0.1:${PORT}`;
 const SECRET = "test-mpp-secret";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const TX = `0x${"ab".repeat(32)}`;
@@ -70,18 +67,26 @@ facilitator = createServer((req, res) => {
     res.writeHead(404); res.end();
   });
 });
-await new Promise((r) => facilitator.listen(FAC_PORT, r));
+// Both on port 0, each port read back: the stub's from its own address(), the
+// server's from the child's listening line (bootServer, which passes this
+// environment on). A fixed port is answered by whatever else already holds it.
+await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
+const FAC_PORT = facilitator.address().port;
 
-proc = spawn(process.execPath, ["src/server.js"], {
+const srv = await bootServer({
+  stores: false,
+  readyPath: null,
   env: {
-    ...process.env, PORT: String(PORT), FREE_MODE: "",
+    FREE_MODE: "",
     WALLET_ADDRESS: TREASURY, NETWORK: "base",
     FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
     MPP_SECRET_KEY: SECRET,
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYMENT_NETWORKS: "base",
   },
-  stdio: "ignore",
 });
+proc = srv.child;
+const PORT = srv.port;
+const B = srv.url;
 
 try {
   await waitUntil(async () => { try { return (await fetch(`${B}/health`)).ok; } catch { return false; } }, { deadlineMs: 120_000, stepMs: 500 });

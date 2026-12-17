@@ -63,13 +63,15 @@ import { lateWatchKey } from "./tempo-late-watches.js";
 import { SETTLE_FAULT, tempoRefusalFault } from "./settle-fault.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
 import { noteTempoMultisigSettled, withdrawTempoMultisigProof } from "./rail-cover.js";
-import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow } from "./challenge-life.js";
+import { presentRunWindow } from "./evm-validity.js";
+import { challengeLifeShortfall, challengeLifeReason, presentChallengeWindow, transactionLifeReason, TEMPO_BROADCAST_ALLOWANCE_SECONDS, TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS } from "./challenge-life.js";
 import { createCallerPlaces } from "./caller-places.js";
 import { IN_PROCESS_CALLER, ANONYMOUS_CALLER } from "./dispatch-caller.js";
 import { limiterKey } from "./rate-limit.js";
 import { chargeSponsorAccount, chargeSponsorPolicy, isSponsoredChallengeRequest, sponsorChargeFor, runWithSponsorContext, runSponsoredBroadcast, withholdSponsorshipForCurrentClient, withSponsorBooking, PATH_USD_ADDRESS as SPONSOR_FEE_TOKEN } from "./tempo-charge-sponsor.js";
 import { signingHalted } from "./signing-halt.js";
 import { TEMPO_USDC_E_ADDRESS, TEMPO_OUSD_ADDRESS, resolveTempoCurrency, tempoTokenLabel } from "./tempo-currencies.js";
+import { isChargeableAnswer } from "./chargeable-answer.js";
 
 const DEFAULT_DECIMALS = 6; // matches every other stablecoin rail this repo settles (unconfirmed specifically for pathUSD — decimals() unread, this is the USDC-family convention, not a live lookup)
 
@@ -791,6 +793,23 @@ export function tempoHighSSignature(rawTransaction) {
   try { return walk({ signature: tx.signature, feePayerSignature: tx.feePayerSignature, keyAuthorization: tx.keyAuthorization }, 0); } catch { return false; }
 }
 
+/** A pull credential's transaction validBefore in ms, or null when it names
+ *  none or does not decode. Pure; never throws. Exported for tests. */
+export function tempoTransactionValidBeforeMs(rawTransaction) {
+  if (typeof rawTransaction !== "string" || !/^0x7[68](?:[0-9a-fA-F]{2})+$/.test(rawTransaction)) return null;
+  try {
+    const v = TxEnvelopeTempo.deserialize(rawTransaction)?.validBefore;
+    const n = typeof v === "bigint" ? Number(v) : Number(v);
+    return Number.isFinite(n) && n > 0 ? n * 1000 : null;
+  } catch { return null; }
+}
+/** Seconds a pull transaction keeps past the run for its broadcast. */
+export function tempoBroadcastAllowanceSeconds(challengeRequest) {
+  let sponsored = false;
+  try { sponsored = isSponsoredChallengeRequest(challengeRequest); } catch { sponsored = false; }
+  return sponsored ? TEMPO_SPONSORED_BROADCAST_ALLOWANCE_SECONDS : TEMPO_BROADCAST_ALLOWANCE_SECONDS;
+}
+
 /** Stable replay identity for a tempo credential — the challenge id it's
  *  bound to (HMAC-verified, single-purpose per 402). Mirrors
  *  replay-guard.js's paymentReplayKey() role for the x402 side. Returns
@@ -863,7 +882,7 @@ export function isTempoCredential(authorizationHeader) {
  *  the region block's push reader share it. Pure, never throws. */
 export function tempoChallengeNotOurs(ch, { secretKey, realm, now = Date.now() } = {}) {
   if (!ch || ch.method !== "tempo" || (ch.intent || "charge") !== "charge") return "not a tempo/charge challenge";
-  if (!secretKey) return "server has no MPP_SECRET_KEY - cannot verify the challenge binding";
+  if (!secretKey) return "this server has no MPP secret configured - cannot verify the challenge binding";
   let verified = false;
   try { verified = Challenge.verify(ch, { secretKey }); } catch { verified = false; }
   if (!verified) return "challenge id does not HMAC-verify - not minted by this server";
@@ -987,11 +1006,24 @@ export function checkTempoCredentialBinding(authorizationHeader, { secretKey, re
   // asserts the challenge's expiry again: one that would expire during the
   // run is refused before it (src/challenge-life.js). A push credential is
   // finalized before the handler and has no such wait.
+  // The transaction itself carries a second, shorter expiry: its validBefore
+  // (mppx signs it 25 s ahead), past which the chain refuses the broadcast.
+  // It is read the same way, with the broadcast's own allowance (a sponsored
+  // pull needs 15 s left for the sponsor to co-sign), and the earlier of the
+  // two moments is the run's window. A transaction with no validBefore, or
+  // one that does not decode here, is judged on the challenge alone, as before.
+  let txValidBeforeMs = null;
   if (payloadType === "transaction") {
     const short = challengeLifeShortfall({ expiresAtMs: exp, runSeconds: item.runSeconds, nowMs: now });
     if (short) return badRoute(challengeLifeReason(short));
+    txValidBeforeMs = tempoTransactionValidBeforeMs(credential?.payload?.signature);
+    if (txValidBeforeMs != null) {
+      const allowanceSeconds = tempoBroadcastAllowanceSeconds(ch?.request);
+      const txShort = challengeLifeShortfall({ expiresAtMs: txValidBeforeMs, runSeconds: item.runSeconds, nowMs: now, allowanceSeconds });
+      if (txShort) return badRoute(transactionLifeReason(txShort), { transactionLife: true });
+    }
   }
-  return { ok: true, challenge: ch, amountAtomic: amount, expectedAtomic: expected, payerHint, payloadType, verifiedSenderRequired, expiresAtMs: exp };
+  return { ok: true, challenge: ch, amountAtomic: amount, expectedAtomic: expected, payerHint, payloadType, verifiedSenderRequired, expiresAtMs: exp, txValidBeforeMs };
 }
 
 // ---------------------------------------------------------------------------
@@ -2022,7 +2054,7 @@ function setRefusalHeaders(res, headers) {
  *  free handler executions before Tempo's relay rejects the (N-1) duplicate
  *  broadcasts at settlement time — the same "Five Attacks on x402" Attack II
  *  class replay-guard.js documents, just unguarded on this second path. */
-export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false } = {}) {
+export function createTempoGate({ validate = validateTempoCredential, broadcast = broadcastTempoCredential, confirmSettlement = null, earlyConfirm = null, replayGuard, secretKey, realm, priceFor, preValidate = null, verifyKeychainSender = verifyTempoKeychainSender, verifyOriginalKey = null, pushSender = tempoPushSender, onPushNotClaimed = null, onPushInputRefused = null, pushClaimAllowed = null, pushRowOf = null, pushSaleOf = null, syntheticOf = () => false, now = Date.now } = {}) {
   if (!tempoConfigured()) return null;
   // Fail CLOSED on the binding inputs: a gate that cannot verify "we minted
   // this challenge for this price" must not exist, because its existence is
@@ -2200,7 +2232,9 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
     // minted, unexpired, for our payTo, in a currency we offer, on Tempo
     // mainnet, for at least this route's price? Anything else falls through
     // to a fresh 402 exactly like an invalid evm credential.
-    const binding = checkTempoCredentialBinding(auth, { secretKey, realm, priceFor, method: req.method, path: req.path, req });
+    // `now` is the clock the binding reads (a test holding a signed
+    // transaction from the chain reads it at that transaction's own time).
+    const binding = checkTempoCredentialBinding(auth, { secretKey, realm, priceFor, method: req.method, path: req.path, req, now: now() });
     if (!binding.ok) {
       // Not a tempo credential at all -> not our verdict to give (the evm
       // shim ahead of us already judged it). Everything else is a rejection
@@ -2556,7 +2590,12 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
       // burst through one key is judged on the account's balance together
       // with the account's own calls. A push credential is final already and
       // has none.
-      if (binding.payloadType === "transaction") presentChallengeWindow(req, binding.expiresAtMs);
+      if (binding.payloadType === "transaction") {
+        presentChallengeWindow(req, binding.expiresAtMs);
+        // The transaction's own validBefore, less the broadcast's allowance
+        // (presentRunWindow keeps the earlier of the two moments).
+        if (binding.txValidBeforeMs != null) presentRunWindow(req, binding.txValidBeforeMs - tempoBroadcastAllowanceSeconds(binding.challenge?.request) * 1000);
+      }
       if (binding.payloadType === "transaction" && req.mppTempoSender) {
         req.mppTempoPull = { sender: req.mppTempoSender, currency: String(binding.challenge?.request?.currency || ""), amountAtomic: String(binding.amountAtomic) };
       } else if (binding.payloadType === "transaction") {
@@ -2781,7 +2820,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
 
       await endPromise; // resolves once the (buffered) handler tries to end its response
 
-      if (res.statusCode >= 400) {
+      if (!isChargeableAnswer(res.statusCode)) {
         // Handler failed — never broadcast, buyer was never going to be
         // charged, same invariant as every other rail.
         restore();

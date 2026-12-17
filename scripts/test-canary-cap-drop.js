@@ -3,8 +3,8 @@
 // (scripts/lib/canary-cap-drop.js, wired in scripts/paid-canary.js).
 //
 //   1. An EVM rail the server reports cut by the cap's own order (an option
-//      in the drop order; CAP_DROP_FIRST is empty since 2026-12-14, so the
-//      order is passed in) is a SKIP, never a failure; the same rail missing
+//      in the drop order; CAP_DROP_FIRST names only the Base channel since
+//      2026-12-14, so an EVM rail's order is passed in) is a SKIP, never a failure; the same rail missing
 //      with no such report still fails (the negative assertion, against that
 //      live control).
 //   2. CASHCAT and the x402 lnbtc entry, cut past the order: CAP-DROPPED
@@ -17,6 +17,18 @@
 //      402 and not named cut, a live option with no leg, and one whose leg
 //      did not run are each named; a Gateway accept is listed as having no
 //      leg; with everything present and run, nothing is named.
+//   6. The rail plan (scripts/lib/canary-rail-plan.js): a leg the run skips
+//      by design (Celo off the one-a-day run) is listed as skipped with its
+//      reason, never as not run; with the switch on the same absence is
+//      still not run (the control), and a rail that is not set up (Ink with
+//      no switch) is never excused. paid-canary's legs and its audit read
+//      the one plan.
+//   7. Networks removed on purpose: a pinned leg whose network is absent
+//      from the live 402 and not configured on the server (GET /api/rails)
+//      is a SKIP, never a page, and its funding is not read; one the server
+//      still configures is a failure (the control), and so is every absence
+//      while /api/rails cannot be read. No leg or funding row names a
+//      retired network (src/rails.js RETIRED_RAILS).
 //
 //   node scripts/test-canary-cap-drop.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -24,6 +36,8 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { readCapDrop, capDropVerdict, missingOptionOutcome, CASHCAT_OPTION, LNBTC_OPTION, BATCH_OPTION, BATCH_LEG_KEY, expectedOptions, liveOptions, legFor, auditOfferedOptions, OPTIONS_WITHOUT_LEG } from "./lib/canary-cap-drop.js";
 import { CAP_DROP_FIRST, ACCEPTED_TAIL_CUTS } from "../src/accepts-cap.js";
+import { canaryRailPlan, CELO_SKIP_REASON, configuredNetworksFrom, readConfiguredNetworks, absentLegOutcome, fundingDue } from "./lib/canary-rail-plan.js";
+import { RETIRED_RAILS } from "../src/rails.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
@@ -31,8 +45,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // A drop order and an accepted list as a test names them (production's are empty).
 const ORDERED = "exact@eip155:137";
 const ORDER = { byOrder: new Set([ORDERED]), accepted: [CASHCAT_OPTION, LNBTC_OPTION] };
-ok(CAP_DROP_FIRST.length === 0 && ACCEPTED_TAIL_CUTS.length === 0, "production: no drop order and no accepted tail cut (every 402 fits the cap)");
+ok(JSON.stringify(CAP_DROP_FIRST.map((d) => `${d.scheme}@${d.network}`)) === JSON.stringify([BATCH_OPTION]) && ACCEPTED_TAIL_CUTS.length === 0, "production: the drop order names the Base channel alone, and no tail cut is accepted");
 const info = (word, options) => ({ word, options });
+ok(missingOptionOutcome(info("by-order", [{ option: BATCH_OPTION, network: "base", cut: "by-order" }]), BATCH_OPTION)?.kind === "skip", "the Base channel reported cut by production's own order is a SKIP");
 
 // ---- 1. an EVM rail ---------------------------------------------------------
 {
@@ -117,9 +132,74 @@ const info = (word, options) => ({ word, options });
   ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran.filter((k) => k !== BATCH_LEG_KEY) }).notRun.join() === BATCH_OPTION, "the channel in the live 402 with no verdict from its leg: not run");
   ok(auditOfferedOptions({ expected, live: new Set([...live, "foo@eip155:8453"]), capInfo: info("none", []), legsRan: ran }).noLeg.join() === "foo@eip155:8453", "an option no leg pays and no reason excuses: no leg");
   const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
-  ok(/auditOfferedOptions\(\{ expected: expectedOptions\(kinds\), live: liveOptions\(pr\?\.accepts\), capInfo: await capDropInfo\(\), legsRan \}\)/.test(src), "paid-canary runs the audit on the live /api/hash 402 against /api/pricing's acceptKinds");
+  ok(/auditOfferedOptions\(\{ expected: expectedOptions\(kinds\), live: liveOptions\(pr\?\.accepts\), capInfo: await capDropInfo\(\), legsRan, skippedByDesign: RAIL_PLAN\.skippedByDesign \}\)/.test(src), "paid-canary runs the audit on the live /api/hash 402 against /api/pricing's acceptKinds");
   for (const k of ["missing", "noLeg", "notRun"]) ok(new RegExp(`if \\(a\\.${k}\\.length\\) railFail\\("offered-options"`).test(src), `paid-canary fails the run on ${k}`);
   ok(/legsRan\.add\(key\);\n\}/.test(src), "every noteRail verdict counts as a leg that ran");
+}
+
+// ---- 6. the rail plan ------------------------------------------------------
+{
+  const CELO = "exact@eip155:42220", INK = "exact@eip155:57073";
+  const expected = new Set(["exact@eip155:8453", CELO, INK]);
+  const live = new Set(expected);
+  const ran = ["base"];
+  const off = canaryRailPlan({ CANARY_CELO: "false", CANARY_INK: "false" });
+  ok(off.due("celo") === false && off.due("mpp-celo") === false && off.due("base") === true && off.due("polygon") === true, "plan: CANARY_CELO=false turns both Celo legs off and leaves every other leg due");
+  ok(off.skippedByDesign.celo === CELO_SKIP_REASON && off.skippedByDesign["mpp-celo"] === CELO_SKIP_REASON, "plan: the Celo skip carries its reason");
+  ok(!("ink" in off.skippedByDesign) && off.due("ink") === false, "plan: Ink with no switch is off but never a skip by design");
+  const a = auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: off.skippedByDesign });
+  ok(!a.notRun.includes(CELO) && a.skipped.length === 1 && a.skipped[0].option === CELO && a.skipped[0].leg === "celo" && a.skipped[0].reason === CELO_SKIP_REASON, "audit: Celo in the live 402 on a run that skips it by design is skipped with the reason, not not-run (run 49325821312's false failure)");
+  ok(a.notRun.join() === INK, "audit: Ink offered with no switch is still not run (a rail with no leg is never excused)");
+  const on = canaryRailPlan({});
+  ok(on.due("celo") && on.due("mpp-celo") && !Object.keys(on.skippedByDesign).length, "control: unset switches (a hand run) run every by-design leg and skip nothing");
+  const b = auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: on.skippedByDesign });
+  ok(b.notRun.includes(CELO) && !b.skipped.length, "control: Celo due and silent is still not run");
+  ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: [...ran, "celo"], skippedByDesign: off.skippedByDesign }).skipped.length === 0, "a leg that ran is never reported skipped");
+  ok(auditOfferedOptions({ expected, live, capInfo: info("none", []), legsRan: ran, skippedByDesign: { celo: "" } }).notRun.includes(CELO), "a skip with no reason excuses nothing");
+  const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  ok(/const RAIL_PLAN = canaryRailPlan\(process\.env\);/.test(src), "paid-canary builds the one plan from the workflow's switches");
+  ok(/\]\.filter\(\(leg\) => RAIL_PLAN\.due\(leg\.key\)\)\) \{/.test(src) && /const CELO_DUE = RAIL_PLAN\.due\("mpp-celo"\);/.test(src), "the pinned legs and the MPP Celo leg run from the plan");
+  ok(/skippedByDesign: RAIL_PLAN\.skippedByDesign \}\)/.test(src), "the audit reads the same plan's skips");
+  ok(!/process\.env\.CANARY_(CELO|INK|BNB)/.test(src), "no leg reads a rail switch around the plan");
+}
+
+// 7. Networks removed on purpose (the server's own configured list).
+{
+  // The live /api/rails shape after the 2026-12-14 removals: OP Mainnet, Sei
+  // and Avalanche are not configured; Celo is.
+  const rails = { configured: 3, offered: 2, rails: [
+    { network: "base", caip2: "eip155:8453", offered: true },
+    { network: "celo", caip2: "eip155:42220", offered: false, reasonWord: "not-advertised" },
+    { network: "polygon", caip2: "eip155:137", offered: true },
+  ] };
+  const configured = configuredNetworksFrom(rails);
+  ok(configured instanceof Set && configured.size === 3 && configured.has("eip155:42220"), "the configured set is every network /api/rails lists, offered or not");
+  for (const r of RETIRED_RAILS) ok(absentLegOutcome(configured, r.caip2) === "not-configured", `${r.caip2} (${r.name}), removed from the configuration, is a SKIP`);
+  ok(absentLegOutcome(configured, "eip155:42220") === "missing", "control: a configured network absent from the 402 still fails (the dropped-rail shape)");
+  ok(absentLegOutcome(null, "eip155:10") === "missing", "an unreadable /api/rails excuses nothing");
+  ok(configuredNetworksFrom({ rails: [] }) === null && configuredNetworksFrom({}) === null && configuredNetworksFrom(null) === null && configuredNetworksFrom({ rails: [{ network: "x" }] }) === null, "an empty or malformed rail list reads as unreadable, never as an empty configuration");
+  ok(fundingDue(configured, "eip155:137") && !fundingDue(configured, "eip155:10") && fundingDue(null, "eip155:10") && fundingDue(configured, undefined), "funding is read for configured networks, for every network while the list is unreadable, and for a row with no network");
+  const answer = (status, body) => async () => ({ ok: status === 200, status, json: async () => body });
+  ok((await readConfiguredNetworks("http://x", answer(200, rails)))?.size === 3, "readConfiguredNetworks reads the list");
+  ok(await readConfiguredNetworks("http://x", answer(500, rails)) === null, "a non-200 /api/rails reads as unreadable");
+  ok(await readConfiguredNetworks("http://x", async () => { throw new Error("down"); }) === null, "a failed read reads as unreadable");
+  let asked = null;
+  await readConfiguredNetworks("http://t", async (u) => { asked = u; return { ok: true, status: 200, json: async () => rails }; });
+  ok(asked === "http://t/api/rails", `it asks the target's own /api/rails (${asked})`);
+
+  const { CHAIN_FUNDING } = await import("./paid-canary.js");
+  const retired = new Set(RETIRED_RAILS.map((r) => r.caip2));
+  const retiredKeys = new Set(RETIRED_RAILS.map((r) => r.key || r.name.toLowerCase()));
+  ok(CHAIN_FUNDING.every((c) => !retired.has(c.caip2) && !retiredKeys.has(c.key)), "no funding row names a retired network");
+  ok(CHAIN_FUNDING.filter((c) => !c.key.startsWith("tempo-")).every((c) => typeof c.caip2 === "string" && c.caip2), "every x402 EVM funding row names its network, so the sweep can stand it down (the Tempo rows are MPP, never on /api/rails)");
+  const src = readFileSync(new URL("./paid-canary.js", import.meta.url), "utf8");
+  const legs = [...src.matchAll(/\{ key: "([a-z]+)", caip2: "(eip155:\d+)"/g)].map((m) => m[2]);
+  ok(legs.length >= 6 && legs.every((c) => !retired.has(c)), `no pinned leg or funding row carries a retired network (${legs.length} read)`);
+  const pinned = src.slice(src.indexOf("const capCut = missingOptionOutcome(await capDropInfo(), `exact@${leg.caip2}`);"));
+  ok(/reportCapCut\(leg\.key[^\n]*\n[\s\S]{0,400}absentLegOutcome\(await configuredNetworks\(\), leg\.caip2\) === "not-configured"\) \{ reportNotConfigured\(leg\.key, leg\.caip2\); continue; \}\n\s*railFail\(leg\.key, `\$\{leg\.caip2\} NOT among/.test(pinned), "a pinned leg checks the cap, then the configuration, then fails");
+  ok(/absentLegOutcome\(await configuredNetworks\(\), "eip155:4663"\) === "not-configured"\) \{\n\s*reportNotConfigured\("robinhood"/.test(src), "the Robinhood leg stands down the same way");
+  ok(/CHAIN_FUNDING\.filter\(\(c\) => fundingDue\(configuredForFunding, c\.caip2\)\)/.test(src), "the funding sweep reads only configured networks");
+  ok(!/optimism|eip155:10\b|eip155:1329|eip155:43114|avalanche/i.test(src), "the canary names no retired network");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

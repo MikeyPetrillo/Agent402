@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (5 scripts, one process each)
+# @step 1: Offline suites (6 scripts, one process each)
 # MCP Skills on /mcp (io.modelcontextprotocol/skills behind MCP_SKILLS - advertised to every client while on, manifests verify, prompts unchanged - offline)
 t node scripts/test-mcp-skills.js
 # MCP Tasks on /mcp (io.modelcontextprotocol/tasks - handle then poll to completed, failures never a silent empty success, cancel aborts the paid run, restart resolves orphans,
@@ -15,3 +15,5 @@ t node scripts/test-mcp-task-orphan-charge.js
 t node scripts/test-posthog-funnel.js
 # Split equivalence harness: two captures of one tree read clean; swapped route registrations and a changed 402 field are each caught (boots free and paid servers - offline)
 t node scripts/split-equivalence.js --self-test
+# Every listed route is buyable on every leg its 402 sells it on: each accept read by the shared client guard, paid with the keep-alive's, the listing pass's (tagged settle-via included) and the canary's clients and the rig's Stellar and Algorand payments, settled 200 at the stub facilitators, and the answer inside the job record and replay store, a worst-case clip included (paid boot, stub facilitators and upstreams - offline)
+t node scripts/test-every-route-buyable.js

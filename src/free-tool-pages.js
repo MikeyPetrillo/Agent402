@@ -18,6 +18,7 @@ import { ledgerShell, ledgerFooterCompact, esc, jsonScriptTag, jsSrc, breadcrumb
 import { siteOrgRef } from "./site-org.js";
 import { CHAIN_PAGES } from "./market-page.js";
 import { isComputePayable } from "./pow.js";
+import { previewCardHtml, TOOL_PREVIEW_CSS } from "./tool-previews.js";
 
 export const FREE_TOOLS_PATH = "/free-tools";
 export const X402_TESTER_PATH = `${FREE_TOOLS_PATH}/x402-payment-tester`;
@@ -109,57 +110,52 @@ export function freeToolPaths(catalog) {
 }
 
 export const FREE_TOOL_CSS = `
-.ft-wrap{max-width:1180px;margin:0 auto;padding:44px 30px 56px;}
-.ft-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:16px 0 14px;color:var(--ink);text-wrap:balance;}
-.ft-intro{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:76ch;}
-.ft-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:30px;margin:30px 0 0;align-items:start;}
-.ft-form{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:22px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;}
-.ft-field{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.ft-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8);}
+.ft-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:var(--sp-4) 0 var(--sp-3h);color:var(--ink);text-wrap:balance;}
+.ft-intro{font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);}
+.ft-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--sp-6);margin:var(--sp-6) 0 0;align-items:start;}
+.ft-form{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-5);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-3h) var(--sp-4);}
+.ft-field{display:flex;flex-direction:column;gap:var(--sp-1);min-width:0;}
 .ft-field.ft-wide,.ft-actions{grid-column:1 / -1;}
 .ft-field label{font-size:var(--fs-sm);font-weight:500;color:var(--ink);}
-.ft-field input[type="number"],.ft-field input[type="text"],.ft-field input[type="url"],.ft-field select,.ft-field textarea{width:100%;min-width:0;font-family:var(--font-body);font-size:var(--fs-md);padding:10px 12px;border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);}
+.ft-field input[type="number"],.ft-field input[type="text"],.ft-field input[type="url"],.ft-field select,.ft-field textarea{width:100%;min-width:0;font-family:var(--font-body);font-size:var(--fs-md);padding:var(--sp-2) var(--sp-3);border:1px solid var(--control);border-radius:var(--radius);background:var(--paper);color:var(--ink);}
 .ft-field textarea{font-family:var(--font-mono);font-size:var(--fs-sm);line-height:1.55;resize:vertical;}
-.ft-check{flex-direction:row;align-items:center;gap:10px;}
+.ft-check{flex-direction:row;align-items:center;gap:var(--sp-2);}
 .ft-check input{width:18px;height:18px;accent-color:var(--accent);}
-.ft-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+@media (pointer: coarse){.ft-check label{display:inline-flex;align-items:center;min-height:var(--tap-min);}}
+.ft-actions{display:flex;flex-wrap:wrap;gap:var(--sp-2);align-items:center;}
 .ft-status{font-size:var(--fs-sm);color:var(--muted);margin:0;min-height:1.4em;}
 .ft-status.ft-bad{color:var(--bad);}
 .ft-out{min-width:0;}
-.ft-paste{margin-top:16px;}
-.ft-empty{font-size:var(--fs-base);line-height:1.55;color:var(--muted);border:1px dashed var(--dash);border-radius:var(--radius);padding:22px;margin:0;}
-.ft-big{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 18px;margin:0 0 18px;}
+.ft-paste{margin-top:var(--sp-4);}
+.ft-empty{font-size:var(--fs-base);line-height:1.55;color:var(--muted);border:1px dashed var(--dash);border-radius:var(--radius);padding:var(--sp-5);margin:0;}
+.ft-big{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sp-2) var(--sp-4h);margin:0 0 var(--sp-4h);}
 .ft-big-n{font-family:var(--font-mono);font-size:var(--fs-5xl);line-height:1;color:var(--ink);font-variant-numeric:tabular-nums;}
 .ft-big-l{font-size:var(--fs-lg);font-weight:600;color:var(--ink);}
 .ft-big-s{font-size:var(--fs-base);color:var(--muted);flex-basis:100%;}
-.ft-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0 0 18px;padding:0;}
-.ft-facts div{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:14px 16px;min-width:0;}
+.ft-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sp-3);margin:0 0 var(--sp-4h);padding:0;}
+.ft-facts div{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-3h) var(--sp-4);min-width:0;}
 .ft-facts div:last-child:nth-child(odd){grid-column:1 / -1;}
-.ft-facts dt{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 4px;}
+.ft-facts dt{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.12em;text-transform:uppercase;color:var(--faint);margin:0 0 var(--sp-1);}
 .ft-facts dd{margin:0;font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
-.ft-tw{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);margin:0 0 18px;max-height:520px;overflow-y:auto;}
+.ft-tw{overflow-x:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);margin:0 0 var(--sp-4h);max-height:520px;overflow-y:auto;}
 .ft-table{border-collapse:collapse;width:100%;font-size:var(--fs-md);}
-.ft-table th{position:sticky;top:0;background:var(--card);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);text-align:left;padding:10px 14px;border-bottom:1px solid var(--hairline);white-space:nowrap;}
-.ft-table td{padding:9px 14px;border-bottom:1px solid var(--hairline);color:var(--ink);font-variant-numeric:tabular-nums;}
+.ft-table th{position:sticky;top:0;background:var(--card);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:var(--faint);text-align:left;padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--hairline);white-space:nowrap;}
+.ft-table td{padding:var(--sp-2) var(--sp-3h);border-bottom:1px solid var(--hairline);color:var(--ink);font-variant-numeric:tabular-nums;}
 .ft-table tbody tr:nth-child(even) td{background:var(--card-zebra);}
 .ft-table td.ft-num,.ft-table th.ft-num{text-align:right;font-family:var(--font-mono);white-space:nowrap;}
-.ft-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 18px;max-width:76ch;}
-.ft-h2{font-size:var(--fs-xl);font-weight:700;letter-spacing:-.01em;color:var(--ink);margin:0 0 10px;}
-.ft-raw summary{cursor:pointer;font-size:var(--fs-sm);color:var(--muted);margin:0 0 10px;}
-.ft-api{margin:44px 0 0;padding:22px 0 0;border-top:1px solid var(--hairline);max-width:76ch;}
-.ft-api p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 12px;}
+.ft-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-4h);max-width:var(--measure);}
+.ft-h2{font-size:var(--fs-xl);font-weight:700;letter-spacing:-.01em;color:var(--ink);margin:0 0 var(--sp-2);}
+.ft-raw summary{cursor:pointer;font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--sp-2);}
+.ft-api{margin:var(--sp-7) 0 0;padding:var(--sp-5) 0 0;border-top:1px solid var(--hairline);max-width:var(--measure);}
+.ft-api p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-3);}
 .ft-api code{font-family:var(--font-mono);font-size:var(--fs-code-inline);}
-.ft-links{display:flex;flex-wrap:wrap;gap:10px;}
-.ft-list{list-style:none;margin:30px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;}
-.ft-list li{background:var(--card);border:1px solid var(--hairline);border-radius:var(--radius);padding:18px 20px;min-width:0;}
-.ft-list li:last-child:nth-child(odd){grid-column:1 / -1;}
-.ft-list h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 6px;}
-.ft-list h2 a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
-.ft-list h2 a:hover{text-decoration-color:var(--accent);}
-.ft-list p{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0;}
+.ft-links{display:flex;flex-wrap:wrap;gap:var(--sp-2);}
+.ft-cards{margin:var(--sp-6) 0 0;}
 .ft-bad-text{color:var(--bad);}
 .ft-ok-text{color:var(--ok);}
 @media (max-width:900px){.ft-grid{grid-template-columns:minmax(0,1fr);}}
-@media (max-width:640px){.ft-h1{font-size:var(--fs-2xl);}.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:30px 16px 44px;}.ft-form{grid-template-columns:minmax(0,1fr);padding:16px;}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-list{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
+@media (max-width:640px){.ft-h1{font-size:var(--fs-2xl);}.ft-links{flex-direction:column;align-items:stretch;}.ft-wrap{padding:var(--sp-6) var(--sp-4) var(--sp-7);}.ft-form{grid-template-columns:minmax(0,1fr);padding:var(--sp-4);}.ft-facts{grid-template-columns:minmax(0,1fr);}.ft-big-n{font-size:var(--fs-4xl);}}
 `;
 
 function fieldHtml(f) {
@@ -291,17 +287,22 @@ export function freeToolsIndexPage(baseUrl, catalog) {
   const intro = "Calculators, formatters and decoders that run in this page with no wallet and no signup. Each one is a tool from the catalog, the same one an agent calls.";
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, [h1, FREE_TOOLS_PATH]]);
   const items = [
-    ...freeToolPagesFor(catalog).map((p) => ({ path: p.path, h: p.h1, card: p.card })),
-    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read an endpoint's HTTP 402: what it accepts, the amount and the networks (paste it when the browser cannot read it)." },
+    ...freeToolPagesFor(catalog).map((p) => ({ path: p.path, h: p.h1, card: p.card, slug: p.slug, route: true })),
+    // The tester reads a 402 in the browser; its card shows the answer the x402-quote tool gives for the same read.
+    { path: X402_TESTER_PATH, h: "x402 payment tester", card: "Read an endpoint's HTTP 402: what it accepts, the amount and the networks (paste it when the browser cannot read it).", slug: "x402-quote", route: false },
   ];
+  const defOf = (slug) => Object.values(catalog || {}).find((d) => d && d.slug === slug);
+  // Each card shows its tool's answer to the published example (src/tool-previews.js); a page with no preview keeps a plain card.
+  const cardHtml = (i) => previewCardHtml(defOf(i.slug), { href: i.path, title: i.h, text: i.card, headingTag: "h2", route: i.route })
+    || `<article class="tpv-card"><div class="tpv-meta"><h2 class="tpv-h"><a class="ml-tap" href="${esc(i.path)}">${esc(i.h)}</a></h2><p class="tpv-text">${esc(i.card)}</p></div></article>`;
   const body = `
 <div class="ft-wrap">
   ${crumbs.nav}
   <h1 class="ft-h1">${esc(h1)}</h1>
   <p class="ft-intro">${esc(intro)}</p>
-  <ul class="ft-list">
-    ${items.map((i) => `<li><h2><a href="${esc(i.path)}">${esc(i.h)}</a></h2><p>${esc(i.card)}</p></li>`).join("\n    ")}
-  </ul>
+  <div class="tpv-grid tpv-grid-2 ft-cards">
+    ${items.map(cardHtml).join("\n    ")}
+  </div>
   <div class="ft-api">
     <h2 class="ft-h2">More free tools</h2>
     <p>The playground runs any tool on the proof-of-work tier from one form, and every tool page shows how an agent calls it.</p>
@@ -314,5 +315,5 @@ ${ledgerFooterCompact()}`;
     hasPart: items.map((i) => ({ "@type": "WebApplication", name: i.h, url: `${baseUrl}${i.path}` })),
     publisher: siteOrgRef(baseUrl),
   }];
-  return ledgerShell({ title: "Free tools: calculators, formatters and decoders", description: intro, canonical, baseUrl, activePath: "/playground", extraCss: FREE_TOOL_CSS, jsonLd, body });
+  return ledgerShell({ title: "Free tools: calculators, formatters and decoders", description: intro, canonical, baseUrl, activePath: "/playground", extraCss: FREE_TOOL_CSS + TOOL_PREVIEW_CSS, jsonLd, body });
 }

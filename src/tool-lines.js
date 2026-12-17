@@ -18,7 +18,7 @@ export const TOOL_LINE_MAX_WORDS = 14;
 export const TOOL_LINES = Object.freeze({
   "onchain-sql-lean": "Read-only onchain SQL held to one query and 100 rows.",
   "onchain-sql-v2": "Read-only onchain SQL with integer columns such as counts as JSON numbers.",
-  "onchain-sql-lean-v2": "Lean onchain SQL, one query and 100 rows, with integers as JSON numbers.",
+  "onchain-sql-lean-v2": "Lean onchain SQL, 100 rows and no recovery runs, with integers as JSON numbers.",
   "company-registry": "Look up a company in the French or Norwegian business register.",
   "named-entities": "Find the people, companies, organizations and places named in a text.",
   "video-join": "Join video clips into one MP4, with optional voiceover and captions.",
@@ -95,7 +95,6 @@ export const TOOL_LINES = Object.freeze({
   "image-describe": "Ask what a photo or picture shows, or whether something is in it.",
   "page-images": "List every image on a web page, sliders and galleries included.",
   "image-ocr": "Extract text from an image, with confidence and per-line bounding boxes.",
-  "image-thumbnail": "Make a square, center-cropped thumbnail of an image.",
   "image-dominant-color": "Extract an image's dominant colors as hex values with pixel ratios.",
   "image-crop": "Crop an image to a pixel box, and rotate or flip it.",
   // US public data
@@ -223,7 +222,6 @@ export const TOOL_LINES = Object.freeze({
   "black-scholes": "Price a European option with Black-Scholes-Merton, plus the greeks.",
   "bond-price": "Price a fixed-coupon bond at a required annual yield.",
   "bond-ytm": "Solve a bond's yield to maturity from its market price.",
-  "cagr": "Compound annual growth rate between a beginning and ending value.",
   "break-even": "Break-even units and revenue for a product from its costs and price.",
   "effective-annual-rate": "Convert a nominal annual rate into the effective annual rate.",
   // wallets, chains
@@ -362,7 +360,7 @@ export const TOOL_LINES = Object.freeze({
   // wallet, account
   "wallet-balances": "All token balances for any address in one call, on EVM chains and Solana.",
   "testnet-fund": "Fund any address with testnet USDC, ETH or SOL from a faucet.",
-  "onramp-link": "Generate a single-use hosted onramp URL to fund a wallet by card.",
+  "onramp-link": "Generate a single-use link to buy USDC for a wallet.",
   "onchain-sql-schema": "The table and column schema for the onchain-sql tool.",
   "my-usage": "Your own purchase history, keyed to the wallet that pays for the call.",
   "receipts": "Your own settled calls, one row per payment, in the shape finance systems post.",
@@ -466,7 +464,6 @@ export const TOOL_LINES = Object.freeze({
   "skill-regulatory-watch": "Search recent SEC filings for a theme, then pull the top match's records.",
   "skill-search-and-cite": "A cited, model-backed answer to a question beside web and news results.",
   "skill-schema-evolution": "Compare two OpenAPI snapshots and judge whether the change breaks an integration.",
-  "skill-any-to-markdown": "Convert HTML, a PDF or an image at a URL to clean markdown.",
   "skill-weather-brief": "Current conditions, 7-day forecast and air quality for a location in one call.",
   "skill-energy-weather": "Degree days, seasonal outlook, solar and wind output for a location in one call.",
   "skill-marine-weather": "Sea state, sea windows, land forecast and daylight for a point at sea.",
@@ -509,7 +506,6 @@ export const TOOL_LINES = Object.freeze({
   "skill-openapi-audit": "Lint an OpenAPI spec and validate a sample payload against it.",
   "skill-text-hygiene": "Turn dirty text into clean text ready to search.",
   "skill-loan-comparison": "Compare two or more loan offers on payment, total interest and cost.",
-  "skill-timezone-planner": "Time zone conversion, business day calculation and a cron schedule preview.",
   "skill-webhook-intake": "Run the accept-or-reject gate for an incoming webhook event.",
   "skill-markdown-convert": "Markdown to HTML and back, giving you both formats from one input.",
   // router, sellers

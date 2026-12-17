@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (42 scripts, one process each)
+# @step 1: Offline suites (44 scripts, one process each)
 # Production image carries every script the server needs at runtime (derived from source, not listed)
 t node scripts/test-image-runtime-scripts.js
 # /api/pow/challenge envelope (free-tier gate — full shape + slug scoping + 404s)
@@ -47,6 +47,10 @@ t node scripts/test-find-envelope.js
 # Settlement-aware idempotency (FR4-01 — a non-200/unsettled response is NOT cached; @x402/express settles AFTER the handler)
 t node scripts/test-idempotency-settlement.js
 t node scripts/test-idempotency-inflight.js
+# A charged answer past the inline bound is kept by reference and replayed; the bound covers every route maximum.
+t node scripts/test-idempotency-large.js
+# The settle-first resend count is read again under the claim: a stale read never runs past the bound (offline)
+t node scripts/test-resend-count-under-claim.js
 t node scripts/test-idempotency-pow-binding.js
 # Gateway response cache is scoped to the payer who paid (a decodable header or another wallet reads nothing; real EIP-3009 signatures, offline)
 t node scripts/test-gateway-cache-scope.js

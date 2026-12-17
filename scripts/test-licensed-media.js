@@ -8,13 +8,19 @@
 //   4. a short page says so in fields and nextOffset continues it with no file
 //      skipped or repeated;
 //   5. a search after a slow one waits; one after a quick one does not;
-//   6. a 429, an outage and a refused search are 5xx, never a charged 200.
+//   6. a 429, an outage and a refused search are 5xx, never a charged 200;
+//   7. a busy search is read once more after a pause: busy then rows is a 200,
+//      busy twice is a 503 with Retry-After and sourceOutage, a parameter
+//      error is unchanged, and no second read starts past the run's ceiling.
 //
 //   node scripts/test-licensed-media.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { pushAll } from "./lib/spread-safe.js";
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
-import { LICENSED_MEDIA_TOOLS, SEARCH_REST, licenseClassOf, MEDIA_MAX_FILES } from "../src/tools/licensed-media-kit.js";
+import { LICENSED_MEDIA_TOOLS, SEARCH_REST, BUSY_RETRY, isBusyCode, licenseClassOf, MEDIA_MAX_FILES } from "../src/tools/licensed-media-kit.js";
+import { toolErrorFields } from "../src/tool-error-fields.js";
+import { toolErrorRetryAfter } from "../src/rate-limit.js";
+import { withRunCeiling } from "../src/run-ceiling.js";
 import { WALLET_ONLY_SLUGS } from "../src/pow.js";
 
 let pass = 0, fail = 0;
@@ -44,6 +50,8 @@ const LIBRARY = [
 ];
 let mode = null;
 let asked = null;
+let busyLeft = 0;
+let busyCode = "cirrussearch-too-busy-error";
 const sentAt = [];
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const realFetch = globalThis.fetch;
@@ -54,6 +62,9 @@ globalThis.fetch = async (input) => {
   sentAt.push(Date.now());
   if (typeof mode === "number") return new Response("busy", { status: mode });
   if (mode === "refused") return json({ error: { code: "search-error", info: "no" } });
+  if (mode === "badvalue") return json({ error: { code: "badvalue", info: "Unrecognized value" } });
+  // Busy for the first `busyLeft` reads, then the library.
+  if (busyLeft > 0) { busyLeft--; return json({ error: { code: busyCode, info: "Search is currently too busy. Please try again later." } }); }
   const from = Number(asked.gsroffset), to = from + Number(asked.gsrlimit);
   // Pages come back in no set order; the index holds the rank.
   const pages = LIBRARY.slice(from, to).reverse();
@@ -115,6 +126,42 @@ try {
   for (const bad of [{ q: "" }, { q: ":::" }, { q: "a".repeat(201) }, { type: "audio" }, { type: "constructor" }, { license: "free" }, { limit: 0 }, { offset: -1 }, { minWidth: "wide" }]) ok(await status(bad) === 400, `400 for ${JSON.stringify(bad).slice(0, 40)}`);
   for (const [m, want] of [[429, 503], [500, 502], [503, 502], ["refused", 502]]) { mode = m; ok(await status({}) === want, `upstream ${m} answers ${want}`); }
   mode = null;
+
+  // A busy source: one more read after a pause, then a 503 that says so.
+  const realBusy = { ...BUSY_RETRY };
+  Object.assign(BUSY_RETRY, { pauseMs: 30, readRoomMs: 10 });
+  const caught = (input) => run(input).then(() => null, (e) => e);
+  let reads = sentAt.length;
+  busyLeft = 1;
+  const recovered = await run({});
+  ok(recovered.files.length === 5 && sentAt.length - reads === 2 && busyLeft === 0, `busy, then rows: one more read after the pause answers 200 (${sentAt.length - reads} reads)`);
+  ok(sentAt.at(-1) - sentAt.at(-2) >= 25, `the second read waits the pause (${sentAt.at(-1) - sentAt.at(-2)} ms)`);
+  for (const code of ["cirrussearch-too-busy-error", "cirrussearch-regex-too-busy-error", "maxlag", "ratelimited"]) {
+    reads = sentAt.length; busyLeft = 2; busyCode = code;
+    const e = await caught({});
+    const fields = e ? toolErrorFields(e) : {};
+    const headers = {};
+    if (e) toolErrorRetryAfter({ set: (k, v) => { headers[k] = v; } }, e, e.statusCode);
+    ok(e?.statusCode === 503 && fields.sourceOutage === true && fields.hint === "source-busy" && fields.retryAfterSeconds === BUSY_RETRY.retryAfterSeconds && headers["Retry-After"] === String(BUSY_RETRY.retryAfterSeconds) && /search is busy/.test(e.message) && sentAt.length - reads === 2,
+      `${code} twice: 503, Retry-After, sourceOutage and a busy message after two reads (${e?.statusCode} ${e?.message} ${JSON.stringify(fields)})`);
+  }
+  busyLeft = 0; busyCode = "cirrussearch-too-busy-error";
+  ok(isBusyCode("cirrussearch-too-busy-error") && !isBusyCode("cirrussearch-backend-error") && !isBusyCode("badvalue") && !isBusyCode("readonly") && !isBusyCode({ code: "maxlag" }), "busy codes are the busy family only");
+  // Control: a parameter error is read once and answered as before (502, no mark).
+  mode = "badvalue"; reads = sentAt.length;
+  let e = await caught({});
+  ok(e?.statusCode === 502 && !("sourceOutage" in toolErrorFields(e)) && !("hint" in toolErrorFields(e)) && sentAt.length - reads === 1 && /could not run this search/.test(e.message), `control: a parameter error is one read and the same 502 (${e?.statusCode} ${e?.message})`);
+  // Control: another refused search is one read and the same marked 502.
+  mode = "refused"; reads = sentAt.length;
+  e = await caught({});
+  ok(e?.statusCode === 502 && toolErrorFields(e).sourceOutage === true && !("hint" in toolErrorFields(e)) && sentAt.length - reads === 1, "control: a refused search that is not busy is one read and the same marked 502");
+  mode = null;
+  // No room left under the run's ceiling: no second read starts.
+  reads = sentAt.length; busyLeft = 1;
+  e = await withRunCeiling(35, () => caught({}));
+  ok(e?.statusCode === 503 && toolErrorFields(e).sourceOutage === true && sentAt.length - reads === 1, `under a ceiling with no room for the pause and a read, busy answers 503 at once (${sentAt.length - reads} read)`);
+  busyLeft = 0;
+  Object.assign(BUSY_RETRY, realBusy);
 
   const real = { ...SEARCH_REST };
   Object.assign(SEARCH_REST, { slowMs: 40, restMs: 400 });

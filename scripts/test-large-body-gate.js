@@ -412,6 +412,94 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(!parsed, "a parser skips a body the gate left unread");
 }
 
+// --- the bounded JSON parser (src/json-structure-bound.js) ------------------
+// Every large JSON route counts the body's structure before it parses it: a
+// 33 MB body of nested empty lists is refused 413 without JSON.parse ever
+// seeing it, while a 30 MB picture (one long string) parses and reaches the
+// route. The count itself is one byte pass: no body of 34 MB costs it more
+// than a small multiple of what JSON.parse spends on the same bytes.
+{
+  const express = (await import("express")).default;
+  const { boundedJson, structuralTokensWithin, TOO_MANY_ELEMENTS } = await import("../src/json-structure-bound.js");
+  const mcpLarge = await import("../src/mcp-large-body.js");
+  const { leastOurs, watchTurns } = await import("./lib/ours-clock.js");
+  const MBy = 1024 * 1024;
+  ok(mcpLarge.structuralTokensWithin === structuralTokensWithin, "the connector counts with the same function the large routes use");
+  const app = express();
+  let reached = null;
+  app.use("/bounded", boundedJson({ limit: "34mb", inflate: false, maxTokens: 8192 }));
+  app.use("/plain", express.json({ limit: "34mb", inflate: false }));
+  app.post(["/bounded", "/plain"], (req, res) => { reached = req.body; res.json({ reached: true }); });
+  app.use((err, _req, res, _next) => res.status(err.statusCode || err.status || 500).json({ type: err.type, message: err.message }));
+  const local = createServer(app);
+  await new Promise((r) => local.listen(0, "127.0.0.1", r));
+  const L = `http://127.0.0.1:${local.address().port}`;
+  const send = async (path, body, type = "application/json") => { const r = await fetch(L + path, { method: "POST", headers: { "content-type": type }, body }); return { status: r.status, json: await r.json().catch(() => null) }; };
+  // JSON.parse is watched: a refused body must never reach it.
+  const realParse = JSON.parse;
+  let bigParses = 0;
+  JSON.parse = function (text, ...rest) { if (typeof text === "string" && text.length > MBy) bigParses++; return realParse.call(this, text, ...rest); };
+  try {
+    const deep = "[".repeat(60) + "]".repeat(60);
+    const nested = Buffer.from(`{"prompt":"x","text":[${Array.from({ length: Math.floor(33 * MBy / (deep.length + 1)) }, () => deep).join(",")}]}`);
+    reached = null; bigParses = 0;
+    let r = null;
+    const refused = await watchTurns(async () => { r = await send("/bounded", nested); });
+    ok(r.status === 413 && r.json?.type === TOO_MANY_ELEMENTS && /more than 8,192 JSON elements/.test(r.json?.message || "") && reached === null && bigParses === 0,
+      `a ${(nested.length / MBy).toFixed(0)} MB body of nested empty lists is refused 413 before JSON.parse sees it (${r.status} ${r.json?.type}, ${bigParses} large parses)`);
+    // The control: the same bytes through the unbounded parser are parsed
+    // (that parse is what held the loop), and the bounded refusal's worst
+    // turn is a fraction of it.
+    bigParses = 0;
+    const parsed = await watchTurns(async () => { await send("/plain", nested); });
+    ok(bigParses === 1, `control: the unbounded parser parses the same body (${bigParses} large parse)`);
+    ok(refused.hold * 3 < parsed.hold, `the refusal's worst turn is a fraction of the parse's (${refused.hold.toFixed(0)} ms vs ${parsed.hold.toFixed(0)} ms)`);
+    // A 30 MB picture is one long string: a handful of elements, parsed and served.
+    reached = null;
+    const picture = Buffer.alloc(23 * MBy, 7).toString("base64");
+    const pic = await send("/bounded", JSON.stringify({ prompt: "make it blue", images: ["data:image/png;base64," + picture] }));
+    ok(pic.status === 200 && reached?.images?.[0]?.length === picture.length + 22, `a ${(picture.length / MBy).toFixed(0)} MB base64 picture parses and reaches the route (${pic.status})`);
+    // Many values under the bound parse; one past it is refused.
+    reached = null;
+    const under = await send("/bounded", JSON.stringify({ rows: Array.from({ length: 8000 }, (_, i) => i) }));
+    const over = await send("/bounded", JSON.stringify({ rows: Array.from({ length: 8200 }, (_, i) => i) }));
+    ok(under.status === 200 && reached?.rows?.length === 8000 && over.status === 413, `the bound is the route's: 8,000 values parse, 8,200 are refused (${under.status}/${over.status})`);
+    // Another charset hides quote bytes inside other characters, so the count
+    // could read structure as string: it is refused 415 before any count.
+    const utf16 = Buffer.from(JSON.stringify({ a: "\u2200", b: [[[]]] }), "utf16le");
+    const u16 = await send("/bounded", utf16, "application/json; charset=utf-16le");
+    const u8 = await send("/bounded", JSON.stringify({ a: "x" }), "application/json; charset=utf-8");
+    ok(u16.status === 415 && u16.json?.type === "charset.unsupported" && u8.status === 200, `a UTF-16 body is refused 415 and a UTF-8 one is read (${u16.status}/${u8.status})`);
+  } finally {
+    JSON.parse = realParse;
+    local.close();
+  }
+  // The count is one byte pass on every shape of 34 MB body: dense digits,
+  // escaped quotes (a native search per quote once cost several times the parse), empty
+  // strings, and a long picture (a native search). Each is held to three
+  // times what JSON.parse spends on the same bytes, or to the digits body's
+  // pass where the parse refuses at once.
+  {
+    const bodies = {
+      digits: Buffer.from("[" + "1".repeat(34 * MBy - 2) + "]"),
+      escapedQuotes: Buffer.from(JSON.stringify({ s: '"'.repeat(17 * MBy - 8) })),
+      longPicture: Buffer.from(JSON.stringify({ image: "A".repeat(34 * MBy - 16) })),
+    };
+    const times = {};
+    for (const [name, buf] of Object.entries(bodies)) {
+      const scan = leastOurs(() => structuralTokensWithin(buf, 8192));
+      const parse = leastOurs(() => { JSON.parse(buf.toString("utf8")); });
+      times[name] = scan.ms;
+      ok(scan.ms <= 3 * parse.ms + 5, `a 34 MB ${name} body is counted in one pass (${scan.ms.toFixed(1)} ms; JSON.parse ${parse.ms.toFixed(1)} ms)`);
+    }
+    const quotes = Buffer.from('""'.repeat(17 * MBy));
+    const q = leastOurs(() => structuralTokensWithin(quotes, 8192));
+    ok(q.ms <= 2 * times.digits + 5, `34 MB of empty strings is counted in one byte pass, no native call per string (${q.ms.toFixed(1)} ms; digits ${times.digits.toFixed(1)} ms)`);
+    ok(structuralTokensWithin(Buffer.from('{"a":"x\\\\","b":[1,2]}'), 100) === 6 && structuralTokensWithin(Buffer.from(`{"a":"${"y".repeat(100)}\\\\","b":[1,2]}`), 100) === 6 && structuralTokensWithin(Buffer.from(`{"a":"${"y".repeat(100)}\\"}","b":[1,2]}`), 100) === 6,
+      "an escaped backslash before a closing quote ends the string, short or long, and an escaped quote does not");
+  }
+}
+
 // --- the caller path: a paid-mode boot with a stub facilitator ---------------
 const fac = createServer((req, res) => {
   let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
@@ -499,6 +587,28 @@ try {
   const paid = await post("/v1/images/edits", big, { "payment-signature": cred(q2.accept) });
   ok(paid.status !== 402 && paid.status !== 413 && paid.status !== 415 && paid.status !== 429 && paid.json?.error !== "busy" && (paid.json?.tool === "v1-images-edit" || paid.status === 200 || paid.status >= 500),
     `a paid large image edit reaches the handler (${paid.status} ${paid.text.slice(0, 120)})`);
+
+  // 3b. A forged credential header lifts a large body past the gate's
+  // unpaid rules (the gate does not verify it), but its structure is counted
+  // before the parse: nested empty lists are refused 413 naming the bound, on
+  // the image edit route, an inline-image route and the metered tier, while
+  // the paid picture above parsed and reached the handler.
+  {
+    const deep = "[".repeat(60) + "]".repeat(60);
+    const nestedOf = (bytes) => `{"prompt":"x","text":[${Array.from({ length: Math.floor(bytes / (deep.length + 1)) }, () => deep).join(",")}]}`;
+    const forged = { authorization: "Bearer a402_AAAAAAAAAAAAAAAA" };
+    for (const [path, bytes] of [["/v1/images/edits", 3 * 1024 * 1024], ["/api/image-ocr", 3 * 1024 * 1024], ["/v1/metered/chat/completions", 900 * 1024]]) {
+      const r = await post(path, nestedOf(bytes), forged);
+      ok(r.status === 413 && r.json?.error === "payload-too-large" && /JSON elements/.test(r.json?.hint || ""), `${path}: a forged-header body of nested empty lists is refused 413 before the parse (${r.status} ${String(r.json?.hint).slice(0, 50)})`);
+    }
+    const gz = gzipSync(Buffer.from(JSON.stringify({ model: "x", messages: [{ role: "user", content: " ".repeat(900 * 1024) }] })));
+    const packed = await post("/v1/metered/chat/completions", gz, { ...forged, "content-encoding": "gzip" });
+    ok(packed.status === 415 && /uncompressed/.test(packed.json?.hint || ""), `a compressed body to the metered tier is refused unread (${packed.status})`);
+    const put = await fetch(`${B}/v1/metered/chat/completions`, { method: "PUT", headers: { "content-type": "application/json", "content-encoding": "gzip" }, body: gz });
+    ok(put.status === 413, `a method the tier does not serve gets no large-body parse (${put.status})`);
+    const okEdit = await post("/v1/images/edits", big, forged);
+    ok(okEdit.status !== 413, `control: the same forged header on a picture body is not refused by the count (${okEdit.status})`);
+  }
 
   // 4. A paid transcription (multipart) reaches the handler.
   const Bd = "----a402bodygate";

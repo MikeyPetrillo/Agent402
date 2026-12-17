@@ -114,14 +114,33 @@ const off = await call(ukCompanyOfficers, { number: "00445790", limit: 2 });
 const offReq = seen.at(-1);
 const corpOff = (await call(ukCompanyOfficers, { number: "00445790", limit: 3 })).officers[2];
 ok(corpOff.identification?.registrationNumber === "01234567" && corpOff.birthMonth === null, "a corporate officer carries its registration details and no birth fields");
-ok(offReq.search.get("filter") === "active" && offReq.search.get("items_per_page") === "2" && offReq.search.get("start_index") === "0", "current officers by default (filter=active), paged");
+ok(!offReq.search.has("filter") && offReq.search.get("items_per_page") === "2" && offReq.search.get("start_index") === "0", "officers are read with the API's published parameters only (no filter), paged");
 const jane = off.officers[0];
 ok(jane.birthMonth && jane.birthMonth.month === 3 && jane.birthMonth.year === 1963 && !("day" in jane.birthMonth), "an officer's birth is month and year only, even when the source sent a day");
 const offText = JSON.stringify(off);
 ok(!offText.includes("115149590001") && !offText.includes("/officers/xyz") && !offText.includes("appointments/abc") && !/"day":17/.test(offText), "no person number, appointment link or day of birth reaches the answer");
 ok(off.returned === 2 && off.matched === 3 && off.truncated === true && off.nextStart === 2 && off.counts.resigned === 1, "a capped officer list says so in fields, with the next page's start");
-await call(ukCompanyOfficers, { number: "00445790", includeResigned: "true" });
-ok(!seen.at(-1).search.has("filter"), "includeResigned drops the active filter");
+// Resigned officers come back from the register on the same pages; a current
+// list drops them here, and includeResigned (the control) keeps every row.
+const MIXED = {
+  links: { self: "/company/00445790/officers" }, total_results: 4, active_count: 2, resigned_count: 2, inactive_count: 0,
+  items: [
+    { name: "CURRENT ONE LIMITED", officer_role: "corporate-director", appointed_on: "2020-01-01" },
+    { name: "GONE ONE LIMITED", officer_role: "corporate-director", appointed_on: "2010-01-01", resigned_on: "2015-01-01" },
+    { name: "CURRENT TWO LIMITED", officer_role: "corporate-secretary", appointed_on: "2021-01-01" },
+    { name: "GONE TWO LIMITED", officer_role: "corporate-secretary", appointed_on: "2011-01-01", resigned_on: "2016-01-01" },
+  ],
+};
+reply = (u) => (u.pathname === "/company/00445790/officers" ? { status: 200, json: { ...MIXED, items: MIXED.items.slice(Number(u.searchParams.get("start_index")), Number(u.searchParams.get("start_index")) + Number(u.searchParams.get("items_per_page"))) } } : { status: 404, json: {} });
+const cur = await call(ukCompanyOfficers, { number: "00445790" });
+ok(cur.officers.map((o) => o.name).join("|") === "CURRENT ONE LIMITED|CURRENT TWO LIMITED" && cur.officers.every((o) => o.resignedOn === null), "a current list drops every row with resigned_on");
+ok(cur.complete === true && cur.matched === 2 && cur.nextStart === null && cur.totalOnRegister === 4, "a current list that read every register row is complete");
+const allRows = await call(ukCompanyOfficers, { number: "00445790", includeResigned: "true" });
+ok(!seen.at(-1).search.has("filter") && allRows.officers.length === 4 && allRows.officers.filter((o) => o.resignedOn).length === 2 && allRows.complete === true, "control: includeResigned keeps the resigned rows");
+const p1 = await call(ukCompanyOfficers, { number: "00445790", limit: 2 });
+ok(p1.officers.length === 1 && p1.officers[0].name === "CURRENT ONE LIMITED" && p1.nextStart === 2 && p1.truncated === true && p1.matched === 2, "a current page counts the register's rows: two read, one kept, the next page starts after both");
+const p2 = await call(ukCompanyOfficers, { number: "00445790", limit: 2, start: 2 });
+ok(p2.officers.length === 1 && p2.officers[0].name === "CURRENT TWO LIMITED" && p2.nextStart === null && p2.complete === true, "the last current page holds the remaining current officer and ends the list");
 reply = () => ({ status: 200, json: { items: [], links: {}, total_results: 0, etag: "" } });
 await rejects(call(ukCompanyOfficers, { number: "99999998" }), 404, "the register's empty, linkless list for an unknown number is a 404");
 reply = () => ({ status: 200, json: { items: [], links: { self: "/company/00000006/officers" }, total_results: 0 } });
@@ -147,6 +166,13 @@ ok(ind.birthMonth.month === 5 && ind.birthMonth.year === 1970 && !("day" in ind.
 ok(corp.identification.registrationNumber === "00243011" && !("birthMonth" in corp), "a corporate PSC carries its registration details and no birth fields");
 ok(secure.statement && !("name" in secure) && !JSON.stringify(psc).includes("should not appear"), "a protected PSC is answered as the register shows it, with no name");
 ok(psc.complete === true && psc.counts.active === 3, "a whole PSC list is complete");
+// The description says what each kind of row carries: a protected row has no
+// name, so it may not promise one for every row (the rows above are the proof).
+const pscDesc = COMPANIES_HOUSE_TOOLS.find((t) => t.slug === "uk-company-psc").description;
+ok(!/Each has its kind \([^)]*\), name/.test(pscDesc) && /protected person's row carries the register's statement in place of a name/.test(pscDesc), "the PSC description promises a name only for rows that carry one");
+// The published examples name no person: every officer and controller in them is a body.
+const exRows = COMPANIES_HOUSE_TOOLS.flatMap((t) => [...(t.discovery.output.example.officers || []), ...(t.discovery.output.example.persons || [])]);
+ok(exRows.length === 2 && exRows.every((r) => r.birthMonth == null && !/^individual/.test(r.kind || "") && !/^(?:director|secretary|llp-member|llp-designated-member)$/.test(r.role || "")), "the published officer and PSC examples are bodies, never a person");
 
 // ---- search and filings ----------------------------------------------------------------
 reply = (u) => (u.pathname === "/search/companies" ? { status: 200, json: { total_results: 356, items: [{ company_number: "00445790", title: "EXAMPLE PLC", company_status: "active", company_type: "plc", date_of_creation: "1947-11-27", address_snippet: "1 High Street, London" }] } } : { status: 404, json: {} });

@@ -280,6 +280,9 @@ export function validateMessagesRequest(input, tierSlug) {
     if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.effort });
     if (!model) throw bad(`"model" is required (e.g. anthropic/claude-sonnet-5). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
     if (!tierAllows(tierSlug, model, input.model)) {
+      // Metered: an id the live list does not carry gets the unknown-model
+      // answer (with suggestions) before the allowlist's, as on the chat wire.
+      refuseUnlistedMeteredModel(tier, model);
       // "auto" when not gated at the auto price: name the auto route.
       const home = model === AUTO_MODEL ? AUTO_TIER : tierFor(model);
       // Not every chat tier has a Messages twin (MESSAGES_PATH_BY_TIER is an
@@ -786,6 +789,19 @@ const EXAMPLE_MODEL_BY_TIER = {
 const TIER_LABEL = { "v1-chat-nano": "nano", "v1-chat-auto": "auto", "v1-chat": "base", "v1-chat-pro": "pro", "v1-chat-premium": "premium", "v1-chat-metered": "metered" };
 const priceString = (tierSlug) => (tierSlug === "v1-chat-nano" ? "$0.003" : tierSlug === "v1-chat-metered" ? `$${METER_MIN_SETTLE_USD}` : `$${TIERS[tierSlug].price.toFixed(2)}`);
 
+// The metered Messages route's fromInput (the body its 402 quotes at the list
+// price and the listing keep-alive pays with). The tier default thinks
+// adaptively at its own default depth on this wire, so at a one-token cap the
+// answer came back empty for length (a 502, never a listing). It names a model
+// and its least effort, with 16 tokens to answer (answered 200 locally,
+// 2026-12-14); scripts/test-llm-gemini-kit.js holds it to that rule.
+export const METERED_MESSAGES_FROM_INPUT = Object.freeze({
+  model: "google/gemini-3.1-flash-lite",
+  messages: [{ role: "user", content: "hi" }],
+  max_tokens: 16,
+  effort: "minimal",
+});
+
 export const LLM_MESSAGES_TOOLS = Object.entries(MESSAGES_PATH_BY_TIER).map(([tierSlug, path]) => ({
   route: `POST ${path}`,
   name: `Messages ${TIER_LABEL[tierSlug]} (Messages wire format)`,
@@ -795,7 +811,7 @@ export const LLM_MESSAGES_TOOLS = Object.entries(MESSAGES_PATH_BY_TIER).map(([ti
   category: "llm",
   price: priceString(tierSlug),
   // payments.js: a `quote` makes the x402 price a per-request function of the body.
-  ...(tierSlug === "v1-chat-metered" ? { quote: (body) => meteredMessagesQuoteUsd(body).usd, fromInput: { messages: [{ role: "user", content: "hi" }], max_tokens: 1 } } : {}),
+  ...(tierSlug === "v1-chat-metered" ? { quote: (body) => meteredMessagesQuoteUsd(body).usd, fromInput: METERED_MESSAGES_FROM_INPUT } : {}),
   // Price by model on a flat route (see LLM_GATEWAY_TOOLS in the gateway kit).
   ...(isFlatTier(tierSlug) ? { tierQuote: (body) => flatTierQuoteUsd(tierSlug, body?.model) } : {}),
   description: describe(tierSlug),

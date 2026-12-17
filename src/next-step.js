@@ -18,11 +18,15 @@
 //            requirements, the least that makes this call payable
 //   wait     { retryAfterSeconds, until }: the earliest retry worth sending
 //            and the condition that makes it worth sending
+//   buyUsdc  (added by src/verify-hint.js while the Onramp link route is on,
+//            for a wallet on Base or Solana) how to ask for a one-time link
+//            to buy USDC for the same wallet (src/onramp-offer.js)
 //
 // Pure: everything comes from the refusal the verify hint already holds
 // (src/verify-hint.js). Never a balance figure beyond what the hint states,
 // never another wallet, never a price that is not this route's own.
 import { POW_LIST_PATH } from "./front-door.js";
+import { buyUsdcGuide } from "./onramp-offer.js";
 
 export const NEXT_STEP_STATES = Object.freeze(["wallet-empty", "wallet-below-price", "wallet-short", "no-token-account", "gateway-deposit-short"]);
 export const NEXT_STEP_ACTORS = Object.freeze(["wallet-owner", "caller"]);
@@ -94,5 +98,8 @@ export function emptyWalletGuide(baseUrl = "") {
     command: "Fund the paying wallet with USDC on a network the route's 402 lists in accepts (each accept's amount is that network's price in base units), then sign a new authorization. A refused payment's 402 carries nextStep with the exact amount for that call.",
     wait: { retryAfterSeconds: DEFAULT_WAIT_S, until: "the transfer into the wallet is confirmed" },
     meanwhile: `Tools marked proof-of-work run free with no wallet: ${origin}${POW_LIST_PATH}.`,
+    // While the Onramp link route is on (src/onramp-offer.js): how to ask
+    // for a one-time link to buy USDC for the paying wallet.
+    ...((b) => (b ? { buyUsdc: b } : {}))(buyUsdcGuide(origin)),
   };
 }

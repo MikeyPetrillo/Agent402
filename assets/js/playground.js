@@ -168,7 +168,7 @@
       lbl.textContent=k;
       if(prop.description){
         var descSpan=document.createElement('span');
-        descSpan.style.cssText='display:block;font-weight:400;color:var(--faint);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45;margin-top:2px';
+        descSpan.style.cssText='display:block;font-weight:400;color:var(--faint);font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.45;margin-top:var(--sp-0h)';
         descSpan.textContent=prop.description;
         lbl.appendChild(descSpan);
       }

@@ -27,7 +27,7 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
 ok(R.RANK_QUERIES.length === 18 && new Set(R.RANK_QUERIES).size === 18, "eighteen distinct queries");
-for (const q of ["web search", "scrape url to markdown", "pdf to markdown", "weather", "crypto price", "llm chat completion", "twitter", "wallet portfolio"]) ok(R.RANK_QUERIES.includes(q), `the query "${q}" is measured`);
+for (const q of ["web search", "scrape url to markdown", "pdf to markdown", "weather", "crypto price", "llm chat completion", "x tweet search", "wallet portfolio"]) ok(R.RANK_QUERIES.includes(q), `the query "${q}" is measured`);
 
 const routes = new Set(["/api/search", "/api/weather-current"]);
 const res = (...urls) => ({ resources: urls.map((u) => ({ resource: u })) });

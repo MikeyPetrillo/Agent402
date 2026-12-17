@@ -80,7 +80,7 @@ function stubFetch({ bytes, declare, chunks = 4 }) {
 // --- the default is on ------------------------------------------------------
 {
   const c = new Agent402({ fetchImpl: stubFetch({ bytes: 100 }) });
-  ok(c.maxResponseBytes === 32 * 1024 * 1024,
+  ok(c.maxResponseBytes === 96 * 1024 * 1024,
     `the ceiling is ON by default (got ${c.maxResponseBytes}) - one that is off protects nobody`);
   const off = new Agent402({ fetchImpl: stubFetch({ bytes: 100 }), maxResponseBytes: null });
   ok(off.maxResponseBytes === null, "and null disables it for a caller who genuinely wants unlimited");

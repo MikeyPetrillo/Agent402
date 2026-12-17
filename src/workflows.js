@@ -26,7 +26,7 @@ export function workflowCost(steps, catalog) {
 export const WORKFLOWS = [
   {
     title: "Research a company",
-    description: "Search the web for a company, read its homepage as clean markdown, pull its reported XBRL facts, and retrieve its recent SEC filings - all in one chain.",
+    description: "Search the web for a company, read its homepage as clean markdown, pull its reported XBRL facts, and retrieve its recent SEC filings: all in one chain.",
     steps: [
       { slug: "search", label: "Search the web for the company" },
       { slug: "extract", label: "Read the homepage as markdown" },
@@ -67,7 +67,7 @@ export const WORKFLOWS = [
   },
   {
     title: "Build a macro dashboard",
-    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve - paid per call from a wallet.",
+    description: "Assemble a US economic snapshot from official government feeds: CPI, unemployment, Fed funds rate, and the Treasury yield curve, paid per call from a wallet.",
     steps: [
       { slug: "cpi-yoy", label: "Fetch CPI year-over-year rate" },
       { slug: "unemployment-rate", label: "Get current unemployment rate" },
@@ -113,30 +113,31 @@ export function workflowsPage(baseUrl, catalog = {}) {
   }).join("\n");
 
   const extraCss = `
-.wf-wrap{max-width:960px;margin:0 auto;padding:56px 30px}
-.wf-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.wf-intro{max-width:760px;font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 40px}
-.wf-grid{display:flex;flex-direction:column;gap:20px;margin-bottom:48px}
-.wf-card{background:var(--card);border:1px solid var(--hairline);padding:24px 26px;border-radius:var(--radius);}
-.wf-card h3{margin:0 0 8px;font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);color:var(--ink)}
-.wf-desc{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 20px}
-.wf-flow{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap;overflow-x:auto;padding:4px 0}
-.wf-step{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--hairline);padding:12px 16px;min-width:120px;max-width:200px;text-decoration:none;transition:border-color var(--dur-fast);flex-shrink:0;border-radius:var(--radius);}
+.wf-wrap{max-width:960px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.wf-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.wf-intro{max-width:var(--measure);font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-7)}
+.wf-grid{display:flex;flex-direction:column;gap:var(--sp-4h);margin-bottom:var(--sp-7)}
+.wf-card{background:var(--card);border:1px solid var(--hairline);padding:var(--sp-5) var(--sp-5);border-radius:var(--radius);}
+.wf-card h3{margin:0 0 var(--sp-2);font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);color:var(--ink)}
+.wf-desc{color:var(--muted);font-size:var(--fs-md);line-height:1.55;margin:0 0 var(--sp-4h)}
+.wf-flow{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap;overflow-x:auto;padding:var(--sp-1) 0}
+.wf-step{display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--hairline);padding:var(--sp-3) var(--sp-4);min-width:120px;max-width:200px;text-decoration:none;transition:border-color var(--dur-fast);flex-shrink:0;border-radius:var(--radius);}
 .wf-step:hover{border-color:var(--accent)}
-.wf-step-name{color:var(--accent);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin-bottom:4px;white-space:nowrap}
+.wf-step-name{color:var(--accent);font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:700;margin-bottom:var(--sp-1);white-space:nowrap}
 .wf-step-desc{color:var(--muted);font-size:var(--fs-xs);line-height:1.35;text-align:center;text-wrap-style:balance}
-.wf-arrow{display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:var(--fs-lg);padding:0 8px;flex-shrink:0}
-.wf-cost{font-size:var(--fs-md);margin:14px 0 0;color:var(--muted)}
+.wf-arrow{display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:var(--fs-lg);padding:0 var(--sp-2);flex-shrink:0}
+.wf-cost{font-size:var(--fs-md);margin:var(--sp-3h) 0 0;color:var(--muted)}
 .wf-label{color:var(--ink);font-weight:600}
 .wf-price{color:var(--accent);font-family:var(--font-mono);font-weight:700}
-.wf-cta{text-align:center;margin:32px 0 48px}
-.wf-cta a{display:inline-block;background:var(--accent);color:var(--on-accent);font-family:var(--font-mono);font-weight:700;text-decoration:none;font-size:var(--fs-md);padding:14px 30px;border:1.5px solid var(--accent)}
+.wf-cta{text-align:center;margin:var(--sp-6) 0 var(--sp-7)}
+.wf-cta a{display:inline-block;background:var(--accent);color:var(--on-accent);font-family:var(--font-mono);font-weight:700;text-decoration:none;font-size:var(--fs-md);padding:var(--sp-3h) var(--sp-6);border:1.5px solid var(--accent)}
 .wf-cta a:hover{opacity:.88}
 @media(max-width:740px){
   .wf-flow{flex-direction:column;align-items:stretch}
-  .wf-step{max-width:none;flex-direction:row;gap:12px;justify-content:flex-start}
-  .wf-step-desc{text-align:left}
-  .wf-arrow{transform:rotate(90deg);padding:4px 0}
+  .wf-step{max-width:none;flex-direction:row;flex-wrap:wrap;column-gap:var(--sp-3);row-gap:0;justify-content:flex-start}
+  /* The description keeps a reading width: beside a long tool name it moves under the name instead of narrowing to a word a line. */
+  .wf-step-desc{text-align:left;flex:1 1 12em;min-width:0}
+  .wf-arrow{transform:rotate(90deg);padding:var(--sp-1) 0}
 }
 `;
 

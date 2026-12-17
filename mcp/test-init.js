@@ -57,8 +57,10 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
 {
   ok(parseInitArgs(["--bogus"]).ok === false, "an unknown option is refused");
   ok(parseInitArgs(["--clients=codex,vim"]).ok === false, "an unknown client is refused");
-  const p = parseInitArgs(["--clients=Codex,cursor,codex", "--yes", "--no-wallet", "--no-check"]);
-  ok(p.ok && p.opts.clients.join(",") === "codex,cursor" && p.opts.yes && p.opts.wallet === false && !p.opts.check, "options parse (clients deduplicated, case-blind)");
+  const p = parseInitArgs(["--clients=Codex,grok-build,codex", "--yes", "--no-wallet", "--no-check"]);
+  ok(p.ok && p.opts.clients.join(",") === "codex,grok-build" && p.opts.yes && p.opts.wallet === false && !p.opts.check, "options parse (clients deduplicated, case-blind)");
+  const alias = parseInitArgs(["--clients=Cursor,grok-build"]);
+  ok(alias.ok && alias.opts.clients.join(",") === "grok-build", "cursor, the former name, still names Grok Build (deduplicated with it)");
   const h = home();
   const r = await init(h, ["--help", "--wallet", "--yes", "--clients=codex"]);
   ok(r.code === 0 && r.out.includes("Usage:") && !existsSync(join(h, ".codex")) && !existsSync(join(h, "cfg")), "--help prints the usage and changes nothing");
@@ -73,7 +75,7 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   const h = home();
   const s = stubRun();
   const proof = okProof();
-  const r = await init(h, ["--wallet", "--yes", "--clients=claude-code,codex,cursor,opencode"], { run: s.run, proof });
+  const r = await init(h, ["--wallet", "--yes", "--clients=claude-code,codex,grok-build,opencode"], { run: s.run, proof });
   ok(r.code === 0, `a full init exits 0 (${r.code}): ${r.out.slice(-400)}`);
   const keyFile = join(h, "cfg", "wallet-key");
   ok(existsSync(keyFile), "the new key is stored in the key store");
@@ -88,7 +90,7 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   ok(r.out.includes(`claude ${claudeCodeArgs().join(" ")}`), "the exact Claude Code command is shown");
   const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
   ok(codex === codexBlock(), `Codex config.toml holds exactly the agent402 table:\n${codex}`);
-  ok(JSON.stringify(readJson(join(h, ".cursor", "mcp.json"))) === JSON.stringify({ mcpServers: { agent402: cursorEntry() } }), "Cursor mcp.json holds the pinned entry");
+  ok(JSON.stringify(readJson(join(h, ".cursor", "mcp.json"))) === JSON.stringify({ mcpServers: { agent402: cursorEntry() } }), "Grok Build's mcp.json holds the pinned entry");
   const oc = readJson(join(h, ".config", "opencode", "opencode.json"));
   ok(oc.$schema === "https://opencode.ai/config.json" && JSON.stringify(oc.mcp) === JSON.stringify({ agent402: opencodeEntry() }) && oc.mcp.agent402.type === "local" && oc.mcp.agent402.command.join(" ") === `npx -y ${PIN}`, "OpenCode opencode.json holds a local entry running the pinned package");
   ok(proof.n === 1 && /Check passed/.test(r.out), "the proof call runs once and its pass is reported");
@@ -113,12 +115,12 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   mkdirSync(join(h, ".codex"), { recursive: true });
   const codexBefore = 'model = "o4"\n\n[mcp_servers.other]\ncommand = "other"\n';
   writeFileSync(join(h, ".codex", "config.toml"), codexBefore);
-  const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,cursor"]);
+  const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,grok-build"]);
   ok(r.code === 0, `init over existing files exits 0: ${r.out.slice(-300)}`);
   const cur = readJson(join(h, ".cursor", "mcp.json"));
-  ok(cur.theme === "dark" && cur.mcpServers.other.url === "https://example.com/mcp" && JSON.stringify(cur.mcpServers.agent402) === JSON.stringify(cursorEntry()), "Cursor: other settings and servers are kept, agent402 is added");
+  ok(cur.theme === "dark" && cur.mcpServers.other.url === "https://example.com/mcp" && JSON.stringify(cur.mcpServers.agent402) === JSON.stringify(cursorEntry()), "Grok Build: other settings and servers are kept, agent402 is added");
   const cb = backups(join(h, ".cursor"));
-  ok(cb.length === 1 && readFileSync(join(h, ".cursor", cb[0]), "utf8") === cursorBefore, "Cursor: the original file is backed up byte for byte");
+  ok(cb.length === 1 && readFileSync(join(h, ".cursor", cb[0]), "utf8") === cursorBefore, "Grok Build: the original file is backed up byte for byte");
   const codex = readFileSync(join(h, ".codex", "config.toml"), "utf8");
   ok(codex.startsWith(codexBefore) && codex.endsWith(codexBlock()), "Codex: the table is appended after the existing settings");
   const xb = backups(join(h, ".codex"));
@@ -141,7 +143,7 @@ const noKeyText = (out, key) => !out.includes(key) && !out.includes(key.replace(
   const dotted = 'mcp_servers.agent402.command = "mine"\n';
   writeFileSync(join(h, ".codex", "config.toml"), dotted);
   const r = await init(h, ["--no-wallet", "--yes", "--clients=codex,cursor,opencode"]);
-  ok(readFileSync(join(h, ".cursor", "mcp.json"), "utf8") === mine && /already has an "agent402" entry that differs/.test(r.out), "Cursor: an agent402 entry that differs is never rewritten");
+  ok(readFileSync(join(h, ".cursor", "mcp.json"), "utf8") === mine && /already has an "agent402" entry that differs/.test(r.out), "Grok Build: an agent402 entry that differs is never rewritten");
   ok(!r.out.includes("ab".repeat(32)), "a key inside an existing config is never echoed");
   ok(readFileSync(join(h, ".config", "opencode", "opencode.json"), "utf8") === commented && /not plain JSON/.test(r.out), "OpenCode: a file with comments is never rewritten");
   ok(readFileSync(join(h, ".codex", "config.toml"), "utf8") === dotted, "Codex: a dotted agent402 key counts as an entry and is left as it is");
@@ -208,7 +210,7 @@ if (POSIX) {
   input.write("n\ny\r\nn\n");
   const r2 = await init(h2, ["--clients=codex,cursor"], { input });
   ok(!existsSync(join(h2, "cfg", "wallet-key")) && /Make a new spending wallet/.test(r2.out), "a terminal is asked about the wallet, and no means none");
-  ok(existsSync(join(h2, ".codex", "config.toml")) && !existsSync(join(h2, ".cursor", "mcp.json")) && /Cursor: skipped/.test(r2.out), "a terminal is asked per client: yes writes, no skips");
+  ok(existsSync(join(h2, ".codex", "config.toml")) && !existsSync(join(h2, ".cursor", "mcp.json")) && /Grok Build \(formerly Cursor\): skipped/.test(r2.out), "a terminal is asked per client: yes writes, no skips");
 }
 
 // 8) Detection, a refused key store, a failed proof.
@@ -366,7 +368,7 @@ if (POSIX) {
   ok(helpRun.status === 0 && /Usage: npx -y agent402-mcp@.* upgrade/.test(helpRun.stdout), "npx agent402-mcp upgrade --help prints its usage");
 }
 
-// 9) Claude Desktop: claude_desktop_config.json in its own folder, the Cursor rule.
+// 9) Claude Desktop: claude_desktop_config.json in its own folder, the Grok Build rule.
 {
   const { claudeDesktopEntry, clientPaths, FUNDING_OUTSIDE } = await import("./init.js");
   const h = home();
@@ -391,4 +393,4 @@ if (POSIX) {
   ok(w.out.includes(FUNDING_OUTSIDE) && /AGENT402_OUTSIDE_MAX_PER_CALL, AGENT402_OUTSIDE_MAX_PER_DAY, AGENT402_OUTSIDE_MAX_PER_SELLER_DAY/.test(FUNDING_OUTSIDE) && /not a party/.test(FUNDING_OUTSIDE), "the funding step names pay.fetch, its caps and that Agent402 is not a party");
 }
 
-console.log(`init: wallet only when asked, never replaced, key never printed; Codex/Cursor/OpenCode/Claude Code written once, shown first, backed up, idempotent (${pass} checks) ✓`);
+console.log(`init: wallet only when asked, never replaced, key never printed; Codex/Grok Build (cursor alias)/OpenCode/Claude Code written once, shown first, backed up, idempotent (${pass} checks) ✓`);

@@ -37,11 +37,13 @@ paths:
   - "services/**"
   - "scripts/*-deploy-paths.js"
   - "scripts/backup-restore.js"
+  - "scripts/backup-vault.js"
   - "scripts/adopt-issue-titles.js"
   - ".github/workflows/**"
   - "workers/**"
   - "src/ledger-retention.js"
   - "src/payment-refusals.js"
+  - "scripts/index402-sync.js"
 ---
 
 # State, scheduled loops, monitoring and operations
@@ -56,7 +58,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   containers never run the same tick; a store registers its first load with `trackStoreReady` and
   the server awaits `stateStoresReady` before it listens. `/api/gateway-status` reports `stateDb`.
   The live revenue snapshot (`src/revenue-live.js`) reports `revenueLive` (fresh, due, stale,
-  cold): a snapshot missing an offered rail rescans at once, a failed scan backs off 30 s, and
+  cold): a snapshot missing an offered rail rescans at once, a failed scan backs off 30 s, a
+  refresh past `REVENUE_REFRESH_DEADLINE_MS` (the scan lease's length) is abandoned so the next
+  read starts one, a stale snapshot carries `stale` and `ageSeconds` on /api/revenue, and
   the status Worker pages on stale (`scripts/test-revenue-shared-scan.js`).
 - **Stock token swap reader:** `src/stock-swap-reader.js` walks the listed stock token pools' Swap
   logs on Robinhood Chain under the lease `stock-swap-reader` every 5 minutes (forward from the newest
@@ -239,7 +243,10 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `BLS_API_KEY`: fred-series' BLS reads; keyless the day budget is 20 (the API allows 25), with the
   key 450 (the API allows 500), reads cached by decade. `CERTSPOTTER_API_KEY`: cert-transparency's
   second search runs only with it, at most 100 reads an hour per process; past that crt.sh answers
-  alone (no refusal). `SOLANA_DEVNET_RPC_URL`: wallet-balances on solana-devnet (unset, the devnet
+  alone (no refusal). crt.sh: a call's first read and its first repeat read always go, uncounted; its
+  later repeat reads share 5 a rolling minute divided by `RATE_LIMIT_REPLICAS`, and a busy answer
+  (Retry-After, 429, 503) ends the call's reads and pauses every call's repeat reads, the first included.
+  `SOLANA_DEVNET_RPC_URL`: wallet-balances on solana-devnet (unset, the devnet
   host of the provider behind `SOLANA_RPC_URL`). search-suggest's per-minute ceiling and queue-wait
   bound count as a cap too.
 - **CI's data keys:** `OPEN_METEO_API_KEY`, `BLS_CI_API_KEY` (handed to the server as `BLS_API_KEY`, never the production BLS key; the BLS-backed macro tools; the step
@@ -248,7 +255,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   server gets `COINGECKO_API_TIER=pro` and `COINGECKO_DAILY_MAX` = `CG_RUN_READ_CAP`
   (`CG_NIGHTLY_READ_CAP` nightly) from `scripts/test-non-metered-examples.js`;
   `--coingecko-run-check` fails a run that spent the cap or got a keyed 429
-  (`scripts/test-ci-secretless-install.js`).
+  (`scripts/test-ci-secretless-install.js`). The strict sweep's runner step also gets the CI CoinGecko
+  key, as `OUTAGE_READ_COINGECKO_API_KEY`, for its keyed outage read alone (one ping, only on a marked
+  CoinGecko outage; `keyedMarkedSourceReads` in `scripts/lib/upstream-outage.js`); every install step blanks it.
 - **Drain:** in-flight composites are aborted on SIGTERM (`src/drain-abort.js`); drain starts
   immediately (`scripts/test-drain-on-sigterm.js`). An uncaught exception stays fatal, so every
   scheduled turn that reads seller data (the route index drain and shadow rebuild, the crawl timers,
@@ -285,6 +294,37 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   heartbeat and the status probe page on both under "Scheduled check needs review: offsite-backup", closed on
   `ok`. Without a bucket, a FREE_MODE boot, a boot outside production and a boot with no state
   database read `off`, which never pages.
+- **Backup retention and the vault:** the server never deletes a backup (its only DELETE is the probe's
+  sentinel `backup-probe/delete-check.txt`). Retention is the bucket's lifecycle rule on the `backups/`
+  folder at `BACKUP_KEEP_DAYS` (14), set by the operator in the bucket's settings; the run reads
+  `retention` (expiring, or not-expiring while a day past the rule plus two days is still stored) and
+  `deleteRefused` (the server's credential refused a DELETE) onto the operator view of `/api/gateway-status`;
+  a `not-expiring` reading, here or for the vault's oldest night (`backup.vault.retention`), turns the public
+  `backup` word to `not-expiring`, which the heartbeat and the status probe page on, so a missing lifecycle
+  rule pages the same day (the published period depends on it). The storage
+  offers a read and write credential and an optional read-only one per bucket, no write-only or
+  no-delete one, no object lock and no versioning, so the server's credential can still delete: the
+  vault is what keeps history out of its reach. Each complete night ends with its manifest
+  (`backups/<day>/_manifest.json.gz[.enc]`: every object's size, SHA-256 and a state table's rows),
+  written last and never for a held night. `scripts/backup-vault.js` runs as its own Railway cron
+  service (`services/backup-vault/Dockerfile`, built from the repo root, daily after the backup hour,
+  no domain): `BACKUP_SOURCE_S3_*` is the backup bucket's READ-ONLY credential, `BACKUP_VAULT_S3_*`
+  a second bucket's read and write one, plus `BACKUP_ENCRYPTION_KEY`. It copies each complete night the
+  vault lacks from the last two days only (`COPY_WINDOW_DAYS`; each object held to its digest, the
+  manifest last; never deletes, never rewrites a night it holds; never a night dated after today (UTC)), and every `BACKUP_DRILL_EVERY_DAYS` (30), or the night after a failed drill, restores the
+  newest vault night up to today into a throwaway cluster it starts (initdb; a role without superuser rights; a
+  schema statement other than one CREATE TABLE or CREATE INDEX on the drill schema is refused) and
+  holds each table to the manifest's rows (a drill that restores no table fails). With `BACKUP_ENCRYPTION_KEY`
+  set, a manifest or a listed object without `.enc` is refused. It writes `status/latest.json` in the vault
+  (the newest night up to today and the oldest night held). The server
+  holds only the vault's READ-ONLY credential (`BACKUP_VAULT_S3_*` on the agent402 service), reads that
+  object hourly, probes once that its credential cannot write, and the backup word reads `unproven`
+  when the copy or the drill is not current, or the newest night is dated after today (operator detail in `backup.vault`: copy, drill,
+  credential). The vault's own lifecycle rule on `backups/` is `BACKUP_KEEP_DAYS` minus the copy
+  window (12): a copy's age counts from when it is written, so no vault copy outlives the period
+  /privacy and /dpa publish for its night; a lifecycle rule deletes by age, so a backup outage longer than it
+  leaves no night (the `stale` word pages after 26 h). Tests: `scripts/test-backup.js`,
+  `test-backup-vault.js`, `test-backup-vault-pg.js`.
 - **Funding runway:** `src/funding-runway.js` keeps a trail of the balance figures each low-water
   reader already takes (the Base and other EVM buyer chains, Solana, Algorand, Tempo, the
   subscription sponsor, the Stellar facilitator in XLM; at most one reading per wallet per 30
@@ -327,6 +367,7 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   than the versioned keys books in its own unversioned window, which no current build reads, so
   a rollback that far makes the two builds' caps independent (each seller and the lane can be paid
   up to one cap per build) for as long as it serves.
+- **Keep-alive buyability (a pre-merge gate input):** `scripts/test-every-route-buyable.js` (lane test-paid) boots paid with stub facilitators on every rail of `src/rails.js` and pays every listed route on every leg its 402 offers with the keep-alive's, the listing pass's and the canary's own clients, failing a leg that does not settle 200 (unless `exemptKind` in `scripts/lib/keepalive-plan.js` names the route) or an answer over the job record or replay store cap, so a route our keep-alive, listing pass, canary or a buyer cannot pay fails the batch before it merges.
 - **Every status word has a pager:** each word on `/api/gateway-status` is read by a status Worker
   alarm (`scripts/test-status-word-pagers.js` boots the server and fails on a word no verdict reads;
   none is excused). Paged on their alarm values only, by the Worker and `heartbeat.yml` under one
@@ -520,6 +561,18 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   state database; `ownStoreEnv` (`scripts/lib/own-stores.js`) points both into a booted test
   server's own directory (`scripts/test-sql-query-stats.js`,
   `scripts/test-onchain-sql-queries-route.js`).
+- **Sales rows by date:** `GET /__operator/sales-range.json?from=&to=` (operator token, private
+  no-store; `src/sales-ledger.js` `operatorSalesRangeAsync`) lists outside sales in `[from, to)`
+  (ISO date, a time with a zone, or unix ms; at most 31 days per call, else 400) in ts order with
+  `id, ts, slug, priceUsd, rail, network, payer, tx, wire, internal`, filtered by `payer` (an EVM
+  address in any case, any other address only as written), `slug`, `network` and `internal`
+  (`0` default, `1`, `all`); `limit` 200 by default, at most 1000; `nextCursor` reads on. A private
+  rail is named `marketplace` and its payment id is not returned. `groupByPayer=1` answers per
+  payer counts and sums instead, filtered by `count` and `sumUsd` (within `tolerance`, default
+  0.0005). Reads only, every value a bound parameter; the walk reads a page of index rows at a
+  time, yields between pages, and stops at its scan or time cap with a cursor (or, for groups,
+  `walkComplete: false`). It finds the tx values the backfill below takes
+  (`scripts/test-operator-sales-range.js`; database mode in `scripts/test-sales-ledger-pg.js`).
 - **Refund debts for named sales:** `POST /__operator/refunds/backfill-sales` (operator token, heavy
   limiter; `src/refund-backfill.js` `backfillNamedSales`) takes `{"txs":[...],"note":"why"}`, at most
   100 settle tx values and a note of 3 to 200 characters. Each tx must match exactly one external
@@ -629,6 +682,14 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   connector's loopback, a client package by its User-Agent product token, or HTTP) in the
   ledger's `via` column; `/__operator/cohorts.json` lists wallets past a per-day distinct-tool
   (`COHORT_TOOLS_PER_DAY`) or per-hour call (`COHORT_CALLS_PER_HOUR`, default 300) threshold.
+- **Buyer origin:** while `BUYER_ORIGIN_SOURCES` loads (`src/buyer-origin.js`: a JSON array of at
+  most 20 `{label, hosts, userAgents}`, checked at boot, one log line with the count or the reason;
+  the labels and hosts live only in the variable), a usdc or credits sale keeps one label in the
+  ledger's `buyer_origin` column, from its Referer or Origin host or its User-Agent (first source
+  first), else `direct`; never a header. `/__operator/sales-by-origin.json` (`originOfSaleRow`)
+  counts outside sales per origin: `marketplace` and `aws` from the rail (`saleSourceOf`),
+  `connector` from the `via` path (`mcp`, `x402-mcp`), then the label, NULL read `unrecorded`;
+  those four words and `direct` are refused as configured labels (`scripts/test-buyer-origin.js`).
 - **Live view:** `services/live` deploys from this repository with every merge. The page reads
   one event stream and, with nothing on it after 8 s (a proxy holding it), polls `/api/poll`
   for the same numbered batches (`LIVE_POLL_KEEP_BATCHES`, default 300; a whole-hour answer at
@@ -829,11 +890,28 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   then fails on that table's column count, so `POST /__operator/sale-repeats/apply` errors (the
   transaction rolls back and moves nothing) until the newer build is back or `sales_repeats` gets
   the same columns. The current correction names its column list, so it is safe either way.
+- **402 Index sync** (`index402-sync.yml`, daily and on dispatch; `scripts/index402-sync.js`): reprices
+  our listings there to the live catalog, gives a listing whose description states a chain count the
+  catalog's own description, and plans the removal of the listings we submitted (`source:
+  "self-registered"`) of retired routes, of routes no longer listed and of routes outside directories
+  do not list (`scripts/outside-listings.json`); a copy the index imported (any other source) is
+  counted and never removed. Each write is read back, authenticated by the domain claim's token.
+  Removals are a plan, printed and not made, unless the repo variable `INDEX402_REMOVE` is `1` or the
+  dispatch sets its `remove` input (a dry run never removes); `INDEX402_REMOVE_MAX` (default 100) bounds
+  one run, and a plan longer than it removes nothing and fails the run, so a pricing read that lost a
+  family of routes never empties the listings. Read a dry run's plan before setting the variable
+  (`scripts/test-index402-sync.js`).
+- **Seller's-eye acknowledgement:** `POST /__operator/seller-eye` (operator token) with
+  `{"action":"acknowledge","seller":"<host>","note":"what was checked"}` acknowledges that one seller's
+  current findings, so the seller's-eye word stops paging for them; a change in that seller's findings
+  pages again. The findings themselves are on `/__operator/seller-eye.json`.
 
 ## Ledger retention
 - `LEDGER_RETENTION`: unset is a daily leased dry run (counts only), `apply` deletes, `off` skips the money records (the 90-day refusal-record prune still runs). `LEDGER_RETENTION_SALES_YEARS` and `LEDGER_RETENTION_REFUND_YEARS` (default 7, never under 7). Only resolved refunds (paid, void) are pruned; an owed, sending or blocked row stays at any age (`scripts/test-ledger-retention-pg.js` on real Postgres). Sanctions events follow `SANCTIONS_EVENTS_RETENTION_YEARS` (payments.md).
 - **Purchase records** ride the same daily pass and always apply (like the refusal records; the periods /privacy prints): a credits key's record is reduced three years after its last activity (amounts, dates, billing country and state, tax status; no email, digest, card, customer, postal code, tax ID or history) and the reduced record deleted at seven, never one with a balance, a hold, a refund or dispute undecided, nor within five years of an unclaimed-property remit (`src/credits.js` RETENTION); a card report record is deleted seven years after the purchase, never one whose refund is owed (`src/human-checkout.js` `pruneRetention`). Both answer `{ due, reduced?, removed }` under `parts.creditKeys` / `parts.cardReports` on `/__operator/ledger-retention.json` (`scripts/test-purchase-record-retention.js`, `scripts/test-ledger-retention-pg.js`).
 - **Payment refusal record** (`src/payment-refusals.js`, read on `/__operator/refusals.json` with `payer`, `slug`, `reason`, `since`, `limit`): each refused paid attempt (a credential answered 402 by any gate, or a 4xx a gate marked with `markPaymentRefusal`, `src/refusal-mark.js`; the hook is registered before every payment gate, one record per request), one row per UTC day and payer, reason, slug, route class, rail, network and status with a count; the payer only from `verifiedPayerOf`, never the unverified header; an x402 header that did not decode (`malformed-header`) adds `headerShape` and `headerLength`, two words from the closed sets in `src/payment-header-shape.js` (never the header or any part of it), and each shape is its own row; at most 2,000 new rows a process a day, the rest in the day's overflow row; written behind (records table, or `PAYMENT_REFUSALS_FILE`); the retention pass always deletes rows past 90 days, the period /privacy prints (`scripts/test-payment-refusals.js`, `scripts/test-payment-refusals-gates.js`, `scripts/test-payment-refusals-pg.js`).
+- **Operator access record** (`src/operator-access-record.js`, read on `/__operator/access-record.json` with `kind`, `since`, `limit`): every wrong operator credential (header token, Bearer, session cookie, sign-in form, a write's header token), sign-in, sign-out and authenticated operator write, one row per UTC day, kind, keyed client digest (never the address) and, for a write, method and path (never the query or body), with a count; never a token or session id. Counted in memory (at most 500 unwritten rows, then the day's overflow row), folded into the `operator-access` state document every `OPERATOR_ACCESS_FLUSH_MS` (15 s) and at the drain (`OPERATOR_ACCESS_FILE` without a state database); at most 5,000 rows, oldest failure rows shed first; rows past 90 days deleted at each fold and by a daily pass, the period /privacy prints (`scripts/test-operator-access-record.js`).
+- **Operator credential budgets** (`src/operator-attempt-limits.js`, enforced in `src/server/operator-auth.js`): wrong credentials per address `OPERATOR_ATTEMPT_PER_MIN`/`_PER_HOUR` (10/60); while the service-wide hour count is at or over `OPERATOR_AUTH_FAIL_ALERT` (the pager's `elevated`), also `OPERATOR_ATTEMPT_ELEVATED_PER_MIN`/`_PER_HOUR` (2/5). Only a wrong credential spends either; a correct sign-in at the sign-in form clears the address. An operator route given a credential from an address past its budget answers exactly as an unknown operator path does (the 404, no Retry-After), without evaluating it; only the sign-in form, a public page, answers its own 429 with Retry-After. Every credential's repeated-wrong bound and its correct-caller control: `scripts/test-repeated-signins.js`.
 
 ## Operator records without a state database
 - **Payee yearly totals** (`src/payee-totals.js`, `/__operator/payee-totals`, `scripts/payee-yearly-totals.js`):

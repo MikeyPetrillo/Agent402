@@ -9,6 +9,11 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { oneUtcDay } from "../scripts/lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(300_000);
 
 // Async spawn: a synchronous spawn would block this process's event loop, and
 // the stub gateway the CLI needs to reach lives in this process.
@@ -831,8 +836,9 @@ if (process.platform !== "win32") {
       ok(signed[0] === 6 && /daily cap/.test(String(signed[1])) && /\$6 signed so far/.test(String(signed[1])), `two proxies on one record hold one $10 day: $6 signed, the second $6 refused (${JSON.stringify(signed).slice(0, 220)})`);
       ok(readFileSync(join(cfg, "spend.json"), "utf8") === mcpDoc, "agent402-mcp's spend.json in the same folder is untouched");
       // Keys another writer put in the provider's record are kept.
-      writeFileSync(SPEND_FILE(), JSON.stringify({ day: new Date().toISOString().slice(0, 10), signedUsd: 1, other: { kept: true } }));
-      createSpendBook({ file: SPEND_FILE() }).add(0.5);
+      const T = Date.now();
+      writeFileSync(SPEND_FILE(), JSON.stringify({ day: new Date(T).toISOString().slice(0, 10), signedUsd: 1, other: { kept: true } }));
+      createSpendBook({ file: SPEND_FILE(), now: () => T }).add(0.5);
       const after = JSON.parse(readFileSync(SPEND_FILE(), "utf8"));
       ok(after.signedUsd === 1.5 && after.other?.kept === true && !existsSync(`${SPEND_FILE()}.lock`), `a raise reads the file's total, keeps other keys and releases its lock (${JSON.stringify(after)})`);
       // A record held by a live lock refuses the payment (nothing uncounted is signed).

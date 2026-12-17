@@ -23,6 +23,7 @@ const RETIRING = [
   { vendor: "Anthropic", ids: ["claude-opus-4-5-20251101", "anthropic/claude-opus-4-5-20251101", "claude-opus-4-5", "anthropic/claude-opus-4.5"], retires: "2027-01-22" },
   { vendor: "OpenAI", ids: ["gpt-image-2", "openai/gpt-image-2", "gpt-image-2-2026-04-21"], retires: "2027-02-10" },
   { vendor: "Google", ids: ["gemini-4-argon", "google/gemini-4-argon"], retires: "2026-12-15" },
+  { vendor: "Google", ids: ["gemini-3.6-flash", "google/gemini-3.6-flash"], retires: "2027-01-28" },
 ];
 
 function sources(dir, out = []) {
@@ -117,6 +118,15 @@ const NOTICE_2026_12_11 = {
     if (e?.until === "2026-12-15" && e.use === "google/gemini-4-neon" && e.asItselfUntil === true && keeps) pass++;
     else { fail++; console.log(`FAIL google/gemini-4-argon: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (notice: 2026-12-15 -> google/gemini-4-neon, kept on pro, premium, metered)`); }
   }
+  // gemini-3.6-flash: the upstream catalog's expiration date 2027-01-28 (read
+  // 2026-12-15); gemini-3.8-flash serves it from that day, kept on pro and
+  // metered, and nothing that serves a caller who names no model is it.
+  {
+    const e = RETIRING_MODELS["google/gemini-3.6-flash"];
+    const keeps = ["v1-chat-pro", "v1-chat-metered"].every((t) => e?.keepOn?.includes(t));
+    if (e?.until === "2027-01-28" && e.use === "google/gemini-3.8-flash" && e.asItselfUntil === true && keeps) pass++;
+    else { fail++; console.log(`FAIL google/gemini-3.6-flash: RETIRING_MODELS ${e ? `${e.until} -> ${e.use}` : "missing"} (upstream date: 2027-01-28 -> google/gemini-3.8-flash, kept on pro and metered)`); }
+  }
   // Every scan id that is also a RETIRING_MODELS key carries the same date.
   for (const r of RETIRING) for (const id of r.ids) {
     const e = RETIRING_MODELS[id];
@@ -143,6 +153,25 @@ const NOTICE_2026_12_11 = {
   for (const [where, m] of named) {
     const r = K.RETIRING_MODELS[m];
     if (r && due(r.until)) { fail++; console.log(`FAIL ${where}: retired ${r.until}, still named`); } else pass++;
+  }
+  // Picks with no failover behind them never name a retiring id, before its
+  // date as after: OpenClaw's preferred primaries (written into a user's
+  // config), each tier's defaultsElsewhere, the Gemini wire's defaults and the
+  // report kits' grounding model.
+  {
+    const { PRIMARY_PREFERENCE } = await import("../openclaw/models.js");
+    const { GEMINI_DEFAULT_MODEL_BY_TIER } = await import("../src/tools/llm-gemini-kit.js");
+    const { REPORT_GROUND_MODEL } = await import("../src/report-synth-model.js");
+    const picks = [
+      ...PRIMARY_PREFERENCE.map((m) => [`OpenClaw PRIMARY_PREFERENCE ${m}`, m]),
+      ...Object.entries(K.TIERS).flatMap(([slug, t]) => (t.defaultsElsewhere || []).map((m) => [`${slug} defaultsElsewhere ${m}`, m])),
+      ...Object.entries(GEMINI_DEFAULT_MODEL_BY_TIER).map(([slug, m]) => [`Gemini wire ${slug} default ${m}`, m]),
+      ["report grounding model", REPORT_GROUND_MODEL],
+    ];
+    const bad = picks.filter(([, m]) => Object.hasOwn(K.RETIRING_MODELS, m));
+    if (picks.length >= 10 && !bad.length) pass++;
+    else { fail++; console.log(`FAIL a pick with no failover names a retiring id: ${bad.map(([w]) => w).join("; ") || `only ${picks.length} picks read`}`); }
+    if (Object.hasOwn(K.RETIRING_MODELS, "openai/gpt-4.1-mini")) pass++; else { fail++; console.log("FAIL control: openai/gpt-4.1-mini is a retiring id"); }
   }
   // A tier list (metered's is the union of the flat lists) that names a
   // retiring id by itself drops it on its date: /v1/models stops printing it
@@ -194,9 +223,11 @@ const NOTICE_2026_12_11 = {
     if (r && due(r.until)) { fail++; console.log(`FAIL ${slug}: renders on ${t.model}, retired ${r.until}`); } else pass++;
   }
 }
-// The wiki and docs: a sentence that says an id "is served as itself until"
-// a date names the date RETIRING_MODELS holds, and none is left once that
-// date has passed (the id is then served by its successor).
+// The wiki and docs: a sentence that says "From <date> a call naming `<id>`"
+// names the date RETIRING_MODELS holds for that id. The dated wording is the
+// day a mapping starts, so it is true on either side of that day; the
+// self-expiring forms ("served as itself until <date>") are refused by
+// scripts/test-retirement-copy.js.
 {
   const { RETIRING_MODELS } = await import("../src/tools/llm-gateway-kit.js");
   const { execFileSync } = await import("node:child_process");
@@ -206,34 +237,115 @@ const NOTICE_2026_12_11 = {
   let seen = 0;
   for (const f of [...new Set(files)]) {
     const text = readFileSync(new URL(f, root), "utf8").replace(/\s+/g, " ");
-    for (const m of text.matchAll(/`([\w.\/:-]+)` is served as itself until (?:its upstream expiration on )?(\d{4}-\d{2}-\d{2})/g)) {
+    for (const m of text.matchAll(/From (\d{4}-\d{2}-\d{2}) a call naming `([\w.\/:-]+)` is served by `([\w.\/:-]+)`/g)) {
       seen++;
-      const r = RETIRING_MODELS[m[1]];
-      if (!r) { fail++; console.log(`FAIL ${f}: ${m[1]} is "served as itself until ${m[2]}" but RETIRING_MODELS has no entry`); }
-      else if (r.until !== m[2]) { fail++; console.log(`FAIL ${f}: ${m[1]} until ${m[2]}, RETIRING_MODELS ${r.until}`); }
-      else if (now >= Date.parse(`${m[2]}T00:00:00Z`)) { fail++; console.log(`FAIL ${f}: ${m[1]} is still "served as itself until ${m[2]}", a date that has passed: name its successor mapping instead`); }
+      const r = RETIRING_MODELS[m[2]];
+      if (!r) { fail++; console.log(`FAIL ${f}: "From ${m[1]} a call naming ${m[2]}" but RETIRING_MODELS has no entry`); }
+      else if (r.until !== m[1] || r.use !== m[3]) { fail++; console.log(`FAIL ${f}: ${m[2]} from ${m[1]} by ${m[3]}, RETIRING_MODELS ${r.until} by ${r.use}`); }
       else pass++;
     }
   }
-  console.log(`markdown "served as itself until" sentences read: ${seen}`);
+  console.log(`markdown "From <date> a call naming" sentences read: ${seen}`);
 }
-// A proxy tool's description names, for each retired id it still accepts, the
-// successor its own RETIRING table serves, and no other model in that place:
-// "served by <names>" after an id is read and every name must be a successor
-// the table maps one of those ids to (the gateway's -pro successors are not
-// what the /api/llm-* proxy sends).
+// A proxy tool's text (its description, its page summary and its `model`
+// field's description) ties each retired id it still accepts to that id's
+// OWN successor in llm-kit's RETIRING table. Every clause that says "<ids>
+// ... served by <names>" is read: each id before "served by" must be a
+// RETIRING id the tool's tier keeps, and each name after it must be exactly
+// that id's successor (a successor of another id, a digitless word or any
+// other model fails). Every id the tier keeps must be named this way in the
+// description and in the model field.
+const MODEL_TOKEN = /(?<![\w.-])(o\d(?:[\w.-]*\w)?|gpt-[\w.-]*\w)(?![\w-]|\.\w)/g;
+/** The "served by" clauses of one text: [{ ids, names }]. */
+function servedByClauses(text) {
+  const out = [];
+  for (const clause of String(text || "").split(/;|\(|\)|\.\s|\.$/)) {
+    const at = clause.search(/\bserved by\b/);
+    if (at < 0) continue;
+    const ids = [...clause.slice(0, at).matchAll(MODEL_TOKEN)].map((m) => m[1]);
+    const tail = clause.slice(at + "served by".length).split(/,/)[0];
+    const names = tail.split(/\s+(?:and|or)\s+/).map((x) => x.trim().split(/\s+/)[0].replace(/\.$/, "")).filter(Boolean);
+    out.push({ ids, names, clause: clause.trim() });
+  }
+  return out;
+}
 {
   const P = await import("../src/tools/llm-kit.js");
-  const served = new Set(Object.values(P.RETIRING).map((e) => e.use));
+  let clausesRead = 0;
   for (const t of P.LLM_TOOLS) {
-    const d = String(t.description || "");
-    for (const m of d.matchAll(/ids? (?:are|is) still accepted by name and (?:are|is) served by ([^,;)]+)/g)) {
-      const names = m[1].replace(/ and /g, " ").split(/\s+/).filter((w) => /\d/.test(w));
-      for (const n of names) {
-        if (served.has(n)) pass++;
-        else { fail++; console.log(`FAIL ${t.slug} description says retired ids are served by ${n}; llm-kit RETIRING serves ${[...served].join(", ")}`); }
+    const kept = P.keptRetiredIds(t.slug);
+    const texts = [["description", t.description], ["pageSummary", t.pageSummary], ["model field", t.discovery?.inputSchema?.properties?.model?.description]].filter(([, v]) => typeof v === "string");
+    for (const [where, text] of texts) {
+      const named = new Set();
+      for (const { ids, names, clause } of servedByClauses(text)) {
+        clausesRead++;
+        if (!ids.length || !names.length) { fail++; console.log(`FAIL ${t.slug} ${where}: a "served by" clause names no retired id or no successor: "${clause}"`); continue; }
+        for (const id of ids) {
+          const e = Object.hasOwn(P.RETIRING, id) ? P.RETIRING[id] : null;
+          if (!e || !kept.includes(id)) { fail++; console.log(`FAIL ${t.slug} ${where}: says ${id} is served by a successor, but ${t.slug} keeps no RETIRING entry for it`); continue; }
+          named.add(id);
+          for (const n of names) {
+            if (n === e.use) pass++;
+            else { fail++; console.log(`FAIL ${t.slug} ${where}: says ${id} is served by ${n}; llm-kit RETIRING serves it by ${e.use}`); }
+          }
+        }
       }
+      if (where === "pageSummary") continue;
+      const missing = kept.filter((id) => !named.has(id));
+      if (missing.length) { fail++; console.log(`FAIL ${t.slug} ${where}: does not say which successor serves ${missing.join(", ")}`); }
+      else pass++;
     }
+  }
+  if (clausesRead >= 2) pass++; else { fail++; console.log(`FAIL the proxy text check read ${clausesRead} "served by" clause(s): the reader is blind`); }
+  // Controls on the reader itself: a wrong successor, a digitless name and a
+  // clause with the ids on the far side are each read as they are written.
+  const c1 = servedByClauses("the retired o3 and o3-pro ids are still accepted and are served by gpt-6.1-sol; o3-mini is served by terra.");
+  const c2 = servedByClauses("Model ID: gpt-5.6-terra (the default). o4-mini is served by gpt-5.6-terra.");
+  if (JSON.stringify(c1.map((c) => [c.ids, c.names])) === JSON.stringify([[["o3", "o3-pro"], ["gpt-6.1-sol"]], [["o3-mini"], ["terra"]]])
+    && JSON.stringify(c2.map((c) => [c.ids, c.names])) === JSON.stringify([[["o4-mini"], ["gpt-5.6-terra"]]])) pass++;
+  else { fail++; console.log(`FAIL the "served by" reader misreads its controls: ${JSON.stringify([c1, c2])}`); }
+}
+// A retired id a tier keeps (keepOn) is admitted by its exact name, a dated
+// snapshot of it, or (on the gateway) a routing variant of either; never as a
+// family prefix, which admitted every id that starts with it
+// (openai/o3-deep-research, gpt-4o-search-preview) and sent it upstream as
+// itself at the tier's fixed price. Controls: each kept id is admitted, either
+// side of its date, exactly as before.
+{
+  const K = await import("../src/tools/llm-gateway-kit.js");
+  const P = await import("../src/tools/llm-kit.js");
+  const ownPrefix = (slug, id) => (K.TIERS[slug].prefixes || []).some((p) => (p.endsWith("/") ? id.startsWith(p) : id === p || id.startsWith(p + "-") || id.startsWith(p + ":")));
+  const probes = (key) => [`${key}-deep-research`, `${key}-x9`, `${key}-search-preview`, `${key}-2025-06-26-x`];
+  for (const [key, e] of Object.entries(K.RETIRING_MODELS)) {
+    if (!e.keepOn) continue;
+    const at = Date.parse(`${e.until}T00:00:00Z`);
+    for (const when of [at - 1, at, now]) {
+      K.setRetiringClockForTest(() => when);
+      try {
+        for (const slug of e.keepOn) {
+          const kept = [key, `${key}-2025-04-16`, `${key}:nitro`].filter((id) => !K.tierAllows(slug, id, id));
+          if (kept.length) { fail++; console.log(`FAIL ${slug} no longer admits ${kept.join(", ")} (kept by RETIRING_MODELS ${key}) as of ${new Date(when).toISOString()}`); } else pass++;
+          const leaked = probes(key).filter((id) => !ownPrefix(slug, id) && !K.retiredKeyOf(id) && K.tierAllows(slug, id, id));
+          if (leaked.length) { fail++; console.log(`FAIL ${slug} admits ${leaked.join(", ")} through ${key}'s keepOn (a family prefix, not the exact id)`); } else pass++;
+        }
+      } finally { K.setRetiringClockForTest(null); }
+    }
+  }
+  // The named ids of the report that found the class.
+  const named = [["v1-chat-premium", "openai/o3-deep-research"], ["v1-chat-premium", "openai/o3-pro-x"], ["v1-chat-metered", "openai/o3-deep-research"], ["v1-chat-pro", "openai/gpt-4o-search-preview"], ["v1-chat", "openai/gpt-4o-mini-search-preview"], ["v1-chat-pro", "google/gemini-4-argon-lite"]];
+  for (const [slug, id] of named) { if (!K.tierAllows(slug, id, id)) pass++; else { fail++; console.log(`FAIL ${slug} admits ${id}, which no tier lists`); } }
+  K.setRetiringClockForTest(() => Date.parse("2026-12-11T00:00:00Z"));
+  try {
+    const okPro = K.tierAllows("v1-chat-premium", "openai/o3-pro", "openai/o3-pro") && K.canonicalModel("openai/o3-pro") === "openai/gpt-6.1-sol-pro";
+    if (okPro) pass++; else { fail++; console.log("FAIL control: premium no longer serves openai/o3-pro by gpt-6.1-sol-pro"); }
+  } finally { K.setRetiringClockForTest(null); }
+  for (const [key, e] of Object.entries(P.RETIRING)) {
+    if (!e.keepOn) continue;
+    const kept = [key, `${key}-2025-04-16`].filter((id) => !P.tierAdmits(id, e.keepOn));
+    if (kept.length) { fail++; console.log(`FAIL llm-kit ${e.keepOn} no longer admits ${kept.join(", ")}`); } else pass++;
+    const own = (id) => P.admittedFamilies(e.keepOn).filter((f) => !Object.hasOwn(P.RETIRING, f)).some((f) => id === f || id.startsWith(f + "-"));
+    const leaked = probes(key).filter((id) => !own(id) && P.tierAdmits(id, e.keepOn));
+    if (leaked.length) { fail++; console.log(`FAIL llm-kit ${e.keepOn} admits ${leaked.join(", ")} through ${key}'s keepOn`); } else pass++;
   }
 }
 console.log(`${pass} retirement checks clean, ${fail} failing`);

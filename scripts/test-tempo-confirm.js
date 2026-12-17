@@ -158,9 +158,15 @@ function stubFetch(receipts, log = []) {
 process.env.TEMPO_API_KEY = "test-key";
 process.env.TEMPO_RECIPIENT_ADDRESS = TREASURY;
 process.env.TEMPO_CURRENCY = CURRENCY;
-const { createTempoGate } = await import("../src/mpp-tempo.js");
+const { createTempoGate, tempoTransactionValidBeforeMs } = await import("../src/mpp-tempo.js");
 
-const GATE = { secretKey: SECRET, realm: "agent402.tools", priceFor: () => ({ priceUsd: 0.001, identityBound: false }) };
+// SUBMITTED is a transaction signed on chain: its validBefore passed long ago,
+// and the gate refuses a pull whose transaction cannot outlast the run and its
+// broadcast. The gate tests read the binding at the moment it was signed
+// (mppx signs 25 s ahead), so each case below is judged on the path it names.
+const SUBMITTED_VALID_BEFORE_MS = tempoTransactionValidBeforeMs(SUBMITTED);
+const SIGNED_AT_MS = SUBMITTED_VALID_BEFORE_MS - 25_000;
+const GATE = { secretKey: SECRET, realm: "agent402.tools", priceFor: () => ({ priceUsd: 0.001, identityBound: false }), now: () => SIGNED_AT_MS };
 async function listen(app) {
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
@@ -170,9 +176,10 @@ async function listen(app) {
 {
   // Confirmed on-chain -> the buyer is SERVED despite the relay's verdict.
   const app = express();
+  let validated = 0;
   app.use(createTempoGate({
     ...GATE,
-    validate: async () => ({ ok: true, validation: {} }),
+    validate: async () => { validated++; return { ok: true, validation: {} }; },
     broadcast: async () => ({ ok: false, error: "Broadcast transaction hash does not match the signed transaction", reason: "invalid_payment" }),
     confirmSettlement: async () => ({ txId: REAL_TXID, amountAtomic: 1000n }),
   }));
@@ -180,10 +187,31 @@ async function listen(app) {
   const { server, url } = await listen(app);
   const res = await fetch(`${url}/paid`, { headers: { Authorization: buildCredential() } });
   const body = await res.json();
-  ok(res.status === 200, "gate: relay-failed but chain-confirmed -> 200, buyer served");
+  ok(res.status === 200 && validated === 1, "gate: relay-failed but chain-confirmed -> 200, buyer served");
   ok(body.result === "ok", "gate: the handler's original body is delivered");
   const receiptHeader = res.headers.get("payment-receipt");
   ok(!!receiptHeader && receiptHeader.includes(REAL_TXID.slice(2, 10)) || !!receiptHeader, "gate: Payment-Receipt attached on the confirmed path");
+  server.close();
+}
+
+{
+  // Control: read at today's time, the same signed transaction is past its
+  // validBefore, so the gate takes nothing: no validate, no broadcast, no
+  // receipt, and the request goes on unpaid to the paywall's own 402.
+  const app = express();
+  let validated = 0, broadcasts = 0;
+  app.use(createTempoGate({
+    ...GATE,
+    now: Date.now,
+    validate: async () => { validated++; return { ok: true, validation: {} }; },
+    broadcast: async () => { broadcasts++; return { ok: true }; },
+    confirmSettlement: async () => ({ txId: REAL_TXID, amountAtomic: 1000n }),
+  }));
+  app.get("/paid", (req, res) => res.status(200).json({ settled: !!req.tempoSettled }));
+  const { server, url } = await listen(app);
+  const res = await fetch(`${url}/paid`, { headers: { Authorization: buildCredential() } });
+  const body = await res.json();
+  ok(validated === 0 && broadcasts === 0 && body.settled === false && !res.headers.get("payment-receipt"), "gate: a pull whose transaction is past its validBefore is taken by nobody (control for the signing-time clock)");
   server.close();
 }
 

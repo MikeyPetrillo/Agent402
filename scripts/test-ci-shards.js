@@ -14,7 +14,8 @@
 // script in two shards. The same check runs on mutated copies of the workflow
 // below, each of which must fail.
 import { pushAll } from "./lib/spread-safe.js";
-import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync, symlinkSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -58,8 +59,9 @@ const definesT = (run) => /^\s*t\(\)\s*\{/m.test(String(run || ""));
 const tmp = mkdtempSync(join(tmpdir(), "a402-shards-"));
 const bin = join(tmp, "bin");
 spawnSync("mkdir", ["-p", bin]);
-// `node` records the script it was handed; `docker` and `curl` do nothing.
-writeFileSync(join(bin, "node"), '#!/bin/sh\nfor a in "$@"; do case "$a" in scripts/*) echo "${a#scripts/}" >> "$SHARD_REC"; break;; esac; done\nexit 0\n');
+// `node` records the script it was handed, and fails when that script is
+// $FAIL_SCRIPT (unset: never); `docker` and `curl` do nothing.
+writeFileSync(join(bin, "node"), '#!/bin/sh\nfor a in "$@"; do case "$a" in scripts/*) echo "${a#scripts/}" >> "$SHARD_REC"; [ -n "$FAIL_SCRIPT" ] && [ "${a#scripts/}" = "$FAIL_SCRIPT" ] && exit 1; break;; esac; done\nexit 0\n');
 writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n");
 chmodSync(join(bin, "node"), 0o755);
 chmodSync(join(bin, "docker"), 0o755);
@@ -178,6 +180,62 @@ try {
     }
   }
   ok(compared >= 20, `the runner was compared with its expansion on ${compared} lane shards`);
+
+  // A failure moves no script out of its shard. A step that stopped at its
+  // first failing script left its later `t` calls uncounted, so every later
+  // step of a sharded lane moved one place in the round robin and a script ran
+  // in no shard (or two) on a run that goes on past a failure (run-test-job.js
+  // --keep-going, a step under `if: always()`). With a failure injected into
+  // each sharded lane's first multi-script step, every step of every shard is
+  // run through the runner, and each script must run in exactly one shard, the
+  // failing step must end 1 in the shard that ran it and every other step 0.
+  // The same check over the runner as it was (exit at the first failure) must
+  // fail, so the check is not empty.
+  const runnerDir = (mutate) => {
+    const d = mkdtempSync(join(tmp, "runner-"));
+    spawnSync("mkdir", ["-p", join(d, "ci")]);
+    const src = readFileSync(new URL("./ci/run-step.sh", import.meta.url), "utf8");
+    writeFileSync(join(d, "ci", "run-step.sh"), mutate(src));
+    symlinkSync(fileURLToPath(new URL("./ci/lanes", import.meta.url)), join(d, "ci", "lanes"));
+    return join(d, "ci", "run-step.sh");
+  };
+  const afterFailure = (runner) => {
+    const problems = [];
+    let lanes = 0;
+    for (const [key, job] of Object.entries(rawWf.jobs)) {
+      if (job.env?.CI_SHARDS === undefined) continue;
+      const rSteps = (job.steps || []).filter(runnerStep);
+      const xSteps = (wf.jobs[key].steps || []).filter((s) => definesT(s.run));
+      const firstMulti = xSteps.findIndex((s) => scriptRefs(s.run).filter((r) => !SETUP.has(r)).length >= 2);
+      if (firstMulti < 0 || rSteps.length !== xSteps.length) continue;
+      const failing = scriptRefs(xSteps[firstMulti].run).filter((r) => !SETUP.has(r))[0];
+      const expected = xSteps.flatMap((s) => scriptRefs(s.run).filter((r) => !SETUP.has(r)));
+      const where = new Map(expected.map((r) => [r, []]));
+      lanes++;
+      const n = shardCount(job);
+      for (let k = 1; k <= n; k++) {
+        const dir = mkdtempSync(join(tmp, `fail-${key}-${k}-`));
+        const rec = join(dir, "rec");
+        writeFileSync(rec, "");
+        const codes = rSteps.map((step) => {
+          const [lane, id] = String(step.run).trim().split(/\s+/).slice(2);
+          return spawnSync("bash", [runner, lane, id], { encoding: "utf8", env: { ...stepEnv(step), PATH: `${bin}:${process.env.PATH}`, HOME: dir, RUNNER_TEMP: dir, SHARD_REC: rec, FAIL_SCRIPT: failing, CI_SHARD: String(k), CI_SHARDS: String(job.env.CI_SHARDS) } }).status;
+        });
+        const ran = readFileSync(rec, "utf8").split("\n").filter((x) => x && !SETUP.has(x));
+        for (const r of ran) { if (where.has(r)) where.get(r).push(k); else problems.push(`${key}: ${r} ran but is not in the lane's list`); }
+        const failedHere = ran.includes(failing);
+        codes.forEach((c, i) => { if (c !== (failedHere && i === firstMulti ? 1 : 0)) problems.push(`${key} shard ${k}: step ${i + 1} ends ${c}${failedHere && i === firstMulti ? " (its script failed: 1 expected)" : ""}`); });
+      }
+      for (const [r, ks] of where) if (ks.length !== 1) problems.push(`${key}: after ${failing} failed, ${r} ran in ${ks.length ? `shards ${ks.join(",")}` : "no shard"}`);
+    }
+    return { problems, lanes };
+  };
+  const fixed = afterFailure(fileURLToPath(new URL("./ci/run-step.sh", import.meta.url)));
+  for (const p of fixed.problems.slice(0, 10)) console.error(`  ${p}`);
+  ok(fixed.lanes >= 1 && fixed.problems.length === 0, `with a failure injected into each of ${fixed.lanes} sharded lanes, every script still runs in exactly one shard and only the failing step ends 1`);
+  const stopAtFailure = runnerDir((src) => src.split("trap 'exit 1' EXIT; return 0;").join("exit 1;"));
+  const old = afterFailure(stopAtFailure);
+  ok(old.problems.some((p) => /ran in (no shard|shards \d+,\d+)/.test(p)), `mutation caught: a runner that stops its step at the first failure (${old.problems.find((p) => /ran in/.test(p)) || "no problem reported"})`);
 
   // The round-robin rule over a list: every index in exactly one shard.
   for (const total of [1, 2, 3, 5]) {

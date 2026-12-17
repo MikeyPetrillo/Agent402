@@ -22,8 +22,8 @@ import { notChargedOn } from "../not-charged.js";
 import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage } from "../inline-image.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { pngDecoderView, pngDataWithinPicture, gifFirstImageView, jpegHasTooManyScans } from "./image-headers.js";
-import { existsSync, mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
+import { privateCacheDir } from "../private-cache-dir.js";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { responseOff, responseOnce } from "../response-events.js";
@@ -38,10 +38,11 @@ const MAX_FETCH = 8 * 1024 * 1024; // 8 MB cap when fetching from a URL
 // scripts/fetch-tessdata.js installs the pinned, hash-checked files there (the
 // Dockerfile runs it at build time). OCR_TESSDATA_DIR overrides the default
 // <repo>/tessdata. tesseract.js caches nothing (cacheMethod "none"), and its
-// cachePath points at a private temp directory so no code path writes into the
-// working directory.
+// cachePath points at this user's own private temp folder (0700, never a link,
+// never another user's: src/private-cache-dir.js) so no code path writes into
+// the working directory or a folder another user of the host made.
 export const TESSDATA_DIR = resolve(process.env.OCR_TESSDATA_DIR || fileURLToPath(new URL("../../tessdata", import.meta.url)));
-const TESS_CACHE_DIR = join(tmpdir(), "agent402-tessdata-cache");
+const TESS_CACHE_PREFIX = "agent402-tessdata-cache";
 const TESSERACT_WORKER = fileURLToPath(new URL("./tesseract-worker.cjs", import.meta.url));
 
 export function tessdataInstalled(lang) {
@@ -148,11 +149,11 @@ function startEntry(lang) {
   if (!tessdataInstalled(lang)) {
     throw bad(`OCR language data for "${lang}" is not installed on this server`, 503);
   }
-  mkdirSync(TESS_CACHE_DIR, { recursive: true });
+  const cachePath = privateCacheDir(TESS_CACHE_PREFIX);
   const entry = newEntry(null);
   const started = loadTesseract().then(({ createWorker }) => createWorker(lang, undefined, {
     langPath: TESSDATA_DIR,
-    cachePath: TESS_CACHE_DIR,
+    cachePath,
     // The package's worker script, answering each job once (see the file).
     workerPath: TESSERACT_WORKER,
     cacheMethod: "none",
@@ -803,7 +804,7 @@ export const OCR_TOOLS = [
     category: "data",
     price: "$0.004",
     description:
-      `Extract text from an image (${OCR_FORMATS_TEXT}, up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE.toLocaleString("en-US")} pixels a side): returns the full text, overall confidence (0-100), and per-line bounding boxes. Send either {image: base64 or a data: URL} or {url: 'https://…'}; an inline image is read as sent and nothing is fetched for it. Pure-CPU Tesseract via tesseract.js - no upstream API, no keys. Default lang 'eng'; pass 'lang' (ISO 639-2) for others.`,
+      `Extract text from an image (${OCR_FORMATS_TEXT}, up to ${OCR_MAX_MEGAPIXELS} megapixels and ${OCR_MAX_SIDE.toLocaleString("en-US")} pixels a side): returns the full text, overall confidence (0-100), and per-line bounding boxes. Send either {image: base64 or a data: URL} or {url: 'https://…'}; an inline image is read as sent and nothing is fetched for it. Pure-CPU Tesseract via tesseract.js, no upstream API, no keys. Default lang 'eng'; pass 'lang' (ISO 639-2) for others.`,
     tags: ["ocr", "image", "text-extraction", "tesseract", "scanned-document", "receipt", "extract", "text"],
     discovery: {
       bodyType: "json",

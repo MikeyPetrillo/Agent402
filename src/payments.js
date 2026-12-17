@@ -1,6 +1,7 @@
 import { pushAll } from "./spread-safe.js";
 import { isRepeatUseSlug, baseSolanaFirst } from "./repeat-use-tools.js";
-import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause } from "./accepts-cap.js";
+import { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts, summarizeCapDrops, setCapDropReport, capDropReport, capDroppedLogClause, summarizeWithheld, setWithheldReport, withheldReport, withheldLogClause } from "./accepts-cap.js";
+import { installNetworkHintTailor, tagTailorSource } from "./network-hint.js";
 import { LNBTC_MAINNET } from "./x402-lnbtc.js";
 export { MAX_ACCEPTS_PER_402, CAP_DROP_FIRST, capAccepts };
 import { withoutReadTimeOutput } from "./read-time.js";
@@ -14,7 +15,12 @@ import { paymentMiddlewareFromHTTPServer, x402HTTPResourceServer } from "@x402/e
 import { registerPhaseTimingHooks } from "./paid-phase-timing.js";
 import { createGuardedInit, withGuardedInit } from "./x402-boot-init.js";
 import { scheduleBazaarRouteCheck, withBazaarHidden } from "./bazaar-route-check.js";
-import { HTTPFacilitatorClient, x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
+import { x402ResourceServer, FacilitatorResponseError } from "@x402/core/server";
+// Every facilitator client is built from FacilitatorClient: the stock client
+// plus the per-host key FACILITATOR_HOST_KEYS names (none listed: the stock
+// client, unchanged). scripts/test-facilitator-host-keys.js fails a stock
+// client built anywhere else in src/.
+import { FacilitatorClient, facilitatorHostKeysBootLines } from "./facilitator-host-keys.js";
 import { settledFirstOf } from "./settle-first.js";
 import { installAcceptOutputSchema, withOutputSchemaOnFirstAccept, outputSchemaFromExtensions, acceptOutputSchemaEnabled } from "./accept-output-schema.js";
 import { isCashcatRequirement, cashcatOptionFor, installCashcatOptionFilter, cashcatBootGate, setCashcatAccept, cashcatAcceptRequested, cashcatAcceptOn, isCashcatOption, CASHCAT_ACCEPT_JSON_BYTES, cashcatSettleFloorUnits, setCashcatRouteCounter, underCashcatFloor } from "./cashcat-accept.js";
@@ -73,13 +79,14 @@ import { BNB_CAIP2, BNB_FACILITATOR_LABEL, bnbAcceptJsonBytes, bnbRailEnabled, b
 import { dropsBnbAccepts } from "./bnb-buyer-versions.js";
 import { gatedRailWasOffered, recordGatedRailOffered } from "./gated-rail-history.js";
 import { shared } from "./shared-limits.js";
+import { limiterKey } from "./rate-limit.js";
 import { spendsBeforeSettlement, isLongRunningSlug } from "./composite-spend-guard.js";
 import { hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
 import { withSettleDemotion, isFundsRefusal, demotedList, settleAttemptOf, noteSettleAsked } from "./settle-demotion.js";
 import { screenStellarBeforeSettle } from "./own-settler-screen.js";
 import { isComplianceSettleRefusal, isOwnScreenRefusal, noteComplianceRefusal, complianceRefusedResult } from "./settle-compliance.js";
 import { recordSanctionsEvent } from "./sanctions-events.js";
-import { withSettleDeadline, noteSettleContext, settleDeadlineStopOf, noteCappedRequest } from "./settle-deadlines.js";
+import { withSettleDeadline, noteSettleContext, settleDeadlineStopOf, noteCappedRequest, deadlineEligible, SETTLE_DEADLINE_NETWORKS } from "./settle-deadlines.js";
 import { createRobinhoodOrder, stateDbOrderStore, withRobinhoodGasOrder, ownFirstAttemptOf, ownRefusedOf, facilitatorRetryOf, withOwnRefusalMemo } from "./robinhood-order.js";
 import { toolFailureMonitor, setDemotedReader } from "./tool-failure-monitor.js";
 import { isPaymentVerdictReason, isUsedAuthorizationReason } from "./settle-verdict.js";
@@ -92,10 +99,13 @@ import { responseOnce } from "./response-events.js";
 import { verifyFailureLine, payerNamedBy } from "./verify-failure-log.js";
 import { createRailRecheck, railRecheckSettings } from "./rail-recheck.js";
 import { bootReadSettings, readSupportedAtBoot } from "./boot-supported-read.js";
+import { createRailWatch, railWatchSettings } from "./rail-watch.js";
 import { svmPaymentAuthority, isSvmNetwork } from "./svm-payer.js";
 import { mcpX402Dispatch, mcpX402Knows } from "./mcp-x402-routes.js";
 import { batchSettlementRequested, batchNetworksWanted, batchNetworksListed, batchStoreMode, makeBatchStores, selectBatchNetworks, newBatchScheme, setBatchOffer, startBatchManagers, batchIntervals } from "./batch-settlement.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
+import { paymentNonceShapeRefusal, NONCE_SHAPE_REASON } from "./payment-nonce-shape.js";
+import { rememberHint as rememberNonceHint } from "./verify-hint.js";
 
 // Supported networks. EVM chains use eip155: CAIP-2 IDs; Solana uses the
 // solana: genesis-hash CAIP-2. Adding a chain = register its scheme + list
@@ -846,6 +856,17 @@ export function offersUpto(item) {
 
 
 
+/** Whether a route's 402 carries upto on the networks that offer it: what
+ *  buildAcceptsForItem below keeps of offersUpto. An identity-bound route keeps
+ *  exact only, and a route x402EvmOnly holds to EVM keeps upto only when it
+ *  settles what its run spent (its upto accepts lead). /api/pricing marks the
+ *  rows (`upto: true`); scripts/test-accepts-cap.js holds the mark to each
+ *  route's live 402. */
+export function routeOffersUpto(item) {
+  if (!offersUpto(item) || item.identityBound) return false;
+  return !x402EvmOnly(item) || item.chargesActualSpend === true;
+}
+
 export function acceptsForItem(item, rails) { return buildAcceptsForItem(item, rails, capAccepts); }
 
 /** A route's accepts BEFORE the cap (MAX_ACCEPTS_PER_402): what the route
@@ -1058,7 +1079,7 @@ function buildAcceptsForItem(item, rails, cap) {
 /** The CASHCAT accept for a route, as a list (empty while it is off or the
  *  route is not eligible: cashcatOptionFor reads the switch). */
 function cashcatAcceptsFor(item, evmCaip2, allowed, payToFor, priceOf, rails) {
-  if (rails.cashcatWithheld || !evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
+  if (!evmCaip2.includes("eip155:4663") || (allowed && !allowed.has("eip155:4663"))) return [];
   const payTo = payToFor("eip155:4663");
   if (!rails.walletAddress || String(payTo).toLowerCase() !== String(rails.walletAddress).toLowerCase()) return [];
   const opt = cashcatOptionFor(item, { payTo, basePrice: priceOf("eip155:4663", { exactEvm: true }), lastingEffect: defHasLastingEffect(item) });
@@ -1160,8 +1181,9 @@ export const UPTO_ACCEPT_JSON_BYTES = 340;
 // amount, asset, payTo, maxTimeoutSeconds and extra with the EIP-712 name and
 // version, the receiver authorizer, the withdraw delay and the minimum deposit
 // hint), with its comma, rounded up (scripts/test-batch-settlement.js reads
-// the real one). Never charged to a listing: a route whose listing leaves no
-// room for it is not offered the channel accept (batchWithheld).
+// the real one). Never charged to a listing, and never withheld for the
+// listing's room either: every route the scheme applies to offers it, and the
+// BNB and Gateway judgments below count its bytes first.
 export const BATCH_ACCEPT_JSON_BYTES = 360;
 /** An x402 extension declaration as a 402 carries it when only its `info`
  *  is read by anyone (builder-code, payment-identifier): the SDK helper's
@@ -1286,6 +1308,26 @@ export function withoutListingOmittedOutputFields(discovery, omit) {
   for (const p of omit) if (typeof p === "string" && p) out = drop(out, p.split("."));
   return out === ex ? discovery : { ...discovery, output: { ...discovery.output, example: out } };
 }
+/** A schema as JSON with every object's keys sorted and an empty `required`
+ *  list left out, so two schemas that state the same thing compare equal. */
+function canonicalJson(v) {
+  return JSON.stringify(v, (k, x) => {
+    if (k === "required" && Array.isArray(x) && !x.length) return undefined;
+    return x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x;
+  });
+}
+/** The input schema at each stage fitChallenge cuts it to, richest first, each
+ *  stage made from the one before it as the cut makes it, with the name the
+ *  cut records in `trimmed` (the first, the schema as listed, has none). */
+function inputStagesOf(schema) {
+  const stages = [{ name: null, schema }];
+  const add = (name, next) => stages.push({ name, schema: next });
+  add("input-descriptions-short", withShortPropertyDescriptions(schema));
+  add("input-descriptions", withoutPropertyDescriptions(stages[1].schema));
+  add("input-types-only", typesOnly(stages[2].schema, { constraints: true }));
+  add("input-types-bare", typesOnly(stages[3].schema));
+  return stages;
+}
 /** Fit one route's discovery block and listing description into the budget.
  *  `declare` turns a slim discovery block into the extension the 402 carries. */
 /** `keepListing`: the route's description and sample output are part of what it
@@ -1351,6 +1393,30 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
       const regrown = bazaarCapDescription(description, Math.min(room, BAZAAR_DESCRIPTION_MAX));
       if (regrown.length > d.length && size(b, regrown) <= max) d = regrown;
     }
+    // The input side gave way before the description was cut, and the cut can
+    // free more room than the input needed: with the description as it now
+    // stands (never shortened again here), the input takes back the richest
+    // of its earlier stages that still fits, then its example strings, so a
+    // listing only ever regains detail and stays inside the budget.
+    if (slim?.inputSchema && b?.inputSchema !== slim.inputSchema) {
+      const stages = inputStagesOf(slim.inputSchema);
+      // Compared as they state things: a cut that only reordered keys or left
+      // out an empty required list gave nothing up, so it is never "restored".
+      const same = (x, y) => canonicalJson(x) === canonicalJson(y);
+      const at = stages.findIndex((s) => same(s.schema, b.inputSchema));
+      for (let i = 0; i < (at < 0 ? 0 : at); i++) {
+        const tryB = { ...b, inputSchema: stages[i].schema };
+        if (same(stages[i].schema, b.inputSchema) || size(tryB, d) > max) continue;
+        b = tryB;
+        const undone = new Set(stages.slice(i + 1).map((s) => s.name));
+        for (let k = trimmed.length - 1; k >= 0; k--) if (undone.has(trimmed[k])) trimmed.splice(k, 1);
+        break;
+      }
+    }
+    if (slim && slim.input !== undefined && b?.input !== slim.input && trimmed.includes("input-example-strings") && size({ ...b, input: slim.input }, d) <= max) {
+      b = { ...b, input: slim.input };
+      trimmed.splice(trimmed.indexOf("input-example-strings"), 1);
+    }
   }
   return { slim: b, description: d, trimmed, bytes: size(b, d) };
 }
@@ -1364,8 +1430,8 @@ export function fitChallenge(slim, description, declare, max = CHALLENGE_VARIABL
 // boundary first, then an aside the cut left open ("metered (pay") is dropped
 // whole, then a dangling separator or connective, and a cut inside a clause
 // backs off to its last connective ("guard with signed" -> "guard"), so
-// "Chat completions - metered (pay what the call costs)" reads
-// "Chat completions - metered".
+// "Chat completions: metered (pay what the call costs)" reads
+// "Chat completions: metered".
 export const SERVICE_NAME_MAX = 32;
 const cleanServiceName = (raw) => String(raw ?? "").replace(/[\u2192\u2794\u27a1]/g, "->").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim();
 export function x402ServiceName(raw) {
@@ -1519,14 +1585,18 @@ export function x402ServiceNames(rawNames) {
 /**
  * The serviceName of each catalog item, as the payment middleware lists it:
  * the whole catalog's names settled once (x402ServiceNames), the host name
- * for an item with no name.
+ * for an item with no name, and a slug's Bazaar title (BAZAAR_SERVICE_NAMES)
+ * over either. Settling still reads every catalog name, so a sibling of a
+ * retitled tool keeps the serviceName it had.
  */
 export function catalogServiceNameFor(catalog) {
   const catalogServiceNames = x402ServiceNames(Object.values(catalog || {}).map((i) => i?.name));
   return (item) =>
-    (typeof item?.name === "string" && item.name.trim())
-      ? (catalogServiceNames.get(item.name) ?? x402ServiceName(item.name))
-      : "Agent402.tools";
+    (typeof item?.slug === "string" && Object.hasOwn(BAZAAR_SERVICE_NAMES, item.slug))
+      ? BAZAAR_SERVICE_NAMES[item.slug]
+      : (typeof item?.name === "string" && item.name.trim())
+        ? (catalogServiceNames.get(item.name) ?? x402ServiceName(item.name))
+        : "Agent402.tools";
 }
 
 // A query-parameter hint ("?bytes=1..1024", " (?ext=png)") in catalog text.
@@ -1646,7 +1716,8 @@ export function slugRepeatsTag(slug, tags) {
  *  category, the tool's own tags, then its slug unless it only repeats one
  *  of those, and the generic fillers only when those run out. */
 export function bazaarTagsFor(item) {
-  const named = [item?.category, ...(item?.tags ?? [])].filter(Boolean);
+  const lead = (typeof item?.slug === "string" && Object.hasOwn(BAZAAR_TAG_LEADS, item.slug)) ? BAZAAR_TAG_LEADS[item.slug] : [];
+  const named = [item?.category, ...lead, ...(item?.tags ?? [])].filter(Boolean);
   const slug = item?.slug && !slugRepeatsTag(item.slug, named) ? [item.slug] : [];
   return sanitizeTags([...named, ...slug, ...TAG_FILLER]);
 }
@@ -1705,10 +1776,11 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   // the words a buyer types. The search copy keeps its "one call returns" lead
   // and stays short enough to ride the 402 header whole (scripts/test-front-door.js).
   "search": "Web search: one call returns up to 20 ranked web search results as clean JSON (title, URL, snippet, age, publish date) from an independent search index, with an optional freshness filter. Use it as the web search step of an agent that needs current pages on a topic. Results are marked untrusted external content.",
-  "weather-daily": `Weather forecast API for AI agents: the daily weather forecast for any place on Earth by coordinates or place name, 7 days by default and up to 16: high and low temperature, precipitation sum and probability, max wind, UV index, sunrise and sunset. Use it to plan a trip, an event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-current": `Current weather API for AI agents: the weather now anywhere on Earth: temperature, feels-like, humidity, wind, precipitation, cloud cover, pressure and conditions. Use it when an agent needs the weather in a place now. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-daily": `Weather forecast API for AI agents: the daily forecast anywhere on Earth, up to 16 days: high and low, precipitation, wind, UV, sunrise, sunset. Use it to plan a trip, event or outdoor work. ${ATTRIBUTIONS["open-meteo"]}`,
   // The Bazaar search reads the query's words in the listing text: these two
   // forecast routes lead with "weather forecast" as a buyer types it.
-  "weather-hourly": `Hourly weather forecast API for AI agents: the weather forecast hour by hour for any place on Earth by coordinates or place name, 48 hours by default and up to 168: temperature, precipitation chance and amount, wind, cloud cover, humidity. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
+  "weather-hourly": `Hourly weather forecast API for AI agents: the forecast hour by hour anywhere on Earth, up to 168 hours. Use it to time outdoor work, travel or an event. ${ATTRIBUTIONS["open-meteo"]}`,
   "weather-forecast": "Weather forecast for a US location from the National Weather Service (api.weather.gov, public domain): give latitude and longitude and get the place plus the upcoming forecast periods with temperature, wind and conditions. Use it when an agent needs a US weather forecast by coordinates; US coverage only.",
   "search-lite": "A quick, low-cost web search sample as clean JSON: up to five ranked results with title, URL and snippet from an independent search index. Use it when an agent wants a first look at what a query returns, to check a topic has coverage or to pick one page to read, before paying for a full result page with freshness filtering. Each answer marks its results as untrusted external content.",
   "answer": "One call returns a direct answer to a natural-language question, written by a model from a live web search, with numbered source citations (URL, snippet) and a citation count. Use it when an agent needs a current answer plus the receipts to verify or follow up, instead of searching and reading several pages itself.",
@@ -1755,6 +1827,48 @@ export const BAZAAR_DESCRIPTIONS = Object.freeze({
   "v1-videos-clip": "Generate a short video clip from a text prompt at a flat price per clip: a four-second silent 720p clip returned inline as base64 MP4, with the length and sound fixed so the price never moves. Use it when an agent needs motion rather than a still, and needs one fixed price, not a per-second quote.",
   "site-crawl": "Crawl a website from a starting URL and return each page as clean markdown: breadth-first over internal links, bounded by page count and depth, honoring robots.txt, with per-page title, status, depth and outbound links. Use it when an agent needs a whole section of a site rather than a single known page.",
   "asset-transfers": "Token and native transfer history for any EVM address across major chains: direction, counterparty, asset, exact decimal value, block and transaction hash, filterable by category and block range with a cursor for paging. Use it to reconstruct what an address actually did, rather than only what it holds now.",
+});
+
+/** Bazaar-only titles (the listing's serviceName), by slug: a title that
+ *  names what the tool does in the words a buyer searches with, where the
+ *  catalog name does not. Every other surface keeps the catalog name. Each
+ *  stays printable ASCII within SERVICE_NAME_MAX and distinct from every
+ *  other listing's serviceName (scripts/test-bazaar-descriptions.js).
+ *  Read 2026-12-16 on the discovery search: a listing whose serviceName is
+ *  the query's own words comes back first, ahead of listings with far more
+ *  paid calls ("daily weather forecast" returned weather-daily first), while
+ *  the same listing was absent for "weather forecast", where shorter names
+ *  matched closer. So a title here is the searched phrase with no qualifier;
+ *  the description keeps the detail. */
+export const BAZAAR_SERVICE_NAMES = Object.freeze({
+  "extract": "Scrape URL to markdown",
+  "v1-chat-metered": "LLM chat completion: metered",
+  "weather-current": "Current weather",
+  "weather-daily": "Weather forecast",
+});
+/** Bazaar-only tags, by slug, placed after the category ahead of the tool's
+ *  own tags (bazaarTagsFor): the phrase a buyer searches with for the tool. */
+export const BAZAAR_TAG_LEADS = Object.freeze({
+  "extract": Object.freeze(["scrape url to markdown", "url to markdown"]),
+  "v1-chat-metered": Object.freeze(["llm chat completion"]),
+  "weather-current": Object.freeze(["current weather"]),
+  "weather-daily": Object.freeze(["weather forecast"]),
+});
+/** Bazaar-only output schemas, by slug: the answer's fields as the 402
+ *  lists them, with the units and meanings a typed schema read from the
+ *  example cannot carry (local time, mm, %, hPa, the unit fields), in place of
+ *  that schema. The example beside it is unchanged. Each stays inside
+ *  BAZAAR_SCHEMA_MAX_BYTES and validates the tool's published example, and
+ *  its required list is the example's present top-level fields
+ *  (scripts/test-bazaar-descriptions.js); the route's listing still fits
+ *  CHALLENGE_VARIABLE_MAX_BYTES with nothing cut (scripts/test-bazaar-contracts.js). */
+const NUM = Object.freeze({ type: "number" });
+const STR = Object.freeze({ type: "string" });
+export const BAZAAR_OUTPUT_SCHEMAS = Object.freeze({
+  "weather-current": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, current: { type: "object", description: "Local time; temperatures in unit, wind in windUnit, precipitation mm, humidity, cloudCover %, pressure hPa" }, source: STR }, required: ["lat", "lon", "current", "source"] }),
+  "weather-daily": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, days: { type: "array", description: "Per local date; temperatures in unit, wind in windUnit, precipSum mm, precipProbability %", items: { type: "object" } }, source: STR }, required: ["lat", "lon", "days", "source"] }),
+  "weather-hourly": Object.freeze({ type: "object", properties: { lat: NUM, lon: NUM, hours: { type: "array", description: "One per local hour; temperature in unit, wind in windUnit, precipitation mm, humidity, precipProbability, cloudCover %", items: { type: "object" } }, source: STR }, required: ["lat", "lon", "hours", "source"] }),
+  "extract": Object.freeze({ type: "object", properties: { url: STR, title: STR, byline: { type: ["string", "null"] }, excerpt: STR, wordCount: NUM, markdown: { type: "string", description: "Article text as markdown" }, hiddenContent: { type: "object", description: "Hidden text counts, instruction-like quotes" }, untrustedContent: { type: "boolean" } }, required: ["url", "title", "excerpt", "wordCount", "markdown", "hiddenContent", "untrustedContent"] }),
 });
 
 // Each catalog route's discovery block as its own 402 declares it (route ->
@@ -1858,6 +1972,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // spent entirely on markup, and that is why 15 settle failures on
   // 2026-08-07 could not be told apart from an edge refusing our egress.
   const facilitatorUrls = [];
+  // FACILITATOR_HOST_KEYS: malformed entries by position, then a count of the
+  // listed hosts. Never a host or a key (src/facilitator-host-keys.js).
+  for (const line of facilitatorHostKeysBootLines()) (line.startsWith("WARNING") ? console.warn : console.log)(line);
   // caip2 -> the one routing client that may list it (chooseListedPrimary
   // with exclusive: true). Read at each /supported call; empty unless such a
   // rail is enabled, and then only its network is removed elsewhere.
@@ -1947,7 +2064,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // stellar-confirm lesson). Both failure shapes are covered: the graceful
   // { success:false } return AND the thrown SettleError, because @x402/core
   // builds the buyer's 402 receipt from whichever one it gets.
-  class SvmClarifyingFacilitatorClient extends HTTPFacilitatorClient {
+  class SvmClarifyingFacilitatorClient extends FacilitatorClient {
     async settle(paymentPayload, paymentRequirements) {
       const network = paymentRequirements?.network;
       try {
@@ -1982,7 +2099,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   if (isMultiChain) {
     const cdpConfig = await resolveCdpFacilitatorConfig();
     if (cdpConfig) {
-      addFacilitator("CDP (Base)", new HTTPFacilitatorClient(cdpConfig), { labelOf: cdpLabelOf });
+      addFacilitator("CDP (Base)", new FacilitatorClient(cdpConfig), { labelOf: cdpLabelOf });
     } else {
       console.warn(
         "WARNING: multi-chain mode without CDP keys - Base will settle via PayAI and the " +
@@ -2009,7 +2126,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     // and no ROBINHOOD_FACILITATOR_URL still takes the resolver path below,
     // preserving the pre-rename behavior.)
   } else {
-    addFacilitator(`primary (${network})`, new HTTPFacilitatorClient(await resolveFacilitatorConfig(network)));
+    addFacilitator(`primary (${network})`, new FacilitatorClient(await resolveFacilitatorConfig(network)));
   }
   // A rail settled through an operator-listed, ordered facilitator list
   // (ROBINHOOD_FACILITATOR_URL, INK_FACILITATOR_URL). Which listed facilitator
@@ -2025,7 +2142,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // registers the chosen client (addFacilitator) between them, in the order
   // the boot always ran: choose, register, then the fallbacks.
   const chooseListedPrimary = async ({ caip2, chain, urls, publicIndexChain, exclusive = false }) => {
-    const entries = urls.map((url) => ({ url, client: new HTTPFacilitatorClient({ url }) }));
+    const entries = urls.map((url) => ({ url, client: new FacilitatorClient({ url }) }));
     let first = 0;
     let boot = null;
     if (entries.length > 1 && process.env.X402_SYNC_ON_START !== "false") {
@@ -2228,10 +2345,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     evmCaip2 = evmCaip2.filter((c) => c !== MONAD_CAIP2);
   }
   if (monadEnabled) {
-    addFacilitator(`Monad (${MONAD_FACILITATOR_URL})`, new HTTPFacilitatorClient({ url: MONAD_FACILITATOR_URL }));
+    addFacilitator(`Monad (${MONAD_FACILITATOR_URL})`, new FacilitatorClient({ url: MONAD_FACILITATOR_URL }));
     console.log(`Monad: settling USDC via facilitator ${MONAD_FACILITATOR_URL}`);
   }
-  class NetworkFilteredFacilitatorClient extends HTTPFacilitatorClient {
+  class NetworkFilteredFacilitatorClient extends FacilitatorClient {
     constructor(cfg, networks) { super(cfg); this._only = new Set(networks); }
     async getSupported() {
       const s = await super.getSupported();
@@ -2277,7 +2394,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   }
   if (celoEnabled) {
     const celoAuthHeaders = { "X-API-Key": CELO_FACILITATOR_KEY };
-    celoClient = addFacilitator(`Celo (${CELO_FACILITATOR_URL})`, new HTTPFacilitatorClient({
+    celoClient = addFacilitator(`Celo (${CELO_FACILITATOR_URL})`, new FacilitatorClient({
       url: CELO_FACILITATOR_URL,
       createAuthHeaders: async () => ({ verify: celoAuthHeaders, settle: celoAuthHeaders, supported: celoAuthHeaders }),
     }));
@@ -2336,7 +2453,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   let solvadorClient = null;
   if (process.env.SOLVADOR_KEY) {
     const solvadorAuth = { "X-API-Key": process.env.SOLVADOR_KEY };
-    solvadorClient = new HTTPFacilitatorClient({
+    solvadorClient = new FacilitatorClient({
       url: process.env.SOLVADOR_FACILITATOR_URL || "https://api.solvador.com",
       createAuthHeaders: async () => ({ verify: solvadorAuth, settle: solvadorAuth, supported: solvadorAuth }),
     });
@@ -2465,9 +2582,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const stellarFallbackUrl = (process.env.STELLAR_FALLBACK_FACILITATOR_URL || "").trim();
   const stellarFallbackKey = (process.env.STELLAR_FALLBACK_FACILITATOR_KEY || "").trim();
   const stellarFallbackClient = stellarFallbackUrl && stellarFallbackKey && stellarFallbackUrl !== stellarFacilitatorUrl
-    ? new HTTPFacilitatorClient({ url: stellarFallbackUrl, createAuthHeaders: async () => { const h = { Authorization: `Bearer ${stellarFallbackKey}` }; return { verify: h, settle: h, supported: h }; } })
+    ? new FacilitatorClient({ url: stellarFallbackUrl, createAuthHeaders: async () => { const h = { Authorization: `Bearer ${stellarFallbackKey}` }; return { verify: h, settle: h, supported: h }; } })
     : null;
-  class StellarConfirmingFacilitatorClient extends HTTPFacilitatorClient {
+  class StellarConfirmingFacilitatorClient extends FacilitatorClient {
     async settle(paymentPayload, paymentRequirements) {
       const startedAt = Date.now() - 5_000;   // skew allowance for Horizon clocks
       const payTo = paymentRequirements?.payTo || stellarWallet;
@@ -2552,7 +2669,7 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   const algorandWallet = (process.env.ALGORAND_WALLET_ADDRESS || "").trim();
   const algorandEnabled = !!(avmCaip2.length && algorandWallet);
   if (algorandEnabled) {
-    addFacilitator(`Algorand (${algorandFacilitatorUrl})`, new HTTPFacilitatorClient({ url: algorandFacilitatorUrl }));
+    addFacilitator(`Algorand (${algorandFacilitatorUrl})`, new FacilitatorClient({ url: algorandFacilitatorUrl }));
     console.log(`Algorand: settling USDC via facilitator ${algorandFacilitatorUrl} → ${algorandWallet}`);
   } else if (avmCaip2.length && !algorandWallet) {
     console.warn(
@@ -3023,6 +3140,12 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       console.log(`Algorand sub-cent offer gate: on (sponsorship status re-read every ${Math.round(AVM_SPONSORSHIP_REFRESH_MS / 1000)} s; AVM_SUBCENT_GATE=off disarms)`);
     }
   }
+  // The tailored 402 (src/network-hint.js): a request that names its
+  // wallet's network (X-Agent402-Network) gets that network's accepts first.
+  // Installed LAST, so it is the outermost wrapper: every option filter above
+  // reads the tailored list, and a request with no hint reaches them with the
+  // route's own options array, unchanged.
+  installNetworkHintTailor(x402ResourceServer);
   // A second facilitator on Solana mainnet (SOLANA_FACILITATOR_URL, ordered
   // list; SOLANA_FACILITATOR_SHARE, percent of Solana quotes, default 50):
   // each 402 names one facilitator's fee payer, and a paid x402 Solana
@@ -3244,6 +3367,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // gate. A run that ends with no settle (an error answer, a thrown handler,
   // a later refusal, an aborted settle) gives its place back at once.
   server.onVerifiedPaymentCanceled(passingHook(HOOK_NAMES.uptoGasEnd, uptoGasRunCanceled(uptoGasBudget)));
+  // A signed nonce not in its rail's one shape (src/payment-nonce-shape.js)
+  // is refused before verify, uncharged, so the replay identity never
+  // depends on what a facilitator checks.
+  registerNonceShapeHook(server);
   registerWalletBlocklistHook(server);
   registerClientGoneSettleHook(server);
   registerInflightCoverSettleHook(server);
@@ -3351,11 +3478,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // exact accept and one upto accept (uptoNetworkKept: Base before Arc), and
   // offer no more upto than that.
   const uptoWithheld = new WeakSet();
-  // Routes whose 402 leaves no room for the channel accept beside their
-  // listing (batch-settlement): offered everything else, never the channel.
-  const batchWithheld = new WeakSet();
-  // Routes whose 402 leaves no room for the CASHCAT accept beside their listing.
-  const cashcatWithheld = new WeakSet();
+  // The channel (batch-settlement) and CASHCAT accepts are never withheld
+  // for a listing's room: every route they apply to offers them (2026-12-14:
+  // the budget judgment had left them off most production 402s with no word
+  // anywhere). A 402 they take past 16 accepts gives the channel up first, in
+  // the cap's stated order (CAP_DROP_FIRST, src/accepts-cap.js).
   // Routes whose 402 leaves no room for the BNB Chain accept beside their listing.
   const bnbWithheld = new WeakSet();
   // The Gateway batched networks past the default ones (GATEWAY_BUDGET_FREE_CAIP2)
@@ -3367,15 +3494,16 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // The same list before the cap (announcedAcceptsForItem): what the route
   // announces, read only to say what the cap removes (refreshCapDrops below).
   const announcedFor = (item) => acceptsWith(item, announcedAcceptsForItem);
+  // The list the switches configure, before any judgment of a listing's
+  // room (read only to say what such a judgment withholds: refreshCapDrops).
+  const configuredFor = (item) => announcedAcceptsForItem(item, railsNow());
   const acceptsWith = (item, build) => {
     let rails = railsNow();
     if (rails.gatewayKinds instanceof Map && rails.gatewayKinds.size && gatewayExtraFit.get(item) !== GATEWAY_JUDGING && [...rails.gatewayKinds.keys()].some((c) => !GATEWAY_BUDGET_FREE_CAIP2.has(c))) {
       const fit = gatewayExtraFit.get(item);
       rails = { ...rails, gatewayKinds: new Map([...rails.gatewayKinds].filter(([c]) => GATEWAY_BUDGET_FREE_CAIP2.has(c) || (fit instanceof Set && fit.has(c)))) };
     }
-    if (batchWithheld.has(item)) { const { batchCaip2: _withheld, ...rest } = rails; rails = rest; }
     if (bnbWithheld.has(item)) rails = { ...rails, evmCaip2: rails.evmCaip2.filter((c) => c !== BNB_CAIP2) };
-    if (cashcatWithheld.has(item)) rails = { ...rails, cashcatWithheld: true };
     if (!uptoWithheld.has(item)) return build(item, rails);
     const kept = uptoNetworkKept(rails.uptoCaip2);
     return build(item, { ...rails, uptoCaip2: kept ? [kept] : [] });
@@ -3453,7 +3581,10 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       const oversized = example !== undefined && JSON.stringify(example).length > 2048;
       // The read-time fields every live answer carries (src/read-time.js) are
       // listed in /openapi.json and left out here, like the license fields.
-      const schema = oversized ? null : boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional));
+      // A route with a written listing schema (BAZAAR_OUTPUT_SCHEMAS) lists it
+      // in place of the one typed from its example, beside the same example.
+      const written = item?.slug && Object.hasOwn(BAZAAR_OUTPUT_SCHEMAS, item.slug) ? BAZAAR_OUTPUT_SCHEMAS[item.slug] : null;
+      const schema = oversized ? null : (written ?? boundedResponseSchemaFor(path, example, BAZAAR_SCHEMA_MAX_BYTES, withoutReadTimeOutput(slim.output.optional)));
       slim.output = {
         type: slim.output.type || "json",
         ...(example !== undefined
@@ -3499,25 +3630,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         declareGas = false;
         fitted = fitChallenge(slimmed, listingText, declareFor, undefined, fitOpts);
       }
-      // The channel accept fits beside the listing as fitted, or is not
-      // offered on this route; it never shrinks a listing.
+      // The channel and CASHCAT accepts this route offers: counted first in
+      // the judgments below, never judged themselves.
       const channelNets = batchCaip2.length ? acceptsFor(item).filter((a) => a.scheme === "batch-settlement").length : 0;
-      if (channelNets > 0) {
-        const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes);
-        if (spent + channelNets * BATCH_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) batchWithheld.add(item);
-      }
-      // The CASHCAT accept (src/cashcat-accept.js) the same way: it fits
-      // beside the listing as fitted, or this route does not offer it.
-      if (acceptsFor(item).some(isCashcatOption)) {
-        const spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
-        if (spent + CASHCAT_ACCEPT_JSON_BYTES > CHALLENGE_VARIABLE_MAX_BYTES) cashcatWithheld.add(item);
-      }
       // The BNB Chain accept (src/bnb-rail.js) the same way, ahead of no
       // other accept's room. Judged on the configured rails, so a rail
       // restored after boot meets the same verdict.
       if (configuredRails.evm.includes(BNB_CAIP2)) {
         const extra = acceptsFor(item).some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0;
-        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0);
+        const spent = fitted.bytes + extra + (uptoWithheld.has(item) ? 0 : uptoBytes) + channelNets * BATCH_ACCEPT_JSON_BYTES;
         if (spent + bnbAcceptJsonBytes(bnbToken()) > CHALLENGE_VARIABLE_MAX_BYTES) bnbWithheld.add(item);
       }
       // The Gateway batched accepts past the default networks the same way,
@@ -3528,8 +3649,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
         const all = acceptsFor(item);
         const extras = all.filter((a) => a.extra?.name === GATEWAY_KIND_NAME && !GATEWAY_BUDGET_FREE_CAIP2.has(a.network));
         let spent = fitted.bytes + (uptoWithheld.has(item) ? 0 : uptoBytes)
-          + (channelNets > 0 && !batchWithheld.has(item) ? channelNets * BATCH_ACCEPT_JSON_BYTES : 0)
-          + (all.some(isCashcatOption) && !cashcatWithheld.has(item) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
+          + channelNets * BATCH_ACCEPT_JSON_BYTES
+          + (all.some(isCashcatOption) ? CASHCAT_ACCEPT_JSON_BYTES : 0)
           + (configuredRails.evm.includes(BNB_CAIP2) && !bnbWithheld.has(item) ? bnbAcceptJsonBytes(bnbToken()) : 0);
         const fit = new Set();
         for (const a of extras) {
@@ -3557,7 +3678,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       // The first accept declares the extension's typed output schema (one
       // copy - the buyer echoes its chosen accept back in the payment).
       const firstAcceptSchema = acceptOutputSchemaEnabled() ? outputSchemaFromExtensions(ext) : null;
-      acceptsBuilders.set(route, () => withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema));
+      // Tagged for the tailored 402 (src/network-hint.js): a request that names
+      // its wallet's network reads the route's announced list through the tag.
+      acceptsBuilders.set(route, () => tagTailorSource(withOutputSchemaOnFirstAccept(acceptsFor(item), firstAcceptSchema), () => announcedFor(item)));
       // Permit2 gas sponsorship: a metered /v1 route, or a route that takes
       // only upto for some bodies, that offers upto
       // (src/upto-gas-sponsoring.js declaresUptoGasSponsoring). Top level, one copy per 402.
@@ -3620,9 +3743,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // untouched. `bazaar: false` on the caller's side keeps the discovery
   // extension off, which is also what x402 wants for `*` patterns.
   for (const [route, cfg] of Object.entries(extraRoutes)) {
-    acceptsBuilders.set(route, () => acceptsFor(cfg));
+    acceptsBuilders.set(route, () => tagTailorSource(acceptsFor(cfg), () => announcedFor(cfg)));
     routes[route] = {
-      accepts: acceptsFor(cfg),
+      accepts: acceptsBuilders.get(route)(),
       description: capDesc(cfg.description),
       serviceName: "Agent402.tools",
       tags: sanitizeTags([cfg.category, "agents", "x402", "tools"]),
@@ -3653,6 +3776,15 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
       }
       const report = summarizeCapDrops(entries, { isCashcat: isCashcatOption });
       setCapDropReport(report);
+      try {
+        setWithheldReport(summarizeWithheld(entries.map(({ route, announced }) => {
+          const item = capDropRoute(route);
+          return { route, configured: configuredFor(item), announced: announced.filter((a) => !String(a?.network || "").startsWith("lnbtc:")) };
+        }), { isCashcat: isCashcatOption }));
+      } catch (e) {
+        setWithheldReport(null);
+        console.warn(`[payments] withheld: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
+      }
       return report;
     } catch (e) {
       console.warn(`[payments] cap-dropped: the report could not be built (${String(e?.message || e).slice(0, 160)})`);
@@ -3663,6 +3795,8 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   {
     const report = refreshCapDrops();
     console.log(`${acceptingLine} - ${capDroppedLogClause(report, capDropNetworkName)}`);
+    const held = withheldReport();
+    if (held?.status === "withheld") console.warn(`WARNING: configured payment options are left off some 402s for the listing's room (${withheldLogClause(held, capDropNetworkName)}); /api/gateway-status acceptsWithheld reads withheld.`);
     if (report?.tail.some((r) => !r.accepted)) console.warn(`WARNING: the ${MAX_ACCEPTS_PER_402}-accept cap cuts accepts beyond its drop order from some 402s (${capDroppedLogClause({ ...report, byOrder: [], tail: report.tail.filter((r) => !r.accepted) }, capDropNetworkName)}); /api/gateway-status capDropped reads tail-cut.`);
   }
 
@@ -3824,6 +3958,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
   // network the `upto` and Gateway batched accepts (each is decided from its
   // own boot read). The plain exact accept is what returns.
   const liveOf = () => new Set([...evmCaip2, ...svmCaip2, ...stellarCaip2, ...avmCaip2]);
+  // Arc's contract-wallet gate exists only when Arc was in the boot offer, so
+  // only then may Arc rejoin after the rail watch took it out.
+  const arcInBootOffer = evmCaip2.includes(ARC_CAIP2);
   const applyOffer = (live) => {
     evmCaip2 = configuredRails.evm.filter((c) => live.has(c));
     svmCaip2 = configuredRails.svm.filter((c) => live.has(c));
@@ -3834,8 +3971,11 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const report = refreshCapDrops();
     if (report) console.log(`[payments] rail re-read: ${capDroppedLogClause(report, capDropNetworkName)}`);
   };
-  const restoreRail = (caip2, { client, label, supported }) => {
-    if (caip2 === ARC_CAIP2) return false;
+  // `listers` (the rail watch): the clients that list the network now. A
+  // lookup entry left from an earlier facilitator that no longer lists it is
+  // replaced by the one that does; without it an entry the init wrote stands.
+  const restoreRail = (caip2, { client, label, supported, listers = null }) => {
+    if (caip2 === ARC_CAIP2 && !arcInBootOffer) return false;
     if (!init.initialized()) return "defer"; // the maps are filled by the first successful init
     const family = configuredRails.evm.includes(caip2) ? "evm" : configuredRails.svm.includes(caip2) ? "svm"
       : configuredRails.stellar.includes(caip2) ? "stellar" : configuredRails.avm.includes(caip2) ? "avm" : null;
@@ -3855,7 +3995,9 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     }
     if (!server.hasRegisteredScheme(caip2, "exact")) server.register(caip2, scheme);
     for (const k of kinds) {
-      if (server.getSupportedKind(k.x402Version, caip2, k.scheme)) continue; // the init already read it from an earlier facilitator
+      const mapped = clients.get(k.x402Version)?.get(caip2)?.get(k.scheme);
+      // The init already read it from an earlier facilitator (kept unless that one no longer lists it).
+      if (server.getSupportedKind(k.x402Version, caip2, k.scheme) && (!Array.isArray(listers) || listers.includes(mapped))) continue;
       if (!responses.has(k.x402Version)) responses.set(k.x402Version, new Map());
       if (!clients.has(k.x402Version)) clients.set(k.x402Version, new Map());
       const byNet = responses.get(k.x402Version), clientByNet = clients.get(k.x402Version);
@@ -3878,10 +4020,42 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     const nowOffered = liveOf();
     railsOffered = networks.filter((n) => nowOffered.has(NETWORKS[n]));
     offeredNetworkKeys = new Set([...nowOffered, ...Object.keys(NETWORKS).filter((n) => nowOffered.has(NETWORKS[n]))]);
-    if (!facilitatorFirstTriedByNetwork.has(caip2)) facilitatorFirstTriedByNetwork.set(caip2, label);
+    if (!facilitatorFirstTriedByNetwork.has(caip2) || Array.isArray(listers)) facilitatorFirstTriedByNetwork.set(caip2, label);
     setPublicIndexOfferedChains(publicIndexOfferedChains(nowOffered));
     for (const r of GATED_RAILS) if (r.caip2 === caip2) { markGatedRailOffered(r.caip2); void recordGatedRailOffered(r.caip2); }
-    for (const fn of railsChangedListeners) { try { fn(caip2); } catch { /* a listener never blocks the offer */ } }
+    for (const fn of railsChangedListeners) { try { fn(caip2, { offered: true }); } catch { /* a listener never blocks the offer */ } }
+    return true;
+  };
+  // ---- A rail no facilitator confirms any more leaves the offer live ------
+  //
+  // The rail watch (src/rail-watch.js) hands an offered network here once its
+  // facilitators' answers stop listing it. The same writes as a restore, in
+  // reverse and in one turn: the offered list and every route's accepts (so
+  // every 402, the Bazaar listing the 402 carries, /.well-known/x402,
+  // /api/pricing and /openapi.json read the same set). The scheme and the
+  // resource server's lookup entries stay: a payment signed against the
+  // earlier 402 no longer matches any accept and is answered 402, and a
+  // restore later reuses or replaces them. Never the last offered network,
+  // and never one whose removal would leave a route with no accept.
+  const dropRail = (caip2, word) => {
+    if (!init.initialized()) return false;
+    const before = liveOf();
+    if (!before.has(caip2) || before.size <= 1) return false;
+    const paying = (cfgs) => Object.keys(cfgs || {}).filter((r) => Array.isArray(cfgs[r]?.accepts) && cfgs[r].accepts.length);
+    const had = { main: paying(routes), mcp: paying(mcpRouteConfigs) };
+    applyOffer(new Set([...before].filter((c) => c !== caip2)));
+    const emptied = [...had.main.filter((r) => !routes[r]?.accepts?.length), ...had.mcp.filter((r) => !mcpRouteConfigs[r]?.accepts?.length)];
+    if (emptied.length) {
+      applyOffer(before);
+      console.warn(`[payments] rail watch: ${caip2} stays offered - ${emptied.length} route(s) would be left with no way to pay (first: ${emptied[0]})`);
+      return false;
+    }
+    railDropWords.set(caip2, word);
+    const nowOffered = liveOf();
+    railsOffered = networks.filter((n) => nowOffered.has(NETWORKS[n]));
+    offeredNetworkKeys = new Set([...nowOffered, ...Object.keys(NETWORKS).filter((n) => nowOffered.has(NETWORKS[n]))]);
+    setPublicIndexOfferedChains(publicIndexOfferedChains(nowOffered));
+    for (const fn of railsChangedListeners) { try { fn(caip2, { offered: false }); } catch { /* a listener never blocks the offer */ } }
     return true;
   };
   const candidates = droppedOnFailedRead.filter((c) => c !== ARC_CAIP2);
@@ -3889,6 +4063,21 @@ export async function buildPaymentMiddleware({ walletAddress, network, baseUrl, 
     railRecheck = createRailRecheck({ failed: failedReads, dropped: candidates, restore: restoreRail, firstMs: recheck.firstMs, maxMs: recheck.maxMs });
     railRecheck.start();
     console.log(`[payments] rail re-read: ${candidates.join(", ")} dropped on a failed /supported read; ${failedReads.map((f) => f.label).join(", ")} read again in ${Math.round(recheck.firstMs / 1000)} s, then on a backoff up to ${Math.round(recheck.maxMs / 1000)} s`);
+  }
+  // Every routing facilitator's /supported, read on a bounded schedule for
+  // the life of the process (src/rail-watch.js): a configured rail one lists
+  // rejoins the offer, an offered rail none confirms leaves it.
+  const watch = railWatchSettings();
+  if (railWatch) { railWatch.stop(); railWatch = null; } // a middleware built again in one process keeps one watch
+  if (watch.enabled && supportedGuardOn && facilitatorClients.length) {
+    railWatch = createRailWatch({
+      facilitators: facilitatorClients.map((client, i) => ({ client, label: facilitatorLabels[i] || `#${i}`, supported: probedReads?.[i]?.supported || null })),
+      configured: () => [...configuredRails.evm, ...configuredRails.svm, ...configuredRails.stellar, ...configuredRails.avm],
+      offered: liveOf, restore: restoreRail, drop: dropRail,
+      everyMs: watch.everyMs, backoffMaxMs: watch.backoffMaxMs, readsPerHour: watch.readsPerHour,
+    });
+    railWatch.start();
+    console.log(`[payments] rail watch: every facilitator's /supported is read every ${Math.round(watch.everyMs / 1000)} s (at most ${watch.readsPerHour} reads an hour each, a failed read waits longer, up to ${Math.round(watch.backoffMaxMs / 1000)} s); a configured rail one lists rejoins the offer, an offered rail none confirms leaves it`);
   }
   return withMcpTwins(withGuardedInit(vendorMw, init, httpServer), mcpVendorMw && withGuardedInit(mcpVendorMw, init, mcpHttpServer));
 }
@@ -4157,9 +4346,10 @@ export function contractWalletEligible(route, item) {
  *  store cannot count. */
 export const CONTRACT_VERIFY_PER_IP_PER_MIN = () => Math.max(1, Number(process.env.ARC_CONTRACT_VERIFY_PER_IP_PER_MIN) || 20);
 export const CONTRACT_VERIFY_PER_PAYER_PER_MIN = () => Math.max(1, Number(process.env.ARC_CONTRACT_VERIFY_PER_PAYER_PER_MIN) || 10);
-async function contractVerifyAllowed(req, payer, { now = Date.now(), counter = shared } = {}) {
+export async function contractVerifyAllowed(req, payer, { now = Date.now(), counter = shared } = {}) {
   const minute = Math.floor(now / 60_000);
-  const ip = String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 64);
+  // The client address as limiterKey reads it: an IPv6 /64 is one client.
+  const ip = limiterKey(String(req?.ip || req?.socket?.remoteAddress || "unknown").slice(0, 64));
   try {
     const a = await counter.counterAdd("arc-cw-ip", `${ip}:${minute}`, 1, 120_000, { now });
     const b = await counter.counterAdd("arc-cw-payer", `${String(payer || "").toLowerCase()}:${minute}`, 1, 120_000, { now });
@@ -4288,6 +4478,18 @@ export function registerWalletBlocklistHook(server) {
 // A throw passes: the payment settles as it does with no ticket, and the
 // hang-up hook books an undelivered charge as owed. Refusing here would hand
 // out the handler's run unpaid on every failure of this check.
+export function registerNonceShapeHook(server) {
+  server.onBeforeVerify(refusingHook(HOOK_NAMES.nonceShape, (ctx) => {
+    const field = paymentNonceShapeRefusal(ctx?.paymentPayload);
+    if (!field) return;
+    const message = `This payment's ${field} is not in its signed form (an EIP-3009 nonce is 32 bytes as 0x hex; a Permit2 nonce is a decimal integer). ${NOT_CHARGED} Sign the payment again with the nonce as the scheme defines it.`;
+    // The core keeps only the reason code: the words reach the buyer through
+    // the verify hint, as the upto gas checks' do.
+    try { rememberNonceHint(ctx?.paymentPayload, { reason: "invalid-payment-nonce", retry: "rebuild-payment", hint: message }); } catch { /* the words never decide a payment */ }
+    return { abort: true, reason: NONCE_SHAPE_REASON, message };
+  }, { reason: NONCE_SHAPE_REASON, message: `This payment's nonce could not be read. ${NOT_CHARGED}` }));
+}
+
 export function registerClientGoneSettleHook(server) {
   server.onBeforeSettle(passingHook(HOOK_NAMES.clientGone, (ctx) => {
     const req = ctx?.transportContext?.request?.adapter?.req;
@@ -4604,9 +4806,19 @@ let gatewayBatchedStatus = null;
 // The background re-read of rails dropped on a failed boot /supported read
 // (src/rail-recheck.js), and who is told when one rejoins the offer.
 let railRecheck = null;
+// The scheduled /supported watch over every routing facilitator
+// (src/rail-watch.js), null while it is off.
+let railWatch = null;
 const railsChangedListeners = [];
-/** Run fn(caip2) each time a rail dropped at boot rejoins the live offer. */
+/** Run fn(caip2, { offered }) each time a rail joins or leaves the live offer
+ *  after boot (a restore, or the rail watch dropping it). */
 export function onRailRestored(fn) { if (typeof fn === "function") railsChangedListeners.push(fn); }
+/** /api/gateway-status `railWatch`: off (no watch: free mode, an offline boot
+ *  or X402_RAIL_WATCH_MS=off), ok, dropped, unread (src/rail-watch.js). */
+export function railWatchStatus() {
+  if (!railWatch) return { status: "off" };
+  try { return { status: railWatch.status() }; } catch { return { status: "unknown" }; }
+}
 let railsOfferFinal = false;
 /** The offered network names in configured order (primary first), or null
  *  before the paywall has finalized its offer (free mode, early boot). */
@@ -4682,7 +4894,7 @@ function railReasonWord(caip2) {
 }
 const RAIL_REASON_TEXT = {
   "probe-timeout": "not offered - our /supported read of its facilitator got no answer within our limit at boot (probe-timeout: our timeout, not the facilitator's answer)",
-  "read-failed": "not offered - its facilitator answered /supported with an error at boot, or the connection to it failed (read-failed)",
+  "read-failed": "not offered - its facilitator answered /supported with an error, or the connection to it failed (read-failed)",
   "not-advertised": "not offered - its facilitator answered /supported without this network (not-advertised)",
   config: "not offered - its facilitator config is incomplete (see boot log for the specific guard)",
 };
@@ -4694,6 +4906,7 @@ export function railStatus() {
     const outcome = offered ? null : railRecheck?.outcomeOf?.(caip2) ?? null;
     const then = outcome === "pending"
       ? "; it is read again in the background and the rail rejoins the offer when the facilitator lists it"
+      : railWatch && word !== "config" ? "; its facilitators' /supported is read again on a schedule and the rail rejoins the offer when one lists it"
       : word === "probe-timeout" || word === "read-failed" ? "; it rejoins the offer at the next restart where the facilitator lists it" : "";
     // CASHCAT beside USDG on Robinhood Chain, only while its accept is on
     // (src/cashcat-accept.js).
@@ -5271,6 +5484,20 @@ export function registerFacilitatorFailureHooks(server, payAiClient, solvadorCli
       const o = await settleAfterPending(ctx);
       if (o) return o;
     }
+    // The primary's own failure that does not prove nothing was sent (an
+    // HTTP 5xx or 408, a dropped connection, a time limit, an answer that is
+    // not a settle response) on a network with no outage read of its own: the
+    // transfer may have landed, so the chain ends here exactly as a
+    // fallback's ambiguous failure ends it (markUnconfirmedStop): the
+    // EIP-3009 authorization goes to the late-settlement book (owed once if
+    // it lands), stays claimed, and the answer is the unconfirmed one, which
+    // offers no other way to pay. A clear refusal (an HTTP 402, a 4xx
+    // verdict, a graceful success:false, a billing refusal, a revert) is
+    // answered as before, nothing booked.
+    if (primaryAmbiguousStopApplies(ctx, outageFor)) {
+      await markUnconfirmedStop(ctx, ctx.error, "primary");
+      return;
+    }
     if (!fallbackEnabled) return;
     // Our own relayer settled first because the listed facilitator read dry
     // (src/robinhood-order.js): it is not asked again below, and its own
@@ -5479,6 +5706,56 @@ export function isDecidedHttpSettleVerdict(err) {
   if (!Number.isInteger(status) || status < 400 || status > 499 || status === 408 || status === 429) return false;
   if (typeof err.errorReason !== "string" || !err.errorReason.trim()) return false;
   return isDecidedSettleVerdict({ success: false, errorReason: err.errorReason, transaction: err.transaction });
+}
+
+/**
+ * A settle failure from the facilitator first asked that does not prove
+ * nothing was sent: an answer that could not be read, a transport failure (a
+ * dropped connection, an abort, a time limit), or an HTTP 5xx or 408 with no
+ * graceful success:false behind it. Never a failure naming a transaction (the
+ * late-settlement hook reads that one), a graceful refusal, a refusal made
+ * before sending (an HTTP 402, a billing refusal), a revert another settler
+ * may retry, or a 4xx whose body is a decided verdict on the buyer's payment.
+ */
+export function isPrimaryAmbiguousSettleFailure(err, { network = "", graceful = false } = {}) {
+  if (!err || typeof err !== "object" || graceful) return false;
+  if (typeof err.transaction === "string" && err.transaction.trim()) return false;
+  if (isUnreadableSettleAnswer(err)) return true;
+  if (isPreBroadcastSettleRejection(err) || isRetryableSettleRefusal(err, network) || isRevertedAuthorizationTransfer(err)) return false;
+  if (isComplianceSettleRefusal(err) || isDecidedHttpSettleVerdict(err)) return false;
+  // A settle answer in the protocol's own shape that is a decided verdict on
+  // the buyer's payment (insufficient funds, a bad signature, an expired
+  // window), whatever status carried it: @x402/core turns a graceful HTTP 200
+  // success:false into a SettleError with a synthetic 500, so the status
+  // alone cannot tell it from a server error.
+  if (typeof err.errorReason === "string" && isDecidedSettleVerdict({ success: false, errorReason: err.errorReason, transaction: err.transaction })) return false;
+  // Any other answer in that shape (a SettleError: the facilitator's own
+  // success:false with a reason, at any status) is the facilitator stating
+  // that it did not settle, and it keeps the path it always had (a used
+  // authorization is read on chain there): only a reason that is itself a
+  // time limit leaves the outcome open. The ambiguous answers are the ones
+  // with no such statement: a body that is not a settle answer, an HTML
+  // error page, a dropped connection.
+  if (err.name === "SettleError" && typeof err.errorReason === "string" && err.errorReason.trim() && !err.cause && !/time[ _-]?d?[ _-]?out/i.test(err.errorReason)) return false;
+  if (err.name === "AbortError" || err.name === "TimeoutError" || err.code || err.cause) return true;
+  const m = /settle failed \((\d{3})\)/i.exec(String(err.message || ""));
+  const status = Number(err.statusCode ?? err.status ?? (m ? m[1] : NaN));
+  if (Number.isInteger(status)) return status >= 500 || status === 408;
+  // fetch's own failure carries a cause; an error with neither a status nor
+  // a cause is not one this rule can read.
+  return false;
+}
+
+/** Whether the primary's failure ends the chain unconfirmed: an EIP-3009
+ *  exact payment on a settle-deadline network with an RPC the late book
+ *  reads (deadlineEligible), no outage read of its own (Robinhood keeps its
+ *  chain read and relayer), not a batched payment, and an ambiguous failure. */
+function primaryAmbiguousStopApplies(ctx, outageFor) {
+  const network = String(ctx?.requirements?.network || "");
+  if (!Object.values(SETTLE_DEADLINE_NETWORKS).includes(network) || isBatchedCtx(ctx)) return false;
+  try { if (outageFor(network)) return false; } catch { return false; }
+  if (!deadlineEligible(ctx?.paymentPayload, ctx?.requirements)) return false;
+  return isPrimaryAmbiguousSettleFailure(ctx?.error, { network, graceful: gracefulRefusalOf(ctx?.paymentPayload) });
 }
 
 /** A facilitator answer @x402/core could not read as a settle response (its

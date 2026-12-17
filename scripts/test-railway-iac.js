@@ -116,6 +116,20 @@ ok(/^\d+\.\d+\.\d+$/.test(pkg.dependencies?.railway || ""), `the railway SDK is 
 ok(existsSync(join(ROOT, ".railway/package-lock.json")), "the SDK has a lockfile");
 const lock = JSON.parse(readFileSync(join(ROOT, ".railway/package-lock.json"), "utf8"));
 ok(lock.packages?.["node_modules/railway"]?.version === pkg.dependencies?.railway, "the lockfile resolves the pinned version");
+// One SDK version in the repository: the server's feature-flag provider
+// (src/feature-flags-railway.js) installs the same package from the root
+// manifest, so the IaC plan and the server never read two typings of it.
+{
+  const rootPkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const rootLock = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8"));
+  const samePin = (a, b) => /^\d+\.\d+\.\d+$/.test(a || "") && a === b;
+  ok(samePin(rootPkg.dependencies?.railway, pkg.dependencies?.railway), `the root manifest and .railway pin one railway version (${rootPkg.dependencies?.railway} and ${pkg.dependencies?.railway})`);
+  ok(rootLock.packages?.["node_modules/railway"]?.version === pkg.dependencies?.railway, "the root lockfile resolves that version");
+  ok(!samePin("3.19.0", "3.22.0") && !samePin("^3.22.0", "^3.22.0") && samePin("3.22.0", "3.22.0"), "control: two versions, or one range, are not one pin");
+}
+// The project's variables policy is typed by the SDK (3.21.0 and later), so
+// the call takes no cast that would hide a misspelled field.
+ok(!/as Parameters<typeof project>/.test(readFileSync(join(ROOT, ".railway/railway.ts"), "utf8")), "project() is called without a cast");
 
 // The file type-checks against the SDK it is planned with: each service
 // config is checked against the SDK's service type (a readonly `as const`

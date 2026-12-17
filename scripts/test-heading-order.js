@@ -8,7 +8,10 @@
 // and that a new page cannot quietly reintroduce the gap.
 //
 //   TARGET_URL=http://127.0.0.1:3000 node scripts/test-heading-order.js
-const BASE = (process.env.TARGET_URL || "http://localhost:3000").replace(/\/$/, "");
+import { targetOrBoot } from "./lib/target-or-boot.js";
+// The server TARGET_URL names, else one this suite boots on port 0.
+const target = await targetOrBoot("heading-order");
+const BASE = target.url;
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 
@@ -120,5 +123,6 @@ for (const path of PAGES) {
   ok(empty.length === 0, `${path}: no empty headings${empty.length ? ` (${empty.length})` : ""}`);
 }
 
+await target.stop();
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

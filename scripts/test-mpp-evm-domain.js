@@ -22,17 +22,14 @@
 // Boots the real server with the paywall ACTIVE against a stub facilitator, so
 // the assertions are about the real gate chain and not a mock of it.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { Challenge, Credential, PaymentRequest, x402 } from "mppx";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { diagnoseEvmAuthorizationDomain, domainMismatchDetail } from "../src/mpp-evm-domain.js";
 import { mppChallengesSuppressed, noteWrongDomainSigner, mppFallbackStatus, _resetMppFallback, _setMppFallbackLogger } from "../src/mpp-fallback.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { bootServer } from "./lib/boot-server.js";
 
-const PORT = 3105;
-const FAC_PORT = 3106;
-const B = `http://127.0.0.1:${PORT}`;
 const SECRET = "test-mpp-domain-secret";
 const TREASURY = "0x000000000000000000000000000000000000dEaD";
 const TX = `0x${"cd".repeat(32)}`;
@@ -69,21 +66,29 @@ facilitator = createServer((req, res) => {
     res.writeHead(404); res.end();
   });
 });
-await new Promise((r) => facilitator.listen(FAC_PORT, r));
+// Both on port 0, each port read back: the stub's from its own address(), the
+// server's from the child's listening line (bootServer, which passes this
+// environment on). A fixed port is answered by whatever else already holds it.
+await new Promise((r) => facilitator.listen(0, "127.0.0.1", r));
+const FAC_PORT = facilitator.address().port;
 
-proc = spawn(process.execPath, ["src/server.js"], {
+const srv = await bootServer({
+  stores: false,
+  readyPath: null,
   env: {
-    ...process.env, PORT: String(PORT), FREE_MODE: "",
+    FREE_MODE: "",
     WALLET_ADDRESS: TREASURY, NETWORK: "base",
     FACILITATOR_URL: `http://127.0.0.1:${FAC_PORT}`,
     MPP_SECRET_KEY: SECRET,
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", PAYMENT_NETWORKS: "base",
   },
-  // NOT "ignore". This failed once in CI on 2026-08-31 with a healthy credential
-  // getting a 402, and the server's own reason had been discarded - the run
-  // proved only that something went wrong. Keep the tail.
-  stdio: ["ignore", "pipe", "pipe"],
+  // The output is kept (bootServer pipes it). This failed once in CI on
+  // 2026-08-31 with a healthy credential getting a 402, and the server's own
+  // reason had been discarded - the run proved only that something went wrong.
+  // Keep the tail.
 });
+proc = srv.child;
+const B = srv.url;
 
 /** Build an MPP evm/charge credential against a live challenge, signing the
  *  EIP-3009 authorization under whatever domain NAME the caller names. */
@@ -115,7 +120,7 @@ const challengeFrom = (res) => {
 };
 
 try {
-  let serverLog = "";
+  let serverLog = srv.log().slice(-8000);
 const keep = (c) => { serverLog = (serverLog + c).slice(-8000); };
 proc.stdout?.on("data", keep);
 proc.stderr?.on("data", keep);

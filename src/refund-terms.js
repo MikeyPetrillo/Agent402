@@ -165,8 +165,11 @@ export function refundClauses({ gatewayBatched = false } = {}) {
     {
       id: "sanctions-before-repayment",
       section: "Refunds on-chain",
-      text: "Before a repayment is sent we check the receiving address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made.",
+      // scripts/refund-run.js screens every repayment that names an address; a
+      // Lightning repayment pays the buyer's own invoice and names none.
+      text: `Before a repayment to a wallet address is sent we check that address against the published sanctions lists; we do not send to a listed address, and a repayment waits while that check cannot be made.${lightningAnyEnabled() ? " A repayment over Lightning pays the invoice you give us and names no address to check." : ""}`,
       screenedBeforeSend: true,
+      ...(lightningAnyEnabled() ? { notScreened: ["lightning"] } : {}),
     },
     {
       id: "compliance-refusal-final",

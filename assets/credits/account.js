@@ -31,6 +31,7 @@
   var allBalances = [];
   function dayOf(x) { var d = new Date((x && x.createdAt) || ""); return isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }); }
   function balanceName(b) {
+    if (b && b.starter === true) return "Starter balance (promotional credit)";
     var mine = dayOf(b), id = String((b && b.keyId) || "");
     if (!mine) return "Balance " + id.slice(-4);
     var twin = allBalances.some(function (o) { return o && o.keyId !== b.keyId && dayOf(o) === mine; });
@@ -140,7 +141,7 @@
         ])]) : h("p", { text: "No calls yet." }),
       ]));
       var rows = (hist.holds || []).concat(hist.rows || []);
-      var NAMES = { charge: "Charge", purchase: "Purchase", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked", repaid: "Charge repaid" };
+      var NAMES = { charge: "Charge", purchase: "Purchase", starter: "Starter balance (promotional)", topup: "Top-up", refund: "Refund", hold: "Held for a call", key: "New key issued", revoked: "Key revoked", repaid: "Charge repaid" };
       wrap.appendChild(h("div", { class: "acct-section" }, [
         h("h3", { text: "Activity" }),
         rows.length ? h("div", { class: "tablewrap" }, [h("table", null, [
@@ -156,6 +157,8 @@
     }).catch(function () {});
   }
   function refundSection(b, card) {
+    // A starter balance is promotional credit: it says so, with no refund button (src/credits-starter.js).
+    if (b.starter === true) return h("div", { class: "acct-section" }, [h("h3", { text: "Refund" }), h("p", { text: b.starterNote || "" })]);
     return h("div", { class: "acct-section" }, [
         h("h3", { text: "Refund" }),
         h("p", { text: "The whole unspent balance (" + usdFine(b.balanceUsd) + ") goes back to the payment method that paid, with no fee, and the balance closes." }),
@@ -176,11 +179,12 @@
     // The balance in calls (src/credits-coverage.js callsLeft): by the tools this key used most, else the typical jobs.
     if (b.callsLeft && b.callsLeft.text) card.appendChild(h("p", { class: "acct-calls", text: b.callsLeft.text + "." }));
     card.appendChild(h("div", { class: "acct-meta" }, [
-      h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
+      h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: b.starter === true ? "Given " + usd(b.starterUsd) + " (promotional)" : "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
       b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: (b.calls || 0) + " calls" }),
     ]));
     var actions = h("div", { class: "acct-row" });
-    if (open) {
+    if (open && b.starter === true) actions.appendChild(h("p", { text: "A starter balance cannot be topped up. Buy credits below as a balance of their own." }));
+    if (open && b.starter !== true) {
       var fits = packs.filter(function (p) { return p.usd <= b.roomUsd + 1e-9; });
       var sel = h("select", { id: "pack-" + b.keyId, disabled: fits.length ? null : true }, fits.length ? fits.map(function (p) { return h("option", { value: p.id, text: "Add " + usd(p.usd) }); }) : [h("option", { text: "No room under the cap" })]);
       actions.appendChild(h("label", { for: "pack-" + b.keyId }, ["Top up (room for " + usd(b.roomUsd) + ")", sel]));
@@ -289,7 +293,7 @@
       var sec = h("div", { class: "acct-section" }, [
         h("h2", { text: "Connected apps" }),
         h("p", { text: "Apps you connected with your email code pay for tool calls from one balance, up to a daily cap (UTC day). Change a cap or disconnect an app here; a disconnected app stops paying at once. A call is refused once it would pass either the app's cap or the balance's own daily limit." }),
-        c.connectorUrl ? h("p", null, ["To connect Claude, Cursor or another MCP app, give it this connector address: ", h("code", { text: c.connectorUrl }), ". It asks for your email code, then a balance and a daily cap."]) : null,
+        c.connectorUrl ? h("p", null, ["To connect Claude, Grok Build or another MCP app, give it this connector address: ", h("code", { text: c.connectorUrl }), ". It asks for your email code, then a balance and a daily cap."]) : null,
       ]);
       wrap.appendChild(sec);
       if (!c.apps || !c.apps.length) { sec.appendChild(h("p", { text: "No apps are connected." })); bind(wrap); return; }

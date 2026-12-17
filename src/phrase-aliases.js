@@ -59,7 +59,11 @@ export const PHRASE_ALIASES = Object.freeze({
   // wallet's holdings across chains are wallet-positions' and the weather
   // now is weather-current's ("current weather" is left out: the two words
   // apart are another job). One word of a phrase earns nothing.
-  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown"]),
+  "extract": Object.freeze(["scrape-url", "scrape-webpage", "url-markdown", "webpage-markdown",
+    // A page fetched or read as text is the same read (find-misses, 2026-12-15):
+    // "fetch" alone is fetch-json's, "clean text" or "plain text" alone is
+    // html-strip's or the hygiene pack's, so only the words together count.
+    "fetch-web-page", "fetch-webpage", "get-webpage-text", "get-web-page-text", "url-as-text", "fetch-url-as-text", "page-as-text", "page-as-plain-text", "read-as-clean-text"]),
   "v1-chat-metered": Object.freeze(["llm-chat-completion", "llm-chat", "chat-completion-api"]),
   "wallet-positions": Object.freeze(["wallet-portfolio", "evm-wallet-portfolio"]),
   "weather-current": Object.freeze(["weather-now", "weather-right-now"]),
@@ -131,30 +135,121 @@ export const PHRASE_ALIASES = Object.freeze({
 export const PHRASE_SKIP = Object.freeze(new Set(["a", "an", "the", "of", "for", "in", "on", "at", "to", "is", "are", "was", "s", "what", "whats", "me", "my",
   // Determiners and the auxiliary "do": "who owns this domain", "what
   // authentication does this openapi spec require".
-  "this", "these", "those", "its", "your", "our", "their", "do", "does", "did"]));
+  "this", "these", "those", "its", "your", "our", "their", "do", "does", "did",
+  // The pronoun a follow-up step names its object by: "read it as clean text".
+  "it"]));
+
+// BOUNDED PHRASES: everyday words that name a tool only when nothing beside
+// them makes them part of another task. Reading one web page's content is the
+// class here (find-misses, 2026-12-15: "fetch a web page" and "read it as
+// clean text" each led with a tool beside the reader): a fetching verb next to
+// a page ("get a web page", "download the article"), a content noun next to a
+// page or a url ("page text", "text of a web page", "article text"), or the
+// content from one ("text from a url"). Those words also stand inside other
+// jobs, as a qualifier of another noun: "get website favicon", "download
+// website sitemap", "page content changes", "linkedin article text", "pdf page
+// text", "hidden text from a web page", "encode text for a url". So a bounded
+// phrase counts only when the word right after its window is absent or in
+// PHRASE_BOUNDS, and the word right before it is absent, in PHRASE_BOUNDS, or
+// not needed because the window opens on its own verb ("how do i get a web
+// page"). A link written in the query (http, https or www) is set aside
+// first: it is the page, never a qualifier. A "url" takes no verb ("fetch the
+// url and parse json" is fetch-json's), and a verb, a noun or a page alone
+// earns nothing, as with every phrase here.
+const READ_VERBS = ["fetch", "get", "read", "open", "download", "grab", "load", "retrieve"];
+const READ_VERB_PAGES = ["web-page", "webpage", "page", "website", "article"];
+const READ_NOUNS = ["text", "content"];
+const READ_NOUN_PAGES = ["web-page", "page", "webpage", "website", "article", "url"];
+export const READ_PAGE_PHRASES = Object.freeze([
+  ...READ_VERBS.flatMap((v) => READ_VERB_PAGES.map((p) => `${v}-${p}`)),
+  ...READ_NOUNS.flatMap((n) => READ_NOUN_PAGES.map((p) => `${p}-${n}`)),
+  ...READ_NOUNS.flatMap((n) => READ_NOUN_PAGES.map((p) => `${n}-from-${p}`)),
+]);
+export const BOUNDED_PHRASE_ALIASES = Object.freeze({
+  "extract": READ_PAGE_PHRASES,
+});
+// The words that may stand beside a bounded phrase: the fetching verbs, what
+// a buyer asks the read for (clean, plain or readable text, as markdown), and
+// the words a request is put in ("i need", "how can i", "give me", "then", "from").
+export const PHRASE_BOUNDS = Object.freeze(new Set([...READ_VERBS, "extract", "scrape", "pull", "copy", "need", "want", "give", "show", "return", "i", "how", "can", "please", "just", "only", "all", "then", "as", "from", "into", "with",
+  "clean", "plain", "readable", "raw", "full", "main", "whole", "entire", "text", "content", "contents", "markdown"]));
+const BOUND_OPENERS = new Set(READ_VERBS);
+// A link the query writes, set aside before the bounds are read.
+const LINK_RE = /\b(?:https?:\/\/|www\.)\S*/gi;
 
 const QUERY_MAX = 500;
 const WORDS_MAX = 64;
 // slug -> its phrases as word lists, built once.
-const TABLE = Object.entries(PHRASE_ALIASES).map(([slug, phrases]) => [slug, phrases.map((p) => splitTokens(p)).filter((ws) => ws.length >= 2)]);
+const asTable = (table) => Object.entries(table).map(([slug, phrases]) => [slug, phrases.map((p) => splitTokens(p)).filter((ws) => ws.length >= 2)]);
+const TABLE = asTable(PHRASE_ALIASES);
+const BOUNDED_TABLE = asTable(BOUNDED_PHRASE_ALIASES);
 // Every word any phrase holds: a query with none of them is done in one pass.
-const ANY_WORD = new Set(TABLE.flatMap(([, phrases]) => phrases.flat()));
+const ANY_WORD = new Set([...TABLE, ...BOUNDED_TABLE].flatMap(([, phrases]) => phrases.flat()));
 
-/** Whether `words` (a phrase) is one contiguous window of `q` (the query's
- *  words with the function words set aside), in any order. */
-function windowHolds(q, words) {
+/** The first place at or after `from` where `words` (a phrase) is one
+ *  contiguous window of `q` (the query's words with the function words set
+ *  aside), in any order; -1 when there is none. */
+function windowAt(q, words, from = 0) {
   const n = words.length;
-  for (let i = 0; i + n <= q.length; i++) {
+  for (let i = from; i + n <= q.length; i++) {
     let all = true;
     for (let j = 0; j < n && all; j++) {
       let found = false;
       for (let k = 0; k < n && !found; k++) found = q[i + k] === words[j];
       all = found;
     }
-    if (all) return true;
+    if (all) return i;
+  }
+  return -1;
+}
+
+/** Whether a bounded phrase stands in `q` with nothing beside it that makes
+ *  it part of another task (BOUNDED PHRASES, above). */
+function boundedWindowHolds(q, words) {
+  const n = words.length;
+  for (let i = windowAt(q, words); i >= 0; i = windowAt(q, words, i + 1)) {
+    const before = i === 0 || BOUND_OPENERS.has(q[i]) || PHRASE_BOUNDS.has(q[i - 1]);
+    const after = i + n === q.length || PHRASE_BOUNDS.has(q[i + n]);
+    if (before && after) return true;
   }
   return false;
 }
+
+/** The tool a query asks for whole by one of its bounded phrases: every
+ *  word of the query (function words and links set aside) is in that phrase's
+ *  window or is a bound ("fetch a page", "please get the page text", "fetch
+ *  the page, then read it as clean text"). The ask names the tool, as a query
+ *  that is a tool's slug does: /api/find ranks it first. Any other word
+ *  ("fetch page speed", "load a page in a browser") leaves it null, and the query
+ *  is ranked by its words. Two tools asked whole read as none.
+ * @param {string} query
+ * @returns {string|null} */
+export function boundedPhraseNames(query) {
+  if (typeof query !== "string") return null;
+  const text = query.slice(0, QUERY_MAX);
+  const raw = splitTokens(text).slice(0, WORDS_MAX);
+  let any = false;
+  for (let i = 0; i < raw.length && !any; i++) any = ANY_WORD.has(raw[i]);
+  if (!any) return null;
+  const q = splitTokens(text.replace(LINK_RE, " ")).slice(0, WORDS_MAX).filter((w) => !PHRASE_SKIP.has(w));
+  const qWords = new Set(q);
+  let named = null;
+  for (const [slug, phrases] of BOUNDED_TABLE) {
+    for (const words of phrases) {
+      if (!words.every((w) => qWords.has(w)) || !boundedWindowHolds(q, words)) continue;
+      if (!q.every((w) => words.includes(w) || PHRASE_BOUNDS.has(w))) continue;
+      if (named !== null && named !== slug) return null;
+      named = slug;
+    }
+  }
+  return named;
+}
+
+const addHit = (hits, slug, words) => {
+  let set = hits.get(slug);
+  if (!set) hits.set(slug, (set = new Set()));
+  for (const w of words) set.add(w);
+};
 
 /**
  * The phrase aliases a query writes out whole.
@@ -164,7 +259,8 @@ function windowHolds(q, words) {
  */
 export function phraseAliasHits(query) {
   if (typeof query !== "string") return null;
-  const raw = splitTokens(query.slice(0, QUERY_MAX)).slice(0, WORDS_MAX);
+  const text = query.slice(0, QUERY_MAX);
+  const raw = splitTokens(text).slice(0, WORDS_MAX);
   let any = false;
   for (let i = 0; i < raw.length && !any; i++) any = ANY_WORD.has(raw[i]);
   if (!any) return null;
@@ -174,10 +270,18 @@ export function phraseAliasHits(query) {
   let hits = null;
   for (const [slug, phrases] of TABLE) {
     for (const words of phrases) {
-      if (!words.every((w) => qWords.has(w)) || !windowHolds(q, words)) continue;
-      let set = (hits ||= new Map()).get(slug);
-      if (!set) hits.set(slug, (set = new Set()));
-      for (const w of words) set.add(w);
+      if (!words.every((w) => qWords.has(w)) || windowAt(q, words) < 0) continue;
+      addHit((hits ||= new Map()), slug, words);
+    }
+  }
+  // The bounded table reads the query with its links set aside.
+  let qb = null;
+  for (const [slug, phrases] of BOUNDED_TABLE) {
+    for (const words of phrases) {
+      if (!words.every((w) => qWords.has(w))) continue;
+      qb ||= splitTokens(text.replace(LINK_RE, " ")).slice(0, WORDS_MAX).filter((w) => !PHRASE_SKIP.has(w));
+      if (!boundedWindowHolds(qb, words)) continue;
+      addHit((hits ||= new Map()), slug, words);
     }
   }
   return hits;

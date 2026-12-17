@@ -83,7 +83,7 @@ jobs:
       - name: Send
         env:
           SOLANA_BURNER_KEY: ${{ secrets.SOLANA_BURNER_KEY }}
-          AGENT402_OPERATOR_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          AGENT402_OPERATOR_TOKEN: ${{ secrets.OPERATOR_TOKEN_SOLANA_REFUND_SEND || secrets.AGENT402_OPERATOR_TOKEN }}
           TO: ${{ inputs.to }}
           USD: ${{ inputs.usd }}
           MAX: ${{ inputs.max_usd }}

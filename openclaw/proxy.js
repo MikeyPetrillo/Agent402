@@ -78,13 +78,64 @@ const MAX_BODY = 2 * 1024 * 1024;
 const DISCOVERY_ATTEMPTS = 3;
 const DISCOVERY_MAX_WAIT_MS = 5000;
 
+// The most bytes a response from the server is read to, the ceiling
+// agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+// 96 MB): a larger one is refused as it arrives, never held whole. Every read
+// of a body goes through boundedBytesOf, a shed 503's retry hint included.
+const READ_MAX_BYTES = 96 * 1024 * 1024;
+async function boundedBytesOf(r) {
+  const tooLarge = (n) => Object.assign(new Error(`The answer is larger than ${READ_MAX_BYTES} bytes (${n} bytes read or declared), so it was not read.`), { code: "RESPONSE_TOO_LARGE", status: r?.status });
+  const declared = Number(r?.headers?.get?.("content-length"));
+  // A cancel is not awaited: on a clone (a tee) it settles only once the
+  // other branch is read or canceled too, and the refusal must not wait.
+  const drop = (p) => { try { Promise.resolve(p).catch(() => {}); } catch { /* already gone */ } };
+  if (Number.isFinite(declared) && declared > READ_MAX_BYTES) {
+    try { drop(r.body?.cancel?.()); } catch { /* already gone */ }
+    throw tooLarge(declared);
+  }
+  const reader = r?.body && typeof r.body.getReader === "function" ? r.body.getReader() : null;
+  if (!reader) {
+    const whole = new Uint8Array(await r.arrayBuffer());
+    if (whole.length > READ_MAX_BYTES) throw tooLarge(whole.length);
+    return whole;
+  }
+  const chunks = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.length;
+    if (received > READ_MAX_BYTES) {
+      try { drop(reader.cancel()); } catch { /* already gone */ }
+      throw tooLarge(received);
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(received);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return all;
+}
+// A JSON body parsed after a read under READ_MAX_BYTES (a response with no
+// body stream and no arrayBuffer, a stub, is read with its own json()).
+async function jsonOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return r.json();
+  return JSON.parse(new TextDecoder().decode(await boundedBytesOf(r)));
+}
+// A text body (a failed answer's) read under READ_MAX_BYTES the same way (a
+// stub with no body stream and no arrayBuffer is read with its own text()).
+async function bodyTextOf(r) {
+  if (!(r?.body && typeof r.body.getReader === "function") && typeof r?.arrayBuffer !== "function") return typeof r?.text === "function" ? String(await r.text()) : "";
+  return new TextDecoder().decode(await boundedBytesOf(r));
+}
+
 async function shedRetryWaitMs(r) {
   if (!r || r.status !== 503) return null;
   const header = r.headers && typeof r.headers.get === "function" ? r.headers.get("retry-after") : null;
   let seconds = header != null && String(header).trim() !== "" ? Number(header) : NaN;
   if (!Number.isFinite(seconds)) {
     try {
-      const body = await (typeof r.clone === "function" ? r.clone() : r).json();
+      const body = await jsonOf(typeof r.clone === "function" ? r.clone() : r);
       seconds = Number(body && body.retryAfterSeconds);
     } catch { seconds = NaN; }
   }
@@ -121,7 +172,7 @@ async function discoveryFetch(fetchImpl, label, url, init) {
 const ERROR_BODY_MAX = 4000;
 async function responseError(message, r) {
   let text = "";
-  try { text = typeof r?.text === "function" ? String(await r.text()) : ""; } catch { text = ""; }
+  try { text = await bodyTextOf(r); } catch { text = ""; }
   text = text.slice(0, ERROR_BODY_MAX);
   let body = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
@@ -134,7 +185,7 @@ async function responseError(message, r) {
 
 export async function loadRoutes(upstream, fetchImpl = fetch, { pricing = "metered" } = {}) {
   const r = await discoveryFetch(fetchImpl, "GET /v1/models", `${upstream}/v1/models`, () => ({ headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) }));
-  return routesFromCatalog(await r.json(), { pricing });
+  return routesFromCatalog(await jsonOf(r), { pricing });
 }
 
 function readBody(req, limit = MAX_BODY) {
@@ -287,7 +338,7 @@ export async function startProxy({ upstream = DEFAULT_UPSTREAM, creditsKey = nul
     // (v2 / v1); payment-receipt is MPP's. The client sees what it paid.
     for (const h of ["content-type", "x-credits-balance", "payment-response", "x-payment-response", "payment-receipt", "x-cache", "cache-control"]) { const v = up.headers.get(h); if (v) passthrough[h] = v; }
     if (!up.ok && /json/i.test(passthrough["content-type"] || "")) {
-      const raw = await up.text();
+      const raw = await bodyTextOf(up);
       let doc = null;
       try { doc = JSON.parse(raw); } catch { /* not JSON after all: relayed as sent */ }
       const mapped = wire.mapRefusal(up.status, doc);

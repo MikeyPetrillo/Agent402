@@ -72,7 +72,7 @@ const md = tracked.filter((f) => f.endsWith(".md") && (
 const manifests = tracked.filter((f) => /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$/.test(f) || /\.plugin\.json$/.test(f));
 const samples = [...tracked.filter((f) => /^assets\/samples\/[^/]+\.json$/.test(f)), ...manifests];
 ok(md.includes("README.md") && md.some((f) => f.startsWith("wiki/")) && md.includes("mcp/README.md") && samples.length > manifests.length, `the scan reads the markdown trees and the sample fixtures (${md.length} markdown files, ${samples.length - manifests.length} fixtures)`);
-ok(md.includes("plugins/agent402/skills/agent402/SKILL.md") && md.includes("plugins/agent402/README.md") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json"].every((f) => manifests.includes(f)), `...and the coding-agent plugins: their skill, README and manifests (${manifests.length} manifests)`);
+ok(md.includes("plugins/agent402/skills/agent402/SKILL.md") && md.includes("plugins/agent402/README.md") && md.includes("plugins/agent402-directory/README.md") && manifests.includes("plugins/agent402-directory/.claude-plugin/plugin.json") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json"].every((f) => manifests.includes(f)), `...and the coding-agent plugins: their skill, README and manifests (${manifests.length} manifests)`);
 
 const findings = [];
 for (const f of md) for (const x of scan(readFileSync(join(ROOT, f), "utf8"))) findings.push(`${f}:${x.line} ${x.what}: ${x.text}`);

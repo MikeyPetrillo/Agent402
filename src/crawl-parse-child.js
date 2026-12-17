@@ -54,6 +54,10 @@ const MAX_WHOLE_HEIGHT = 64;
 // What an object key adds to a piece's weight beyond its text: a distinct key
 // is interned and added to its object's table when the piece is rebuilt.
 const KEY_WEIGHT = 40;
+// A container of more than this many entries (keys or items) is never sent
+// whole, however light: it is opened, so the server's builder sees it close and
+// can record it (src/crawl-parse.js LARGE_CONTAINER_OVER, sent as `openOver`).
+// Infinity when the server sends none (probe.openOver, set per document).
 
 /**
  * About what parsing `text` costs this process's heap, from one pass over its
@@ -91,7 +95,7 @@ const exoticNumber = (v) => (v === 0 ? 1 / v < 0 : !Number.isFinite(v));
  * bounded by the height limit. `probe.exotic` is set when a number JSON text
  * cannot carry is seen.
  */
-const probe = { left: 0, exotic: false };
+const probe = { left: 0, exotic: false, openOver: Infinity };
 function wholeWeight(v, budget) {
   probe.left = budget;
   return spend(v, 0) ? budget - probe.left : -1;
@@ -106,9 +110,11 @@ function spend(v, depth) {
   if (depth >= MAX_WHOLE_HEIGHT) return false;
   probe.left -= 2;
   if (Array.isArray(v)) {
+    if (v.length > probe.openOver) return false;
     for (let i = 0; i < v.length; i++) { probe.left -= 1; if (probe.left < 0 || !spend(v[i], depth + 1)) return false; }
   } else {
-    for (const k in v) { probe.left -= k.length + 4 + KEY_WEIGHT; if (probe.left < 0 || !spend(v[k], depth + 1)) return false; }
+    let n = 0;
+    for (const k in v) { if (++n > probe.openOver) return false; probe.left -= k.length + 4 + KEY_WEIGHT; if (probe.left < 0 || !spend(v[k], depth + 1)) return false; }
   }
   return probe.left >= 0;
 }
@@ -222,6 +228,7 @@ if (isChild) {
         catch (e) { post({ id: m.id, invalid: { name: String(e?.name || "SyntaxError"), message: String(e?.message || e) } }); release(); return; }
         text = null;
         const state = { limit: Math.max(1024, Number(m.pieceBytes) || 65536), clone: m.clone === true };
+        probe.openOver = Number(m.openOver) > 0 ? Number(m.openOver) : Infinity;
         job = { id: m.id, it: stepsFor(value, state), state };
         sendPiece();
       } else if (m.op === "next" && job && job.id === m.id) {

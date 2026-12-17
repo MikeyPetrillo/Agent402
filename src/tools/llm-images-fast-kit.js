@@ -62,7 +62,7 @@ import { notChargedHere } from "../not-charged.js";
 import { providerContentFiltered, providerBodyContentFiltered, withProviderRefusal } from "./content-filter.js";
 import { pictureSourceOf, pictureFromBytes, readPicture } from "./picture-input.js";
 import { pngChunks } from "./image-headers.js";
-import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs } from "../evm-validity.js";
+import { EVM_RUN_SECONDS, SETTLE_MARGIN_SECONDS, evmCredentialBudgetMs, evmCredentialSettleableMs } from "../evm-validity.js";
 import { inflateSync, constants as zlibConstants } from "node:zlib";
 import { readNoText, withNoText, noTextProperty, NO_TEXT_LISTING_OMIT } from "./no-text-option.js";
 import { imageOutputOptions, imageOutputOptionProperties, IMAGE_FORMAT_MEDIA_TYPES, CONVERTED_JPEG_QUALITY, IMAGE_LISTING_OMITS, IMAGE_UPSCALE_SENTENCE } from "./image-output-options.js";
@@ -70,6 +70,7 @@ import { sniffFormat } from "./image-ops.js";
 import { markMediaBytes } from "../ai-media-mark.js";
 import { runImageOffThread, LARGE_JOB_TIMEOUT_MS } from "./image-pool.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
+import { VIDEO_CLIP_MAX_BYTES } from "../job-result-ceiling.js";
 
 export const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
 export const OPENROUTER_VIDEOS_URL = "https://openrouter.ai/api/v1/videos";
@@ -181,7 +182,12 @@ export const IMAGE_TIERS = {
   // listed edit model fits under this price's bound, so an outage is a 503
   // (not charged). Re-read 2026-11-12: black-forest-labs/flux-3-image takes
   // reference images but lists above this bound at every resolution, so it
-  // is not a link at this price.
+  // is not a link at this price. Read 2026-12-13: google/gemini-nano-banana-3
+  // edits well (two supervised calls, 1024x1024 JPEG in about 8 s) but bills
+  // reasoning tokens beside its image tokens, and the images wire takes no
+  // cap on them, so it has no worst case to hold to a bound. Each measured
+  // call sat far above this price's bound and just under the pro edit's,
+  // with nothing left for longer reasoning or more references. Not a link.
   "v1-images-edit": {
     path: IMAGES_EDIT_PATH,
     price: 0.02,
@@ -257,6 +263,8 @@ export const VIDEOS_PRICE = 0.25;
 /** The default clip: what a request that names no length or sound gets. */
 export const VIDEOS_DURATION_SECONDS = 4;
 export const VIDEOS_RESOLUTION = "720p";
+/** A clip over the size a job keeps: the upstream's, answered before settlement. */
+const clipTooLarge = () => bad(`The generated clip is larger than ${VIDEO_CLIP_MAX_BYTES / 1048576} MB, the most one answer carries; retry.`, 502);
 // The shapes a clip can take. Each model makes only the ones its listing
 // names (VIDEO_LINKS `aspects`): a square clip is made by the second model alone.
 export const VIDEOS_ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3"];
@@ -476,10 +484,16 @@ const IMAGE_LINK_TIMEOUT_MS = Math.max(5_000, parseInt(process.env.IMAGE_LINK_TI
 // before it, so settlement and the write fit.
 const CDN_LINK_MIN_START_MS = 15_000;
 const CDN_LINK_TAIL_MS = 5_000;
-/** The per-link timeout under the CDN wait; `defaultMs` off the CDN; null
- *  when a further link could not finish in time. The first link always starts. */
+/** The per-link timeout under the CDN wait and the run's presented window
+ *  (the connector's deadline or a short-lived payment's expiry, read through
+ *  evmCredentialSettleableMs, which also reads an EVM authorization's own
+ *  settleable life); `defaultMs` with neither; null when a further link could
+ *  not finish in time. The first link always starts. */
 export function cdnLinkTimeoutMs(req, defaultMs, startedLinks, now = Date.now()) {
-  const left = cdnSyncLeftMs(req, now);
+  const cdnLeft = cdnSyncLeftMs(req, now);
+  let windowLeft = null;
+  try { windowLeft = req && typeof req === "object" && req.headers ? evmCredentialSettleableMs(req, { nowMs: now }) : null; } catch { windowLeft = null; }
+  const left = cdnLeft == null ? windowLeft : windowLeft == null ? cdnLeft : Math.min(cdnLeft, windowLeft);
   if (left == null) return defaultMs;
   const usable = left - CDN_LINK_TAIL_MS;
   if (startedLinks > 0 && usable < CDN_LINK_MIN_START_MS) return null;
@@ -587,7 +601,7 @@ function editReferences(input) {
 async function resolveEditReferences(refs) {
   if (!refs.some((r) => typeof r !== "string")) return refs;
   // An unconfigured server fetches nothing (the upstream call's own check answers the same 503 later).
-  if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!OPENROUTER_KEY()) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   return Promise.all(refs.map((r, i) => (typeof r === "string" ? r : readPicture(r, editPictureOptions(refs.length > 1 ? `image ${i + 1}` : "image")).then((p) => p.dataUrl))));
 }
 // The references a multipart body's file part made, already judged
@@ -705,7 +719,7 @@ export async function imageTierHandler(tierSlug, input, req, { zdr = false, jimp
     // (src/cdn-sync-window.js): a fallback link that cannot finish in what is
     // left is not started, and the call ends with a 504 (not charged).
     const linkTimeoutMs = cdnLinkTimeoutMs(req, IMAGE_LINK_TIMEOUT_MS, started);
-    if (linkTimeoutMs == null) throw bad(`The image did not finish within the time this connection waits for an answer.${notChargedHere()} Retry, or send Prefer: respond-async for a job link.`, 504);
+    if (linkTimeoutMs == null) throw bad(`The image did not finish within the time this call has left for an answer.${notChargedHere()} Retry, or send Prefer: respond-async for a job link.`, 504);
     if (!linkBounds(link)) {
       lastErr = bad("Image tier temporarily unavailable", 503);
       continue;
@@ -1072,7 +1086,7 @@ async function animateHandler(input, req, { tier = "image-animate", path = ANIMA
   if (!videoLinksFor({ seconds, audio, firstFrame: true, model, aspect: asked }).length) throw videoOptionUnavailable(path, seconds, audio, asked);
   // The key check before any read of the buyer's URL: an unconfigured server
   // fetches nothing (the submit's own check answers the same 503 later).
-  if (!OPENROUTER_KEY()) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!OPENROUTER_KEY()) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   // The data URL is held in one place, let go of once a model holds the job
   // (`release`), so a call waiting minutes on its clip keeps no copy.
   let picture = await animateImage(source);
@@ -1117,7 +1131,7 @@ function videoSubmitFilteredError(bodyText, tier) {
 
 async function openRouterGet(url, { timeoutMs = 30_000, accept } = {}) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("LLM gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("LLM gateway unavailable: this tool's upstream is not configured on this server", 503);
   try {
     return await fetch(url, { method: "GET", headers: { Authorization: `Bearer ${key}`, ...OPENROUTER_ATTRIBUTION, ...(accept ? { Accept: accept } : {}) }, signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
@@ -1371,7 +1385,13 @@ async function runVideoJob({ links, bodyFor, parkBody, release }, req, { tier, p
     if (parkKey && !e?.videoParked) void unparkVideoJob(parkKey, parkMember(served.model, id));
     throw e;
   }
+  // A clip is held to VIDEO_CLIP_MAX_BYTES, the size a job record is made to
+  // keep (src/job-result-ceiling.js), before the answer and so before any
+  // settlement: a larger one is the upstream's fault and is not charged.
+  const declared = Number(c.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > VIDEO_CLIP_MAX_BYTES) { await c.body?.cancel?.().catch(() => {}); throw clipTooLarge(); }
   const bytes = Buffer.from(await c.arrayBuffer());
+  if (bytes.length > VIDEO_CLIP_MAX_BYTES) throw clipTooLarge();
   if (!bytes.length) throw bad("Upstream returned an empty clip - retry", 502);
   reportProgress({ stage: "encoding" }, req);
   const mediaType = (c.headers?.get?.("content-type") || "video/mp4").split(";")[0].trim() || "video/mp4";
@@ -1445,7 +1465,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      `Budget text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. Send failover:false to serve only FLUX.2 Klein 4B (the call fails when it cannot answer, so a series keeps one style), and format png or jpeg to choose the container: a JPEG is converted to PNG on our side at the same size, and the WebP link is skipped. ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.`,
+      `Budget text-to-image over x402 on the OpenAI images wire (prompt in, inline base64 out) at $0.02 per picture, a quarter of the flagship /v1/images/generations price. Served by FLUX.2 Klein 4B (about 2 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein, then Recraft V4.1 Flash (WebP), as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. Send failover:false to serve only FLUX.2 Klein 4B (the call fails when it cannot answer, so a series keeps one style), and format png or jpeg to choose the container: a JPEG is converted to PNG on our side at the same size, and the WebP link is skipped. ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/fast.`,
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "cheap", "flux", "budget", "fast", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1463,7 +1483,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.050",
     description:
-      `Higher-fidelity text-to-image over x402 - OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. When FLUX 3 Image Klein draws it, prepaid credits pay ${usdText(IMAGE_TIERS["v1-images-fast"].price)}, its own price; an x402 payment (exact, signed before the model is chosen) stays at the list price, and the answer's charge field says which. Send failover:false to serve only FLUX.2 Pro (the call fails when it cannot answer, so a series keeps one style), and format png for a PNG (FLUX.2 Pro makes it itself; the failover's JPEG is converted on our side at the same size). ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.`,
+      `Higher-fidelity text-to-image over x402 on the OpenAI images wire (prompt in, inline base64 out) at $0.05 per picture. Served by FLUX.2 Pro (about 9 seconds per image, 1024x1024 JPEG) with FLUX 3 Image Klein as the failover. The answer names the model that served it in servedBy and sets failover to true when a failover link drew it. When FLUX 3 Image Klein draws it, prepaid credits pay ${usdText(IMAGE_TIERS["v1-images-fast"].price)}, its own price; an x402 payment (exact, signed before the model is chosen) stays at the list price, and the answer's charge field says which. Send failover:false to serve only FLUX.2 Pro (the call fails when it cannot answer, so a series keeps one style), and format png for a PNG (FLUX.2 Pro makes it itself; the failover's JPEG is converted on our side at the same size). ${IMAGE_UPSCALE_SENTENCE} n locked to 1, text-to-image only, size and quality fixed. Point any OpenAI SDK's images.generate() at base_url https://agent402.tools/v1 and call /images/pro.`,
     tags: ["image-generation", "images", "text-to-image", "generate", "generate-image", "create-image", "picture", "flux", "pro", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1481,7 +1501,7 @@ export const IMAGES_FAST_TOOLS = [
     category: "llm",
     price: "$0.020",
     description:
-      `Edit an image with a prompt (model-backed) over x402 - OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds; the answer names it in servedBy. Send format png for a PNG, converted on our side at the same size. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
+      `Edit an image with a prompt (model-backed) over x402 on the OpenAI images.edit wire (reference images and a prompt in, inline base64 out) at $0.02 per picture. Send one to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG reference images (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Send each picture at its original size, or its https URL: a shrunken copy comes back soft. The output is one JPEG of about one megapixel that follows the first reference's aspect ratio. Served by FLUX 3 Image Klein in about 10 seconds; the answer names it in servedBy. Send format png for a PNG, converted on our side at the same size. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1.`,
     tags: ["image-edit", "edit-image", "images", "image-to-image", "inpainting", "retouch", "photo-edit", "flux", "klein", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",
@@ -1511,7 +1531,7 @@ export const IMAGES_FAST_TOOLS = [
     price: "$0.060",
     modelBacked: true,
     description:
-      `Higher-fidelity image edit (model-backed) over x402 - OpenAI images.edit wire at ${usdText(IMAGE_TIERS["v1-images-edit-pro"].price)} per picture, for a series that keeps one character or style: send the same reference pictures (a character sheet, earlier pages) with each prompt. One to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG references (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Served by FLUX 3.1 Image at high quality and its ${EDIT_PRO_RESOLUTION} resolution setting, with no failover model, so every picture comes from the one model; the answer names it in servedBy. Output is one JPEG (format png for a PNG, made by the model) that follows the first reference's aspect ratio. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1/pro.`,
+      `Higher-fidelity image edit (model-backed) over x402 on the OpenAI images.edit wire at ${usdText(IMAGE_TIERS["v1-images-edit-pro"].price)} per picture, for a series that keeps one character or style: send the same reference pictures (a character sheet, earlier pages) with each prompt. One to ${IMAGE_EDIT_MAX_REFS} PNG or JPEG references (${IMAGE_EDIT_MIN_SIDE} px a side or more, up to ${IMAGE_EDIT_MAX_REF_BYTES / 1048576} MB each) as https URLs, base64 or data: URLs in JSON, or one as a multipart "image" file. Served by FLUX 3.1 Image at high quality and its ${EDIT_PRO_RESOLUTION} resolution setting, with no failover model, so every picture comes from the one model; the answer names it in servedBy. Output is one JPEG (format png for a PNG, made by the model) that follows the first reference's aspect ratio. ${IMAGE_UPSCALE_SENTENCE} No mask: describe the change in the prompt. n locked to 1; a failed generation is not charged on x402. ${SETTLE_FIRST_SENTENCE} Point any OpenAI SDK's images.edit() at base_url https://agent402.tools/v1/pro.`,
     tags: ["image-edit", "edit-image", "images", "image-to-image", "character-consistency", "multi-reference", "print", "flux", ...SHARED_TAGS],
     discovery: {
       bodyType: "json",

@@ -10,6 +10,7 @@
 //
 // Listed only when DECIDE_SERVICE_URL and DECIDE_INTERNAL_TOKEN are set.
 
+import { limiterKey } from "../rate-limit.js";
 import { minOf } from "../spread-safe.js";
 import { runInAbortableScope, drainSignal, clientGoneSignal } from "../drain-abort.js";
 import { setActualCharge, chargesActualSpend } from "../actual-charge.js";
@@ -24,6 +25,7 @@ import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { dispatchable } from "./route-execute.js";
 import { EXPENSIVE_COMPOSITE_SLUGS } from "../composite-spend-guard.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
+import { ceilingLeftMs } from "../run-ceiling.js";
 import { resolveStepRefs, STEP_REF } from "../decide/step-refs.js";
 import { hasLastingEffect } from "../hangup-forgiveness.js";
 import { sketchPlan, sketchListPriceUsd, SKETCH_MIN_STEPS, SKETCH_MAX_STEPS } from "../decide/sketch-plan.js";
@@ -33,7 +35,8 @@ import { createReplanGuard } from "../decide/replan-guard.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
 import { companiesBlockedHere } from "../provider-regions.js";
 import { googleCloudScope } from "../google-cloud-only.js";
-import { notChargedOn, withoutChargeClaim, runAsStep } from "../not-charged.js";
+import { notChargedOn, runAsStep } from "../not-charged.js";
+import { stepErrorText } from "./step-error-text.js";
 export { SKIP_CODES, attemptErrorCode, skipCodeOf } from "../decide/skip-codes.js";
 
 export const NEUTRALITY_NOTE = "Every candidate is scored by one formula with the same weights: fit to the step, observed reliability, price, schema quality and a freshness pass mark. It has no term for who sells the tool, and every tool carries firstParty. Fit is judged from the same bounded description for every tool; reliability counts one observation per payer per day. Outside tools are eligible when a live 402 was seen within the configured window and their input schema is known.";
@@ -96,7 +99,7 @@ function fileGaps(gaps, req) {
 
 // Keyed like the router's spend guard: signed payer, else the verified Tempo
 // sender, else the client ip, so no caller is unkeyed.
-const payerOf = (req) => (req ? payerFromRequest(req) || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req.creditsKeyId ? `credits:${req.creditsKeyId}` : null) || (req.ip ? `ip:${req.ip}` : null) : null);
+const payerOf = (req) => (req ? payerFromRequest(req) || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : null) || (req.creditsKeyId ? `credits:${req.creditsKeyId}` : null) || (req.ip ? `ip:${limiterKey(String(req.ip))}` : null) : null);
 // Runs fn(settledOk) once the paid response's settlement outcome is known,
 // including a client that hung up after the handler answered (the server
 // resolves __onSettled through hangup-settlement's onSettleOutcome).
@@ -177,7 +180,12 @@ export function makeDecideHandler({ ledger, now = () => Date.now(), isOwnTraffic
     const synthetic = ownTraffic(isOwnTraffic, req);
     // A Tempo credential is only settleable for about 25s after signing, and
     // settlement follows the answer: its decision is bounded well inside that.
-    const budgetMs = req?.mppTempoCredential ? Math.min(cfg.budgetMs[depth], TEMPO_DECISION_BUDGET_MS) : cfg.budgetMs[depth];
+    // A run with a presented window (the connector's deadline, a short-lived
+    // payment's expiry: src/run-window-ceiling.js) is bounded by what its
+    // ceiling has left, less the service call's own margin.
+    const ceiling = ceilingLeftMs();
+    const byCeiling = Number.isFinite(ceiling) ? Math.max(1_000, Math.floor(ceiling) - 4000) : Infinity;
+    const budgetMs = Math.min(req?.mppTempoCredential ? Math.min(cfg.budgetMs[depth], TEMPO_DECISION_BUDGET_MS) : cfg.budgetMs[depth], byCeiling);
     const answer = await callService("/internal/decide", {
       task: input?.task, constraints: input?.constraints, depth,
       payer, rail: req?.mppTempoCredential ? "mpp" : "x402", priceUsd, synthetic,
@@ -505,7 +513,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
   const settleHold = (runId, holdId, amountUsd) => afterSpend(`${amountUsd > 0 ? "settle" : "drop"} hold ${runId}`, "settleSellerHold", { holdId, amountUsd }, () => ledger.settleSellerHold(holdId, amountUsd));
   // A re-plan that ran the planner and whose request then ended in a 4xx
   // (never settled) is counted against the payer (src/decide/replan-guard.js).
-  const replanKey = (req) => payerOf(req) || String(req?.ip || "anonymous");
+  const replanKey = (req) => payerOf(req) || (req?.ip ? limiterKey(String(req.ip)) : "anonymous");
   return async function executeHandler(input, req) {
     const mark = { replanRan: false };
     try {
@@ -849,7 +857,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             // A 4xx means our request was wrong for this tool, not that the tool
             // is unreliable; only a failure on the tool's side counts against it
             // (a run stopped on our side is neither).
-            attempts.push({ id: tool.id, error: withoutChargeClaim(e?.message || e).slice(0, 240), status: e?.statusCode || 500, toolFault: e?.runStopped ? false : !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e) });
+            attempts.push({ id: tool.id, error: stepErrorText(e?.message || e, e?.statusCode || 500).slice(0, 240), status: e?.statusCode || 500, toolFault: e?.runStopped ? false : !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e) });
             continue;
           }
         }
@@ -925,7 +933,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
             // The router is handed this run's request, so its refusal carries
             // the shared charge sentence; a step error is recorded inside a
             // run that can be delivered and charged, so it is taken out here.
-            attempts.push({ id: tool.id, error: withoutChargeClaim(e?.message || e).slice(0, 240), status: e?.statusCode || 500, toolFault: sellerRefused || !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e, { sellerRefused, timedOut }), ...(maybePaid ? { mayHavePaid: true } : {}) });
+            attempts.push({ id: tool.id, error: stepErrorText(e?.message || e, e?.statusCode || 500).slice(0, 240), status: e?.statusCode || 500, toolFault: sellerRefused || !(e?.statusCode >= 400 && e?.statusCode < 500), code: attemptErrorCode(e, { sellerRefused, timedOut }), ...(maybePaid ? { mayHavePaid: true } : {}) });
             if (maybePaid) {
               // The payment may have left (or may still leave: a timed-out leg is
               // not canceled). Book its worst case and try no other paid seller.
@@ -1077,9 +1085,23 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
 
 const OUTCOMES = new Set(["success", "failure"]);
 
+/** The HTTP answer to POST /api/decide/feedback: the handler awaited (the
+ *  state database's ledger answers in promises), a refusal answered with its
+ *  own status, anything else a 500 with no detail. Never rejects, so a refused
+ *  verdict is the buyer's 403, not an unhandled rejection with a 200 `{}`. */
+export async function decideFeedbackAnswer(feedback, body) {
+  try {
+    return { status: 200, body: await feedback(body) };
+  } catch (e) {
+    const own = e?.statusCode && e.statusCode < 500;
+    return { status: own ? e.statusCode : 500, body: { error: own ? String(e.message) : "feedback failed" } };
+  }
+}
+
 /** Free: a buyer's verdict on one step of a decision they bought. */
 export function makeFeedbackHandler({ ledger, send = callService, now = () => Date.now() }) {
   const refusal = () => bad("decisionId and feedbackToken do not match a decision", 403);
+  // The token's age is read on the handler's clock, as the feedback it saves is.
   // One answer for "unknown decision" and "wrong token": a stranger learns
   // nothing about which decisions exist. The ledger on the state database
   // answers in promises, so the handler is async there and sync on the file.
@@ -1087,7 +1109,7 @@ export function makeFeedbackHandler({ ledger, send = callService, now = () => Da
     return async function feedback(body) {
       const b = body && typeof body === "object" ? body : {};
       const decisionId = String(b.decisionId || "");
-      if (!(await ledger.feedbackTokenOk(decisionId, b.feedbackToken))) throw refusal();
+      if (!(await ledger.feedbackTokenOk(decisionId, b.feedbackToken, { now: now() }))) throw refusal();
       const d = await ledger.getDecision(decisionId);
       const v = validate(b, d);
       const replaced = await ledger.saveFeedback({ decisionId, ...v, now: now() });
@@ -1097,7 +1119,7 @@ export function makeFeedbackHandler({ ledger, send = callService, now = () => Da
   return function feedback(body) {
     const b = body && typeof body === "object" ? body : {};
     const decisionId = String(b.decisionId || "");
-    if (!ledger.feedbackTokenOk(decisionId, b.feedbackToken)) throw refusal();
+    if (!ledger.feedbackTokenOk(decisionId, b.feedbackToken, { now: now() })) throw refusal();
     const d = ledger.getDecision(decisionId);
     const v = validate(b, d);
     const replaced = ledger.saveFeedback({ decisionId, ...v, now: now() });

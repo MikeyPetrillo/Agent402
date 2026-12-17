@@ -70,7 +70,7 @@ export function xDataEnabled() {
 
 function requireBearer() {
   const b = bearer();
-  if (!b) throw bad("X data tools are not configured on this deployment (X_BEARER_TOKEN unset)", 503);
+  if (!b) throw bad("X data tools are not available here: this tool's upstream is not configured on this server", 503);
   return b;
 }
 
@@ -165,7 +165,7 @@ const expansionsOf = (params) => String(params?.expansions || "").split(",").map
 export function estimateXReadUsd(path, params = {}) {
   let items, perItem;
   const timeline = /^\/users\/[^/]+\/tweets$/.test(path);
-  if (/^\/tweets\/search\/recent$/.test(path) || timeline) { items = Math.max(1, Number(params.max_results) || 10); perItem = xRate("postRead"); }
+  if (/^\/tweets\/search\/(?:recent|all)$/.test(path) || timeline) { items = Math.max(1, Number(params.max_results) || 10); perItem = xRate("postRead"); }
   else if (/^\/tweets\/[^/]+$/.test(path)) { items = 1; perItem = xRate("postRead"); }
   else if (path === "/users/by") { items = String(params.usernames || "").split(",").filter(Boolean).length || 1; perItem = xRate("userRead"); }
   else { items = 1; perItem = xRate("userRead"); } // one user, or an endpoint this table does not know, priced as a user read
@@ -474,7 +474,7 @@ export const X_DATA_TOOLS = [
     // A body quoted at the listed price (no authors); the keep-alive buys it.
     fromInput: { query: "x402 -is:retweet", max_results: 10 },
     description:
-      `Search public tweets from the last 7 days on X (Twitter) by query; each row names its author by id only (authorId) unless you add authors: true. Uses X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions), authorId and a link by status id, plus a next_token for paging; authorsIncluded says whether author names were read. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
+      `X tweet search: public tweets from the last 7 days on X (Twitter) by query; each row names its author by id only (authorId) unless you add authors: true. Uses X API v2 search operators (keywords, from:, #hashtag, lang:, -is:retweet). Returns up to 10 tweets per call with text, created time, language, engagement metrics (likes, retweets, replies, quotes, impressions), authorId and a link by status id, plus a next_token for paging; authorsIncluded says whether author names were read. Add authors: true for each author's username, name and verification and a link by username; that call is quoted at ${usd3(X_SEARCH_AUTHORS_USD)} in its 402.`,
     tags: [...SHARED_TAGS, "search", "recent"],
     discovery: {
       bodyType: "json",
@@ -734,6 +734,9 @@ export const X_DATA_TOOLS = [
   },
 ];
 
+/** One read of the X API under the same daily ceilings and spend booking as
+ *  the paid tools (the operator's reply watch, src/x-reply-watch.js). */
+export const xApiRead = (path, params = {}) => xGet(path, params);
 export const __test = { takeUsername, takeId, takeMaxResults, takeToken, shapeTweet, shapeUser, X_API, xGet };
 
 // Free text in these results is written by third parties (headlines, posts,

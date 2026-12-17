@@ -250,6 +250,87 @@ try {
     await A.close(); await B.close();
   }
 
+  // ---- a generated video or image record: tens of megabytes on the table ----
+  // The record holding a 10 s clip with sound, or a png upscaled to 4096 px,
+  // is 30 to 90 MB (src/job-result-ceiling.js). Its write runs under the
+  // large-row limit for its size, not the default statement limit, and a read
+  // the default limit cut is asked once more under the large limit: a paid
+  // answer is never lost to a statement limit.
+  {
+    const { stateDb, largeRowTimeoutMs, stateDbTimeouts } = await import("../src/state-db.js");
+    const { hookStatements } = await import("./lib/pg-statement-hook.js");
+    const C = await import("../src/job-result-ceiling.js");
+    const DIRV = join(TMP, "mcp-tasks-media");
+    const V = createTaskStore({ dir: DIRV, bootId: "media-boot", log: quiet, chargeOf: noSale, onChargedFailure: () => true });
+    await V.ready();
+    const seen = [];
+    let cutRead = null, lastWriteBytes = 0;
+    const unhook = hookStatements(await stateDb(), async (sql, values, run) => {
+      seen.push(sql);
+      if (/INSERT INTO .*records/.test(sql) && /RETURNING id/.test(sql)) lastWriteBytes = String(values?.[2] ?? "").length;
+      if (cutRead && /^SELECT body FROM/.test(sql) && values?.[1] === cutRead && !/statement_timeout/.test(seen.at(-2) || "")) {
+        cutRead = null;
+        throw new Error("canceling statement due to statement timeout");
+      }
+      return run();
+    });
+    try {
+      const raw = 30 * 1024 * 1024; // a 10 s clip with sound measured about 25 MB
+      const rec = await V.create({ slug: "v1-videos" });
+      const body = { created: 1, model: "m", data: [{ b64_json: "A".repeat(C.base64Bytes(raw)), media_type: "video/mp4" }] };
+      seen.length = 0;
+      await V.complete(rec.taskId, { httpStatus: 200, headers: {}, body }, { receipt: { success: true, transaction: "0x" + "c1".repeat(32) }, priceUsd: 0.75 });
+      const write = seen.findIndex((q) => /INSERT INTO .*records/.test(q) && /RETURNING id/.test(q));
+      const limit = Number((/statement_timeout = (\d+)/.exec(seen[write - 1] || "") || [])[1]);
+      ok(write > 0 && lastWriteBytes > raw && limit === largeRowTimeoutMs(lastWriteBytes) && limit > stateDbTimeouts().statementMs,
+        `the ${Math.round(C.base64Bytes(raw) / 1e6)} MB record is written under the large-row limit for its size (${limit} ms, default ${stateDbTimeouts().statementMs} ms)`);
+      cutRead = rec.taskId;
+      const got = await V.get(rec.taskId);
+      ok(cutRead === null && got?.status === "completed" && got.result?.body?.data?.[0]?.b64_json?.length === C.base64Bytes(raw), "a read the default limit cut is asked once more under the large limit and returns the whole answer");
+      const W = createTaskStore({ dir: DIRV, bootId: "media-boot-2", log: quiet, chargeOf: noSale });
+      await W.ready();
+      ok((await W.get(rec.taskId))?.result?.body?.data?.[0]?.b64_json?.length === C.base64Bytes(raw), "a second container reads the whole answer from the table");
+      // The size a read of it holds before it loads (src/job-read-budget.js):
+      // kept beside the result, so a container that did not store it (a
+      // restart, the next deploy) knows it from its boot sweep, which leaves
+      // the result itself out of what it reads.
+      const known = V.resultBytesHint(rec.taskId);
+      ok(known > C.base64Bytes(raw) && W.resultBytesHint(rec.taskId) === known, `the next container knows the result's size without reading it (${known} bytes)`);
+      const live = await V.create({ slug: "v1-videos" });
+      await W.sweep();
+      ok(W.resultBytesHint(live.taskId) === null && V.resultBytesHint(live.taskId) === 0, "a working row another live container runs stays unknown there (it may finish there), and known small where it runs");
+      ok(W.resultBytesHint("f".repeat(48)) === null, "an id the table does not hold is unknown");
+      await V.fail(live.taskId, { code: -32603, message: "x" });
+      // A container that has not swept the row since it finished reads its
+      // size, and its state, without the result; tasks/cancel and progress
+      // writes read it the same way (src/job-read-budget.js).
+      const Y = createTaskStore({ dir: DIRV, bootId: "media-boot-3", log: quiet, chargeOf: noSale });
+      await Y.ready();
+      const r2 = await V.create({ slug: "v1-videos" });
+      await V.complete(r2.taskId, { httpStatus: 200, headers: {}, body: { created: 1, data: [{ b64_json: "B".repeat(3 * 1024 * 1024) }] } }, { receipt: null, priceUsd: 0 });
+      ok(Y.resultBytesHint(r2.taskId) === null, "a container that has not swept the finished row does not know its size yet");
+      seen.length = 0;
+      const sized = await Y.resultSizeOf(r2.taskId);
+      ok(sized === V.resultBytesHint(r2.taskId) && Y.resultBytesHint(r2.taskId) === sized && !seen.some((q) => /^SELECT body FROM/.test(q)), `it reads the size without the result, and keeps it (${sized} bytes)`);
+      ok((await Y.resultSizeOf("f".repeat(48))) === 0, "an id with no row reads 0");
+      seen.length = 0;
+      const meta = await Y.getMeta(r2.taskId);
+      const cancelled = await Y.cancel(r2.taskId);
+      const updated = await Y.update(r2.taskId, { stage: "x" });
+      ok(meta?.status === "completed" && !("result" in meta) && cancelled === true && updated === false && !seen.some((q) => /^SELECT body FROM/.test(q)), "its state, a cancel and a progress write read the finished row without its result");
+      ok((await Y.get(r2.taskId))?.status === "completed", "control: the row stays completed");
+      await Y.close();
+      await W.close();
+      // Control: a small record keeps the default limit (no transaction of its own).
+      const small = await V.create({ slug: "research-pro" });
+      seen.length = 0;
+      await V.complete(small.taskId, { content: [{ type: "text", text: "short" }] }, { receipt: null, priceUsd: 0 });
+      const w2 = seen.findIndex((q) => /INSERT INTO .*records/.test(q) && /RETURNING id/.test(q));
+      ok(w2 >= 0 && !/statement_timeout/.test(seen[w2 - 1] || ""), "control: a small record is written under the default limit");
+    } finally { unhook(); }
+    await V.close();
+  }
+
   await s2._reset();
   ok((await records.count(COLLECTION)) === 0, "_reset clears the collection");
   await s2.close();

@@ -113,7 +113,7 @@ const TARGET_QUERIES = ["/?", "/api/find?q=", "/api/route?q=", "/api/index?selle
 const HEADERS = ["user-agent", "accept", "accept-language", "referer", "origin", "x-forwarded-for", "authorization", "x-payment", "payment-signature", "x-operator-token", "cookie", "if-none-match", "range", "idempotency-key"];
 // Further headers a gate, the connector or the edge code reads; each gets the
 // general shapes.
-const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer", "x-pow-solution", "x-forwarded-host", "x-forwarded-proto", "forwarded", "mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name", "last-event-id", "x-request-id", "cf-connecting-ip", "x-origin-auth", "if-modified-since", "accept-encoding", "x-credits-key", "payment-receipt", "x-payment-compact", "x-agent402-via", "x-agent402-via-call", "x-agent402-via-run", "x-agent402-via-grant", "x-agent402-via-place", "x-agent402-async-run", "signature", "signature-input", "signature-agent", "content-digest", "x-wallet-session", "cf-ipcountry", "x-agent402-upstream-key", "x-agent402-pay-to"];
+const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer", "x-pow-solution", "x-forwarded-host", "x-forwarded-proto", "forwarded", "mcp-session-id", "mcp-protocol-version", "mcp-method", "mcp-name", "last-event-id", "x-request-id", "cf-connecting-ip", "x-origin-auth", "if-modified-since", "accept-encoding", "x-credits-key", "payment-receipt", "x-payment-compact", "x-agent402-via", "x-agent402-via-call", "x-agent402-via-run", "x-agent402-via-grant", "x-agent402-via-deadline", "x-agent402-via-place", "x-agent402-async-run", "signature", "signature-input", "signature-agent", "content-digest", "x-wallet-session", "cf-ipcountry", "x-agent402-upstream-key", "x-agent402-pay-to"];
 
 // --- the readers the surfaces do not reach, timed directly --------------------
 // Synchronous functions, so a reading is the time this thread had a core.
@@ -138,6 +138,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const offerGate = await import("../src/mpp-offer-gate.js");
   // Read only with RETURNING_WALLET_PRICE=on (off on the boots below).
   const returningWallet = await import("../src/returning-wallet.js");
+  // Read on every paywall 402 build of a tagged route (src/network-hint.js).
+  const networkHint = await import("../src/network-hint.js");
   // Read only on a seller lookup that says purpose=pay (src/payer-checks.js), which the boots below never send.
   const payerChecks = await import("../src/payer-checks.js");
   // Reads a credits key's Authorization (one carrying "a402_"); timed on a long value of every shape, the key's prefix inside.
@@ -145,6 +147,9 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
   const spendStatement = await import("../src/spend-statement.js");
   const upstreamKey = await import("../src/upstream-key.js");
   const linkIdentity = await import("../src/link-identity.js");
+  // Read on every paid sale's booking while BUYER_ORIGIN_SOURCES is loaded (unset on the boots below).
+  const buyerOrigin = await import("../src/buyer-origin.js");
+  const originSources = buyerOrigin.parseBuyerOriginSources(JSON.stringify([{ label: "redos-a", hosts: ["a.example.test", "aaaa.example.test"], userAgents: ["aaaa", "a/1.0"] }, { label: "redos-b", hosts: ["x.example.test"], userAgents: [",,,", "(x;"] }]));
   // Read on a 2025-era POST /mcp; the boots below always send an Accept that names SSE.
   const mcpHttp = await import("../src/mcp-http.js");
   // Read only with MCP_OAUTH=on and credits on sale (off on the boots below).
@@ -195,6 +200,8 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     "wallet-sign-in sessionHeaderShape (x-wallet-session)": (v) => walletSignIn.sessionHeaderShape(v),
     "returning-wallet walletHintOf (x-agent402-wallet)": (v) => returningWallet.walletHintOf({ headers: { "x-agent402-wallet": v } }),
     "returning-wallet walletProofShape (x-agent402-wallet-proof)": (v) => returningWallet.walletProofShape(v),
+    "network-hint networkHintRaw (x-agent402-network)": (v) => networkHint.networkHintRaw({ headers: { "x-agent402-network": v } }),
+    "network-hint paymentNetworkOf (payment-signature, x-payment)": (v) => [networkHint.paymentNetworkOf({ headers: { "payment-signature": v } }), networkHint.paymentNetworkOf({ headers: { "x-payment": v } })],
     "payer-checks payerCheckEvent (x-agent402-install)": (v) => payerChecks.payerCheckEvent({ query: { purpose: "pay" }, headers: { "x-agent402-install": v } }, "index"),
     // Read only on GET /api/spend-statement (src/spend-statement.js): the proof's shape, then the whole check of a request.
     "spend-statement statementProofShape (x-agent402-statement-proof)": (v) => spendStatement.statementProofShape(v),
@@ -207,6 +214,7 @@ const MORE_HEADERS = ["x-referrer-token", "x-referrer-buyer-agent-id", "prefer",
     // Read only on a request that carries a buyer's key: the scheme it arrived over.
     "upstream-key arrivedInClear (x-forwarded-proto, forwarded, cf-visitor, x-forwarded-for)": (v) => upstreamKey.arrivedInClear({ headers: { "x-forwarded-proto": v, forwarded: v, "cf-visitor": v, "x-forwarded-for": v }, socket: { remoteAddress: "127.0.0.1" }, ip: "127.0.0.1" }, { hops: 1 }),
     "mcp-http lenientMcpAccept (accept)": (v) => mcpHttp.lenientMcpAccept(v),
+    "buyer-origin buyerOriginFor (referer, origin, user-agent)": (v) => [buyerOrigin.buyerOriginFor({ headers: { referer: v, origin: v, "user-agent": v } }, originSources), buyerOrigin.buyerOriginFor({ headers: { referer: `https://a.example.test/${v}`, origin: `https://${v}`, "user-agent": v } }, originSources)],
     "credits-key-intake canonicalCreditsAuthorization (authorization)": (v) => [creditsKeyIntake.canonicalCreditsAuthorization(v), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer "a402_${v}`), creditsKeyIntake.canonicalCreditsAuthorization(`Bearer ${" ".repeat(200)}a402_${" ".repeat(200)}x`), creditsKeyIntake.creditsKeyFromText(` ${v} `)],
     "job-notify checkedEmail (x-agent402-notify-email)": (v) => jobNotify.checkedEmail(v),
     // The whole check an email request meets: true/"account", then the address against the proven one.

@@ -17,6 +17,7 @@ import { workerEnabled, runOnWorker } from "../worker-client.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { browserSessionCall, BROWSER_SESSION_LIMITS as L } from "./browser-session.js";
 import { responseOn, responseOnce } from "../response-events.js";
+import { ceilingLeftMs } from "../run-ceiling.js";
 
 export const BROWSER_SESSION_PRICE = "$0.005";
 export const BROWSER_SESSION_ACTIONS = Object.freeze(["goto", "click", "type", "wait", "extract", "screenshot"]);
@@ -125,7 +126,12 @@ export function makeBrowserSessionHandler(deps = {}) {
     const sharedOwner = isSharedOwner(owner);
     if (step.action === "goto") await robots(step.url);
     const signal = hangupSignal(req);
-    const result = await call({ ownerKey, ...(sharedOwner ? { sharedOwner } : {}), sessionId, step, close }, { signal });
+    // What the run's ceiling has left (src/run-window-ceiling.js: the
+    // connector's deadline, a short-lived payment's expiry) bounds the step,
+    // on this process or the worker alike; with no ceiling the step keeps its own.
+    const left = ceilingLeftMs();
+    const stepDeadlineMs = Number.isFinite(left) ? Math.max(1, Math.floor(left)) : null;
+    const result = await call({ ownerKey, ...(sharedOwner ? { sharedOwner } : {}), sessionId, step, close, ...(stepDeadlineMs != null ? { stepDeadlineMs } : {}) }, { signal });
     // A session opened by a call whose answer was not a delivered 200 (a
     // settlement that failed, a hang-up) is closed: its id never reached
     // anyone who paid for it.

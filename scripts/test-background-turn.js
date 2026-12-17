@@ -73,5 +73,22 @@ ok(turns.length > 20 && worst <= bound, `no turn's slices together ran past ${bo
 // the passes having run one after another.
 ok(sorted[0] > BG_TURN_LIMITS.turnMs - 1, `control: the store's passes filled a whole shared turn at least once (${sorted[0].toFixed(1)} ms)`);
 
+// A slice's deadline is read against the clock when the slice starts: never
+// more than a turn past it, whatever the open turn was given. A turn opened
+// while performance.now read a minute ahead (a stepping clock, as the stall
+// suite installs) and still open once the clock is put back gave the next
+// slice that minute, and the route index drain held the loop 70 ms of an
+// unrelated scan (scripts/test-offload-stalls.js, the solana payTo scan).
+{
+  await new Promise((r) => setTimeout(r, 5)); // the turns above are closed
+  const AHEAD = 60_000;
+  performance.now = () => realNow() + AHEAD;
+  let opened;
+  try { opened = IX._bgSliceUntilForTest() - realNow(); } finally { performance.now = realNow; }
+  const left = IX._bgSliceUntilForTest() - realNow(); // same turn: its timer has not run
+  ok(opened > AHEAD, `control: the turn opened on the moved clock was given its deadline on that clock (${Math.round(opened)} ms past the real one)`);
+  ok(left <= BG_TURN_LIMITS.turnMs + 1, `a slice of that turn after the clock is put back ends within a turn of the clock (${left.toFixed(1)} ms; bound ${BG_TURN_LIMITS.turnMs + 1} ms)`);
+}
+
 console.log(`\ntest-background-turn: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

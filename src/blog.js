@@ -9,6 +9,20 @@ import { REPO_URL } from "./repo-link.js";
 import { stockDataEnabled } from "./tools/stock-provider.js";
 import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
 import { articleDates } from "./page-dates.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
+import { creditsConnectorOn, creditsSalesEnabled } from "./credits-sales.js";
+import { mppSessionOfferPublic } from "./mpp-sessions.js";
+import { mppLightningEnabled, x402LnbtcEnabled, l402Enabled, lightningMinPriceUsd } from "./lightning-config.js";
+import { usdText } from "./lightning-pay-copy.js";
+import { receiptsServed } from "./receipt-signing.js";
+import { ATTRIBUTIONS, OPEN_METEO_SITE_URL, CC_BY_4_URL, GEONAMES_SITE_URL } from "./data-attribution.js";
+
+// A data credit as HTML: the source and licence names link their pages.
+const creditHtml = (sentence) => esc(sentence)
+  .replace("Open-Meteo.com", `<a href="${OPEN_METEO_SITE_URL}" rel="noopener">Open-Meteo.com</a>`)
+  .replace("GeoNames", `<a href="${GEONAMES_SITE_URL}" rel="noopener">GeoNames</a>`)
+  .replaceAll("CC BY 4.0", `<a href="${CC_BY_4_URL}" rel="noopener">CC BY 4.0</a>`);
 export const BLOG_POSTS = [
   {
     slug: "pay-per-call-tools-on-arc",
@@ -42,7 +56,7 @@ export const BLOG_POSTS = [
 <h2>Paying from your agent</h2>
 
 <ul>
-  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@0.23.4</code> gives Claude, Cursor or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
+  <li><strong>MCP:</strong> <code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code> gives Claude, Grok Build or any MCP client the catalog with a wallet. Set <code>AGENT402_NETWORKS=arc</code> and it pays the Arc offer.</li>
   <li><strong>SDK:</strong> <code>agent402-client</code> wraps <code>fetch</code>: it reads the 402, signs the offer on your chosen chain and retries. <code>arc</code> is a network name it accepts.</li>
   <li><strong>Any x402 client:</strong> the offer is a standard x402 v2 <code>exact</code> accept on <code>eip155:5042</code>, so a stock x402 client that signs EVM transfers pays it as is.</li>
 </ul>
@@ -110,7 +124,7 @@ export const BLOG_POSTS = [
 <ul>
   <li><strong>Agentic payments</strong> is the plumbing: a wire format that lets one program pay another per request. HTTP 402 names a price, the client answers with a signed stablecoin payment, the server verifies, settles and delivers. <a href="/what-is-x402">x402</a> and <a href="/what-is-mpp">MPP</a> are the two open, HTTP-native standards for it.</li>
   <li><strong>Agentic commerce</strong> is the whole market of agents paying for what they use: goods, services, tools and data. It runs from a shopping assistant completing a checkout a person asked for to an agent paying per call, over x402 or MPP, for one tool run or one piece of data. Agent402 serves the per-call part: tools and data an agent pays for one request at a time.</li>
-  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and transparent revenue - operated by and for autonomous software.</li>
+  <li><strong>Agentic finance</strong> is the applied finance layer of agentic commerce: the machine-to-machine economy that forms on top of the plumbing once thousands of agents and sellers transact: price discovery, routing between competing sellers, reliability signals, spend controls, receipts, and transparent revenue, operated by and for autonomous software.</li>
 </ul>
 
 <p>The practical test, borrowed from <a href="/what-is-x402#agentic">the x402 explainer</a>: could the software complete the purchase with no human awake? If a human has to approve, register, or paste a key, it is not agentic. Agentic finance is the same test applied to a whole market rather than to one payment.</p>
@@ -119,7 +133,7 @@ export const BLOG_POSTS = [
 
 <p>An agent working a real task needs something it cannot answer from memory: a live page, a filing, a conversion, an address on a chain. It sends a plain HTTP request. The server answers <code>402 Payment Required</code> and, in the response headers, quotes a price: which asset, which chain, which recipient, how much, valid until when. On x402 that quote is a <code>PAYMENT-REQUIRED</code> header; on MPP it is a <code>WWW-Authenticate: Payment</code> challenge. A dual-stack server carries both on the same 402 at the same price.</p>
 
-<p>The agent's wallet signs an authorization for exactly that amount - on the EVM rails an <a href="/glossary#eip-3009">EIP-3009</a> authorization, so it pays no gas and its key never leaves the client - and repeats the identical request with the credential attached. The server verifies it, runs the tool, settles the payment on chain through a <a href="/glossary#facilitator">facilitator</a> (or, for MPP's native Tempo method, through Tempo's relay), and returns the answer with a <a href="/glossary#payment-receipt">receipt</a> that ties this payment to this response.</p>
+<p>The agent's wallet signs an authorization for exactly that amount: on the EVM rails an <a href="/glossary#eip-3009">EIP-3009</a> authorization, so it pays no gas and its key never leaves the client, and repeats the identical request with the credential attached. The server verifies it, runs the tool, settles the payment on chain through a <a href="/glossary#facilitator">facilitator</a> (or, for MPP's native Tempo method, through Tempo's relay), and returns the answer with a <a href="/glossary#payment-receipt">receipt</a> that ties this payment to this response.</p>
 
 <p>Two round trips, a couple of seconds, a fraction of a cent. Nothing to sign up for means nothing to leak, and one receipt per call means an agent's spend is legible line by line.</p>
 
@@ -152,7 +166,7 @@ export const BLOG_POSTS = [
 
 <ul>
   <li>The <a href="/agentic-finance">Agentic Finance (AIFI)</a> category page, with the definition and where Agent402 sits.</li>
-  <li>The <a href="/glossary">glossary</a>: every term above - 402, facilitator, EIP-3009, receipt, settlement, rails, dual-stack, PoW tier, SOR, tollbooth - defined once, each with its own anchor.</li>
+  <li>The <a href="/glossary">glossary</a>: every term above (402, facilitator, EIP-3009, receipt, settlement, rails, dual-stack, PoW tier, SOR, tollbooth), defined once, each with its own anchor.</li>
   <li><a href="/what-is-x402">x402 and MPP on Agent402</a> and <a href="/what-is-mpp">MPP on Agent402</a> for the two wires in depth.</li>
   <li><a href="/docs#add">Add Agent402 to your agent</a>, or <a href="/sell">put a price on your own API</a>. Both are free to start.</li>
 </ul>`,
@@ -161,12 +175,12 @@ export const BLOG_POSTS = [
     slug: "why-we-built-agent402",
     date: "2026-06-23",
     title: "Why we built Agent402",
-    excerpt: "Agents need deterministic tools they can trust. We built Agent402 to give them exactly that - no API keys, no per-key quotas, just x402 micropayments for every call.",
+    excerpt: "Agents need deterministic tools they can trust. We built Agent402 to give them exactly that, no API keys, no per-key quotas, just x402 micropayments for every call.",
     body: `<p><em>Correction (2026-10-02): this post described the catalog as it stood in June 2026. It now also sells model-backed products (the /v1 model gateway, the report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>; the determinism described below is true of the utility tools.</em></p>
 
 <p>Most tool APIs were designed for human developers: sign up, get an API key, read the docs, handle auth, manage quotas. That friction is invisible to a person, but it's a wall for an autonomous agent.</p>
 
-<p>We built Agent402 around a simple idea: <strong>every tool should be callable with a single HTTP request and a micropayment</strong>. No registration, no API keys, no OAuth flows. The x402 protocol makes this possible - the agent's wallet <em>is</em> its identity, and payment <em>is</em> authorization.</p>
+<p>We built Agent402 around a simple idea: <strong>every tool should be callable with a single HTTP request and a micropayment</strong>. No registration, no API keys, no OAuth flows. The x402 protocol makes this possible: the agent's wallet <em>is</em> its identity, and payment <em>is</em> authorization.</p>
 
 <h2>Why deterministic?</h2>
 
@@ -185,7 +199,7 @@ export const BLOG_POSTS = [
   <li><strong>Micropayments that actually work.</strong> A stablecoin payment on Base, or on any of the other chains listed at <a href="/api/rails">/api/rails</a>, settles in seconds for fractions of a cent in gas. <em>(Chain list updated 2026-10-11: it now points at the live rail list rather than naming chains, which were added after this post.)</em></li>
 </ul>
 
-<p>The result: an agent with a funded wallet can discover Agent402 tools via MCP, call them, and pay - all without a human ever creating an account.</p>
+<p>The result: an agent with a funded wallet can discover Agent402 tools via MCP, call them, and pay, all without a human ever creating an account.</p>
 
 <h2>Open source, self-hostable</h2>
 
@@ -200,7 +214,7 @@ export const BLOG_POSTS = [
     excerpt: "Most pure-CPU tools on Agent402 are free if you solve a small proof-of-work challenge. Here's how it works, why we built it, and what it means for agents.",
     body: `<p><em>Correction (2026-10-02): the catalog is 500+ tools, not over a thousand; free-tier tools are listed at their USDC price on <a href="/api/pricing">/api/pricing</a> with <code>computePayable: true</code>, not at $0.000; and <code>agent402-client</code> solves the challenge with <code>node:crypto</code>, not Web Crypto.</em></p>
 
-<p>Agent402 has 500+ tools, and many of them are pure CPU - no external API calls, no network I/O, just computation. Things like JSON formatting, hash generation, regex matching, unit conversion, and text analysis.</p>
+<p>Agent402 has 500+ tools, and many of them are pure CPU, no external API calls, no network I/O, just computation. Things like JSON formatting, hash generation, regex matching, unit conversion, and text analysis.</p>
 
 <p>For these tools, we offer a <strong>proof-of-work free tier</strong>: instead of paying USDC, the caller solves a small computational challenge. It's the same idea as Hashcash (the precursor to Bitcoin mining), adapted for API access control.</p>
 
@@ -212,7 +226,7 @@ export const BLOG_POSTS = [
   <li><strong>Submit the solution.</strong> The client re-sends the original request with the solution in an <code>X-Pow-Solution: &lt;token&gt;:&lt;nonce&gt;</code> header. The server verifies the solution (instant) and serves the result.</li>
 </ol>
 
-<p>Each solution is <strong>single-use and slug-scoped</strong> - it can only be used once, and only for the specific tool it was issued for. This prevents replay attacks and solution-sharing across tools.</p>
+<p>Each solution is <strong>single-use and slug-scoped</strong>: it can only be used once, and only for the specific tool it was issued for. This prevents replay attacks and solution-sharing across tools.</p>
 
 <h2>Why proof-of-work?</h2>
 
@@ -226,7 +240,7 @@ export const BLOG_POSTS = [
 
 <h2>Browser-side solving</h2>
 
-<p>The PoW challenge is plain sha256, so it is solvable anywhere: the <a href="/playground">playground</a> solves it in the browser with Web Crypto, and the <code>agent402-client</code> SDK solves it in Node with <code>node:crypto</code>. The SDK handles this automatically - it detects a 402 response, solves the challenge, and retries, all transparently. For agents using the MCP integration, the hosted server at <code>/mcp</code> handles PoW internally.</p>
+<p>The PoW challenge is plain sha256, so it is solvable anywhere: the <a href="/playground">playground</a> solves it in the browser with Web Crypto, and the <code>agent402-client</code> SDK solves it in Node with <code>node:crypto</code>. The SDK handles this automatically: it detects a 402 response, solves the challenge, and retries, all transparently. For agents using the MCP integration, the hosted server at <code>/mcp</code> handles PoW internally.</p>
 
 <h2>Which tools are free?</h2>
 
@@ -236,7 +250,7 @@ export const BLOG_POSTS = [
     slug: "catalog-milestone",
     date: "2026-06-23",
     title: "500+ tools and counting",
-    excerpt: "The Agent402 catalog passed the 500-tool mark - every one priced per call and callable with one HTTP request. What categories exist, how we got here, and what's coming next.",
+    excerpt: "The Agent402 catalog passed the 500-tool mark: every one priced per call and callable with one HTTP request. What categories exist, how we got here, and what's coming next.",
     body: `<p><em>Correction (2026-10-02): this post called every tool deterministic. The utility tools are; the catalog also holds model-backed tools (the /v1 model gateway, report products, media and answer tools), each marked <code>modelBacked</code> on <a href="/api/pricing">/api/pricing</a>.</em></p>
 
 <p>The Agent402 catalog passed the 500-tool mark. Each tool is priced per call and callable with a single HTTP request, and every tool CI can run without a third-party key is tested against its own example on every CI run. Here's a look at what's in the box.</p>
@@ -247,29 +261,29 @@ export const BLOG_POSTS = [
 
 <p><em>Updated 2026-10-11: the list below is rewritten to name only tools in the catalog today; several tools this post first listed have since been retired.</em></p>
 
-<p>The catalog spans 20+ categories, grouped into "kits" - each kit is a focused collection of related tools:</p>
+<p>The catalog spans 20+ categories, grouped into "kits": each kit is a focused collection of related tools:</p>
 
 <ul>
   <li><strong>Data processing:</strong> JSON (format, validate, query, diff, merge, flatten), CSV, XML and YAML conversion and validation</li>
   <li><strong>Web tools:</strong> rendering, extraction, link listing, sitemap parsing, screenshots</li>
   <li><strong>Search:</strong> web search, news, images, suggestions, and cited answers (the answer tool is model-backed)</li>
   <li><strong>Finance:</strong> ${stockDataEnabled() ? "daily stock history (venue bars, at least 24 hours old), " : ""}SEC filings, XBRL company facts, insider trades</li>
-  <li><strong>Crypto &amp; DeFi:</strong> token prices, TVL, wallet balances, ENS resolution, gas prices</li>
+  <li><strong>Crypto and DeFi:</strong> token prices, TVL, wallet balances, ENS resolution, gas prices</li>
   <li><strong>Government data:</strong> FRED economic series, Treasury rates and the yield curve, CPI and unemployment</li>
   <li><strong>PDF processing:</strong> PDF to markdown, text extraction, page extraction, metadata</li>
   <li><strong>Media:</strong> image conversion and resizing, OCR, audio transcription (model-backed)</li>
-  <li><strong>Barcode &amp; QR:</strong> QR generation, barcode decoding and product lookup</li>
+  <li><strong>Barcode and QR:</strong> QR generation, barcode decoding and product lookup</li>
   <li><strong>Security:</strong> DNS lookup, TLS certificate info, WHOIS, HTTP headers, SPF checks</li>
   <li><strong>Encoding:</strong> base64, hex, URL encoding, number base conversion</li>
-  <li><strong>Math &amp; stats:</strong> statistical summaries, correlation, linear regression, GCD/LCM</li>
+  <li><strong>Math and stats:</strong> statistical summaries, correlation, linear regression, GCD/LCM</li>
   <li><strong>Hashing:</strong> SHA-256, SHA-512, MD5, HMAC, checksums</li>
-  <li><strong>Text &amp; string:</strong> diff, Levenshtein distance, keyword extraction, case conversion, text stats</li>
+  <li><strong>Text and string:</strong> diff, Levenshtein distance, keyword extraction, case conversion, text stats</li>
   <li><strong>Agent memory:</strong> wallet-keyed persistent storage (write, read, recall, forget, log, grants)</li>
 </ul>
 
 <h2>How we got here</h2>
 
-<p>We started with 50 tools in the first week. The approach was simple: pick a category, build 5-10 tools that cover the common tasks, write the CI test for each, and ship. Each kit follows the same pattern - a single file that exports an array of tool definitions with handlers.</p>
+<p>We started with 50 tools in the first week. The approach was simple: pick a category, build 5-10 tools that cover the common tasks, write the CI test for each, and ship. Each kit follows the same pattern: a single file that exports an array of tool definitions with handlers.</p>
 
 <p>The constraint that kept quality high: <strong>every tool CI can run without spending upstream must answer its own example input correctly in CI</strong>. If a tool can't pass that bar, it doesn't ship. (The metered tools, which need third-party keys, are covered by input probes instead.)</p>
 
@@ -293,10 +307,10 @@ export const BLOG_POSTS = [
 <p>The simplest way to connect: point your MCP client at <code>https://agent402.tools/mcp</code>. This endpoint exposes catalog tools plus a set of flagship tools:</p>
 
 <ul>
-  <li><strong>catalog.search</strong> - find tools by keyword or task description</li>
-  <li><strong>catalog.find</strong> - resolve a task to the best-matching tool</li>
-  <li><strong>catalog.call</strong> - execute any tool with input parameters</li>
-  <li><strong>server.describe</strong> - get platform info and capabilities</li>
+  <li><code>catalog.search</code>: find tools by keyword or task description</li>
+  <li><code>catalog.find</code>: resolve a task to the best-matching tool</li>
+  <li><code>catalog.call</code>: execute any tool with input parameters</li>
+  <li><code>server.describe</code>: get platform info and capabilities</li>
 </ul>
 
 <p>The hosted endpoint handles PoW challenges internally, so pure-CPU tools are effectively free through MCP. A wallet-only tool called on the connector without payment answers with a readable tool result that carries the MPP challenges in <code>_meta["org.paymentauth/payment-required"]</code>; an MPP client pays it by retrying with the credential in the call's <code>_meta["org.paymentauth/credential"]</code>. <em>(Updated 2026-10-11 to the connector's current answer; see <a href="/learn/mcp-payments">MCP payments</a>.)</em> <em>(Updated 2026-11-16: the same answer now carries an x402 payment offer as well, and an x402 MCP client pays it with the signed payment in the call's <code>_meta["x402/payment"]</code>.)</em></p>
@@ -328,7 +342,7 @@ export const BLOG_POSTS = [
 }</code></pre>
 <p><strong>Use a new wallet holding only a few dollars of USDC. Never your main wallet.</strong> ${getWalletHtml()}</p>
 
-<p>The npm package reads the live catalog from agent402.tools at startup and sends each call to the hosted API, signing the payment from your wallet underneath. It works with any MCP client that supports stdio transport - Claude Code, Cline, Continue, and others.</p>
+<p>The npm package reads the live catalog from agent402.tools at startup and sends each call to the hosted API, signing the payment from your wallet underneath. It works with any MCP client that supports stdio transport: Claude Code, Cline, Continue, and others.</p>
 
 <h2>Framework adapters</h2>
 
@@ -336,14 +350,79 @@ export const BLOG_POSTS = [
 
 <p>All adapters and the MCP package are open source and published on npm. Check the <a href="${REPO_URL}">GitHub repo</a> for the latest versions.</p>`,
   },
+  // A post about a switched feature carries shownWhen: while it reads false the
+  // post is left out of the blog list, the feed and the sitemap, and its page
+  // answers as an unknown post (blogPosts()). Its body is read per request.
+  {
+    slug: "pay-per-call-by-card-in-claude",
+    // Offers credits and the connector sign-in: both switches (src/credits-sales.js).
+    shownWhen: creditsConnectorOn,
+    metaDescription: "An agent no longer needs a crypto wallet to pay for a live page or today's rates.",
+    date: "2026-12-15",
+    title: "Pay per call by card, inside Claude",
+    excerpt: "An agent no longer needs a crypto wallet to pay for a live page or today's rates.",
+    get body() {
+      return `<p>An agent no longer needs a crypto wallet to pay for a live page or today's rates.</p>
+
+<p>Add <code>https://agent402.tools/mcp/credits</code> as a custom connector in Claude. Claude opens our sign-in page: enter your email, type the code we send, then choose your credits balance (or buy one by card) and a daily cap. From then on, most of our paid tools are paid from that balance at list price, one call at a time, and the free tools stay free.</p>
+
+<p>A call is debited only when it answers successfully. A refused or failed call costs nothing, and the daily cap is yours to set.</p>
+
+<p>Start at <a href="/credits">agent402.tools/credits</a>, or follow Pay by card on <a href="/start">/start</a>.</p>
+
+<p><small>${esc(CLAUDE_NAME_NOTICE)}</small></p>`;
+    },
+  },
+  {
+    slug: "pay-in-bitcoin-over-lightning",
+    // Names three wires, so it is shown only while all three are on; the floor
+    // is the live Lightning setting (src/lightning-config.js), never typed. The
+    // signed-receipt clause reads receiptsServed() (src/receipt-signing.js).
+    shownWhen: () => mppLightningEnabled() && x402LnbtcEnabled() && l402Enabled(),
+    get metaDescription() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402.`; },
+    date: "2026-12-15",
+    title: "Pay in bitcoin over Lightning",
+    get excerpt() { return `Most of our own tools priced ${usdText(lightningMinPriceUsd())} or more now take bitcoin in sats over Lightning, on three wires: MPP's lightning method, x402 exact on lnbtc, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.`; },
+    get body() {
+      return `<p>Most of our own tools priced ${esc(usdText(lightningMinPriceUsd()))} or more now take bitcoin in sats over Lightning, on three wires: MPP's <code>lightning</code> method, x402 <code>exact</code> on <code>lnbtc</code>, and L402. You pay before the tool runs; a run that fails is recorded as owed and repaid in sats when you claim it.</p>
+
+<p>What you need: a Lightning wallet your client can pay invoices from. The 402 carries the invoice; your client pays it and sends the request again with the proof.</p>
+
+<p>Prices are the list prices, converted to whole sats at the current rate${receiptsServed() ? ", and a successful direct call carries the same signed receipt" : ""}.</p>
+
+<p>How to pay, and which routes take sats: <a href="/lightning">agent402.tools/lightning</a>.</p>`;
+    },
+  },
+  {
+    slug: "weather-for-agents-and-many-calls",
+    // The session sentence needs the public MPP session offer, and the /pricing
+    // sentence names prepaid credits, so both are read.
+    shownWhen: () => !!mppSessionOfferPublic() && creditsSalesEnabled(),
+    metaDescription: "An agent rarely needs \"the temperature\". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week.",
+    date: "2026-12-15",
+    title: "Weather for agents, and one payment for many calls",
+    excerpt: "An agent rarely needs \"the temperature\". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week. The weather risk brief reads the week ahead for many sites in one call, scores each one and ranks them. Current conditions anywhere are one call too, from our API or the hosted MCP connector.",
+    get body() {
+      return `<p>An agent rarely needs "the temperature". It needs to know which of its sites are forecast to see frost, heavy rain or high gusts this week. The weather risk brief reads the week ahead for many sites in one call, scores each one and ranks them. Current conditions anywhere are one call too, from our API or the hosted MCP connector.</p>
+
+<p>If your agent checks the weather every few minutes, paying one signature per call is the wrong shape. One payment can cover many calls: an MPP session on Tempo takes one deposit and a signed voucher per call, counted only when the call answers 200. <a href="/pricing">/pricing</a> lists each way that is on, from sessions to prepaid credits.</p>
+
+<p>Start at <a href="/weather">agent402.tools/weather</a>.</p>
+
+<p><small>${creditHtml(ATTRIBUTIONS["open-meteo-copernicus-geonames"])}</small></p>`;
+    },
+  },
 ];
+
+/** The posts this server lists: every post whose switch, if it has one, is on. */
+export const blogPosts = () => BLOG_POSTS.filter((p) => !p.shownWhen || p.shownWhen());
 
 export const BLOG_FEED_PATH = "/blog.xml";
 /** The blog as an RSS 2.0 feed: one item per post, newest first, each linking
  *  its own page, dated by the date the post prints. */
 export function blogRss(baseUrl) {
   const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const items = BLOG_POSTS.slice().sort((a, b) => b.date.localeCompare(a.date)).map((p) =>
+  const items = blogPosts().sort((a, b) => b.date.localeCompare(a.date)).map((p) =>
     `  <item>
     <title>${xmlEsc(p.title)}</title>
     <link>${baseUrl}/blog/${xmlEsc(p.slug)}</link>
@@ -368,7 +447,7 @@ ${items}
 export function blogIndex(baseUrl) {
   const canonical = `${baseUrl}/blog`;
   const pageTitle = "Blog - Agent402";
-  const pageDesc = "News, deep-dives, and announcements from the Agent402 project - tools, models, x402 payments, and MCP integrations for autonomous agents.";
+  const pageDesc = "News, deep-dives, and announcements from the Agent402 project: tools, models, x402 payments, and MCP integrations for autonomous agents.";
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -377,7 +456,7 @@ export function blogIndex(baseUrl) {
     description: pageDesc,
     url: canonical,
     isPartOf: { "@id": `${baseUrl}/#website` },
-    blogPost: BLOG_POSTS.map((p) => ({
+    blogPost: blogPosts().map((p) => ({
       "@type": "BlogPosting",
       headline: p.title,
       ...articleDates(`/blog/${p.slug}`, { published: p.date }),
@@ -387,10 +466,10 @@ export function blogIndex(baseUrl) {
     })),
   };
 
-  const cards = BLOG_POSTS.slice()
+  const cards = blogPosts()
     .sort((a, b) => b.date.localeCompare(a.date))
     .map((p) => `
-      <a href="/blog/${esc(p.slug)}" class="blog-card">
+      <a href="/blog/${esc(p.slug)}" class="blog-card ml-card">
         <span class="blog-date">${esc(p.date)}</span>
         <h2>${esc(p.title)}</h2>
         <p class="blog-excerpt">${esc(p.excerpt)}</p>
@@ -399,19 +478,16 @@ export function blogIndex(baseUrl) {
     .join("\n");
 
   const extraCss = `
-.bl-wrap{max-width:1180px;margin:0 auto;padding:56px 30px;}
-.bl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.bl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;max-width:640px;}
-.bl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:32px;}
+.bl-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);}
+.bl-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);}
+.bl-desc{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-3h);max-width:var(--measure);}
+.bl-rss{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;display:inline-block;margin-bottom:var(--sp-6);}
 .bl-rss:hover{text-decoration:underline;}
-.blog-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;}
-.blog-grid>:last-child:nth-child(odd){grid-column:1/-1;}
-@media(max-width:700px){.blog-grid{grid-template-columns:1fr;}}
-.blog-card{display:block;background:var(--card);border:1px solid var(--hairline);padding:24px 26px;text-decoration:none;transition:border-color var(--dur-fast);border-radius:var(--radius);}
+.blog-card{transition:border-color var(--dur-fast);}
 .blog-card:hover{border-color:var(--accent);}
-.blog-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:6px;}
-.blog-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:4px 0 12px;color:var(--ink);}
-.blog-excerpt{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 14px;}
+.blog-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-1);}
+.blog-card h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-lg);line-height:1.15;letter-spacing:-.02em;margin:var(--sp-1) 0 var(--sp-3);color:var(--ink);}
+.blog-excerpt{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:0 0 var(--sp-3h);}
 .blog-read{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;}
 `;
 
@@ -425,7 +501,7 @@ export function blogIndex(baseUrl) {
   <a class="bl-rss" href="${BLOG_FEED_PATH}">RSS feed</a>
   </section>
   <section>
-  <div class="blog-grid">
+  <div class="blog-grid ml-grid ml-grid-2">
 ${cards}
   </div>
   </section>
@@ -436,7 +512,7 @@ ${ledgerFooterCompact()}`;
 }
 
 export function blogPost(baseUrl, slug) {
-  const post = BLOG_POSTS.find((p) => p.slug === slug);
+  const post = blogPosts().find((p) => p.slug === slug);
   if (!post) return null;
 
   const canonical = `${baseUrl}/blog/${post.slug}`;
@@ -457,20 +533,20 @@ export function blogPost(baseUrl, slug) {
   };
 
   const extraCss = `
-.bp-wrap{max-width:760px;margin:0 auto;padding:56px 30px 48px;}
-.bp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;}
-.bp-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:6px;}
-.bp-wrap h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:4px 0 28px;color:var(--ink);}
+.bp-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);}
+.bp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);}
+.bp-date{display:inline-block;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-1);}
+.bp-wrap h1{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-1) 0 var(--sp-6);color:var(--ink);}
 .post-body{font-size:var(--fs-prose);line-height:1.6;color:var(--muted);}
-.post-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);line-height:1.1;letter-spacing:-.02em;color:var(--ink);margin:32px 0 12px;}
-.post-body p{margin:0 0 16px;}
-.post-body ul,.post-body ol{margin:0 0 16px;padding-left:24px;}
-.post-body li{margin-bottom:6px;}
+.post-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);line-height:1.1;letter-spacing:-.02em;color:var(--ink);margin:var(--sp-6) 0 var(--sp-3);}
+.post-body p{margin:0 0 var(--sp-4);}
+.post-body ul,.post-body ol{margin:0 0 var(--sp-4);padding-left:var(--sp-5);}
+.post-body li{margin-bottom:var(--sp-1);}
 .post-body strong{color:var(--ink);}
-.post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:2px 6px;border-radius:var(--radius);}
+.post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);border-radius:var(--radius);}
 .post-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}
 .post-body a:hover{text-decoration:underline;}
-.bp-back{display:inline-block;margin:24px 0 -4px;padding:4px 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
+.bp-back{display:inline-block;margin:var(--sp-5) 0 -4px;padding:var(--sp-1) 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);text-decoration:none;font-weight:700;}
 .bp-back:hover{text-decoration:underline;}
 `;
 

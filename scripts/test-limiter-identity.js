@@ -28,6 +28,10 @@
 //      verify) and sent in parallel never gets more than its bound, and a
 //      different identity is still served (the control, so the bound is not
 //      met by refusing everyone).
+//   Keys that are not registered limiters (the first-call allowance's address
+//   count, the hang-up budget's address key, the sponsored first call's count,
+//   spend-key fallbacks) are held to the same fold by its sibling,
+//   scripts/test-address-key-fold.js.
 import "./lib/offline-stores.js";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, relative } from "node:path";
@@ -68,7 +72,7 @@ const { mailboxKey } = await import("../src/mailbox-key.js");
 //   network       the caller's address (an IPv6 /64, an IPv4 address)
 //   wide          the caller's wider network (an IPv6 /48, an IPv4 /24)
 //   mailbox       a mailbox (src/mailbox-key.js)
-//   pair          a mailbox together with the asker's network
+//   pair          a mailbox, or an app's client_id, together with the asker's network
 //   buyer         a payer or a buyer id the payment proves
 //   service       the whole service (one bucket)
 //   credential    a presented credential or code (a guess counter)
@@ -89,15 +93,27 @@ const LIMITERS = {
   "metered-quote-paid-egress": { identity: "network", driven: "test-unpaid-quote-budget.js" }, "revenue-read": { identity: "network", driven: "here" },
   "receipt-verify": { identity: "network", driven: "here" }, "offer-verify": { identity: "network", driven: "here" }, "receipt-fetch": { identity: "network", driven: "here" }, "refund-lookup": { identity: "network", driven: "here" },
   "spend-statement": { identity: "network", driven: "here" },
+  // per proven account across replicas (src/identity-read-limit.js): a wallet a proof or session proved, a credits key the store recognized
+  "idr:spend-statement-account": { identity: "buyer", driven: "test-spend-statement-limits.js" },
   "payee-screen": { identity: "network", driven: "here" }, // the free payee screen (createRateLimiter on clientIp)
+  // a signed payment the facilitator refused, keyed on its payer wallet (src/refused-credential-gate.js)
+  "refused-payment-payer": { identity: "buyer", driven: "test-refused-credential-throttle.js" },
+  // the settled-payer exemption's budget, keyed on a `from` counted only once a settlement here proved that wallet (src/refused-credential-gate.js)
+  "refused-payment-settled-payer": { identity: "buyer", driven: "test-refused-credential-throttle.js" },
+  // refused payments signed by the wallet they name, per client address (src/refused-credential-gate.js admitSigned)
+  "refused-payment-signed-address": { identity: "network", driven: "test-refused-credential-throttle.js" },
+  "refused-payment-settled-address": { identity: "network", driven: "test-refused-credential-throttle.js" },
+  // wrong probe-shaped values compared from an address whose operator budget is spent (server.js probeTokenMatches)
+  "status-probe-guess": { identity: "network", driven: "test-status-probe-pow.js" },
   "onramp-session": { identity: "network", driven: "here" }, // the Onramp link route (createRateLimiter on clientIp, folded through limiterKey: an IPv6 /64 is one client)
+  "onramp-challenge": { identity: "network", driven: "here" }, // the Onramp link route's unsigned requests (its challenges), on clientIp like onramp-session
   "reputation-owner": { identity: "network", driven: "here" },
   "form-inbox-owner": { identity: "network", driven: "here" }, // the form inbox owner routes (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "form-inbox-post": { identity: "network", driven: "test-form-inbox.js" }, // POST and OPTIONS /forms/:id, before any read (createRateLimiter on clientIp, src/form-inbox-routes.js)
   "payer-check": { identity: "network", driven: "test-default-payer.js" }, // the payer_check event count (src/payer-checks.js, on the client address)
   "programmatic-pages": { identity: "network", driven: "here" }, "manage-link": { identity: "network", driven: "here" }, "manage-link-email": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
   "manage-fresh": { identity: "network", driven: "here" }, "manage-fresh-sub": { identity: "caller-text", driven: "test-monitor-manage-link.js" },
-  "operator-attempt": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
+  "operator-attempt": { identity: "network", driven: "here" }, "operator-attempt-elevated": { identity: "network", driven: "here" }, "operator-login": { identity: "network", driven: "here" }, "operator-passkey-options": { identity: "network", driven: "here" }, "wish-intent": { identity: "network", driven: "here" },
   "wish-rerank": { identity: "network", driven: "here" }, "operator-heavy": { identity: "network", driven: "here" }, "operator-ledger": { identity: "network", driven: "here" },
   "prepayment-refusal-writes": { identity: "network", driven: "here" }, "discovery-compute": { identity: "network", driven: "here" }, "decide-feedback": { identity: "network", driven: "here" },
   "route-judge": { identity: "network", driven: "here" }, "wallet-session": { identity: "network", driven: "here" },
@@ -114,7 +130,7 @@ const LIMITERS = {
   "mcpo:send-mailbox-day": { identity: "mailbox", driven: "here" }, "mcpo:send-mailbox-cold-day": { identity: "mailbox", driven: "here" },
   "mcpo:send-net-hour": { identity: "network", driven: "here" }, "mcpo:send-net-day": { identity: "network", driven: "here" }, "mcpo:send-wide-day": { identity: "wide", driven: "here" },
   "mcpo:send-global": { identity: "service", driven: "here" }, "mcpo:register": { identity: "network", driven: "here" }, "mcpo:authorize": { identity: "network", driven: "test-mcp-oauth.js" },
-  "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "caller-text", driven: "test-mcp-oauth.js" },
+  "mcpo:buy": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token": { identity: "network", driven: "test-mcp-oauth.js" }, "mcpo:token-client": { identity: "pair", driven: "test-mcp-oauth-token-lockout.js" },
   // the balance page's send budgets (src/credits-account.js)
   "acct:send-net": { identity: "network", driven: "here" },
   // the emailed code's tries and the network's lockout (src/email-code.js
@@ -136,6 +152,7 @@ const IDENTITIES = new Set(["network", "wide", "mailbox", "pair", "buyer", "serv
     for (const m of s.matchAll(/(?:const|let)\s+(\w+)\s*=\s*create(?:Rate)?Limiter\(\s*["']([^"']+)["']/g)) { note(m[2], f); (varsByFile.get(f) || varsByFile.set(f, []).get(f)).push({ v: m[1], name: m[2] }); }
     for (const m of s.matchAll(/\bcreate(?:Rate)?Limiter\(\s*["']([^"']+)["']/g)) note(m[1], f);
     for (const m of s.matchAll(/createRegistrationLimiter\(\{\s*name:\s*["']([^"']+)["']/g)) note(`reg:${m[1]}`, f);
+    for (const m of s.matchAll(/\bcreateIdentityReadLimit\(\s*["']([^"']+)["']/g)) note(`idr:${m[1]}`, f);
     if (f.endsWith(join("src", "mcp-oauth.js"))) for (const m of s.matchAll(/\b(?:over|add|charge)\(\s*"([a-z0-9-]+)"/g)) note(`mcpo:${m[1]}`, f);
     if (f.endsWith(join("src", "credits-account.js"))) for (const m of s.matchAll(/\bspend\(\s*"([a-z0-9-]+)"/g)) note(`acct:${m[1]}`, f);
     if (/\bcreatePowChallengeLimit\(/.test(s) && !f.endsWith(join("src", "pow-challenge-limit.js"))) note("pow-challenge", f);
@@ -489,6 +506,25 @@ await drive({
       ok(!/did not match|no longer works|Too many/.test(html), "CONTROL: a different network still signs in with its own code");
     }
   } finally { for (const h of hs) await h.close(); useGuardsTable(BASE); }
+}
+
+// C5. The operator console's passkey options (src/operator-passkeys.js
+// createPasskeyLogin): paced per client address, the one the sign-in route
+// reads from the server (req.ip), never a header the caller sets.
+{
+  const { createPasskeyLogin, OPTIONS_PER_MIN } = await import("../src/operator-passkeys.js");
+  const asks = (login) => async (ip) => {
+    let status = 200;
+    const res = { set() {}, setHeader() {}, status(c) { status = c; return res; }, json() { return res; } };
+    // A header naming another address is read by nobody: the key is the ip the route passes.
+    await login({ body: { passkey: "options" }, headers: { "x-forwarded-for": `203.0.113.${Math.floor(Math.random() * 250) + 1}` } }, res, ip);
+    return status !== 429;
+  };
+  const fresh = async () => asks(createPasskeyLogin({ BASE_URL: "https://operator.example.test" }));
+  await drive({ name: "operator-passkey-options (network)", bound: OPTIONS_PER_MIN, rotated: [...spellings64(OPTIONS_PER_MIN + 10), ...spellings64(8, "2001:db8:c:d")], distinct: "2001:db8:c:e::1", fresh });
+  await drive({ name: "operator-passkey-options (IPv4 and its mapped spellings)", bound: OPTIONS_PER_MIN, rotated: spellingsV4(OPTIONS_PER_MIN + 10), distinct: "192.0.2.45", fresh });
+  const consoleSrc = readFileSync(join(ROOT, "src", "server", "operator-console.js"), "utf8");
+  ok(/const ip = \(req\.ip \|\| req\.socket\.remoteAddress/.test(consoleSrc) && /return passkeyLogin\(req, res, ip\)/.test(consoleSrc), "operator-passkey-options: the sign-in route passes the server's client address (req.ip), never a header");
 }
 
 console.log(`\ntest-limiter-identity: ${pass} passed, ${fail} failed`);

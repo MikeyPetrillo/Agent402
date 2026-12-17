@@ -22,7 +22,8 @@
 // RECORD_KEEP_MS after the purchase.
 import { dataRoot } from "./data-root.js";
 import { monitorSalesEnabled } from "./wind-down.js";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -107,7 +108,7 @@ export function createFollowups({ storePath = defaultStorePath(), sendEmail, mon
   let ticking = false;
   const emit = (step, extra = {}) => { try { onEvent?.({ step, ...extra }); } catch { /* telemetry never breaks delivery */ } };
   const sign = (id) => createHmac("sha256", secret).update(`stop:${id}`).digest("base64url").slice(0, 32);
-  const verify = (id, k) => { if (!secret || !id || typeof k !== "string") return false; const a = Buffer.from(sign(id)); const b = Buffer.from(k); return a.length === b.length && timingSafeEqual(a, b); };
+  const verify = (id, k) => { if (!secret || !id || typeof k !== "string") return false; return secretEqual(sign(id), k); };
   const stopLink = (id) => `${baseUrl}/followups/stop?id=${encodeURIComponent(id)}&k=${sign(id)}`;
   const enabled = () => Boolean(secret) && typeof sendEmail === "function";
   const normEmail = (e) => String(e ?? "").trim().toLowerCase();

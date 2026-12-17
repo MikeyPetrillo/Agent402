@@ -13,7 +13,7 @@
 import { maxOf } from "./spread-safe.js";
 export const JUDGE_TIMING_SAMPLES = 500;
 export const JUDGE_TIMING_LOG_EVERY_MS = 60 * 60_000;
-export const JUDGE_BACKENDS = Object.freeze(["jev", "jev-openrouter", "decision-one", "gemini", "luna-openrouter", "luna"]);
+export const JUDGE_BACKENDS = Object.freeze(["jev", "jev-openrouter", "decision-one", "gemini", "luna-openrouter", "luna", "jev-long-context"]);
 /** How a backend read ended: it answered, it failed without billing us, or it
  *  may have been billed with no usable answer (a timeout, an unreadable 200). */
 export const JUDGE_OUTCOMES = Object.freeze(["ok", "failed", "unconfirmed"]);

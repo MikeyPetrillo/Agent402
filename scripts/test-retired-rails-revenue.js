@@ -108,7 +108,25 @@ ok(rk === countOf(RETIRED, all), "the retired rows carry every retired transfer 
 // ---- 4. /revenue ----------------------------------------------------------------
 const html = revenuePage("https://example.test", snap);
 ok(/data-rail="retired"[\s\S]*?Retired networks/.test(html), "/revenue shows one Retired networks row");
-ok(!/>\s*(Sei|OP Mainnet|Optimism|Avalanche C-Chain|Avalanche)\s*</.test(html), "/revenue names none of the three");
+// Owner decision (2026-12-14, second): the group row opens (native details,
+// no script) to each retired network's own row, same columns, read from the
+// unfolded per-chain figures; the retired group is always the table's last
+// rows, and Lightning (ranked among the live rails) always sits above it.
+const railTable = (/<table\b[^>]*>(?:(?!<\/table>)[\s\S])*?id="rvRetired"[\s\S]*?<\/table>/.exec(html.slice(html.lastIndexOf("<table", html.indexOf('id="rvRetired"')))) || [""])[0];
+const tbodies = [...railTable.matchAll(/<tbody\b[^>]*>[\s\S]*?<\/tbody>/g)].map((m) => m[0]);
+const retiredTb = tbodies.find((t) => /class="rv-retired"/.test(t)) || "";
+ok(/<details id="rvRetired"><summary><strong>Retired networks<\/strong>/.test(retiredTb), "the Retired networks row is a native details summary");
+const chainRows = [...retiredTb.matchAll(/<tr data-rail="([a-z]+)" class="rv-retired-chain">([\s\S]*?)<\/tr>/g)];
+ok(chainRows.map((m) => m[1]).sort().join() === [...RETIRED].sort().join(), `it opens to one row per retired chain (${chainRows.map((m) => m[1]).join(", ")})`);
+ok(chainRows.every(([, k, body]) => { const nums = [...body.matchAll(/<td class="num">([^<]*)<\/td>/g)].map((m) => m[1]); return nums[0] === String(summary.perChain[k].inboundCount) && nums[1] === String(summary.perChain[k].externalCount); }), "each chain's row carries that chain's own counts, in the same columns");
+ok(chainRows.map((m) => Number(/<td class="num">([^<]*)/.exec(m[2])[1])).every((n, i, a) => i === 0 || a[i - 1] >= n), "the chain rows are ranked by transactions");
+ok(/\.rv-retired-chain\{display:none\}/.test(html) && /\.rv-retired:has\(details\[open\]\) \.rv-retired-chain\{display:table-row\}/.test(html), "the chain rows show only while the details is open");
+ok(tbodies.at(-1) === retiredTb && tbodies.length >= 2, "the retired group is the table's last tbody");
+const lnSnap = { ...snap, lightning: { offered: { "x402-lnbtc": true }, byWire: { "x402-lnbtc": { count: 0, external: 0, externalUsd: 0 } } } };
+const lnHtml = revenuePage("https://example.test", lnSnap);
+ok(lnHtml.indexOf('data-rail="lightning"') > 0 && lnHtml.indexOf('data-rail="lightning"') < lnHtml.indexOf('<tbody class="rv-retired">'), "Lightning sits above the retired group, even with no sale");
+const control = revenuePage("https://example.test", { ...snap, allTime: { ...summary, perChain: { base: summary.perChain.base } } });
+ok(!/<tbody class="rv-retired">|id="rvRetired"|data-rail="(retired|sei|optimism|avalanche)"/.test(control) && /data-rail="retired"/.test(html), "control: with no retired sale there is no retired row");
 
 // ---- 5. /api/stats --------------------------------------------------------------
 const entries = [["eip155:8453", 5], ["eip155:1329", 3], ["eip155:10", 2], ["eip155:43114", 1]];

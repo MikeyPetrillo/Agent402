@@ -102,4 +102,13 @@ ok("route-execute keeps the default window (its external leg runs under its own 
   assert.doesNotThrow(() => checkAvmValidity(h, "route-execute-pro", ROUND));
 });
 
+ok("a v2 payment's own network decides, whatever a top-level one says", () => {
+  const p = JSON.parse(Buffer.from(makeHeader({ firstValid: ROUND, lastValid: ROUND + 10 }), "base64").toString("utf8"));
+  const algo = p.network;
+  const as = (o) => Buffer.from(JSON.stringify({ ...p, ...o })).toString("base64");
+  assert.strictEqual(Number(lastValidFromPaymentHeader(as({ accepted: { network: algo, scheme: "exact" }, network: "eip155:1" }))), ROUND + 10);
+  assert.throws(() => checkAvmValidity(as({ accepted: { network: algo, scheme: "exact" }, network: "eip155:1" }), "image-gen-premium", ROUND));
+  assert.strictEqual(lastValidFromPaymentHeader(as({ accepted: { network: "eip155:8453" }, network: algo })), null);
+});
+
 console.log(`\ntest-avm-validity: ${passed} passed`);

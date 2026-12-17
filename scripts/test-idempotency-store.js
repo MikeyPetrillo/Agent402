@@ -177,6 +177,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     clearInterval(keep);
   }
 }
+// ---- a removal Redis did not take ---------------------------------------------
+{
+  const kv = new Map(); let up = true;
+  const fake = {
+    get: async (k) => { if (!up) throw new Error("down"); return kv.has(k) ? kv.get(k) : null; },
+    set: async (k, v, o) => { if (!up) throw new Error("down"); if (o?.PX === 1) kv.delete(k); else kv.set(k, v); return "OK"; },
+  };
+  const A = createIdempotencyStore({ redis: async () => fake, releaseRetryMs: 20 });
+  ok(await A.set("gone", { v: 1 }, 10) === true && (await A.get("gone"))?.v === 1, "control: an answer is kept and read");
+  up = false;
+  ok(await A.set("gone", null, 4, { ttlMs: 1 }) === false, "a removal Redis did not take says so");
+  up = true;
+  ok(kv.has("idem:b:gone") && await A.get("gone") === null, "and this process never reads the answer Redis still holds");
+  await sleep(120);
+  ok(!kv.has("idem:b:gone"), "the removal is sent again until Redis takes it");
+  ok(await A.set("gone", null, 4, { ttlMs: 1 }) === true, "control: a removal Redis takes answers true");
+  up = false; await A.set("again", { v: 1 }, 10); await A.set("again", null, 4, { ttlMs: 1 });
+  up = true; await A.set("again", { v: 2 }, 10);
+  ok((await A.get("again"))?.v === 2, "an answer kept after the removal is read");
+  await sleep(80);
+  ok((await A.get("again"))?.v === 2, "and the retry never removes it");
+  const none = createIdempotencyStore({ redis: async () => null });
+  ok(await none.set("x", null, 4, { ttlMs: 1 }) === true, "with no Redis there is nothing more to remove");
+  A.stop(); none.stop();
+}
 // ---- shared, real Redis -----------------------------------------------------
 const url = String(process.env.REDIS_URL || "").trim();
 if (!url) {

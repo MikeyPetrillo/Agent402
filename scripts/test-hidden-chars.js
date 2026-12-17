@@ -39,7 +39,8 @@ const ALLOW = new Map([]);
 // markdown trees, and every plugin manifest is scanned whole like a source file.
 // The modules moved out of src/server.js are scanned with it.
 const SOURCE_FILES = ["src/mcp-flagship.js", "src/mcp-http.js", "src/server.js", ...inlinedModules(), "mcp/index.js"];
-const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$|^mcp\.json$/;
+// A plugin folder's .mcp.json names the server its host connects to: read like a manifest.
+const PLUGIN_MANIFEST = /(^|\/)\.(claude|codex|cursor)-plugin\/[^/]+\.json$|\.plugin\.json$|^mcp\.json$|^plugins\/[^/]+\/\.mcp\.json$/;
 const PATHS = ["CLAUDE.md", "README.md", ".claude", "wiki", "docs", "mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README.md", "adapters", "plugins", ".claude-plugin", ".codex-plugin", ".cursor-plugin", "openclaw/openclaw.plugin.json", "mcp.json", ...SOURCE_FILES];
 const tracked = execFileSync("git", ["ls-files", "-z", "--", ...PATHS], { cwd: ROOT, encoding: "utf8" })
   .split("\0").filter(Boolean)
@@ -52,8 +53,8 @@ ok(["mcp/README.md", "client/README.md", "openclaw/README.md", "tollbooth/README
   "every published package README and the adapter READMEs are in the set");
 // A coding-agent plugin's skill is a brief its host runs, and its manifests'
 // descriptions are what the host shows: both are instructions.
-ok(tracked.includes("plugins/agent402/skills/agent402/SKILL.md") && tracked.includes("plugins/agent402/README.md") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json", "mcp.json"].every((f) => tracked.includes(f)),
-  "the coding-agent plugins are in the set: the skill, the README, every plugin manifest and the Codex plugin's MCP config");
+ok(tracked.includes("plugins/agent402/skills/agent402/SKILL.md") && tracked.includes("plugins/agent402/README.md") && tracked.includes("plugins/agent402-directory/README.md") && tracked.includes("plugins/agent402-directory/.mcp.json") && tracked.includes("plugins/agent402-directory/.claude-plugin/plugin.json") && [".claude-plugin/marketplace.json", "plugins/agent402/.claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "openclaw/openclaw.plugin.json", "mcp.json"].every((f) => tracked.includes(f)),
+  "the coding-agent plugins are in the set: the skill, the READMEs (the directory plugin's too), every plugin manifest and the plugins' MCP configs");
 
 // The path-scoped rules, the project skills and the committed agents are
 // instructions too: a session loads a rules file whenever it reads a matching

@@ -13,6 +13,7 @@
 // the whole point of the strip is that a bad day is visible.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { chromium } from "playwright-core";
+import { targetOrBoot } from "./lib/target-or-boot.js";
 
 // Drives the LOCAL server and builds the strip itself.
 //
@@ -26,7 +27,9 @@ import { chromium } from "playwright-core";
 // observations (a FREE_MODE boot has none, which is why prod looked necessary),
 // and tests exactly the rule that broke: 90 flex children under the phone
 // breakpoint must fit the container the page actually gives them.
-const TARGET = process.env.TARGET_URL || "http://localhost:3000";
+// The server TARGET_URL names, else one this suite boots on port 0.
+const target = await targetOrBoot("status-bars-mobile");
+const TARGET = target.url;
 // DERIVED from the page's own constant, never typed here (2026-09-18): the
 // window moved 90 -> 30 and a hardcoded 90 would have kept asserting a strip
 // the page no longer renders - passing while measuring nothing real. The
@@ -74,6 +77,7 @@ try {
   }
 } finally {
   await browser.close();
+  await target.stop();
 }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

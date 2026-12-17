@@ -32,7 +32,8 @@
 //   - a global daily USD cap (FIRST_CALL_ALLOWANCE_DAILY_USD, default 2; 0
 //     grants nothing), counted at the route's list price;
 //   - a per-client-address daily count (FIRST_CALL_ALLOWANCE_IP_PER_DAY,
-//     default 2), keyed on a digest of req.ip. With LINK_IDENTITY_PERK=on, a
+//     default 2), keyed on a digest of limiterKey(req.ip) (an IPv6 /64 is
+//     one address). With LINK_IDENTITY_PERK=on, a
 //     claim carrying a verified, unspent Link agent attestation token counts
 //     against a separate per-address count instead (src/link-identity.js:
 //     LINK_IDENTITY_IP_PER_DAY, default 10) and spends the token's digest in
@@ -74,6 +75,7 @@ import { payerFromRequest, paymentHeaderOf, paymentSchemeOf, paymentNonceIdentit
 import { coverTermsOf, readTokenBalance } from "./inflight-cover.js";
 import { OUR_EVM_WALLETS } from "./revenue-live.js";
 import { getSharedRedisClient } from "./shared-limit.js";
+import { limiterKey } from "./rate-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
 import { keyOf, OP_MS } from "./shared-limits.js";
 import { stateDbEnabled, records } from "./state-db.js";
@@ -154,8 +156,12 @@ const isOurs = (payer) => {
   return Boolean(treasury) && p === treasury;
 };
 const dayOf = (now) => new Date(now).toISOString().slice(0, 10);
-const keysFor = (payer, ip, now) => {
+// The address counts key on limiterKey(ip): an IPv6 address by its /64 (one
+// host is routinely given a whole /64, so a raw address would let it rotate a
+// grant per address), an IPv4 address as given.
+const keysFor = (payer, rawIp, now) => {
   const day = dayOf(now);
+  const ip = limiterKey(rawIp);
   return {
     wallet: keyOf("fca-w", payer),
     usd: keyOf("fca-usd", day),

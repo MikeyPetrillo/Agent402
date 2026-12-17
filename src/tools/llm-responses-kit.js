@@ -219,8 +219,11 @@ export function validateResponsesRequest(input, tierSlug) {
       defaultedModel = model;
     }
     if (model) model = aliasModelFor(input.model, model, { ...paramCtx, effort: input.reasoning?.effort });
-    if (!model) throw bad(`"model" is required (e.g. openai/gpt-4o-mini). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
+    if (!model) throw bad(`"model" is required (e.g. openai/gpt-6-luna). This tier serves: ${tier.prefixes?.slice(0, 6).join(", ") || "see /v1/models"}`);
     if (!tierAllows(tierSlug, model, input.model)) {
+      // Metered: an id the live list does not carry gets the unknown-model
+      // answer (with suggestions) before the allowlist's, as on the chat wire.
+      refuseUnlistedMeteredModel(tier, model);
       // "auto" when not gated at the auto price: name the auto route.
       const home = model === AUTO_MODEL ? AUTO_TIER : tierFor(model);
       // RESPONSES_PATH_BY_TIER is an explicit map: a chat tier with no
@@ -629,7 +632,7 @@ const INPUT_SCHEMA = {
     max_output_tokens: { type: "integer", description: "Optional output cap (clamped to the tier cap)" },
     tools: { type: "array", description: "Optional function tools ({type:\"function\", name, parameters}); server-side tools are not served" },
     text: { type: "object", description: 'Optional {format: {type: "text"|"json_schema"|"json_object", ...}}' },
-    reasoning: { type: "object", description: 'Optional {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max"} - reasoning tokens count against max_output_tokens. An effort above low, or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_output_tokens is lowered before the call, and an answer that still comes back empty is retried once on the same model at its lowest supported effort when the call\'s price and time allow; either change is named in agent402_reasoning_adjusted {field, requested, used, reason} (the X-Agent402-Reasoning-Adjusted header on a stream)' },
+    reasoning: { type: "object", description: 'Optional {effort: "none"|"minimal"|"low"|"medium"|"high"|"xhigh"|"max"} - reasoning tokens count against max_output_tokens. An effort above low, or a reasoning.max_tokens budget, that leaves no room for an answer inside a small max_output_tokens is lowered before the call, and an answer that still comes back empty is retried once on the same model at its lowest supported effort when the call\'s price and time allow, a fallback model that does not take the effort asked is sent the nearest one it takes, and enabled: false on a model that cannot turn reasoning off is sent its lowest effort; each change is named in agent402_reasoning_adjusted {field, requested, used, reason} (the X-Agent402-Reasoning-Adjusted header on a stream)' },
     stream: { type: "boolean", description: "Responses SSE events (response.created … response.completed)" },
     zdr: { type: "boolean", description: "Optional - zero-data-retention providers only" },
   },
@@ -655,6 +658,13 @@ function pageSummaryOf(tierSlug) {
   return `Responses-format chat over x402: point the OpenAI SDK's responses.create() (or the OpenAI Agents SDK) at base_url https://agent402.tools${RESPONSES_PATH_BY_TIER[tierSlug].replace(/\/responses$/, "")} and pay ${priceString(tierSlug)} per call in USDC, no API key, no signup. Compatible with the OpenAI Responses wire format. Same models, caps and price as this tier's /chat/completions route. Up to ${t.maxInputChars.toLocaleString("en-US")} input chars and ${t.maxTokens} output tokens; streaming supported; function tools and tool namespaces yes, server-side tools (web_search, file_search, computer, mcp) no; no stored conversation state (send the full input each call).${t.defaultModel ? ` Omit "model" and the tier serves ${t.defaultModel}; the price does not change.` : ""}`;
 }
 
+// The metered Responses route's fromInput (the body its 402 quotes at the list
+// price and the listing keep-alive pays with): the same rule as the chat
+// wire's METERED_CHAT_FROM_INPUT, a named model whose lowest effort is
+// "minimal" rather than the tier default, which is sent "low" and can spend a
+// small cap reasoning. scripts/test-llm-gemini-kit.js holds it to that rule.
+export const METERED_RESPONSES_FROM_INPUT = Object.freeze({ model: "google/gemini-3.1-flash-lite", input: "hi", max_output_tokens: 16 });
+
 export const LLM_RESPONSES_TOOLS = Object.entries(RESPONSES_PATH_BY_TIER).map(([tierSlug, path]) => ({
   route: `POST ${path}`,
   name: `Responses ${TIER_LABEL[tierSlug]} (Responses wire format)`,
@@ -666,7 +676,7 @@ export const LLM_RESPONSES_TOOLS = Object.entries(RESPONSES_PATH_BY_TIER).map(([
   description: describe(tierSlug),
   ...(RESPONSES_PAGE_SUMMARY_TIERS.includes(tierSlug) ? { pageSummary: pageSummaryOf(tierSlug) } : {}),
   tags: tierSlug === "v1-chat-metered" ? ["llm", "ai", "inference", "openai-compatible", "responses-api", "agents-sdk", "codex", "gateway", "metered", "pay-per-token"] : ["llm", "ai", "inference", "openai-compatible", "responses-api", "agents-sdk", "gateway"],
-  ...(tierSlug === "v1-chat-metered" ? { quote: (body) => meteredResponsesQuoteUsd(body).usd, fromInput: { input: "hi", max_output_tokens: 16 } } : {}),
+  ...(tierSlug === "v1-chat-metered" ? { quote: (body) => meteredResponsesQuoteUsd(body).usd, fromInput: METERED_RESPONSES_FROM_INPUT } : {}),
   // Price by model on a flat route (see LLM_GATEWAY_TOOLS in the gateway kit).
   ...(isFlatTier(tierSlug) ? { tierQuote: (body) => flatTierQuoteUsd(tierSlug, body?.model) } : {}),
   discovery: {

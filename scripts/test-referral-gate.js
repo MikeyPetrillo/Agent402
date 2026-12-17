@@ -23,7 +23,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { maxOf, pushAll } from "./lib/spread-safe.js";
 import { createServer, request as httpRequest } from "node:http";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSync, copyFileSync } from "node:fs";
 import { connect as netConnect } from "node:net";
 import { tmpdir } from "node:os";
@@ -36,6 +36,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { bootServer } from "./lib/boot-server.js";
 import { serverSource } from "./lib/server-source.js";
 import { waitUntil } from "./lib/wait-until.js";
+import { cdnStatusRemap } from "../src/cdn-status-remap.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "a402-referral-"));
 process.env.SALES_LEDGER_DB = join(tmp, "sales.db");
@@ -709,6 +710,8 @@ const TOOLS = {
   busy: { slug: "busy", name: "Busy", category: "test", price: "$0.03", handler: async (i) => { runs.busy++; await wait(300); return { echo: i.text ?? null }; } },
   slow: { slug: "slow", name: "Slow", category: "test", price: "$0.03", handler: async () => { runs.slow++; await wait(2500); return { late: true }; } },
   boom: { slug: "boom", name: "Boom", category: "test", price: "$0.03", route: "POST /api/boom", handler: async () => { runs.boom++; throw Object.assign(new Error(`that input cannot be served${routeHint("; see POST /api/boom")}`), { statusCode: 422 }); } },
+  // An upstream that failed: the tool's own 502, attributed upstream.
+  upfail: { slug: "upfail", name: "Upstream fail", category: "test", price: "$0.03", handler: async () => { runs.upfail = (runs.upfail || 0) + 1; throw Object.assign(new Error("Source returned HTTP 500 - retry later"), { statusCode: 502, upstreamStatus: 500, attribution: "upstream" }); } },
   bytes: { slug: "bytes", name: "Bytes", category: "test", price: "$0.03", handler: async () => ({ __binary: Buffer.from("png"), contentType: "image/png" }) },
   list: { slug: "list", name: "List", category: "test", price: "$0.03", handler: async () => [1, 2, 3] },
   owntx: { slug: "owntx", name: "Own", category: "test", price: "$0.03", handler: async () => ({ transaction: "the tool's own field", rows: 1 }) },
@@ -746,7 +749,7 @@ const responses = [];
 const trusted = [];
 const skew = { ms: 0 };
 const SCREENED = newAccount();
-const limiter = { limitedFor: new Set(), notes: 0 };
+const limiter = { limitedFor: new Set(), notes: 0, payersLimited: new Set(), payerNotes: 0, signedLimited: new Set(), settled: [] };
 const warmed = [];
 const owed = [];
 const paidPayers = new Set();
@@ -790,7 +793,7 @@ function mount(envOverride = {}, depOverride = {}) {
     isolate: settleBreakerOtherLane,
     presentWindow: (req, at) => presentRunWindow(req, at),
     withCeiling: withBudgetCeiling,
-    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; } },
+    credentialLimiter: { limited: (req) => limiter.limitedFor.has(req.headers["x-test-ip"] || "local"), note: () => { limiter.notes++; }, payerLimited: (payer) => limiter.payersLimited.has(String(payer).toLowerCase()), notePayer: (_payer, req) => { limiter.payerNotes++; if (!req?.headers) throw new Error("notePayer needs the request"); }, admitSigned: async (req, res, payer, terms) => { if (!res?.setHeader || !/^0x[0-9a-f]{40}$/.test(payer) || terms?.network !== "eip155:8453" || !/^0x/.test(terms.asset) || !(Number(terms.amount) > 0)) throw new Error("admitSigned terms"); return limiter.signedLimited.has(req.headers["x-test-ip"] || "local") ? "over" : true; }, noteSettled: (payer) => { limiter.settled.push(String(payer).toLowerCase()); } },
     clientKey: (req) => String(req.headers["x-test-ip"] || "local"),
     onSettledSale: (req) => trusted.push(req.headers["x-test-ip"] || "local"),
     warmQuote: async (def) => { warmed.push(def.slug); },
@@ -830,7 +833,8 @@ try {
   const bare = await send(R("echo"), { method: "GET", headers: { "x-referrer-token": TOKEN, "x-referrer-buyer-agent-id": "4711" } });
   const accept = bare.json?.accepts?.[0];
   ok(bare.status === 402, `an unpaid GET of a POST tool answers 402 (${bare.status})`);
-  ok(JSON.stringify(Object.keys(bare.json || {})) === JSON.stringify(["x402Version", "resource", "accepts", "extensions"]) && bare.json.x402Version === 2, `the 402 body is x402Version, resource, accepts, extensions and nothing else (${Object.keys(bare.json || {}).join(",")})`);
+  ok(JSON.stringify(Object.keys(bare.json || {})) === JSON.stringify(["x402Version", "resource", "accepts", "extensions", "answerBound"]) && bare.json.x402Version === 2, `the 402 body is x402Version, resource, accepts, extensions and this server's own answerBound, nothing else (${Object.keys(bare.json || {}).join(",")})`);
+  ok(JSON.stringify(Object.keys(bare.json?.answerBound || {})) === JSON.stringify(["maxAnswerBytes", "note"]) && Number.isInteger(bare.json.answerBound.maxAnswerBytes) && bare.json.answerBound.maxAnswerBytes >= 1024 && bare.json.answerBound.note.includes(`over ${bare.json.answerBound.maxAnswerBytes} bytes`) && /not delivered on this route: it is refused before the x402 payment is settled, and the payment is never settled/.test(bare.json.answerBound.note), `the 402 states the answer bound before the buyer signs (${JSON.stringify(bare.json?.answerBound)})`);
   ok(JSON.stringify(bare.json?.resource) === JSON.stringify({ url: "https://shop.example/ref/echo", description: "Echo", mimeType: "application/json" }), "resource carries url, description and mimeType");
   ok(Array.isArray(bare.json?.accepts) && bare.json.accepts.length === 1 && JSON.stringify(accept) === JSON.stringify({
     scheme: "exact", network: "eip155:8453", asset: REFERRAL_ASSET, amount: "30000", payTo: PAY_TO, maxTimeoutSeconds: 60,
@@ -913,7 +917,8 @@ try {
       ok(gateMod.bareInputOf(u) === u.discovery.startingInput && gateMod.bareInputOf(TOOLS.chatx) === TOOLS.chatx.discovery.input && gateMod.bareInputOf(TOOLS.echo) === null, "a per-request priced tool's bare input is its declared starting input, else the published example, else none");
       ok(gateMod.bareInputOf({ ...TOOLS.exa, discovery: { ...TOOLS.exa.discovery, startingInput: { text: "x" } } }) === TOOLS.exa.discovery.input, "a flat-priced tool's bare input is always its published example");
       { const from = { max_tokens: 1, messages: [{ role: "user", content: "hi" }] }; const withFrom = { ...TOOLS.chatx, fromInput: from };
-        ok(gateMod.bareInputOf(withFrom) === from && gateMod.bareInputIsStarting(withFrom) && gateMod.bareInputOf({ ...withFrom, discovery: { ...withFrom.discovery, startingInput: { max_tokens: 2 } } }).max_tokens === 2, "a quoted tool with no starting input runs its fromInput (the body quoted at its list price); a declared starting input still wins"); }
+        ok(gateMod.bareInputOf(withFrom) === from && gateMod.bareInputIsStarting(withFrom) && gateMod.bareInputOf({ ...withFrom, discovery: { ...withFrom.discovery, startingInput: { max_tokens: 2 } } }).max_tokens === 2, "a quoted tool with no starting input runs its fromInput (the body quoted at its list price); a declared starting input still wins");
+        ok(gateMod.bareInputOf({ ...withFrom, fromInputQuoteUsd: 0.006 }) === TOOLS.chatx.discovery.input && !gateMod.bareInputIsStarting({ ...withFrom, fromInputQuoteUsd: 0.006 }), "a fromInput published with its own quote above list is never the starting input: the published example runs"); }
       ok(referralIneligibility(u, { compute: true }) === null, "a starting input quoted at the list price is eligible");
       const dear = { ...u, slug: "units-dear", discovery: { ...u.discovery, startingInput: { items: ["a", "b"] } } };
       const broken = { ...u, slug: "units-broken", quote: () => { throw new Error("no"); } };
@@ -973,11 +978,34 @@ try {
     ok(head.status === 405 && settles() === 1, `a payment on HEAD is refused 405 and never settled (${head.status})`);
   }
   {
+    // The address count refuses only what could not be a real payment: past
+    // it, a credential that fails a local check reads 429 with no facilitator
+    // call, and a payment that passes every local check from the same
+    // address is served.
     limiter.limitedFor.add("9.9.9.9");
     const before = fac.calls.length;
-    const r = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept)).header, "x-test-ip": "9.9.9.9" } });
+    const forged = await signPayment(accept, { account: newAccount() });
+    forged.payload.payload.authorization.from = buyer.address;
+    const r = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": Buffer.from(JSON.stringify(forged.payload)).toString("base64url"), "x-test-ip": "9.9.9.9" } });
+    ok(r.status === 429 && /refused payment credentials/.test(r.json?.error || "") && fac.calls.length === before, `an address past the refused-credential limit: a payment that fails a local check reads 429, with no facilitator call (${r.status})`);
+    const settledBefore = settles();
+    const v = await send(R("echo"), { body: { text: "valid from a refused address" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": "9.9.9.9" } });
     limiter.limitedFor.clear();
-    ok(r.status === 429 && /refused payment credentials/.test(r.json?.error || "") && fac.calls.length === before, `an address past the refused-credential limit is answered 429 before anything is checked (${r.status})`);
+    ok(v.status === 200 && settles() === settledBefore + 1, `and a payment that passes every local check from that address is served and settled (${v.status})`);
+    // A wallet past its own count of refused payments reads 429 before any
+    // facilitator call; another wallet is served.
+    const slow = newAccount();
+    limiter.payersLimited.add(slow.address.toLowerCase());
+    const b2 = fac.calls.length;
+    const w = await send(R("echo"), { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: slow })).header } });
+    limiter.payersLimited.clear();
+    // Signed payments are also counted per address: past that count a fresh wallet reads 429, and a settled sale names its payer.
+    limiter.signedLimited.add("9.9.9.8");
+    const s1 = await send(R("echo"), { body: { text: "y" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": "9.9.9.8" } });
+    limiter.signedLimited.clear();
+    ok(s1.status === 429 && /from this address/.test(s1.json?.error || "") && fac.calls.length === b2, `an address past its count of refused signed payments reads 429 with no facilitator call (${s1.status})`);
+    ok(limiter.settled.length > 0 && limiter.settled.every((p) => /^0x[0-9a-f]{40}$/.test(p)), "a settled sale names its payer to the limiter");
+    ok(w.status === 429 && w.json?.reason === "payer_refused_payments" && /from this wallet/.test(w.json?.error || "") && fac.calls.length === b2, `a wallet past its refused-payment count reads 429 with no facilitator call (${w.status} ${w.json?.reason})`);
   }
   {
     const p = await signPayment(accept);
@@ -1057,6 +1085,25 @@ try {
     ok(again.status === 409 && runs.boom === 1, `its claim is HELD: the same authorization does not reach the handler again (${again.status}, ${runs.boom} run)`);
   }
   {
+    // Through the CDN (its CF-Ray marker), with the server's first middleware
+    // (src/cdn-status-remap.js) in front of the gate: a /ref 502 reaches the
+    // buyer as 503 with the gate's own JSON body and originalStatus, not settled.
+    const appCdn = await mount({ REFERRAL_SLUGS: "upfail,echo" }, { appUse: [cdnStatusRemap({ env: {} })] });
+    try {
+      const CDN = { "cf-ray": "8f00000000000002-IAD", "x-test-ip": freshIp() };
+      const quote = await call(`${appCdn.url}/ref/upfail`, { method: "GET", headers: CDN });
+      ok(quote.status === 402 && !quote.headers.get("x-agent402-original-status"), `through the CDN the /ref quote is its 402, unchanged (${quote.status})`);
+      const before = settles();
+      const p = await signPayment(quote.json.accepts[0]);
+      const r = await call(`${appCdn.url}/ref/upfail`, { body: {}, headers: { ...CDN, "payment-signature": p.header } });
+      ok(r.status === 503 && r.headers.get("x-agent402-original-status") === "502" && r.json?.originalStatus === 502 && r.json?.tool === "upfail" && /Source returned HTTP 500/.test(r.json?.error || "") && settles() === before && runs.upfail === 1,
+        `a /ref 502 through the CDN reaches the buyer as 503 with the gate's own JSON body and originalStatus 502, not settled (${r.status} ${r.text.slice(0, 200)})`);
+      const pd = await signPayment(quote.json.accepts[0]);
+      const d = await call(`${appCdn.url}/ref/upfail`, { body: {}, headers: { "x-test-ip": freshIp(), "payment-signature": pd.header } });
+      ok(d.status === 502 && !d.headers.get("x-agent402-original-status") && d.json?.originalStatus === undefined && settles() === before, `the same failure sent directly (no CDN) is the 502 it was (${d.status})`);
+    } finally { await appCdn.close(); }
+  }
+  {
     // A refusal thrown by the handler for the caller's own input carries what the direct route's carries:
     // the input schema, the required keys and the example (never a ready-to-run call).
     const bad = await send(R("picky"), { body: { text: 7 }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
@@ -1093,6 +1140,13 @@ try {
       const is413 = (r, slug, bytes, fields) => r.status === 413 && r.text === JSON.stringify({ error: text413(bytes, fields.join(", ")), tool: slug, reason: "answer_too_large", answerBytes: bytes, maxAnswerBytes: BOUND, narrowWith: fields });
       ok(is413(over, "big", BOUND + 1, ["n"]) && !/charged/i.test(over.text) && Buffer.byteLength(over.text) < 1024, `one byte more is refused 413: the body is exactly the plain reason, both sizes and the tool's own input fields by name (a key that is not a field name left out), with no part of the answer and no claim about a charge (${over.status} ${over.text.slice(0, 260)})`);
       ok(settles() === 1 && sales.length === 1 && appB.gate.stats().runs === runsBefore + 1 && appB.gate.stats().answerTooLarge === 1 && appB.book.get(gateMod.referralReplayKey(pOver.authorization)) == null && fac.of("/settle").every((c) => c.json?.paymentPayload?.payload?.authorization?.nonce !== pOver.authorization.nonce) && appB.gate.statusWord().status === "ok", `it ran and was never sent to /settle: no settlement, no sale, no book entry, counted (${settles()} settle, ${sales.length} sale, answerTooLarge ${appB.gate.stats().answerTooLarge})`);
+      // The same call again is refused BEFORE a buyer signs (and before a payment sent with it is read): nothing runs.
+      const runsKnown = appB.gate.stats().runs, verifiesKnown = verifies();
+      const unpaidAgain = await call(`${appB.url}/ref/big`, { body: { n: fits + 1 }, headers: { "x-test-ip": freshIp() } });
+      const paidAgain = await callBig("big", { n: fits + 1 }, await signPayment(accept, { account: newAccount() }));
+      const unpaidOther = await call(`${appB.url}/ref/big`, { body: { n: fits }, headers: { "x-test-ip": freshIp() } });
+      ok(unpaidAgain.status === 413 && unpaidAgain.json?.beforePayment === true && unpaidAgain.json?.answerBytes === BOUND + 1 && /the tool did not run and no payment was read/.test(unpaidAgain.json?.error || "") && paidAgain.status === 413 && paidAgain.json?.beforePayment === true && appB.gate.stats().runs === runsKnown && verifies() === verifiesKnown && settles() === 1, `a call whose answer was over the bound is refused 413 before payment, unpaid or paid, with no run and no verify (${unpaidAgain.status}, ${paidAgain.status}; runs ${appB.gate.stats().runs - runsKnown})`);
+      ok(unpaidOther.status === 402 && unpaidOther.json?.answerBound?.maxAnswerBytes === BOUND && /the payment is never settled/.test(unpaidOther.json?.answerBound?.note || ""), `control: another call is quoted as before, and its 402 states the bound before the buyer signs (${unpaidOther.status} ${JSON.stringify(unpaidOther.json?.answerBound)})`);
       const againOver = await callBig("big", { n: 10 }, pOver);
       ok(againOver.status === 409 && settles() === 1, `the authorization bought its run: it does not run a second call (${againOver.status})`);
       // A list answer rides under "result": measured the same way.
@@ -1114,7 +1168,7 @@ try {
       const hogged = [];
       for (let i = 0; i < 3; i++) hogged.push(await callBig("big", { n: 70_000 + i }, await signPayment(accept, { account: hog }), hogIp));
       const vHog = verifies();
-      const fourthBig = await callBig("big", { n: 70_000 }, await signPayment(accept, { account: hog }), hogIp);
+      const fourthBig = await callBig("big", { n: 70_003 }, await signPayment(accept, { account: hog }), hogIp);
       const fifthSmall = await callBig("big", { n: 10 }, await signPayment(accept, { account: hog }), hogIp);
       ok(hogged.every((r) => r.status === 413) && fourthBig.status === 429 && fourthBig.json?.errorReason === "too_many_unsettled_runs" && fifthSmall.status === 429 && Number(fourthBig.headers.get("retry-after")) > 0 && appB.gate.stats().runs === hogRuns + 3 && verifies() === vHog && settles() === hogSettles, `a wallet that keeps asking for answers over the bound gets 3 runs, then 429 before the handler and any facilitator call, like any unsettled run (${hogged.map((r) => r.status).join()} then ${fourthBig.status} ${fourthBig.json?.errorReason}; ${appB.gate.stats().runs - hogRuns} runs, ${settles() - hogSettles} settles)`);
       const strangerBig = await callBig("big", { n: 10 }, await signPayment(accept, { account: newAccount() }));
@@ -1517,7 +1571,7 @@ try {
     const acct = newAccount(), ip = freshIp();
     const ran = runs.busy;
     const burst = await Promise.all(Array.from({ length: 10 }, async () => send(R("busy"), { body: { text: "burst" }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } })));
-    ok(runs.busy === ran + 8 && burst.filter((r) => r.status === 429 && r.json?.errorReason === "too_many_runs_in_flight" && r.headers.get("retry-after") === "5").length === 2, `10 concurrent calls from one payer: 8 run (the per-payer in-flight bound), 2 are refused before they start (${runs.busy - ran} ran; ${burst.map((r) => r.status).join(",")})`);
+    ok(runs.busy === ran + 8 && burst.filter((r) => r.status === 429 && r.json?.errorReason === "too_many_runs_in_flight" && r.headers.get("retry-after") === "5").length === 2, `10 concurrent calls from one payer: 8 run (the per-payer in-flight bound), 2 are refused before they start (${runs.busy - ran} ran; ${burst.map((r) => r.status).join(",")}; ${burst.filter((r) => r.status !== 402).map((r) => r.text.slice(0, 160)).join(" | ")})`);
     const after = await send(R("busy"), { body: { text: "after" }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
     const wait429 = Number(after.headers.get("retry-after"));
     ok(after.status === 429 && after.json?.errorReason === "too_many_unsettled_runs" && wait429 > 0 && wait429 <= 900, `with those 8 unsettled, the payer's next call is refused, Retry-After counted from its oldest unsettled run (${after.status}, ${wait429} s)`);
@@ -2058,7 +2112,10 @@ try {
     // (its own repeats end at REFERRAL_UNSETTLED_MAX) and for nobody else, on the status word or in the lane.
     const appL = await mount({ REFERRAL_UNSETTLED_GLOBAL_MAX: "12", REFERRAL_MAX_ANSWER_BYTES: "" });
     try {
-      const big = async (acct, n, ip = freshIp()) => send(`${appL.url}/ref/big`, { body: { n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
+      // Each oversized ask is a call of its own (a size one byte apart): the same call again would be refused
+      // before payment, with nothing run, and these cases count runs.
+      let nthL = 0;
+      const big = async (acct, n, ip = freshIp()) => send(`${appL.url}/ref/big`, { body: { n: n >= 64_000 ? n + 100 * nthL++ : n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
       const wide = (w) => w.reasons.some((x) => /unsettled runs came from/.test(x));
       const twelve = Array.from({ length: 12 }, () => newAccount());
       const first = [];
@@ -2096,7 +2153,8 @@ try {
     // address in the unsettled-run window raise the status word, and refuse nobody.
     const appO = await mount({ REFERRAL_MAX_ANSWER_BYTES: "" });
     try {
-      const big = async (acct, n, ip) => send(`${appO.url}/ref/big`, { body: { n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
+      let nthO = 0; // one call of its own per oversized ask (as above)
+      const big = async (acct, n, ip) => send(`${appO.url}/ref/big`, { body: { n: n >= 64_000 ? n + nthO++ : n }, headers: { "payment-signature": (await signPayment(accept, { account: acct })).header, "x-test-ip": ip } });
       const named = (w) => w.reasons.filter((x) => /^oversized answers from one address/.test(x));
       const envDoc = readFileSync(new URL("../.env.example", import.meta.url), "utf8"), rules = readFileSync(new URL("../.claude/rules/payments.md", import.meta.url), "utf8");
       ok(appO.config.oversizeAlert === 30 && gateMod.REFERRAL_DEFAULTS.oversizeAlert === 30 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "5" }).oversizeAlert === 5 && referralConfig({ ...ENV, REFERRAL_OVERSIZE_ALERT: "abc" }).oversizeAlert === 30 && /^# REFERRAL_OVERSIZE_ALERT=30 /m.test(envDoc) && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30)") && rules.includes("`REFERRAL_OVERSIZE_ALERT` (30,"), `REFERRAL_OVERSIZE_ALERT defaults to 30, reads its setting, and is documented at 30 in .env.example and the rules (${appO.config.oversizeAlert})`);
@@ -2388,12 +2446,28 @@ try {
     const app15 = await mount();
     try {
       fac.mode.verify = () => ({ status: 400, body: { errorReason: "invalid_request" } });
-      const notes = limiter.notes;
+      const notes = limiter.notes, payerNotes = limiter.payerNotes;
       const bad = [];
       for (let i = 0; i < 4; i++) bad.push(await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } }));
       fac.reset();
       const honest = await send(`${app15.url}/ref/echo`, { body: { text: "honest" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
-      ok(bad.every((r) => r.status === 402 && r.json?.errorReason === "invalid_request") && limiter.notes === notes + 4 && app15.gate.stats().ownFaultStreak === 0 && app15.gate.stats().ownFaultHeld === 0 && honest.status === 200, `four payments the facilitator answers 400 for are the buyers' refused credentials (402, counted by the credential limiter) and never close the route: the next buyer is served (${bad.map((r) => r.status).join(",")} then ${honest.status})`);
+      ok(bad.every((r) => r.status === 402 && r.json?.errorReason === "invalid_request") && limiter.payerNotes === payerNotes + 4 && limiter.notes === notes && app15.gate.stats().ownFaultStreak === 0 && app15.gate.stats().ownFaultHeld === 0 && honest.status === 200, `four payments the facilitator answers 400 for are the buyers' refused credentials (402, counted against each payer wallet, never the address) and never close the route: the next buyer is served (${bad.map((r) => r.status).join(",")} then ${honest.status})`);
+      // The payer count reads only a refusal the buyer caused: a facilitator
+      // that answers a 5xx (no verdict) or a reason that is not a buyer verdict
+      // code is never counted against the wallet; a buyer verdict is (control).
+      {
+        const pn = limiter.payerNotes, an = limiter.notes;
+        const kinds = [];
+        for (const verify of [() => ({ status: 502, body: { error: "bad gateway" } }), () => ({ status: 400, body: { errorReason: "upstream_error" } }), () => ({ status: 200, body: { isValid: false, invalidReason: "facilitator_busy" } })]) {
+          fac.mode.verify = verify;
+          kinds.push((await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } })).status);
+        }
+        const uncounted = limiter.payerNotes === pn && limiter.notes === an;
+        fac.mode.verify = () => ({ status: 200, body: { isValid: false, invalidReason: "insufficient_funds" } });
+        const funds = await send(`${app15.url}/ref/echo`, { body: { text: "x" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
+        fac.reset();
+        ok(uncounted && funds.status === 402 && limiter.payerNotes === pn + 1 && limiter.notes === an, `a facilitator 5xx and refusals that name no buyer verdict are never counted against the payer (${kinds.join(",")}); an insufficient-funds verdict is (control: ${funds.status}, payer notes +${limiter.payerNotes - pn})`);
+      }
       // The same at /settle: a 400 and a lookup the facilitator could not make do not count; a 401 does.
       fac.mode.settle = () => ({ status: 400, body: { errorReason: "invalid_request" } });
       for (let i = 0; i < 4; i++) await send(`${app15.url}/ref/echo`, { body: { text: "s" }, headers: { "payment-signature": (await signPayment(accept, { account: newAccount() })).header, "x-test-ip": freshIp() } });
@@ -2466,6 +2540,23 @@ try {
     const rj = await send(R("echo"), { body: { text: "junk" }, headers: { "payment-signature": Buffer.from(JSON.stringify(junk)).toString("base64url"), "x-test-ip": freshIp() } });
     const sentBody = fac.of("/settle")[0]?.json?.paymentPayload;
     ok(rj.status === 200 && JSON.stringify(sentBody) === JSON.stringify({ x402Version: 2, resource: { url: "https://shop.example/ref/echo" }, accepted: accept, payload: { signature: p.payload.payload.signature, authorization: p.authorization }, extensions: { attributionToken: "tok-1", buyerAgentId: "77" } }) && JSON.stringify(fac.of("/verify")[0]?.json?.paymentPayload) === JSON.stringify(sentBody), `the facilitator is sent the quoted requirement, the checked signature and authorization and the two attribution strings: nothing else of the buyer's object (${JSON.stringify(sentBody).slice(0, 120)})`);
+    // A referred purchase end to end (the offline half of scripts/ref-check.js):
+    // a valid payment carrying an attribution token of the network's shape
+    // (base64url of a JSON payload and a 64-byte signature) is served 200, the
+    // token reaches /verify and /settle byte for byte, and the sale is booked
+    // once; the same payment sent again books nothing more.
+    fac.reset(); sales.length = 0;
+    const v4Token = Buffer.concat([Buffer.from(JSON.stringify({ v: 4, kid: 0, chainId: 8453, splitRouter: PAY_TO, merchantEndpoint: "https://shop.example/ref/echo", reviewerAgentId: "12", cashbackOfCommissionBps: 1000 })), randomBytes(64)]).toString("base64url");
+    const pt = await signPayment(accept, { account: newAccount() });
+    const withToken = Buffer.from(JSON.stringify({ ...pt.payload, extensions: { attributionToken: v4Token } })).toString("base64url");
+    const referred = await send(R("echo"), { body: { text: "referred" }, headers: { "payment-signature": withToken, "x-test-ip": freshIp() } });
+    await quietLedger();
+    const tokenAt = (path) => fac.of(path)[0]?.json?.paymentPayload?.extensions?.attributionToken;
+    ok(referred.status === 200 && referred.json?.echo === "referred" && /^0x[0-9a-f]{64}$/.test(referred.json?.transaction || "") && tokenAt("/verify") === v4Token && tokenAt("/settle") === v4Token && settles() === 1 && sales.length === 1 && sales[0].tx === referred.json.transaction && sales[0].rail === "referral", `a valid payment carrying a ${v4Token.length}-character attribution token is served 200, the token reaches /verify and /settle unchanged, and the sale is booked once (${referred.status}, ${settles()} settle, ${sales.length} sale)`);
+    const referredAgain = await send(R("echo"), { body: { text: "referred" }, headers: { "payment-signature": withToken, "x-test-ip": freshIp() } });
+    await quietLedger();
+    ok(referredAgain.status === 200 && referredAgain.json?.transaction === referred.json?.transaction && settles() === 1 && sales.length === 1, `the same referred payment sent again gets the kept answer and books nothing more (${referredAgain.status}, ${settles()} settle, ${sales.length} sale)`);
+    fac.reset(); sales.length = 0;
   }
   fac.reset(); sales.length = 0; owed.length = 0;
   {
@@ -2937,10 +3028,12 @@ try {
     const grossSum = receipts.rows.reduce((a, r) => a + r.amountUsd, 0);
     ok(usage.totals.calls === receipts.rows.length && Math.abs(usage.totals.paidUsd - +grossSum.toFixed(4)) < 1e-9 && echoRow && Math.abs(echoRow.usd / echoRow.calls - 0.03) < 1e-9 && usage.recent.every((r) => r.priceUsd !== 0.026298), `the buyer's usage totals are the gross too (${usage.totals.calls} calls, $${usage.totals.paidUsd})`);
     // Every statement that reads the sales table states which rails it reads
-    // (a retention count reads every row past its period, and says so).
+    // (a retention count reads every row past its period, and says so; the
+    // operator range walk reads every rail and keeps counted rails per row,
+    // and says so: range-walk).
     const src = readFileSync(fileURLToPath(new URL("../src/sales-ledger.js", import.meta.url)), "utf8");
     const statements = [...src.matchAll(/(?:db\.prepare\(|const [A-Z_]+ = )\s*(`[^`]*`|"[^"]*")/g)].map((m) => m[1]).filter((q) => /\bFROM sales\b/i.test(q) && /^SELECT\b/i.test(q.replace(/^[`"]\s*/, "")));
-    const unmarked = statements.filter((q) => !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL|BUYER_RAILS_SQL|buyer-view|private-rail|retention-view|\bwire (?:IN|=)|rail IN \('card(?:-prepaid', 'credits)?'|rail = 'card'|WINDOW_PAGE|SCORECARD_ROWS|MIN\(id\)|MAX\(id\)/.test(q));
+    const unmarked = statements.filter((q) => !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL|BUYER_RAILS_SQL|buyer-view|private-rail|retention-view|range-walk|\bwire (?:IN|=)|rail IN \('card(?:-prepaid', 'credits)?'|rail = 'card'|WINDOW_PAGE|SCORECARD_ROWS|MIN\(id\)|MAX\(id\)/.test(q));
     ok(statements.length >= 40 && unmarked.length === 0, `every SELECT on the sales table reads paying rails, the counted rails, a wire of its own, the public rails, or is a marked buyer or private-rail view (${statements.length} statements${unmarked.length ? `; unmarked: ${unmarked.map((q) => q.replace(/\s+/g, " ").slice(0, 90)).join(" | ")}` : ""})`);
     const pages = [...src.matchAll(/\$\{(WINDOW_PAGE|SCORECARD_ROWS)\}([^`]*)`/g)].filter((m) => m[1] === "WINDOW_PAGE" && !/PAYING_RAILS_SQL|COUNTED_RAILS_SQL|PUBLIC_RAIL_SQL/.test(m[2]));
     ok(pages.length === 0 && /SCORECARD_ROWS = `[^`]*COUNTED_RAILS_SQL/.test(src), "and every paged window read names its rails too");
@@ -4583,7 +4676,7 @@ try {
       // The operator token reads the operator view and nothing else: it is never given to the hashing command.
       const refStep = heartbeat.slice(heartbeat.indexOf("- name: Referral settlement check"), heartbeat.indexOf("# The MPP subscription engine (mppSubscriptions"));
       const tokenLines = refStep.split("\n").map((l) => l.trim()).filter((l) => /OP_TOKEN/.test(l) && !l.startsWith("#"));
-      const tokenHashed = tokenLines.length !== 3 || tokenLines[0] !== "OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}" || tokenLines[1] !== `if [ -n "$EXISTING" ] && [ -n "$OP_TOKEN" ]; then` || tokenLines[2] !== EXPECTED_TAG_LINES[0] || /openssl[^\n]*OP_TOKEN/.test(heartbeat) || !/MARK_KEY: \$\{\{ secrets\.REFERRAL_MARK_KEY \}\}/.test(refStep);
+      const tokenHashed = tokenLines.length !== 3 || tokenLines[0] !== "OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}" || tokenLines[1] !== `if [ -n "$EXISTING" ] && [ -n "$OP_TOKEN" ]; then` || tokenLines[2] !== EXPECTED_TAG_LINES[0] || /openssl[^\n]*OP_TOKEN/.test(heartbeat) || !/MARK_KEY: \$\{\{ secrets\.REFERRAL_MARK_KEY \}\}/.test(refStep);
       const tagPosted = JSON.stringify(tagLines) !== JSON.stringify(EXPECTED_TAG_LINES) || /changed since the last note/.test(heartbeat);
       // THE STEP ITSELF, run against stand-ins for gh and curl: one open issue, the word at attention.
       {
@@ -5448,6 +5541,15 @@ const BLANK = { REFERRAL_PAY_TO: "", REFERRAL_FACILITATOR_URL: "", REFERRAL_SIGN
     ok(op.status === 200 && op.json?.enabled === false && noToken.status === 404, `the operator view says the gate is off, and answers 404 without the token (${op.status}, ${noToken.status})`);
     const gsOff = await call(`${off.url}/api/gateway-status`, { method: "GET" });
     ok(gsOff.status === 200 && !("referralSettlement" in (gsOff.json || {})), "with the gate off /api/gateway-status carries no referral word");
+    // The /ref slug list is operator-only whether or not the gate is mounted:
+    // off, it reads "off" with no slug to the operator and 404 to anyone else;
+    // the public path it never shipped under is an unknown path.
+    const listOp = await call(`${off.url}/__operator/referral-routes.json`, { method: "GET", headers: { "x-operator-token": TOKEN_OP } });
+    const listNoToken = await call(`${off.url}/__operator/referral-routes.json`, { method: "GET" });
+    ok(listOp.status === 200 && listOp.json?.status === "off" && Array.isArray(listOp.json?.slugs) && listOp.json.slugs.length === 0 && /no-store/.test(listOp.headers.get("cache-control") || "") && listNoToken.status === 404, `with the gate off the operator's /ref slug list reads off and empty, and 404 without the token (${listOp.status}, ${listNoToken.status})`);
+    const listOffRoute = await call(`${off.url}/api/referral-routes`, { method: "GET" });
+    const unknownApi = await call(`${off.url}/api/referral-routez`, { method: "GET" });
+    ok(listOffRoute.status === unknownApi.status && listOffRoute.status === 404 && !/slugs/.test(listOffRoute.text), `the public path the list never shipped under is an unknown path (${listOffRoute.status}, unknown ${unknownApi.status})`);
   } finally { await off.stop(); }
 }
 {
@@ -5991,6 +6093,22 @@ try {
     const again = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { "x-forwarded-for": "192.0.2.201", "payment-signature": stalled.header } });
     ok(again.status === 409 && or.chat === chatBefore + 1, `the authorization is spent: the same payment starts no second upstream call (${again.status})`);
     or.delayMs = 0;
+  }
+  {
+    // Through the CDN (its CF-Ray marker) a /ref 504 on the real server leaves
+    // as 503 with our own body and originalStatus (src/cdn-status-remap.js);
+    // the 402 and the gate's own bookkeeping are unchanged. (The 502 is proven
+    // on the gate itself in part 1.)
+    const CDN = { "cf-ray": "8f00000000000001-IAD" };
+    const q = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { ...xff(), ...CDN } });
+    ok(q.status === 402 && !q.headers.get("x-agent402-original-status"), `through the CDN the /ref quote is its 402, unchanged (${q.status})`);
+    or.delayMs = 9000;
+    const settlesBefore = fac.of("/settle").length;
+    const stalled = await call(`${srv.url}/ref/v1-chat-auto`, { body: chatBody(), headers: { "x-forwarded-for": "192.0.2.202", ...CDN, "payment-signature": (await signPayment(q.json.accepts[0], { account: newAccount() })).header } });
+    await wait(300);
+    or.delayMs = 0;
+    ok(stalled.status === 503 && stalled.headers.get("x-agent402-original-status") === "504" && stalled.json?.originalStatus === 504 && typeof stalled.json?.error === "string" && /not charged|nothing was charged/i.test(stalled.text) && fac.of("/settle").length === settlesBefore,
+      `a /ref 504 through the CDN reaches the buyer as 503 with our JSON body and originalStatus 504, not settled (${stalled.status} ${stalled.text.slice(0, 160)})`);
   }
 
   // Refused referral payers neither feed nor meet the direct routes' settle breaker.

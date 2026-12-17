@@ -1,5 +1,6 @@
 import { maxOf, minOf } from "./spread-safe.js";
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
+import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
 import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
@@ -13,8 +14,9 @@ import { stripHiddenCharacters, quotedCallerText } from "./hidden-chars.js";
 import { RAILS_PAREN, RAILS_OR, RAILS } from "./rails.js";
 import { gatewayOfferPublic, gatewayOfferNetworkNames } from "./gateway-nanopayments.js";
 import { inputDepthRefusal } from "./handler-input.js";
+import { overlongUrlRefusal } from "./url-input-cap.js";
 import { NOT_CHARGED, runAsRouteCall } from "./not-charged.js";
-import { runAsCallerOf } from "./dispatch-caller.js";
+import { runAsCallerOf, provenCallerKeysOf } from "./dispatch-caller.js";
 // The report/monitor ladder, DERIVED from the same tables that sell them.
 // No cycle: report-tiers is a leaf over the kit tier tables, and neither
 // checkout module imports this one.
@@ -60,8 +62,9 @@ import {
 } from "./mcp-mpp.js";
 import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
-  mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey,
+  mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey, storedJsonResult,
 } from "./mcp-tasks.js";
+import { jobReadBudget, readHold, jsonBytesOf, sendJson, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
@@ -135,6 +138,20 @@ export function withSignedReceipt(out, r) {
   if (typeof url === "string" && /^https?:\/\/[^\s]+\/api\/receipt\/[A-Za-z0-9_.:%-]+$/.test(url)) return { ...out, _meta: { ...meta, [MCP_RECEIPT_URL_META]: url } };
   return out;
 }
+/**
+ * A paid route's JSON answer as a connector task record keeps it: the
+ * CallToolResult the blocking call answers (mcpJsonResult for a listed name,
+ * else { slug, result } with the pretty text), with the answer kept once
+ * (src/mcp-tasks.js storedJsonResult; tasks/get makes the text again).
+ */
+export function storedTaskJsonResult(slug, result, isNamed, receiptMeta = null) {
+  const meta = receiptMeta ? { _meta: receiptMeta } : {};
+  if (isNamed) {
+    const out = mcpJsonResult(result, "");
+    return storedJsonResult({ ...out, ...meta }, result && typeof result === "object" && !Array.isArray(result) ? "" : "result");
+  }
+  return storedJsonResult({ content: [{ type: "text", text: "" }], structuredContent: { slug, result }, ...meta }, "result");
+}
 // How long a finished call waits for the credits gate to say what it took. The
 // debit lands before the answer ends while receipts are signed, else as it
 // ends; a debit still being retried past this is not put in figures.
@@ -159,7 +176,7 @@ export function withCreditsCharge(out, line, { envelope = false } = {}) {
 /** The `_meta` key a paid result whose answer was streamed names its kept
  *  receipt's address under (GET answers the signed receipt). */
 export const MCP_RECEIPT_URL_META = "tools.agent402/receipt-url";
-import { exactUsd, mediaOf } from "./credits-jobs.js";
+import { exactUsd, mediaOf, mayCancel } from "./credits-jobs.js";
 import { packCoverageLines } from "./credits-coverage.js";
 import { mppMethodsSummary, mppOfferGateClauseIfOffered } from "./mpp-offers.js";
 import { decideUpgradeOffer } from "./tools/decide-kit.js";
@@ -176,7 +193,7 @@ import { defaultPayerParagraph } from "./default-payer.js";
 import { taskTableRows } from "./task-table.js";
 import { attributionOf, notCallersInput, faultAdvice, toolErrorFields } from "./tool-error-fields.js";
 import { noteConnectorAnswer } from "./blocking-domains.js";
-import { redactSecrets } from "./tools/redact.js";
+import { faultAnswerText, redactSecrets } from "./tools/redact.js";
 import { STOCK_SLUGS, stockNotOffered } from "./tools/stock-provider.js";
 import { KALSHI_SLUGS, kalshiNotOffered } from "./kalshi-switch.js";
 import { CONTRACTOR_REPORT_SLUGS } from "./contractor-report-switch.js";
@@ -229,11 +246,15 @@ import {
 import { maxHeaderSize } from "node:http";
 import { mcpX402Entries, mcpX402PathOf, MCP_X402_PREFIX, isFixedPriceDef } from "./mcp-x402-routes.js";
 import { decodesAsMppCredential, decodesAsX402Payment } from "./payment-attempt.js";
-import { IDEM_MAX_BODY_BYTES } from "./idempotency-limits.js";
+import { IDEM_INLINE_MAX_BYTES } from "./idempotency-limits.js";
+import { keptAnswerBytes } from "./idempotency.js";
 import { openLoopbackCall, closeLoopbackCall, cutLoopbackCall, openGrantHandle, noteDelivered, onceCallerDone } from "./mcp-loopback.js";
 import { BASE_NO_GAS_SENTENCE } from "./base-no-gas.js";
 import { responseOn } from "./response-events.js";
 import { CATALOG_CHANGES_PATH } from "./catalog-changes.js";
+
+/** A caller's idempotency key as a header carries it (trimmed), or undefined when nothing is left. */
+export const keyAsHeader = (v) => (typeof v === "string" || typeof v === "number" ? String(v).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, "") || undefined : undefined);
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
@@ -395,6 +416,18 @@ export function mcpErrorText(err, max = undefined) {
   return redactSecrets(String(raw ?? "")).slice(0, max);
 }
 
+/** The text an ANSWER carries for `err`: mcpErrorText's scrubbed text, and
+ *  for a fault (no status, or 5xx) the HTTP path's rule on top: words that
+ *  hold internal detail (a path, a frame, an internal host, a statement, a
+ *  setting's name) answer the fixed FAULT_TEXT (src/tools/redact.js
+ *  faultAnswerText), read whole before the cut. A log line keeps
+ *  mcpErrorText's full words. */
+export function mcpAnswerText(err, max = undefined) {
+  const text = mcpErrorText(err);
+  const status = err && typeof err === "object" ? Number(err.statusCode) || 500 : 500;
+  return (status >= 500 ? faultAnswerText(text) : text).slice(0, max);
+}
+
 /** The tool-result text for a call this connector stopped waiting on.
  *  `paid` = a payment credential rode along on the call; only without one is
  *  "nothing was charged" certain. */
@@ -403,7 +436,7 @@ export function connectorCutoffText({ label, seconds, paid, route = null, error 
   // was presented; a paid cut-off never says it.
   const money = paid ? PAID_CUTOFF_TEXT : UNPAID_CUTOFF_TEXT;
   const where = route ? `${route} over HTTP` : "the tool's HTTP route directly";
-  if (error != null) return `${label}: the call could not be completed (${mcpErrorText(error, 120)}). ${money}${paid ? "" : " Retry shortly."}`;
+  if (error != null) return `${label}: the call could not be completed (${mcpAnswerText(error, 120)}). ${money}${paid ? "" : " Retry shortly."}`;
   return `${label}: the call did not finish within ${seconds}s on this connector and the connector stopped waiting. ${money} ${paid ? "For long calls, use" : "Retry, or call"} ${where}, which has no connector deadline.`;
 }
 // How long a task-eligible composite may run before we answer with a task
@@ -491,6 +524,30 @@ export function legacyEnvelopeClaim(req) {
   if (typeof claim !== "string" || !SUPPORTED_PROTOCOL_VERSIONS.includes(claim)) return false;
   const header = req.headers?.["mcp-protocol-version"];
   return typeof header !== "string" || header.trim() < MODERN_PROTOCOL_VERSION;
+}
+/** The last protocol revision with JSON-RPC batching: 2025-06-18 removed it. */
+export const LAST_BATCH_PROTOCOL_VERSION = "2025-03-26";
+export const BATCH_REFUSED_MESSAGE = `Invalid Request: JSON-RPC batches are not supported after protocol version ${LAST_BATCH_PROTOCOL_VERSION}; send one message per request`;
+/** null, or the JSON-RPC error a batch (an array body) is answered with when
+ *  the request's revision has no batching. The revision is the
+ *  MCP-Protocol-Version header, else the protocolVersion an initialize in the
+ *  batch asks for; a request naming neither is 2025-03-26 (what the spec has
+ *  a server assume with no header) and keeps its batch. A version this
+ *  transport does not serve negotiates to a later revision, so it is refused
+ *  too. The refusal is the transport's own shape for an invalid request
+ *  (400, -32600, id null), and the message never echoes the caller's value. */
+export function batchProtocolRefusal(req) {
+  const body = req?.body;
+  if (!Array.isArray(body)) return null;
+  const header = req.headers?.["mcp-protocol-version"];
+  let version = typeof header === "string" && header.trim() ? header.trim() : null;
+  if (!version) {
+    const init = body.find((m) => m && typeof m === "object" && m.method === "initialize");
+    const asked = init?.params?.protocolVersion;
+    if (typeof asked === "string" && asked.trim()) version = asked.trim();
+  }
+  if (!version || (SUPPORTED_PROTOCOL_VERSIONS.includes(version) && version <= LAST_BATCH_PROTOCOL_VERSION)) return null;
+  return { jsonrpc: "2.0", error: { code: -32600, message: BATCH_REFUSED_MESSAGE }, id: null };
 }
 export function eraProbeOf(req) {
   const headers = new Headers();
@@ -603,6 +660,23 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
  *  sits inside a fence under a lead line that says the seller text is data
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
 export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
+// The connector's CORS set (credential-free; see the note in mountMcp). Also
+// set by the server's error handler on an answer for a connector path that
+// never reached the mount (a body the JSON parser refused, a body too large),
+// so a browser client reads that error instead of an opaque network failure.
+// Never Access-Control-Allow-Credentials.
+const MCP_CORS_HEADERS = Object.freeze([
+  ["Access-Control-Allow-Origin", "*"],
+  ["Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS"],
+  ["Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID"],
+  ["Access-Control-Expose-Headers", "Mcp-Session-Id"],
+]);
+export function setMcpCors(res) {
+  for (const [name, value] of MCP_CORS_HEADERS) res.setHeader(name, value);
+}
+/** A connector path: /mcp itself or below it (not /mcp-something). */
+export const isMcpPath = (path) => /^\/mcp(\/|$)/.test(String(path || ""));
+
 export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
@@ -698,6 +772,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const tasks = mcpTasksEnabled() && mppLoopback
     ? (taskStore || (sharedTaskStore ??= createTaskStore({
       dir: taskStoreDir,
+      // A paid result it cannot keep names its refund lookup on this origin.
+      origin: baseUrl,
       // A settled 200 whose result we could not retain is the one charged-but-
       // undelivered case this path can produce. The refund ledger demands
       // POSITIVE proof of a charge, so an unreadable receipt records nothing.
@@ -1129,7 +1205,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         name: META_MCP_NAMES.describe_server,
         title: "About this Agent402 connector",
         annotations: { title: "About this Agent402 connector", ...SAFE },
-        description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Cursor / npm), free vs paid tiers, and discovery URLs.",
+        description: "[free] Describe this connector: the tools it lists, how to install (Claude Code / Grok Build / npm), free vs paid tiers, and discovery URLs.",
         inputSchema: { type: "object", properties: {}, additionalProperties: false },
         outputSchema: META_OUTPUT_SCHEMAS["server.describe"],
       },
@@ -1337,7 +1413,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     }
 
     // Skill packs are exposed as MCP prompts: each pack becomes a discoverable
-    // prompt the client can render in a slash menu (Claude Desktop, Cursor,
+    // prompt the client can render in a slash menu (Claude Desktop, Grok Build,
     // etc.). The pack data lives in src/skills.js — same source of truth as
     // the HTML pages at /skills/<slug>. buildPromptMessages does the args
     // substitution + tool-plan rendering, and gets freeSlugs so it can pre-
@@ -1550,7 +1626,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // A person's chat app gets the provider's default content filter ("auto") unless it asked for another.
       const params = def.discovery?.inputSchema?.properties?.moderation && asked?.moderation === undefined ? { ...asked, moderation: "auto" } : asked;
       const startedAt = Date.now();
-      const idempotencyKey = reqParams?._meta?.["org.agent402/idempotency-key"];
+      // As the route reads it from the header: surrounding white space is not
+      // part of a header's value, and an empty one is no key.
+      const idempotencyKey = keyAsHeader(reqParams?._meta?.["org.agent402/idempotency-key"]);
       if (isLongCall(def)) {
         // Outlasts this connector's wait: a job with a link (src/credits-jobs.js),
         // and a task for a client that takes one.
@@ -1569,9 +1647,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         r = await creditsLoopback({ def, params, ip, signal, idempotencyKey, timeoutMs: PAID_LOOPBACK_TIMEOUT_MS, heartbeatToken, callId, grantHandle: openGrantHandle(grant, { onCharge: noteCharge }) });
         // A debited answer whose caller left before it was written is owed.
         // An answer kept under its idempotency key (src/idempotency.js: JSON, within
-        // its limits) is read again free by the same call, so it is never owed too.
+        // the inline bound, the most a grant's call is kept at) is read again
+        // free by the same call, so it is never owed too; a larger one is not
+        // kept for a grant's call, so it is booked owed.
         onceCallerDone(signal, (delivered) => {
-          const kept = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined && Buffer.byteLength(JSON.stringify(r.json)) <= IDEM_MAX_BODY_BYTES;
+          // The store's own measure (keptAnswerBytes: the body, wrapped with
+          // the model headers it keeps when the answer has them), so an answer
+          // the store refuses for those bytes is owed, never left unkept and unowed.
+          const keptBytes = !delivered && idempotencyKey && String(idempotencyKey).length <= 256 && r.json !== undefined ? keptAnswerBytes(r.json, (h) => r.headers?.get?.(h) ?? null) : 0;
+          const kept = keptBytes > 0 && keptBytes <= IDEM_INLINE_MAX_BYTES;
           if (delivered || kept) closeLoopbackCall(callId); else cutLoopbackCall(callId);
         });
       } catch (err) {
@@ -1796,7 +1880,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
      *  Nothing on the paid path calls onServed: the loopback IS a request to
      *  the real route, which books its own sale, analytics row and failure
      *  count once; a second booking here counted every paid call twice. */
-    function translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk = true, x402Required = null } = {}) {
+    function translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk = true, x402Required = null, stored = false } = {}) {
       if (r.status === 402) {
         const challenges = challengesFromHeader(r.headers.get("www-authenticate"));
         // A credential whose settle failed (the route's PAYMENT-RESPONSE on
@@ -1862,6 +1946,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         return { ...mcpBinaryResult({ slug: entry.def.slug, bytes: r.bytes, contentType: r.contentType, headers: r.headers }), ...(receipt ? { _meta: receiptMeta } : {}) };
       }
       const result = r.json !== undefined ? r.json : { text: r.text };
+      // `stored`: the form a task record keeps (the answer once; its text
+      // block is made from structuredContent when tasks/get reads it,
+      // storedResultView), so the record holds what the route's ceiling is
+      // sized for (src/job-result-ceiling.js), not that twice.
+      if (stored) return storedTaskJsonResult(entry.def.slug, result, isNamed, receipt ? receiptMeta : null);
       if (isNamed) return { ...mcpJsonResult(result), ...(receipt ? { _meta: receiptMeta } : {}) };
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -1891,7 +1980,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       let notifyTarget = null;
       if (meta && typeof meta === "object" && meta[NOTIFY_META] !== undefined) {
         try { notifyTarget = await jobNotices().validate(String(meta[NOTIFY_META]), `_meta["${NOTIFY_META}"]`); }
-        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpAnswerText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // An email notice: the tool argument (taken out of the tool's input) or
       // _meta; one address, never echoed in a result or a log.
@@ -1899,13 +1988,27 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       const emailRaw = notifyEmailArg !== undefined ? notifyEmailArg : meta?.[NOTIFY_EMAIL_META];
       if (emailRaw !== undefined) {
         try { notifyEmail = jobNotices().validateEmail(emailRaw, NOTIFY_EMAIL_FIELD); }
-        catch (e) { return { content: [{ type: "text", text: `${mcpErrorText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
+        catch (e) { return { content: [{ type: "text", text: `${mcpAnswerText(e)} Nothing was started and no payment was claimed.` }], isError: true }; }
       }
       // Capacity is checked BEFORE anything is spent. Over the ceiling we refuse
       // cheaply rather than starting a run we cannot hand back.
       if (tasks.atCapacity()) {
         return {
           content: [{ type: "text", text: `Agent402 is at capacity for long-running ${entry.def.slug} runs right now - nothing was started and no payment was claimed. Retry shortly.` }],
+          isError: true,
+        };
+      }
+      // The memory a large answer (a video, an image) may take is checked
+      // before the run starts (src/job-result-ceiling.js), reserved once the
+      // paid route is about to run its handler (its payment verified, checked
+      // again then: spent, the route refuses the run 503 before its handler,
+      // so a refused payment reserves nothing and runs verified together never
+      // pass the budget), and given back once its answer is handed over or stored.
+      const resultTicket = jobResultTicket(entry.def.slug, params);
+      const releaseResult = () => resultTicket?.release();
+      if (!resultTicket) {
+        return {
+          content: [{ type: "text", text: `Agent402 is preparing too many large results right now - nothing was started and no payment was claimed. Retry in ${JOB_RESULT_BUSY_RETRY_SECONDS} seconds.` }],
           isError: true,
         };
       }
@@ -1933,7 +2036,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // start is held until then.
       let handlerStarted = false;
       const admitNotices = () => { if (progressTaskId) { try { jobNotices().admit(progressTaskId); } catch { /* notices never fail a run */ } } };
-      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; admitNotices(); } return progressWriter(patch); });
+      // The route asks the ticket before its handler runs (admitJobRunStart):
+      // spent by runs already started, the run is refused 503 there, uncharged.
+      const progressSink = registerProgressSink((patch) => { if (patch?.phase === "running") { handlerStarted = true; resultTicket.start(); admitNotices(); } return progressWriter(patch); }, { admit: () => resultTicket.start() });
       const endProgress = () => { progressWriter.cancel(); progressSink.release(); };
       // The run's key: sent on the loopback (the route books it on the sale it
       // makes for this run) and kept on the task record, so a run a restart
@@ -1956,6 +2061,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // Finished inside the window. Hand the outcome back to the blocking path
         // rather than making the client poll for something already done.
         endProgress();
+        releaseResult();
         if (gate.e) throw gate.e;
         return withSignedReceipt(translateMppResponse(entry, meta, params, startedAt, isNamed, gate.r, { softAsk: false }), gate.r);
       }
@@ -1975,6 +2081,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // run and say so. The run has already cleared the paywall and keeps
         // going server-side, so it may still settle.
         try { controller.abort(); } catch { /* already aborted */ }
+        void settled.finally(releaseResult);
         return {
           content: [{ type: "text", text: `Agent402 could not durably record this ${entry.def.slug} run, so it cannot hand back a result. ${PAID_CUTOFF_TEXT}` }],
           isError: true,
@@ -2005,13 +2112,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         }
         let out;
         try {
-          out = translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk: false });
+          out = translateMppResponse(entry, meta, params, startedAt, isNamed, r, { softAsk: false, stored: true });
         } catch (err) {
           // A 402 decided after the gate window (a slow verify). It is a
           // JSON-RPC error on the underlying request, so the task FAILED - and
           // the challenges ride along so the client can pay and call again.
           const code = err instanceof McpError ? err.code : TASK_INTERNAL_ERROR;
-          await tasks.fail(rec.taskId, { code, message: mcpErrorText(err) || "Payment required.", ...(err?.data ? { data: err.data } : {}) }, "Payment was required for this call; no payment was claimed.");
+          await tasks.fail(rec.taskId, { code, message: (err instanceof McpError ? mcpErrorText(err) : mcpAnswerText(err)) || "Payment required.", ...(err?.data ? { data: err.data } : {}) }, "Payment was required for this call; no payment was claimed.");
           return;
         }
         // The route's signed receipt rides with the stored result (never throws).
@@ -2042,7 +2149,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         try {
           await tasks.fail(rec.taskId, { code: TASK_INTERNAL_ERROR, message: "The connector could not record the run's result." }, `The run's result could not be recorded by this connector. ${PAID_CUTOFF_TEXT}`);
         } catch { /* a terminal record is never rewritten */ }
-      });
+      }).finally(releaseResult);
 
       const created = createTaskResult(rec);
       return notify || notifyMail ? { ...created, _meta: { [NOTIFY_RESULT_META]: { ...(notify || {}), ...(notifyMail || {}) } } } : created;
@@ -2299,7 +2406,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             const result = recordWish({ need: args.need, context: args.context, source: "mcp", ip });
             return mcpJsonResult(result);
           } catch (err) {
-            return { content: [{ type: "text", text: mcpErrorText(err) }], isError: true };
+            return { content: [{ type: "text", text: mcpAnswerText(err) }], isError: true };
           }
         }
         if (name === "server.describe") {
@@ -2371,7 +2478,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           });
         }
         if (name === "decide.feedback" && decideFeedback) {
-          try { return mcpJsonResult(decideFeedback(args, { ip })); }
+          try { return mcpJsonResult(await decideFeedback(args, { ip })); }
           catch (err) { return { content: [{ type: "text", text: err.statusCode && err.statusCode < 500 ? mcpErrorText(err) : "feedback failed" }], isError: true }; }
         }
         if (name === "sellers.list" && sellersListed && args.wire === "mpp") {
@@ -2678,6 +2785,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           if (signal?.aborted) throw Object.assign(new Error("request aborted"), { statusCode: 499 });
           const tooDeep = inputDepthRefusal(params);
           if (tooDeep) throw Object.assign(new Error(tooDeep), { statusCode: 400 });
+          // A URL past the cap is the caller's 400, as on the route (src/url-input-cap.js).
+          const overlong = overlongUrlRefusal(params);
+          if (overlong) throw Object.assign(new Error(overlong), { statusCode: 400 });
           const callReq = { headers: {}, query: params, body: params, ip, signal };
           result = await runAsCallerOf(callReq, () => runAsRouteCall(() => entry.def.handler(params, callReq)));
           // The blocking-domains record (src/blocking-domains.js): a call served
@@ -2722,7 +2832,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const attribution = attributionOf(handlerErr);
           const status = handlerErr.statusCode || 500;
           const hint = {
-            error: mcpErrorText(handlerErr),
+            error: mcpAnswerText(handlerErr),
             tool: entry.def.slug,
             ...(upstreamStatus ? { upstreamStatus } : {}),
             ...(attribution ? { attribution } : {}),
@@ -2782,7 +2892,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
         // A payment ask is a JSON-RPC ERROR (-32042) by mppx's wire, not an
         // isError text the client would show verbatim - let the SDK send it.
         if (err instanceof McpError) throw err;
-        return { content: [{ type: "text", text: `Agent402: ${mcpErrorText(err)}` }], isError: true };
+        return { content: [{ type: "text", text: `Agent402: ${mcpAnswerText(err)}` }], isError: true };
       }
     }));
 
@@ -2801,11 +2911,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
    * tasks/get, tasks/update and tasks/cancel, in the ext-tasks wire shape.
    * Returns a complete JSON-RPC response object (never throws).
    *
-   * Access control: this connector is authless, so there is no authorization
-   * context to bind a task to. The spec's instruction for exactly that case is
-   * a high-entropy task id treated as the bearer (24 random bytes here) plus a
+   * Access control: a task started without a sign-in has no authorization
+   * context to bind it to. The spec's instruction for exactly that case is a
+   * high-entropy task id treated as the bearer (24 random bytes here) plus a
    * short TTL - the same model as /r/:sessionId. The 2026-07-28 extension has
    * no tasks/list, so there is no enumeration surface to withhold.
+   * A long call paid from credits is started under a connector grant, and its
+   * id is also the result link the person may share: tasks/get reads it by id
+   * (what the link's page shows), and tasks/cancel is honored only from a
+   * grant on the key that started it (`mayCancel`, src/credits-jobs.js).
    */
   // tasks/get carries the job's progress (src/job-progress.js) in
   // _meta["org.agent402/progress"]: status queued|running|succeeded|failed,
@@ -2823,7 +2937,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     return out;
   }
 
-  async function handleTaskRpc(body) {
+  // tasks/get of a large result reads under the process's read budget
+  // (src/job-read-budget.js): spent, the read answers busy (503 with
+  // Retry-After at the HTTP layer) and the result stays where it is.
+  const TASK_READ_BUSY_MESSAGE = `Many large results are being read right now. Retry after ${JOB_READ_BUSY_RETRY_SECONDS} seconds; the result is kept until the task expires.`;
+  async function handleTaskRpc(body, req = null, hold = null) {
     const id = body?.id ?? null;
     const err = (code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
     const okResult = (result) => ({ jsonrpc: "2.0", id, result });
@@ -2838,18 +2956,44 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const taskId = body?.params?.taskId;
     if (typeof taskId !== "string" || !taskId) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: taskId is required and must be a string");
 
+    // tasks/cancel and tasks/update need the task's state, never its answer:
+    // they read it without the result when the stores can (getMeta). Every
+    // other read of a record, tasks/get above all, is held from the read
+    // budget before it reads and shares one load (src/job-read-budget.js).
+    const metaOnly = body.method !== "tasks/get" && typeof tasks.getMeta === "function" && (!creditsJobs || typeof creditsJobs.metaOf === "function");
+    const reading = !metaOnly && hold;
+    const busy = () => { hold.busy = true; return err(-32000, TASK_READ_BUSY_MESSAGE); };
+    // Held before the record is read: its size when a store knows it or reads
+    // it without the result, else a provisional hold of the largest record.
+    if (reading) {
+      const sizes = [await storeSizeOf(tasks, taskId), creditsJobs ? await storeSizeOf(creditsJobs, taskId) : 0];
+      const size = sizes.includes(null) ? null : maxOf(sizes);
+      if (!hold.reserve(size, provisionalBytesOf(tasks, creditsJobs))) return busy();
+    }
     let rec;
     let credits = false;
     try {
-      rec = await tasks.get(taskId);
-      // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
-      if (!rec && creditsJobs) { rec = await creditsJobs.taskOf(taskId, creditsJobResult); credits = true; }
-    } catch { return err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
+      const loader = async () => {
+        const own = await (metaOnly ? tasks.getMeta(taskId) : tasks.get(taskId));
+        // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
+        if (!own && creditsJobs) return { rec: await (metaOnly ? creditsJobs.metaOf(taskId) : creditsJobs.taskOf(taskId, creditsJobResult)), credits: true };
+        return { rec: own, credits: false };
+      };
+      // Every counted read of this task shares one hold and one read.
+      ({ rec, credits } = await (reading ? hold.load(loader) : loader()));
+    } catch (e) { return e?.loadTimedOut && reading ? busy() : err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
+    if (reading && !hold.fit(rec.status === "completed" ? jsonBytesOf(rec.result) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
 
     if (body.method === "tasks/get") return okResult(withTaskProgress(detailedTask(rec), rec));
     if (body.method === "tasks/cancel") {
+      // A credits run is canceled only by the balance that started it: its
+      // link (the same id) is shared to show the result, never to end the run.
+      // Read from the record too, whichever store answered.
+      if ((credits || rec?.paidFrom === "credits") && !mayCancel(rec, creditsLoopback ? req?.mcpCreditsGrant || null : null)) {
+        return err(TASK_INVALID_PARAMS, "Failed to cancel task: only the account that started this run can cancel it");
+      }
       // Cooperative and eventually consistent: we abort the live run, which
       // makes the paid request a non-200 and CANCELS settlement.
       try { await (credits ? creditsJobs : tasks).cancel(taskId); } catch { return err(TASK_INTERNAL_ERROR, "Internal error canceling task"); }
@@ -2864,10 +3008,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
 
   // origin. DO NOT add Access-Control-Allow-Credentials here.
   app.use(path, (req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-    res.setHeader("Access-Control-Allow-Methods", "POST, GET, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID");
-    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+    setMcpCors(res);
     if (req.method === "OPTIONS") return res.status(204).end();
     next();
   });
@@ -2939,6 +3080,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       res.setHeader("Retry-After", String(reqBudget.retryAfterSeconds));
       return res.status(429).json({ jsonrpc: "2.0", error: { code: -32000, message: reqLimitText(path, reqBudget.retryAfterSeconds, isAccountLimitKey(limitKey)) }, id: req.body?.id ?? null });
     }
+    // A JSON-RPC batch on a revision that removed batching (2025-06-18 and
+    // later) is refused whole, before any of its messages is read or run;
+    // a 2025-03-26 or earlier batch is served as before. Counted above, so a
+    // refused batch spends the caller's budget like any other request.
+    const batchRefused = batchProtocolRefusal(req);
+    if (batchRefused) return res.status(400).json(batchRefused);
     // A tool that mints on this server's own key (src/own-origin-only.js) is
     // called by no page on another site: refused before any payment is read.
     if (browserCrossSite(req, OWN_ORIGIN)) {
@@ -2977,10 +3124,21 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       if (refusal) return writeWebResponse(res, refusal, lac.signal);
     }
     if (tasks && isTaskMethod(req.body?.method)) {
-      const handled = await handleTaskRpc(req.body);
-      // 2026-07-28 HTTP: a missing required client capability is a 400; every
-      // other task answer, and every answer to a 2025-era request, is a 200.
-      return res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200).json(handled);
+      const taskId = req.body?.params?.taskId;
+      // The keys the request proves: a credits sign-in it carried (verified by
+      // src/mcp-oauth.js), and its address; never a payment header, which no
+      // paywall verified on a task read (src/dispatch-caller.js provenCallerKeysOf).
+      const creditsKeyId = creditsLoopback && typeof req.mcpCreditsGrant?.keyId === "string" ? req.mcpCreditsGrant.keyId : null;
+      const hold = readHold(jobReadBudget, { id: typeof taskId === "string" && taskId ? `task:${taskId}` : null, who: provenCallerKeysOf(req, { creditsKeyId }) });
+      try {
+        const handled = await handleTaskRpc(req.body, req, hold);
+        if (hold.busy) return res.status(503).set({ "Retry-After": String(JOB_READ_BUSY_RETRY_SECONDS), "Cache-Control": "no-store" }).json(handled);
+        // 2026-07-28 HTTP: a missing required client capability is a 400; every
+        // other task answer, and every answer to a 2025-era request, is a 200.
+        // A large result is written in slices from the record (sendJson).
+        res.status(modern && handled.error?.code === TASK_MISSING_CAPABILITY ? 400 : 200);
+        return await sendJson(res, handled, hold.pace());
+      } finally { hold.release(); }
     }
     // Skills (io.modelcontextprotocol/skills): skills/list and skills/get are
     // static answers over the skill set built at mount, answered here because
@@ -3096,11 +3254,11 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const label = `Agent402${tool ? ` (${tool})` : ""}`;
           const text = err.__deadline
             ? connectorCutoffText({ label, seconds: Math.round(MCP_REQ_DEADLINE_MS / 1000), paid })
-            : `${label}: the connector hit an internal error handling this call (${mcpErrorText(err, 120)}). ${paid ? PAID_CUTOFF_TEXT : `${UNPAID_CUTOFF_TEXT} Retry shortly.`}`;
+            : `${label}: the connector hit an internal error handling this call (${mcpAnswerText(err, 120)}). ${paid ? PAID_CUTOFF_TEXT : `${UNPAID_CUTOFF_TEXT} Retry shortly.`}`;
           // A 2026-07-28 result names its kind (resultType); a 2025 one never did.
           res.status(200).json({ jsonrpc: "2.0", id: req.body.id, result: { ...(modern ? { resultType: "complete" } : {}), content: [{ type: "text", text }], isError: true } });
         } else {
-          res.status(err.__deadline ? 504 : 500).json({ jsonrpc: "2.0", error: { code: -32603, message: mcpErrorText(err) }, id: req.body?.id ?? null });
+          res.status(err.__deadline ? 504 : 500).json({ jsonrpc: "2.0", error: { code: -32603, message: mcpAnswerText(err) }, id: req.body?.id ?? null });
         }
       }
     } finally {

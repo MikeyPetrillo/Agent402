@@ -90,7 +90,7 @@ try {
   ok(drift.length === 0, `every category row is the tool's line${drift.length ? `: ${show(drift)}` : ""}`);
 
   const markets = await (await fetch(`${srv.url}/markets`)).text();
-  const blurbs = [...markets.matchAll(/<a class="mk-card"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => decodeEntities(stripTags(m[1])).replace(/\s+/g, " ").trim());
+  const blurbs = [...markets.matchAll(/<a class="mk-card(?: [^"]*)?"[\s\S]*?<p>([\s\S]*?)<\/p>/g)].map((m) => decodeEntities(stripTags(m[1])).replace(/\s+/g, " ").trim());
   const badBlurbs = blurbs.filter((b) => !wholeLine(b));
   ok(blurbs.length > 5 && badBlurbs.length === 0, `/markets cards show the same lines (${blurbs.length} cards)${badBlurbs.length ? `: ${show(badBlurbs)}` : ""}`);
 } finally {

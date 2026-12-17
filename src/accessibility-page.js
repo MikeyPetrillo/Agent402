@@ -15,14 +15,14 @@ export function accessibilityPage(baseUrl) {
   const description = "Agent402 accessibility statement: WCAG 2.2 AA is the standard we aim at, how pages are checked, known limits, and how to report a barrier.";
   const help = COMPANY_MAILBOXES.operator;
   const extraCss = `
-.ac-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.ac-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.ac-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.ac-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.ac-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.ac-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .ac-body p,.ac-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.ac-body p{margin:0 0 14px}
-.ac-body ul{margin:0 0 18px;padding:0 0 0 22px}
-.ac-body li{margin-bottom:8px}
-.ac-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 14px;color:var(--ink)}
+.ac-body p{margin:0 0 var(--sp-3h)}
+.ac-body ul{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.ac-body li{margin-bottom:var(--sp-2)}
+.ac-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .ac-body a{color:var(--accent);text-decoration:none}
 .ac-body a:hover{text-decoration:underline}
 .ac-body b{color:var(--ink);font-weight:600}
@@ -32,7 +32,7 @@ export function accessibilityPage(baseUrl) {
 <section>
 <div class="ac-eyebrow">$ GET /accessibility</div>
 <h1 class="ml-h1-display ac-h1">Accessibility statement</h1>
-<p class="ac-updated">Agent402 - updated ${ACCESSIBILITY_STATEMENT_DATE}.</p>
+<p class="ac-updated">Agent402, updated ${ACCESSIBILITY_STATEMENT_DATE}.</p>
 </section>
 <section>
 <div class="ac-body">

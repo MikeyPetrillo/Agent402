@@ -29,7 +29,7 @@ const REWRITES = [
   [/\ban x402 upto or prepaid-credits payment is settled for the (pages|days) requested;\s*an x402 exact payment or a Tempo charge settles the quote, and the \1 never requested are owed back to the paying wallet \(owedUsd, refundStatusUrl\);?/gi, "credits are debited for the $1 requested;"],
   [/(credits are debited for the (?:pages|days) requested);\s*other rails keep the quote \(refund names why\)/gi, "$1"],
   [/\bbooked as a refund owed to the paying wallet on an x402 exact payment or a Tempo charge, and on credits only the (days|pages) read are debited; a card, a Tempo session or an x402 channel call keeps the full charge \(refund: "not-repayable-on-this-rail"\)/gi, "on credits only the $1 read are debited"],
-  [/ \(a Tempo push payment is final before the call and is booked as owed\)/gi, ""],
+  [/ \(a Tempo push (?:or Lightning )?payment is final before the call and is booked as owed\)/gi, ""],
   [/, except a Tempo transfer (?:you send|sent) before the call, which is (?:final when sent|recorded as owed and repaid after on-chain proof)/gi, ""],
   [/\(an x402 v2 exact payment signed by the paying wallet's own key, a verified Tempo sender, or the same credits key\)/gi, "(the same credits key)"],
   [/; an x402 payment \(exact, signed before the model is chosen\) stays at the list price, and the answer's charge field says which/gi, "; the answer's charge field says which"],

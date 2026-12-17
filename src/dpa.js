@@ -22,9 +22,17 @@ import { OP_SESSION_TTL_MS, opSessionIdleMs, durationWords } from "./operator-se
 import { representativesText, withRepresentativesDate } from "./privacy-representatives.js";
 import { formInboxDpaSubject, formInboxDpaSubjects, formInboxDpaDuration, formInboxDpaRecipient, withFormInboxDate } from "./form-inbox-copy.js";
 
-export const DPA_DATE = "2026-11-30";
+export const DPA_DATE = "2026-12-16";
 export const DPA_SUBPROCESSOR_REQUEST_DAYS = 30;
 export const DPA_MAILBOX_ROW = Object.freeze({ category: "Mailbox", name: "Zoho Mail", gets: "Messages you send us, including data and rights requests" });
+
+/** The sub-processors this addendum lists: the /trust table without the rows
+ *  where we are the controller (a measure of visits to our own site, which
+ *  never receives data we process for a customer; section 1), plus the
+ *  mailbox that receives requests. */
+export function dpaSubprocessors() {
+  return [...trustSubprocessors().filter((r) => r.controllerOnly !== true), DPA_MAILBOX_ROW];
+}
 
 export function dpaPage(baseUrl) {
   const canonical = `${baseUrl}/dpa`;
@@ -32,25 +40,25 @@ export function dpaPage(baseUrl) {
   const description = "Agent402's Data Processing Addendum for business customers, on request: roles, processing, transfer clauses, sub-processors and personal data breaches.";
   const mail = COMPANY_MAILBOXES.operator;
   const postal = companyPostalLine();
-  const subs = [...trustSubprocessors(), DPA_MAILBOX_ROW];
+  const subs = dpaSubprocessors();
   // Our EU and UK representatives (src/privacy-representatives.js): printed
   // only while set, never a placeholder; the date moves to their "since".
   const representatives = representativesText();
   const extraCss = `
-.dp-wrap{max-width:760px;margin:0 auto;padding:56px 30px}
-.dp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:18px}
-.dp-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 32px}
+.dp-wrap{max-width:760px;margin:0 auto;padding:var(--sp-8) var(--sp-6)}
+.dp-eyebrow{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-4h)}
+.dp-updated{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin:0 0 var(--sp-6)}
 .dp-body p,.dp-body li{font-size:var(--fs-prose);line-height:1.6;color:var(--muted)}
-.dp-body p{margin:0 0 14px}
-.dp-body ol,.dp-body ul{margin:0 0 18px;padding:0 0 0 22px}
-.dp-body li{margin-bottom:8px}
-.dp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:36px 0 14px;color:var(--ink)}
+.dp-body p{margin:0 0 var(--sp-3h)}
+.dp-body ol,.dp-body ul{margin:0 0 var(--sp-4h);padding:0 0 0 var(--sp-5)}
+.dp-body li{margin-bottom:var(--sp-2)}
+.dp-body h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin:var(--sp-7) 0 var(--sp-3h);color:var(--ink)}
 .dp-body a{color:var(--accent);text-decoration:none}
 .dp-body a:hover{text-decoration:underline}
 .dp-body b,.dp-body strong{color:var(--ink);font-weight:600}
-.dp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:2px 7px;border:1px solid var(--hairline)}
+.dp-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline)}
 .dp-table{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
-.dp-table th,.dp-table td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--hairline);color:var(--muted)}
+.dp-table th,.dp-table td{text-align:left;vertical-align:top;padding:var(--sp-2) var(--sp-2);border-bottom:1px solid var(--hairline);color:var(--muted)}
 .dp-table th{color:var(--ink);font-weight:600}
 `;
   const body = `
@@ -86,7 +94,7 @@ records, logs, rate limits, analytics), we are an independent controller, as the
   none. Do not send special category data unless the tool needs it and you have a lawful basis.${formInboxDpaSubjects()}</li>
   <li><b>Duration:</b> in memory for the call, then deleted, except: short caches of identical calls (up to
   one day), memory data until you delete it or its time to live ends, and job and task results
-  for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted after ${backupKeepDays()} days.</li>
+  for the periods the privacy policy states.${formInboxDpaDuration()} Nightly backups are deleted by the storage's retention rule after ${backupKeepDays()} days.</li>
   <li><b>Instructions:</b> your calls and this addendum are your complete instructions. We process your data
   for no other purpose, never sell it, and never use it to train a model.</li>
 </ul>
@@ -113,7 +121,7 @@ responsible to you for them. A new or replaced sub-processor receives your data 
 authorization: we ask for it in writing at least ${DPA_SUBPROCESSOR_REQUEST_DAYS} days before the engagement. A sub-processor
 you do not authorize does not receive your data, and where the service cannot run without it, you may stop using
 the service for the affected processing.</p>
-<div style="overflow-x:auto;margin:0 0 14px;"><table class="dp-table">
+<div style="overflow-x:auto;margin:0 0 var(--sp-3h);"><table class="dp-table">
 <thead><tr><th scope="col">Purpose</th><th scope="col">Sub-processor</th><th scope="col">What it receives</th></tr></thead>
 <tbody>${subs.map((s) => `<tr><td>${esc(s.category)}</td><td>${esc(s.name)}</td><td>${esc(s.gets)}</td></tr>`).join("")}</tbody>
 </table></div>
@@ -152,7 +160,7 @@ the competent authority.</p>
 <ul>
   <li>Every connection is encrypted in transit (TLS, HSTS on every answer).</li>
   <li>The stores require credentials held only by the service; nightly backups are encrypted before upload and
-  deleted after ${backupKeepDays()} days.</li>
+  deleted by the storage's retention rule after ${backupKeepDays()} days.</li>
   <li>Operator access needs a token; a browser session ends after ${durationWords(opSessionIdleMs())} without use and ${durationWords(OP_SESSION_TTL_MS)} at most.</li>
   <li>Payments carry no card data to us; card details stay on the card processor's hosted page.</li>
   <li>Tool inputs are not written to logs (the one exception, the text of an <code>onchain-sql</code> query the

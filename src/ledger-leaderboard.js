@@ -24,6 +24,7 @@ import { barChart, CHART_CSS } from "./svg-charts.js";
 import { hostRowHtml, wideLabel } from "./host-entry.js";
 
 import { leaderboardCadence, cadenceBadge, LEADERBOARD_REFRESH_MS } from "./refresh-cadence.js";
+import { proseHtml } from "./prose-html.js";
 const HTML_ROWS = 12;
 
 const fmtUsd = (n) =>
@@ -93,6 +94,13 @@ function rankedRows(snapshot, walletAddress, limit = HTML_ROWS) {
 }
 
 
+// One section's styles, shared by the Solana and ranked-chain tables.
+const SEC_STYLE = "max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;";
+const META_STYLE = "margin:var(--sp-2) 0 var(--sp-4);";
+const LEDE_STYLE = "font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);";
+const HEAD_STYLE = "display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4h);min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;";
+const FOOT_STYLE = "display:flex;gap:var(--sp-4h);flex-wrap:wrap;margin-top:var(--sp-3h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);";
+
 // The Solana board (src/solana-leaderboard.js): the Base table's measures read
 // as transfers - USDC received, inbound transfers, distinct buyers, average
 // transfer, organic -
@@ -127,22 +135,59 @@ export function solanaSectionHtml(sol) {
   if (sol.windowComplete === false && rows.length) notes.push("history still loading, figures are a floor");
   if (sol.stale) notes.push("stale");
   return `
-  <section id="solana" style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
+  <section id="solana" style="${SEC_STYLE}">
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Solana, ranked by USDC received.</h2>
-    <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(win)} window</span><span>USDC on Solana${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Every inbound USDC transfer into each seller's Solana payTo, read from the chain. Unlike the Base table there is no price match and no per-call ceiling, so a transfer here may be a tool call or any other payment: these are transfers, not calls. A buyer is the wallet whose USDC paid, and transfers a seller sends itself are excluded.</p>
+    <div class="ml-meta" style="${META_STYLE}"><span>${esc(win)} window</span><span>USDC on Solana${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
+    <p style="${LEDE_STYLE}">Every inbound USDC transfer into each seller's Solana payTo, read from the chain. Unlike the Base table there is no price match and no per-call ceiling, so a transfer here may be a tool call or any other payment: these are transfers, not calls. A buyer is the wallet whose USDC paid, and transfers a seller sends itself are excluded.</p>
     <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
-      <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc received</span><span style="text-align:right;">transfers</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg transfer</span><span style="text-align:right;">organic</span></div>
+      <div class="lb-head" style="${HEAD_STYLE}"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc received</span><span style="text-align:right;">transfers</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg transfer</span><span style="text-align:right;">organic</span></div>
       ${body}
     </div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
+    <div style="${FOOT_STYLE}">
       <span>organic = buyers per 100 transfers</span>
       <a href="/api/solana-leaderboard?window=${esc(win)}" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
   </section>`;
 }
 
-export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress, host = null, standing = null, solana = null, self = null } = {}) {
+// A ranked EVM chain's board (src/evm-chain-boards.js, Celo today): the Base
+// table's rows and measures, read from that chain's USDC transfers into the
+// payTos our crawl knows there, by the same per-call and price-match rules.
+// This server's own wallets are left out of that scan, so no row is ours. A
+// partial scan says so; before the first rebuild the section says it is
+// still running. Nothing renders while the chain's board is switched off.
+export function rankedChainSectionHtml(board) {
+  if (!board || !Array.isArray(board.leaderboard)) return "";
+  const key = String(board.chain || "");
+  const chainName = String(board.chainName || key);
+  const settled = { leaderboard: board.leaderboard.filter((r) => Number(r?.callsSettled) > 0) };
+  const rows = rankedRows(settled, null);
+  const ranked = boardWithoutHost(board, null).length;
+  const body = rows.length ? rows.map((r) => `<div class="lb-row${r.rank === "01" ? " first" : ""}"><span class="lb-rank">${esc(r.rank)}</span><span>${r.name ? `<span class="lb-name">${esc(r.name)}</span> ` : ""}<span class="lb-addr">· ${esc(shortAddr(r.wallet))}</span></span><span class="lb-usd">${esc(r.usd)}</span><span class="lb-num">${esc(r.calls)}</span><span class="lb-buyers">${esc(r.buyers)}</span><span class="lb-avg">${esc(r.avg)}</span><span class="lb-organic" style="color:${r.organicBright ? "var(--on-panel)" : "var(--on-panel-faint)"};">${esc(r.organic)}</span></div>`).join("")
+    : `<div class="lb-row"><span></span><span>${board.warming ? "The first scan of this chain is still running." : `No ${esc(chainName)} seller has settled a call in this window yet.`}</span></div>`;
+  const win = typeof board.windowLabel === "string" && board.windowLabel ? board.windowLabel : "7d";
+  const notes = [];
+  if (!board.warming) notes.push(`${fmtNum(ranked)} sellers read`);
+  if (board.partial) notes.push("partial scan, figures are a floor");
+  if (board.sellersSampled) notes.push("a sample of known sellers");
+  const id = key.replace(/[^a-z0-9-]/g, "") || "chain";
+  return `
+  <section id="${esc(id)}" style="${SEC_STYLE}">
+    <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">${esc(chainName)}, ranked by USDC settled.</h2>
+    <div class="ml-meta" style="${META_STYLE}"><span>${esc(win)} window</span><span>USDC on ${esc(chainName)}${notes.length ? `</span><span>${notes.map(esc).join("</span><span>")}` : ""}</span></div>
+    <p style="${LEDE_STYLE}">The sellers our crawl knows with a ${esc(chainName)} payTo, ranked by USDC settled into it on ${esc(chainName)} and counted by the same per-call rules as the Base table. Our own wallets are not read on this chain.</p>
+    <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
+      <div class="lb-head" style="${HEAD_STYLE}"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>
+      <div style="min-width:820px;">${body}</div>
+    </div>
+    <div style="${FOOT_STYLE}">
+      <span>organic = distinct buyers per 100 calls</span>
+      <a href="/api/leaderboard?chain=${esc(encodeURIComponent(key))}" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
+    </div>
+  </section>`;
+}
+
+export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress, host = null, standing = null, solana = null, self = null, celo = null } = {}) {
   const board = Array.isArray(snapshot?.leaderboard) ? snapshot.leaderboard : [];
   const hasData = board.length > 0;
   const windowLabel = snapshot?.windowLabel || "24h";
@@ -224,18 +269,18 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
     })
     .join("\n      ");
 
-  const warmingHtml = `<div style="padding:40px 20px;text-align:center;color:var(--on-panel-faint);font-family:var(--font-mono);font-size:var(--fs-sm);">Warming up - first snapshot in progress. Refresh in a few seconds.</div>`;
+  const warmingHtml = `<div style="padding:var(--sp-7) var(--sp-4h);text-align:center;color:var(--on-panel-faint);font-family:var(--font-mono);font-size:var(--fs-sm);">Warming up: first snapshot in progress. Refresh in a few seconds.</div>`;
 
   const metaRowsHtml = meta
-    .map(([label, value]) => `<tr style="border-bottom:1px solid var(--panel-rule);"><th scope="row" style="text-align:left;font-weight:400;padding:10px 18px;color:var(--on-panel-faint);">${esc(label)}</th><td style="padding:10px 18px;text-align:right;color:var(--on-panel);">${esc(value)}</td></tr>`)
+    .map(([label, value]) => `<tr style="border-bottom:1px solid var(--panel-rule);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-2) var(--sp-4h);color:var(--on-panel-faint);">${esc(label)}</th><td style="padding:var(--sp-2) var(--sp-4h);text-align:right;color:var(--on-panel);">${esc(value)}</td></tr>`)
     .join("");
 
   const stepsHtml = steps
-    .map((s, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:12px;padding:12px 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(s)}</span></div>`)
+    .map((s, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(s)}</span></div>`)
     .join("");
 
   const faqHtml = faqs
-    .map((f) => `<article style="padding:24px 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 10px;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`)
+    .map((f) => `<article style="padding:var(--sp-5) 0;border-bottom:1px solid var(--hairline);"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0 0 var(--sp-2);color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${proseHtml(f.a, esc)}</p></article>`)
     .join("");
 
   // --- Page body ---------------------------------------------------------------
@@ -243,23 +288,23 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Leaderboard", "/leaderboard"]]);
   const body = `
   <header style="border-bottom:1px solid var(--hairline);">
-    <div style="max-width:1180px;margin:0 auto;padding:48px 30px 40px;">
+    <div style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-7);">
       ${crumbs.nav}
-      <div class="lb-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:50px;align-items:start;">
+      <div class="lb-2col" style="display:grid;grid-template-columns:1.15fr .85fr;gap:var(--sp-8);align-items:start;">
         <div>
           <h1 class="ml-h1-display lb-h1">The <span style="color:var(--accent);">x402</span> seller leaderboard</h1>
-          <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 18px;">The x402 sellers we can crawl, ranked by <strong style="color:var(--ink);font-weight:700;">real Base USDC settled on chain</strong>, read from event logs, refreshed ${leaderboardCadence()} and free to query.</p>
-          <p style="font-size:var(--fs-base);line-height:1.6;color:var(--faint);margin:0 0 24px;">Agent402 is excluded from this ranking by default; our own figures are published separately below.</p>
-          ${partialNote ? `<p style="font-size:var(--fs-sm);font-family:var(--font-mono);color:var(--accent);max-width:76ch;margin:0 0 20px;">${esc(partialNote)}</p>` : ""}
-          <div style="display:flex;flex-wrap:wrap;gap:11px;">
+          <p style="font-size:var(--fs-lg);line-height:1.5;color:var(--muted);margin:0 0 var(--sp-4h);">The x402 sellers we can crawl, ranked by <strong style="color:var(--ink);font-weight:700;">real Base USDC settled on chain</strong>, read from event logs, refreshed ${leaderboardCadence()} and free to query.</p>
+          <p style="font-size:var(--fs-base);line-height:1.6;color:var(--faint);margin:0 0 var(--sp-5);">Agent402 is excluded from this ranking by default; our own figures are published separately below.</p>
+          ${partialNote ? `<p style="font-size:var(--fs-sm);font-family:var(--font-mono);color:var(--accent);max-width:var(--measure);margin:0 0 var(--sp-4h);">${esc(partialNote)}</p>` : ""}
+          <div style="display:flex;flex-wrap:wrap;gap:var(--sp-3);">
             <a class="btn btn-secondary ml-cta" href="/api/leaderboard?include=external">GET /api/leaderboard</a>
             <a class="btn btn-secondary ml-cta" href="/marketplace">Browse every seller</a>
           </div>
         </div>
         <div style="border:1px solid var(--hairline);background:var(--panel);border-radius:var(--radius);">
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:var(--sp-3) var(--sp-4h);border-bottom:1px solid var(--panel-rule-2);font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.08em;color:var(--on-panel-dim);">
             <span>SNAPSHOT</span>
-            <span style="display:inline-flex;align-items:center;gap:6px;color:var(--accent-lit);"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent-lit);display:inline-block;animation:ml-pulse var(--dur-pulse) ease-in-out infinite;"></span>${cadenceBadge(LEADERBOARD_REFRESH_MS)}</span>
+            <span style="display:inline-flex;align-items:center;gap:var(--sp-1);color:var(--accent-lit);"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent-lit);display:inline-block;animation:ml-pulse var(--dur-pulse) ease-in-out infinite;"></span>${cadenceBadge(LEADERBOARD_REFRESH_MS)}</span>
           </div>
           <table class="ml-kv" style="font-family:var(--font-mono);font-size:var(--fs-sm);"><tbody>${metaRowsHtml}</tbody></table>
         </div>
@@ -268,67 +313,68 @@ export function ledgerLeaderboardPage(baseUrl, snapshot, { stats, walletAddress,
   </header>
 ${standingBand(standing || {})}
 
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
     <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Ranked by USDC settled.</h2>
-    <div class="ml-meta" style="margin:10px 0 16px;"><span>${esc(windowLabel)} window</span><span>top ${rows.length} of ${fmtNum(boardRows)} ranked rows</span><span>include=external</span></div>
-    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:76ch;margin:0 0 26px;">Volume alone can be manufactured by paying yourself, so every row also carries distinct paying wallets and an organic ratio of buyers to calls.</p>
+    <div class="ml-meta" style="margin:var(--sp-2) 0 var(--sp-4);"><span>${esc(windowLabel)} window</span><span>top ${rows.length} of ${fmtNum(boardRows)} ranked rows</span><span>include=external</span></div>
+    <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-5);">Volume alone can be manufactured by paying yourself, so every row also carries distinct paying wallets and an organic ratio of buyers to calls.</p>
     ${hasData ? leaderboardChartHtml(snapshot, walletAddress) : ""}
     <div class="lb-scroll" style="border:1px solid var(--hairline);background:var(--panel);overflow-x:auto;border-radius:var(--radius);">
-      <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:12px 18px;min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>
+      <div class="lb-head" style="display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4h);min-width:820px;font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--on-panel-faint);border-bottom:1.5px solid var(--panel-rule-2);white-space:nowrap;"><span>#</span><span>seller · payTo</span><span style="text-align:right;">usdc settled</span><span style="text-align:right;">calls</span><span style="text-align:right;">buyers</span><span style="text-align:right;">avg ticket</span><span style="text-align:right;">organic</span></div>
       <div style="min-width:820px;">${hasData ? tableRows : warmingHtml}</div>
     </div>
-    <div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:14px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
-      <span>organic = distinct buyers per 100 calls. higher means demand is spread across more wallets.</span>
+    <div style="display:flex;gap:var(--sp-4h);flex-wrap:wrap;margin-top:var(--sp-3h);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);">
+      <span style="font-family:var(--font-body);font-size:var(--fs-sm);line-height:1.55;">Organic = distinct buyers per 100 calls. Higher means demand is spread across more wallets.</span>
       <a href="/api/leaderboard?include=external" class="ml-tap" style="color:var(--accent);text-decoration:none;">raw JSON →</a>
     </div>
     ${hostRowHtml(host, { dark: false })}
   </section>
 ${solanaSectionHtml(solana)}
+${rankedChainSectionHtml(celo)}
 
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <div class="lb-2col ml-pair" style="display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-4);">
-      <div style="padding:28px;background:var(--card);">
-        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">OUR OWN ROW, DISCLOSED</div>
-        <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Agent402, for comparison</h2>
-        <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 18px;">We run the index, so we keep ourselves out of the ranking above. Here are our own figures instead, from our sales ledger: settlements and rails count paid settlements from outside buyers only, and the proof-of-work row is a lifetime count of free calls, excluding our own monitoring probes.</p>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <div class="lb-2col ml-pair ml-grid ml-grid-2">
+      <div style="padding:var(--sp-6);background:var(--card);">
+        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">OUR OWN ROW, DISCLOSED</div>
+        <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">Agent402, for comparison</h2>
+        <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4h);">We run the index, so we keep ourselves out of the ranking above. Here are our own figures instead, from our sales ledger: settlements and rails count paid settlements from outside buyers only, and the proof-of-work row is a lifetime count of free calls, excluding our own monitoring probes.</p>
         <table class="ml-kv" style="font-family:var(--font-mono);font-size:var(--fs-sm);border:1px solid var(--hairline);"><tbody>
-          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">proof-of-work free calls, lifetime</th><td style="padding:11px 14px;text-align:right;color:var(--ink);">${esc(selfPow)}</td></tr>
-          ${selfRails ? `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">rails with an outside settlement</th><td style="padding:11px 14px;text-align:right;color:var(--ink);" data-self-rails>${esc(selfRails)}</td></tr>` : ""}
-          ${host ? `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">outside settlements, 30 days</th><td style="padding:11px 14px;text-align:right;color:var(--accent);" data-host-ext-30d>${esc(fmtNum(host.external30d.settlements))}</td></tr>
-          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">distinct outside buyers, 30 days</th><td style="padding:11px 14px;text-align:right;color:var(--accent);" data-host-buyers-30d>${esc(fmtNum(host.external30d.buyers))}</td></tr>
-          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">outside settlements, ${esc(wideLabel(host))}</th><td style="padding:11px 14px;text-align:right;color:var(--accent);" data-host-ext-all>${esc(fmtNum(host.externalAllTime.settlements))}</td></tr>` : ""}
-          ${selfMpp != null ? `<tr><th scope="row" style="text-align:left;font-weight:400;padding:11px 14px;color:var(--faint);">outside settlements over the MPP wire</th><td style="padding:11px 14px;text-align:right;color:var(--accent);" data-self-mpp>${esc(selfMpp)}</td></tr>` : ""}
+          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">proof-of-work free calls, lifetime</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--ink);">${esc(selfPow)}</td></tr>
+          ${selfRails ? `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">rails with an outside settlement</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--ink);" data-self-rails>${esc(selfRails)}</td></tr>` : ""}
+          ${host ? `<tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">outside settlements, 30 days</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--accent);" data-host-ext-30d>${esc(fmtNum(host.external30d.settlements))}</td></tr>
+          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">distinct outside buyers, 30 days</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--accent);" data-host-buyers-30d>${esc(fmtNum(host.external30d.buyers))}</td></tr>
+          <tr style="border-bottom:1px solid var(--hairline);"><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">outside settlements, ${esc(wideLabel(host))}</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--accent);" data-host-ext-all>${esc(fmtNum(host.externalAllTime.settlements))}</td></tr>` : ""}
+          ${selfMpp != null ? `<tr><th scope="row" style="text-align:left;font-weight:400;padding:var(--sp-3) var(--sp-3h);color:var(--faint);">outside settlements over the MPP wire</th><td style="padding:var(--sp-3) var(--sp-3h);text-align:right;color:var(--accent);" data-self-mpp>${esc(selfMpp)}</td></tr>` : ""}
         </tbody></table>
 
       </div>
-      <div style="padding:28px;background:var(--card);">
-        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">METHOD</div>
-        <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">How the number is built</h2>
+      <div style="padding:var(--sp-6);background:var(--card);">
+        <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">METHOD</div>
+        <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">How the number is built</h2>
         <div style="display:flex;flex-direction:column;gap:0;">${stepsHtml}</div>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:16px 0 0;">What the Base table cannot see: settlements on other chains (Solana is read separately above, as inbound transfers), payments to addresses a seller never advertised, and which specific tool was bought. Those are limits of on-chain data, not of the crawler.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:var(--sp-4) 0 0;">What the Base table cannot see: settlements on other chains (Solana is read separately above, as inbound transfers), payments to addresses a seller never advertised, and which specific tool was bought. Those are limits of on-chain data, not of the crawler.</p>
         <!-- This table names outside businesses, so it states what it is not.
              A concentration figure next to a company invites an inference we
              have not made and cannot prove, and a row folded to the wrong
              operator is simply an error - both need saying here, where the
              numbers are, plus a route to get a row corrected. -->
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:12px 0 0;">What this is not: an assessment of any business or its operators. Every figure is an on-chain reading as of the snapshot above. A concentrated row is the ordinary shape for a seller with one large integration partner, a seller in its first weeks, or a seller whose buyers run many agents from one wallet, and we are <strong>not asserting that any flagged row is inauthentic</strong>.</p>
-        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:12px 0 0;">Corrections: readings go stale, and wallets can fold to the wrong operator. A seller who believes their row misreads them can write to <a href="mailto:help@agent402.tools" style="color:var(--accent);">help@agent402.tools</a> and we will re-scan and correct or withdraw it.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:var(--sp-3) 0 0;">What this is not: an assessment of any business or its operators. Every figure is an on-chain reading as of the snapshot above. A concentrated row is the ordinary shape for a seller with one large integration partner, a seller in its first weeks, or a seller whose buyers run many agents from one wallet, and we are <strong>not asserting that any flagged row is inauthentic</strong>.</p>
+        <p style="font-size:var(--fs-md);line-height:1.6;color:var(--faint);margin:var(--sp-3) 0 0;">Corrections: readings go stale, and wallets can fold to the wrong operator. A seller who believes their row misreads them can write to <a href="mailto:help@agent402.tools" style="color:var(--accent);">help@agent402.tools</a> and we will re-scan and correct or withdraw it.</p>
       </div>
     </div>
   </section>
 
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 0;">
-    <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 26px;color:var(--ink);">Questions about this table.</h2>
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
+    <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-5);color:var(--ink);">Questions about this table.</h2>
     <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);max-width:900px;">${faqHtml}</div>
   </section>
 
-  <section style="max-width:1180px;margin:0 auto;padding:56px 30px 64px;">
-    <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:48px 44px;position:relative;overflow:hidden;border-radius:var(--radius);">
+  <section style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);">
+    <div class="ml-cta-panel" style="background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
       <div style="position:relative;">
-        <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 14px;color:var(--on-panel);">Want a row here?</h2>
-        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 26px;max-width:64ch;">Serve x402 challenges, register your origin, and the crawler picks you up on the next pass. Listing is free and nothing is deducted from your price.</p>
-        <div style="display:flex;gap:11px;flex-wrap:wrap;">
-          <a class="btn btn-primary on-panel ml-cta" href="/sell">List your API - free →</a>
+        <h2 class="lb-h2" style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0 0 var(--sp-3h);color:var(--on-panel);">Want a row here?</h2>
+        <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Serve x402 challenges, register your origin, and the crawler picks you up on the next pass. Listing is free and nothing is deducted from your price.</p>
+        <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
+          <a class="btn btn-primary on-panel ml-cta" href="/sell">List your API free →</a>
           <a class="btn btn-secondary on-panel ml-cta" href="/what-is-x402">x402 and MPP on Agent402</a>
         </div>
       </div>
@@ -351,7 +397,7 @@ ${solanaSectionHtml(solana)}
   const faqLd = { "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faqs.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) };
 
   const extraCss = `
-.lb-row{display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:12px;padding:13px 18px;color:var(--on-panel);border-bottom:1px solid var(--panel-rule);min-width:820px}
+.lb-row{display:grid;grid-template-columns:36px 1fr 100px 80px 64px 78px 64px;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4h);color:var(--on-panel);border-bottom:1px solid var(--panel-rule);min-width:820px}
 .lb-row:last-child{border-bottom:none}
 .lb-row.first{background:linear-gradient(90deg,color-mix(in srgb, var(--accent) 13%, transparent),transparent)}
 .lb-rank{color:var(--on-panel-faint);font-weight:700}
@@ -367,7 +413,7 @@ ${solanaSectionHtml(solana)}
   .lb-2col { grid-template-columns: minmax(0,1fr) !important; }
 }
 @media (max-width: 600px) {
-  .lb-2col > div { padding: 22px 16px !important; }
+  .lb-2col > div { padding: var(--sp-5) var(--sp-4) !important; }
   .lb-h1 { font-family: var(--font-body) !important; font-weight: 800 !important; letter-spacing: -.02em !important; font-size: var(--fs-3xl) !important; }
   .lb-h2 { font-size: var(--fs-2xl) !important; }
 }`;

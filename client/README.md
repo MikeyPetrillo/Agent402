@@ -136,7 +136,7 @@ calls (the wallet-scoped routes, memory and usage, refuse it and need a wallet, 
 the routes that buy from an outside seller: the route-execute tiers,
 `seller-payability`, `decide-execute` and the flight routes); the server authorizes
 against the key's balance before the handler runs and debits the list price only
-on a successful (200) response (the `X-Credits-Balance` header carries what is
+on a successful answer (the `X-Credits-Balance` header carries what is
 left; credits never expire, and a balance with no activity for several years may
 have to be paid to a state's unclaimed property program, where the owner can claim
 it). A refused call throws with the balance; nothing is
@@ -372,13 +372,13 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 
 | Method | What |
 |---|---|
-| `new Agent402({ baseUrl?, fetch?, x402Client?, mppClient?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `x402Client` is the `@x402/core` client, and `mppClient` an mppx client (or any signer with `createCredential(response)`): under a cap the client pays x402 and MPP itself with them, so the caps are enforced on the payment that is signed (see below); `payNetworks` is accepted for compatibility and not read (under a cap, a paid call needs `x402Client` and/or `mppClient`); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 32MB, `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
+| `new Agent402({ baseUrl?, fetch?, x402Client?, mppClient?, creditsKey?, gateway?, cache?, fetchImpl?, maxPerCallUsd?, dailyLimitUsd?, maxPerHostUsd?, maxTotalUsd?, payNetworks?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, userAgent?, timeoutMs?, walletSigner?, network? })` | `fetch` is your x402- or MPP-wrapped fetch for paid tools (optional); `walletSigner` is the signer of the EVM wallet that `fetch` pays from (a viem account: `address` and `signMessage`), whose address is sent as the `X-Agent402-Wallet` header on paid calls with a fresh `X-Agent402-Wallet-Proof` signed for that host and route, so a server that prices a returning wallet lower can quote it on that call (a Gateway signer that can sign a message is used when omitted; never sent on a free read); `network` (a chain name such as `"celo"` or a CAIP-2 id; defaults to the first network `withNetworkPreference` set on `x402Client`) is sent as the `X-Agent402-Network` header on paid calls, so a server that tailors its 402 leads with that network's accepts (a preference only; never sent on a free read); `x402Client` is the `@x402/core` client, and `mppClient` an mppx client (or any signer with `createCredential(response)`): under a cap the client pays x402 and MPP itself with them, so the caps are enforced on the payment that is signed (see below); `payNetworks` is accepted for compatibility and not read (under a cap, a paid call needs `x402Client` and/or `mppClient`); `creditsKey` is a prepaid credits key (`a402_...`) used for paid tools when no `fetch` is given; `gateway` (`{ signer, networks?, verifyingContracts? }`) pays the Circle Gateway batched accept where a 402 offers one, from the signer's Gateway deposit (see above); `cache` (default `true`) memoizes deterministic results; `maxPerCallUsd` defaults to $5 (`0`, `"off"` or `null` turns it off) and the other three USD caps are optional, none set by default (see below); `maxResponseBytes` (default 96 MB, above the largest answer the catalog makes; `null` to disable) refuses an oversized response body before it is parsed; `outputValidator` binds a caller-supplied delivery check; `respondAsync` (default `"auto"`), `asyncTimeoutMs` (default 15 minutes) and `onProgress` control slow routes run as jobs (see above); `userAgent` (`"name/version"`) is a calling package's own product token, sent before `agent402-client/<version>` in the User-Agent; `timeoutMs` (default 120000, `null` to wait without one) abandons a request that has not answered with `RequestTimeoutError` |
 | `await a.find(task, { k = 5 })` | Resolve a task description to the best-matching tools on this host (route, price, schema, example) |
 | `await a.route(task, { k?, include?, network? })` | Cross-seller router: ranks eligible, routable seller rows from the host's current index; free and read-only; rows come back as the server wrote them and may carry server-reported `executeVia` |
 | `await a.findWorkflows(task, { k = 2 })` | Resolve a task to matching multi-tool workflow templates (skill packs) |
 | `await a.getWorkflowPrompt(slug, args)` | Fetch the rendered prompt messages for a skill pack with arguments substituted in |
 | `await a.topSellers({ limit?, sort?, include? })` | Live x402 leaderboard: which sellers are settling the most USDC (primarily on Base) in the last ~24h (free, no payment) |
-| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for wallet-only); a slow route runs as a job and is collected for you; returns the JSON result. `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
+| `await a.call(slug, params, { idempotencyKey?, cache?, maxResponseBytes?, outputValidator?, respondAsync?, asyncTimeoutMs?, onProgress?, maxUsd?, timeoutMs? })` | Call a tool; auto-pays (PoW for free tools; your payment `fetch` or the credits key for wallet-only); a slow route runs as a job and is collected for you; returns the JSON result, or a `BinaryAnswer` for an answer that is not JSON (see Binary answers). `maxUsd` allows this call to pay up to that amount when you set a per-call cap (see Spending caps); `timeoutMs` replaces the client's for this call |
 | `await a.collectJob(jobUrl, { timeoutMs?, onProgress? })` | Collect a job link (from `AsyncJobPendingError.jobUrl`) until it has the answer |
 | `Agent402.solvePow(pow)` / `await Agent402.solvePowAsync(pow)` | Solve a proof-of-work challenge object → an `X-Pow-Solution` value, on the calling thread or on a worker thread; a difficulty above 28 bits is refused |
 | `a.guardX402Client(client)` | Enforce this client's caps on every payment the given `@x402/core` client signs (the same as passing `x402Client`); returns the client |
@@ -388,6 +388,30 @@ whole API: `Agent402Options`, `CallOptions`, the error classes and the helpers.
 | `a.spendingSummary()` | Rolling-24h paid spend so far: `{ dailyUsd, calls, byHost, heldUsd, heldCalls, heldByHost, freeCalls, limits }`; `dailyUsd`, `calls` and `byHost` are settled calls, the `held*` fields are payments sent without a delivered answer, or served by the built-in host's first-call allowance |
 | `a.clearCache()` | Drop the in-memory result cache |
 
+## Binary answers
+
+A tool that answers bytes (a QR code or screenshot PNG, synthesized speech, a
+dubbed audio track, a resized image, a zip, a CSV) is returned as a
+`BinaryAnswer` instead of being parsed as JSON:
+
+```js
+import { writeFile } from "node:fs/promises";
+const out = await a.call("qr", { text: "https://agent402.tools" });
+if (out.binary) await writeFile("qr.png", out.bytes);
+// out.contentType "image/png", out.size, out.headers (lower-cased names),
+// out.text for a textual type such as text/csv, out.toBase64()
+```
+
+`JSON.stringify(out)` writes `{ contentType, encoding: "base64", data, size }`
+(or `{ contentType, text }` for a textual type), so a framework that passes a
+tool's output on as JSON carries the bytes instead of a byte array.
+
+An answer whose content type is JSON, or that names no content type, is the
+parsed JSON exactly as before, and so is a textual answer whose body is JSON
+(JSON labeled `text/plain`). The same size ceiling applies to both. A slow
+route collected as a job (see above) keeps its bytes inside the job's JSON as
+`{ contentType, encoding: "base64", data }`.
+
 ## Response size ceiling
 
 You are calling strangers and paying them, and the seller chooses the response.
@@ -395,7 +419,8 @@ By the time `r.json()` resolves, a multi-gigabyte body is already in your
 agent's memory, so this is one of the few checks that cannot be done after the
 fact in your own code.
 
-Every call is capped at 32MB by default. The declared `content-length` is
+Every call is capped at 96 MB by default, above the largest answer the
+catalog makes. The declared `content-length` is
 refused before a byte is read, and the stream is counted as it arrives, because
 `content-length` is the seller's claim about their own body.
 
@@ -504,16 +529,22 @@ stays valid longer (a seven-day Circle Gateway authorization is held until its
 `validBefore` passes). With an `x402Client`, an accept asking to stay valid for
 more than a day (`MAX_VALIDITY_SECONDS`) is refused before anything is signed,
 and a payload signed for longer is refused before it is sent, so no hold
-outlives a day after the send (seven days and an hour for a batched payment). Pass your `x402Client` so the client sees exactly which
+outlives a day after the send (seven days and an hour for a batched payment).
+
+Pass your `x402Client` so the client sees exactly which
 payments were signed; through a pre-wrapped `fetch` alone it cannot tell, so any
-failed paid call is held. A refused payment's body names a `retry` verb: `watch-transaction`
+failed paid call is held.
+
+A refused payment's body names a `retry` verb: `watch-transaction`
 or `check-wallet` (`reason: "settlement-unconfirmed"`) means the settlement is not confirmed and the
 transfer may still land, so do not pay for that call again before the `authorizationValidBefore` time
 when the body names one (the hold covers that payment until then); `transactions` lists any transaction
 to watch and `refundStatusUrl` is a free refund lookup when the body has one. `same-payment` means send
 the same payment again, and `fresh-authorization` means sign a new one; with `reason: "settled-refund-owed"`
 the earlier transfer of that payment landed and is booked as owed to the paying wallet, repaid after on-chain
-proof (`transactions` names it, `refundStatusUrl` shows where the repayment stands). A paid HTTP-success response that later fails byte,
+proof (`transactions` names it, `refundStatusUrl` shows where the repayment stands).
+
+A paid HTTP-success response that later fails byte,
 JSON, or output validation remains settled spend. Free proof-of-work calls are
 never counted. Omit `dailyLimitUsd`, `maxPerHostUsd` or `maxTotalUsd` (or leave it `null`) for no
 limit; set `maxPerCallUsd` to `0` or `"off"` to pay any single price.

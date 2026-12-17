@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (50 scripts, one process each)
+# @step 1: Offline suites (61 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -13,6 +13,14 @@ t node scripts/test-mcp-binary-e2e.js
 t node scripts/test-hangup-settlement.js
 # A granted call answered with any 2xx consumes its payment, so the same payment never runs twice (paid boot, stub facilitator - offline)
 t node scripts/test-replay-consumed-2xx.js
+# Every rail charges the successes x402 settles (200 to 399): each success status charged once on x402, Tempo and credits, errors never (paid boot, stub facilitator - offline)
+t node scripts/test-chargeable-answer.js
+# A primary facilitator's ambiguous settle failure (HTTP 500, a dropped connection, an HTML 502) is answered unconfirmed and the authorization booked; a resend settles nothing; a clear refusal books nothing (paid boot, stub facilitator - offline)
+t node scripts/test-primary-ambiguous-settle.js
+# A signed nonce not in its rail's shape is refused before verify, and the replay identity reads one spelling (paid boot, stub facilitator - offline)
+t node scripts/test-payment-nonce-shape.js
+# The batch on a paid boot: inputs checked before any runs, the spend guard bounds a reused failing payment, own-origin-only and lasting-effect tools refused (stub CDP origin - offline)
+t node scripts/test-batch-paid-guard.js
 # A settled answer arrives whole after a long settle: every byte of a large answer and its settlement header, once, on every gate (paid boot, stub facilitator - offline)
 t node scripts/test-avm-long-settle-answer.js
 # Circle Gateway batched option: the client against a stub (supported, verify, settle, pending resolved on the transfer record, no fallback for a batched payment, gateway-batched
@@ -37,6 +45,8 @@ t node scripts/test-inflight-admission.js
 t node scripts/test-settle-first.js
 # Settle first on the catalog routes with an upstream cost (search and answer, image generation, speech, transcription, judgment): the settle call before the upstream call, a buyer's mistake and a reached daily ceiling refused before any settle, a failure after it owed in its class and run free on the same payment, the switch off unchanged, and those routes feeding the same budget meter and per-wallet count (boots paid servers against stub upstreams - offline)
 t node scripts/test-settle-first-routes.js
+# No answer leaves through the CDN as 502 or 504: sent as 503 with originalStatus and X-Agent402-Original-Status, every reader in the process keeps the handler's status, a run settled first and failed keeps its charged fields and receipt and is booked owed as before, every other status and a direct request unchanged (free and paid boots against stub upstreams - offline)
+t node scripts/test-cdn-status-remap.js
 # OpenAI and Anthropic models where the company does not serve: another company's model answers, else a refusal before payment; every other country, model and tool as before (paid boot, stub upstream - offline)
 t node scripts/test-provider-regions.js
 # The refusal record for the gates that answer on their own: a Tempo credential, a credits key and an x402 settle refusal, one count each; a clean paid call records nothing (paid-wires rig)
@@ -47,6 +57,8 @@ t node scripts/test-transaction-encoding-intake.js
 t node scripts/test-tempo-push-pace.js
 # A header a handler set for its answer is not sent on a refusal: dub on Tempo pull, MPP evm and x402 (boots a paid server - offline)
 t node scripts/test-answer-headers.js
+# Weekly buyer journey: the snippets, install lines and search tasks read off the served pages, each failure class fails its step, the stock clients pay the docs' example at the list price with a verified receipt, a plan over the cap signs nothing, and the paging rule and workflow (paid-wires rig)
+t node scripts/test-buyer-journey.js
 # OUSD on the Tempo MPP rail: the name resolves in every reader, USDC.e stays the first challenge, an OUSD pull credential verifies and settles, and it is refused where TEMPO_CURRENCY does not list it (boots a paid server - offline)
 t node scripts/test-tempo-ousd.js
 # Price webhooks on a paid server: a registration whose settlement is refused leaves nothing stored, the registrant is the payer on Base, Tempo and Solana, its own excess is the 409, the same URL again renews in place (boots a paid server - offline)
@@ -65,6 +77,8 @@ t node scripts/test-challenge-size-sessions.js
 t node scripts/test-402-header-budget.js
 # Every route's 402 holds at most 16 accepts (the x402 validator's cap) on production's rails and on the widest rail set, and upto is offered only where the settled amount can be lower than the signed one (boots a paid server - offline)
 t node scripts/test-accepts-cap.js
+# The tailored 402: a wallet that names its network (X-Agent402-Network) gets that network's accepts first, a rail the cap cuts offered to it and paid through a stub facilitator with and without the hint; no hint, garbage and retired hints get the standard 402 byte for byte; every 402 varies on the hint (boots a paid server - offline)
+t node scripts/test-tailored-402.js
 t node scripts/test-402-proxy-buffers.js
 # Naming Gateway batched networks past arc and base, with every rail on: no offer leaves any route, every other accept is unchanged, every 402 stays in budget (boots two paid servers - offline)
 t node scripts/test-gateway-extra-networks-402.js
@@ -78,10 +92,16 @@ t node scripts/test-receipt-streams.js
 t node scripts/test-upstream-cap-refusals.js
 # The audit report on a paid server with a key: one wallet's x402, MPP evm and Tempo calls each carry the receipt their header carried and verify through the public check, the summary verifies, another wallet sees none of them, EVM x402 only, and the store keeps one receipt per settled 200 (boots paid servers - offline)
 t node scripts/test-audit-report-paid.js
+# Wallet isolation matrix: every wallet-keyed, credits-keyed and bearer-link store driven through its routes; another wallet, a substituted id or a list reads nothing beyond an unknown id, each list states its per-call cap, and a new identity reader or id route must join the table (boots a paid server - offline)
+t node scripts/test-wallet-isolation-matrix.js
 # A streamed chat, Messages or Responses answer that ends with no answer (all reasoning) is a 502 before any byte and is never settled on any wire; one with content is relayed byte for byte and settled once; a hold commits at the CDN window tail (boots a paid server - offline)
 t node scripts/test-stream-empty-answer.js
+# A committed stream our own time limit cuts is never charged for what it did not deliver: credits debit the delivered usage or nothing, upto settles the delivered usage, and every fixed-amount wire books the undelivered part owed once, settled first too; a normal end and a buyer who leaves are unchanged (boots a paid server - offline)
+t node scripts/test-stream-cap-cut.js
 # A card or Tempo challenge must outlive the run it pays for, and the breaker keys an address by its IPv6 /64 (boots a paid server - offline)
 t node scripts/test-challenge-life.js
+# A paid run ends inside its caller's wait and its payment's life: the connector's deadline, short-lived Solana, Algorand and Tempo payments, the loopback dispatcher's waits and the EVM floor's default (offline)
+t node scripts/test-connector-run-limits.js
 # Golden trajectories: 56 fixed route-execute tasks through the real paid server, resolver and payer against a stub seller ecosystem, each graded step by step (candidates, order
 t node scripts/test-golden-trajectories.js
 # The returning-wallet price end to end: discounted quote and settle for the hinted wallet, another wallet refused at list with the facilitator never asked (boots paid servers, stub facilitator)
@@ -96,6 +116,8 @@ t node scripts/test-mcp-sec.js
 t node scripts/test-mcp-protocol-input-bound.js
 # MCP wire: every listed protocol version is served by header, _meta claim or envelope, with the same payment asks; a made-up version gets the documented refusals (boots a free server)
 t node scripts/test-mcp-protocol-versions.js
+# MCP wire: a JSON-RPC batch on 2025-06-18 or later is refused whole (400 -32600); a 2025-03-26 batch and single messages are served (boots a free server)
+t node scripts/test-mcp-batch-versions.js
 # MCP tool-definition fingerprints: tools/list _meta and /mcp/fingerprints.json agree, stay put across a restart, move on any covered edit, and sign with the receipt key (boots two free servers)
 t node scripts/test-mcp-fingerprints.js
 # Buyer-trust surfaces: the paid answer contract (402 field on and off, 502 on a route call that misses it, unlisted tools unchanged), catalog fingerprints at /api/tool-fingerprints, and the signed spend statement (boots two paid servers)

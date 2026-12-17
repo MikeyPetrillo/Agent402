@@ -56,6 +56,7 @@ import { randomBytes, generateKeyPairSync } from "node:crypto";
 import { verifyReceipt, RECEIPT_HEADER, RECEIPT_KEYS_PATH } from "../src/receipt-signing.js";
 import { privateKeyToAccount, generatePrivateKey } from "viem/accounts";
 import { shortPayer } from "../src/verify-failure-log.js";
+import { IDEM_MAX_BODY_LABEL } from "../src/idempotency-limits.js";
 import Database from "better-sqlite3";
 import { parsePaymentRequired } from "@x402/core/schemas";
 import { x402ResourceServer } from "@x402/core/server";
@@ -1629,7 +1630,7 @@ await check("switch on: the 402 carries the batched accept on Arc and Base only,
     // Every surface that describes the implicit replay names the
     // identity-bound exclusion.
     assert.match(llmsFull, /Identity-bound routes and routes with a lasting effect \(such as memory writes, attest and the route-execute tiers\) offer the plain accept only/);
-    assert.match(llms, /\(identity-bound routes, routes with a lasting effect and streamed calls excepted\)/);
+    assert.match(llms, /\(except identity-bound, lasting-effect and streamed calls\)/); // the short index names the same three
     const depositSentence = "After a USDC deposit into Gateway (an on-chain transfer the buyer makes and pays gas for), each payment is a signature against that balance, with no gas per payment.";
     assert.ok(pricing.payment.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /api/pricing");
     assert.ok(manifest.payment.x402.gatewayNanopayments.buyerGas.includes(depositSentence), "the deposit sentence on /.well-known/x402");
@@ -2083,12 +2084,15 @@ await check("switch off: no batched accept anywhere, no option on the surfaces, 
     const flat = async (path) => (await (await fetch(`${base}${path}`)).text()).replace(/<[^>]*>/g, " ").replace(/[<>]/g, " ").replace(/\s+/g, " ");
     const pages = { "/privacy": await flat("/privacy"), "/terms": await flat("/terms"), "/how-to-pay": await flat("/how-to-pay"), "/llms.txt": await flat("/llms.txt"), "/api/pricing": JSON.stringify(pricing) };
     for (const [path, text] of Object.entries(pages)) assert.doesNotMatch(text, /Circle Gateway|Gateway batched|batched payment|Batched option|GatewayWalletBatched/, `${path}: no batched text with the switch off`);
-    assert.ok(pages["/terms"].includes("Paid calls settle on public blockchains - USDC"), "terms: the on-chain sentence reads as before");
+    // The sentence's punctuation is the page's own (a colon since the
+    // 2026-12-14 dash cleanup); what is pinned is that, switch off, it
+    // carries no batched exception before the USDC list.
+    assert.ok(pages["/terms"].includes("Paid calls settle on public blockchains: USDC"), "terms: the on-chain sentence reads as before, with no batched exception");
     assert.match(pages["/privacy"], /the payment's nonce and network \(as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes\)/, "privacy names the nonce read");
     const xm = await (await fetch(`${base}/.well-known/x402`)).json();
     assert.ok(xm.payment.dataHandling.readsOnly.some((r) => /^the payment's nonce and network: as an idempotency key for a re-sent payment, held with the cached answer for up to \d+ minutes$/.test(r)), "readsOnly names the nonce read");
-    assert.match(pages["/how-to-pay"], /replays the settled 200 \(answers up to 1 MB\)/, "/how-to-pay: the replay size bound");
-    assert.match(pages["/llms.txt"], /inside the replay window \(answers up to 1 MB\)/, "llms.txt: the replay size bound");
+    assert.ok(pages["/how-to-pay"].includes(`replays the settled 200 (answers up to ${IDEM_MAX_BODY_LABEL})`), "/how-to-pay: the replay size bound");
+    assert.ok(pages["/llms.txt"].includes(`inside the replay window (answers up to ${IDEM_MAX_BODY_LABEL})`), "llms.txt: the replay size bound");
     assert.ok(!/batched option/.test(await (await fetch(`${base}/base`)).text()));
     assert.equal((await (await fetch(`${base}/api/rails`)).json()).gatewayBatched, undefined, "/api/rails: no batched block with the switch off");
     const pinfoOff = await mcpPaymentInfo(base);

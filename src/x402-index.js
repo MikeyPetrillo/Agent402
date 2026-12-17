@@ -26,13 +26,13 @@
 import { pushAll, unshiftAll } from "./spread-safe.js";
 import { resolveLocalRefs } from "./openapi-deref.js";
 import { manifestEntryExample, openapiOperationExample, openapiQueryExample, probeQueryFromExample, noteProbeExample, probeExampleFor, mergeProbeExamples, ProbeExampleMemo, MAX_EXAMPLES as MAX_PROBE_EXAMPLES, MAX_EXAMPLE_BYTES as MAX_PROBE_EXAMPLE_BYTES, boundedProbeExample } from "./probe-example.js";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, statSync } from "node:fs";
 import { isMainThread } from "node:worker_threads";
 import { dirname } from "node:path";
 import { createHash, randomUUID, hash as digestOf } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { gzip, gunzip } from "node:zlib";
-import { promisify } from "node:util";
+import { createGzip, createGunzip } from "node:zlib";
+import { StringDecoder } from "node:string_decoder";
 import { createDocumentCache } from "./json-document.js";
 import { shared, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { createListingsStore, listingsStoreEnabled } from "./index-listings-pg.js";
@@ -214,7 +214,7 @@ import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAm
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
 export { priceToMicroUsd };
 import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringMatcher, arithmeticAsk } from "./query-terms.js";
-import { phraseAliasHits } from "./phrase-aliases.js";
+import { phraseAliasHits, boundedPhraseNames } from "./phrase-aliases.js";
 import { canonicalHost, getLeaderboardSnapshot, getLeaderboardCircularWallets } from "./leaderboard.js";
 import { routeExecuteCovers, routeExecuteHint } from "./tools/route-execute.js";
 import { screenTexts, ROW_FIELD_READINGS } from "./listing-screen-offload.js";
@@ -328,7 +328,8 @@ import { routeTiebreakLabels } from "./route-order.js";
 import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
-import { addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
+import { keyMemo, keySet } from "./key-memo.js";
+import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -521,7 +522,8 @@ import { contained } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
-import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS } from "./crawl-parse.js";
+import { parsesOffLoop, parseOffLoop, inPlaceRefusal, crawlParseRecallMs, KEEP_PREVIOUS, ownNames } from "./crawl-parse.js";
+import { operationOversizedSteps, OPERATION_CONTAINER_MAX, OPERATION_TOO_LARGE } from "./operation-size.js";
 import { sellerText, firstSellerText, resourceUrlText, malformedRoute } from "./seller-text.js";
 // A seller's host for a span name (bounded; the origin itself when it does not parse).
 const hostOfOriginForSpan = (origin) => { try { return new URL(origin).host.slice(0, 60); } catch { return String(origin || "").slice(0, 60); } };
@@ -1072,7 +1074,12 @@ function bgSliceUntil() {
     bgTurnUntil = now + (spent > 0 && spent < BG_TURN_MS ? BG_TURN_MS - spent : BG_TURN_MS);
     setTimeout(closeBgTurn, 0).unref?.();
   }
-  return Math.max(bgTurnUntil, now + BG_MIN_SLICE_MS);
+  // Read against the clock now: a slice never ends more than a turn past it.
+  // A deadline kept from a reading later than this one (the open turn's, set
+  // while performance.now was a test's stepping clock that moved 50 ms a read)
+  // gave the next slice 71 s, and the route index drain held the loop 70 ms
+  // of an unrelated scan (scripts/test-offload-stalls.js, the solana payTo scan).
+  return Math.max(Math.min(bgTurnUntil, now + BG_TURN_MS), now + BG_MIN_SLICE_MS);
 }
 /** A background pass's turns, named: `begin()` where a slice starts (the
  *  pass's start, and each resume after a yield), `end()` where it yields or
@@ -1095,6 +1102,8 @@ function sharedSliceUntil(sliceMs) {
 }
 /** Test seam: the shared turn's length and each slice's floor (ms). */
 export const BG_TURN_LIMITS = Object.freeze({ turnMs: BG_TURN_MS, minSliceMs: BG_MIN_SLICE_MS });
+/** Test seam: the deadline the next background slice is given (opens the turn as a slice does). */
+export function _bgSliceUntilForTest() { return bgSliceUntil(); }
 // The sharing runs after the store, a slice of rows per event-loop turn (the
 // shared background turn, bgSliceUntil): a store of a seller with tens of
 // thousands of rows, or a pull folding many, never pays for it in its own
@@ -1322,7 +1331,7 @@ const discoveredSeeds = new GuardedSet();
 // so a submission survives redeploys; silent in-memory fallback without the
 // volume (same posture as stats). All probing goes through crawlSeller() —
 // this module never fetches a submitted origin directly.
-export const SUBMITTED_SEEDS_FILE = "/data/submitted-seeds.json";
+export const SUBMITTED_SEEDS_FILE = process.env.SUBMITTED_SEEDS_FILE || "/data/submitted-seeds.json";
 const submittedSeeds = new GuardedSet();
 
 // Manual-submission ceiling — a fetch-amplifier guard: every successful probe
@@ -1421,7 +1430,7 @@ function persistSubmittedSeeds() {
 // listing, the router's external pool and route queries in one move rather
 // than four. It stays resolvable by direct lookup and says where it went: an
 // old link should answer, not 404.
-export const SUCCESSIONS_FILE = "/data/origin-successions.json";
+export const SUCCESSIONS_FILE = process.env.SUCCESSIONS_FILE || "/data/origin-successions.json";
 const SUCCESSIONS_MAX = 2_000;
 const SUCCESSION_MAX_CHAIN = 16;
 const successions = new VersionedMap(); // old origin -> { to: new origin, at: recordedAt }
@@ -1492,7 +1501,7 @@ const SUCCESSIONS_ADAPTER = {
 // row on that path whatever its source, never lapses on the clock, outlives a
 // re-registration, and is cleared only when the seller's manifest lists the
 // path again.
-export const GONE_ROUTES_FILE = "/data/x402-gone-routes.json";
+export const GONE_ROUTES_FILE = process.env.GONE_ROUTES_FILE || "/data/x402-gone-routes.json";
 export const GONE_ROUTE_TTL_MS = 30 * 24 * 3600 * 1000;
 const GONE_ROUTES_MAX = 20_000;
 // The most withdrawn marks one party holds (its origins together, keyed on
@@ -1832,15 +1841,7 @@ export function stampDeclared(tools, declaredRoutes = []) {
 // The same stamp in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
 function* stampDeclaredSteps(tools, declaredRoutes = []) {
   if (!Array.isArray(tools)) return tools;
-  const exact = new Set();
-  const templates = [];
-  for (const d of declaredRoutes || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  const { exact, index } = yield* declaredPathsSteps(declaredRoutes);
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
@@ -1849,6 +1850,23 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
     t.declared = exact.has(r) || !templatesMatching(index, r).next().done;
   }
   return tools;
+}
+// The paths a list of rows names, exact and as templates, a step of rows at a
+// time: a seller's documents can declare 180,000 routes (a 90,000-operation
+// OpenAPI, its route list and the manifest), and one pass over them held the
+// loop for 50 ms or more in the first step of the walk that asked.
+function* declaredPathsSteps(rows) {
+  const exact = new Set();
+  const templates = [];
+  let n = 0;
+  for (const d of rows || []) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const r = pathOf(d?.route);
+    if (!r) continue;
+    exact.add(r);
+    if (r.includes("{")) templates.push(r);
+  }
+  return { exact, index: templateIndex(templates) };
 }
 
 // WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
@@ -1904,7 +1922,7 @@ export function manifestReadComplete(manifest) {
     if (Array.isArray(v) && v.length > MANIFEST_CATALOGUE_READ_MAX) return false;
   }
   const paths = manifest.paths;
-  if (paths && typeof paths === "object" && !Array.isArray(paths) && Object.keys(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
+  if (paths && typeof paths === "object" && !Array.isArray(paths) && ownNames(paths).length > MANIFEST_CATALOGUE_READ_MAX) return false;
   for (const k of MANIFEST_NEXT_PAGE_KEYS) if (manifest[k]) return false;
   const pg = manifest.pagination;
   if (pg && typeof pg === "object" && (pg.next || pg.nextCursor || pg.next_cursor || pg.hasMore === true || pg.has_more === true)) return false;
@@ -1913,15 +1931,11 @@ export function manifestReadComplete(manifest) {
 /** A matcher for the paths a list of rows names: exact, or an instance of a
  *  template one of them is. */
 function namedPathsMatcher(rows) {
-  const exact = new Set();
-  const templates = [];
-  for (const d of rows || []) {
-    const r = pathOf(d?.route);
-    if (!r) continue;
-    exact.add(r);
-    if (r.includes("{")) templates.push(r);
-  }
-  const index = templateIndex(templates);
+  return runSteps(namedPathsMatcherSteps(rows));
+}
+// The same matcher in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
+function* namedPathsMatcherSteps(rows) {
+  const { exact, index } = yield* declaredPathsSteps(rows);
   return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
 }
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
@@ -1946,8 +1960,8 @@ function withdrawnByRead(t, prev, named, declaredNow, prevListed = null) {
  *  part) only lifts. `current`, when given, is this read's merged rows: a
  *  path none of them holds is left unmarked. */
 export function* manifestWithdrawalSteps(originUrl, prev, manifestRows, declaredRows = null, { withdraw = true, current = null, prevListed = null } = {}) {
-  const { exact, named } = namedPathsMatcher(manifestRows);
-  const declaredNow = Array.isArray(declaredRows) ? namedPathsMatcher(declaredRows).named : null;
+  const { exact, named } = yield* namedPathsMatcherSteps(manifestRows);
+  const declaredNow = Array.isArray(declaredRows) ? (yield* namedPathsMatcherSteps(declaredRows)).named : null;
   let lifted = 0, withdrawn = 0, i = 0;
   for (const p of exact) {
     if (++i % FALLBACK_STEP_ROWS === 0) yield;
@@ -2042,7 +2056,7 @@ function* carryManifestListedSteps(tools, prev) {
  *  read still knows it. */
 function* stampManifestListedSteps(tools, manifestRows, keep = null) {
   if (!Array.isArray(tools)) return tools;
-  const { named } = namedPathsMatcher(manifestRows);
+  const { named } = yield* namedPathsMatcherSteps(manifestRows);
   const kept = keep ? yield* manifestListedPathsSteps(keep) : new Set();
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
@@ -2870,7 +2884,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
             const doc = await previousManifestDoc(fresh || existing);
             if (doc) {
               const own = probeExampleMemo.get(origin, "manifest") ? null : new Map();
-              const rows = normaliseManifestTools(doc, origin, own ? { examples: own } : {});
+              const rows = await crawlManifestRows(doc, origin, own ? { examples: own } : {}, (fn) => fn());
               x402Listed = x402ListedRoutes(rows);
               if (own) probeExamples = mergeProbeExamples(own, probeExamples);
             }
@@ -3190,6 +3204,15 @@ const DISCOVERY_SOURCES = [
   // on those chains as they appear (watch issue #586). Same hygiene as
   // PayAI's open registry: paginate + synthesizeTools + strict.
   { name: "Solvador registry", label: "facilitator discovery registry 3", url: "https://api.solvador.com/discovery/resources", paginate: true, synthesizeTools: true, strict: true },
+  // The Celo facilitator's feed: rows it builds from settlements it observed
+  // on Celo mainnet (its own note: "observed settlements, not an
+  // endorsement"), keyless, the same {items, pagination:{limit, offset,
+  // total}} contract. It answers at most 100 rows a page whatever limit is
+  // asked (read 2026-12-14), so pageSize is 100: the pager stops on a page
+  // shorter than the size it asked for. Same hygiene as the open registries
+  // above: paginate + synthesizeTools + strict (Celo Sepolia is in TESTNET_CAIP2).
+  // Fixture: scripts/fixtures/celo-discovery-resources.json (names no seller).
+  { name: "Celo facilitator registry", label: "facilitator discovery registry 4", url: "https://api.x402.celo.org/discovery/resources", paginate: true, pageSize: 100, synthesizeTools: true, strict: true },
 ];
 
 // Operator-curated seeds committed in-repo — the version-controlled companion
@@ -3290,6 +3313,8 @@ let discoveryFetchJson = safeFetchJson;
 /** Test seam: replace the discovery page fetcher (null restores safeFetch). */
 export function __setDiscoveryFetchForTest(fn) { discoveryFetchJson = typeof fn === "function" ? fn : safeFetchJson; }
 export async function __discoverSourceForTest(source, selfOrigin = null) { return discoverOneSource(source, selfOrigin); }
+/** The registry rows the hourly discovery reads (copies), for the discovery tests. */
+export function __discoverySourcesForTest() { return DISCOVERY_SOURCES.map((s) => ({ ...s })); }
 /** Copies of what a discovery pass publishes, for the discovery tests. */
 export function __discoveryStateForTest() {
   return {
@@ -3363,7 +3388,9 @@ async function discoverOneSource(source, selfOrigin) {
       const { count } = await walkBazaarPages(
         source.url,
         {
-          pageSize: parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10),
+          // A source that serves fewer rows a page than the walk's size names
+          // its own (the pager ends on a short page); the smaller one is asked.
+          pageSize: Math.min(parseInt(process.env.BAZAAR_PAGE_SIZE || "1000", 10) || 1000, Number.isInteger(source.pageSize) && source.pageSize > 0 ? source.pageSize : Infinity),
           maxPages: parseInt(process.env.BAZAAR_MAX_PAGES || "200", 10),
         },
         // A yield point before each page (src/heavy-turns.js).
@@ -3631,20 +3658,17 @@ function isNetworkId(n) {
   return servableNetwork(n);
 }
 // A network value a row serves is one we can name by structure, never the
-// seller's text: a chain we list (CHAIN_PAGES, by id or slug), a CAIP-2 id in
-// the standard's grammar whose reference has at most one separator, an
-// Algorand genesis hash (base64 of 32 bytes), a bare chain id, or an x402 v1
-// slug of at most two parts. Anything else (a sentence, prose with spaces, a
-// value past NETWORK_SERVED_MAX) is no network.
+// seller's text: a chain we list (CHAIN_PAGES, by id or slug), or an id in its
+// own grammar (networkIdOk in src/listing-text.js, the one grammar every
+// reader holds a network to: a CAIP-2 id whose reference is read by its
+// namespace, an Algorand genesis hash we know, a bare chain id, or a slug of
+// one or two short parts). Anything else (a sentence, a phrase written as a
+// CAIP-2 reference, a value past NETWORK_SERVED_MAX) is no network.
 export const NETWORK_SERVED_MAX = 64;
 const KNOWN_NETWORKS = new Set([...NETWORK_SHORTHAND.keys(), ...NETWORK_SHORTHAND.values()]);
-const CAIP2_NETWORK = /^[-a-z0-9]{3,8}:[a-zA-Z0-9]{1,32}(?:[-_][a-zA-Z0-9]{1,31})?$/;
-const ALGORAND_GENESIS_NETWORK = /^algorand:[A-Za-z0-9+/]{43}=$/;
-const CHAIN_ID_NETWORK = /^[0-9]{1,12}$/;
-const SLUG_NETWORK = /^[a-z0-9]{2,24}(?:-[a-z0-9]{2,24})?$/;
 export function servableNetwork(n) {
   if (typeof n !== "string" || !n || n.length > NETWORK_SERVED_MAX) return false;
-  return KNOWN_NETWORKS.has(n) || CAIP2_NETWORK.test(n) || ALGORAND_GENESIS_NETWORK.test(n) || CHAIN_ID_NETWORK.test(n) || SLUG_NETWORK.test(n);
+  return KNOWN_NETWORKS.has(n) || networkIdOk(n, { slugParts: 2 });
 }
 /** A row's networks as served: the servable ones, each once. */
 export function servedNetworks(list) {
@@ -4330,13 +4354,27 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
   yield* logUnknownPaymentKeysSteps(openapi, originUrl);
   yield;
   const out = [];
-  for (const [rawPath, methods] of Object.entries(openapi.paths)) {
+  // The path names by index (ownNames: no whole-list copy of the paths, which
+  // was one step the size of the document), a step every WALK_STEP_PATHS paths
+  // and every FALLBACK_STEP_ROWS keys read inside them, whatever they hold.
+  // An operation that reaches a container past OPERATION_CONTAINER_MAX
+  // entries is not read and is counted (src/operation-size.js).
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0, tooLarge = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const rawPath = names[at], methods = paths[rawPath];
     // Apply the basePath unless the document already spells it out (some specs
     // repeat the prefix in every path even though servers declares it).
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
-    for (const [method, op] of Object.entries(methods || {})) {
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const method = verbs[v], op = methods[method];
       if (!isOpenapiVerbKey(method)) continue;
       if (!op || typeof op !== "object") continue;
+      if (yield* operationOversizedSteps(op, openapi)) { tooLarge++; continue; }
       // Rows are for things a buyer can purchase. An operation flagged
       // `deprecated: true` is on its way out, so it is left off. So are paths
       // that serve the site rather than sell (discovery files, health, the
@@ -4349,6 +4387,33 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
       // One reader for every annotation dialect (see openapiOperationPayment):
       // price, paid/free, the chains and the payTo the operation declares.
       const pay = openapiOperationPayment(op);
+      // Each reader of the operation is a step of its own (the payment reader,
+      // then each contract, which resolves the operation's references): an
+      // operation under the container cap still costs each reader a pass over
+      // its largest container.
+      yield;
+      // What this operation's own document GUARANTEES on success. Stored as
+      // a compact tuple (the public object repeats a constant source string
+      // and a constant false on every one of tens of thousands of rows), and
+      // omitted entirely when there is nothing to report. A parse failure
+      // here must never cost the seller their listing, so it is caught per
+      // operation rather than escaping into crawlSeller's manifest-only
+      // handler.
+      const answerTuple = (() => {
+        try {
+          const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { responseContract: packed } : {};
+        } catch { return {}; }
+      })();
+      yield;
+      // What a buyer must SEND. Same per-operation try/catch: a parse failure
+      // must cost this operation its tuple, never the seller their listing.
+      const sendTuple = (() => {
+        try {
+          const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
+          return packed ? { requestContract: packed } : {};
+        } catch { return {}; }
+      })();
       // Tags as text only, as the Bazaar path keeps them: a record or list a
       // seller writes there is no tag.
       const tags = Array.isArray(op.tags) ? op.tags.filter((t) => typeof t === "string") : [];
@@ -4395,32 +4460,23 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
         // rather than vanish. An explicit `x-payment-required: false` reads
         // free the same way; a priced or payment-declared op reads paid.
         ...(documentDistinguishesPaidOperations ? { paid: pay.paid ?? false } : {}),
-        // What this operation's own document GUARANTEES on success. Stored as
-        // a compact tuple (the public object repeats a constant source string
-        // and a constant false on every one of tens of thousands of rows), and
-        // omitted entirely when there is nothing to report. A parse failure
-        // here must never cost the seller their listing, so it is caught per
-        // operation rather than escaping into crawlSeller's manifest-only
-        // handler.
-        ...(() => {
-          try {
-            const packed = packResponseContract(responseContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { responseContract: packed } : {};
-          } catch { return {}; }
-        })(),
-        // What a buyer must SEND. Same per-operation try/catch: a parse failure
-        // must cost this operation its tuple, never the seller their listing.
-        ...(() => {
-          try {
-            const packed = packRequestContract(requestContractOf(resolveLocalRefs(op, openapi)));
-            return packed ? { requestContract: packed } : {};
-          } catch { return {}; }
-        })(),
+        ...answerTuple,
+        ...sendTuple,
       });
       yield;
     }
   }
+  if (tooLarge) noteOperationsTooLarge(originUrl, tooLarge);
   return out;
+}
+/** Test hook: the rows walk as steps (each `next()` one crawl-lane step). */
+export function _normaliseOpenapiToolsStepsForTest(openapi, originUrl) { return normaliseOpenapiToolsSteps(openapi, originUrl); }
+// Operations the rows walk did not read for their size: counted for the index
+// block of /__operator/heap.json and named in one line per document read (the
+// origin by its hash, as every crawl line names it).
+function noteOperationsTooLarge(originUrl, n) {
+  crawlDerivations.operationsTooLarge += n;
+  console.warn(`[x402-index] crawl walk rows ${crawlDocLabel({ origin: originUrl, doc: "openapi" })}: ${n} operation${n === 1 ? "" : "s"} not read (${OPERATION_TOO_LARGE}: a container of more than ${OPERATION_CONTAINER_MAX} entries)`);
 }
 
 // Read the catalogue a seller publishes INSIDE their own manifest.
@@ -4738,9 +4794,11 @@ function manifestPathsCatalogue(manifest) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   if (manifest.openapi != null || manifest.swagger != null) return null;
   const out = [];
-  for (const [path, e] of Object.entries(p).slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
+  const names = ownNames(p), upTo = Math.min(names.length, MANIFEST_CATALOGUE_READ_MAX);
+  for (let i = 0; i < upTo; i++) {
+    const path = names[i], e = p[path];
     if (!e || typeof e !== "object" || Array.isArray(e)) continue;
-    if (Object.keys(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
+    if (ownNames(e).some((k) => OPENAPI_PATH_ITEM_KEYS.has(k.toLowerCase()))) continue;
     const x402Entry = (e.payment && typeof e.payment === "object") || resourceUrlText(e.resource) !== ""
       || Array.isArray(e.methods) || typeof e.method === "string" || Array.isArray(e.accepts) || e.price != null;
     if (!x402Entry) continue;
@@ -4820,12 +4878,43 @@ function manifestPaymentAccepts(manifest) {
     extra,
   }];
 }
-export function normaliseManifestTools(manifest, originUrl, { examples = null } = {}) {
+export function normaliseManifestTools(manifest, originUrl, opts = {}) { return runSteps(normaliseManifestToolsSteps(manifest, originUrl, opts)); }
+// A manifest's catalogue is read a step of MANIFEST_STEP_ENTRIES entries at a
+// time (normaliseManifestToolsSteps), so the crawl reads a long one in lane
+// slices (crawlManifestRows): read whole, a catalogue of a thousand entries
+// allocated about 6 MB in one turn, the largest stretch left in a manifest
+// crawl, and a full collection marking meanwhile ran its steps inside it.
+const MANIFEST_STEP_ENTRIES = 100;
+// A catalogue of more entries than this is read in the crawl lane's slices; a
+// shorter one in one lane turn, as before.
+const MANIFEST_LANE_MIN_ENTRIES = 200;
+/** How many catalogue entries the manifest reading takes, at most: each
+ *  catalogue array up to its read cap, and a paths catalogue at its cap. */
+function manifestCatalogueEntries(manifest) {
+  if (!manifest || typeof manifest !== "object") return 0;
+  let n = 0;
+  for (const k of MANIFEST_CATALOGUE_KEYS) { const v = manifest[k]; if (Array.isArray(v)) n += Math.min(v.length, MANIFEST_CATALOGUE_READ_MAX); }
+  const p = manifest.paths;
+  if (p && typeof p === "object" && !Array.isArray(p) && manifest.openapi == null && manifest.swagger == null) n += MANIFEST_CATALOGUE_READ_MAX;
+  return n;
+}
+/** normaliseManifestTools in the crawl lane: a long catalogue as a laned walk
+ *  (`crawl-walk manifest-rows`, a slice at a time), a short one whole in one
+ *  lane turn through `whole` (the caller's own span). */
+function crawlManifestRows(manifest, originUrl, opts, whole) {
+  const entries = manifestCatalogueEntries(manifest);
+  if (entries <= MANIFEST_LANE_MIN_ENTRIES) return whole(() => normaliseManifestTools(manifest, originUrl, opts));
+  return crawlWalkLaned("manifest-rows", { origin: originUrl, doc: `${entries}-entries` }, normaliseManifestToolsSteps(manifest, originUrl, opts));
+}
+/** Test hook: the manifest reading as steps (the generator the crawl lane runs). */
+export function _normaliseManifestToolsStepsForTest(manifest, originUrl, opts) { return normaliseManifestToolsSteps(manifest, originUrl, opts); }
+function* normaliseManifestToolsSteps(manifest, originUrl, { examples = null } = {}) {
   // `examples` (a Map, crawl-local) collects each entry's published example
   // request for the unpaid quote probe and nothing else; see
   // src/probe-example.js. The rows returned never carry it.
   const exampleOf = examples instanceof Map ? new WeakMap() : null;
-  const rows = normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf);
+  const rows = yield* normaliseManifestToolsUnscopedSteps(manifest, originUrl, exampleOf);
+  yield;
   // A path seller's manifest that declares its own origin WITH the prefix
   // writes its routes relative to that origin ("/v1/reconcile" under
   // ".../functions/v1/api"); read host-absolute they fall outside the prefix
@@ -4862,15 +4951,17 @@ function* openapiProbeExamplesSteps(openapi, originUrl, examples) {
   if (!(examples instanceof Map) || !openapi || typeof openapi !== "object" || !openapi.paths || typeof openapi.paths !== "object") return examples;
   const base = openapiBasePath(openapi, originUrl);
   if (base == null) return examples;
-  const paths = openapi.paths, names = Object.keys(paths);
+  const paths = openapi.paths, names = ownNames(paths);
+  // An oversized operation gives no example (src/operation-size.js; the rows
+  // walk reads nothing of it either).
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     const rawPath = names[at], methods = paths[rawPath];
     if (examples.size >= MAX_PROBE_EXAMPLES) break;
     if (!methods || typeof methods !== "object") continue;
     // A POST's example body; a GET's example query, from its parameters.
-    const post = Object.hasOwn(methods, "post") ? openapiOperationExample(methods.post, openapi) : null;
-    const get = Object.hasOwn(methods, "get") ? openapiQueryExample(methods.get, methods, openapi) : null;
+    const post = Object.hasOwn(methods, "post") && !(yield* operationOversizedSteps(methods.post, openapi)) ? openapiOperationExample(methods.post, openapi) : null;
+    const get = Object.hasOwn(methods, "get") && !(yield* operationOversizedSteps(methods.get, openapi)) ? openapiQueryExample(methods.get, methods, openapi) : null;
     if (!post && !get) continue;
     const pathStr = base && !rawPath.startsWith(base + "/") && rawPath !== base ? base + rawPath : rawPath;
     const route = scopeRouteToSeller(originUrl, pathStr);
@@ -4888,7 +4979,7 @@ function manifestDeclaresPrefixedOrigin(manifest, originUrl) {
     return a.host === b.host && a.pathname.replace(/(?<!\/)\/+$/, "") === b.pathname.replace(/(?<!\/)\/+$/, "");
   } catch { return false; }
 }
-function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
+function* normaliseManifestToolsUnscopedSteps(manifest, originUrl, exampleOf = null) {
   // The first pass is the whole reading as it has always been: every entry,
   // the merge of entries on one route, the path-level fill from a sibling and
   // the service-wide block. Only a ROW that whole pass leaves unpriced takes a
@@ -4896,10 +4987,10 @@ function normaliseManifestToolsUnscoped(manifest, originUrl, exampleOf = null) {
   // widePriceView); the second pass runs only when some unpriced entry or the
   // service-wide block carries such a key.
   const seen = { snakeKeys: false };
-  const rows = manifestRowsPass(manifest, originUrl, exampleOf, false, seen);
+  const rows = yield* manifestRowsPassSteps(manifest, originUrl, exampleOf, false, seen);
   if (!seen.snakeKeys || !rows.some((t) => t.price == null)) return rows;
   const wideByKey = new Map();
-  for (const w of manifestRowsPass(manifest, originUrl, null, true, seen)) if (w.price != null) wideByKey.set(`${w.method} ${w.route}`, w);
+  for (const w of yield* manifestRowsPassSteps(manifest, originUrl, null, true, seen)) if (w.price != null) wideByKey.set(`${w.method} ${w.route}`, w);
   for (const t of rows) {
     if (t.price != null) continue;
     const w = wideByKey.get(`${t.method} ${t.route}`);
@@ -5004,7 +5095,7 @@ function declaredPathOverResourceUrl(raw, ref, origin) {
     return a.host === b.host && a.pathname === b.pathname ? path : ref;
   } catch { return ref; }
 }
-function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
+function* manifestRowsPassSteps(manifest, originUrl, exampleOf, wideKeys, seen) {
   if (!manifest || typeof manifest !== "object") return [];
   let origin;
   // Relative entries resolve against where the manifest is served: a path
@@ -5046,8 +5137,11 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // metaByPath (above) gathers, per URL path, what every entry on that path
   // said (see pathRecordWith), so a thin sibling method can borrow it.
 
+  yield;
+  let read = 0;
   for (const list of catalogues) {
     for (const raw of list.slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
+      if (++read % MANIFEST_STEP_ENTRIES === 0) yield;
       let ref = "", name = "", description = "", price = null, inputSchema = null;
       const methodList = [];
       let pay = entryPaymentReading(raw, manifestAccepts);
@@ -5164,7 +5258,10 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
 
   // Path-level metadata from a rich object fills sibling methods discovered as
   // thin strings (GET+POST resource lines + one priced endpoints[] object).
+  yield;
+  read = 0;
   for (const t of byKey.values()) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     const meta = metaByPath.get(String(t.route || "").split("?")[0]);
     if (!meta) continue;
     // A price written for named verbs is that verb's price: a sibling the
@@ -5185,7 +5282,9 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // discovered via /.well-known/x402, not OpenAPI, so their corrected manifest
   // price kept losing to a nine-day-old learned amount even after the "fix".
   // Verified against their live endpoint before this line existed: still 0.5.
+  read = 0;
   for (const t of byKey.values()) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     // NB the manifest price is often a display string ("$0.05"), so this must
     // go through the same parser the rest of the index uses - a bare Number()
     // yields NaN and silently skips the stamp (caught while verifying against
@@ -5207,7 +5306,9 @@ function manifestRowsPass(manifest, originUrl, exampleOf, wideKeys, seen) {
   // neither is inferred, so both survive.
   const declaredRoutes = new Set();
   for (const t of byKey.values()) if (!t.methodInferred && t.route) declaredRoutes.add(String(t.route));
+  read = 0;
   for (const [k, t] of [...byKey.entries()]) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     if (t.methodInferred && t.route && declaredRoutes.has(String(t.route))) {
       // The dropped row's probe example moves to the declared rows on its
       // route that publish none, so the example survives the key change.
@@ -5405,7 +5506,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     }
     if (!hit.price && sellerNumText(m.price) !== undefined && m.price && hit.paid !== false) hit.price = m.price;
     // The manifest's price is the origin's own declaration (see the stamp in
-    // manifestRowsPass), and it stays one when it reaches a row another
+    // manifestRowsPassSteps), and it stays one when it reaches a row another
     // document already listed: a row priced from the manifest here without the
     // stamp read as a price "from somewhere no read looked at", so the weekly
     // live re-read (networksNeedLiveVerify, quoteIsStale) found it due on
@@ -5765,12 +5866,26 @@ export function unknownPaymentishKeys(openapi) { return runSteps(unknownPaymenti
 function* unknownPaymentishKeysSteps(openapi) {
   if (!openapi || typeof openapi !== "object" || !openapi.paths) return [];
   const found = new Set();
-  let at = 0;
-  for (const methods of Object.values(openapi.paths)) {
-    if (at++ && at % WALK_STEP_PATHS === 0) yield;
-    for (const op of Object.values(methods || {})) {
+  // By index over ownNames (see normaliseOpenapiToolsSteps): a step every
+  // WALK_STEP_PATHS paths and every FALLBACK_STEP_ROWS keys read inside them.
+  // An oversized operation is not scanned (src/operation-size.js; the rows
+  // walk reads nothing of it).
+  const paths = openapi.paths, names = ownNames(paths);
+  let read = 0;
+  for (let at = 0; at < names.length; at++) {
+    if (at && at % WALK_STEP_PATHS === 0) yield;
+    const methods = paths[names[at]];
+    if (!methods || typeof methods !== "object") continue;
+    const verbs = ownNames(methods);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++read % FALLBACK_STEP_ROWS === 0) yield;
+      const op = methods[verbs[v]];
       if (!op || typeof op !== "object") continue;
-      for (const k of Object.keys(op)) {
+      if (yield* operationOversizedSteps(op, openapi)) continue;
+      const keys = ownNames(op);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        const k = keys[i];
         const kl = k.toLowerCase();
         if (!kl.startsWith("x-")) continue;
         if (RECOGNIZED_PAYMENT_KEYS.has(kl) || BENIGN_PAYMENT_LOOKALIKES.has(kl)) continue;
@@ -5815,12 +5930,24 @@ function* openapiHasPaymentSignalSteps(openapi) {
   const paths = openapi !== null && typeof openapi === "object" ? openapi.paths : undefined;
   if (!paths) return false;
   let names;
-  try { names = Object.keys(paths); } catch { return false; }
+  try { names = ownNames(paths); } catch { return false; }
+  // An oversized value sells nothing here (src/operation-size.js; the rows
+  // walk reads nothing of it).
+  let read = 0;
   for (let at = 0; at < names.length; at++) {
     if (at && at % WALK_STEP_PATHS === 0) yield;
     try {
       const item = paths[names[at]];
-      if (item !== null && typeof item === "object" && Object.values(item).some(operationSellsSomething)) return true;
+      if (item === null || typeof item !== "object") continue;
+      // Every value of the item, a step every FALLBACK_STEP_ROWS of them.
+      const keys = ownNames(item);
+      for (let i = 0; i < keys.length; i++) {
+        if (++read % FALLBACK_STEP_ROWS === 0) yield;
+        const value = item[keys[i]];
+        if (value === null || typeof value !== "object") continue;
+        if (yield* operationOversizedSteps(value, openapi)) continue;
+        if (operationSellsSomething(value)) return true;
+      }
     } catch {
       return false;
     }
@@ -5862,13 +5989,16 @@ function* openapiAllOperationRoutesSteps(openapi, originUrl) {
   if (base === null || base === undefined) return [];
   const declared = [];
   let seen = 0;
-  for (const rawPath of Object.keys(paths)) {
+  const names = ownNames(paths);
+  for (let at = 0; at < names.length; at++) {
     if (++seen % FALLBACK_STEP_ROWS === 0) yield;
-    const item = paths[rawPath];
+    const rawPath = names[at], item = paths[rawPath];
     if (item === null || typeof item !== "object") continue;
     const route = routeUnderBase(base, rawPath);
-    for (const verb of Object.keys(item)) {
-      const op = item[verb];
+    const verbs = ownNames(item);
+    for (let v = 0; v < verbs.length; v++) {
+      if (++seen % FALLBACK_STEP_ROWS === 0) yield;
+      const verb = verbs[v], op = item[verb];
       if (isOpenapiVerbKey(verb) && op !== null && typeof op === "object") declared.push({ method: verb.toUpperCase(), route });
     }
   }
@@ -5944,10 +6074,12 @@ const CONTRACT_FIELD_NAMES = ["requestContract", "responseContract"];
 // documentation link (only the seller's own operation names one).
 const REGISTRY_DROPPED_FIELDS = [...CONTRACT_FIELD_NAMES, "sellerDocsUrl"];
 // Does copying this row need the slow path: a dropped field of its own to
-// leave out, or a symbol key a spread would carry?
+// leave out, or a symbol key a spread would carry (an enumerable one; a memo
+// kept on the row by src/key-memo.js is not enumerable and is never copied)?
 function needsFieldByFieldCopy(row) {
   for (const name of REGISTRY_DROPPED_FIELDS) if (Object.hasOwn(row, name)) return true;
-  return Object.getOwnPropertySymbols(row).length > 0;
+  for (const sym of Object.getOwnPropertySymbols(row)) if (Object.prototype.propertyIsEnumerable.call(row, sym)) return true;
+  return false;
 }
 /** A fresh copy of a registry row without its contract fields, whose values
  *  are never read (a getter there does not run). The common row is copied in
@@ -6017,7 +6149,12 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
   if (!bazaarTools.length) return openapiTools.slice();
   const exact = new Map();
   const byRoute = new Map();
+  // The operation maps are built a step of rows at a time too: one pass over
+  // a 90,000-operation document held the loop for 40 to 80 ms by itself, in
+  // the walk's first step, before any registry row was merged.
+  let n = 0;
   for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
     exact.set(`${o.method} ${o.route}`, o);
     // Route alone names an operation only while it has exactly one: the
     // first is kept, a second marks the route ambiguous (null) for good.
@@ -6164,7 +6301,11 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     const row = mergeRow(bazaarTools[i]);
     if (row) merged.push(row);
   }
-  for (const o of openapiTools) if (!used.has(o)) merged.push(o);
+  n = 0;
+  for (const o of openapiTools) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (!used.has(o)) merged.push(o);
+  }
   return merged;
 }
 
@@ -7224,27 +7365,38 @@ async function enrichLiveQuotesBody(tools, originUrl, probeOrigin, { ignoreBudge
   // cap or the registration's deadline, so its quote aged for good. A due one
   // (its quote stale or missing, or a re-registration) goes with the unread rows.
   const readRank = (t) => (perRequestQuoteDue(t, ignoreBudget) ? 0 : t.quoteObservedAt ? 2 : stampIsOwn(t) ? 1 : 0);
-  const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
-  let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
-  // A caller-supplied ceiling (the re-registration's per-origin hourly
-  // allowance) can only LOWER the cap, never raise it.
-  if (maxProbes != null && Number.isFinite(Number(maxProbes))) cap = Math.min(cap, Math.max(0, Math.floor(Number(maxProbes))));
-  const rotated = [...candidates]
-    .sort((a, b) => readRank(a) - readRank(b))
-    .slice(0, Math.max(0, cap));
+  // The pick's ranking, the cap's count over the list and the copies a probe
+  // writes walk every candidate and row: one more `crawl-quote-prep` span,
+  // over a long list in a lane turn of its own (as the passes above). Run as
+  // the pick's continuation it shared the pick's last slice and named nothing
+  // (scripts/test-crawl-cycle-heap-turns.js). Each row is ranked once (the
+  // sort is stable, so the order is the one ranking per comparison gave).
+  if (betweenPasses) await betweenPasses();
+  const rotated = laneSpan("crawl-quote-prep", () => {
+    const repriceCap = Number(process.env.REPRICE_MAX_PER_CALL || "120");
+    let cap = ignoreBudget ? repriceCap : Math.min(quoteProbeCapFor(tools), liveQuoteBudget);
+    // A caller-supplied ceiling (the re-registration's per-origin hourly
+    // allowance) can only LOWER the cap, never raise it.
+    if (maxProbes != null && Number.isFinite(Number(maxProbes))) cap = Math.min(cap, Math.max(0, Math.floor(Number(maxProbes))));
+    const ranked = Array.from(candidates, (t) => ({ t, rank: readRank(t) }))
+      .sort((a, b) => a.rank - b.rank)
+      .slice(0, Math.max(0, cap))
+      .map((x) => x.t);
+    if (copyOnWrite && ranked.length) {
+      // A probe writes its row and a declared sibling on the same route.
+      const routes = new Set(ranked.map((t) => t.route));
+      const copies = new Map();
+      for (let i = 0; i < tools.length; i++) {
+        const t = tools[i];
+        if (t && typeof t === "object" && routes.has(t.route)) { const c = { ...t }; copies.set(t, c); tools[i] = c; }
+      }
+      for (let i = 0; i < ranked.length; i++) ranked[i] = copies.get(ranked[i]) || ranked[i];
+    }
+    return ranked;
+  });
   if (typeof onProbed === "function") { try { onProbed(rotated.length); } catch { /* accounting only */ } }
   if (!rotated.length) return tools;
   if (!ignoreBudget) liveQuoteBudget -= rotated.length;
-  if (copyOnWrite) {
-    // A probe writes its row and a declared sibling on the same route.
-    const routes = new Set(rotated.map((t) => t.route));
-    const copies = new Map();
-    for (let i = 0; i < tools.length; i++) {
-      const t = tools[i];
-      if (t && typeof t === "object" && routes.has(t.route)) { const c = { ...t }; copies.set(t, c); tools[i] = c; }
-    }
-    for (let i = 0; i < rotated.length; i++) rotated[i] = copies.get(rotated[i]) || rotated[i];
-  }
 
   const dropped = new Set();
   // Past the caller's deadline (a registration answering in bounded time) no
@@ -8721,15 +8873,98 @@ async function probeDocFrom(res, originUrl, path, opts, prevParsed) {
 // the origin can answer 304 (it sent a validator): then the body is kept
 // gzip-packed (`manifestBody`) and parsed again only on that 304, so the
 // derivation runs on exactly the document it ran on before.
-const gzipAsyncRaw = promisify(gzip), gunzipAsyncRaw = promisify(gunzip);
-// Each call starts in a crawl-lane turn: starting a zlib stream (its state and
-// buffers, the input copied in) runs on this thread, and every crawl whose
-// read landed in one poll phase started theirs in that one iteration.
-const gunzipAsync = async (buf) => { await crawlLaneTurn(); return gunzipAsyncRaw(buf); };
+// A packed text (a kept manifest body, an OpenAPI seller's kept rows) read
+// back for a 304, across crawl-lane turns. Each call starts in a crawl-lane
+// turn: starting a zlib stream (its state and buffers) runs on this thread,
+// and every crawl whose read landed in one poll phase would start theirs in
+// that one iteration. The inflate runs in the zlib pool a chunk at a time,
+// each chunk is decoded in a lane turn of its own (the
+// decoder holds a character cut between chunks until the next one), and the
+// texts are joined in one more. gunzip then toString decoded the whole text in
+// one call after one more call joined the output: 55-70 ms of one turn, named
+// by no span, for a seller's kept rows on a 1.5 GB heap
+// (scripts/test-crawl-cycle-heap-turns.js, "crawl cycle 2"). The text is the
+// one toString("utf8") of the whole output gives.
+const UNPACK_CHUNK_BYTES = 256 * 1024;
+async function gunzipTextLaned(buf) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-unpack", () => { const s = createGunzip({ chunkSize: UNPACK_CHUNK_BYTES }); s.end(buf); return s; });
+  const decoder = new StringDecoder("utf8");
+  const texts = [];
+  for await (const chunk of z) {
+    await crawlLaneTurn();
+    texts.push(laneSpan("crawl-unpack", () => decoder.write(chunk)));
+  }
+  await crawlLaneTurn();
+  return laneSpan("crawl-unpack", () => { texts.push(decoder.end()); return texts.join(""); });
+}
+/** Test hook: a packed text read back as the crawl reads it. */
+export function _gunzipTextLanedForTest(buf) { return gunzipTextLaned(buf); }
+// Packing runs the same way. One gzip call took the whole text as one buffer
+// (a manifest body encoded whole, an OpenAPI seller's rows joined whole), its
+// output 16 KB pieces joined at the end: each a large or frequent allocation
+// outside the heap, made in a turn of its own (zlib's continuation, named by
+// no span), and on a heap of gigabytes such allocations are where V8 does its
+// marking work. Here the input is written a piece of at most
+// PACK_PIECE_BYTES per lane turn, the deflate runs in the zlib pool with an
+// output chunk of PACK_CHUNK_BYTES, and only the compressed output is joined.
+// The bytes are the ones one gzip call over the whole input gives (deflate's
+// output does not depend on how its input arrives).
+const PACK_PIECE_BYTES = 256 * 1024;
+const PACK_CHUNK_BYTES = 64 * 1024;
+async function gzipLaned(pieces) {
+  await crawlLaneTurn();
+  const z = laneSpan("crawl-pack", () => createGzip({ chunkSize: PACK_CHUNK_BYTES }));
+  const out = [];
+  let failed = null;
+  const drained = (async () => { try { for await (const c of z) out.push(c); } catch (e) { failed = e; } })();
+  try {
+    let batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return;
+      const list = batch; batch = []; size = 0;
+      await crawlLaneTurn();
+      if (failed) throw failed;
+      const more = laneSpan("crawl-pack", () => { let ok = true; for (const b of list) ok = z.write(b); return ok; });
+      if (!more && !failed) await new Promise((r) => { const on = () => { z.off("drain", on); z.off("error", on); z.off("close", on); r(); }; z.on("drain", on); z.on("error", on); z.on("close", on); });
+    };
+    for (const piece of pieces) {
+      batch.push(piece); size += piece.length;
+      if (size >= PACK_PIECE_BYTES) await flush();
+    }
+    await flush();
+    await crawlLaneTurn();
+    if (failed) throw failed;
+    laneSpan("crawl-pack", () => z.end());
+  } catch (e) {
+    z.destroy();
+    await drained;
+    throw e;
+  }
+  await drained;
+  if (failed) throw failed;
+  await crawlLaneTurn();
+  return laneSpan("crawl-pack", () => Buffer.concat(out));
+}
+/** A text as UTF-8 pieces of at most PACK_PIECE_BYTES, each encoded on its
+ *  own when it is written: a cut never falls inside a surrogate pair, so the
+ *  pieces joined are Buffer.from(text, "utf8"). */
+function* textPieces(text) {
+  const step = Math.max(1, Math.floor(PACK_PIECE_BYTES / 3));
+  for (let i = 0; i < text.length;) {
+    let j = Math.min(text.length, i + step);
+    if (j < text.length) { const c = text.charCodeAt(j - 1); if (c >= 0xd800 && c <= 0xdbff) j--; }
+    yield Buffer.from(text.slice(i, j), "utf8");
+    i = j;
+  }
+}
+/** Test hook: pieces packed as the crawl packs them. */
+export function _gzipLanedForTest(pieces) { return gzipLaned(pieces); }
+/** Test hook: a text packed as a kept manifest body is. */
+export function _packTextForTest(text) { return gzipLaned(textPieces(text)); }
 async function packManifestBody(body) {
   if (typeof body !== "string" || !body) return null;
-  await crawlLaneTurn();
-  try { return await gzipAsyncRaw(Buffer.from(body, "utf8")); } catch { return null; }
+  try { return await gzipLaned(textPieces(body)); } catch { return null; }
 }
 // The same for an OpenAPI seller's derived rows: the next crawl needs them
 // only when /openapi.json answers 304, so between crawls they are one packed
@@ -8740,7 +8975,7 @@ async function packOpenapiRows(tools, routes, originUrl = null) {
   // rows are not stringified back to back in one loop iteration,
   // and a long list is serialised a step of rows per lane slice: the bytes are
   // the ones JSON.stringify({ tools, routes }) gives (packedRowsSteps).
-  try { return await gzipAsyncRaw(Buffer.concat(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : [])))); } catch { return null; }
+  try { return await gzipLaned(await crawlWalkLaned("pack-rows", { origin: originUrl, doc: `${tools.length}-rows` }, packedRowsSteps(tools, Array.isArray(routes) ? routes : []))); } catch { return null; }
 }
 /** JSON.stringify({ tools, routes }) as UTF-8 buffers, a yield every
  *  PACK_STEP_ROWS rows: each element is serialised as JSON.stringify
@@ -8771,7 +9006,7 @@ async function previousOpenapiRows(prev, originUrl = null) {
   if (Array.isArray(prev?.openapiTools)) return { tools: prev.openapiTools, routes: prev.openapiRoutes || [] };
   if (!Buffer.isBuffer(prev?.openapiPacked)) return null;
   try {
-    const { tools, routes } = await parseInCrawlLane((await gunzipAsync(prev.openapiPacked)).toString("utf8"), { origin: originUrl, doc: "kept-openapi-rows" });
+    const { tools, routes } = await parseInCrawlLane(await gunzipTextLaned(prev.openapiPacked), { origin: originUrl, doc: "kept-openapi-rows" });
     return Array.isArray(tools) ? { tools, routes: Array.isArray(routes) ? routes : [] } : null;
   } catch (e) { if (e?.keptPrevious) throw e; return null; }
 }
@@ -8782,7 +9017,7 @@ async function previousManifestDoc(prev, originUrl = null) {
   const m = prev?.manifest;
   if (m && typeof m === "object" && !m.slimmed) return m;
   if (Buffer.isBuffer(prev?.manifestBody)) {
-    try { return await parseInCrawlLane((await gunzipAsync(prev.manifestBody)).toString("utf8"), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
+    try { return await parseInCrawlLane(await gunzipTextLaned(prev.manifestBody), { origin: originUrl, doc: "kept-manifest" }); } catch (e) { if (e?.keptPrevious) throw e; return null; }
   }
   return null;
 }
@@ -8856,13 +9091,13 @@ function oncePerCrawl() {
 // listing, an unscheduled read (a registration), an entry stored by anything
 // but such a derivation, or probes that changed a row are derived in full.
 // Keyed by the entry object, so any other store of the origin ends it.
-const derivedFrom = new WeakMap(); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
-const crawlDerivations = { derived: 0, reused: 0, parses: 0 };
+const derivedFrom = keyMemo("derivedFrom"); // entry -> { manifestHash, openapiKey, registryHash, x402Listed, hintMs, examples, reusable }
+const crawlDerivations = { derived: 0, reused: 0, parses: 0, operationsTooLarge: 0 };
 /** Counts of document derivations run and passed over, and document parses. */
 export function crawlDerivationStats() { return { ...crawlDerivations }; }
 // The registry rows' hash, per list object (a registry pass swaps in new
 // lists, so a list is hashed once per pass at most).
-const registryRowsHashes = new WeakMap();
+const registryRowsHashes = keyMemo("registryRowsHashes");
 function* registryRowsHashSteps(rows) {
   const h = createHash("sha256");
   for (let i = 0; i < rows.length; i++) {
@@ -9051,7 +9286,9 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples: probeExampleMemo.get(originUrl, "openapi") });
   await crawlLaneTurn();
   const listBase = freshListBase(prev); // the stored list is not capped (reusableFallback)
-  cache.set(originUrl, {
+  // The store is a named span, as the manifest path's is (the cap, the
+  // cleaning and the kept-row check walk every row).
+  laneSpan("crawl-store", () => cache.set(originUrl, {
     ...listBase,
     readIncomplete: undefined,
     holdFromAt: undefined,
@@ -9067,7 +9304,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
     history: rollHistory(prev, !registryOnly),
     originResponded: !registryOnly,
     paywall,
-  });
+  }));
   const stored = cache.get(originUrl);
   if (stored) derivedFrom.set(stored, { ...reuse, reusable: !changed });
   return { done: true };
@@ -9249,7 +9486,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // probes only: a local Map, never on a row or the cache entry, dropped when
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
-    const manifestRows = await manifestPass(() => normaliseManifestTools(manifest, originUrl, { examples: probeExamples }));
+    const manifestRows = await crawlManifestRows(manifest, originUrl, { examples: probeExamples }, manifestPass);
     // Which routes the seller's own manifest names, never written by the
     // passes below: each manifest row's route, taken before the merge. Every
     // reader of this list reads `route` alone, so a second whole reading of the
@@ -9314,7 +9551,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
     // The store (the cap, the cleaning, the route index's queue) in a lane
     // turn of its own, like the passes above.
-    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? Object.keys(openapi.paths || {}).length : 0));
+    const openapiPathCount = await manifestPass(() => (openapiTools && openapi ? ownNames(openapi.paths || {}).length : 0));
     await crawlLaneTurn();
     laneSpan(passSpan, () => cache.set(originUrl, {
       // Derivation is done: the entry keeps the slim keys its readers use,
@@ -9646,16 +9883,16 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       // Registry rows alone, and a read of ours did not complete: no verdict.
       if (!openapiTools.length && holdOnOurs()) return;
       const paywall = await paywallForCrawl(prev, tools, { origin: originUrl, redirectedTo: prev?.redirectedTo ?? null, force: forcePaywall, pastDeadline, gated: scheduled, probeExamples });
-      // The store in a crawl-lane turn of its own (see the manifest path).
+      // The store in a crawl-lane turn of its own, a named span (see the manifest path).
       await crawlLaneTurn();
-      cache.set(originUrl, {
+      laneSpan("crawl-store", () => cache.set(originUrl, {
         // A fresh tool list: the total is read from it, not the old entry
         // (a seller that shrank from 77,000 tools to 6,000 reads 6,000).
         ...freshListBase(prev),
         readIncomplete: undefined,
         holdFromAt: undefined,
         manifest,
-        openapiSummary: openapi ? { paths: Object.keys(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
+        openapiSummary: openapi ? { paths: ownNames(openapi.paths || {}).length } : prev?.openapiSummary ?? null,
         tools,
         // A listing cut before the passes carries the count it listed; the
         // cap in IndexCache.set keeps such an entry as it is (and reads the
@@ -9700,7 +9937,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         // "healthy". A crawl completing is not a seller answering.
         originResponded: openapiTools.length > 0,
         paywall,
-      });
+      }));
       if (openapiTools.length) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "fallback", path: openapiPath, openapiKey: fallbackOpenapiKey, agentsKey, docKey: openapiPath === "/agents.json" ? agentsKey : openapiPath === "/llms.txt" ? llmsKey : fallbackOpenapiKey, registryHash: fallbackRegistryHash, examples: { openapi: (probeExamples?.size || 0) > 0 } });
       else if (!openapi && !oursFailed) await noteFallbackDerivation(originUrl, fallbackBase, { kind: "registry", path: null, openapiKey: "none", docKey: "registry", registryHash: fallbackRegistryHash, examples: { openapi: false } });
       return;
@@ -9804,11 +10041,13 @@ function isRoutable(entry) {
 // CPU profile put 8 s of the first 75 s in exactServiceKey() alone - a
 // JSON.stringify of every tool of every seller, per query, on a free public
 // surface (/api/route measured 1.1 s cold on prod). Cache entries are
-// replaced, never mutated, when a seller is re-crawled, so a WeakMap keyed by
-// the entry object is exact with no invalidation: a fresh entry is a fresh
-// key, and a dropped entry's memo goes with it.
-const slugSetMemo = new WeakMap();
-const serviceKeyMemo = new WeakMap();
+// replaced, never mutated, when a seller is re-crawled, so a memo kept on the
+// entry object is exact with no invalidation: a fresh entry is a fresh key,
+// and a dropped entry's memo goes with it. Kept on the entry itself
+// (src/key-memo.js), never in a WeakMap: an ephemeron per entry and per row
+// is settled inside the full collection's pause.
+const slugSetMemo = keyMemo("slugSetMemo");
+const serviceKeyMemo = keyMemo("serviceKeyMemo");
 // [network, addresses] pairs for the service key: networks in locale order,
 // each network's addresses as lower-case text in plain sort order.
 const byLocale = (a, b) => a.localeCompare(b);
@@ -10009,7 +10248,7 @@ function* stableSortSteps(arr, cmp) {
 }
 // Prime one entry's key before `until`: true once it is memoized, false when
 // time ran out (the build resumes on the next call).
-const serviceKeyBuilds = new WeakMap(); // entry -> its key build in progress
+const serviceKeyBuilds = keyMemo("serviceKeyBuilds"); // entry -> its key build in progress
 function primeServiceKey(v, until = Infinity, origin = null) {
   if (!v || typeof v !== "object" || serviceKeyMemo.has(v)) return true;
   let gen = serviceKeyBuilds.get(v);
@@ -10248,14 +10487,14 @@ export function listingEnvelope(served, sellerName = null) {
 export { servedSellerName };
 
 // Serve-time screens run once per stored object, not once per request. The
-// result is kept in a WeakMap keyed on the object the text was read from (a
+// result is kept on the object the text was read from (src/key-memo.js; a
 // crawled tool row, a cache entry, a snapshot row), so it is released with
 // that object when the cache or snapshot replaces it. The inputs ride with
 // the result and are compared by identity on every read (array inputs element
 // by element), so a row edited in place is screened again, never served stale.
 // Each object holds one result per named slot, so two callers that read the
 // same object with different inputs never evict each other.
-const serveScreenMemo = new WeakMap();
+const serveScreenMemo = keyMemo("serveScreenMemo");
 let serveScreenRuns = 0;
 const sameServeInput = (a, b) => {
   if (a === b) return true;
@@ -10298,8 +10537,10 @@ export function _serveScreenRunsForTest() { return serveScreenRuns; }
 /** `screenListingForServe` for one crawled tool row, memoized on the row. The
  *  directory build calls this for every row, so its inputs are compared field
  *  by field with no allocation on a hit (same rule as memoServeScreen). The
- *  visible category is the one we assign (classifyEcosystemCategory). */
-const toolScreenMemo = new WeakMap();
+ *  visible category is the one we assign (classifyEcosystemCategory). Kept
+ *  on the row (src/key-memo.js): a WeakMap entry per row was an ephemeron
+ *  the full collection's pause had to settle. */
+const toolScreenMemo = keyMemo("toolScreen");
 function screenToolForServe(t, category, fallbackName) {
   if (!t || typeof t !== "object") return memoServeScreen(null, "listing", [], () => screenListingForServe({}, { fallbackName }));
   const name = t.name, description = t.description, tags = t.tags, slug = t.slug ?? null, route = t.route ?? null, method = t.method ?? null;
@@ -10319,7 +10560,7 @@ function screenToolForServe(t, category, fallbackName) {
  *  carries only its descriptive sentences. Null for our own rows, a flagged
  *  listing or a row the cache no longer holds. One Map per tool list, built
  *  once, so a lookup is a key read. */
-const routeToolsMemo = new WeakMap();
+const routeToolsMemo = keyMemo("routeToolsMemo");
 setFullDescriptionResolver((row) => listedDescriptionFor(row));
 export function listedDescriptionFor(row) {
   if (!row || typeof row !== "object" || row.ours === true || typeof row.seller !== "string" || typeof row.route !== "string") return null;
@@ -10523,7 +10764,6 @@ async function runCrawl() {
   if (crawlInFlight) return; // overlapping runs would just rate-limit each other
   crawlInFlight = true;
   try {
-    const seeds = seedList();
     liveQuoteBudget = LIVE_QUOTE_PROBES_PER_CYCLE;   // fresh allowance each cycle
     paywallRecheckBudget = PAYWALL_RECHECKS_PER_CYCLE; // expired failed paywall verdicts, per cycle
     paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE; // sellers below the paywall minimum, per cycle
@@ -10536,8 +10776,6 @@ async function runCrawl() {
     // Advanced through the store first (see advanceCrawlCycle), so the number
     // this cycle runs under is one past the last cycle any container ran.
     const cycle = await advanceCrawlCycle();
-    const start = seeds.length ? (cycle - 1) % seeds.length : 0;
-    const ordered = seeds.length ? [...seeds.slice(start), ...seeds.slice(0, start)] : seeds;
     // Politeness is per OPERATOR, not per origin. We key everything on origin, so
     // an operator running 20 hosts was 20 unrelated crawl targets and felt 20x
     // the load of a one-host seller for no reason of their own. Reported
@@ -10555,10 +10793,23 @@ async function runCrawl() {
     // operator's places this cycle; a read made since the request ends it.
     const rechecks = await recheckWantedFor();
     const prefer = rechecks.size ? (o) => rechecks.has(o) && !((Number(cache.get(o)?.fetchedAt) || 0) >= rechecks.get(o)) : null;
-    const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer });
-    // A slow origin left out while it waits its slow cycle is a turn we put
-    // off: the hold of its last good listing counts from here (turnNotReadAt).
-    if (SLOW_ORIGINS.size) { const dueSet = new Set(due); for (const o of ordered) if (!dueSet.has(o) && sellerLoad.slowWaiting(o, "x402")) noteTurnNotRead(o); }
+    // The cycle's plan walks every seed in one turn (the seed list, the
+    // rotation, the operator cap, the good reads, the prefetch's start): one
+    // span, `crawl-cycle-plan`, so a stall there names it.
+    const { due, prevGood, prefetched } = laneSpan("crawl-cycle-plan", () => {
+      const seeds = seedList();
+      const start = seeds.length ? (cycle - 1) % seeds.length : 0;
+      const ordered = seeds.length ? [...seeds.slice(start), ...seeds.slice(0, start)] : seeds;
+      const due = originsDueThisCycle(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPERATOR, { prefer });
+      // A slow origin left out while it waits its slow cycle is a turn we put
+      // off: the hold of its last good listing counts from here (turnNotReadAt).
+      if (SLOW_ORIGINS.size) { const dueSet = new Set(due); for (const o of ordered) if (!dueSet.has(o) && sellerLoad.slowWaiting(o, "x402")) noteTurnNotRead(o); }
+      // Which origins' last read was a good one, before this cycle reads any.
+      const prevGood = new Set(due.filter((o) => entryReadGood(cache.get(o))));
+      // What other containers recorded for these origins, read in one batch
+      // before any is decided (bounded: a slow store costs the cycle its wait).
+      return { due, prevGood, prefetched: sellerLoad.prefetch(due) };
+    });
     crawlCycleTally = { done: 0, ours: 0, read: 0 };
     cycleOperators = new Map(); cycleOursOperators = 0; cycleControl = null;
     // Each origin's load controls (src/seller-load.js) decide whether it is
@@ -10566,11 +10817,7 @@ async function runCrawl() {
     // budget, or backed off because its documents have not changed. A skipped
     // origin keeps its entry exactly as it is and casts no vote below.
     const skipped = new Map();
-    // Which origins' last read was a good one, before this cycle reads any.
-    const prevGood = new Set(due.filter((o) => entryReadGood(cache.get(o))));
-    // What other containers recorded for these origins, read in one batch
-    // before any is decided (bounded: a slow store costs the cycle its wait).
-    await sellerLoad.prefetch(due);
+    await prefetched;
     const oursByOrigin = new Map();
     const takeTurn = async (origin) => {
       const outcome = { ours: false };
@@ -10580,10 +10827,10 @@ async function runCrawl() {
     // Origins that share one landing host's allowance are read one after
     // another, least recently read first (landingTurns): the rotation above
     // alone handed each day's allowance to the same few of them.
-    const turns = landingTurns(due, {
+    const turns = laneSpan("crawl-cycle-plan", () => landingTurns(due, {
       landingOf: (o) => landingHeldOn.get(o) || cache.get(o)?.redirectedTo || null,
       readAt: (o) => cache.get(o)?.fetchedAt,
-    });
+    }));
     // A shared turn ends inside the cycle (groupTurnGoesOn): the members it
     // does not reach wait for the next cycle, entries as they were and no
     // vote cast, and being least recently read they go first then.
@@ -11049,41 +11296,57 @@ function sliceClock(ms = PERSIST_SLICE_MS) {
     start = performance.now();
   };
 }
-// head + lines.join(sep) + tail, written to `path` in pieces of about
+// head + lines.join(sep) + tail, written to `path` in pieces of at most
 // WRITE_PIECE_CHARS with an await between them: the one join of a 280 MB cache
 // and its encoding held the loop 1.2-1.5 s per file here. A line longer than
 // a piece (one seller's row can pass 80 MB) is cut too, never inside a
 // surrogate pair, so the bytes are the ones the single write produced.
-const WRITE_PIECE_CHARS = 4 * 1048576;
+// Each piece is encoded straight into one buffer the write owns (every text
+// at its offset, no string joined), and that buffer is written and reused.
+// A new buffer per piece (Buffer.from of the piece) was a fresh external
+// allocation of megabytes each time, and on a heap of gigabytes V8 pays for
+// external memory reported while a full collection marks with marking work
+// on this thread inside the allocating call, which no gc entry reports: one
+// piece's encode held the loop 250-775 ms in the save of an unchanged index
+// on a 1.5 GB heap (scripts/test-crawl-cycle-heap-turns.js). The buffer holds
+// 3 bytes per UTF-16 code unit, the most UTF-8 takes for one (a pair takes
+// 4 for two), so a piece always fits.
+const WRITE_PIECE_CHARS = 1048576;
 let writePieces = 0; // pieces written, for the step pin
-/** Test hooks: pieces the cache writes have taken, and the writer itself. */
+/** Test hooks: pieces the cache writes have taken, the piece length, and the writer itself. */
 export function _cacheWritePiecesForTest() { return writePieces; }
+export const _WRITE_PIECE_CHARS_FOR_TEST = WRITE_PIECE_CHARS;
 export function _writeJoinedInPiecesForTest(...a) { return writeJoinedInPieces(...a); }
 async function writeJoinedInPieces(path, head, lines, sep, tail) {
   const { open } = await import("node:fs/promises");
   const fh = await open(path, "w");
   try {
-    const put = async (s) => {
+    const out = Buffer.allocUnsafeSlow(3 * WRITE_PIECE_CHARS);
+    let chars = 0, bytes = 0; // the piece being filled: UTF-16 units taken, bytes encoded
+    const add = (s) => { if (s.length) { bytes += out.write(s, bytes, "utf8"); chars += s.length; } };
+    const put = async () => {
       writePieces++;
-      const b = Buffer.from(s, "utf8");
-      for (let off = 0; off < b.length;) off += (await fh.write(b, off, b.length - off)).bytesWritten;
+      for (let off = 0; off < bytes;) off += (await fh.write(out, off, bytes - off)).bytesWritten;
+      chars = bytes = 0;
     };
-    let buf = head;
-    for (let i = 0; i < lines.length; i++) {
-      let line = i ? sep + lines[i] : lines[i];
-      while (buf.length + line.length > WRITE_PIECE_CHARS) {
-        let cut = WRITE_PIECE_CHARS - buf.length;
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        const c = line.charCodeAt(cut - 1);
+    // `s` is added whole, or cut at the piece's end (never inside a pair).
+    const take = async (s) => {
+      while (chars + s.length > WRITE_PIECE_CHARS) {
+        let cut = WRITE_PIECE_CHARS - chars;
+        const c = cut > 0 ? s.charCodeAt(cut - 1) : 0;
         if (c >= 0xd800 && c <= 0xdbff) cut--; // keep a pair whole
-        if (cut <= 0) { await put(buf); buf = ""; continue; }
-        await put(buf + line.slice(0, cut));
-        buf = "";
-        line = line.slice(cut);
+        if (cut > 0) { add(s.slice(0, cut)); s = s.slice(cut); }
+        await put();
       }
-      buf += line;
+      add(s);
+    };
+    await take(head);
+    for (let i = 0; i < lines.length; i++) {
+      if (i) await take(sep);
+      await take(String(lines[i]));
     }
-    await put(buf + tail);
+    await take(tail);
+    await put();
   } finally { await fh.close(); }
 }
 /** persistedEntries, projected across turns: the origins are taken in one
@@ -11443,6 +11706,20 @@ async function writeIndexStamps(stamps) {
   }
   return true;
 }
+// The cache files this process last wrote: their paths, the sum of their
+// lines (persistIndexCacheAsync) and each file's size and modification time.
+// A save whose lines sum the same, while both files are still as written,
+// writes neither.
+let filesWritten = null;
+let filesSkipped = 0;
+/** Test hook: saves that found the cache files current and wrote nothing. */
+export function _cacheFilesSkippedForTest() { return filesSkipped; }
+// A file as this process left it: its size and modification time.
+function fileMark(path) { try { const st = statSync(path); return `${st.size}:${st.mtimeMs}`; } catch { return null; } }
+function filesCurrent(file, ndFile, digest) {
+  const w = filesWritten;
+  return Boolean(w && digest && w.file === file && w.ndFile === ndFile && w.digest === digest && w.ndMark !== null && fileMark(ndFile) === w.ndMark && w.jsonMark !== null && fileMark(file) === w.jsonMark);
+}
 // How long a persist waits for a running decide export to end before it
 // goes on beside it (src/heavy-turns.js).
 const PERSIST_HEAVY_WAIT_MS = 5 * 60_000;
@@ -11484,6 +11761,11 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // carries the hash of the row it has and no line.
     const hashes = new Array(entries.length);
     const tick = sliceClock();
+    // The files' content, summed as the lines are built (a long line by the
+    // hash its pieces already gave): a save whose lines are the ones the files
+    // already hold writes neither file (filesCurrent below).
+    const writesFiles = !stateDbEnabled() || existsSync(dirname(ndFile));
+    const fileSum = writesFiles ? createHash("sha1").update(`${entries.length}\n`) : null;
     let built = 0, bytes = 0;
     for (let i = 0; i < entries.length; i++) {
       const [origin, e] = entries[i];
@@ -11492,10 +11774,15 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
         const pieces = await linePieces(origin, e, tick);
         hashes[i] = await hashPieces(pieces, tick);
         lines[i] = pieces.join("");
-      } else lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update(`h${hashes[i]}\n`);
+      } else {
+        lines[i] = JSON.stringify(entries[i]);
+        fileSum?.update("l").update(lines[i]).update("\n");
+      }
       built++; bytes += lines[i].length + 1;
       await tick();
     }
+    const fileDigest = fileSum ? fileSum.digest("base64") : null;
     const ms = Math.round(performance.now() - t0);
     stampStats.lastRebuiltBytes = bytes;
     // Always say how big it is, and which origins carry it: the file was 91 MB
@@ -11511,12 +11798,21 @@ export async function persistIndexCacheAsync(file = INDEX_CACHE_FILE) {
     // never leave a half file for the next boot to read.
     const header = JSON.stringify({ savedAt, format: "ndjson-v1", origins: entries.length });
     const writeFiles = async () => {
+      // Unchanged since this process wrote them (the same lines, each file
+      // still the size and modification time it was left with): nothing is
+      // written, and the files keep the savedAt of the save that wrote them.
+      if (filesCurrent(file, ndFile, fileDigest)) { filesSkipped++; return; }
+      filesWritten = null;
       await writeJoinedInPieces(`${ndFile}.tmp`, header + "\n", lines, "\n", "\n");
       await rename(`${ndFile}.tmp`, ndFile);
       // The legacy single-JSON file stays current too, for the sync loader and
       // for anything that copies it (backups exclude cache files anyway). Built
       // from the same lines: byte-identical to JSON.stringify({ savedAt, entries }).
-      await writeJoinedInPieces(file, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      // Written beside it and renamed over it, as the NDJSON file is, so a
+      // reader (a boot, a copy) never meets a half-written file.
+      await writeJoinedInPieces(`${file}.tmp`, `{"savedAt":${savedAt},"entries":[`, lines, ",", "]}");
+      await rename(`${file}.tmp`, file);
+      filesWritten = { file, ndFile, digest: fileDigest, ndMark: fileMark(ndFile), jsonMark: fileMark(file) };
     };
     if (stateDbEnabled()) {
       // The state database holds the cache (one row per origin); the files are
@@ -12345,6 +12641,7 @@ export function persistIndexCache(file = INDEX_CACHE_FILE) {
     if (cache.size === 0) return false; // never overwrite a good file with nothing
     const out = persistedEntries();
     if (!out.length) return false;
+    if (filesWritten?.file === file) filesWritten = null; // the async save's file is no longer the one it wrote
     writeFileSync(file, JSON.stringify({ savedAt: Date.now(), entries: out }));
     return true;
   } catch { return false; }
@@ -12724,7 +13021,7 @@ const MAX_TOOLS_PER_SELLER_PER_CATEGORY = 50;
 // One crawl entry's tool count per category. Classifying is the expensive part
 // (every tool's text against every rule), and an entry's tools change only when
 // the crawler replaces the entry object, so the counts are kept per object.
-const entryCategories = new WeakMap();
+const entryCategories = keyMemo("entryCategories");
 function entryCategoryCounts(v) {
   let perCat = entryCategories.get(v);
   if (perCat) return perCat;
@@ -13044,7 +13341,7 @@ export function _resetSellerLookupForTest() { sellerLookupIdx = null; }
 // the crawler replaces an entry object rather than editing it, so the row is
 // kept per entry: a rebuild projects only the sellers re-crawled since the
 // last one (the projection walks every tool's payTo).
-const routableRowByEntry = new WeakMap(); // entry -> { origin, row }
+const routableRowByEntry = keyMemo("routableRowByEntry"); // entry -> { origin, row }
 let routableRowBuilds = 0;
 /** How many seller summary rows have been projected (a rebuild over unchanged entries projects none). */
 export function _routableRowBuildsForTest() { return routableRowBuilds; }
@@ -13252,11 +13549,173 @@ export function sellerDetail(originOrHost) {
   }
   return null;
 }
+/** The ?seller= detail of one seller with only the rows `from` to `to` (inside
+ *  SELLER_TOOLS_CAP); `only` answers those rows alone, without the seller-wide
+ *  fields. The seller's-eye check (src/seller-eye.js) reads a record this way,
+ *  a part per turn; every row is the one sellerDetail serves. */
+export function sellerDetailRange(originOrHost, from, to, { only = false } = {}) {
+  const key = findSellerKey(originOrHost);
+  const v = key ? cache.get(key) : null;
+  return v ? sellerDetailOf(key, v, { from, to, only }) : null;
+}
+/** The origins the index holds, for the seller's-eye check's pass. */
+export function sellerEyeOrigins() { return [...cache.keys()]; }
+/** The shared background turn's bound (bgSliceUntil), for a pass outside this
+ *  module that takes its slices from the same turn (src/seller-eye.js). */
+export function backgroundSliceUntil() { return bgSliceUntil(); }
+/** One document row as the seller's-eye check compares it: what the seller's
+ *  own document says of a route, nothing else. */
+function sellerEyeRow(t, origin, source) {
+  return {
+    method: typeof t?.method === "string" && t.method ? t.method.toUpperCase() : null,
+    route: typeof t?.route === "string" ? t.route : null,
+    micro: priceToMicroUsd(t?.price) ?? null,
+    perRequest: t?.pricing === PRICING_PER_REQUEST,
+    paidFalse: t?.paid === false,
+    networks: servedNetworks(t?.networks),
+    docsUrl: t?.sellerDocsUrl !== undefined ? (sellerDocsUrlFor(t.sellerDocsUrl, origin) || null) : null,
+    source,
+  };
+}
+/** A stored row as the seller's-eye check reads it: its price and whether a
+ *  live 402 of the seller set it, its networks and Base payee, and its text. */
+function sellerEyeStoredRow(t) {
+  return {
+    method: typeof t?.method === "string" ? t.method.toUpperCase() : null,
+    route: typeof t?.route === "string" ? t.route : null,
+    micro: priceToMicroUsd(t?.price) ?? null,
+    live: t?.quoteSource === "live-402",
+    networks: servedNetworks(t?.networks),
+    payToBase: typeof t?.payToByNetwork?.[BASE_CAIP2] === "string" ? t.payToByNetwork[BASE_CAIP2] : null,
+    texts: [t?.name, t?.description].filter((x) => typeof x === "string"),
+  };
+}
+/**
+ * What the crawl already holds for one seller, as the seller's-eye check
+ * (src/seller-eye.js) compares the seller's record with it. NO request is
+ * made: the seller's manifest is read from the packed copy the entry keeps
+ * (a seller that sent a validator), the OpenAPI rows from the packed rows the
+ * crawl derived from its document (before any probe wrote into them), the
+ * published examples from the crawl's memory, and the gone and withdrawn marks
+ * from their store. The manifest's rows are derived again by the crawl's own
+ * reader, in a crawl-lane turn, with the listing policy's two document rules
+ * applied (the seller's free endpoints, the non-product paths no registry row
+ * vouches for). `null` when the index holds no entry.
+ */
+const SELLER_EYE_STEP_ROWS = 1000;
+export async function sellerEyeEvidence(origin) {
+  const v = cache.get(origin);
+  if (!v || typeof v !== "object") return null;
+  // Long lists are read a step of rows per crawl-lane turn.
+  const mapLaned = async (list, fn) => {
+    const out = new Array(list.length);
+    for (let i = 0; i < list.length; i++) {
+      if (i % SELLER_EYE_STEP_ROWS === 0) await crawlLaneTurn();
+      out[i] = fn(list[i]);
+    }
+    return out;
+  };
+  let manifest = null;
+  try { manifest = await previousManifestDoc(v, origin); } catch { manifest = null; }
+  let manifestRows = null, manifestComplete = false;
+  if (manifest && typeof manifest === "object" && !Array.isArray(manifest) && !manifest.synthesized) {
+    await crawlLaneTurn();
+    try {
+      // A long catalogue is read in lane slices (crawlManifestRows); the passes after it take the turn its last slice ends in.
+      const read = await crawlManifestRows(manifest, origin, {}, (fn) => fn());
+      const registryRoutes = (bazaarToolsByOrigin.get(origin) || []).map((t) => t?.route);
+      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(read, manifest), registryRoutes);
+      manifestComplete = manifestReadComplete(manifest);
+    } catch { manifestRows = null; }
+  }
+  if (manifestRows) manifestRows = await mapLaned(manifestRows, (t) => sellerEyeRow(t, origin, "manifest"));
+  let openapi = null;
+  if (v.openapiSummary || Array.isArray(v.openapiTools) || Buffer.isBuffer(v.openapiPacked)) {
+    try { openapi = await previousOpenapiRows(v, origin); } catch { openapi = null; }
+  }
+  const openapiRows = openapi ? await mapLaned(openapi.tools, (t) => sellerEyeRow(t, origin, "openapi")) : null;
+  const examples = probeExampleMemo.merged(origin);
+  const stored = await mapLaned(Array.isArray(v.tools) ? v.tools : [], sellerEyeStoredRow);
+  return {
+    manifestRows,
+    manifestComplete,
+    openapiRows,
+    openapiRoutes: openapi ? openapi.routes.map((r) => (typeof r === "string" ? r : r?.route)).filter((r) => typeof r === "string") : null,
+    // Whether every document that may declare this seller's routes is held:
+    // its manifest (the discovery path), and its OpenAPI when it has one.
+    documentsHeld: manifestRows !== null && v.discoveryPath === WELL_KNOWN_PATH && (!v.openapiSummary || openapiRows !== null),
+    redirected: Boolean(v.redirectedTo),
+    stored,
+    paywall: v.paywall || null,
+    hasExample: (method, route) => probeExampleFor(examples, method, route) != null,
+    leaves: (method, route, declared = true) => rowDropped(origin, { method, route, declared }, Date.now()),
+  };
+}
+/** One tool row of the ?seller= detail (sellerDetailOf), for the stored row
+ *  `t` of `origin`; `deliveryRoutes` is the origin's delivery routes, read once by the caller. */
+function detailToolRow(origin, t, deliveryRoutes) {
+  return {
+    // The seller's OWN published text, echoed back (detailRowText). Omitted until
+    // 2026-09-18, which made this view useless for the one thing a seller
+    // uses it for: checking whether the description and tags they just
+    // deployed reached our index. Measured that day - a seller deployed
+    // both on our advice, this view showed neither, and the row had
+    // carried them the whole time (a distinctive phrase from the new
+    // description ranked their route first on /api/route). We told them to
+    // improve metadata and then showed them a surface that could not
+    // confirm it landed. Nothing here is secret: it is their document.
+    ...detailRowText(t),
+    // A price is served only as a figure we parsed, as on /api/index/tools
+    // and /api/route: a stored sentence reads null here too.
+    price: servedListingPrice(t.price ?? null),
+    ...priceKnownProjection(t),
+    // The route-execute tier that covers this row's price, as the route
+    // rows carry it: the seller view turns it into the same callable-now
+    // or when-eligible affordance, so the two surfaces never disagree.
+    ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
+  ...priceConflictProjection(t),
+    ...urlTemplateProjection(t),
+    ...(t.paid !== undefined ? { paid: t.paid } : {}),
+    // What the seller's own OpenAPI guarantees on success. Omitted rather
+    // than nulled when there is nothing to report: most rows have no
+    // contract and this surface serves up to 500 of them.
+    ...responseContractProjection(t),
+    ...requestContractProjection(t),
+    // This loop's own origin, not t.seller: the row's origin is the key
+    // the observer recorded under.
+    ...deliveryProjection(origin, t.method, t.route),
+    networks: t.networks ? servedNetworks(t.networks) : undefined,
+    // A required x402 extension this route's 402 declares in a shape the
+    // router's buyer cannot fill: the row's label reads it, and the seller
+    // sees why on its own row.
+    ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
+    // Why this row is listed, so a seller can check a listing without
+    // asking us: whether their own documents declare it, where the row
+    // came from, and when it last answered us live. An undeclared row
+    // that stops answering leaves the listing (see stampDeclared).
+    ...listingBasisProjection(t),
+    // This route's price reading and the router's delivery on it (the
+    // method is stated once, in toolReputationLegend).
+    reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
+    // The seller's documentation link, checked once per stored row and
+    // origin (src/seller-docs-url.js). This record is the only surface
+    // that carries it.
+    ...storedSellerDocsField(t, origin),
+  };
+}
 /** sellerDetail's answer for the stored entry `v` of `origin` (also run, on a
  *  synthetic entry no lookup reaches, by warmSellerServeCode). */
-function sellerDetailOf(origin, v) {
+function sellerDetailOf(origin, v, rows = null) {
   // The router's delivery outcomes per route, read once for the rows below.
   const deliveryRoutes = sellerDeliveryRoutes(origin);
+  // The served rows: the first SELLER_TOOLS_CAP, or the part `rows` names
+  // ({ from, to }, inside the cap; `only` answers the rows alone, without the
+  // seller-wide fields' walks of every stored row): the seller's-eye check
+  // (src/seller-eye.js) reads a large seller's record a part per turn.
+  const from = rows ? Math.max(0, Math.floor(Number(rows.from) || 0)) : 0;
+  const to = rows ? Math.min(SELLER_TOOLS_CAP, Math.max(from, Math.floor(Number(rows.to) || 0))) : SELLER_TOOLS_CAP;
+  const detailRows = () => (v.tools || []).slice(from, to).map((t) => detailToolRow(origin, t, deliveryRoutes));
+  if (rows?.only) return { origin, tools: detailRows() };
   const detail = {
     origin,
     // Present only for a path seller, so a bare origin's detail is unchanged.
@@ -13374,54 +13833,7 @@ function sellerDetailOf(origin, v) {
     toolsReturned: Math.min((v.tools || []).length, SELLER_TOOLS_CAP),
     toolsTruncated: (v.tools || []).length > SELLER_TOOLS_CAP,
     toolsCap: SELLER_TOOLS_CAP,
-    tools: (v.tools || []).slice(0, SELLER_TOOLS_CAP).map((t) => ({
-      // The seller's OWN published text, echoed back (detailRowText). Omitted until
-      // 2026-09-18, which made this view useless for the one thing a seller
-      // uses it for: checking whether the description and tags they just
-      // deployed reached our index. Measured that day - a seller deployed
-      // both on our advice, this view showed neither, and the row had
-      // carried them the whole time (a distinctive phrase from the new
-      // description ranked their route first on /api/route). We told them to
-      // improve metadata and then showed them a surface that could not
-      // confirm it landed. Nothing here is secret: it is their document.
-      ...detailRowText(t),
-      // A price is served only as a figure we parsed, as on /api/index/tools
-      // and /api/route: a stored sentence reads null here too.
-      price: servedListingPrice(t.price ?? null),
-      ...priceKnownProjection(t),
-      // The route-execute tier that covers this row's price, as the route
-      // rows carry it: the seller view turns it into the same callable-now
-      // or when-eligible affordance, so the two surfaces never disagree.
-      ...(executeViaOf(t) ? { executeVia: executeViaOf(t) } : {}),
-    ...priceConflictProjection(t),
-      ...urlTemplateProjection(t),
-      ...(t.paid !== undefined ? { paid: t.paid } : {}),
-      // What the seller's own OpenAPI guarantees on success. Omitted rather
-      // than nulled when there is nothing to report: most rows have no
-      // contract and this surface serves up to 500 of them.
-      ...responseContractProjection(t),
-      ...requestContractProjection(t),
-      // This loop's own origin, not t.seller: the row's origin is the key
-      // the observer recorded under.
-      ...deliveryProjection(origin, t.method, t.route),
-      networks: t.networks ? servedNetworks(t.networks) : undefined,
-      // A required x402 extension this route's 402 declares in a shape the
-      // router's buyer cannot fill: the row's label reads it, and the seller
-      // sees why on its own row.
-      ...(t.unfillableExtension && typeof t.unfillableExtension === "object" ? { unfillableExtension: t.unfillableExtension } : {}),
-      // Why this row is listed, so a seller can check a listing without
-      // asking us: whether their own documents declare it, where the row
-      // came from, and when it last answered us live. An undeclared row
-      // that stops answering leaves the listing (see stampDeclared).
-      ...listingBasisProjection(t),
-      // This route's price reading and the router's delivery on it (the
-      // method is stated once, in toolReputationLegend).
-      reputation: toolReputationSummaryOf(t, { routes: deliveryRoutes, url: sellerRouteUrl(origin, t.route) }),
-      // The seller's documentation link, checked once per stored row and
-      // origin (src/seller-docs-url.js). This record is the only surface
-      // that carries it.
-      ...storedSellerDocsField(t, origin),
-    })),
+    tools: detailRows(),
   };
   if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
   if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
@@ -13910,7 +14322,7 @@ export function resolveNetworkParam(v) {
 // like the alias derivations above: entries and their tool objects are
 // replaced on re-crawl, never mutated. What was tens of thousands of spread
 // copies, regex passes and price parses per query is now a lookup.
-const remotePoolMemo = new WeakMap(); // entry -> decorated paid tools
+const remotePoolMemo = keyMemo("remotePoolMemo"); // entry -> decorated paid tools
 // Per-tool records live on the tool object under non-enumerable symbol keys
 // (never serialized, never copied by a spread) rather than in WeakMaps keyed
 // by 100k+ tools: V8 marks WeakMap entries as ephemerons, which lengthened
@@ -14088,7 +14500,7 @@ function keepUnchangedRows(prev, v) {
 // object, so a kept copy's inherited networks and domains are the values the
 // fresh copy carries. Nothing is written on the crawled rows themselves.
 const decoratedByOrigin = new Map(); // origin -> { c, pool }
-const poolCtx = new WeakMap(); // decorated pool -> the context it was decorated with (one per entry)
+const poolCtx = keyMemo("poolCtx"); // decorated pool -> the context it was decorated with (one per entry)
 function sameDecorationCtx(a, b) {
   return a.home === b.home && a.name === b.name && Object.is(a.health, b.health) && a.hasDomains === b.hasDomains
     && sameValue(a.sellerNets, b.sellerNets) && sameValue(a.sellerDomains, b.sellerDomains);
@@ -14170,20 +14582,43 @@ function decorateRow(t, c) {
 // the next call resumes). One 80,000-row seller decorated in one pass held
 // the loop 33 ms locally and 185 ms on a CI runner (2026-10-02); the index
 // slices call this so the decoration is cut into slices too.
-const decoratePartial = new WeakMap();
+const decoratePartial = keyMemo("decoratePartial");
+// Each sub-step of an entry's pool and index pass is timed under its own name
+// (timeSpan, src/active-jobs.js): a stretch of 20 ms or more is kept, so a
+// [loop-lag] line, and scripts/test-route-perf.js, name the sub-step that
+// held a turn (the fold over the seller's and the registry's rows, the
+// decoration, the postings or the service key), not only the drain.
+export const POOL_SPANS = Object.freeze({ fold: "remote-pool fold", decorate: "remote-pool decorate", post: "route-index post", serviceKey: "route-index service-key" });
+// Decorate rows from p.i until `until`: true once every row is decorated.
+function decorateRowsUntil(p, tools, until, origin) {
+  const from = p.i; // as the fold: the clock is read only after a row of this call
+  for (; p.i < tools.length; p.i++) {
+    if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return false;
+    const t = tools[p.i];
+    // paid:false = the seller's own doc says this operation is free.
+    // It lists on the marketplace, but it is never a BUY candidate:
+    // route-execute would 402-dance against an endpoint that never
+    // quotes, and "cheapest tool" rankings would fill with $0 rows.
+    if (t.paid === false) continue;
+    const pos = p.out.length;
+    p.out.push(decorateRowKept(t, p.c, p.prev ? p.prev[pos] : undefined, origin, pos));
+  }
+  return true;
+}
 function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   const memo = remotePoolMemo.get(v);
   if (memo) {
     // A pool decorated while its entry was out of the cache (or before an
     // earlier entry's) becomes the origin's last pool once it is the live one.
-    if (typeof origin === "string" && decoratedByOrigin.get(origin)?.pool !== memo && cache.get(origin) === v && poolCtx.has(memo)) decoratedByOrigin.set(origin, { c: poolCtx.get(memo), pool: memo });
+    if (typeof origin === "string" && decoratedByOrigin.get(origin)?.pool !== memo && cache.get(origin) === v && poolCtx.has(memo)) setLastPool(origin, { c: poolCtx.get(memo), pool: memo });
     return memo;
   }
   let p = decoratePartial.get(v);
   try {
     if (!p) { p = { i: 0, out: [], fold: newDecorationFold(v), c: null, prev: null }; decoratePartial.set(v, p); }
     if (!p.c) {
-      if (!foldDecorationContext(p.fold, until)) return null;
+      const fold = p.fold;
+      if (!timeSpan(POOL_SPANS.fold, () => foldDecorationContext(fold, until))) return null;
       p.c = decorationContext(v, p.fold);
       p.fold = null;
       const last = typeof origin === "string" ? decoratedByOrigin.get(origin) : null;
@@ -14192,19 +14627,7 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
         p.prev = last.pool;
       }
     }
-    const tools = v.tools || [];
-    const from = p.i; // as the fold: the clock is read only after a row of this call
-    for (; p.i < tools.length; p.i++) {
-      if ((p.i & 15) === 0 && until !== Infinity && p.i > from && performance.now() >= until) return null;
-      const t = tools[p.i];
-      // paid:false = the seller's own doc says this operation is free.
-      // It lists on the marketplace, but it is never a BUY candidate:
-      // route-execute would 402-dance against an endpoint that never
-      // quotes, and "cheapest tool" rankings would fill with $0 rows.
-      if (t.paid === false) continue;
-      const pos = p.out.length;
-      p.out.push(decorateRowKept(t, p.c, p.prev ? p.prev[pos] : undefined, origin, pos));
-    }
+    if (!timeSpan(POOL_SPANS.decorate, () => decorateRowsUntil(p, v.tools || [], until, origin))) return null;
   } catch (e) {
     // One listing whose rows cannot be read fails alone: the entry is dropped
     // whole (an empty pool, memoized like a complete one, so it is read once),
@@ -14219,8 +14642,32 @@ function decorateRemoteToolsStep(v, until = Infinity, origin = null) {
   decoratePartial.delete(v);
   remotePoolMemo.set(v, p.out);
   poolCtx.set(p.out, p.c);
-  if (typeof origin === "string" && cache.get(origin) === v) decoratedByOrigin.set(origin, { c: p.c, pool: p.out });
+  if (typeof origin === "string" && cache.get(origin) === v) setLastPool(origin, { c: p.c, pool: p.out });
   return p.out;
+}
+// An origin's last decorated pool is the one the next entry's rows are kept
+// from (decorateRowKept's `was`). Once a newer pool replaces it, a row of the
+// older pool the newer one did not keep is in no pool that can serve or move
+// it again: it waits only for a compaction to drop its postings, which reads
+// its home record and nothing else (queries skip it as the row of an entry
+// that is not live). Its statics (the scored text, names and tokens) and the
+// crawled row it was copied from are let go then, not at the compaction: on
+// production 15% of the router's rows were such rows at the compaction point,
+// each holding all of it. A query that read the cache before the replacement
+// and still scores the row reads statics built again from the row itself, the
+// same values (toolStatics).
+let staticsReleased = 0; // test counter
+function setLastPool(origin, next) {
+  const prev = decoratedByOrigin.get(origin);
+  decoratedByOrigin.set(origin, next);
+  const old = prev?.pool;
+  if (!old || old === next.pool || !old.length) return;
+  const kept = new Set(next.pool);
+  for (const t of old) {
+    if (kept.has(t) || !t || typeof t !== "object") continue;
+    if (Object.hasOwn(t, TOOL_STATICS) && t[TOOL_STATICS] !== undefined) { t[TOOL_STATICS] = undefined; staticsReleased++; }
+    if (Object.hasOwn(t, TOOL_SOURCE)) t[TOOL_SOURCE] = undefined;
+  }
 }
 const NO_ALIASES = Object.freeze([]); // shared by the 100k+ tools with none
 const NO_NAME_PARTS = Object.freeze([]); // likewise: no name with a camelCase run
@@ -14292,7 +14739,7 @@ const injectionTextsOf = (t) => rowInstructionTexts(t);
 // INDEX_INJECTION_OFFLOAD=off screens every row inline as before.
 const INJECTION_OFFLOAD_TEXT_MAX = 8000;
 const injectionOffloadOn = () => String(process.env.INDEX_INJECTION_OFFLOAD || "").trim().toLowerCase() !== "off";
-const prescreenedEntries = new WeakSet();
+const prescreenedEntries = keySet("prescreenedEntries");
 const injectionOffloadStats = { entries: 0, rowsSent: 0, seeded: 0, calls: 0, refused: 0 };
 /** Test hook: the injection offload's counts. */
 export function _injectionOffloadStatsForTest() { return { ...injectionOffloadStats }; }
@@ -14450,7 +14897,7 @@ function excludedCategoryKept(t) {
 const BROKEN_LISTINGS_MAX = 500;
 const brokenListings = new Map(); // origin -> { count, lastAt, lastMessage }
 let brokenListingsTotal = 0, brokenListingsOverflow = 0;
-const brokenEntries = new WeakSet(); // entries whose indexing threw; skipped until replaced
+const brokenEntries = keySet("brokenEntries"); // entries whose indexing threw; skipped until replaced
 // Read inside a catch, so they never throw themselves.
 const entryOriginOf = (v) => { try { const s = Array.isArray(v?.tools) ? v.tools[0]?.seller : null; return typeof s === "string" && s ? s : null; } catch { return null; } };
 // A broken row is counted under its ENTRY's origin (the cache key), never the
@@ -14626,6 +15073,9 @@ export function _routeLeavesSellerForTest(seller, route) { return routeLeavesSel
 export function _routeLeavesSellerParsedForTest(seller, route) { return routeLeavesSellerParsed(seller, route); }
 export function _computeToolStaticsForTest(t) { return computeToolStatics(t); }
 let staticsBuilt = 0; // test counter
+// toLowerCase always returns a new string; a text that is already lower case
+// (most slugs, many names) keeps the one it has, so a row holds it once.
+const lowerShared = (s) => { const l = s.toLowerCase(); return l === s ? s : l; };
 function computeToolStatics(t) {
   staticsBuilt++;
   if (toolStaticsFaultForTest && (!toolStaticsFaultMatch || toolStaticsFaultMatch(t))) throw toolStaticsFaultForTest;
@@ -14642,8 +15092,8 @@ function computeToolStatics(t) {
   // injection screen still reads the whole text.
   const scored = t.seller === LOCAL_SELLER ? `${name} ${withoutAttributions(description)} ${sellerText(t.category)} ${tags.join(" ")}`.toLowerCase() : hay;
   st = {
-    slug: slug.toLowerCase(),
-    name: name.toLowerCase(),
+    slug: lowerShared(slug),
+    name: lowerShared(name),
     hay: scored,
     // Metadata sanitization (M6, defends "Five Attacks on x402" Attack IV-E1 —
     // metadata manipulation): a single crafted external listing whose text tries
@@ -14680,7 +15130,10 @@ function computeToolStatics(t) {
     // this same module) can hand it to route-execute. The rule is about what
     // the router buys from other sellers: this host's own catalog tools, which
     // it serves under its own upstream terms, are never excluded by it.
-    excluded: t.seller !== LOCAL_SELLER && excludedCategoryKept(t) !== null,
+    // Left for its first reader (staticsExcluded) in an inline build and in a
+    // query's backlog scan (toolStaticsVerdictLater): only a row that scores
+    // asks it.
+    excluded: t.seller === LOCAL_SELLER ? false : inlineIndexing > 0 || backlogScanning > 0 ? undefined : excludedCategoryKept(t) !== null,
     // A listed route whose text, joined to its seller, is a URL on another
     // host or outside a path seller's prefix ("@other.host/x",
     // ".other.host/x"), or no URL at all: the row is never ranked, so
@@ -14691,7 +15144,7 @@ function computeToolStatics(t) {
     // Curated alternate names a tool answers to, scored exactly like the slug
     // (max over slug + aliases per term, never additive): a tool whose slug
     // does not say the words a buyer searches with is still found by them.
-    aliases: rawAliases.length ? rawAliases.map((a) => a.toLowerCase()) : NO_ALIASES,
+    aliases: rawAliases.length ? rawAliases.map(lowerShared) : NO_ALIASES,
     // The row's own NAME in slug form ("Cron next runs" -> cron-next-runs) is an
     // implicit alias: a query that covers every word of the name is an exact
     // match for the name. Applied to EVERY row, ours and the index's alike. It
@@ -14714,6 +15167,10 @@ function computeToolStatics(t) {
     nameSlug: null,
     // Index into names of a one-run camelCase name alias, or -1.
     partsOnly: -1,
+    // Set below; declared here so every statics object holds them in place.
+    names: null,
+    nameToks: null,
+    nameParts: null,
   };
   const nameRuns = caseRuns(name);
   {
@@ -14890,7 +15347,7 @@ const ROUTE_INDEX_REBUILD_STALE_SHARE = 0.15;
 const ROUTE_INDEX_TERM_CACHE_MAX = 4096;
 const routeIdx = {
   postings: new Map(), // token -> PostingList of row ids (decorated remote pool objects, through rowIds.table)
-  indexed: new WeakSet(), // entries whose pool is in `postings`
+  indexed: keySet("routeIndexed"), // entries whose pool is in `postings` (kept on the entry, src/key-memo.js)
   indexedTools: 0, // rows counted under an entry in rowsOf (live and stale)
   staleTools: 0, // of those, rows counted under a replaced or deleted entry
   pending: new Map(), // origin -> entry awaiting indexing
@@ -14994,7 +15451,7 @@ function routeIndexScheduleDrain() {
 function routeIndexReset() {
   routeIdx.postings = new Map();
   rowIdsReset();
-  routeIdx.indexed = new WeakSet();
+  routeIdx.indexed.clear();
   routeIdx.indexedTools = 0;
   routeIdx.staleTools = 0;
   routeIdx.pending.clear();
@@ -15035,9 +15492,20 @@ function postRowToken(postings, tok, rowId) {
 function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
   const pool = decorateRemoteToolsStep(v, until, origin);
   if (!pool) return from; // decoration ran out of time: resume here next slice
+  let rec = routeIdx.rowsOf.get(v);
+  if (!rec) { rec = { origin, n: 0, broken: 0, dead: cache.get(origin) !== v }; routeIdx.rowsOf.set(v, rec); }
+  const next = timeSpan(POOL_SPANS.post, () => postEntryRowsUntil(origin, v, pool, from, until, rec));
+  if (next < pool.length) return next;
+  // Primes the alias-set memo off the query path, inside the same time budget:
+  // out of time, the entry resumes past its last tool and finishes the key.
+  if (!timeSpan(POOL_SPANS.serviceKey, () => primeServiceKey(v, until, origin))) return pool.length;
+  routeIdx.indexed.add(v);
+  return -1;
+}
+// Post an entry's pool rows from `from` until `until`: the position to resume
+// at when time ran out, pool.length once every row is posted.
+function postEntryRowsUntil(origin, v, pool, from, until, rec) {
   const { postings, gen, rowsOf } = routeIdx;
-  let rec = rowsOf.get(v);
-  if (!rec) { rec = { origin, n: 0, broken: 0, dead: cache.get(origin) !== v }; rowsOf.set(v, rec); }
   for (let pos = from; pos < pool.length; pos++) {
     // A clock read per tool (it costs far less than one tool's statics): with
     // 64 tools between reads, tools of long seller-written text let a 12 ms
@@ -15049,6 +15517,10 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
     const h = t[TOOL_HOME];
     if (h && h.gen === gen && h.v === v) continue; // posted for this entry already
     const st = toolStatics(t, origin);
+    // The background drain reads the verdicts a query's scan left for later
+    // (toolStaticsVerdictLater), its pool's kept verdict first, so a row it
+    // indexes is scored with nothing left to read.
+    if (inlineIndexing === 0 && !st.broken) { staticsInjected(st, t); staticsExcluded(st, t); }
     rec.n++; routeIdx.indexedTools++;
     if (rec.dead) routeIdx.staleTools++;
     if (st.broken) { rec.broken++; brokenToolsSkipped++; continue; } // its statics threw: never posted, never scored
@@ -15086,11 +15558,7 @@ function routeIndexAddEntry(origin, v, from = 0, until = Infinity) {
     for (const toks of st.nameToks) for (const tok of toks) postRowToken(postings, tok, rowId);
     routeIdx.rowsPosted++;
   }
-  // Primes the alias-set memo off the query path, inside the same time budget:
-  // out of time, the entry resumes past its last tool and finishes the key.
-  if (!primeServiceKey(v, until, origin)) return pool.length;
-  routeIdx.indexed.add(v);
-  return -1;
+  return pool.length;
 }
 /** Build the /api/route candidate index now instead of on the first query.
  *  On a prod-sized pool the first build is ~1 s of synchronous work; before
@@ -15245,8 +15713,15 @@ function routeIndexCompactIfStale() {
   const total = routeIdx.indexedTools;
   if (routeIdx.staleTools > 0 && routeIdx.staleTools >= total * ROUTE_INDEX_REBUILD_STALE_SHARE) routeIndexStartShadow();
 }
-// Inside an inline index build (routeIndexSync), a row's injection verdict is
-// read when a query first scores the row (computeToolStatics).
+// Inside an inline index build (routeIndexSync) on the main thread, a row's
+// injection verdict is read when a query first scores the row
+// (computeToolStatics). A router worker (src/router-worker-thread.js) reads
+// every verdict as it builds: its warm build runs before it is marked loaded
+// and holds only its own thread, while a verdict left for the first query
+// made a cold worker's every query read the rows it scored (3 to 5 times the
+// warm cost), so a burst queued past the query deadline and the recycled
+// worker started cold again (scripts/test-router-worker.js).
+const INLINE_DEFERS_VERDICTS = isMainThread;
 let inlineIndexing = 0;
 /** A row's injection verdict from its statics, read now when an inline build
  *  left it for its first reader. */
@@ -15254,7 +15729,23 @@ function staticsInjected(st, t) {
   if (st.injected === undefined) st.injected = rowReadsAsInstruction(t);
   return st.injected;
 }
+/** A row's excluded-category verdict from its statics, read now when it was
+ *  left for its first reader. */
+function staticsExcluded(st, t) {
+  if (st.excluded === undefined) st.excluded = excludedCategoryKept(t) !== null;
+  return st.excluded;
+}
+/** toolStatics for a query's backlog scan, with the excluded-category verdict
+ *  left for its first reader on the main thread (INLINE_DEFERS_VERDICTS); the
+ *  injection verdict is read now. Synchronous: nothing is held across a yield. */
+let backlogScanning = 0;
+function toolStaticsVerdictLater(t, origin) {
+  if (!INLINE_DEFERS_VERDICTS) return toolStatics(t, origin);
+  backlogScanning++;
+  try { return toolStatics(t, origin); } finally { backlogScanning--; }
+}
 function routeIndexSync(opts) {
+  if (!INLINE_DEFERS_VERDICTS) return routeIndexSyncOnce(opts);
   inlineIndexing++;
   try { routeIndexSyncOnce(opts); } finally { inlineIndexing--; }
 }
@@ -15359,7 +15850,7 @@ export function _routeIndexAuditForTest() {
 }
 /** Test hook: what the layers built and kept (counters since boot). */
 export function _rowReuseStatsForTest() {
-  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, decorationsKeptUnbuilt, staticsCarried, staticsBuilt, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
+  return { flatRowsKept, serviceKeysKept, rowsKept, rowsCompareCut, rowsDecorated, decorationsKept, decorationsKeptUnbuilt, staticsCarried, staticsBuilt, staticsReleased, rowsPosted: routeIdx.rowsPosted, rowsMoved: routeIdx.rowsMoved, rowsCopied: routeIdx.rowsCopied };
 }
 
 // The local pool is rebuilt from the catalog on every query (buildLocalEntry
@@ -15557,10 +16048,55 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 // read their view of the cache (so a suite can stop one right after it has).
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
-export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null } = {}) {
+export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null } = {}) {
   // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
   // for that pass, off this query's slices, rather than read them here.
   if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
+  // While the index has a backlog, the queries that would scan it take turns
+  // (backlogTurn), so the work is not done once per query at the same time. A
+  // call whose scored memo already holds its ranking (the /api/route
+  // shortlist after its page) scans nothing and goes straight on.
+  const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
+  const release = scans && routeIndexHasBacklog() ? await backlogTurn() : null;
+  // A caller that stopped waiting while this query waited for its turn (its
+  // busy answer is already sent: `signal`) scans nothing: the turn passes on
+  // at once, so the queries behind it are not held by work nobody reads.
+  if (signal?.aborted) { release?.(); throw routeQueryAbandoned(); }
+  // `onTurn(true)` while this query holds a backlog turn, `onTurn(false)` when
+  // it ends: the server's busy limit counts the wait for a turn, not the turn.
+  if (release) { try { onTurn?.(true); } catch { /* a meter never fails a query */ } }
+  try { return await routeQueryInThreadRun(args, sliceMs, onBusy, signal); }
+  finally {
+    if (release) { release(); try { onTurn?.(false); } catch { /* see above */ } }
+  }
+}
+function routeQueryAbandoned(when = "before its turn") {
+  const e = new Error(`router query abandoned: its caller stopped waiting ${when}`);
+  e.code = "router_query_abandoned";
+  e.statusCode = 503;
+  return e;
+}
+// Unindexed entries (a boot's warm start, a peer pull) are scanned whole by
+// every query that reads them (routeIndexUnindexedLive), each from its own view
+// of the cache. A burst of such queries at once did that scan once per query
+// side by side, so every query of the burst ended together, after all of them
+// had scanned (20 queries: 16 s at boot on the production-sized fixture, past
+// the discovery deadline, so none answered). Now they take turns in arrival
+// order: each starts once the one before it ends, with its view taken then,
+// when the drain has indexed more of the backlog, and a turn that finds no
+// backlog left is handed on at once. The first query answers first; only a
+// queue longer than the deadline answers its tail busy.
+let backlogTail = Promise.resolve();
+function routeIndexHasBacklog() { return Boolean(routeIdx.partial) || routeIdx.pending.size > 0; }
+async function backlogTurn() {
+  const before = backlogTail;
+  let release;
+  backlogTail = new Promise((r) => { release = r; });
+  await before;
+  if (!routeIndexHasBacklog()) { release(); return null; }
+  return release;
+}
+async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
   // A slice ends at sliceMs or at the shared background turn's bound,
@@ -15574,6 +16110,11 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
     if (now >= until) {
       if (onBusy) onBusy(now - sliceStart);
       await yieldToLoop();
+      // A caller that stopped waiting while this query ran (the server's busy
+      // answer already sent: a backlog turn past DISCOVERY_TURN_MAX_MS, or the
+      // busy limit) gets nothing from the rest: the query ends at this slice,
+      // and a backlog turn it holds passes on (the finally above).
+      if (signal?.aborted) throw routeQueryAbandoned("during its run");
       sliceStart = performance.now(); until = sharedSliceUntil(sliceMs);
     }
     r = steps.next();
@@ -15597,6 +16138,8 @@ const ROUTE_COLLECT_YIELD_MASK = 1023;
 // Scored rows read between chances to yield in the passes after the sort
 // (the capability-gap split, the sellers count): 2,048 a step were 0.8 ms.
 const ROUTE_PASS_YIELD_MASK = 511;
+// How far down the ranked rows a whole ask's named tool is looked for.
+const ROUTE_ASK_NAMES_ROWS = 100;
 // Rows of an unindexed entry tested between chances to yield.
 const ROUTE_CANDIDATE_YIELD_MASK = 15;
 // Candidate rows put in listed order between chances to yield.
@@ -15604,6 +16147,21 @@ const ROUTE_ORDER_YIELD_ROWS = 2048;
 let candidateYields = 0;
 /** Test hook: yields taken while unindexed rows were tested. */
 export function _routeCandidateYieldsForTest() { return candidateYields; }
+/** Test hook: of an entry's decorated rows, how many have their injection and
+ *  excluded-category verdicts read (a backlog scan leaves both for the rows
+ *  that score). */
+export function _verdictsReadForTest(origin) {
+  const v = cache.get(origin);
+  const pool = v ? remotePoolMemo.get(v) : null;
+  if (!Array.isArray(pool)) return null;
+  let injected = 0, excluded = 0;
+  for (const t of pool) {
+    const st = t[TOOL_STATICS] || toolStaticsMemo.get(t);
+    if (st && st.injected !== undefined) injected++;
+    if (st && st.excluded !== undefined) excluded++;
+  }
+  return { rows: pool.length, injected, excluded };
+}
 let routeSortYields = 0;
 /** Test hook: yields taken inside the ranking sort. */
 export function _routeSortYieldsForTest() { return routeSortYields; }
@@ -15615,10 +16173,12 @@ export function _setRouteQueryFaultForTest(err) { routeQueryFaultForTest = err |
 // Whether a row is NAMED for a capability gap (its slug or name), read once
 // per row record and gap: a record's slug and name never change, and a gap
 // query otherwise re-reads every scored row on each pass.
-const gapNamedMemo = new Map(); // gap id -> WeakMap(row record -> boolean)
+// Kept on the row record (src/key-memo.js), one hidden property per gap: the
+// gaps are a fixed named list, and a weak table per gap held every row scored.
+const gapNamedMemo = new Map(); // gap id -> keyMemo(row record -> boolean)
 function rowNamedForGap(gap, t) {
   let memo = gapNamedMemo.get(gap.id);
-  if (!memo) gapNamedMemo.set(gap.id, (memo = new WeakMap()));
+  if (!memo) gapNamedMemo.set(gap.id, (memo = keyMemo(`gapNamed:${gap.id}`)));
   let v = memo.get(t);
   if (v === undefined) { v = gapNamedBy(gap, t.slug, t.name); memo.set(t, v); }
   return v;
@@ -15793,7 +16353,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // routing decision learns nothing from silence; "matched on description
     // only" tells them to fix their slug, and it makes the neutrality claim
     // checkable by anyone instead of merely stated (asked for in #645).
-    if (score > 0 && st.excluded) { categoryExcluded++; return; }
+    if (score > 0 && staticsExcluded(st, t)) { categoryExcluded++; return; }
     if (score > 0) {
       const isLocal = t.seller === LOCAL_SELLER;
       scored.push([score, t, { slug: mSlug, name: mName, text: mText }, st.priceRank, isLocal, isLocal ? selfQuality : payersOf(t.seller), isLocal ? selfCurated : curatedOf(t.seller)]);
@@ -15879,9 +16439,27 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     // exactly as it will once indexed.
     const selectedBy = [];
     for (let k = 0; k < nTerms; k++) if (selecting[k]) selectedBy.push(shortTerm[k] ? ((tok) => tok === terms[k]) : ((tok) => tok.includes(terms[k])));
+    // A row read here is a candidate or not by its text: its excluded-category
+    // verdict is left for scoreRow (staticsExcluded), so only a row that
+    // scores pays that screen. Its injection verdict is still read here, for
+    // every row: its kept answers are the ones the served row's screen reads,
+    // and a payTo scan reads every row's served screen in steps bounded by
+    // rows (scripts/test-offload-stalls.js).
+    // Every token is a piece of the row's text, so a selecting term that is
+    // in neither the text nor a name token selects none of its tokens: such a
+    // row is not a candidate, and only a row holding a term is split.
+    const selectingTerms = terms.filter((_, k) => selecting[k]);
+    const mayHold = (st) => {
+      for (const term of selectingTerms) {
+        if (st.hay.includes(term)) return true;
+        for (const nt of st.nameToks) for (const tok of nt) if (tok.includes(term)) return true;
+      }
+      return false;
+    };
     const isCandidate = (t, origin) => {
-      const st = toolStatics(t, origin);
+      const st = toolStaticsVerdictLater(t, origin);
       if (st.broken) { brokenToolsSkipped++; return false; }
+      if (!mayHold(st)) return false;
       const toks = new Set(splitTokens(st.hay));
       for (const nt of st.nameToks) for (const tok of nt) toks.add(tok);
       for (const tok of toks) for (const sel of selectedBy) if (sel(tok)) return true;
@@ -15991,6 +16569,28 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     if (gapNamed) ranked = named.concat(rest);
   }
   const gapMiss = !!gap && scored.length > 0 && gapNamed === 0;
+  // A bounded phrase that is the whole ask ("load a page"; src/phrase-aliases.js
+  // boundedPhraseNames, the rule /api/find reads, so the two cannot drift)
+  // names this host's tool: its row goes first AMONG THIS HOST'S ROWS and never
+  // above an outside row that outranks it. The outside rows above it keep their
+  // order at the top, the named row follows them, then this host's rows it
+  // passed; the rest keep their order. So an outside row only ever keeps or
+  // gains a place (the router stays neutral across sellers), and with no
+  // outside row above it the named row leads. Looked for among the first
+  // ROUTE_ASK_NAMES_ROWS rows (the phrase's own credit puts it there); read
+  // after the sort on every pass, never memoized.
+  const askNames = gap ? null : boundedPhraseNames(q);
+  if (askNames !== null) {
+    const end = Math.min(ranked.length, ROUTE_ASK_NAMES_ROWS);
+    for (let i = 1; i < end; i++) {
+      const row = ranked[i];
+      if (row[1].seller !== LOCAL_SELLER || toolStatics(row[1]).slug !== askNames) continue;
+      const above = ranked.slice(0, i);
+      const outside = above.filter((r) => r[1].seller !== LOCAL_SELLER);
+      if (outside.length < above.length) ranked = [...outside, row, ...above.filter((r) => r[1].seller === LOCAL_SELLER), ...ranked.slice(i + 1)];
+      break;
+    }
+  }
 
   // Per-seller diversity cap (M6, "Five Attacks on x402" Attack IV — Sybil /
   // metadata capture). Ranking is already sorted best-first; naively taking the
@@ -16520,8 +17120,11 @@ function startIndexRowsBuild(ourTools, excludeOrigin, key) {
     try {
       const flat = await flattenedThirdPartyToolsAsync(excludeOrigin);
       await yieldToLoop();
-      const rows = await runSlicedAsync(interleaveSteps([...ourTools, ...flat]));
-      rows.oursCount = rows.filter((t) => t.ours).length;
+      // The join and the count of our rows each walk the whole directory, so
+      // each is a slice at a time too (one step was the directory's size).
+      const joined = await runSlicedAsync(joinedRowsSteps(ourTools, flat));
+      const rows = await runSlicedAsync(interleaveSteps(joined));
+      rows.oursCount = await runSlicedAsync(oursCountSteps(rows));
       await runSlicedAsync(directoryHaySteps(rows));
       if (indexRowsMemo === m) indexRowsMemo = { key, at: Date.now(), rows, version };
     } catch (e) {
@@ -16585,6 +17188,23 @@ async function runSlicedAsync(gen, sliceMs = DIRECTORY_SLICE_MS) {
   }
   return r.value;
 }
+// Our rows then the outside rows in one list, a step every DIRECTORY_JOIN_STEP rows.
+const DIRECTORY_JOIN_STEP = 16384;
+function* joinedRowsSteps(ours, outside) {
+  const out = [];
+  let n = 0;
+  for (const r of ours) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  for (const r of outside) { out.push(r); if (++n % DIRECTORY_JOIN_STEP === 0) yield; }
+  return out;
+}
+function* oursCountSteps(rows) {
+  let ours = 0;
+  for (let i = 0; i < rows.length; i++) { if (rows[i].ours) ours++; if (i % DIRECTORY_JOIN_STEP === DIRECTORY_JOIN_STEP - 1) yield; }
+  return ours;
+}
+/** Test hooks: the rebuild's join and count as steps. */
+export function _joinedRowsStepsForTest(ours, outside) { return joinedRowsSteps(ours, outside); }
+export function _oursCountStepsForTest(rows) { return oursCountSteps(rows); }
 function* directoryHaySteps(rows) {
   for (let i = 0; i < rows.length; i++) { directoryHayOf(rows[i]); if (i % 1000 === 999) yield; }
 }

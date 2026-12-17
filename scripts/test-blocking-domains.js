@@ -14,6 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import express from "express";
 import { bootServer } from "./lib/boot-server.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 const dir = mkdtempSync(join(tmpdir(), "blocking-domains-"));
 const FILE = join(dir, "blocking-domains.json");

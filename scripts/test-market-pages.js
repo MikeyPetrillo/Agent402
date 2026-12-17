@@ -107,7 +107,7 @@ for (const c of NEW_CHAINS) {
   // for the other six rails, so a blanket absence check would be wrong.
   ok(html.includes('"asset"</span>: "&lt;USDG token contract address&gt;"'), "robinhood: 402 accept sample names the USDG contract address, not a bare symbol");
   const manifestIdx = html.indexOf("RAIL MANIFEST");
-  const manifestBlock = html.slice(manifestIdx, manifestIdx + 1200); // widened for the wires row (x402 + MPP)
+  const manifestBlock = html.slice(manifestIdx, manifestIdx + 1600); // widened for the wires row (x402 + MPP) and the spacing tokens
   ok(manifestBlock.includes("USDG") && !manifestBlock.includes("USDC"), "robinhood: rail manifest asset row reads USDG, never USDC");
 }
 
@@ -176,6 +176,18 @@ for (const c of NEW_CHAINS) {
   ok(panel.includes('id="seller-card"') && panel.includes('id="activity"'), "base: marketPanelHtml returns the seller card + activity for the /panel endpoint");
   // The page serves the panel with its style attributes moved into the head (src/style-attributes.js).
   ok(cardView.includes(moveStyleAttributes(panel.trim()).html.slice(0, 200)), "base: page panel and endpoint panel render identically");
+  // The /panel endpoint answers the panel with its style attributes moved to
+  // data-style (a swapped-in style attribute is refused by the page policy),
+  // and the switch script applies each data-style through the style object.
+  {
+    const moved = moveStyleAttributes(panel).html;
+    ok(/\sstyle="/.test(panel) && !/\sstyle="/.test(moved) && /\sdata-style="/.test(moved), "base: the panel's style attributes leave the endpoint as data-style (control: the renderer writes style attributes)");
+    const srv = serverSource();
+    const route = srv.slice(srv.indexOf('app.get("/api/market/:chain/panel"'), srv.indexOf('app.get("/api/market/:chain/panel"') + 1500);
+    ok(/const \{ html \} = moveStyleAttributes\(marketPanelHtml\(/.test(route), "server.js: /api/market/:chain/panel moves the panel's style attributes before it answers");
+    const sw = readFileSync(new URL("../assets/js/market-seller-switch.js", import.meta.url), "utf8");
+    ok(/querySelectorAll\('\[data-style\]'\)[\s\S]{0,120}style\.cssText=el\.getAttribute\('data-style'\)/.test(sw) && !/setAttribute\('style'/.test(sw), "market-seller-switch.js applies each data-style through the style object, never as an attribute");
+  }
 
   // Fallback: a seller with NO leaderboard row falls back to the scoped on-chain
   // scan, and a capped scan is rendered as a floor ("40+") rather than a hard total.

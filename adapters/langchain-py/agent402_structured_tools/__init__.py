@@ -93,7 +93,7 @@ import requests
 # The first x402 SDK release with register_policy and the before- and
 # after-creation hooks the spending guard registers.
 _MIN_X402 = "2.0.0"
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 DEFAULT_BASE = "https://agent402.tools"
 # The User-Agent product token that names this package on every request.
 _USER_AGENT = f"agent402-structured-tools-py/{__version__}"
@@ -269,9 +269,11 @@ def _read_402(r: Any) -> tuple:
         except (ValueError, TypeError, UnicodeDecodeError):
             env = None
     if env is None:
+        # The body is read under _MAX_ANSWER_BYTES (a seller's 402 past it is
+        # not read whole and names no accepts here).
         try:
-            env = _envelope_of(r.json())
-        except ValueError:
+            env = _envelope_of(_json_of(r))
+        except (ValueError, ResponseTooLarge):
             env = None
     if env is None:
         return None, None
@@ -1034,16 +1036,16 @@ class _Client:
         return self._signed_send(slug, lambda: self._pay_402(slug, http, env, getattr(pre, "url", ""), direct))
 
     def _get(self, path: str, params: Optional[dict] = None) -> Any:
-        r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT,
+        r = requests.get(f"{self.base}{path}", params=params, timeout=_TIMEOUT, stream=True,
                          headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
         r.raise_for_status()
-        return r.json()
+        return _json_of(r)
 
     def _post(self, path: str, body: dict) -> Any:
-        r = requests.post(f"{self.base}{path}", json=body, timeout=_TIMEOUT,
+        r = requests.post(f"{self.base}{path}", json=body, timeout=_TIMEOUT, stream=True,
                           headers={"Accept": "application/json", "User-Agent": _USER_AGENT})
         r.raise_for_status()
-        return r.json()
+        return _json_of(r)
 
     def find(self, task: str, limit: int = 5) -> Any:
         return self._get("/api/find", {"q": task, "k": limit})
@@ -1095,10 +1097,10 @@ class _Client:
             # it can only draw a 402 (or run, on a free-mode server); like the
             # paid send, it never follows a redirect.
             if method == "GET":
-                r = requests.get(url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight)
+                r = requests.get(url, params=_flatten(params), headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight, stream=True)
             else:
                 headers["Content-Type"] = "application/json"
-                r = requests.post(url, json=params, headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight)
+                r = requests.post(url, json=params, headers=headers, timeout=_TIMEOUT, allow_redirects=not preflight, stream=True)
             if preflight:
                 refuse_redirect(r, url)
             return r
@@ -1135,7 +1137,7 @@ class _Client:
                     f'that signs USDC payment, or pick a free pure-CPU tool (agent402_find '
                     f'shows which are free).'
                 )
-            return r.json()
+            return _answer_of(r)
 
         # Compute-payable tool: try unpaywalled (FREE_MODE) first, then pay with
         # server-issued proof-of-work, no wallet required.
@@ -1144,7 +1146,100 @@ class _Client:
             chal = self._get("/api/pow/challenge", {"slug": slug})
             r = send({"X-Pow-Solution": _solve_pow(chal.get("challenge"), chal.get("difficulty"), chal.get("token"))})
         r.raise_for_status()
+        return _answer_of(r)
+
+
+_TEXTUAL_TYPES = ("application/xml", "application/javascript", "application/x-ndjson", "application/yaml", "application/x-yaml")
+
+
+# The most bytes an answer is read to, JSON or not: the ceiling
+# agent402-client reads an answer under (its DEFAULT_MAX_RESPONSE_BYTES,
+# 96 MB). A larger answer is refused as it arrives, never held whole.
+_MAX_ANSWER_BYTES = 96 * 1024 * 1024
+
+
+class ResponseTooLarge(RuntimeError):
+    """An answer larger than the ceiling; it was not read."""
+
+    code = "RESPONSE_TOO_LARGE"
+
+
+def _too_large(r: Any, n: int) -> ResponseTooLarge:
+    try:
+        close = getattr(r, "close", None)
+        if callable(close):
+            close()
+    except Exception:  # noqa: BLE001 - already gone
+        pass
+    return ResponseTooLarge(f"The answer is larger than {_MAX_ANSWER_BYTES} bytes ({n} bytes read or declared), so it was not read.")
+
+
+def _answer_bytes(r: Any) -> Optional[bytes]:
+    """A non-JSON answer's bytes, read under _MAX_ANSWER_BYTES: a declared
+    Content-Length past it is refused unread, and a streamed body (our own
+    requests are sent with stream=True) stops being read as it passes it.
+    None for a response that holds no bytes (a stub)."""
+    headers = getattr(r, "headers", None) or {}
+    declared = headers.get("Content-Length") or headers.get("content-length")
+    try:
+        n = int(declared) if declared is not None else None
+    except (TypeError, ValueError):
+        n = None
+    if n is not None and n > _MAX_ANSWER_BYTES:
+        raise _too_large(r, n)
+    if getattr(r, "_content_consumed", True) is False and callable(getattr(r, "iter_content", None)):
+        chunks, total = [], 0
+        for chunk in r.iter_content(chunk_size=1 << 20):
+            total += len(chunk)
+            if total > _MAX_ANSWER_BYTES:
+                raise _too_large(r, total)
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        # Kept on the response, as requests keeps a body it read itself.
+        try:
+            r._content = body
+            r._content_consumed = True
+        except Exception:  # noqa: BLE001 - a response that refuses it is read once
+            pass
+        return body
+    raw = getattr(r, "content", None)
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    if len(raw) > _MAX_ANSWER_BYTES:
+        raise _too_large(r, len(raw))
+    return bytes(raw)
+
+
+def _json_of(r: Any) -> Any:
+    """A JSON answer parsed after a read under _MAX_ANSWER_BYTES (a stub
+    that holds no bytes is read with its own json())."""
+    raw = _answer_bytes(r)
+    if raw is None:
         return r.json()
+    return _json.loads(bytes(raw).decode("utf-8-sig"))
+
+
+def _answer_of(r: Any) -> Any:
+    """A delivered answer as the tool's output: the parsed JSON for a JSON
+    answer (or one with no content type, as before); for any other answer (an
+    image, audio, a zip) its bytes as {contentType, encoding: "base64", data,
+    size}, and for a textual one (a CSV) {contentType, text}, so a paid binary
+    answer is never lost to a JSON parse after it was paid for."""
+    headers = getattr(r, "headers", None) or {}
+    ctype = str(headers.get("Content-Type") or headers.get("content-type") or "").split(";")[0].strip().lower()
+    if not ctype or ctype == "application/json" or ctype.endswith("+json"):
+        return _json_of(r)
+    raw = _answer_bytes(r)
+    if raw is None:
+        return r.json()
+    if ctype.startswith("text/") or ctype in _TEXTUAL_TYPES or ctype.endswith("+xml"):
+        text = bytes(raw).decode("utf-8", "replace")
+        # A textual answer that is JSON (labeled as text) is the parsed value, as before.
+        try:
+            return _json.loads(text)
+        except ValueError:
+            return {"contentType": ctype, "text": text}
+    return {"contentType": ctype, "encoding": "base64", "data": base64.b64encode(bytes(raw)).decode("ascii"), "size": len(raw)}
 
 
 def _flatten(params: dict) -> dict:

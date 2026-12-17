@@ -14,6 +14,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { childJson } from "./lib/child-json.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };

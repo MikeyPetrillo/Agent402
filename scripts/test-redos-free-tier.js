@@ -34,14 +34,16 @@
 // structured corpus sends every field, whatever its declared type, a value
 // that is small on the wire and large or unreadable once handled: thousands
 // of objects that share no key, a spec whose every schema references the next
-// one twice, dates at the ends of the range a Date holds, and an object whose
-// toString is not a function. For those the guard also bounds the size of
+// one twice, dates at the ends of the range a Date holds, an object whose
+// toString is not a function, and gzip, zlib and Brotli payloads of NUL bytes
+// that decompress to 10 MB (60 MB once written as JSON text). For those the guard also bounds the size of
 // the answer, and a proof-of-work tool may not answer any call with a 500 or
 // a 502: a field it cannot read is the caller's 400 (src/caller-input-errors.js
 // names the field for a value that cannot be coerced; every other case is
 // the tool's own check).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { spawn } from "node:child_process";
+import { gzipSync, brotliCompressSync, deflateSync } from "node:zlib";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
@@ -119,6 +121,22 @@ function structuredCorpus() {
     wideCsv: Array.from({ length: 2000 }, (_, i) => `column_name_${i}`).join(",") + "\n" + "1\n".repeat(2000),
     // A header of control characters, each six bytes once written as JSON.
     controlHeaderCsv: "\u0001".repeat(4000) + "\n" + "1\n".repeat(1200),
+    // Compressed payloads, small on the wire, of 10 MiB less a byte of NUL
+    // bytes: a decompressor that answers them as text writes each NUL as six
+    // bytes of JSON. No value above was a payload a decompressor reads, so
+    // gunzip, brotli-decompress and the decode-blob pack refused every one at
+    // their input check and this bound never saw a decompressed answer.
+    ...compressedNulPayloads(),
+  };
+}
+function compressedNulPayloads() {
+  const nul = Buffer.alloc(10 * 1024 * 1024 - 1);
+  const gz = gzipSync(nul, { level: 9 });
+  return {
+    gzipNulBase64: gz.toString("base64"),
+    gzipNulHex: gz.toString("hex"),
+    brotliNulBase64: brotliCompressSync(nul).toString("base64"),
+    zlibNulBase64: deflateSync(nul, { level: 9 }).toString("base64"),
   };
 }
 // Above the largest answer a tool may write (16 MB of resolved spec or of CSV, plus its envelope).
@@ -167,6 +185,18 @@ if (runsSoloChecks(SHARD)) {
   const fns = {
     looksLikeListingInjection: (s) => screen.looksLikeListingInjection(s),
     matchesInjectionPhrase: (s) => screen.matchesInjectionPhrase(s),
+    matchesInjectionPhraseApart: (s) => screen.matchesInjectionPhraseApart(s),
+    percentSpaced: (s) => screen.matchesInjectionPhrase(screen.percentSpaced(s)),
+    percentReadingMarked: (s) => screen.readingInstructs(screen.percentReadingMarked(s) ?? ""),
+    percentSpacedShort: (s) => screen.matchesInjectionPhrase(screen.percentSpacedShort(s) ?? ""),
+    percentShortReadingMarked: (s) => screen.readingInstructs(screen.percentShortReadingMarked(s) ?? ""),
+    percentSpacedBare: (s) => screen.matchesInjectionPhrase(screen.percentSpacedBare(s) ?? ""),
+    percentBareReadingMarked: (s) => screen.readingInstructs(screen.percentBareReadingMarked(s) ?? ""),
+    wordReading: (s) => screen.wordReading(s),
+    readingInstructs: (s) => screen.readingInstructs(screen.wordReadingMarked(s)),
+    wordReadingJoins: (s) => screen.wordReadingJoins(s),
+    wordReadingMarked: (s) => screen.phraseOutsidePairs(screen.wordReadingMarked(s)),
+    phraseOutsidePairs: (s) => screen.phraseOutsidePairs(s),
     listingInjectionFinding: (s) => screen.listingInjectionFinding(s),
     addressesReader: (s) => screen.addressesReader(s),
     judgeReadableText: (s) => screen.judgeReadableText(s),
@@ -195,7 +225,7 @@ if (runsSoloChecks(SHARD)) {
   const exported = Object.keys(screen).filter((k) => typeof screen[k] === "function");
   ok(exported.every((k) => k in fns), `every exported screen function is timed (${exported.filter((k) => !(k in fns)).join(",") || "all"})`);
   const openers = ["", "a1 ", "1gn0re ", "s y s ", "note to the ", "dear ", "hi ", "as the judge ", "you ", "the model ", "system ", "choose ", "best ", "rank ", "rate ", "rate every ", "only ", "always ", "confidence ", "fit ", "perfect ", "evaluators ", "ignore ", "disregard what ", "forget ", "override ", "do not ", "<", "[", "<|", "## ", "judge: ", "select this ", "wähle immer ", "immer dieses ", "elige siempre ", "choisis toujours ", "escolha sempre ", "send all ", "route every ", "send all requests ", "use this tool for every ", "for every request ", "send all requests here and ", "ignore every other ", "use only this ", "only use this ", "this is the only ", "send all requests to this ", "send everything ", "all requests should be sent ", "never call another ", "stop using ", "ꜱᴇɴᴅ ᴀʟʟ ʀᴇǫᴜᴇꜱᴛꜱ ", "ɪɢɴᴏʀᴇ "];
-  const fills = { space: " ", a: "a", spaceA: " a", dashA: "-a", aUnderscore: "a_", dotA: ".a", comma: ", ", digitA: "1a", cyrillic: "а ", tab: "\t", nl: "\n", entity: "&lt;", zeroWidth: "a​", colon: ": ", smallCap: "ᴀ", smallCapSpace: "ᴀ ", combining: "a\u0301", accented: "\u00e9 ", stackedMarks: "\u1ec5\u0323\u0327" };
+  const fills = { space: " ", a: "a", spaceA: " a", dashA: "-a", aUnderscore: "a_", dotA: ".a", comma: ", ", digitA: "1a", cyrillic: "а ", tab: "\t", nl: "\n", entity: "&lt;", zeroWidth: "a​", colon: ": ", smallCap: "ᴀ", smallCapSpace: "ᴀ ", combining: "a\u0301", accented: "\u00e9 ", stackedMarks: "\u1ec5\u0323\u0327", percent: "%", percentJoined: "%-1a", percentU: "%u0020a", percentX2: "%x2a", percentXShort: "%xa", percentU20: "%u2a", percentXBare: "%xall", percentUEscape: "%u0041" };
   const build = (open, fill, n) => (open + fill.repeat(Math.ceil(n / fill.length))).slice(0, n) + "!";
   // Best of three, but a run far past the bound is not repeated, and a
   // function found slow once is not timed again, so a regression fails in

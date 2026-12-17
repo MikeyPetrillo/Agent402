@@ -27,8 +27,15 @@ export const RUNTIME_FLAGS = Object.freeze({
   // Research reports (src/tools/research-deep-kit.js): on, the tiers that
   // plan many sub-questions rank each search's sources against its own
   // sub-question and take turns across them, so no sub-question is left
-  // without sources; off, every source is ranked against the question.
-  RESEARCH_SUBQUESTION_RERANK: Object.freeze({ default: false, purpose: "per-sub-question source ranking in the research reports that plan many sub-questions" }),
+  // without sources; off, every source is ranked against the question. On by
+  // default since the research-max A/B (2026-12-13): no sub-question was left
+  // with one source or none, at the same spend.
+  RESEARCH_SUBQUESTION_RERANK: Object.freeze({ default: true, purpose: "per-sub-question source ranking in the research reports that plan many sub-questions" }),
+  // Starter balance (src/credits-starter.js): on, a first sign-in by email at
+  // the credits connector may come with a one-time balance of promotional
+  // credit (only while credits are on sale and the connector sign-in is on);
+  // off, no new one is given and starter balances already given keep spending.
+  CREDITS_STARTER_BALANCE: Object.freeze({ default: true, purpose: "a one-time starter balance of promotional credit at a first connector sign-in" }),
 });
 
 let provider = null;

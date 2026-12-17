@@ -1,51 +1,60 @@
 #!/usr/bin/env node
 // The agent402-mcp images (Dockerfile.mcp at the root, used by directory
 // health checks such as Glama, and mcp/Dockerfile) must copy every local
-// file the server imports, or the image builds and then fails to start.
-// Also checks the npm package's "files" list the same way.
+// file the server reads at run time, or the image builds and then fails to
+// start. Every other Dockerfile in the repository that copies a published
+// package's server (mcp/ or openclaw/: its whole folder or one of its entry
+// files) is held to the same rule, so a new image is checked without being
+// named here. Also checks each package's npm "files" list the same way.
+// The graph and the COPY reading are scripts/lib/package-image-files.js,
+// which scripts/test-staged-writes.js reads too.
 import { fileURLToPath } from "node:url";
 import { readFileSync, existsSync } from "node:fs";
-import { join, dirname, normalize } from "node:path";
+import { join } from "node:path";
+import { localReferencesOf, packageGraph, dockerfileCopies, imageGaps, notShipped, packageEntries } from "./lib/package-image-files.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.log(`FAIL - ${m}`); } };
 
-// Local imports of mcp/index.js, followed transitively.
-// Every import form counts: `import x from`, `export ... from`, a bare
-// side-effect `import "./x.js"`, a dynamic `import("./x.js")` and `require`,
-// with `./` or `../` paths. A local import outside mcp/ or to a file that does
-// not exist fails here, since neither image nor the package could carry it.
-const LOCAL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.\.?\/[^"']+)["']/g;
-const localImportsOf = (src) => [...src.matchAll(LOCAL_IMPORT)].map((m) => m[1]);
-const need = new Set();
-const unresolved = [];
-const visit = (rel) => {
-  if (need.has(rel)) return;
-  if (rel.startsWith("..") || !existsSync(join(ROOT, "mcp", rel))) { unresolved.push(rel); return; }
-  need.add(rel);
-  const src = readFileSync(join(ROOT, "mcp", rel), "utf8");
-  for (const spec of localImportsOf(src)) visit(normalize(join(dirname(rel), spec)));
-};
-visit("index.js");
-ok(need.size >= 1, `index.js and its local imports: ${[...need].join(", ")}`);
-ok(unresolved.length === 0, `every local import resolves to a file inside mcp/${unresolved.length ? ` (not: ${unresolved.join(", ")})` : ""}`);
-// The scanner itself reads each import form (so a new form cannot slip past).
+// The scanner reads every reference form (so a new form cannot slip past):
+// each import form, a file named from the module's own URL, and a path joined
+// onto the module's own folder.
 {
-  const forms = `import a from "./a.js";\nimport "./b.js";\nexport { c } from './c.js';\nconst d = await import("./d.js");\nconst e = require("../e.js");\nimport {\n  f,\n} from "./f.js";`;
-  const got = localImportsOf(forms).join(",");
-  ok(got === "./a.js,./b.js,./c.js,./d.js,../e.js,./f.js", `the import scan reads every import form (${got})`);
+  const forms = `import a from "./a.js";\nimport "./b.js";\nexport { c } from './c.js';\nconst d = await import("./d.js");\nconst e = require("../e.js");\nimport {\n  f,\n} from "./f.js";\nconst v = readFileSync(new URL("./package.json", import.meta.url));\nnew Worker(new URL("worker.js", import.meta.url));\nconst HERE = dirname(fileURLToPath(import.meta.url));\nspawn(join(HERE, "child.js"));\nconst u = new URL("https://x.test/a.js");`;
+  const got = localReferencesOf(forms).join(",");
+  ok(got === "./a.js,./b.js,./c.js,./d.js,../e.js,./f.js,./package.json,./worker.js,./child.js", `the reference scan reads every form and no absolute URL (${got})`);
+  const entries = packageEntries({ main: "index.js", bin: { x: "cli.js" }, exports: { ".": { types: "./index.d.ts", default: "./index.js" }, "./proxy": "./proxy.js" } });
+  ok(entries.join(",") === "index.js,cli.js,proxy.js", `the entries are main, bin and exports, without type files (${entries.join(",")})`);
+}
+// The COPY reading: each source after the flags and before the destination,
+// the exec form, a whole-folder copy, and a copy from another stage left out.
+{
+  const df = "FROM x\nCOPY mcp/package.json mcp/package-lock.json ./\nCOPY --chown=node mcp/index.js \\\n  mcp/a.js ./\nCOPY [\"mcp/b.js\", \"./\"]\nCOPY --from=deps mcp/c.js ./\n";
+  const { copied, whole } = dockerfileCopies(df, "mcp");
+  ok([...copied].sort().join(",") === "a.js,b.js,index.js,package-lock.json,package.json" && !whole, `the COPY reading takes flags, continued lines and the exec form, and skips another stage (${[...copied].sort().join(",")})`);
+  ok(dockerfileCopies("COPY mcp/ ./\n", "mcp").whole && dockerfileCopies("COPY ./openclaw ./\n", "openclaw").whole, "control: a whole-folder copy carries every file");
 }
 
-for (const df of ["Dockerfile.mcp", "mcp/Dockerfile"]) {
-  const text = readFileSync(join(ROOT, df), "utf8");
-  const copied = new Set();
-  for (const line of text.split("\n").filter((l) => /^\s*COPY\s/.test(l))) {
-    for (const tok of line.trim().split(/\s+/).slice(1, -1)) if (tok.startsWith("mcp/")) copied.add(tok.slice(4));
-  }
-  const missing = [...need].filter((f) => !copied.has(f));
-  ok(missing.length === 0, `${df} copies every file the server imports${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
+for (const pkgDir of ["mcp", "openclaw"]) {
+  const { need, unresolved, entries, pkg } = packageGraph(ROOT, pkgDir);
+  ok(need.size > entries.length, `${pkgDir}: its entries (${entries.join(", ")}) and every file they read: ${[...need].join(", ")}`);
+  ok(unresolved.length === 0, `${pkgDir}: every local reference resolves to a file inside ${pkgDir}/${unresolved.length ? ` (not: ${unresolved.join(", ")})` : ""}`);
+  const images = imageGaps(ROOT, pkgDir, need, entries);
+  if (pkgDir === "mcp") ok(images.map((i) => i.dockerfile).sort().join(",") === "Dockerfile.mcp,mcp/Dockerfile", `the agent402-mcp images are found by what they copy (${images.map((i) => i.dockerfile).join(", ")}); the server image, which copies only the manifest, is not one`);
+  for (const { dockerfile, missing } of images) ok(missing.length === 0, `${dockerfile} copies every file the ${pkgDir} server reads${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
+  const gaps = notShipped(pkg, need);
+  ok(gaps.length === 0, `${pkgDir}/package.json "files" ships every file the server reads${gaps.length ? ` (missing: ${gaps.join(", ")})` : ""}`);
 }
+// Control: an image whose COPY list misses an imported file is reported, by name.
+{
+  const { need, entries } = packageGraph(ROOT, "mcp");
+  const text = readFileSync(join(ROOT, "Dockerfile.mcp"), "utf8").replace(/ mcp\/staged-write\.js/, "");
+  const { copied } = dockerfileCopies(text, "mcp");
+  const gaps = imageGaps(ROOT, "mcp", need, entries, ["short", "manifest-only"], (df) => (df === "short" ? text : "COPY mcp/package.json ./mcp/package.json\n"));
+  ok(gaps.length === 1 && gaps[0].dockerfile === "short" && gaps[0].missing.join(",") === "staged-write.js" && entries.some((e) => copied.has(e)), `control: Dockerfile.mcp without staged-write.js is reported one file short, by name, and a manifest-only copy is not an image (${JSON.stringify(gaps)})`);
+}
+
 // Both images carry the same hardening: a base pinned by digest (the same
 // one), an install that runs no dependency lifecycle script, and a server that
 // runs as the unprivileged `node` user, set before the entrypoint.
@@ -63,9 +72,6 @@ for (const df of ["Dockerfile.mcp", "mcp/Dockerfile"]) {
 }
 ok(bases[0] && bases[0] === bases[1], `both images use the same pinned base (${bases.join(" vs ")})`);
 
-const files = JSON.parse(readFileSync(join(ROOT, "mcp", "package.json"), "utf8")).files || [];
-const notShipped = [...need].filter((f) => !files.some((e) => e === f || (e.endsWith("/") ? f.startsWith(e) : f.startsWith(`${e}/`))));
-ok(notShipped.length === 0, `mcp/package.json "files" ships every imported file${notShipped.length ? ` (missing: ${notShipped.join(", ")})` : ""}`);
 
 // Every image says what license it is under (the package's own) and carries
 // the license text; each file it copies for that exists in the build context

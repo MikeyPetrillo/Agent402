@@ -49,7 +49,7 @@ import { preValidateInput } from "../src/handler-input.js";
 import { stripScripts } from "./lib/html-text.js";
 import { failedCallFootnote, TEMPO_PUSH_EXCEPTION } from "../src/settlement-footnote.js";
 import { REFUND_TERMS_PATH } from "../src/refund-terms-path.js";
-import { ATTRIBUTION_TAILS, ATTRIBUTIONS, attributionTailOf, OPEN_METEO_ATTRIBUTION, C3S_CREDIT } from "../src/data-attribution.js";
+import { ATTRIBUTION_TAILS, ATTRIBUTIONS, attributionTailOf, OPEN_METEO_ATTRIBUTION, C3S_NOTICE, COPERNICUS_DISCLAIMER } from "../src/data-attribution.js";
 import { readChangelogMd } from "./lib/changelog-md.js"; // CHANGELOG.md and CHANGELOG-archive.md as one history
 
 let pass = 0, failed = 0;
@@ -135,7 +135,7 @@ const creditCovers = (row, def) => { const need = catalogCredit(def); return !ne
 {
   const c3sTool = { slug: "weather-history", name: "H", price: "$0.002", attribution: "open-meteo-c3s", description: `History. ${ATTRIBUTIONS["open-meteo-c3s"]}` };
   const r3 = toolRow("GET /api/weather-history", c3sTool, { baseUrl: "https://x.test", outcome: undefined, available: true, familyCredit: OPEN_METEO_ATTRIBUTION });
-  ok(creditCovers(r3, c3sTool) && r3.credit.includes(C3S_CREDIT), `a tool row carries its own source's whole credit, not the family's shorter line (${JSON.stringify(r3.credit)})`);
+  ok(creditCovers(r3, c3sTool) && r3.credit.includes(`${C3S_NOTICE} ${COPERNICUS_DISCLAIMER}`), `a tool row carries its own source's whole credit, not the family's shorter line (${JSON.stringify(r3.credit)})`);
   ok(!creditCovers({ credit: OPEN_METEO_ATTRIBUTION }, c3sTool) && !creditCovers({}, c3sTool), "control: a row carrying only the family's Open-Meteo line, or no credit, does not cover a Copernicus tool");
   const plain = toolRow("GET /api/edgar-filings", { slug: "edgar-filings", name: "E", price: "$0.005", description: "Filings." }, { baseUrl: "https://x.test", outcome: undefined, available: true, familyCredit: "Source: SEC EDGAR." });
   ok(plain.credit === "Source: SEC EDGAR." && toolRow("GET /api/w", { slug: "weather-alerts", name: "W", price: "$0.001", description: "Alerts." }, { baseUrl: "https://x.test", outcome: undefined, available: true }).credit === null,

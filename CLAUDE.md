@@ -38,6 +38,21 @@ LLC: credit the entity, never a personal name.
   wire support. x402 keeps sole settlement authority on the evm path; the shim only translates.
 - `src/receipt-post-quantum.js`: a second, post-quantum signature on the receipts this server keeps (off
   unless `RECEIPT_PQ_SIGNING_KEY`; never in a header; `.claude/rules/payments.md`).
+- `src/rail-watch.js`: every routing facilitator's `/supported` read on a bounded schedule for the life of the process
+  (`X402_RAIL_WATCH_MS`, default 600000, `off` disables; `X402_RAIL_WATCH_MAX_READS_PER_HOUR`, default 6): a configured
+  rail one lists rejoins the offer (`restoreRail`), an offered rail none confirms leaves it (`dropRail`, `src/payments.js`),
+  a round nobody answers changes nothing; word `railWatch` on `/api/gateway-status` (`.claude/rules/payments.md`).
+- `src/rail-validity.js`, `src/run-window-ceiling.js`, `src/connector-run-limits.js`, `src/run-limits.js`: a paid run
+  ends inside its payment's life and its caller's wait. A short-lived x402 payment (Solana: 45 s from arrival;
+  Algorand: its lastValid round) presents its expiry as the run's window, and one that cannot cover the route's
+  fixed run plus settlement is answered the route's own 402 (`payment_expires_before_run`) before the handler,
+  uncharged and counted by nobody; a Tempo pull transaction's `validBefore` is read the same way in the Tempo
+  gate. The connector's replay names its deadline (`X-Agent402-Via-Deadline`, beside a genuine marker only).
+  The dispatcher runs a handler with a presented window under a run's ceiling at it (none otherwise, so a
+  direct EVM call is unchanged). Every paid route whose run can pass the connector's wait is a long call,
+  window bound, or held to a run limit inside it (`scripts/test-connector-run-limits.js`); the loopback
+  dispatcher's waits are derived from the task run bound (`AGENT402_MCP_TASK_RUN_MS`, default 360 s) plus
+  the credits jobs' extra and a margin.
 - `src/svm-structure-check.js`: reads whether a Solana payment's transaction can pay the route, before verify
   (off unless `SVM_STRUCTURE_CHECK` is `observe` or `refuse`; `.claude/rules/payments.md`).
 - `src/offer-signing.js`: signed offers (a JWS in the `signedOffer` body field of a 402 that carries
@@ -46,9 +61,9 @@ LLC: credit the entity, never a personal name.
   `OFFER_PQ_SIGNING_KEY`; `.claude/rules/payments.md`).
 - `src/mpp-sessions.js`, `src/mpp-session-store.js`: MPP session payments (`tempo` `session`: a
   deposit in a channel, a signed voucher per call, settled in aggregate; off unless
-  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200;
+  `TEMPO_SESSION_OPERATOR_KEY`; a call is held before the route and kept only on a final 200, the answer the sale booking books (`isBookedAnswer`, `src/chargeable-answer.js`);
   `.claude/rules/payments.md`).
-- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final 200).
+- `src/credits.js`: prepaid card credits (hold at authorize, debit on a final success, the answers x402 settles: `src/chargeable-answer.js`).
 - `src/credits-coverage.js`: what a credits pack covers, the /credits picker and a balance as calls left,
   counted from listed, credits-paid, fixed-price tools (`.claude/rules/payments.md`).
 - `src/human-checkout.js`, `src/stripe-subscriptions.js`, `src/monitor-scheduler.js`: card
@@ -57,6 +72,7 @@ LLC: credit the entity, never a personal name.
   and the router's own paid calls; never a payment, buyer or settlement count. A seller whose origin
   serves the digest of its secret at `/.well-known/agent402-owner` reads its own paid detail free at
   `/api/reputation/owner` (`src/seller-owner-proof.js`, read like the succession markers).
+- `src/seller-eye.js`: each seller's `?seller=` record against the documents the crawl holds (`sellerEyeEvidence`, no seller request), sliced on the shared turn; counts on `/__operator/seller-eye.json`, word `sellerEye` (`SELLER_EYE=off`, `SELLER_EYE_RULES_OFF`).
 - `src/find.js` (`/api/find`), `src/discovery.js` (`/.well-known/x402`, `/api/reliability`),
   `src/x402-index.js` (crawled seller index), `src/dispatch-eligibility.js` (router labels).
   Submissions, parts, tool cap and the paywall probe: `.claude/rules/index-router.md`.
@@ -83,6 +99,11 @@ LLC: credit the entity, never a personal name.
   point, the budget meter, the per-request state, the owed class, the failure body and the copy).
 - `src/state-db.js`, `src/json-document.js`: the state database (Postgres) and the whole-file JSON
   store API; leases, store readiness and large rows in `.claude/rules/ops.md`.
+- `src/backup.js` (the nightly offsite backup: uploads only, never deletes; retention is the bucket's
+  lifecycle rule; each complete night ends with its manifest), `scripts/backup-vault.js` +
+  `services/backup-vault/` (its own Railway cron service: copies each complete night into a vault bucket
+  the server can only read, restores the newest into a throwaway Postgres monthly; the backup word
+  reads `unproven` when either is not current; `.claude/rules/ops.md`).
 - `src/price-webhooks.js` (a signed POST when a watched list price changes: a registrant holds at
   most `PRICE_WEBHOOK_MAX_PER_PAYER`, a subscription lasts `PRICE_WEBHOOK_LIFETIME_DAYS` and is
   kept only when its call settles; `.claude/rules/cdn.md`),
@@ -92,6 +113,11 @@ LLC: credit the entity, never a personal name.
   that fails open to the voice tables), `src/report-synth-model.js` (the report kits' synthesis
   model, the newer one only with its own cost row),
   `src/feature-flags.js` (runtime switches: a flag provider, then the variable, then the default).
+- `src/x-reply-watch.js` (`/__operator/x-replies.json`, off unless `X_REPLY_WATCH=on`, never in FREE_MODE: once a day
+  the replies to our own X posts, read by conversation on the full-archive search through the X data kit's read and
+  ceilings, a run's own spend bound `X_REPLY_WATCH_MAX_USD` (default 2); problem and question rows kept for the
+  operator `X_REPLY_WATCH_KEEP_DAYS` (at most 2, default 2; the hourly prune removes a row within 48 hours of the read); never posts and never opens an issue; `X_REPLY_WATCH_HANDLE`,
+  `X_REPLY_WATCH_SEARCH` (`recent` for the 7-day search), `X_REPLY_WATCH_LOOKBACK_DAYS`, `X_REPLY_WATCH_FILE`).
 - `src/coin-alerts.js` (one signed POST when a coin's price crosses a level; a second store of
   `src/price-webhooks.js` with one shared price read; `.claude/rules/cdn.md`).
 - `src/policy-alerts.js` + `src/tools/policy-alert-kit.js` (`policy-alert`: a signed POST when a watched policy field
@@ -123,16 +149,28 @@ LLC: credit the entity, never a personal name.
   fields refused and never stored, the bot-check secret sealed, a takedown and a records hold, retention enforced by
   a leased sweep; routes in `src/form-inbox-routes.js`, legal text in `src/form-inbox-copy.js`).
 - `src/onramp-session.js` (`POST /api/onramp-session`, off unless `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID`
-  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a local wallet short of funds; the address is
-  never kept, and no page names the route while it is off).
+  and `CDP_ONRAMP_API_KEY_SECRET` are all set: a one-time buy link for a wallet short of funds, minted only for a
+  wallet that signs the route's stateless challenge (wallet sign-in layout, HMAC nonce bound to the address, 5 minutes,
+  single use by nonce digest in the shared counter store); the address is never kept, and no page names the route
+  while it is off).
 - `src/ownership-proofs.js` (`X402_OWNERSHIP_PROOFS`, unset = none: operator-made signatures of this origin by a
   receiving address, checked at boot and served on `/.well-known/x402` and `/openapi.json`).
 - `src/payment-refusals.js` + `src/refusal-mark.js` (the payment refusal record: one row per refused
   paid attempt, kept 90 days, read on `/__operator/refusals.json`; `.claude/rules/ops.md`).
+- `src/operator-access-record.js` (operator sign-ins, live sessions' sign-outs, wrong credentials and writes, by a
+  keyed client digest, kept 90 days, read on `/__operator/access-record.json`; `.claude/rules/ops.md`),
+  `src/operator-attempt-limits.js` (the wrong-credential budgets per address, tighter while guessing is elevated),
+  `src/egress-refusal-log.js` (a refused outbound destination logged by class and path only, never the URL),
+  `src/url-input-cap.js` (a URL past 8,192 characters in a URL-named field is the caller's 400, field named,
+  before any work, read by `src/input-aliases.js` shapeRefusal; each URL of a plural field's list string is held
+  to it alone; a data: URL is left to the tool's own size rule).
 - `src/well-known-search.js` + `src/well-known-search-path.js` (GET and QUERY on
   `/.well-known/search`, answered by the `/api/find` serving path; `.claude/rules/mcp.md`),
   `src/router-listed-only.js` (hashed sellers the router lists and never buys from, plus
   `ROUTER_EXCLUDED_SELLER_HASHES`; `.claude/rules/index-router.md`).
+- `src/research-retrieval.js` (the research reports' retrieval steps: canonical URLs, a per-site cap, passages
+  of a long page scored against the sub-question, the recency window; pure code, measured offline by
+  `scripts/eval-research-retrieval.mjs` from its recorded fixture; `scripts/test-research-retrieval.js`).
 - `src/tools/summarize-kit.js` (`summarize`: a page or a text, model-backed, through the chat tier's
   handler in process); the `receipt-verify` tool (`src/tools/kit2.js`) and
   `POST /api/receipts/verify` share one check, `checkReceiptSubmission` (`src/receipt-signing.js`).
@@ -184,7 +222,8 @@ LLC: credit the entity, never a personal name.
   this process starts to the SEC's hosts), `src/tools/lookback-stats.js` (the statistics the
   price-history tools answer in place of a source's series).
 - `src/paid-answer-contract.js` (a named list of tools whose answer fields are stated in the 402 and the
-  connector and checked on a route call: one that misses them answers 502 before settlement; off unless
+  connector and checked on a route call: one that misses them answers 502 before settlement (503 with
+  `originalStatus` through the CDN, `src/cdn-status-remap.js`); off unless
   `PAID_ANSWER_CONTRACT=on`), `src/spend-statement.js` (`/api/spend-statement`: a buyer's own paid calls,
   signed with the receipt key, for a credits key, a wallet session or a one-time EVM wallet signature; reads only),
   and catalog fingerprints in `src/mcp-fingerprints.js` (`/api/tool-fingerprints`, beside the connector's).
@@ -196,6 +235,11 @@ LLC: credit the entity, never a personal name.
   final answer; domain, reason and dates only),
   `src/payer-checks.js` (a `purpose=pay` seller lookup counted with a one-way digest of the install id;
   `scripts/test-default-payer.js`).
+- `src/cdn-status-remap.js` (mounted first): the CDN replaces an origin 502 or 504 with its own page, so on a
+  request it carried (`req.viaCdn` or CF-Ray; never our own loopback replays) a 502 or 504 is sent as 503 with
+  `originalStatus` in a JSON body and `X-Agent402-Original-Status`; only the head on the socket changes, and
+  `res.statusCode` reads the handler's status again for every reader in the process (`CDN_STATUS_REMAP`
+  `all` or `off`; `scripts/test-cdn-status-remap.js`).
 - `src/status.js`, `src/status-store.js`: `/status`, measured from outside production.
 - `src/solana-history-rpc.js` (Solana transaction reads: public lane first, keyed lane behind it),
   `src/solana-activity-store.js` (the activity scans' state across restarts),
@@ -255,7 +299,10 @@ LLC: credit the entity, never a personal name.
   neither list and fails one that egresses). A tool that reads its upstream through another module (a
   shared read helper, or other tools' handlers as a bundle product does) writes the hosts in its own
   definition as a literal `upstreamHosts: [...]`; a sweep excuses its upstream's refusal only against
-  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A tool whose data is a
+  the runner's direct read of a declared host (`scripts/lib/upstream-outage.js`). A keyed lane (the
+  keyed provider's RPC lanes, CoinGecko's keyed host) is read only with the runner's OWN key,
+  `OUTAGE_READ_ALCHEMY_API_KEY` and `OUTAGE_READ_COINGECKO_API_KEY` (unset = no keyed read; CI hands
+  the strict sweep's runner the CI CoinGecko key under the second name), never a server's. A tool whose data is a
   DNS zone it queries declares it as `upstreamDns: [...]`; a resolver failure is excused only when the
   runner's own read of the same name fails too.
 - A skill pack (`src/tools/skill-runner.js`) declares, as a literal `upstreamHosts` beside its mode, the hosts
@@ -383,6 +430,24 @@ Every answer carries nosniff, a referrer policy and HSTS, a parser-refused reque
 A browser operator session ends after `OPERATOR_SESSION_IDLE_SECONDS` (default 1800) with no
 request, inside its 8-hour lifetime; a write carrying the session cookie needs Sec-Fetch-Site
 `same-origin` or an Origin equal to BASE_URL's (a header-token caller needs neither).
+Each caller holds its own token (`src/operator-actors.js`, `OPERATOR_ACTOR_TOKENS`: actor ->
+SHA-256 digest and rules `<METHODS> <path>`, exact or `/*` prefix, or the `settle-via`
+capability); outside its rules a token is answered as no credential and counted as a wrong one
+(`fail-scope`). One actor per workflow, reading `secrets.OPERATOR_TOKEN_<ACTOR>` before the shared
+secret; the table is `docs/operator-actors.md` (held to the workflows and routes by
+`scripts/test-operator-actors.js`): brave-reconcile and charged-failure-alert GET /__operator/stats;
+credits-winddown GET wind-down.json, POST wind-down/refunds; dataset-health GET dataset.json;
+heartbeat POST /api/status/probe, GET /api/gateway-status, GET referral.json, serving-health.json,
+mpp-reconcile.json; paid-canary POST /api/status/probe; ref-check GET referral-routes.json;
+refund-backfill POST refunds/backfill; refund-monitor GET refunds.json; refund GET refunds.json,
+POST refunds/update, sanctions-events, lightning/refund-send; solana-refund-send GET refunds.json,
+POST refunds/update; spend settle-via, POST seller-verification; wish-issues and wish-reports GET
+wishes.json (paths under /__operator unless shown). The shared token works until
+`OPERATOR_LEGACY_TOKEN=off` (`operatorLegacyToken` on the operator view). The console signs in
+with a passkey (`src/operator-passkeys.js`, `src/webauthn.js`, node:crypto only): once one is
+registered no token opens a browser session (header automation unchanged); enrollment needs
+`OPERATOR_PASSKEY_ENROLL=on` and a browser session, removal a passkey session
+(`scripts/test-operator-passkeys.js`).
 
 ## Dev / CI / deploy workflow
 - **Develop on branch `claude/sweet-brown-i99jl3`.** `main` is protected: PR required, never
@@ -460,11 +525,25 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `DECIDE_EXECUTE_CLEANUP_SLUGS`, and fails unless the run is complete on those tools alone, with
   nothing paid to an outside seller; price-webhook, coin-alert and policy-alert, whose examples name a
   documentation host as the receiver: the buy is refused unless its `url` is one, and fails unless the
-  answer says `registered: false` and `delivers: false`). Any other lasting-effect
+  answer says `registered: false` and `delivers: false`; testnet-fund, whose example funds this server's own
+  receiving address on Base Sepolia: the buy is refused for any other address, network or token, and fails
+  unless the answer says funded there; route-execute-plus, -mid, -max and -pro (every tier but the base one,
+  which the paid canary buys), whose body names one of those pure-CPU tools by slug, run in process:
+  refused with a task, include, target or maxUsd, and failed unless the receipt names the internal seller; the six memory writers and feedback, bought through a cleanup
+  sequence (`CLEANUP_SEQUENCES`, `runCleanupSequence`), every step held to its rule before signing: memory
+  writes a fixed key, text and throwaway grantee in the signed payer's own namespace and removes each in the
+  same run, then fails unless the final reads find no keep-alive key, grant or document (a leftover of an
+  earlier run is removed then); feedback rates a call of its own run, and no tally counts a verdict from
+  one of our own wallets). MODE=slugs buys exactly an explicit list, refused whole on a slug with no
+  cleanup rule. A sequence route is sized by its whole sequence under the presence caps. Any other lasting-effect
   route is logged as not buyable here and never pages. A route priced above the ceiling is a second buy in a process of its own,
-  refused whole over three routes or over the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD`
-  (unset: the default in `scripts/lib/keepalive-plan.js`), which is also the most that process may
-  sign. A route the feed lacks that CDP's validator
+  filled cheapest first (a route an earlier check left waiting goes first) while the buy stays within
+  three routes and the repo variable `BAZAAR_PRESENCE_ABOVE_CEILING_MAX_USD` (unset: the default in
+  `scripts/lib/keepalive-plan.js`, at least route-execute-pro's list price, so the dear tiers are
+  bought there), which is also the most that process may sign; a route with no room beside the ones
+  bought waits, missing, and a later check buys it, and one over the caps alone is refused and asked
+  again on each check. A route the feed
+  lacks that CDP's validator
   reports valid and indexed, with a crawl at most 6 hours before the check and the route first found
   absent at most 6 hours before it (`FEED_LAG_GRACE_MS`: the feed lags a fresh crawl), is not
   missing, bought or paged, and the log names it; an invalid route, an older or future crawl, a
@@ -472,6 +551,12 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   `BAZAAR_PRESENCE_MAX_USD` caps one run's buy (default 2; more than 10 routes also refuses).
   One issue opens on a route missing two checks in a row and absent 24 hours, or three unreadable checks in a row;
   a buy step that fails is retried once on the next check that finds the route still missing.
+  Each listed card is also read against /api/pricing (`scripts/lib/card-drift.js`): a card whose
+  amount is no price, or that names a retired or unoffered network or asset, or a scheme the route
+  no longer offers (an `upto` the row does not mark), is a stale card, bought once per episode
+  in the room the missing routes leave under the same caps (amount class first, the rest queued
+  for a later check); one issue under its own fixed title opens on an amount card still stale two
+  checks after its buy.
 - `bazaar-mcp-listings.yml` buys the hosted connector's MCP tool listings (the fixed-price
   flagship tools the catalog serves: pdf.markdown, macro.series, weather.current, browser.render,
   memory.read; `scripts/lib/mcp-listings.js`) through the connector's x402 transport, once each:
@@ -479,9 +564,11 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   refuses the run on any other entry. It signs only an offer that pays the address the server
   publishes at `/.well-known/x402`, holds exactly one plain exact USDC accept on Base at the list
   price and asks ten minutes of validity or less; each signature is held to its listing's price
-  and the run to the listings' prices together. A dispatch buys its `slugs` input; the 1st and
-  15th run buys the plan's list only while the repo variable `BAZAAR_MCP_KEEPALIVE` is `on` (the
-  burner low-water mark counts the pass only then). The plan job holds no key and joins no
+  and the run to the listings' prices together. A dispatch buys its `slugs` input; the twice-daily
+  run (the feed drops a listing's row 17 to 20 hours after its last purchase; at most
+  `MCP_PASS_MAX_GAP_HOURS` apart, `scripts/test-mcp-listing-tools.js`) buys the plan's list only
+  while the repo variable `BAZAAR_MCP_KEEPALIVE` is `on` (the burner low-water mark counts one
+  day of passes, `MCP_PASSES_PER_DAY`, only then). The plan job holds no key and joins no
   concurrency group; only a run on main buys. One issue records the listings a pass did not buy
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one
@@ -495,9 +582,14 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
 - The heartbeat also pages (one issue) on a security advisory in triage longer than the repo
   variable `ADVISORY_TRIAGE_MAX_HOURS` (default 24), and on a read it cannot make
   (`scripts/advisory-triage-check.js`): it reads with the Actions secret `ADVISORY_READ_TOKEN`
-  (fine-grained, this repo, Security advisories read); a GHSA id in the repo variable
-  `ADVISORY_TRIAGE_ACK` (comma list) does not page. The issue is the fixed neutral
-  text (no id, age or count), never commented on while open; ids and ages go to the job log.
+  (fine-grained, this repo, Security advisories read and Dependabot alerts read); a GHSA id in
+  the repo variable `ADVISORY_TRIAGE_ACK` (comma list) does not page. The issue is the fixed
+  neutral text (no id, age or count), never commented on while open; ids and ages go to the job log.
+  The same token pages (one issue, and one more on a read it cannot make) on an open Dependabot
+  alert past its patch target (`scripts/dependabot-alert-check.js`): critical past the repo
+  variable `DEPENDABOT_ALERT_MAX_HOURS` (default 48), high past `DEPENDABOT_HIGH_ALERT_MAX_HOURS`
+  (default 168), counted from the alert's creation; a GHSA id or alert number in
+  `DEPENDABOT_ALERT_ACK` (comma list) does not page; same fixed text, numbers and ids in the log.
 - `model-drift.yml` runs the live-catalog guard (`scripts/test-gateway-model-ids.js`) every 6 hours,
   never on a push, and keeps one issue open while it fails (a cost row under its dearest live
   endpoint, or more than 15% above it for every servable model the row owns); a run whose only
@@ -508,6 +600,45 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
+- `outside-graders.yml` reads weekly what each outside grader in the Actions secret `OUTSIDE_GRADERS_JSON`
+  (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
+  twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
+  cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
+- `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
+  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
+  above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
+- `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
+  (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
+  explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
+  listing's prices and networks, the plugin's ClawHub scan state and served version, and the MCP tool
+  listings from the presence check's saved state), each surface under its own request budget. A finding
+  is money (a price, network or scheme a buyer or spend policy reads differently), claim (a data source
+  we no longer read named in a listing, `RETIRED_SOURCE_NAMES`), listing (a ClawHub scan of suspicious or
+  malicious) or copy (logged only); one issue opens on a money, claim or listing finding read two runs in
+  a row or a surface not measured three in a row,
+  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
+  key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
+- `ref-check.yml` reads the referral copies daily, unpaid, at most 80 reads (`scripts/ref-check.js`):
+  each `/ref/<slug>` (from the operator-only `/__operator/referral-routes.json`, read with the Actions
+  secret `AGENT402_OPERATOR_TOKEN` on that one read; which tools a marketplace sells is never public) answers one exact Base USDC accept to the split
+  contract its setup document names (and the repo variable `REF_CHECK_PAY_TO`, when set), at the
+  public route's price, with the attribution token echoed; the facilitator the offer names lists our
+  kind and answers /health; `referralSettlement` reads ok. The network's hosts are read from the
+  offer, never written down. Two failing runs in a row page (the previous result in the Actions cache;
+  none readable pages); a changed token version is a logged finding. The run log and job summary are
+  public, so they carry the result, failure classes and decision only, never a slug or a slug or read
+  count (`--detail` prints those on a local run). Paid round trip: offline in `scripts/test-referral-gate.js`.
+- `buyer-journey.yml` walks a first-time buyer's path weekly from public surfaces only (`scripts/buyer-journey.js`):
+  pages in Chromium at 375 and 1440 px, the docs' snippets run as printed, the docs' example tool bought once
+  with each stock client the docs name (installed fresh, secretless) with its receipt verified, and `/api/find` on
+  the docs' tasks. Each buy is signed at list price and a run is refused whole over the repo variable
+  `BUYER_JOURNEY_MAX_USD` (counted in the burner low-water mark); the buying job joins the keep-alive group only
+  while no keep-alive pass or presence check holds the burner. A failed payment pages at once, another step on two
+  runs in a row (`scripts/lib/buyer-journey-result.js`; `scripts/test-buyer-journey.js`).
+- `index402-sync.yml` reprices our 402 Index listings daily (`scripts/index402-sync.js`); its removals are a
+  plan unless the repo variable `INDEX402_REMOVE` is `1` or the dispatch's `remove` input is set, at most
+  `INDEX402_REMOVE_MAX` (default 100) a run (`.claude/rules/ops.md`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents
@@ -538,6 +669,8 @@ request, inside its 8-hour lifetime; a write carrying the session cookie needs S
   (`METERED_SLUGS` in `scripts/test-non-metered-examples.js`) because CI holds no third-party
   keys and must never spend upstream. Their inputs are covered by `scripts/test-report-probes.js`;
   the synthesis half is driven by hand with `scripts/audit-metered.mjs` (not in CI).
+  `scripts/known-answer-run.mjs` checks model-backed answers against answers fixed in advance on a local
+  FREE_MODE boot under a spend cap (`KNOWN_ANSWER_MAX_USD`, default 3), never in CI; offline test `scripts/test-known-answer-run.js`.
 - Correctness corpus: `scripts/test-corpus.js` (second inputs per tool, asserting values).
 - Unit/offline: `scripts/test-memory.js`, `test-find.js`, `test-discovery.js`,
   `tollbooth/test.js` + `edge.test.js` + `features.test.js`, and the many `scripts/test-*.js`.
@@ -572,6 +705,8 @@ if settlement then succeeds. We never declare the opt-in upfront payment flow: n
 payment flow. Anything that caches, credits or bills on handler status before settlement is
 unsafe: key it off the FINAL response (`res.on("finish")` with `res.statusCode === 200`). The
 idempotency cache, credits debit and refund ledger all follow this rule.
+Through the CDN a 502 or 504 leaves as 503 with `originalStatus` (`src/cdn-status-remap.js`); every
+in-process reader, these included, still reads the handler's 502 or 504 from `res.statusCode`.
 (`node_modules/@x402/express/dist/esm/index.mjs`.)
 **One exception, settle first** (`src/settle-first.js`; `GATEWAY_SETTLE_FIRST=off` removes it).
 Normal operation is unchanged: every buyer is served first and charged only on success. On the
@@ -654,7 +789,12 @@ Actions secrets), never in the repo. Rollout switches are generally "key present
 answers 415 and no listing or changelog line offers HEIC (image-exif reads its EXIF either way). `CREDITS_PERSONAL_US=on` (`src/credits-sales.js`)
 sells credits for personal use to US buyers; unset, credits are sold for business and builder use only. `CREDITS_PERSONAL_ALL=on` (with it)
 offers personal use everywhere outside sanctioned regions, with Stripe Tax computing the tax inside the price at checkout; unset, personal use stays US only. `LINK_IDENTITY_PERK=on`
-(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_PROMO_CODES=on`
+(`src/link-identity.js`) lets a verified Link agent attestation token claim the first-call allowance under its own per-address count; unset, the header is not read or moved and no surface mentions it. `CREDITS_STARTER_BALANCE` (a runtime switch,
+`src/feature-flags.js`; on by default, `off` turns it off; `src/credits-starter.js`) gives a one-time $0.25 starter balance
+of promotional credit at a first email sign-in on the credits connector, while credits are on sale and `MCP_OAUTH` is on:
+once per mailbox ever, per client address and per network within windows, and a $2 service-wide day total, in one shared
+document; never at `/mcp/claude` or to an email holding a key. Its debits book no sale (no `onDebit`; stats `starter`),
+and it is never refunded, topped up, wound down or moved to a campaign. `CREDITS_PROMO_CODES=on`
 (`src/credits-sales.js`) lets the credits checkouts take a Stripe promotion code (made in the dashboard) while credits are on sale; money figures follow the amount paid. `CREDITS_CRYPTO=on` (`src/credits-sales.js`) lets those checkouts offer the Stripe account's stablecoin method and every surface that says how credits are bought says card or crypto (USDC); unset, the checkouts exclude it and the copy says card. `AWS_MARKETPLACE_LISTING_URL`
 (`src/aws-presence.js`; an https address on aws.amazon.com under `/marketplace/`) names the public AWS Marketplace listing: set, while the /aws gate is on, `/aws/start` is indexed and links it, and the pay surfaces link `/aws/start`; unset or unusable, none of them names it. `UPSTREAM_KEY=on`
 (`src/upstream-key.js`) turns bring your own key on; unset, no route takes a key and no surface mentions it. `PAID_ANSWER_CONTRACT=on`
@@ -666,12 +806,17 @@ hosts; unset = its public hosts. `EVM_CHAIN_BOARDS=on` (`src/evm-chain-boards.js
 USDC transfers into indexed sellers' payout addresses on every EVM rail other than Base for the
 /x402-stats per-chain split; unset, those chains read `counted: false` and no chain read is made. Its
 reading is the state database row `evm-chain-boards.json`, else `EVM_CHAIN_BOARDS_FILE` (default
-`/data/evm-chain-boards.json`). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; off by
+`/data/evm-chain-boards.json`). A ranked chain (`RANKED_EVM_CHAINS`: Celo) is read at the same slots whatever
+`EVM_CHAIN_BOARDS` says and its sellers are ranked on /leaderboard and `/api/leaderboard?chain=celo` like Base's (the
+scan's rows, kept beside its counts); `CELO_BOARD=off` stops it (unset = on). `RESEARCH_SUBQUESTION_RERANK` (a runtime switch, `src/feature-flags.js`; on by
 default) ranks research-pro's and research-max's sources per sub-question and takes turns across them;
 off, every source is ranked against the question. Per-variable notes and thresholds live in `CLAUDE.local.md`. The backup
 bucket credentials (`BACKUP_S3_*`) live on Railway only, shown by `railway bucket credentials` and pasted by the operator
 into the service variables, never in Actions: the deploy job's variable upsert must not name a
-variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`).
+variable whose source of truth is Railway (`scripts/test-ci-secretless-install.js`). The same holds for the
+vault's: the agent402 service holds the vault bucket's READ-ONLY credential as `BACKUP_VAULT_S3_*`; the
+backup-vault service holds the backup bucket's READ-ONLY credential as `BACKUP_SOURCE_S3_*`, the vault's
+read and write one as `BACKUP_VAULT_S3_*`, and `BACKUP_ENCRYPTION_KEY`.
 `PRIVACY_EU_REPRESENTATIVE` and `PRIVACY_UK_REPRESENTATIVE` (JSON: name, address, email, optional
 since) name our data protection representatives on `/privacy` and `/dpa` (`src/privacy-representatives.js`):
 unset prints nothing (never a placeholder) and the operator view of `/api/gateway-status` reads
@@ -679,8 +824,31 @@ unset prints nothing (never a placeholder) and the operator view of `/api/gatewa
 The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_ALERT_USD`
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
+`BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
+one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
+answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes; a call of at least
+`BATCH_DISCOUNT_MIN_ITEMS` (default 10) inputs is quoted `BATCH_DISCOUNT_BPS` (default 1000) off each input, except a slug in
+`REFERRAL_SLUGS`, which is batched at list price.
+`X_REPLY_WATCH=on` (`src/x-reply-watch.js`, with `X_BEARER_TOKEN`) reads the replies to our own X posts once a day for the
+operator; unset, nothing is read and /privacy says nothing of it (on, /privacy prints its item, dated `X_REPLY_WATCH_PRIVACY_DATE`).
+`EVM_VALIDITY_FLOOR` (`src/evm-validity.js`; unset = `enforce`, a FREE_MODE server `log`) refuses, 422 before the run
+and uncharged, an EVM authorization signed too short for a route's measured run; `log` only logs it, `off` skips it.
+The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.
+`LLM_STREAM_MAX_MS` (`src/tools/llm-gateway-kit.js`; default 180000, a value can only lower it) is a streamed model answer's
+overall limit; a stream it cuts ends with a `stream_time_limit` frame and is charged only for what it delivered
+(`src/stream-cap-cut.js`: the delivered usage is the usage frame's cost, else the prompt plus the delivered answer text at the
+cost table's rate, `deliveredUsageEstimateUsd`; credits, upto and a card capture take it, a card at least its minimum; any other
+rail books the rest owed, on the held row of a settle-first resend too; with neither figure the call is charged as signed, never zero).
+`CF_WEB_ANALYTICS_TOKEN` (`src/cdn-rum.js`; a site token, anything else is off) serves the CDN's cookieless page-speed beacon
+through a first-party loader (`assets/js/cdn-rum-loader.js`) that loads it only when the never-cached `/api/consent-region`
+answer names a country outside the asked-first region (and no European time zone, Global Privacy Control or stored "No
+thanks"); pages stay the same for every country, so the CDN may keep them; never on a bearer-link or operator page. Unset,
+no loader, no beacon host in any policy and no /privacy sentence. The edge's automatic injection stays off: it would reach Europe.
 `SPONSORED_LISTINGS=on` (`src/sponsored-switch.js`) turns sponsored listings on; unset, no surface adds an ad row and no
 copy mentions ads; `SPONSORED_LISTINGS_FILE` (unset = memory) holds the campaign document on a build with no state database.
+`SPONSORED_ADDRESS_DAILY_MAX` (default 3; `src/sponsored-listing.js`) is how many sponsored first calls one client address takes
+per UTC day, counted in the claim's one update under a keyed digest of `limiterKey(req.ip)` (an IPv6 /64 is one address); past it,
+or with no readable address, the call is paid as usual.
 `CDP_ONRAMP_PROJECT_ID`, `CDP_ONRAMP_API_KEY_ID` and `CDP_ONRAMP_API_KEY_SECRET` (`src/onramp-session.js`; an
 Onramp-only key, never the settlement key) turn the Onramp link route on, all three or nothing; unset, the route is not
 registered and /privacy, /terms and /changelog say nothing of it. `X402_OWNERSHIP_PROOFS` (`src/ownership-proofs.js`;
@@ -695,12 +863,25 @@ outside); ledger rows booked before a listing are marked by `POST /__operator/sa
 no key, so earlier calls stay counted there.
 `FUNDING_RUNWAY_DAYS` (default 3; `src/funding-runway.js`) is how far ahead the operator view's
 `fundingRunway` word looks: `low-soon` when a wallet's fitted spend reaches its low-water line in that time.
+`FACILITATOR_HOST_KEYS` (Railway; unset = none; `src/facilitator-host-keys.js`) is a comma list of `host=key`: every request
+this server makes to an x402 facilitator (verify, settle and `/supported` on every client, the settle fallback chain and the
+Solana listed facilitator included, and the facilitator health and gas reads) whose URL host name equals a listed host, in any
+case and never by suffix or subdomain, carries `x-api-key: <key>` and never follows a redirect (a 3xx is a facilitator failure);
+a client that sends its own x-api-key keeps it. Every client
+is built from `FacilitatorClient` there, never the stock one (`scripts/test-facilitator-host-keys.js`). The key is never printed:
+a malformed entry warns at boot by position only, and a listed key a facilitator echoes is scrubbed from its answers and the
+diagnostics log.
 `X402LIST_OWNERSHIP_TOKEN` (Railway; unset = off; `src/x402list-token.js`) is served by `GET /.well-known/x402list.txt`
 as one line of text/plain, no-store, for a listing directory's ownership check: unset, empty, over 200 characters or
 holding a line break answers 404, and the value is never logged.
 `FUNDING_WATCH_ADDRESSES` (Railway; unset = off; `src/funding-watch.js`) adds wallets the server does not
 spend from (the scheduled paid checks' wallets) to that runway, read by public address only: a comma list
 of `label:chain:address:lineUsd` (chain `base` or `tempo`). No key for a watched wallet is ever set on the server.
+`BUYER_ORIGIN_SOURCES` (Railway; unset = off; `src/buyer-origin.js`) is a JSON array of at most 20
+`{label, hosts, userAgents}`: a paid usdc or credits sale whose Referer or Origin host or User-Agent matches keeps
+only that label (else `direct`) in the ledger's `buyer_origin` column, counted per origin on
+`/__operator/sales-by-origin.json` beside `marketplace`, `aws` and `connector`, which are read from the row itself.
+Labels and hosts live only in the variable; a malformed value is refused at boot and nothing is kept.
 `ANSWER_PRICE_FLOOR_USD` (unset = the list price; `src/tools/search.js`) is the web answer route's price floor,
 read at boot: a floor above the list price raises the catalog price to it (then regenerate the pack prices,
 `scripts/pack-prices.js`, for packs that call it); unset, at or under the list price, or malformed, the list

@@ -332,7 +332,7 @@ const offerAddress = (v) => evmAddressOk(v) || solanaAddressOk(v);
 const fromList = (list) => (v) => (typeof v === "string" && list.includes(v.toLowerCase()) ? v.toLowerCase() : null);
 const offerMethod = fromList(MPP_OFFER_METHODS), offerIntent = fromList(MPP_OFFER_INTENTS);
 const offerCurrency = (v) => (typeof v === "string" && offerAddress(v) ? v : fromList(MPP_OFFER_CURRENCY_CODES)(v));
-const offerForServe = (o) => (o && typeof o === "object" ? {
+export const offerForServe = (o) => (o && typeof o === "object" ? {
   method: offerMethod(o.method), intent: offerIntent(o.intent),
   recipient: typeof o.recipient === "string" && /^0x[0-9a-f]{40}$/.test(o.recipient) ? o.recipient : null,
   currency: offerCurrency(o.currency),
@@ -341,7 +341,7 @@ const offerForServe = (o) => (o && typeof o === "object" ? {
 } : null);
 // The offer tokens the visible offer did not carry, as the seller wrote them,
 // for the envelope; null when every one was served.
-const offerTokensForEnvelope = (o, shown) => {
+export const offerTokensForEnvelope = (o, shown) => {
   if (!o || typeof o !== "object" || !shown) return null;
   const out = {};
   for (const k of ["method", "intent", "currency"]) if (o[k] != null && shown[k] === null && typeof o[k] === "string") out[k] = o[k];

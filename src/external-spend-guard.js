@@ -450,6 +450,10 @@ function readChainFile() {
 function refreshFromFile(now = Date.now()) {
   if (PG) return true;
   const body = readChainFile();
+  // Read under the lock: the booking's write in the same take merges into
+  // this body rather than reading the file again (no other process can
+  // write it while the lock is ours), so the lock is held for one read.
+  if (fileLockDepth > 0) foldedUnderLock = { body };
   if (body === UNREADABLE) return false;
   if (body) adoptStoredBody(body, now);
   return true;
@@ -467,9 +471,17 @@ const FILE_LOCK = `${CHAIN_LEDGER_FILE}.lock`;
 // synchronously in short slices), so it is kept short: a holder keeps the
 // lock only around a few file calls. Database mode never takes this lock.
 const FILE_LOCK_WAIT_MS = Math.max(50, Number(process.env.WALLET_DAILY_LEDGER_LOCK_WAIT_MS) || 250);
+// FILE_LOCK_WAIT_MS bounds ONE holder; a waiter behind a line that is moving
+// keeps its place up to four times that in all (privateLockSync maxWaitMs).
+// A holder descheduled mid-hold on a busy machine, and the takes ahead of a
+// waiter in line, added up past one bound on the whole wait although no
+// holder was stuck: a spend refused because our own ledger lock was busy is
+// a refusal of ours, so the wait follows the line rather than the clock.
+const FILE_LOCK_MAX_WAIT_MS = 4 * FILE_LOCK_WAIT_MS;
 const FILE_LOCK_STALE_MS = 10_000;
 let fileLockDepth = 0;
 let fileLockHeld = null; // the current take's held() while fn runs under the lock
+let foldedUnderLock = null; // { body } the current take read, while fn runs under the lock
 /** False when the lock this process took has been taken over since (a
  *  stale-takeover race): the decision or write in hand is abandoned. */
 function fileLockStillOurs() {
@@ -483,19 +495,19 @@ export function __onFileLockCheck(fn) { fileLockHolderHook = typeof fn === "func
 function underFileLock(fn) {
   if (PG || fileLockDepth > 0) return { ok: true, value: fn() };
   let release = null;
-  try { release = privateLockSync(FILE_LOCK, { waitMs: FILE_LOCK_WAIT_MS, staleMs: FILE_LOCK_STALE_MS }); }
+  try { release = privateLockSync(FILE_LOCK, { waitMs: FILE_LOCK_WAIT_MS, maxWaitMs: FILE_LOCK_MAX_WAIT_MS, staleMs: FILE_LOCK_STALE_MS }); }
   catch (e) {
     if (e?.code === "ENOENT") return { ok: true, value: fn() };
     fileWarn(`[spend-guard] could not take ${FILE_LOCK} (${e?.code || e?.message}); chain spends are refused until it can be taken`);
     return { ok: false, why: e?.code || "error" };
   }
   if (!release) {
-    fileWarn(`[spend-guard] ${FILE_LOCK} is held by another process past ${FILE_LOCK_WAIT_MS} ms; this chain spend is refused`);
+    fileWarn(`[spend-guard] ${FILE_LOCK} was held by one process past ${FILE_LOCK_WAIT_MS} ms, or not reached in ${FILE_LOCK_MAX_WAIT_MS} ms; this chain spend is refused`);
     return { ok: false, why: "busy" };
   }
   fileLockDepth++;
   fileLockHeld = typeof release.held === "function" ? release.held : null;
-  try { return { ok: true, value: fn() }; } finally { fileLockDepth--; fileLockHeld = null; release(); }
+  try { return { ok: true, value: fn() }; } finally { fileLockDepth--; fileLockHeld = null; foldedUnderLock = null; release(); }
 }
 /** File mode: a chain spend whose ledger lock could not be taken. */
 function lockedRefusal(ck) {
@@ -541,7 +553,7 @@ function writeChainFileLocked(now) {
     // holder's file; the rows count here and the next write merges them.
     if (!fileLockStillOurs()) { persistChainLedgerSoon(); return; }
     // An unreadable file keeps the other processes' rows this process last read.
-    const body = readChainFile();
+    const body = foldedUnderLock ? foldedUnderLock.body : readChainFile();
     const stored = (body && body !== UNREADABLE ? body.chains : null) || Object.fromEntries([...chainLedger.entries()]);
     // Private to this user, never through a link, a temp per process (src/private-file.js).
     privateWriteAtomic(CHAIN_LEDGER_FILE, JSON.stringify(mergedChainBody(stored, now)));

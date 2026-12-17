@@ -31,6 +31,8 @@
 // canonical parameter, and that is still what the docs, the examples and the
 // 400's `expected` block say to send.
 
+import { overlongUrlRefusal } from "./url-input-cap.js";
+
 // canonical -> other names a caller plausibly reaches for. Directed on purpose:
 // requiring `host` accepts `domain`, and requiring `domain` accepts `host`, but
 // each direction is written out so neither is inferred.
@@ -172,7 +174,7 @@ export function applyInputAliases(input, def) {
 //      both names are reported back as ignored rather than guessed between.
 //
 // A field with no equivalent is never a 400 (the call still answers what it
-// can) and never silent either: every recognised field we did not apply is
+// can) and never silent either: every recognized field we did not apply is
 // named in the answer's `ignoredParams`, so a caller that asked for a date
 // range or raw HTML can see it was not applied. The advertised contract does
 // not change: schemas, examples and docs still name `q`, `count` and `url`.
@@ -342,12 +344,16 @@ export function requiredFieldAliasesOf(def) {
   return out;
 }
 
-/** A shape we recognise and refuse rather than half-serve: several URLs sent to
- *  a tool that reads one. Returns the 400 message, or null. Only when `url` is
+/** A shape we recognize and refuse rather than half-serve: a URL longer than
+ *  any page address (every tool), or several URLs sent to a tool that reads one. Returns the 400 message, or null. Only when `url` is
  *  absent: a caller who sent both is served the `url` they named, and the list
  *  is reported in `ignoredParams`. */
 export function shapeRefusal(input, def) {
-  if (!input || typeof input !== "object" || !def?.slug || !SINGLE_URL_TOOLS.includes(def.slug)) return null;
+  if (!input || typeof input !== "object") return null;
+  // A URL past the cap, in any tool or pack (src/url-input-cap.js).
+  const overlong = overlongUrlRefusal(input);
+  if (overlong) return overlong;
+  if (!def?.slug || !SINGLE_URL_TOOLS.includes(def.slug)) return null;
   if (hasValue(input.url)) return null;
   const v = input.urls;
   if (Array.isArray(v) && v.length > 1) {

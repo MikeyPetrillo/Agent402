@@ -16,24 +16,24 @@ import { hostRowHtml } from "./host-entry.js";
 // (safeHref, from ledger-chrome.js, the rule market-page.js uses too).
 
 const CSS = `
-.mpr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:start;padding:14px 16px;border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
+.mpr-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sp-3h);align-items:start;padding:var(--sp-3h) var(--sp-4);border:1px solid var(--hairline);background:var(--card);border-radius:var(--radius);}
 .mpr-name{font-weight:700;font-size:var(--fs-base);color:var(--ink);text-decoration:none}
-.mpr-host{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:2px}
-.mpr-desc{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:8px 0}
-.mpr-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.mpr-tag{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);border:1px solid var(--hairline);padding:2px 6px}
-.mpr-endpoint{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-soft);background:var(--panel);padding:6px 9px;margin-top:8px;display:inline-flex;flex-wrap:wrap;column-gap:.9em;max-width:100%}
+.mpr-host{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-0h)}
+.mpr-desc{font-size:var(--fs-md);line-height:1.5;color:var(--muted);margin:var(--sp-2) 0}
+.mpr-tags{display:flex;flex-wrap:wrap;gap:var(--sp-1);margin-top:var(--sp-1)}
+.mpr-tag{font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1)}
+.mpr-endpoint{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--on-panel-soft);background:var(--panel);padding:var(--sp-1) var(--sp-2);margin-top:var(--sp-2);display:inline-flex;flex-wrap:wrap;column-gap:.9em;max-width:100%}
 .mpr-endpoint>span{white-space:nowrap;min-width:0}
 .mpr-ep-path{overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.mpr-verified{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);white-space:nowrap}
+.mpr-verified{display:inline-flex;align-items:center;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--ok);white-space:nowrap}
 .mpr-dot{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
 .mkt-search-wrap{border:1px solid var(--control)}
 .mkt-search-wrap:focus-within{border-color:var(--accent)}
-.mpr-proven{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--ink);border:1px solid var(--ink);padding:2px 7px;margin-left:8px;white-space:nowrap}
+.mpr-proven{display:inline-flex;align-items:center;gap:var(--sp-1);font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--ink);border:1px solid var(--ink);padding:var(--sp-0h) var(--sp-2);margin-left:var(--sp-2);white-space:nowrap}
 .mlb-scroll{overflow-x:auto}
 .mlb-scroll table{border-collapse:collapse;width:100%;min-width:860px;font-size:var(--fs-md)}
-.mlb-scroll th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;text-align:left;padding:10px 12px;border-bottom:1px solid var(--hairline)}
-.mlb-scroll td{padding:10px 12px;border-bottom:1px solid var(--hairline);vertical-align:top}
+.mlb-scroll th{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:700;text-align:left;padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline)}
+.mlb-scroll td{padding:var(--sp-2) var(--sp-3);border-bottom:1px solid var(--hairline);vertical-align:top}
 .mlb-scroll td.num{font-family:var(--font-mono);text-align:right;white-space:nowrap}
 .mlb-scroll th.num{text-align:right}
 .mlb-addr{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);text-decoration:none}
@@ -73,31 +73,27 @@ function leaderboardHtml(lb, host = null) {
   // Ranks are renumbered over what is shown, so no gap reveals where we sat.
   const rows = (Array.isArray(lb?.rows) ? lb.rows : []).filter((r) => !r.self);
   const active = rankedMppRows(lb);
-  const floor = lb?.provenFloor;
-  const minPayers = lb?.provenMinPayers;
-  // The router's own rule, stated as it is applied (tempo-buyer.js): the
-  // transfer floor AND distinct payers that are not the recipient itself, then
-  // a tempo/charge offer on the live challenge (the router pays charge only).
-  const ruleText = `at least ${floor ?? "-"} inbound transfers in the window${minPayers != null ? ` from at least ${minPayers} distinct payers other than the recipient` : ""}, plus a tempo/charge offer on the live challenge`;
+  // The router column shows its verdict per row (routable, session only, not
+  // proven), never the rule or thresholds behind it.
   const routerCell = (r) => {
     if (r.routable) return `<span class="mpr-proven">routable</span>`;
     const dim = (t, title = "") => `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);white-space:nowrap;"${title ? ` title="${esc(title)}"` : ""}>${t}</span>`;
-    if (r.proven) return dim("session only", "On-chain floor met, but the live challenge offers no tempo/charge - the router pays charge only");
-    if (floor != null && r.transfers < floor) return dim(`below floor (${r.transfers.toLocaleString("en-US")} of ${floor} transfers)`);
-    if (minPayers != null && r.evidencePayers != null && r.evidencePayers < minPayers) return dim(`too few payers (${r.evidencePayers} of ${minPayers})`);
+    // The router's verdict only: the rule behind it (its thresholds) is not printed (owner decision, 2026-12-14).
+    if (r.proven) return dim("session only");
     return dim("not proven");
   };
   const hours = lb?.window?.approxHours;
   const hist = lb?.history;
-  const histNote = hist?.since ? ` Rolling 7d/30d columns sum what we observed since ${esc(hist.since)} (${hist.daysCovered || Object.keys(hist.days || {}).length} UTC day${(hist.daysCovered || 1) === 1 ? "" : "s"}${hist.gaps ? `, ${hist.gaps} refresh gap${hist.gaps === 1 ? "" : "s"} lost blocks` : ""}) - a running total from that date, not lifetime.` : "";
+  const histNote = hist?.since ? `The 7d and 30d columns sum what we observed since ${esc(hist.since)} (${hist.daysCovered || Object.keys(hist.days || {}).length} UTC day${(hist.daysCovered || 1) === 1 ? "" : "s"}${hist.gaps ? `, ${hist.gaps} refresh gap${hist.gaps === 1 ? "" : "s"} lost blocks` : ""}): a running total from that date, not lifetime.` : "";
   const viaFeed = lb?.window?.source === "tempo-api";
   const windowLabel = viaFeed ? `last ${hours}h` : (hours ? `last ~${hours}h` : "recent window");
   const windowSource = viaFeed
     ? "read from Tempo's transfer index (a 24-hour time window)"
     : `read from the chain by us over the ${esc(windowLabel)} (${lb?.window?.blocks ? `${lb.window.blocks.toLocaleString("en-US")} blocks` : "rpc window"})`;
+  // Freshness is a meta line under the heading, never inside it.
   const staleNote = lb?.stale
-    ? `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-left:10px;">stale &middot; last good read ${lb.generatedAt ? esc(agoLabel(lb.generatedAt)) : "never"}${lb.lastError ? ` &middot; ${esc(lb.lastError)}` : ""}</span>`
-    : (lb?.generatedAt ? `<span style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin-left:10px;">read on chain ${esc(agoLabel(lb.generatedAt))}</span>` : "");
+    ? `<span>stale</span><span>last good read ${lb.generatedAt ? esc(agoLabel(lb.generatedAt)) : "never"}</span>${lb.lastError ? `<span>${esc(lb.lastError)}</span>` : ""}`
+    : (lb?.generatedAt ? `<span>read on chain ${esc(agoLabel(lb.generatedAt))}</span>` : "");
   const explorer = "https://explore.tempo.xyz/address/";
   const MAX_NAMES = 4;
   const trs = active.map((r) => {
@@ -133,15 +129,17 @@ function leaderboardHtml(lb, host = null) {
     ? `<div class="mlb-scroll"><table>
       <thead><tr><th class="num">#</th><th>Seller &middot; Tempo recipient</th><th class="num" title="inbound USDC.e transfers in the read window">${esc(windowLabel)}</th><th class="num" title="rolling 7 days of observed transfers">7d</th><th class="num" title="rolling 30 days of observed transfers">30d</th><th class="num" title="distinct payer addresses in the read window">Payers</th><th class="num" title="7-day observed volume">Volume 7d</th><th>Router</th></tr></thead>
       <tbody>${trs}</tbody></table></div>`
-    : `<p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${lb?.generatedAt ? "No verified seller's recipient received a USDC.e transfer on Tempo in the window." : `First on-chain read pending - the leaderboard rebuilds ${cadenceWords(BOARD_REFRESH_MS)} from the verified index above.`}</p>`;
+    : `<p style="color:var(--muted);font-size:var(--fs-md);margin:0;">${lb?.generatedAt ? "No verified seller's recipient received a USDC.e transfer on Tempo in the window." : `First on-chain read pending. The leaderboard rebuilds ${cadenceWords(BOARD_REFRESH_MS)} from the verified index above.`}</p>`;
   const zero = rows.length - active.length; // host row already left out of both
   // (rows here are lb.rows; a row is active with a window OR a 30d count)
   return `
-  <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:40px 0 6px;border-bottom:1px solid var(--hairline);padding-bottom:8px;">MPP leaderboard &middot; settled on Tempo${staleNote}</h2>
-  <p style="font-size:var(--fs-sm);color:var(--faint);margin:0 0 12px;max-width:76ch;">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient address their <em>live</em> MPP challenge names, ${windowSource}. A window, not lifetime; an inbound transfer is the same proxy the <a href="/guides/smart-order-router" style="color:var(--muted);">router</a> requires before it spends (<span class="mpr-proven" style="margin:0;">routable</span> = ${esc(ruleText)}).${histNote} Our own recipient is not ranked; it is disclosed below the table. Ranked by 7d, then window. Machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a>.</p>
+  <h2 id="leaderboard" style="font-size:var(--fs-xl);font-weight:700;margin:var(--sp-7) 0 var(--sp-1);border-bottom:1px solid var(--hairline);padding-bottom:var(--sp-2);">MPP leaderboard &middot; settled on Tempo</h2>
+  ${staleNote ? `<p class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 var(--sp-2);">${staleNote}</p>` : ""}
+  <p style="font-size:var(--fs-sm);color:var(--muted);margin:0 0 var(--sp-2);">Verified sellers ranked by inbound USDC.e transfers on Tempo (chain 4217) to the recipient their <em>live</em> MPP challenge names, ${windowSource}. Ranked by 7d, then window; our own recipient is not ranked and is disclosed below the table. A window, not lifetime.${histNote ? ` ${histNote}` : ""}</p>
+  <p class="ml-meta" style="font-size:var(--fs-xs);margin:0 0 var(--sp-3);"><span>machine-readable: <a href="/api/mpp-leaderboard" style="color:var(--muted);">/api/mpp-leaderboard</a></span></p>
   ${table}
   ${hostRowHtml(host)}
-  ${zero > 0 ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;">${zero.toLocaleString("en-US")} more verified recipient${zero === 1 ? "" : "s"} with no inbound transfer observed (listed below, not ranked).</p>` : ""}`;
+  ${zero > 0 ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-2);">${zero.toLocaleString("en-US")} more verified recipient${zero === 1 ? "" : "s"} with no inbound transfer observed (listed below, not ranked).</p>` : ""}`;
 }
 
 /** An endpoint label is two whole units: the method and path, then the price.
@@ -213,7 +211,7 @@ function sellerRowHtml(served, lbByRecipient) {
       ${s.description ? `<p class="mpr-desc">${esc(clipProse(s.description))}</p>` : ""}
       ${endpointHtml}
       ${tagsHtml}
-      ${docsLinks ? `<div style="font-family:var(--font-mono);font-size:var(--fs-2xs);margin-top:8px;">${docsLinks}</div>` : ""}
+      ${docsLinks ? `<div style="font-family:var(--font-mono);font-size:var(--fs-2xs);margin-top:var(--sp-2);">${docsLinks}</div>` : ""}
     </div>
     <span class="mpr-verified"><span class="mpr-dot"></span>verified &middot; probed ${esc(agoLabel(s.lastProbeAt))}${provenHtml}</span>
   </div>`;
@@ -237,16 +235,16 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   const chainsNote = challengeRails.length
     ? (() => {
         const names = challengeRails.map((r) => esc(r.name));
-        const namesJoined = names.length > 1 ? `${names.slice(0, -1).join(", ")} & ${names.at(-1)}` : names[0];
+        const namesJoined = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
         const assetsJoined = [...new Set(challengeRails.map((r) => r.asset))].join(" / ");
-        return `<p style="font-size:var(--fs-sm);color:var(--faint);margin:10px 0 0;max-width:76ch;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)}) - <a href="/what-is-mpp" style="color:inherit;white-space:nowrap;">how MPP works here</a>.</p>`;
+        return `<p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 0;">Agent402 itself accepts MPP payment on ${namesJoined} (${esc(assetsJoined)})${tempoEnabled() ? ", and natively on Tempo, its own MPP payment method" : ""}. <a href="/what-is-mpp" style="color:inherit;white-space:nowrap;">How MPP works here</a>.</p>`;
       })()
     : "";
   // Tempo is a SEPARATE MPP payment method, not an x402-settled chain (it
   // rides Tempo's own TIP-1034 relay, never @x402/express) — deliberately
   // never folded into chainsNote above, which describes x402-derived rails.
-  const tempoNote = tempoEnabled()
-    ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:6px 0 0;max-width:76ch;">...and natively via Tempo (its own MPP payment method, not an x402-settled chain).</p>`
+  const tempoNote = tempoEnabled() && !challengeRails.length
+    ? `<p style="font-size:var(--fs-sm);color:var(--faint);margin:var(--sp-2) 0 0;">Agent402 accepts MPP natively on Tempo, its own MPP payment method.</p>`
     : "";
   const categories = [...new Set(sellers.flatMap((s) => humanView(s).categories || []))];
 
@@ -261,45 +259,45 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
     : "";
 
   const gapNote = discoveredTotal > verifiedCount
-    ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:10px;">${discoveredTotal.toLocaleString("en-US")} candidate origins discovered, ${verifiedCount.toLocaleString("en-US")} independently verified so far - a gap is normal (re-probe pending, or a listing that no longer answers).</p>`
+    ? `<p style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin-top:var(--sp-2);">${discoveredTotal.toLocaleString("en-US")} candidate origins discovered, ${verifiedCount.toLocaleString("en-US")} independently verified so far - a gap is normal (re-probe pending, or a listing that no longer answers).</p>`
     : "";
 
   // The roster is the long tail under the leaderboard: folded by default so
   // the page reads leaderboard -> method -> FAQ, open when the board is empty
   // (then the roster is the only evidence on the page).
   const rosterHtml = `
-  <details id="sellers" style="margin:40px 0 0;"${(leaderboard?.rows || []).length ? "" : " open"}>
-    <summary style="cursor:pointer;font-size:var(--fs-xl);font-weight:800;border-bottom:1px solid var(--hairline);padding-bottom:8px;margin:0 0 14px;list-style:none;">Verified MPP sellers <span class="ml-meta" style="display:inline-flex;margin:0;font-size:var(--fs-xs);font-weight:400;color:var(--muted);"><span>${verifiedCount.toLocaleString("en-US")} rows, folded</span><span>click to open</span></span></summary>
-    <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 12px;">Every row made a real, unpaid request that came back with a genuine WWW-Authenticate: Payment challenge.</p>
-    <div style="display:flex;flex-direction:column;gap:8px;">${rows}</div>
+  <details id="sellers" style="margin:var(--sp-7) 0 0;"${(leaderboard?.rows || []).length ? "" : " open"}>
+    <summary style="cursor:pointer;font-size:var(--fs-xl);font-weight:800;border-bottom:1px solid var(--hairline);padding-bottom:var(--sp-2);margin:0 0 var(--sp-3h);list-style:none;">Verified MPP sellers <span class="ml-meta" style="display:inline-flex;margin:0;font-size:var(--fs-xs);font-weight:400;color:var(--muted);"><span>${verifiedCount.toLocaleString("en-US")} rows, folded</span><span>click to open</span></span></summary>
+    <p style="font-size:var(--fs-sm);color:var(--faint);margin:-6px 0 var(--sp-3);">Every row made a real, unpaid request that came back with a genuine WWW-Authenticate: Payment challenge.</p>
+    <div style="display:flex;flex-direction:column;gap:var(--sp-2);">${rows}</div>
     ${honesty}
     ${gapNote}
   </details>`;
 
   const statsHtml = `
-  <div class="ml-2col ml-4col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 0;">
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">VERIFIED SELLERS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${verifiedCount.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">probed live, not just listed</p></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">ENDPOINTS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalEndpoints.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:2px 0 0;">advertised across verified sellers</p></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CATEGORIES</div><div style="font-size:var(--fs-2xl);font-weight:800;">${categories.length}</div></div>
-    <div style="border:1px solid var(--hairline);background:var(--card);padding:14px 16px;border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">DISCOVERED TOTAL</div><div style="font-size:var(--fs-2xl);font-weight:800;">${discoveredTotal.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:2px 0 0;"><span>verified included</span>${discoveredTotal > verifiedCount ? `<span>${(discoveredTotal - verifiedCount).toLocaleString("en-US")} pending or failed</span>` : ""}</div></div>
+  <div class="ml-2col ml-4col" style="display:grid;grid-template-columns:repeat(4,1fr);gap:var(--sp-3h);margin:var(--sp-5) 0 0;">
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">VERIFIED SELLERS</div><div style="font-size:var(--fs-2xl);font-weight:800;">${verifiedCount.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:var(--sp-0h) 0 0;">probed live, not just listed</p></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">ENDPOINTS LISTED</div><div style="font-size:var(--fs-2xl);font-weight:800;">${totalEndpoints.toLocaleString("en-US")}</div><p style="font-size:var(--fs-xs);line-height:1.4;color:var(--faint);margin:var(--sp-0h) 0 0;">advertised across verified sellers</p></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">CATEGORIES</div><div style="font-size:var(--fs-2xl);font-weight:800;">${categories.length}</div></div>
+    <div style="border:1px solid var(--hairline);background:var(--card);padding:var(--sp-3h) var(--sp-4);border-radius:var(--radius);"><div style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);letter-spacing:.06em;">DISCOVERED TOTAL</div><div style="font-size:var(--fs-2xl);font-weight:800;">${discoveredTotal.toLocaleString("en-US")}</div><div class="ml-meta" style="font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);margin:var(--sp-0h) 0 0;"><span>verified included</span>${discoveredTotal > verifiedCount ? `<span>${(discoveredTotal - verifiedCount).toLocaleString("en-US")} pending or failed</span>` : ""}</div></div>
   </div>`;
 
   const headerHtml = `
   <div>
-    <h1 style="font-size:var(--fs-3xl);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;">The MPP marketplace.</h1>
-    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;max-width:76ch;">A live-verified index of sellers on the MPP payment protocol - ${verifiedCount.toLocaleString("en-US")} confirmed by a real, unpaid probe of their actual endpoint, not just claimed by a registry.</p>
+    <h1 style="font-size:var(--fs-3xl);font-weight:800;letter-spacing:-.02em;margin:0 0 var(--sp-2);">The MPP marketplace.</h1>
+    <p style="font-size:var(--fs-lg);color:var(--muted);margin:0;">A live-verified index of sellers on the MPP payment protocol. ${verifiedCount.toLocaleString("en-US")} are confirmed by a real, unpaid probe of their own endpoint, not only claimed by a registry.</p>
     ${chainsNote}
     ${tempoNote}
-    <div style="margin:18px 0 0;padding:16px 18px;border:1px solid var(--hairline);background:var(--paper);max-width:640px;border-radius:var(--radius);">
+    <div style="margin:var(--sp-4h) 0 0;padding:var(--sp-4) var(--sp-4h);border:1px solid var(--hairline);background:var(--paper);border-radius:var(--radius);">
       <div id="list-api">
-        <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:8px;color:var(--ink);">Register in one call</div>
-        <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px;">Your API's origin</label>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:2 1 220px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
-          <input id="reg-path" type="text" placeholder="/v1/priced-endpoint (optional)" aria-label="Priced path to probe (optional)" style="flex:1 1 160px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:9px 12px;border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
+        <div style="font-weight:800;font-size:var(--fs-base);margin-bottom:var(--sp-2);color:var(--ink);">Register in one call</div>
+        <label for="reg-origin" style="display:block;font-family:var(--font-mono);font-size:var(--fs-2xs);color:var(--faint);text-transform:uppercase;letter-spacing:.08em;margin-bottom:var(--sp-1);">Your API's origin</label>
+        <div style="display:flex;gap:var(--sp-2);flex-wrap:wrap;">
+          <input id="reg-origin" type="url" placeholder="https://api.example.com" style="flex:2 1 220px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
+          <input id="reg-path" type="text" placeholder="/v1/endpoint" aria-label="Priced path to probe (optional)" title="Path (optional)" style="flex:1 1 160px;font-family:var(--font-mono);font-size:var(--fs-sm);padding:var(--sp-2) var(--sp-3);border:1px solid var(--hairline);background:var(--paper);color:var(--ink);">
           <button class="btn btn-primary btn-sm" id="reg-go" data-endpoint="/api/mpp-index/register">Submit</button>
         </div>
-        <div id="reg-out" role="status" aria-live="polite" data-listed-note="Appears on /mpp-marketplace." style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--muted);margin-top:8px;">Free, no account - we probe your origin for a genuine MPP challenge and list you if it answers.</div>
+        <div id="reg-out" role="status" aria-live="polite" data-listed-note="Appears on /mpp-marketplace." style="font-size:var(--fs-sm);color:var(--muted);margin-top:var(--sp-2);">Free, no account: we list you once your origin answers a real MPP challenge.</div>
       </div>
       <script src="/js/reg-form.js"></script>
     </div>
@@ -307,16 +305,16 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   </div>`;
 
   const methodSection = `
-  <div style="padding:26px;border:1px solid var(--hairline);background:var(--card);margin-top:48px;border-radius:var(--radius);">
-    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:14px;">HOW THIS INDEX IS BUILT</div>
-    <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink);">Crawled and verified, not curated</h2>
+  <div style="padding:var(--sp-5);border:1px solid var(--hairline);background:var(--card);margin-top:var(--sp-7);border-radius:var(--radius);">
+    <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">HOW THIS INDEX IS BUILT</div>
+    <h2 style="font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink);">Crawled and verified, not curated</h2>
     <div style="display:flex;flex-direction:column;">${[
       "Discovery: the public mpp.dev services registry, a public MPP explorer's origin list, and anyone who self-registers at POST /api/mpp-index/register.",
       "Every listed origin gets one real, unpaid request. It carries no example input.",
       "A listing counts as verified only when that request genuinely comes back with a WWW-Authenticate: Payment challenge.",
       `A crawl cycle re-probes every known origin ${mppCrawlIntervalLabel()}; a seller that stops answering drops out of the verified count on its own.`,
-    ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:12px;padding:11px 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>
-    <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:14px 0 0;">Two known scope limits: sellers hosted as per-tenant paths on one shared gateway domain aren't discoverable yet, and a seller the mpp.dev registry does not list, whose /openapi.json marks no operation paid, is probed at its origin root unless the submitter names the priced path (the optional path field, or a path property in the POST body).</p>
+    ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>
+    <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3h) 0 0;">Two known scope limits: sellers hosted as per-tenant paths on one shared gateway domain aren't discoverable yet, and a seller the mpp.dev registry does not list, whose /openapi.json marks no operation paid, is probed at its origin root unless the submitter names the priced path (the optional path field, or a path property in the POST body).</p>
   </div>`;
 
   const MPP_FAQS = [
@@ -328,8 +326,8 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   ];
   const faqHtml = MPP_FAQS.map((f) => `<article class="ml-faq-row"><h3 style="font-weight:600;font-size:var(--fs-lg);margin:0;color:var(--ink);">${esc(f.q)}</h3><p style="font-size:var(--fs-base);line-height:1.65;color:var(--muted);margin:0;">${esc(f.a)}</p></article>`).join("");
   const faqSection = `
-  <div style="margin:56px 0 0;">
-    <h2 style="font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 20px;color:var(--ink);">About this index.</h2>
+  <div style="margin:var(--sp-8) 0 0;">
+    <h2 style="font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-4h);color:var(--ink);">About this index.</h2>
     <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid var(--hairline);">${faqHtml}</div>
   </div>`;
 
@@ -374,7 +372,7 @@ export function mppMarketPage(baseUrl, snapshot, leaderboard = null, { host = nu
   <section>${methodSection}</section>
   <section>${faqSection}</section>
   <section>
-    <p class="ml-meta" style="font-size:var(--fs-xs);margin-top:28px;"><span>machine-readable</span><span><a href="/api/mpp-index">/api/mpp-index</a></span><span><a href="/api/mpp-leaderboard">/api/mpp-leaderboard</a></span><span>upstream registry <a href="https://mpp.dev/api/services">mpp.dev/api/services</a></span></p>
+    <p class="ml-meta" style="font-size:var(--fs-xs);margin-top:var(--sp-6);"><span>machine-readable</span><span><a href="/api/mpp-index">/api/mpp-index</a></span><span><a href="/api/mpp-leaderboard">/api/mpp-leaderboard</a></span><span>upstream registry <a href="https://mpp.dev/api/services">mpp.dev/api/services</a></span></p>
   </section>
 </div>
 ${ledgerFooterCompact()}`;

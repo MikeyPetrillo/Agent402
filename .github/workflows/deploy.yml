@@ -912,9 +912,13 @@ jobs:
     # bump arrived with a green CI that could not have caught a client
     # regression. Prod is not in-memory: REDIS_URL is set there, and the shared
     # limiter FAILS CLOSED, so a client regression refuses trials.
+    # Every service image comes from Google's Docker Hub mirror, pinned by
+    # digest to the image Docker Hub serves under that tag: Docker Hub answers
+    # a runner's anonymous pull "denied" at times, and the job then dies before
+    # any test (scripts/lib/ci-images.js, scripts/test-ci-image-registries.js).
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1063,6 +1067,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""
@@ -1105,7 +1110,7 @@ jobs:
       - name: Live visualizer outbound guard and per-address stream cap (services/live, offline)
         run: node services/live/test-guard.js
 
-      - name: Offline suites (11 scripts, one process each)
+      - name: Offline suites (13 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1155,7 +1160,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1266,10 +1271,10 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (37 scripts, one process each)
+      - name: Offline suites (41 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 1
 
-      - name: Offline suites (60 scripts, one process each)
+      - name: Offline suites (63 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a3 2
 
   test-unit-a2:
@@ -1295,7 +1300,7 @@ jobs:
         shard: [1, 2, 3]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1307,7 +1312,7 @@ jobs:
       # documents, records, ledgers and leases the server keeps there. Each
       # suite makes and drops its own schema. Under CI a missing database FAILS those suites (scripts/lib/test-pg.js).
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -1374,7 +1379,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (26 scripts, one process each)
+      - name: Offline suites (27 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 1
 
       # The live-catalog guard (scripts/test-gateway-model-ids.js) runs every 6
@@ -1472,7 +1477,7 @@ jobs:
         if: matrix.shard == 1
         run: node scripts/test-payment-guide.js
 
-      - name: Offline suites (56 scripts, one process each)
+      - name: Offline suites (57 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a2 6
 
   test-unit-a4:
@@ -1501,7 +1506,7 @@ jobs:
         shard: [1, 2]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1609,14 +1614,14 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (36 scripts, one process each)
+      - name: Offline suites (40 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 1
 
       - name: x402 Bazaar discovery shape (POST→bodyType, GET→queryParams, example types match schema)
         if: matrix.shard == 1
         run: node scripts/check-bazaar.mjs
 
-      - name: Offline suites (111 scripts, one process each)
+      - name: Offline suites (114 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 2
 
       - name: Crawl backoff (stop re-probing an origin that keeps saying no)
@@ -1625,7 +1630,7 @@ jobs:
 
       - name: OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)
         run: node scripts/fetch-tessdata.js tessdata eng spa fra deu
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (59 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-a4 3
 
       - name: Socket supply-chain scan (dependency behaviour, not just versions)
@@ -1634,7 +1639,7 @@ jobs:
           SOCKET_API_TOKEN: ${{ secrets.SOCKET_API_TOKEN }}
         run: node scripts/socket-check.js
 
-      - name: Offline suites (58 scripts, one process each)
+      - name: Offline suites (62 scripts, one process each)
         env:
           # scripts/test-package-registry-sync.js: an npm version this run publishes is pending, not owed.
           AGENT402_PUBLISH_RUN: ${{ needs.markers.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish') }}
@@ -1686,7 +1691,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1837,7 +1842,7 @@ jobs:
     # limiter FAILS CLOSED, so a client regression refuses trials.
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -1906,13 +1911,13 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (14 scripts, one process each)
+      - name: Offline suites (16 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 1
 
       - name: Tool-count sync (static surfaces match the live catalog total — no count drift)
         run: node scripts/sync-count.js --check
 
-      - name: Offline suites (42 scripts, one process each)
+      - name: Offline suites (54 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b3 2
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -1936,7 +1941,7 @@ jobs:
     timeout-minutes: 60
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -2012,7 +2017,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (42 scripts, one process each)
+      - name: Offline suites (44 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b2 1
 
   test-unit-b4:
@@ -2041,7 +2046,7 @@ jobs:
         shard: [1, 2]
     services:
       redis:
-        image: redis:7-alpine
+        image: mirror.gcr.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -2051,7 +2056,7 @@ jobs:
           --health-retries 20
       # A throwaway Postgres for the decide service's storage test.
       postgres:
-        image: postgres:16-alpine
+        image: mirror.gcr.io/library/postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
         env:
           POSTGRES_USER: decide
           POSTGRES_HOST_AUTH_METHOD: trust
@@ -2120,7 +2125,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (67 scripts, one process each)
+      - name: Offline suites (70 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 1
 
       - name: "Redis integration (the REAL client against a REAL server — cap-of-1, refund, cache round trip; the gap that made a redis major bump undecidable)"
@@ -2143,7 +2148,7 @@ jobs:
         if: matrix.shard == 1
         run: X402_INDEX_CRAWL=off node scripts/test-crawl-robots.js
 
-      - name: Offline suites (195 scripts, one process each)
+      - name: Offline suites (204 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-b4 3
 
   test-unit-d:
@@ -2228,7 +2233,7 @@ jobs:
           AGENT402_MCP_MAX_PER_MIN=1000000 AGENT402_MCP_MAX_PER_HOUR=1000000 \
             X402_SYNC_ON_START=false FREE_MODE=true X402_PAYWALL_PROBES_PER_CYCLE=0 PORT=3000 node src/server.js &
           for i in $(seq 1 20); do curl -s localhost:3000/health >/dev/null && break; sleep 1; done
-      - name: Offline suites (301 scripts, one process each)
+      - name: Offline suites (305 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 1
 
       - name: Search-kit tests (Brave web/news/images/suggest — validation always runs; live calls opt-in via BRAVE_LIVE_TEST=1, otherwise paid-canary covers post-deploy)
@@ -2237,7 +2242,7 @@ jobs:
         env:
           BRAVE_API_KEY: ${{ secrets.BRAVE_API_KEY }}
 
-      - name: Offline suites (59 scripts, one process each)
+      - name: Offline suites (64 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-d 2
 
       - name: Crawl revalidates instead of re-downloading (ETag/If-None-Match, 304 is success not an upstream error - offline)
@@ -2786,7 +2791,7 @@ jobs:
           SOLANA_402=$(jq -r '[.accepts[]? | select((.network // "") | startswith("solana:"))] | length' /tmp/402req.json 2>/dev/null || echo 0)
           [ "$SOLANA_402" -ge 1 ] || { echo "402 accepts is missing the Solana option despite SOLANA_WALLET_ADDRESS being set"; exit 1; }
 
-      - name: Offline suites (5 scripts, one process each)
+      - name: Offline suites (6 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -2859,7 +2864,7 @@ jobs:
           node mcp/test.js
 
 
-      - name: Offline suites (50 scripts, one process each)
+      - name: Offline suites (61 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-paid2 1
 
 
@@ -3023,6 +3028,12 @@ jobs:
       # the lenient sweep touches that shared minute budget; then test-all hands
       # it every route it covers (TEST_ALL_SKIP_STRICT_COVERED) and sweeps the rest.
       - name: Non-metered paid examples (strict — 502/503/504 fail; NETWORK leniency hole)
+        # The runner's own key for its keyed outage read: one ping of CoinGecko's
+        # keyed host, made only when a tool marks a CoinGecko outage
+        # (scripts/lib/upstream-outage.js keyedMarkedSourceReads). Read under its
+        # own name, so nothing else in the runner reads it.
+        env:
+          OUTAGE_READ_COINGECKO_API_KEY: ${{ secrets.COINGECKO_CI_API_KEY }}
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-non-metered-examples.js
 
       # Published examples fetch from agent402.tools or our /fixtures/, never
@@ -3093,7 +3104,7 @@ jobs:
       # Rendered text contrast: every visible text vs its real backdrop, both themes, 390 + 1280 px (Chromium; a dark-surface token on a light surface is invisible in light mode, /sell 2026-09-10)
       - name: Text contrast (rendered, WCAG AA, both themes)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-text-contrast.js
-      # Wrap quality, measured: line boxes read back in Chromium at 1440, 768, 390 and 360 px;
+      # Wrap quality, measured: line boxes read back in Chromium at 1440, 1024, 768, 390 and 360 px;
       # rags, early breaks, split words and labels, long small-mono captions, lone
       # grid or row items, cut placeholders and ellipses, code names split mid-word
       # and text past the viewport are counted per page, width and rule against the
@@ -3104,8 +3115,14 @@ jobs:
       # crawlers off: the shared server on :3000 crawls live sellers, and their names
       # and counts change between runs, so the pages it measured were never the same
       # twice. The templates are what this guards; seller data is not in the repo.
-      - name: Wrap quality (rendered line boxes, 1440 + 768 + 390 + 360 px, sitemap + wiki, families sampled, shrink-only baseline)
+      - name: Wrap quality (rendered line boxes, 1440 + 1024 + 768 + 390 + 360 px, sitemap + wiki, families sampled, shrink-only baseline)
         run: node scripts/test-wrap-quality.js
+      # Tap targets, measured: every hand-written page and wiki page at 390 px on a
+      # touch screen (pointer: coarse); a standalone control (button, field,
+      # summary, a link not inside a sentence) under 44 x 44 px is counted per
+      # page against the shrink-only scripts/tap-target-baseline.json.
+      - name: Tap targets (rendered hit areas, 390 px touch, shrink-only baseline)
+        run: node scripts/test-tap-targets.js
       # Sticky chrome, measured: html and body are never scroll containers, and the
       # nav, docs TOC, playground panel and 101 bar hold their offsets after a scroll
       # (Chromium, 1440 + 390 px). Boots its own server like the wrap check.
@@ -3393,6 +3410,9 @@ jobs:
       - name: Hamburger menu aria-label toggles with aria-expanded (real browser click, not a static string check)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-burger-aria-label.js
 
+      - name: Keyboard shortcuts and the credits key panel (/ and Ctrl-K search, ? sheet, focus trap, Escape, never while typing; a pasted key stays in the page; real browser, own port-0 boot)
+        run: node scripts/test-site-keys-browser.js
+
       - name: Copied text carries no word joiner or no-break space the widow pass put in (real browser copy event)
         run: TARGET_URL=http://127.0.0.1:3000 node scripts/test-copy-joiners.js
 
@@ -3543,7 +3563,7 @@ jobs:
           COINGECKO_API_KEY: ""
         run: npm ci
 
-      - name: Offline suites (114 scripts, one process each)
+      - name: Offline suites (120 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-pricing 1
       - name: Runner kills and memory (on failure)
         if: failure()
@@ -3694,7 +3714,7 @@ jobs:
           # a main push with no before): empty, so the gate runs (fail-open).
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && github.event.before || github.ref != 'refs/heads/main' && 'main')) || '' }}
 
-      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on 4099-4101)
+      - name: Gate agent402-facilitator (real signed Stellar testnet payments; boots its own servers on loopback ports the OS picks)
         # Runs unless the scope step read a diff with no facilitator change
         # (fail-open: a scope step that wrote nothing runs it).
         run: |
@@ -3793,7 +3813,7 @@ jobs:
           for i in $(seq 1 40); do curl -sf http://127.0.0.1:3000/health >/dev/null 2>&1 && break; sleep 1; done
           curl -sf http://127.0.0.1:3000/health >/dev/null || { echo "server never became healthy"; tail -40 /tmp/unit-c-srv.log; exit 1; }
 
-      - name: Offline suites (38 scripts, one process each)
+      - name: Offline suites (45 scripts, one process each)
         run: bash scripts/ci/run-step.sh test-unit-c2 1
 
       # The publish gate's package audit, as a dry run on every dev-branch push
@@ -3826,6 +3846,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""
@@ -3911,6 +3932,7 @@ jobs:
           OPEN_METEO_API_KEY: ""
           BLS_API_KEY: ""
           COINGECKO_API_KEY: ""
+          OUTAGE_READ_COINGECKO_API_KEY: ""
           TEST_PAYER_STELLAR_SECRET: ""
           CLAWHUB_TOKEN: ""
           RAILWAY_API_TOKEN: ""
@@ -4156,10 +4178,11 @@ jobs:
             if grep -q '_authToken' "$NPMRC"; then
               echo "removing _authToken line(s) so npm authenticates via OIDC"
               sed -i.bak '/_authToken/d' "$NPMRC"
-              # sed -i leaves $NPMRC.bak holding the ORIGINAL auth line. Empty
-              # today, but it would hold a real token under the documented
-              # NODE_AUTH_TOKEN rollback - and this job still runs a pinned
-              # third-party CLI (ClawHub) after this step. Delete it.
+              # sed -i leaves $NPMRC.bak holding the ORIGINAL auth line. It is
+              # empty here (no token rollback exists: npm ends token publishing
+              # around January 2027, so a token is never re-added), but this
+              # job still runs a pinned third-party CLI (ClawHub) after this
+              # step, so no copy of an auth line outlives it. Delete it.
               rm -f "$NPMRC.bak"
               echo "--- npmrc after ---"; sed -E 's/(=).*/\1<redacted>/' "$NPMRC"
             else
@@ -4172,8 +4195,9 @@ jobs:
           # Ask npm's OIDC exchange endpoint DIRECTLY what it thinks of our
           # trusted publisher. The CLI falls through to token auth silently
           # (ENEEDAUTH) whether the config is missing OR mismatched, which
-          # cannot tell us which - this can. Diagnostic only: never fails the
-          # step, and the exchanged token is not used to publish.
+          # cannot tell us which - this can. It fails the step only when a
+          # package with a new version to publish is refused (below); the
+          # exchanged token is never used to publish.
           if [ -n "$ACTIONS_ID_TOKEN_REQUEST_URL" ]; then
             IDTOK=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
               "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" \
@@ -4225,7 +4249,10 @@ jobs:
                 printf "  %-28s HTTP %s  %-38s %s\n" "$PKG" "$CODE" "$VERDICT" "$PENDING"
                 if [ "$CODE" != "201" ]; then
                   case "$PENDING" in
-                    PENDING*) UNMATCHED_PENDING="$UNMATCHED_PENDING $PKG@$VER" ;;
+                    # Only a refusal (4xx) is a missing or mismatched trusted
+                    # publisher; a 5xx or no answer is the registry, and the
+                    # publish step itself still decides.
+                    PENDING*) case "$CODE" in 4??) UNMATCHED_PENDING="$UNMATCHED_PENDING $PKG@$VER" ;; *) echo "::warning::$PKG: the npm exchange answered HTTP $CODE, so its trusted publisher could not be read before the publish" ;; esac ;;
                     *) echo "::warning::$PKG has no matching npm trusted publisher. Nothing to publish right now, but its next version bump will fail to authenticate." ;;
                   esac
                 fi
@@ -4233,6 +4260,11 @@ jobs:
               if [ -n "$UNMATCHED_PENDING" ]; then
                 echo "::error::These packages have a NEW version to publish but no matching npm trusted publisher, so their publish step will fail:$UNMATCHED_PENDING"
                 echo "::error::Fix on npmjs.com (needs an owner + 2FA; a token cannot set it): package → Settings → Trusted Publisher → GitHub Actions, organization/repository MikeyPetrillo/Agent402, workflow file deploy.yml, environment 'agent402 / production' (with the spaces, exactly as the claim above prints it)."
+                # Stop before the first publish: the steps below publish one
+                # package at a time, so going on would ship the matched packages
+                # and fail on this one, a release split across versions.
+                rm -f /tmp/oidc-out.txt
+                exit 1
               fi
               # A successful exchange body is {"token":"npm_..."} - a live
               # short-lived publish credential. The gates moved to publish-gate,
@@ -5905,9 +5937,14 @@ jobs:
           # The registry validates the npm version EXISTS before it registers
           # it, and npm takes ~a minute to serve a version it just accepted.
           # Retry only that propagation 404, never any other refusal, for up
-          # to ~3 minutes.
+          # to ~3 minutes. A publisher that knows --skip-existing (v1.8.27 and
+          # later) is given it, so a re-run whose version the registry already
+          # holds (the search above can lag a publish) ends as success; an
+          # older pinned publisher runs without it, as before.
+          skip=""
+          if ../mcp-publisher publish --help 2>&1 | grep -q -- '--skip-existing'; then skip="--skip-existing"; fi
           for attempt in 1 2 3 4 5 6 7 8 9; do
-            if out=$(../mcp-publisher publish 2>&1); then printf '%s\n' "$out"; break; fi
+            if out=$(../mcp-publisher publish $skip 2>&1); then printf '%s\n' "$out"; break; fi
             printf '%s\n' "$out"
             if [ "$attempt" = 9 ] || ! printf '%s' "$out" | grep -q "was not found (status: 404)"; then
               echo "::error::registry publish failed (attempt $attempt)"; exit 1

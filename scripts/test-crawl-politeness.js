@@ -105,8 +105,8 @@ ok(/const due = originsDueThisCycle\(ordered, crawlCycle, CRAWL_ORIGINS_PER_OPER
    "runCrawl actually applies the per-operator filter");
 // The pool runs the turns made from the filtered list (landingTurns groups the
 // origins behind one landing host; it adds and drops none), and each turn is
-// the scheduled crawl of its origin.
-ok(/const turns = landingTurns\(due, \{/.test(index) && /await runPool\(turns, CRAWL_CONCURRENCY, async \(turn\) => \{/.test(index)
+// the scheduled crawl of its origin. The plan may run inside its named span.
+ok(/const turns = (?:laneSpan\("crawl-cycle-plan", \(\) => )?landingTurns\(due, \{/.test(index) && /await runPool\(turns, CRAWL_CONCURRENCY, async \(turn\) => \{/.test(index)
    && /const takeTurn = async \(origin\) => \{\n\s+const outcome = \{ ours: false \};\n\s+const skip = await crawlScheduled\(origin, outcome\);/.test(index) && /await crawlSeller\(origin, \{ scheduled: true/.test(index),
    "and crawls the FILTERED list, not the full one");
 {

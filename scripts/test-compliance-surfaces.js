@@ -49,7 +49,7 @@ const privacy = privacyPage(BASE), privacyText = strip(privacy);
   const GUIDE = "A report is most useful with the time of the request, the paying wallet or transaction, and the route it used. Never send a wallet key, a password, or a copy of an image or file showing child sexual exploitation: describe it and tell us where you saw it.";
   const section = (text, from, to) => { const i = text.indexOf(from), j = text.indexOf(to, i + 1); return i >= 0 && j > i ? text.slice(i, j) : ""; };
   const enforcement = section(termsText, "Enforcement We may refuse service", "The published index");
-  const abuse = section(privacyText, "Abuse & legal requests Wallet addresses associated", "Operator & contact");
+  const abuse = section(privacyText, "Abuse and legal requests Wallet addresses associated", "Operator and contact");
   ok(enforcement.length > 0 && abuse.length > 0, "control: the terms Enforcement and privacy Abuse sections are found");
   ok(enforcement.includes(GUIDE), "terms Enforcement: what a report needs and what never to send");
   ok(abuse.includes(GUIDE), "privacy Abuse: what a report needs and what never to send");
@@ -215,7 +215,7 @@ ok(/required choice, to request that we start at once/.test(termsText), "terms: 
   const ALLOWED = [
     [/keep the attribution and license notice with it/, "a data license's own notice, the reader's duty"],
     [/with or without notice/, "disclaims notice"],
-    [/how to have a service removed - by email or by disallowing/, "the site owner writes to us"],
+    [/how to have a service removed \(by email or by disallowing the User-Agent, with no reason required either way\)\./, "the site owner writes to us"],
     [/a notice may concern that content too/, "a copyright notice someone sends us"],
     [/send a notice to our designated agent/, "the DMCA notice a complainant sends (17 U.S.C. 512(c)(3))"],
     [/take reasonable steps to notify the person who provided it, where we can identify them/, "the DMCA duty to notify the provider (17 U.S.C. 512(g)(2)(A))"],

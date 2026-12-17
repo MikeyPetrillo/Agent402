@@ -87,6 +87,7 @@ import { stateDbEnabled, trackStoreReady } from "./state-db.js";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded, keyOf as sharedKeyOf, OP_MS } from "./shared-limits.js";
 import { getSharedRedisClient } from "./shared-limit.js";
 import { withLoopTimeout } from "./loop-deadline.js";
+import { limiterKey } from "./rate-limit.js";
 
 const MICRO = 1_000_000;
 const MAX_KEYS = 20_000;
@@ -114,6 +115,7 @@ export const DEFAULT_GLOBAL_BUDGET_USD = 2;
 //   - attest: an attestation on Base is permanent and paid for in gas;
 //   - feedback: the verdict is stored against the sale;
 //   - price-webhook, coin-alert: the registration is kept and later delivered to;
+//   - testnet-fund: the faucet drip is sent and spends the shared faucet allowance;
 //   - every route that spends our own wallet (catalog `spendsOwnWallet` or
 //     `paysThirdPartySeller`: the route-execute tiers, seller-payability, the
 //     flight tools, decide-execute): it pays outside sellers or gas from our
@@ -156,6 +158,13 @@ function digestSecret() {
   // records simply do not match after a restart (the service-wide one does).
   if (!processSecret) processSecret = randomBytes(32).toString("hex");
   return processSecret;
+}
+
+/** The client-address key a ticket is counted under: `ip:` and the address
+ *  as limiterKey reads it (an IPv6 /64 is one client, an IPv4 address as
+ *  given), so rotating addresses inside one /64 shares one budget. */
+export function hangupAddressKey(ip) {
+  return `ip:${limiterKey(String(ip ?? "?"))}`;
 }
 
 /** `kind:digest` for a raw identity key. The kind ("ip", "tempo", "credits",

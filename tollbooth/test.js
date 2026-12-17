@@ -114,4 +114,61 @@ try {
   upstream.close();
 }
 
+// ---- Middleware mode strips the same forgeable headers before next() ----
+{
+  const FORGED = {
+    "x-tollbooth-paid": "pow", "x-tollbooth-error": "none", "x-pow-error": "none", "x-forwarded-host": "evil.example",
+    forwarded: "for=1.2.3.4;proto=https", "x-real-ip": "1.2.3.4", "cf-connecting-ip": "1.2.3.4", "true-client-ip": "1.2.3.4",
+    "x-client-ip": "1.2.3.4", "fastly-client-ip": "1.2.3.4", "x-forwarded-proto": "https", "x-forwarded-port": "443",
+    via: "1.1 evil", "x-forwarded-for": "1.2.3.4",
+  };
+  const GATE = ["x-tollbooth-paid", "x-tollbooth-error", "x-pow-error"];
+  const echoApp = (trust) => {
+    const a = express();
+    if (trust !== undefined) a.set("trust proxy", trust);
+    a.use(createTollbooth({ powDifficulty: 8 }));
+    a.use((req, res) => res.json({ headers: req.headers, raw: req.rawHeaders.filter((_, i) => i % 2 === 0).map((h) => h.toLowerCase()), ip: req.ip, protocol: req.protocol }));
+    return a;
+  };
+  const call = async (app, headers) => {
+    const srv = app.listen(0, "127.0.0.1");
+    await new Promise((r) => srv.once("listening", r));
+    try { return await (await fetch(`http://127.0.0.1:${srv.address().port}/page`, { headers })).json(); }
+    finally { srv.close(); }
+  };
+  // No trusted proxy (Express's default): every forgeable header is gone, from headers and rawHeaders.
+  const plain = await call(echoApp(), { ...humanUA, ...FORGED, "x-custom": "ok" });
+  const left = Object.keys(FORGED).filter((h) => plain.headers[h] !== undefined || plain.raw.includes(h));
+  if (left.length) fail(`middleware must strip client-forged trust headers before next(), left: ${left.join(", ")}`);
+  if (plain.headers["x-custom"] !== "ok" || !plain.raw.includes("x-custom")) fail("middleware must keep ordinary headers");
+  if (plain.ip !== "127.0.0.1" && plain.ip !== "::ffff:127.0.0.1") fail(`req.ip stays the socket address, saw ${plain.ip}`);
+  // A charged request that pays by proof of work reaches the app stripped too.
+  const sol = await (async () => {
+    const srv = echoApp().listen(0, "127.0.0.1");
+    await new Promise((r) => srv.once("listening", r));
+    try {
+      const u = `http://127.0.0.1:${srv.address().port}/page`;
+      const q = await (await fetch(u, { headers: botUA })).json();
+      const pow = `${q.proofOfWork.token}:${solve(q.proofOfWork.challenge, q.proofOfWork.difficulty)}`;
+      const r = await fetch(u, { headers: { ...botUA, ...FORGED, "x-pow-solution": pow } });
+      return { status: r.status, body: await r.json() };
+    } finally { srv.close(); }
+  })();
+  if (sol.status !== 200 || Object.keys(FORGED).some((h) => sol.body.headers[h] !== undefined)) fail(`a paid request reaches the app stripped too (${sol.status})`);
+  // A proxy the app trusts: its forwarding headers stay for req.ip and req.protocol; the gate's own never pass.
+  const trusted = await call(echoApp("loopback"), { ...humanUA, ...FORGED });
+  if (GATE.some((h) => trusted.headers[h] !== undefined)) fail("the gate's own signals are stripped even from a trusted proxy");
+  if (trusted.headers["x-forwarded-for"] !== "1.2.3.4" || trusted.ip !== "1.2.3.4" || trusted.protocol !== "https") fail(`a trusted proxy's forwarding headers stay (ip ${trusted.ip}, protocol ${trusted.protocol})`);
+  // A hop count or true names no proxy: what Express reads stays, the other headers a client can write go.
+  for (const t of [1, true]) {
+    const hop = await call(echoApp(t), { ...humanUA, ...FORGED });
+    const stay = Object.keys(FORGED).filter((h) => hop.headers[h] !== undefined).sort().join(",");
+    if (stay !== "x-forwarded-for,x-forwarded-host,x-forwarded-proto" || hop.ip !== "1.2.3.4" || hop.protocol !== "https") fail(`trust proxy ${t}: kept ${stay} (ip ${hop.ip}, protocol ${hop.protocol})`);
+  }
+  // Control: trust set for another address only: the loopback peer is not trusted, so they go.
+  const other = await call(echoApp("10.0.0.1"), { ...humanUA, ...FORGED });
+  if (Object.keys(FORGED).some((h) => other.headers[h] !== undefined)) fail("a peer the trust setting does not name is not trusted");
+  console.log("8. middleware strips forged trust headers before next(); a trusted proxy keeps its forwarding headers ✓");
+}
+
 console.log("\nagent402-tollbooth: all assertions passed ✓");

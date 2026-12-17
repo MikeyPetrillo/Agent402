@@ -30,6 +30,8 @@ import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
 import { STUB_ANSWER, STUB_CITATIONS } from "./lib/brave-answer-stub-preload.js";
 import { waitUntil } from "./lib/wait-until.js";
+// The question label: the page chrome may add its own classes beside as-asked (ml-ph-kept, src/ledger-chrome.js).
+const ASKED_LABEL = /<p class="(?:[\w-]+ )*as-asked(?: [\w-]+)*">Asked by the caller<\/p>/;
 
 const SHARE_DIR = mkdtempSync(join(tmpdir(), "answer-share-"));
 process.env.ANSWER_SHARE_DIR = SHARE_DIR;
@@ -268,7 +270,7 @@ const DATA = { query: "q", answer: "a", citations: [] };
   writeFileSync(join(SHARE_DIR, `${rec.id}.json`), JSON.stringify({ ...rec, answer: "second render" }));
   const b = await (await fetch(`${L}/answers/${rec.id}`)).text();
   ok(a.includes("first render") && b === a && AS.__htmlCache.has(rec.id), "the rendered page is cached per id (a record is sanitized once)");
-  ok(a.includes('<p class="as-asked">Asked by the caller</p>'), "the page labels the question as the caller's");
+  ok(ASKED_LABEL.test(a), "the page labels the question as the caller's");
   await AS.removeShare(rec.id, "test", { log: () => {} });
   const g = await fetch(`${L}/answers/${rec.id}`);
   ok(g.status === 410 && /was removed/.test(await g.text()) && !AS.__htmlCache.has(rec.id), "after a takedown the page answers 410 removed and the cached render is dropped");
@@ -417,7 +419,7 @@ try {
     ok(/default-src 'self'/.test(r.headers.get("content-security-policy") || ""), "the page carries the site CSP");
     ok(html.includes("what is x402") && html.includes('<li id="source-2">'), "the page shows the question and its sources");
     checkHostile(html, "served page");
-    ok(html.includes('<p class="as-asked">Asked by the caller</p>'), "the served page labels the question as the caller's");
+    ok(ASKED_LABEL.test(html), "the served page labels the question as the caller's");
     ok(!/(^|,)\s*accept\s*(,|$)/i.test(r.headers.get("vary") || ""), `the page does not vary on Accept (vary: ${r.headers.get("vary")})`);
     const viaAccept = await fetch(served(link.url), { headers: { accept: "application/json" } });
     ok(viaAccept.status === 200 && /^text\/html/.test(viaAccept.headers.get("content-type") || ""), "the page address answers HTML whatever Accept says");

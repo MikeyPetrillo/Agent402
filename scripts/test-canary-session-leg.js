@@ -28,11 +28,12 @@ const EVM = 'Payment id="e", realm="t", method="evm", intent="charge", request="
 const receipt = () => Receipt.serialize(Receipt.from({ method: "tempo", status: "success", timestamp: new Date().toISOString(), reference: CH_ID }));
 
 // A site: the unpaid 402, the manifest, the statement.
-const site = ({ www = `${EVM}, ${challenge()}`, spent = "0.002", payTo = PAYTO, statementStatus = 200 } = {}) => {
+const site = ({ www = `${EVM}, ${challenge()}`, spent = "0.002", payTo = PAYTO, statementStatus = 200, sessionsOn = false } = {}) => {
   const calls = [];
   const f = async (url) => {
     calls.push(String(url));
     if (String(url).endsWith("/.well-known/x402")) return Response.json({ payment: { x402: { payTo } } });
+    if (String(url).endsWith("/api/gateway-status")) return Response.json(sessionsOn ? { mppSessions: { status: "ok" } } : {});
     if (String(url).includes("/api/mpp/session/")) return statementStatus === 200 ? Response.json({ channelId: CH_ID, spent }) : new Response("{}", { status: statementStatus });
     return new Response("{}", { status: 402, headers: { "www-authenticate": www } });
   };
@@ -57,7 +58,7 @@ const managerStub = ({ answers = [200, 200], openFails = false, receipts = true,
 const account = { address: OTHER };
 const run = (o = {}) => {
   const mgr = o.mgr || managerStub();
-  return runSessionLeg({ target: T, fetchImpl: o.fetchImpl || site(), accountOf: async () => (o.noKey ? null : account), managerOf: async () => mgr, env: o.env || {} }).then((out) => ({ out, mgr }));
+  return runSessionLeg({ target: T, fetchImpl: o.fetchImpl || site(), accountOf: async () => (o.noKey ? null : account), managerOf: async () => mgr, env: o.env || {}, log: o.log || (() => {}), retryPauseMs: 0 }).then((out) => ({ out, mgr }));
 };
 
 // ---- Parsing and the refusal rule.
@@ -83,6 +84,16 @@ ok(typeof stock.fetch === "function" && typeof stock.close === "function" && sto
 {
   const { out, mgr } = await run({ fetchImpl: site({ www: EVM }) });
   ok(out.kind === "skip" && mgr.paid === 0, "no session challenge: the leg skips and pays nothing");
+}
+{
+  const { out, mgr } = await run({ fetchImpl: site({ www: EVM, sessionsOn: true }) });
+  ok(out.kind === "warn" && /carries no tempo\/session challenge/.test(out.detail) && mgr.paid === 0, "sessions on but no offer on the leg's route: warns, pays nothing");
+}
+{
+  const { SESSION_LEG_PATH } = await import("./canary-session-leg.js");
+  const { MPP_SESSION_POLLING_SLUGS: list } = await import("../src/mpp-session-slugs.js").catch(() => ({}));
+  const slug = SESSION_LEG_PATH.split("?")[0].replace(/^\/api\//, "");
+  ok(!Array.isArray(list) || list.includes(slug), `the leg's route (${slug}) is on the session polling list`);
 }
 {
   const { out, mgr } = await run({ noKey: true });
@@ -141,6 +152,45 @@ ok(typeof stock.fetch === "function" && typeof stock.close === "function" && sto
 {
   const { out, mgr } = await run({ mgr: managerStub({ closeThrows: true }) });
   ok(out.kind === "page" && /close/.test(out.detail) && mgr.closes === 1, "a refused cooperative close pages");
+}
+
+// ---- Transport resets (run 49254885918): the unpaid reads retry once; a paid
+// call never does.
+const reset = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }) });
+const flaky = (inner, { match, times = 1, err = reset } = {}) => {
+  let left = times;
+  const f = async (url) => {
+    if (match(String(url)) && left > 0) { left--; throw err(); }
+    return inner(url);
+  };
+  f.calls = inner.calls;
+  return f;
+};
+for (const [what, match] of [["unpaid 402 read", (u) => u.endsWith(SESSION_LEG_PATH)], ["manifest read", (u) => u.endsWith("/.well-known/x402")], ["statement read", (u) => u.includes("/api/mpp/session/")]]) {
+  const lines = [];
+  const inner = site();
+  const { out } = await run({ fetchImpl: flaky(inner, { match }), log: (l) => lines.push(l) });
+  ok(out.kind === "ok" && lines.length === 1 && lines[0].includes(what) && /ECONNRESET/.test(lines[0]), `a reset on the ${what} is retried once, logged, and the leg passes`);
+}
+{
+  const inner = site();
+  let threw = null;
+  try { await run({ fetchImpl: flaky(inner, { match: (u) => u.endsWith(SESSION_LEG_PATH), times: 2 }) }); } catch (e) { threw = e; }
+  ok(threw && /fetch failed/.test(threw.message) && inner.calls.filter((u) => u.endsWith(SESSION_LEG_PATH)).length === 0, "control: a second reset on the same read is not retried again (the error reaches the caller)");
+}
+{
+  const inner = site();
+  const dns = () => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("getaddrinfo ENOTFOUND t"), { code: "ENOTFOUND" }) });
+  let threw = null;
+  try { await run({ fetchImpl: flaky(inner, { match: (u) => u.endsWith(SESSION_LEG_PATH), err: dns }) }); } catch (e) { threw = e; }
+  ok(threw && inner.calls.length === 0, "control: an error that is not a connection reset is never retried");
+}
+{
+  const mgr = managerStub();
+  const inner = mgr.fetch;
+  mgr.fetch = async (...a) => { if (mgr.paid === 1) { mgr.paid++; throw reset(); } return inner.apply(mgr, a); };
+  const { out } = await run({ mgr });
+  ok(out.kind === "warn" && /second voucher/.test(out.detail) && /reset/.test(out.detail) && mgr.paid === 2 && mgr.closes === 1, "a reset on the second paid call warns in the leg's words, is not retried, and the channel is closed");
 }
 
 console.log(failed ? `\n${failed} failed` : "\nall passed");

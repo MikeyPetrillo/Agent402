@@ -34,19 +34,25 @@
 //   - a records hold (operator, a legal request) suspends every deletion of
 //     that inbox until it is released; an owner's delete is then done at release.
 //
-// REFUSED, NEVER STORED (narrow named lists, each with controls in
-// scripts/test-form-inbox.js):
-//   - CREDENTIAL_FIELD_RULES: a field whose name asks for a password, a card
-//     number or code, a government id number, a bank account or a secret key
-//     is refused when the inbox is made (and a field of type "password");
-//   - CREDENTIAL_VALUE_RULES: a posted value shaped as a payment card number
-//     (13 to 19 digits that pass the Luhn check), a US social security number
-//     or a private key block is refused, and nothing of that post is stored.
+// REFUSED WHEN THE INBOX IS MADE (a narrow named list, with controls in
+// scripts/test-form-inbox.js): CREDENTIAL_FIELD_RULES, a field whose name
+// asks for a password, a card number or code, a government id number, a bank
+// account or a secret key (and a field of type "password").
+// MASKED, NEVER REFUSED (owner decision 2026-12-13: no visitor post is
+// refused for what it holds): a posted card number (13 to 19 digits that
+// pass the Luhn check), a US social security number, a private key block, a
+// wallet key (64 hex digits, a 64-byte base58 key or byte list) or a
+// recovery phrase (twelve or more BIP-39 words), in one field or split
+// across fields, is replaced by the marker naming its kind (MASKS) and the
+// post is stored; nothing masked is stored, logged or emailed. The visitor's
+// confirmation names what was removed (removedNote), a redirect carries the
+// kinds in REMOVED_PARAM, and the owner's digest counts them by kind.
 //
 // VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
 // read answers mark it untrustedContent, the CSV export prefixes a cell that
 // a spreadsheet would read as a formula, and the post answer is fixed text.
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
 import { ensurePrivateDir, privateReadFile, privateWriteAtomic } from "./private-file.js";
@@ -54,8 +60,11 @@ import { dataRoot } from "./data-root.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx } from "./state-db.js";
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
-import { formInboxKeyOf, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
+import { formInboxKeyOf, formInboxEnabled, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
 import { BIP39_ENGLISH_SET } from "./bip39-english.js";
+import { pushAll } from "./spread-safe.js";
+import { assertPublicUrl } from "./tools/fetch-guard.js";
+import { parseWebhookUrl, webhookShown, buildDelivery, sendDelivery, createInflight, RETRY_DELAYS_MS as HOOK_RETRY_DELAYS_MS, QUEUE_MAX as HOOK_QUEUE_MAX, ATTEMPT_LEASE_MS as HOOK_LEASE_MS, PER_PASS_MAX as HOOK_PER_PASS } from "./form-inbox-webhook.js";
 
 export { FORM_INBOX_SLUG };
 /** Days an inbox takes posts: its price covers this period. */
@@ -174,19 +183,21 @@ function asciiDigit(ch) {
 }
 /** A value as the value rules read it: NFKC (full-width digits and letters to
  *  their plain forms, a no-break space to a space), every format character
- *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) removed,
- *  every space form to one space, every dash form to "-" and every decimal
- *  digit of any script to its ASCII digit. Linear; the stored value is never changed. */
+ *  (Cf: zero-width spaces and joiners, bidi marks, the soft hyphen) and every
+ *  combining mark left on its own (M) removed,
+ *  every space form to one space, every dash form to "-", every decimal
+ *  digit of any script to its ASCII digit and every Cyrillic or Greek letter
+ *  that reads as a Latin one to that letter (CONFUSABLE). Linear; the stored value is never changed. */
 export function valueForRules(value) {
-  return String(value ?? "").normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
-    .replace(/(?![0-9])\p{Nd}/gu, asciiDigit);
+  return foldText(String(value ?? ""));
+}
+function foldText(s) {
+  return unconfuse(s.normalize("NFKC").replace(/[\p{Cf}\p{M}]/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
+    .replace(/(?![0-9])\p{Nd}/gu, asciiDigit));
 }
 // A separator between digit groups: a run of one to three characters that are
 // neither letters nor digits (spaces, dots, dashes, slashes, underscores ...).
 const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
-// A card number written in its printed groups, any separator between them:
-// 4-4-4-4 (with a last group of one to three for 17 to 19 digits) or 4-6-4/5.
-const CARD_GROUPED_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])[2-6][0-9]{3}${SEP}(?:[0-9]{4}${SEP}[0-9]{4}${SEP}[0-9]{4}(?:${SEP}[0-9]{1,3})?|[0-9]{6}${SEP}[0-9]{4,5})(?![\p{L}\p{N}])`, "gu");
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
 // The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
@@ -231,67 +242,125 @@ const standsAlone = (v, first, last) => !alnumAt(v, first.start - 1) && !alnumAt
 // an id's own text more often than a separator someone typed: a card is not
 // read across it, and an SSN only beside a word that names one.
 const hexLetterGap = (gap) => /[a-f]/i.test(gap);
-const cardDigits = (d) => d.length >= 13 && d.length <= 19 && /^[2-6]/.test(d) && luhn(d) && !/^(\d)\1+$/.test(d);
-/** A card number written as groups with one separator repeated, any separator
- *  of up to four characters (a letter at most), all its digits read with every
- *  separator stripped: three or more groups of one printed size from the
- *  run's start or to its end that hold 13 to 19 digits and stand alone (one
- *  or two groups are read
- *  by the rules above). */
+// 13 to 19 digits that pass the Luhn check, not one digit repeated, starting
+// 2 to 6, or 8 when an issuer publishes the range (RuPay and UnionPay 81, 82).
+const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) || (d[0] === "8" && issuerNumber(d))) && luhn(d) && !/^(\d)\1+$/.test(d);
+// CARDS IN ONE VALUE. Every reader below starts at EVERY digit group that
+// stands alone (no letter or digit before it) and tries every window of whole
+// groups after it up to 19 digits that ends standing alone, so a card is found
+// wherever it starts in a longer run (a decoy before it, or digits a mask left
+// on each side of it). Linear: each start reads at most 19 groups.
+// Four shapes, each then held to the card check (cardDigits):
+//   - one group of 13 to 19 digits, standing alone or against a letter
+//     ("x4111111111111111");
+//   - loose: groups joined by any run of spaces, dots or dashes;
+//   - printed: the printed groups 4-4-4-4 (a last group of one to three for 17
+//     to 19 digits) or 4-6-4/5, any separator of one to three characters that
+//     are neither letters nor digits between them;
+//   - runs: groups with one separator repeated (any separator of up to four
+//     characters, a letter at most, no hex letter), three or more groups of
+//     one printed size (one, two or four digits), the last no longer, the way
+//     a card is written: a list of numbers ("218,96,189,78") is not read as one.
+// Each card's span [start, end) is pushed to `out`.
+const LOOSE_GAP_RE = /^[ .-]+$/;
+const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
-function cardInRuns(v, groups) {
-  for (const [a, b] of sameSeparatorRuns(groups)) {
-    if (b - a < 2 || hexLetterGap(groups[a + 1].gap)) continue;
-    // Groups of one printed size (one, two or four digits), the last no
-    // longer, the way a card is written: a list of numbers ("218,96,189,78")
-    // is not read as one.
-    const len = (i) => groups[i].digits.length;
-    let d = "";
-    const size = len(a);
-    for (let i = a; i <= b && d.length <= 19; i++) {
-      if (!PRINTED_GROUP.has(size) || len(i) > size || (i > a + 1 && len(i - 1) !== size)) break;
-      d += groups[i].digits;
-      if (i - a >= 2 && cardDigits(d) && standsAlone(v, groups[a], groups[i])) return true;
+const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
+function cardWindowSpans(v, groups, out) {
+  const n = groups.length;
+  const loose = new Uint8Array(n), printed = new Uint8Array(n);
+  for (let i = 1; i < n; i++) {
+    const raw = v.slice(groups[i - 1].end, groups[i].start);
+    loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
+    printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
+  }
+  const len = (i) => groups[i].digits.length;
+  // A window ends standing alone: no letter or digit after it, or (one group
+  // of 13 to 19 digits on its own) no digit after it, so "x4111..." is read.
+  const push = (s, e, d, endOk) => { if ((endOk || !alnumAt(v, groups[e].end)) && cardDigits(d)) out.push([groups[s].start, groups[e].end]); };
+  for (let s = 0; s < n; s++) {
+    const g = groups[s];
+    if (!cardLead(g)) continue;
+    const alone = !alnumAt(v, g.start - 1);
+    // one group of 13 to 19 digits, whatever letter stands beside it
+    if (len(s) >= 13 && len(s) <= 19) push(s, s, g.digits, true);
+    // loose
+    if (alone) {
+      let d = "";
+      for (let e = s; e < n && (e === s || loose[e]); e++) {
+        d += groups[e].digits;
+        if (d.length > 19) break;
+        if (d.length >= 13 && e > s) push(s, e, d, false);
+      }
     }
-    d = "";
-    for (let i = b; i >= a && d.length <= 19; i--) {
-      if (i < b && (!PRINTED_GROUP.has(len(i)) || len(i) !== len(b - 1) || len(i) < len(b))) break;
-      d = groups[i].digits + d;
-      if (b - i >= 2 && cardDigits(d) && standsAlone(v, groups[i], groups[b])) return true;
+    // printed
+    if (alone && len(s) === 4 && s + 2 < n && printed[s + 1] && printed[s + 2]) {
+      const d3 = g.digits + groups[s + 1].digits + groups[s + 2].digits;
+      if (len(s + 1) === 6 && (len(s + 2) === 4 || len(s + 2) === 5)) push(s, s + 2, d3, false);
+      if (len(s + 1) === 4 && len(s + 2) === 4 && s + 3 < n && printed[s + 3] && len(s + 3) === 4) {
+        const d4 = d3 + groups[s + 3].digits;
+        push(s, s + 3, d4, false);
+        if (s + 4 < n && printed[s + 4] && len(s + 4) <= 3) push(s, s + 4, d4 + groups[s + 4].digits, false);
+      }
+    }
+    // runs: one separator repeated. Inside a run the separator stands for
+    // the boundary (a letter separator touches every group), so a window may
+    // start or end at any group of the run.
+    const size = len(s);
+    if (!PRINTED_GROUP.has(size) || s + 2 >= n) continue;
+    const sep = groups[s + 1].gap;
+    if (sep === null || hexLetterGap(sep) || !(alone || g.gap === sep)) continue;
+    let d = g.digits;
+    for (let e = s + 1; e < n && groups[e].gap === sep && d.length + len(e) <= 19; e++) {
+      if (len(e) > size || (e > s + 1 && len(e - 1) !== size)) break;
+      d += groups[e].digits;
+      if (e - s >= 2 && d.length >= 13) push(s, e, d, e + 1 < n && groups[e + 1].gap === sep);
     }
   }
-  return false;
+  return out;
+}
+/** Every card in one value already read through the rules' fold, as spans
+ *  [start, end) in `v`, possibly overlapping. Linear. */
+function cardSpans(v, groups = digitGroups(v)) {
+  return cardWindowSpans(v, groups, []);
 }
 const ssnDigits = (area, group, serial) => area.length === 3 && group.length === 2 && serial.length === 4 && !/^(?:000|666|9)/.test(area) && group !== "00" && serial !== "0000";
-/** An SSN in the separated 3-2-4 shape, one separator repeated (any separator
- *  of up to four characters, a letter at most), standing alone: no other group
- *  is joined to it by a separator. Beside a word that names an SSN (or in a
- *  field named for one), any chain of separated groups holding nine digits. */
-function ssnInGroups(v, groups, cued) {
+/** SSNs in a value's digit groups: the separated 3-2-4 shape, one separator
+ *  repeated (any separator of up to four characters, a letter at most),
+ *  standing alone: no other group is joined to it by a separator. Beside a
+ *  word that names an SSN (or in a field named for one), any chain of
+ *  separated groups holding nine digits. Each one's span is pushed to `out`. */
+function ssnGroupSpans(v, groups, cued, out) {
   for (const [a, b] of sameSeparatorRuns(groups)) {
     if (b - a !== 2 || !standsAlone(v, groups[a], groups[b]) || (hexLetterGap(groups[a + 1].gap) && !cued)) continue;
     if (groups[a].gap !== null || (groups[b + 1] && groups[b + 1].gap !== null)) continue;
-    if (ssnDigits(groups[a].digits, groups[a + 1].digits, groups[b].digits)) return true;
+    if (ssnDigits(groups[a].digits, groups[a + 1].digits, groups[b].digits)) out.push([groups[a].start, groups[b].end, "ssn", "a social security number"]);
   }
-  if (!cued) return false;
+  if (!cued) return;
   let start = 0;
   for (let i = 1; i <= groups.length; i++) {
     if (groups[i] && groups[i].gap !== null) continue;
-    const d = groups.slice(start, i).map((g) => g.digits).join("");
-    if (i - start > 1 && d.length === 9 && standsAlone(v, groups[start], groups[i - 1]) && ssnDigits(d.slice(0, 3), d.slice(3, 5), d.slice(5))) return true;
+    let d = "";
+    for (let k = start; k < i && d.length <= 9; k++) d += groups[k].digits;
+    if (i - start > 1 && d.length === 9 && standsAlone(v, groups[start], groups[i - 1]) && ssnDigits(d.slice(0, 3), d.slice(3, 5), d.slice(5))) out.push([groups[start].start, groups[i - 1].end, "ssn", "a social security number"]);
     start = i;
   }
-  return false;
 }
+// ---- what a value is read for ---------------------------------------------
+// FINDERS. Each reads a value already through the rules' fold and pushes the
+// spans [start, end, kind, what] of what it finds; every one is linear in the
+// value's length. `kind` names the mask that replaces it (MASKS); `what` is
+// the reader's own word for it (credentialValueRule).
 // A wallet's secret key in hex: 64 hex digits standing alone, with or without
-// 0x. A transaction hash or digest has the same shape and is refused too: the
+// 0x. A transaction hash or digest has the same shape and is masked too: the
 // inbox's owner names its fields and the visitor writes the words beside a
 // value, so neither a field's name nor a word can tell a hash from a key.
-const HEX_KEY_RE = /(?<![0-9a-z])(?:0x)?[0-9a-f]{64}(?![0-9a-z])/i;
-const hexKeyIn = (v) => HEX_KEY_RE.test(v);
+// Shorter hex (a 40-digit commit, a 32-digit digest, a 40-digit address) is
+// no key and is kept.
+const HEX_KEY_G = /(?<![0-9a-z])(?:0x)?[0-9a-f]{64}(?![0-9a-z])/gi;
 // A 64-byte secret key in base58 (a Solana keypair, 86 to 88 characters):
 // any token of the base58 alphabet of that length that decodes to 64 bytes. A
-// transaction signature is 64 bytes too and is refused the same way.
+// transaction signature is 64 bytes too and is masked the same way.
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const B58_TOKEN_RE = /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{80,90}(?![1-9A-HJ-NP-Za-km-z])/g;
 function base58Bytes(s) {
@@ -301,61 +370,75 @@ function base58Bytes(s) {
   while (lead < s.length && s[lead] === "1") lead++;
   return lead + (n === 0n ? 0 : Math.ceil(n.toString(16).length / 2));
 }
-function base58KeyIn(v) {
-  for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64) return true;
-  return false;
-}
 // The same key as a list of 64 byte values ("[12,34,...]", the keypair file form).
-const BYTE_ARRAY_KEY_RE = /\[\s*(?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3}\s*\]/;
+const BYTE_ARRAY_KEY_G = /\[\s*(?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3}\s*\]/g;
+function walletKeySpans(v, out) {
+  for (const m of v.matchAll(HEX_KEY_G)) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
+  for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
+  for (const m of v.matchAll(BYTE_ARRAY_KEY_G)) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
+}
+// An armor line of four or five dashes, any case, with or without a type word
+// or PGP's "block"; or the same words with no dashes, then key text. Masked
+// from the header to the end of its END line, or to the end of the text when
+// there is none.
+const ARMOR_BEGIN = [/-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/gi, /(?<![a-z])begin [a-z0-9 ]{0,24}private key(?: block)?[\s-]{0,8}(?:[a-z0-9+/=]{16}|$)/gi];
+const ARMOR_END = /-{4,5} ?end [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/gi;
+function armorSpans(v, out) {
+  for (const re of ARMOR_BEGIN) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(v))) {
+      ARMOR_END.lastIndex = m.index + m[0].length;
+      const e = ARMOR_END.exec(v);
+      const end = e ? e.index + e[0].length : v.length;
+      out.push([m.index, end, "private_key", "a private key"]);
+      re.lastIndex = Math.max(end, m.index + 1);
+    }
+  }
+}
 // A recovery phrase: twelve or more words in a row, each on the BIP-39
 // English list, whatever stands between them (spaces, commas, numbering).
-function recoveryPhraseIn(v) {
-  let run = 0;
-  for (const m of v.toLowerCase().matchAll(/[a-z]+/g)) {
-    run = BIP39_ENGLISH_SET.has(m[0]) ? run + 1 : 0;
-    if (run >= 12) return true;
+function phraseSpans(v, out) {
+  let run = 0, start = 0, last = 0;
+  for (const m of v.matchAll(/[A-Za-z]+/g)) {
+    if (BIP39_ENGLISH_SET.has(m[0].toLowerCase())) { if (run === 0) start = m.index; run++; last = m.index + m[0].length; continue; }
+    if (run >= 12) out.push([start, last, "recovery_phrase", "a wallet recovery phrase"]);
+    run = 0;
   }
-  return false;
+  if (run >= 12) out.push([start, last, "recovery_phrase", "a wallet recovery phrase"]);
 }
-/** Posted values shaped as a credential. Each test reads the value through
- *  valueForRules and is linear in the value's length (values are cut to their
- *  field's length first). */
-export const CREDENTIAL_VALUE_RULES = Object.freeze([
-  {
-    what: "a payment card number",
-    // Digits with any run of spaces, dots or dashes between them, the printed
-    // groups with any separator between them, or groups with one separator
-    // repeated (any separator of up to four characters), then the Luhn check.
-    test: (v, { groups = digitGroups(v) } = {}) => {
-      const passes = (m) => { const digits = m[0].replace(/[^0-9]/g, ""); return digits.length >= 13 && digits.length <= 19 && luhn(digits) && !/^(\d)\1+$/.test(digits); };
-      for (const m of v.matchAll(/(?<![\p{L}\p{N}])[2-6](?:[ .-]*[0-9]){12,18}(?![\p{L}\p{N}])/gu)) if (passes(m)) return true;
-      for (const m of v.matchAll(CARD_GROUPED_RE)) if (passes(m)) return true;
-      return cardInRuns(v, groups);
-    },
-  },
-  {
-    what: "a social security number",
-    // 123-45-6789 or 123 45 6789 (one separator throughout, any separator of
-    // up to four characters); a bare 123456789, or nine digits in separated
-    // groups, only beside words that name it or in a field named for it, so an
-    // ordinary nine-digit order or account number is not refused.
-    test: (v, { fieldName = "", groups = digitGroups(v) } = {}) => {
-      const cued = SSN_CONTEXT_RE.test(v) || SSN_CONTEXT_RE.test(nameWords(fieldName).join(" "));
-      return SSN_DASHED_RE.test(v) || (cued && SSN_BARE_RE.test(v)) || ssnInGroups(v, groups, cued);
-    },
-  },
-  // An armor line of four or five dashes, any case, with or without a type
-  // word or PGP's "block"; or the same words with no dashes, then key text.
-  { what: "a private key", test: (v) => /-{4,5} ?begin [a-z0-9 ]{0,24}private key(?: block)? ?-{4,5}/i.test(v) || /(?<![a-z])begin [a-z0-9 ]{0,24}private key(?: block)?[\s-]{0,8}(?:[a-z0-9+/=]{16}|$)/i.test(v) },
-  { what: "a wallet secret key", test: (v) => hexKeyIn(v) || base58KeyIn(v) || BYTE_ARRAY_KEY_RE.test(v) },
-  { what: "a wallet recovery phrase", test: (v) => recoveryPhraseIn(v) },
-]);
-/** The rule a posted value breaks, or null. `fieldName` is the field it was posted in. */
+// A US social security number: 123-45-6789 or 123 45 6789 (one separator
+// throughout, any separator of up to four characters); a bare 123456789, or
+// nine digits in separated groups, only beside words that name it or in a
+// field named for it (`cued`), so an ordinary nine-digit order or account
+// number is kept.
+const SSN_DASHED_G = new RegExp(SSN_DASHED_RE.source, "gu");
+const SSN_BARE_G = new RegExp(SSN_BARE_RE.source, "g");
+function ssnSpans(v, groups, cued, out) {
+  for (const m of v.matchAll(SSN_DASHED_G)) out.push([m.index, m.index + m[0].length, "ssn", "a social security number"]);
+  if (cued) for (const m of v.matchAll(SSN_BARE_G)) out.push([m.index, m.index + m[0].length, "ssn", "a social security number"]);
+  ssnGroupSpans(v, groups, cued, out);
+}
+/** Everything a value holds that is masked, as spans [start, end, kind,
+ *  what] over `v` (already read through the rules' fold). `cued`: the value
+ *  or its field's name names an SSN. */
+function findInValue(v, { cued = false } = {}) {
+  const groups = digitGroups(v), out = [];
+  for (const [a, b] of cardSpans(v, groups)) out.push([a, b, "card_number", "a payment card number"]);
+  ssnSpans(v, groups, cued || SSN_CONTEXT_RE.test(v), out);
+  armorSpans(v, out);
+  walletKeySpans(v, out);
+  phraseSpans(v, out);
+  return out;
+}
+/** What a posted value holds that is masked other than a card, in the
+ *  reader's words ("a social security number", "a private key", "a wallet
+ *  secret key", "a wallet recovery phrase"), or null. Nothing is refused for
+ *  it: screenPost masks it. `fieldName` is the field it was posted in. */
 export function credentialValueRule(value, { fieldName = "" } = {}) {
-  const v = valueForRules(value);
-  const groups = digitGroups(v);
-  for (const r of CREDENTIAL_VALUE_RULES) if (r.test(v, { fieldName, groups })) return r.what;
-  return null;
+  const v = foldedWithPlaces(value).text;
+  const hit = findInValue(v, { cued: SSN_CONTEXT_RE.test(nameWords(fieldName).join(" ")) }).find((s) => s[2] !== "card_number");
+  return hit ? hit[3] : null;
 }
 // Between two fields' values when the rules read a post whole: one space, a
 // boundary for words and keys, and a separator the card and SSN rules read, so
@@ -372,32 +455,25 @@ export const POST_JOIN = " ";
 // - digits: only the fields that are all digits (any separators, no letter),
 //   in field order. A window of two or more of those whose digits join to 13
 //   to 19 digits passing the card check is a card when it is laid out the way
-//   card boxes are: its digit groups are a card's printed groups (fours, the
-//   last one to four digits, or 4-6-5 and 4-6-4); or its fields but the last
-//   each hold one size of one to four digits and the last one to four
-//   (sixteen boxes of one, eight of two, 3-3-3-3-4); or it is any number of
-//   boxes of any sizes side by side (8+8, 6+10, 2-6-4-4, 3-5-5-3), whatever
-//   the issuer and whatever the boxes' shapes, except a PAIR holding a
-//   contact's own field (a phone written as one, a date with separators, a
-//   zip of 5 or 9 digits, not 000xx): such a pair is read as what it is,
-//   unless its digits are an issuer's number (CARD_ISSUERS: prefix and
-//   length) and its contact box carries phone or date marks; a bare zip
-//   beside one other number (5+11, 11+5, 9+7) is the accepted cost of storing
-//   contact posts. Side by side counts only the fields that hold a digit (a
-//   filler field of "-", " " or "x" between boxes does not separate them). A
-//   box shaped like a money amount never excuses a run that
-//   passes the check. Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
+//   card boxes are (cardPartFields, which names the boxes to mask): its digit
+//   groups are a card's printed groups (fours, the last one to four digits,
+//   or 4-6-5 and 4-6-4); or its fields but the last each hold one size of one
+//   to four digits and the last one to four (sixteen boxes of one, eight of
+//   two, 3-3-3-3-4); or it is any number of boxes of any sizes side by side
+//   (8+8, 6+10, 2-6-4-4, 3-5-5-3), whatever the boxes' shapes, except a PAIR
+//   holding a contact's own field (a phone written as one, a date with
+//   separators, a zip of 5 or 9 digits, not 000xx) whose digits are no
+//   issuer's number (CARD_ISSUERS, ISSUER_RANGES): such a pair is read as
+//   what it is. Side by side counts only the all-digit fields (a filler
+//   field of "-", " ", "x", "v1" or "Plan 2" between boxes does not separate
+//   them). A box shaped like a money amount never excuses a run that passes
+//   the check. Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
 // - keys: only the fields that are all hex (0x allowed) or all base58, in
 //   field order; two or more of those in a row that glue into 64 hex digits,
 //   or into a base58 token that decodes to 64 bytes, are a wallet key.
 // A window is whole fields (a visitor types one part per box). Bounded: at
 // most MAX_FIELDS fields, each window at most 19 digits or 90 characters.
 const WORD_RE = /\p{L}+/gu;
-function bip39WordCount(v) {
-  let n = 0;
-  for (const m of v.toLowerCase().matchAll(WORD_RE)) { if (!BIP39_ENGLISH_SET.has(m[0])) return 0; n++; }
-  return n;
-}
 // All digits: no letter and at least one digit. Two linear scans (one
 // pattern with a digit between two open runs backtracks on a long field).
 const LETTER_RE = /\p{L}/u;
@@ -428,9 +504,10 @@ const contactShaped = (v, d) => ((d.length === 10 && /^[2-9]/.test(d)) || (d.len
 const PHONE_MARKED_RE = /[()\-.\s+]/;
 // An issuer's number: the prefix ranges and lengths card networks publish
 // (Visa, Mastercard, American Express, Discover, JCB, Diners Club, UnionPay,
-// Maestro, Mir). A run of digits split across boxes of mixed sizes is a card
-// only when it is one of these and passes the Luhn check, which about one in
-// forty random 16-digit runs and fewer of other lengths do.
+// Maestro, Mir, RuPay, Elo, Verve). A pair of boxes is never excused when its
+// digits are one of these (pairExcused). RuPay: 60, 65, 81, 82, 508 and the
+// JCB co-branded 353 and 356, 16 digits. Elo and Verve: their published
+// six-digit ranges (ISSUER_RANGES), 16 digits (Verve also 18 and 19).
 const CARD_ISSUERS = [
   [/^4/, [13, 16, 19]],
   [/^(?:5[1-5]|2(?:22[1-9]|2[3-9]\d|[3-6]\d\d|7[01]\d|720))/, [16]],
@@ -441,75 +518,422 @@ const CARD_ISSUERS = [
   [/^62/, [16, 17, 18, 19]],
   [/^(?:5018|5020|5038|5893|6304|6759|676[1-3])/, [13, 14, 15, 16, 17, 18, 19]],
   [/^220[0-4]/, [16, 17, 18, 19]],
+  [/^(?:60|65|81|82|508|353|356)/, [16]],
 ];
-const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d));
+// Six-digit ranges, as [first, last] (one number when first is last).
+const ISSUER_RANGES = [
+  // Elo
+  [[401178, 401179, 438935, 457631, 457632, 431274, 451416, 457393, 504175, [506699, 506778], [509000, 509999], 627780, 636297, 636368,
+    [650031, 650033], [650035, 650051], [650057, 650081], [650405, 650439], [650485, 650538], [650541, 650598], [650700, 650718],
+    [650720, 650727], [650901, 650978], [651652, 651679], [651680, 651704], [655000, 655019], [655021, 655058]], [16]],
+  // Verve
+  [[[506099, 506198], [507865, 507964], [650002, 650027]], [16, 18, 19]],
+];
+const inRanges = (head, ranges) => ranges.some((r) => (Array.isArray(r) ? head >= r[0] && head <= r[1] : head === r));
+export const issuerNumber = (d) => CARD_ISSUERS.some(([re, lengths]) => lengths.includes(d.length) && re.test(d))
+  || ISSUER_RANGES.some(([ranges, lengths]) => lengths.includes(d.length) && inRanges(Number(d.slice(0, 6)), ranges));
 // Whether a PAIR of adjacent boxes whose digits pass the card check is a
 // contact's fields, the one excuse the card read admits (a window of three
 // or more adjacent boxes that passes the check is a card, whatever its boxes'
 // shapes): one of the two boxes is a contact's own field (contactShaped: a
 // phone written as one, a date with separators, a zip of 5 or 9 digits; ten
-// bare digits are as much a card box as a phone). A box carrying phone or
-// date marks never excuses an issuer's number (CARD_ISSUERS); only a bare zip
-// does (5+11, 11+5, 9+7: the accepted cost of storing contact posts).
+// bare digits are as much a card box as a phone). An issuer's number
+// (CARD_ISSUERS, ISSUER_RANGES) is never excused, whatever its boxes: such a
+// pair is masked, the cost of a zip or phone beside a number that makes one.
 function pairExcused(w, d) {
-  if (w.length !== 2) return false;
-  if (issuerNumber(d)) return w.some((p) => p.contact === "bare");
+  if (w.length !== 2 || issuerNumber(d)) return false;
   return w.some((p) => p.contact !== null);
 }
-/** The rule a post's parts break when read by shape, or null. `values` are
- *  already read through valueForRules, in the inbox's field order. */
-export function credentialPartsRule(values) {
-  let words = 0;
-  for (const v of values) { words += bip39WordCount(v); if (words >= 12) return "a wallet recovery phrase"; }
-  // Each digit field: its digit groups, its digit count, its own shape, and
-  // its place among the fields that hold a digit (a field with no digit, a
-  // filler such as "-", " " or "x" the owner puts between boxes, does not
-  // separate two boxes).
-  const digitParts = [];
-  let digitRank = 0;
-  values.forEach((v) => {
-    if (!/[0-9]/.test(v)) return;
-    const rank = digitRank++;
-    if (digitField(v)) { const groups = v.match(/[0-9]+/g), d = groups.join(""); digitParts.push({ groups, size: d.length, rank, contact: contactShaped(v, d) }); }
+// Each all-digit field (any separators, no letter) is a box: its index in
+// `values`, its digit groups and count, its own shape. A field with a letter
+// and a digit adds its HEAD (the digits it starts with, no letter before or
+// among them) and its TAIL (the digits it ends with, likewise) when either
+// holds four digits or more, so "card 4111 1111" then "1111 1111 thanks" is
+// read as two parts of one card. A field with a letter whose ends hold fewer
+// digits ("v1", "Plan 2", "12 Elm St"), or with no digit (a filler such as
+// "-", " " or "x"), adds nothing, so it never separates two boxes.
+const END_DIGITS_MIN = 4;
+function digitPartsOf(values) {
+  const parts = [];
+  values.forEach((v, index) => {
+    if (!digitField(v)) return;
+    const groups = v.match(/[0-9]+/g), d = groups.join("");
+    parts.push({ index, groups, size: d.length, rank: parts.length, contact: contactShaped(v, d), span: digitExtent(v) });
   });
-  for (const w of fieldWindows(digitParts, (p) => p.size, 19)) {
-    const g = w.flatMap((p) => p.groups), d = g.join("");
-    if (cardDigits(d)) {
-      if (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size))) return "a payment card number";
-      const adjacent = w.every((p, i) => i === 0 || p.rank === w[i - 1].rank + 1);
-      // Boxes side by side, any number of them, of any sizes: any number
-      // cardDigits accepts, whatever its issuer, unless the boxes are a pair
-      // a contact's field excuses (pairExcused). A box shaped like an amount
-      // excuses nothing: the digits are a card's either way.
-      if (adjacent && !pairExcused(w, d)) return "a payment card number";
-    }
-    if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) return "a social security number";
-  }
-  const hexParts = values.map((v) => v.trim()).filter((v) => HEX_FIELD_RE.test(v)).map((v) => v.replace(/^0x/i, ""));
-  for (const w of fieldWindows(hexParts, (p) => p.length, 64)) if (w.join("").length === 64) return "a wallet secret key";
-  const b58Parts = values.map((v) => v.trim()).filter((v) => B58_FIELD_RE.test(v));
-  for (const w of fieldWindows(b58Parts, (p) => p.length, 90)) { const t = w.join(""); if (t.length >= 80 && base58Bytes(t) === 64) return "a wallet secret key"; }
-  return null;
+  return parts;
 }
-// The value rules a whole post's joined text is read by: the card and SSN
-// rules read the parts by shape instead, since every digit field of a post
-// joined (a phone, a zip, an order number, a date) holds many 13 to 19 digit
-// runs and a tenth of them pass the card check.
-const JOINED_POST_RULES = CREDENTIAL_VALUE_RULES.filter((r) => r.what !== "a payment card number" && r.what !== "a social security number");
-/** The rule a whole post breaks, or null. Every kept value in the inbox's
- *  field order, joined with POST_JOIN, is read once by the key, armor and
- *  phrase rules (a value split across neighboring fields), and the values
- *  joined with nothing by the key rule (a hex or base58 key cut into fields);
- *  then the parts are read by shape (credentialPartsRule), so an ordinary
- *  field placed between the parts does not hide them. Bounded: at most
- *  MAX_FIELDS values of at most MAX_FIELD_CHARS each, and every rule is
- *  linear in the text. */
-export function credentialPostRule(values) {
-  const spaced = valueForRules(values.join(POST_JOIN));
-  for (const r of JOINED_POST_RULES) if (r.test(spaced, {})) return r.what;
-  const glued = valueForRules(values.join(""));
-  if (hexKeyIn(glued) || base58KeyIn(glued)) return "a wallet secret key";
-  return credentialPartsRule(values.map((v) => valueForRules(v)));
+function digitEnds(v, index) {
+  const groups = digitGroups(v), ends = [];
+  if (!groups.length) return ends;
+  const plain = (gap) => gap !== null && !LETTER_RE.test(gap);
+  const part = (gs) => {
+    const d = gs.map((g) => g.digits);
+    const size = d.join("").length;
+    const span = [gs[0].start, gs[gs.length - 1].end];
+    return size >= END_DIGITS_MIN && size <= 19 ? { index, groups: d, size, contact: contactShaped(v.slice(span[0], span[1]), d.join("")), span } : null;
+  };
+  if (!LETTER_RE.test(v.slice(0, groups[0].start))) {
+    let e = 0, n = groups[0].digits.length;
+    while (e + 1 < groups.length && plain(groups[e + 1].gap) && n <= 19) { e++; n += groups[e].digits.length; }
+    const head = part(groups.slice(0, e + 1));
+    if (head) ends.push({ ...head, type: "head" });
+  }
+  const last = groups.length - 1;
+  if (!LETTER_RE.test(v.slice(groups[last].end))) {
+    let s = last, n = groups[last].digits.length;
+    while (s > 0 && plain(groups[s].gap) && n <= 19) { s--; n += groups[s].digits.length; }
+    const tail = part(groups.slice(s, last + 1));
+    if (tail) ends.push({ ...tail, type: "tail" });
+  }
+  return ends;
+}
+// Whether a window of parts whose digits pass the card check is a card: its
+// groups are a card's printed groups, its boxes are of one size, or it is
+// not a pair a contact's field excuses (pairExcused). A box shaped like an
+// amount excuses nothing.
+function cardWindow(w) {
+  const g = w.flatMap((p) => p.groups), d = g.join("");
+  return cardDigits(d) && (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size)) || !pairExcused(w, d));
+}
+/** The card parts of a post split across fields, as a map of field index to
+ *  spans [start, end, "card_number"]: a window of whole boxes side by side
+ *  (any number, any sizes), or a mixed field's tail, then boxes, then a
+ *  mixed field's head (either end alone, or both with no box between), read
+ *  by cardWindow. `values` are already read through the rules' fold, in the
+ *  inbox's field order. Bounded: at most MAX_FIELDS fields, each window at
+ *  most 19 digits. */
+function cardPartSpans(values) {
+  const hits = new Map();
+  const hit = (w) => { for (const p of w) { if (!hits.has(p.index)) hits.set(p.index, []); hits.get(p.index).push([p.span[0], p.span[1], "card_number"]); } };
+  const boxes = digitPartsOf(values);
+  for (const w of fieldWindows(boxes, (p) => p.size, 19)) if (cardWindow(w)) hit(w);
+  const ends = [];
+  values.forEach((v, i) => { if (!digitField(v) && /[0-9]/.test(v) && LETTER_RE.test(v)) pushAll(ends, digitEnds(v, i)); });
+  if (!ends.length) return hits;
+  const heads = ends.filter((p) => p.type === "head"), tails = ends.filter((p) => p.type === "tail");
+  // The heads after field `from` with no box between it and them.
+  const headsAfter = (from) => { const next = boxes.find((b) => b.index > from); return heads.filter((h) => h.index > from && (!next || h.index < next.index)); };
+  const tryWith = (w, size) => { for (const h of headsAfter(w[w.length - 1].index)) if (size + h.size <= 19 && cardWindow([...w, h])) hit([...w, h]); };
+  for (const t of tails) {
+    tryWith([t], t.size);
+    let size = t.size;
+    const w = [t];
+    for (const b of boxes) {
+      if (b.index <= t.index) continue;
+      size += b.size;
+      if (size > 19) break;
+      w.push(b);
+      if (cardWindow(w)) hit(w);
+      tryWith(w, size);
+    }
+  }
+  for (const h of heads) {
+    const before = boxes.filter((b) => b.index < h.index);
+    if (!before.length || headsAfter(before[before.length - 1].index).indexOf(h) < 0) continue;
+    let size = h.size;
+    const w = [h];
+    for (let k = before.length - 1; k >= 0; k--) {
+      size += before[k].size;
+      if (size > 19) break;
+      w.unshift(before[k]);
+      if (cardWindow(w)) hit(w);
+    }
+  }
+  return hits;
+}
+/** The indexes of the fields that hold part of a card split across fields (cardPartSpans). */
+export const cardPartFields = (values) => new Set(cardPartSpans(values).keys());
+// The extent of a field's text without its surrounding spaces.
+const trimmedExtent = (v) => { const a = v.search(/\S/); if (a < 0) return null; let b = v.length; while (b > a && /\s/.test(v[b - 1])) b--; return [a, b]; };
+// The words of a field whose every word is a BIP-39 word, and their extent (0 when one is not).
+function bip39Field(v) {
+  let n = 0, a = -1, b = -1;
+  for (const m of v.toLowerCase().matchAll(WORD_RE)) { if (!BIP39_ENGLISH_SET.has(m[0])) return { n: 0 }; if (a < 0) a = m.index; b = m.index + m[0].length; n++; }
+  return { n, span: [a, b] };
+}
+/** The other parts of a post read by shape, as [index, span] pairs:
+ *  - phrase: the words of every field whose every word is a BIP-39 word,
+ *    counted together wherever the fields stand; twelve or more is a phrase
+ *    and every such field is masked;
+ *  - SSN: boxes side by side holding the groups 3, 2 and 4 that pass the
+ *    SSN checks;
+ *  - keys: the fields that are all hex (0x allowed) or all base58, in field
+ *    order (and again only those holding a digit); two or more of those in a
+ *    row that glue into 64 hex digits, or into a base58 token that decodes
+ *    to 64 bytes. */
+function otherPartSpans(values, put) {
+  const words = values.map(bip39Field);
+  if (words.reduce((n, w) => n + w.n, 0) >= 12) words.forEach((w, i) => { if (w.n) put(i, [w.span[0], w.span[1], "recovery_phrase", "a wallet recovery phrase"]); });
+  for (const w of fieldWindows(digitPartsOf(values), (p) => p.size, 19)) {
+    const g = w.flatMap((p) => p.groups);
+    if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) for (const p of w) put(p.index, [p.span[0], p.span[1], "ssn", "a social security number"]);
+  }
+  // Each key reading runs twice: over every field of the shape, and over
+  // only those holding a digit, so a word of the alphabet the owner or the
+  // visitor puts between the parts ("Jo", "Dee", "face") does not hide them.
+  const keyParts = (test, strip) => {
+    const all = values.map((v, index) => ({ index, t: v.trim(), span: trimmedExtent(v) })).filter((p) => test(p.t)).map((p) => ({ ...p, t: strip(p.t) }));
+    return [all, all.filter((p) => /[0-9]/.test(p.t))];
+  };
+  for (const parts of keyParts((t) => HEX_FIELD_RE.test(t), (t) => t.replace(/^0x/i, ""))) for (const w of fieldWindows(parts, (p) => p.t.length, 64)) {
+    if (w.map((p) => p.t).join("").length === 64) for (const p of w) put(p.index, [p.span[0], p.span[1], "private_key", "a wallet secret key"]);
+  }
+  for (const parts of keyParts((t) => B58_FIELD_RE.test(t), (t) => t)) for (const w of fieldWindows(parts, (p) => p.t.length, 90)) {
+    const t = w.map((p) => p.t).join("");
+    if (t.length >= 80 && base58Bytes(t) === 64) for (const p of w) put(p.index, [p.span[0], p.span[1], "private_key", "a wallet secret key"]);
+  }
+}
+/** The parts of a post's fields that are masked when read together, as a
+ *  map of field index to spans [start, end, kind, what]: every value in the
+ *  inbox's field order joined with POST_JOIN and read by the key, armor and
+ *  phrase readers (a value split across neighboring fields), and joined with
+ *  nothing by the key reader (a hex or base58 key cut into fields); then the
+ *  parts read by shape (cardPartSpans, otherPartSpans), so an ordinary field
+ *  placed between the parts does not hide them. `values` are already read
+ *  through the rules' fold. Bounded: at most MAX_FIELDS values of at most
+ *  MAX_FIELD_CHARS each, and every reader is linear in the text. */
+function postSpans(values) {
+  const add = new Map();
+  const put = (i, span) => { if (!add.has(i)) add.set(i, []); add.get(i).push(span); };
+  for (const sep of [POST_JOIN, ""]) {
+    const offs = [];
+    let o = 0;
+    for (const v of values) { offs.push(o); o += v.length + sep.length; }
+    const joined = values.join(sep), found = [];
+    if (sep) { armorSpans(joined, found); phraseSpans(joined, found); }
+    walletKeySpans(joined, found);
+    for (const [a, b, kind, what] of found) {
+      values.forEach((v, i) => { const s = Math.max(a, offs[i]), e = Math.min(b, offs[i] + v.length); if (s < e) put(i, [s - offs[i], e - offs[i], kind, what]); });
+    }
+  }
+  for (const [i, spans] of cardPartSpans(values)) for (const s of spans) put(i, [...s, "a payment card number"]);
+  otherPartSpans(values, put);
+  return add;
+}
+/** What the parts of a post hold that is masked other than a card, in the
+ *  reader's words, or null (see postSpans). `values` are already read
+ *  through the rules' fold. */
+export function credentialPartsRule(values) {
+  let what = null;
+  otherPartSpans(values, (_, s) => { what ||= s[3]; });
+  return what;
+}
+
+// ---- masked, never refused -------------------------------------------------
+// A post is never refused for what it holds (the owner's rule): a card
+// number, a US social security number, a private or wallet key, or a
+// recovery phrase, in one field or split across fields, is replaced by the
+// mask that names its kind (MASKS) before the post is stored, and the post
+// is delivered; its confirmation names what was removed (removedNote). The
+// rest of the text is kept as the visitor wrote it.
+//   - one field: findInValue on the value read through the rules' fold, each
+//     span mapped back to the characters the visitor sent (every character of
+//     the value knows its place: foldedWithPlaces);
+//   - across fields: postSpans.
+// Each read repeats on what the masks leave (a mask reads as one space, a
+// separator, so two halves around a masked decoy are read as one), until
+// nothing more is found: in a field at most FIELD_PASSES times, then the
+// whole field is masked; across fields at most once per field and twice
+// more, then every field still read is masked whole. A mask typed by a
+// visitor reads as a mask too, and is kept as typed.
+export const MASKS = Object.freeze({
+  card_number: "[removed: looked like a card number]",
+  ssn: "[removed: looked like a Social Security number]",
+  private_key: "[removed: looked like a private key]",
+  recovery_phrase: "[removed: looked like a recovery phrase]",
+});
+const KIND_WORDS = { card_number: "a card number", ssn: "a Social Security number", private_key: "a private key", recovery_phrase: "a recovery phrase" };
+const KINDS = Object.keys(MASKS);
+// Where two masks of different kinds overlap, the one listed first here names it.
+const KIND_RANK = { private_key: 4, recovery_phrase: 3, ssn: 2, card_number: 1 };
+export const CARD_MASK = MASKS.card_number;
+/** The line a confirmation carries naming what a post had removed (kinds of MASKS, in any order). */
+export function removedNote(kinds) {
+  const words = KINDS.filter((k) => kinds.includes(k)).map((k) => KIND_WORDS[k]);
+  if (!words.length) return "";
+  const list = words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return `Text that looked like ${list} was removed before your message was stored.`;
+}
+export const CARD_MASK_NOTE = removedNote(["card_number"]);
+const FIELD_PASSES = 8;
+// Letters of other scripts that read as Latin ones (Cyrillic, Greek): a key,
+// a phrase or a hex digit written with them is read as written in Latin.
+const CONFUSABLE = new Map(Object.entries({
+  "а": "a", "в": "b", "е": "e", "ё": "e", "і": "i", "ї": "i", "ј": "j", "к": "k", "м": "m", "н": "h", "о": "o", "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "ѕ": "s", "һ": "h", "ԁ": "d", "ԛ": "q", "ԝ": "w", "ɡ": "g",
+  "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S", "У": "Y",
+  "α": "a", "ο": "o", "ν": "v", "ι": "i", "κ": "k", "ρ": "p", "τ": "t", "υ": "u", "χ": "x", "ε": "e",
+  "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X", "օ": "o",
+}));
+const CONFUSABLE_RE = new RegExp(`[${[...CONFUSABLE.keys()].join("")}]`, "gu");
+const unconfuse = (s) => s.replace(CONFUSABLE_RE, (c) => CONFUSABLE.get(c));
+// One code point as the rules read it, the same steps as valueForRules.
+const foldCache = new Map();
+function foldChar(ch) {
+  const c = ch.charCodeAt(0);
+  if (ch.length === 1 && c < 0x80) return c === 9 ? " " : ch;
+  let f = foldCache.get(ch);
+  if (f === undefined) {
+    f = foldText(ch);
+    if (foldCache.size < 4096) foldCache.set(ch, f);
+  }
+  return f;
+}
+const MASK_ENTRIES = Object.entries(MASKS);
+/** A value read through the rules' fold, each folded character with the
+ *  range [st, en) of the characters it came from, and the kind of the mask
+ *  it is (null when it is none). `kinds`: the masks this read made. */
+function foldedWithPlaces(value) {
+  const src = String(value ?? "");
+  const t = [], st = [], en = [], mk = [];
+  let i = 0;
+  while (i < src.length) {
+    if (src.charCodeAt(i) === 91) {
+      const typed = MASK_ENTRIES.find(([, m]) => src.startsWith(m, i));
+      if (typed) { t.push(" "); st.push(i); en.push(i + typed[1].length); mk.push(typed[0]); i += typed[1].length; continue; }
+    }
+    const cp = src.codePointAt(i), ch = String.fromCodePoint(cp), n = ch.length;
+    // One cell per UTF-16 unit of the folded text, the unit every finder's
+    // place is counted in (a character past U+FFFF is two).
+    const folded = foldChar(ch);
+    for (let k = 0; k < folded.length; k++) { t.push(folded[k]); st.push(i); en.push(i + n); mk.push(null); }
+    i += n;
+  }
+  return { src, text: t.join(""), t, st, en, mk, kinds: new Set() };
+}
+// The folded value with `spans` [start, end, kind] (folded places, widened to
+// whole source characters and to a mask of the same kind beside them,
+// overlapping ones merged under the kind KIND_RANK lists first) each made one mask.
+function maskFolded(f, spans) {
+  const wide = spans.map(([a0, b0, kind]) => {
+    let a = a0, b = b0;
+    while (a > 0 && (f.st[a - 1] === f.st[a] || f.mk[a - 1] === kind)) a--;
+    while (b < f.t.length && (f.st[b] === f.st[b - 1] || f.mk[b] === kind)) b++;
+    return [a, b, kind];
+  }).sort((x, y) => x[0] - y[0]);
+  const keep = [];
+  for (const s of wide) {
+    const last = keep[keep.length - 1];
+    if (last && s[0] < last[1]) { last[1] = Math.max(last[1], s[1]); if (KIND_RANK[s[2]] > KIND_RANK[last[2]]) last[2] = s[2]; } else keep.push([...s]);
+  }
+  const t = [], st = [], en = [], mk = [], kinds = new Set(f.kinds);
+  let k = 0;
+  for (let i = 0; i < f.t.length;) {
+    if (k < keep.length && i === keep[k][0]) {
+      const [a, b, kind] = keep[k++];
+      t.push(" "); st.push(f.st[a]); en.push(f.en[b - 1]); mk.push(kind); kinds.add(kind);
+      i = b;
+      continue;
+    }
+    t.push(f.t[i]); st.push(f.st[i]); en.push(f.en[i]); mk.push(f.mk[i]); i++;
+  }
+  return { src: f.src, text: t.join(""), t, st, en, mk, kinds };
+}
+// The source text with every mask written as its kind's mask; every
+// character the fold dropped outside a mask (a zero-width space) is kept as
+// it was sent.
+function unfold(f) {
+  let out = "", pos = 0;
+  for (let i = 0; i < f.t.length; i++) {
+    if (f.mk[i]) { if (f.st[i] > pos) out += f.src.slice(pos, f.st[i]); out += MASKS[f.mk[i]]; pos = Math.max(pos, f.en[i]); continue; }
+    if (f.st[i] < pos) continue;
+    out += f.src.slice(pos, f.en[i]);
+    pos = f.en[i];
+  }
+  return out + f.src.slice(pos);
+}
+// A field this read masked (a mask the visitor typed is kept as typed and is not one).
+const anyMask = (f) => f.kinds.size > 0;
+// The digit groups a card or SSN mask touches: from each such mask, every
+// group joined to it (by a separator of up to four characters with a letter
+// at most, the space a mask reads as included) and every group joined to
+// those, either way. A card's digits left on each side of a decoy card, or
+// an expiry or code written on to a card, go with it; a word of two letters
+// or more stops it.
+const DIGIT_KINDS = new Set(["card_number", "ssn"]);
+function maskReach(f) {
+  const text = f.text, groups = digitGroups(text), spans = [];
+  if (!groups.length) return spans;
+  const joined = (a, b) => a === b || isSeparator(text.slice(a, b));
+  let gi = 0;
+  for (let m = 0; m < f.mk.length; m++) {
+    if (!DIGIT_KINDS.has(f.mk[m])) continue;
+    while (gi < groups.length && groups[gi].end <= m) gi++;
+    const l = gi - 1;
+    if (l >= 0 && joined(groups[l].end, m)) {
+      let a = l;
+      while (a > 0 && groups[a].gap !== null) a--;
+      spans.push([groups[a].start, m + 1, f.mk[m]]);
+    }
+    const r = gi;
+    if (r < groups.length && joined(m + 1, groups[r].start)) {
+      let b = r;
+      while (b + 1 < groups.length && groups[b + 1].gap !== null) b++;
+      spans.push([m, groups[b].end, f.mk[m]]);
+    }
+  }
+  return spans;
+}
+const topKind = (spans) => spans.reduce((k, s) => (KIND_RANK[s[2]] > KIND_RANK[k] ? s[2] : k), spans[0][2]);
+// One field's masks, read again on what the masks leave.
+function maskField(f, cued) {
+  for (let pass = 0; pass < FIELD_PASSES; pass++) {
+    const spans = findInValue(f.text, { cued });
+    if (anyMask(f)) pushAll(spans, maskReach(f));
+    if (!spans.length) return f;
+    f = maskFolded(f, spans);
+  }
+  const rest = findInValue(f.text, { cued });
+  return rest.length ? maskFolded(f, [[0, f.t.length, topKind(rest)]]) : f;
+}
+// [first digit, last digit + 1] of a folded text (the whole text when it has none).
+function digitExtent(text) {
+  let a = text.search(/[0-9]/), b = text.length;
+  if (a < 0) return [0, text.length];
+  while (b > a && !/[0-9]/.test(text[b - 1])) b--;
+  return [a, b];
+}
+/** One value with everything masked that it holds on its own. `fieldName`
+ *  is the field it was posted in. */
+export function maskValue(value, { fieldName = "" } = {}) {
+  const f = maskField(foldedWithPlaces(value), SSN_CONTEXT_RE.test(nameWords(fieldName).join(" ")));
+  return anyMask(f) ? unfold(f) : String(value ?? "");
+}
+/** One value with every card in it masked (maskValue reads every kind). */
+export const maskCardValue = (value) => maskValue(value);
+/** True when a value holds a card number on its own. */
+export const cardInValue = (value) => cardSpans(foldedWithPlaces(value).text).length > 0;
+/** A post's values (in the inbox's field order; `names` its fields' names)
+ *  with everything masked, in each field and across fields. `masked` is
+ *  true when anything was; `kinds` lists the kinds, in MASKS order. */
+export function maskPost(values, { names = [] } = {}) {
+  const cuedName = values.map((_, i) => SSN_CONTEXT_RE.test(nameWords(names[i] || "").join(" ")));
+  let fs = values.map((v) => foldedWithPlaces(v));
+  let dirty = fs.map(() => true);
+  const bound = values.length + 2;
+  for (let pass = 0; ; pass++) {
+    fs = fs.map((f, i) => (dirty[i] ? maskField(f, cuedName[i]) : f));
+    const add = postSpans(fs.map((f) => f.text));
+    if (!add.size) break;
+    dirty = fs.map(() => false);
+    let changed = false;
+    for (const [i, spans] of add) {
+      const before = fs[i].text;
+      fs[i] = pass < bound ? maskFolded(fs[i], spans) : maskFolded(fs[i], [[0, fs[i].t.length, topKind(spans)]]);
+      dirty[i] = true;
+      if (fs[i].text !== before) changed = true;
+    }
+    if (!changed) break;
+  }
+  const kinds = KINDS.filter((k) => fs.some((f) => f.kinds.has(k)));
+  return { values: fs.map((f, i) => (anyMask(f) ? unfold(f) : String(values[i] ?? ""))), masked: kinds.length > 0, kinds };
+}
+/** A post's values with every card masked (maskPost reads every kind). */
+export const maskCardPost = (values, opts) => maskPost(values, opts);
+/** What a whole post holds that is masked other than a card, in the words a
+ *  confirmation uses ("a Social Security number" ...), or null. */
+export function credentialPostRule(values, opts) {
+  const k = maskPost(values, opts).kinds.find((x) => x !== "card_number");
+  return k ? KIND_WORDS[k] : null;
 }
 
 // ---- keys ------------------------------------------------------------------
@@ -571,8 +995,7 @@ export const newFormInboxId = (env = process.env) => newInboxId(env);
 export function genuineInboxId(id, env = process.env) {
   const s = String(id);
   if (!ID_RE.test(s)) return false;
-  const want = Buffer.from(idTag(s.slice(3, 19), env)), got = Buffer.from(s.slice(19));
-  return want.length === got.length && timingSafeEqual(want, got);
+  return secretEqual(idTag(s.slice(3, 19), env), s.slice(19));
 }
 // A submission id starts with its time in ms, base 36; this process never
 // gives two the same ms, so ids sort in arrival order and a cursor is stable.
@@ -581,9 +1004,7 @@ const newSubId = (t) => { const ms = Math.max(Math.floor(t), lastSubMs + 1); las
 /** True when `key` is this inbox's read key (compared as digests, in constant time). */
 export function readKeyMatches(inbox, key) {
   if (!inbox || typeof key !== "string" || !READ_KEY_RE.test(key) || typeof inbox.readKeyDigest !== "string") return false;
-  const want = Buffer.from(inbox.readKeyDigest, "hex");
-  const got = digestOf(key);
-  return want.length === got.length && timingSafeEqual(want, got);
+  return secretEqual(Buffer.from(inbox.readKeyDigest, "hex"), digestOf(key));
 }
 /** m***@example.com: enough for the owner to know which address, nothing more. */
 export const maskEmail = (email) => { const [u, d] = String(email || "").split("@"); return u && d ? `${u.slice(0, 1)}***@${d}` : null; };
@@ -669,7 +1090,8 @@ export function parseInboxSpec(input) {
   }
   const digest = b.digest === undefined ? true : b.digest === true;
   if (b.digest !== undefined && typeof b.digest !== "boolean") throw bad('"digest" must be true or false');
-  return { name: name || null, fields, allowedOrigins: origins, retentionDays, honeypot, redirect, turnstileSecret, digest };
+  const webhook = parseWebhookUrl(b.webhookUrl);
+  return { name: name || null, fields, allowedOrigins: origins, retentionDays, honeypot, redirect, turnstileSecret, digest, webhook };
 }
 /** True for an inbox spec whose every origin is a documentation host: answered in full, nothing stored. */
 export const isDocumentationSpec = (spec) => spec.allowedOrigins.every((o) => DOC_ORIGIN.test(o));
@@ -678,8 +1100,12 @@ export const isDocumentationSpec = (spec) => spec.allowedOrigins.every((o) => DO
 
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,253}\.[^\s@]{2,63}$/;
 const TEL_RE = /^[0-9+().\s-]{3,32}$/;
-/** The fields one post keeps, checked against the inbox's fields; throws a 400 or 422 naming the field. */
-export function checkPost(inbox, body) {
+/** The fields one post keeps, checked against the inbox's fields, with every
+ *  card number, SSN, private or wallet key and recovery phrase masked
+ *  (maskPost): `masked` is true when one was and `kinds` names them. Throws
+ *  a 400 naming the field for a missing, mistyped or overlong value only;
+ *  nothing is refused for what a value holds. */
+export function screenPost(inbox, body) {
   const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   const kept = {};
   for (const f of inbox.fields) {
@@ -699,15 +1125,17 @@ export function checkPost(inbox, body) {
     if (f.type === "tel" && !TEL_RE.test(v)) throw bad(`"${f.name}" must be a phone number`, 400, { field: f.name });
     if (f.type === "choice" && !f.options.includes(v)) throw bad(`"${f.name}" must be one of the listed choices`, 400, { field: f.name });
     if (f.type === "checkbox") v = "on";
-    const rule = credentialValueRule(v, { fieldName: f.name });
-    if (rule) throw bad(`"${f.name}" holds what looks like ${rule}; this form does not take it and nothing was stored`, 422, { field: f.name, error: "credential_refused" });
     kept[f.name] = v;
   }
   if (!Object.keys(kept).length) throw bad("the post holds none of this form's fields", 400);
-  const whole = credentialPostRule(Object.values(kept));
-  if (whole) throw bad(`the form's fields together hold what looks like ${whole}; this form does not take it and nothing was stored`, 422, { error: "credential_refused" });
-  return kept;
+  // Masked, never refused: what is kept is what the masks leave.
+  const names = Object.keys(kept);
+  const { values, masked, kinds } = maskPost(Object.values(kept), { names });
+  names.forEach((n, i) => { kept[n] = values[i]; });
+  return { fields: kept, masked, kinds };
 }
+/** The fields one post keeps (masked); see screenPost. */
+export const checkPost = (inbox, body) => screenPost(inbox, body).fields;
 export const postBytes = (fields) => Buffer.byteLength(JSON.stringify(fields), "utf8");
 
 /** CSV cell: quoted, and a value a spreadsheet would read as a formula is
@@ -719,6 +1147,21 @@ export function csvCell(v) {
   let s = String(v ?? "");
   if (FORMULA_LEAD_RE.test(s)) s = `'${s}`;
   return `"${s.replace(/"/g, '""')}"`;
+}
+
+/** The query parameter a redirect after a post carries when something was
+ *  masked: the kinds (MASKS keys), comma separated, so the owner's page can
+ *  tell the visitor what was removed. Added only then, so a page that does
+ *  not read it is shown exactly as before. */
+export const REMOVED_PARAM = "form_removed";
+export function redirectWithRemoved(redirect, kinds) {
+  if (!redirect || !kinds.length) return redirect;
+  try { const u = new URL(redirect); u.searchParams.set(REMOVED_PARAM, kinds.join(",")); return u.href; } catch { return redirect; }
+}
+// The digest's line on masked posts: how many held each kind, never a value.
+function removedDigestLine(removed) {
+  const parts = KINDS.filter((k) => removed[k] > 0).map((k) => `${KIND_WORDS[k]} (${removed[k]})`);
+  return parts.length ? `\n\nText was removed from some of them before they were stored, where it looked like ${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} or ${parts[parts.length - 1]}`}.` : "";
 }
 
 // ---- stores ----------------------------------------------------------------
@@ -767,6 +1210,7 @@ export function createMemoryStore({ dir = null } = {}) {
     async listInboxes() { return [...inboxes.values()].map((r) => structuredClone(r)); },
     async addSub(id, sub) { const list = subs.get(id) || []; let i = list.length; while (i > 0 && list[i - 1].id > sub.id) i--; list.splice(i, 0, structuredClone(sub)); subs.set(id, list); save(id); return true; },
     async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (subs.get(id) || []).filter((s) => s.id > after).slice(0, limit).map((s) => structuredClone(s)); },
+    async getSub(id, sid) { const s = (subs.get(id) || []).find((x) => x.id === sid); return s ? structuredClone(s) : null; },
     async delSub(id, sid) { const list = subs.get(id) || []; const i = list.findIndex((s) => s.id === sid); if (i < 0) return null; const [gone] = list.splice(i, 1); save(id); return gone; },
     async pruneSubs(id, before) { const list = subs.get(id) || []; const keep = list.filter((s) => s.at >= before); const gone = list.filter((s) => s.at < before); if (gone.length) { subs.set(id, keep); save(id); } return gone; },
     async countSubs(id) { return (subs.get(id) || []).length; },
@@ -801,6 +1245,7 @@ export function createPgStore() {
     async listInboxes() { return (await records.list(INBOX_COLL, { limit: 100_000 })).map((x) => x.body).filter(Boolean); },
     async addSub(id, sub) { return records.put(subColl(id), sub.id, sub); },
     async pageSubs(id, { after = "", limit = PAGE_DEFAULT } = {}) { return (await records.list(subColl(id), { after, limit })).map((x) => x.body).filter(Boolean); },
+    async getSub(id, sid) { return records.get(subColl(id), sid); },
     async delSub(id, sid) {
       const r = await stateQuery(`DELETE FROM ${RT()} WHERE collection = $1 AND id = $2 RETURNING body`, [subColl(id), sid]);
       return r.rows[0]?.body || null;
@@ -853,6 +1298,9 @@ export function createFormInboxes({
   ownerEmailOf = async () => null,
   sendEmail = async () => false,
   verifyBotCheck = verifyTurnstile,
+  checkWebhookUrl = (url) => assertPublicUrl(url),
+  sendWebhook = sendDelivery,
+  hookInflight = createInflight(),
   log = console.warn,
 } = {}) {
   if (!store) throw new Error("createFormInboxes needs a store");
@@ -860,7 +1308,7 @@ export function createFormInboxes({
   const addrDay = windowLimiter({ max: PER_ADDRESS_PER_DAY, ms: DAY_MS, now });
   const inboxMinute = windowLimiter({ max: PER_INBOX_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
   const readMinute = windowLimiter({ max: READS_PER_MINUTE, ms: 60_000, maxKeys: 10_000, now });
-  const counts = { posts: 0, refusedCredential: 0, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0 };
+  const counts = { posts: 0, masked: 0, maskedKinds: {}, honeypot: 0, botCheckFailed: 0, rateLimited: 0, full: 0, networkShare: 0, missCached: 0, hookDelivered: 0, hookRetried: 0, hookDropped: 0, hookOff: 0, hookDeferred: 0 };
   // Well-formed ids with no inbox, read a moment ago: a form address that
   // names nothing is answered from here, so repeated posts and preflights to
   // it do not each reach the store. An id is new when made (random), so no
@@ -915,6 +1363,7 @@ export function createFormInboxes({
       postsThisPeriod: rec.posts || 0,
       ...(count === null ? {} : { stored: count }),
       limits: { postsStored: MAX_POSTS_PER_INBOX, postsStoredPerNetwork: MAX_POSTS_PER_NETWORK, bytesStored: MAX_INBOX_BYTES, perAddressPerMinute: PER_ADDRESS_PER_MINUTE, perAddressPerDay: PER_ADDRESS_PER_DAY, perInboxPerMinute: PER_INBOX_PER_MINUTE },
+      webhook: webhookShown(rec),
       status: rec.disabled ? "disabled" : now() > postsUntil(rec) ? "closed" : "open",
       ...(rec.hold ? { recordsHold: true } : {}),
     };
@@ -941,19 +1390,24 @@ export function createFormInboxes({
       retentionDays: spec.retentionDays, honeypot: spec.honeypot, redirect: spec.redirect, digest: spec.digest,
       readKeyDigest: digestOf(readKey).toString("hex"), owner, posts: 0, bytes: 0, newSinceDigest: 0, lastDigestAt: t,
       ...(spec.turnstileSecret ? { turnstile: sealSecret(spec.turnstileSecret, env) } : {}),
+      ...(spec.webhook ? { webhook: { url: spec.webhook.url, ...(spec.webhook.documentation ? { documentation: true } : {}) } } : {}),
     };
     const answerOf = (registered) => ({
-      ...shown(rec, { count: 0 }), readKey, ...howTo(rec, readKey),
+      ...shown(rec, { count: 0 }), webhook: webhookShown(rec, { key: formInboxKeyOf(env) }), readKey, ...howTo(rec, readKey),
       ownerEmail: ownerEmail ? maskEmail(ownerEmail) : null,
       registered,
       untrustedContent: true,
       note: registered
-        ? `Keep readKey secret: it reads, exports and deletes this inbox, and it is shown only now. Posts are taken for ${FORM_INBOX_DAYS} days; each submission is deleted ${spec.retentionDays} days after it arrives, and you can delete one or all of them at any time.`
+        ? `Keep readKey secret: it reads, exports and deletes this inbox, and it is shown only now. Posts are taken for ${FORM_INBOX_DAYS} days; each submission is deleted ${spec.retentionDays} days after it arrives, and you can delete one or all of them at any time. Text in a post that looks like a card number, a Social Security number, a private key or a recovery phrase is replaced with a marker such as "${MASKS.card_number}" before it is stored; the post is still delivered, and a redirect then adds ${REMOVED_PARAM}=<kinds> (card_number, ssn, private_key, recovery_phrase) to your page's address.`
         : "example.com is a documentation host: the inbox is answered as a real one would be, and nothing is stored.",
     });
     if (isDocumentationSpec(spec)) return { answer: answerOf(false), settle: async () => false };
     if (!owner) throw bad("A form inbox is paid from a prepaid credits key, whose signed-in email receives the inbox's digest: send the key as Authorization: Bearer <credits key>.", 403, { error: "credits_key_required" });
     if (!ownerEmail) throw bad("This credits key has no signed-in email on record to send the inbox's digest to; buy or top up credits signed in at /credits/account and use that key.", 403, { error: "owner_email_unproven" });
+    // A webhook names a public https address (the fetch guard's check, in the
+    // handler: a refusal is a 400 and nothing is charged); a documentation
+    // host is kept and never sent to.
+    if (spec.webhook && !spec.webhook.documentation) await checkWebhookUrl(spec.webhook.url);
     if (pending) rec.pending = t;
     // The caps are read and the record written as one step (createUnderCaps),
     // so concurrent creates cannot all pass a count taken before any wrote.
@@ -985,7 +1439,7 @@ export function createFormInboxes({
 
   async function info(id, key) {
     const rec = await opened(id, key);
-    return { ...shown(rec, { count: await store.countSubs(id) }), untrustedContent: true };
+    return { ...shown(rec, { count: await store.countSubs(id) }), webhook: webhookShown(rec, { key: formInboxKeyOf(env) }), untrustedContent: true };
   }
 
   /** One page of submissions, oldest first, with the filters applied. */
@@ -1069,8 +1523,7 @@ export function createFormInboxes({
     // A filled honeypot is a bot: answered as a success, nothing stored.
     const pot = b[rec.honeypot];
     if (pot !== undefined && pot !== null && pot !== "" && !(Array.isArray(pot) && pot.every((x) => x === ""))) { counts.honeypot++; return { ok: true, stored: false, redirect: rec.redirect }; }
-    let fields;
-    try { fields = checkPost(rec, b); } catch (e) { if (e.error === "credential_refused") counts.refusedCredential++; throw e; }
+    const { fields, masked, kinds } = screenPost(rec, b);
     if (rec.turnstile) {
       const token = typeof b[TURNSTILE_TOKEN_FIELD] === "string" ? b[TURNSTILE_TOKEN_FIELD] : "";
       if (!token || token.length > 2048) { counts.botCheckFailed++; throw bad("The bot check was not completed; reload the page and try again.", 403, { error: "bot_check_failed" }); }
@@ -1080,7 +1533,7 @@ export function createFormInboxes({
     }
     // The inbox-wide window is shared by every visitor, so only a post that
     // passed every check above takes a place in it: a refused post (a bad
-    // field, a credential, a failed bot check, a honeypot) never spends it.
+    // field, a failed bot check, a honeypot) never spends it.
     const inboxWait = inboxMinute.take(id);
     if (inboxWait) { counts.rateLimited++; throw bad("Too many posts; retry after Retry-After.", 429, { retryAfterSeconds: inboxWait }); }
     const size = postBytes(fields);
@@ -1102,10 +1555,85 @@ export function createFormInboxes({
       cur.posts = (cur.posts || 0) + 1;
       cur.bytes = (cur.bytes || 0) + size;
       cur.newSinceDigest = (cur.newSinceDigest || 0) + 1;
+      // What was masked, by kind, for the owner's next digest (counts only).
+      if (masked) { const r = cur.removedSinceDigest && typeof cur.removedSinceDigest === "object" ? cur.removedSinceDigest : {}; for (const k of kinds) r[k] = (r[k] || 0) + 1; cur.removedSinceDigest = r; }
+      // The webhook's delivery of this submission (src/form-inbox-webhook.js),
+      // queued with the post; the oldest goes past HOOK_QUEUE_MAX.
+      const hooked = hookLive(cur);
+      if (hooked) {
+        const q = Array.isArray(cur.hookQueue) ? cur.hookQueue : [];
+        q.push({ sid: sub.id, tries: 0, next: t, ...(masked ? { rm: kinds } : {}) });
+        while (q.length > HOOK_QUEUE_MAX) { q.shift(); cur.webhook.dropped = (Number(cur.webhook.dropped) || 0) + 1; counts.hookDropped++; }
+        cur.hookQueue = q;
+      }
       await store.putInbox(cur);
       counts.posts++;
-      return { ok: true, stored: true, redirect: cur.redirect };
+      if (masked) { counts.masked++; for (const k of kinds) counts.maskedKinds[k] = (counts.maskedKinds[k] || 0) + 1; }
+      // The first attempt starts now, after the post is stored; the visitor's answer never waits on it.
+      if (hooked) Promise.resolve().then(() => deliverHooks(id)).catch(() => {});
+      return { ok: true, stored: true, redirect: masked ? redirectWithRemoved(cur.redirect, kinds) : cur.redirect, ...(masked ? { masked: true, removed: kinds } : {}) };
     });
+  }
+
+  // ---- the webhook (src/form-inbox-webhook.js) ----
+  const hookLive = (rec) => Boolean(rec && rec.webhook && typeof rec.webhook === "object" && !rec.webhook.off && !rec.webhook.documentation);
+  /** Send this inbox's due webhook deliveries (at most HOOK_PER_PASS). The
+   *  queue is read and written under the inbox's chain; the requests are sent
+   *  outside it, each holding its place for HOOK_LEASE_MS, so a post to the
+   *  inbox never waits on a receiver. Never throws. */
+  async function deliverHooks(id) {
+    const key = formInboxKeyOf(env);
+    if (!key || !formInboxEnabled(env)) return { sent: 0 };
+    let picked = [];
+    let rec = null;
+    try {
+      picked = await serial(id, async () => {
+        const cur = await store.getInbox(id);
+        if (!cur || cur.pending || cur.disabled || cur.deleteRequested || !hookLive(cur) || !Array.isArray(cur.hookQueue) || !cur.hookQueue.length) return [];
+        const t = now();
+        const due = cur.hookQueue.filter((q) => q.next <= t).slice(0, HOOK_PER_PASS);
+        if (!due.length) return [];
+        for (const q of due) q.next = t + HOOK_LEASE_MS;
+        await store.putInbox(cur);
+        rec = cur;
+        return due.map((q) => ({ ...q }));
+      });
+    } catch { return { sent: 0 }; }
+    const outcomes = [];
+    for (const q of picked) {
+      if (!hookInflight.take()) { counts.hookDeferred++; outcomes.push({ sid: q.sid, deferred: true }); continue; }
+      try {
+        const sub = await store.getSub(id, q.sid);
+        if (!sub) { outcomes.push({ sid: q.sid, gone: true }); continue; }
+        const at = now();
+        const d = buildDelivery({ rec, sub, removed: Array.isArray(q.rm) ? q.rm : [], key, at, attempt: q.tries + 1 });
+        let status = 0;
+        try { status = Number((await sendWebhook(rec.webhook.url, d))?.status) || 0; } catch { status = 0; }
+        outcomes.push({ sid: q.sid, status });
+      } catch { outcomes.push({ sid: q.sid, status: 0 }); } finally { hookInflight.give(); }
+    }
+    if (!outcomes.length) return { sent: 0 };
+    await serial(id, async () => {
+      const cur = await store.getInbox(id);
+      if (!cur || !cur.webhook) return;
+      let q = Array.isArray(cur.hookQueue) ? cur.hookQueue : [];
+      const t = now();
+      for (const o of outcomes) {
+        const item = q.find((x) => x.sid === o.sid);
+        if (!item) continue;
+        if (o.deferred) { item.next = t; continue; }
+        if (o.gone || (o.status >= 200 && o.status < 300)) { q = q.filter((x) => x !== item); if (!o.gone) { counts.hookDelivered++; delete cur.webhook.failing; } continue; }
+        if (o.status === 410) { cur.webhook.off = "receiver answered 410"; q = []; counts.hookOff++; break; }
+        item.tries += 1;
+        cur.webhook.failing = true;
+        if (item.tries > HOOK_RETRY_DELAYS_MS.length) { q = q.filter((x) => x !== item); cur.webhook.dropped = (Number(cur.webhook.dropped) || 0) + 1; counts.hookDropped++; continue; }
+        item.next = t + HOOK_RETRY_DELAYS_MS[item.tries - 1];
+        counts.hookRetried++;
+      }
+      if (q.length) cur.hookQueue = q; else delete cur.hookQueue;
+      await store.putInbox(cur);
+    }).catch(() => {});
+    return { sent: outcomes.filter((o) => !o.deferred && !o.gone).length };
   }
 
   // ---- operator ----
@@ -1156,7 +1684,7 @@ export function createFormInboxes({
       pending: all.filter((r) => r.pending).length,
       disabled: all.filter((r) => r.disabled).length,
       held: all.filter((r) => r.hold).length,
-      counts: { ...counts },
+      counts: { ...counts, maskedKinds: { ...counts.maskedKinds } },
       max: formInboxesMax(env),
     };
   }
@@ -1167,7 +1695,8 @@ export function createFormInboxes({
   // store (markSwept), which formInboxSweepWord reads.
   async function sweep({ deletionOnly = false } = {}) {
     const t = now();
-    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0 };
+    const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0, hookDeliveries: 0 };
+    const hookDue = [];
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
     for (const rec of await store.listInboxes()) {
       await serial(rec.id, async () => {
@@ -1176,6 +1705,7 @@ export function createFormInboxes({
         if (cur.pending) { if (t - cur.pending >= PENDING_MS) { await store.delInbox(cur.id); out.droppedPending++; } return; }
         if (cur.hold) return; // a records hold suspends every deletion
         if (cur.deleteRequested || t >= endsAt(cur)) { await store.delInbox(cur.id); out.deletedInboxes++; return; }
+        if (!deletionOnly && hookLive(cur) && !cur.disabled && Array.isArray(cur.hookQueue) && cur.hookQueue.some((q) => q.next <= t)) hookDue.push(cur.id);
         const gone = await store.pruneSubs(cur.id, t - cur.retentionDays * DAY_MS);
         if (gone.length) {
           out.prunedSubmissions += gone.length;
@@ -1186,6 +1716,7 @@ export function createFormInboxes({
         if (!deletionOnly && cur.digest && !cur.disabled && (cur.newSinceDigest || 0) > 0 && t - (cur.lastDigestAt || 0) >= DIGEST_EVERY_MS) {
           const to = await ownerEmailOf(cur.owner).catch(() => null);
           const n = cur.newSinceDigest;
+          const removed = cur.removedSinceDigest && typeof cur.removedSinceDigest === "object" ? { ...cur.removedSinceDigest } : {};
           // The count is cleared only by a digest that was sent: with no
           // recipient now, or a send that failed, it is kept and the next
           // digest period counts it with what arrives meanwhile.
@@ -1193,20 +1724,28 @@ export function createFormInboxes({
           if (!to) { await store.putInbox(cur); out.digestSkipped++; return; }
           const label = cur.name ? `"${cur.name}"` : cur.id;
           // Counts and the read address only: no submitted value leaves this server by email.
-          const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
+          const text = `Your form inbox ${label} received ${n} new submission${n === 1 ? "" : "s"} since the last notice.${removedDigestLine(removed)}\n\nRead them with your read key: GET ${apiUrlOf(cur.id)}/submissions (Authorization: Bearer <readKey>).\nEach submission is deleted ${cur.retentionDays} days after it arrives.\n\nAgent402.tools`;
           let delivered = false;
           try { delivered = (await sendEmail({ to, subject: `Form inbox ${cur.name ? cur.name.slice(0, 60) : cur.id}: ${n} new submission${n === 1 ? "" : "s"}`, text, html: `<p>${text.split("\n\n").map((p) => p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")).join("</p><p>")}</p>` })) !== false; } catch { delivered = false; }
-          if (delivered) { cur.newSinceDigest = Math.max(0, (cur.newSinceDigest || 0) - n); out.digests++; }
+          if (delivered) {
+            cur.newSinceDigest = Math.max(0, (cur.newSinceDigest || 0) - n);
+            const left = {};
+            for (const [k, c] of Object.entries(cur.removedSinceDigest || {})) if (c - (removed[k] || 0) > 0) left[k] = c - (removed[k] || 0);
+            if (Object.keys(left).length) cur.removedSinceDigest = left; else delete cur.removedSinceDigest;
+            out.digests++;
+          }
           else { out.digestFailed++; log("[form-inbox] a digest could not be sent; its count is kept for the next one"); }
           await store.putInbox(cur);
         }
       });
     }
+    // Webhook retries, one inbox after another (each holds at most HOOK_PER_PASS attempts).
+    for (const id of hookDue) out.hookDeliveries += (await deliverHooks(id)).sent;
     try { await store.markSwept(t); } catch { /* the word reads the last mark that landed */ }
     return out;
   }
 
-  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
+  return { create, info, read, toCsv, deleteSubmission, deleteInbox, post, lookup, deliverHooks, operatorSet, operatorExport, operatorDeleteSubmission, status, sweep, shown, _store: store };
 }
 
 let instance = null;

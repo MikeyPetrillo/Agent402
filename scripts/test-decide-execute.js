@@ -909,6 +909,19 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
     const a = out.steps[0].attempts?.[0];
     ok(out.steps[0].status === "ok" && a?.id === "typed" && a.status === 503 && a.error === "X failed.", `first-party step: a handler's typed charge sentence is not recorded on the attempt (${JSON.stringify(a)})`);
     ok(!JSON.stringify(out).includes(NOT_CHARGED), "...and nowhere else in the delivered run");
+    // Internal detail and secrets in a step's error never reach the delivered run.
+    const secret = ["sk", "or", "v1", "ab12".repeat(16)].join("-");
+    const leaks = [["leak5", 500, `connect ECONNREFUSED 10.0.0.7:5432 at Pool.query (/app/src/state-db.js:88:11)`], ["leak4", 422, `upstream said key ${secret} is not valid`]];
+    for (const [slug, statusCode, message] of leaks) {
+      const id = `dLeak-${slug}`, t = { slug, route: `POST /api/${slug}`, price: "$0.01", discovery: { bodyType: "json" }, handler: async () => { throw Object.assign(new Error(message), { statusCode }); } };
+      ledger.saveDecision({ decisionId: id, depth: "plan", priceUsd: 0.02, plan: [{ step: 1, purpose: "x", tool: tool(slug), fallbacks: [tool("b")], dependsOn: [] }], costViaUsd: 0.05, now: clock });
+      ledger.markDecisionSettled(id);
+      const cr = ledger.mintCredit({ decisionId: id, amountUsd: 0.05, ttlMs: 3600_000, now: clock });
+      ledger.activateCredit(cr.hash);
+      const o = await makeExecuteHandler({ ledger, getCatalog: () => ({ [slug]: t, b: catalog.b }), now, spendingWalletStatus: async () => ({ status: "ok" }) })({ decisionId: id, creditToken: cr.token }, { ...mkReq(`0x${slug}`), __meteredQuoteUsd: 0.001 });
+      const at = o.steps[0].attempts?.[0];
+      ok(at?.id === slug && at.status === statusCode && at.error && !/10\.0\.0\.7|state-db|ab12ab12/.test(JSON.stringify(o)), `a step's ${statusCode} keeps its status and leaves out what is internal (${at?.error})`);
+    }
   }
   const mkRouter = (over) => buildRouteExecuteTool({
     getCatalog: () => ({}), baseUrl: "https://agent402.tools", tier: EXEC_TIERS.find((t) => t.slug === "route-execute-pro"),

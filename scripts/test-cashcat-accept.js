@@ -237,7 +237,7 @@ const plain = { slug: "uuid", price: "$0.01" };
   ok(!acceptsForItem({ ...plain, quote: () => 0.01 }, rails).some(A.isCashcatOption), "a per-request metered route gets none");
   ok(!acceptsForItem({ slug: "seller-payability", price: "$0.10", spendsOwnWallet: true }, rails).some(A.isCashcatOption), "a lasting-effect route gets none");
   ok(!acceptsForItem(plain, { ...rails, evmCaip2: ["eip155:8453"] }).some(A.isCashcatOption), "no Robinhood rail, no CASHCAT accept");
-  ok(!acceptsForItem(plain, { ...rails, cashcatWithheld: true }).some(A.isCashcatOption), "a route with no room beside its listing gets none");
+  ok(acceptsForItem(plain, { ...rails, cashcatWithheld: true }).some(A.isCashcatOption), "no listing-room flag withholds it (the rails' old cashcatWithheld is not read)");
   ok(acceptsForItem(plain, rails).filter(A.isCashcatOption).length === 1, "one CASHCAT accept per route");
 
   // The option filter: no quote, no option; a quote, the option priced.
@@ -546,7 +546,7 @@ const plain = { slug: "uuid", price: "$0.01" };
     const pub = mkPub();
     const c = relayer(pub, goodCall, { permit2MinUnits: min });
     const r = await c.settle(payload, requirements);
-    ok(r.success !== true && r.errorReason === "own_relayer_below_minimum" && r.nothingSent === true && !pub.sent.length && /ROBINHOOD_CASHCAT_MIN_PRICE_USD/.test(r.errorMessage) && c.covers(requirements) === false, `${label}: refused, nothing read or sent (${r.errorReason})`);
+    ok(r.success !== true && r.errorReason === "own_relayer_below_minimum" && r.nothingSent === true && !pub.sent.length && /under the own relayer's minimum/.test(r.errorMessage) && !/_USD/.test(r.errorMessage) && c.covers(requirements) === false, `${label}: refused, nothing read or sent (${r.errorReason})`);
   }
   {
     const pub = mkPub();

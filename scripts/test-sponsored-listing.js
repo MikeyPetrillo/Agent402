@@ -25,6 +25,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { serverSource } from "./lib/server-source.js";
+import { oneUtcDay } from "./lib/one-utc-day.js";
+
+// Its counts are read under the UTC day they were made in, by code whose
+// clock this test does not pin: the run stays inside one UTC day.
+await oneUtcDay(120_000);
 
 delete process.env.SPONSORED_LISTINGS;
 process.env.ANSWER_SHARE = "on";
@@ -158,7 +163,11 @@ function payment(from) {
   const payload = { x402Version: 2, accepted, payload: { signature: "0x" + "11".repeat(65), authorization: { from, to: accepted.payTo, value: "2000", validAfter: "0", validBefore: "9999999999", nonce: "0x" + randomBytes(32).toString("hex") } } };
   return { payload, header: Buffer.from(JSON.stringify(payload)).toString("base64"), accepted };
 }
-function fakeCall(pay, body = {}) {
+// Each call comes from its own client address (the per-address cap is its
+// own case below), unless the caller names one.
+let addrN = 0;
+const addr = () => `198.18.${(++addrN >> 8) & 255}.${addrN & 255}`;
+function fakeCall(pay, body = {}, ip = addr()) {
   const headers = { "payment-signature": pay.header };
   const res = {
     statusCode: 200, sent: null, hdrs: {},
@@ -166,7 +175,7 @@ function fakeCall(pay, body = {}) {
     getHeader(k) { return this.hdrs[String(k).toLowerCase()]; },
     json(b) { this.sent = b; return this; },
   };
-  const req = { headers, header: (k) => headers[String(k).toLowerCase()], body, method: "POST", path: "/api/hash", res };
+  const req = { headers, header: (k) => headers[String(k).toLowerCase()], body, method: "POST", path: "/api/hash", ip, res };
   return { req, res };
 }
 const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepted });
@@ -222,11 +231,13 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const pf = payment(wallet()); const f = fakeCall(pf, { input: "x" });
   await claim(f.req, f.res);
   ok(store.snapshot().campaigns[c.id].heldMicro === 3_000, "a claim reserves list + fee");
+  // The day the claim was counted under: its release gives back that day's counters.
+  const claimDays = Object.values(store.snapshot().holds).map((h) => h.day);
   f.res.statusCode = 502;
   ok(fca.allowanceSettleDecision(ctxOf(pf)) === undefined, "a failed call is not skipped (a 4xx/5xx is never settled anyway)");
   await m.finishSponsoredFirstCall(f.req, { store });
   const s1 = store.snapshot();
-  ok(s1.campaigns[c.id].heldMicro === 0 && s1.campaigns[c.id].committedMicro === 0 && Object.keys(s1.holds).length === 0 && Object.values(s1.days)[0].service === 0, "a call that is not served gives the reservation and the counters back");
+  ok(s1.campaigns[c.id].heldMicro === 0 && s1.campaigns[c.id].committedMicro === 0 && Object.keys(s1.holds).length === 0 && claimDays.length === 1 && s1.days[claimDays[0]]?.service === 0, "a call that is not served gives the reservation and the counters back");
   const again = fakeCall(payment(pf.payload.payload.authorization.from), { input: "x" });
   ok((await claim(again.req, again.res))?.granted === true, "control: that wallet can still redeem after a failed call");
   await m.finishSponsoredFirstCall(again.req, { store });
@@ -270,31 +281,106 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
     await store.create({ ...parse(good()), slug, id: `cmp_${String(i).padStart(12, "0")}` });
   }
   let granted = 0;
-  for (const slug of slugs) { const r = await store.claim({ slug, payer: w, listMicro: 1_000, now }); if (r.hold) granted++; }
+  for (const slug of slugs) { const r = await store.claim({ slug, payer: w, address: addr(), listMicro: 1_000, now }); if (r.hold) granted++; }
   ok(granted === m.WALLET_DAILY_MAX, `one wallet takes at most ${m.WALLET_DAILY_MAX} sponsored first calls a day across offers (${granted})`);
-  const r21 = await store.claim({ slug: "tool-20", payer: w, listMicro: 1_000, now: now + 86_400_000 });
+  const r21 = await store.claim({ slug: "tool-20", payer: w, address: addr(), listMicro: 1_000, now: now + 86_400_000 });
   ok(Boolean(r21.hold), "control: the next UTC day it takes one again");
   const svc = newStore();
   await svc.create({ ...parse(good()), slug: "s" });
   await svc.create({ ...parse(good()), slug: "s", id: "cmp_aaaaaaaaaaaa" });
   // Seed the day at the service cap through the store's own claims.
-  for (let i = 0; i < m.SERVICE_DAILY_MAX; i++) await svc.claim({ slug: i % 2 ? "s" : "s", payer: `0x${String(i).padStart(40, "0")}`, listMicro: 1, now });
-  const over = await svc.claim({ slug: "s", payer: wallet(), listMicro: 1, now });
+  for (let i = 0; i < m.SERVICE_DAILY_MAX; i++) await svc.claim({ slug: i % 2 ? "s" : "s", payer: `0x${String(i).padStart(40, "0")}`, address: addr(), listMicro: 1, now });
+  const over = await svc.claim({ slug: "s", payer: wallet(), address: addr(), listMicro: 1, now });
   ok(over.reason === "service cap", `the service grants at most ${m.SERVICE_DAILY_MAX} sponsored first calls a day`);
   const adv = newStore();
   await adv.create({ ...parse(good({ dailyCapUsd: 0.005 + 1 })), dailyCapMicro: 4_500 }); // 1.5 redemptions of $0.003
-  const ra = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
-  const rb = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
+  const ra = await adv.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now });
+  const rb = await adv.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now });
   ok(Boolean(ra.hold) && rb.reason === "no campaign", "an advertiser spends at most its daily cap; past it the call is paid as usual");
-  const rc = await adv.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now: now + 86_400_000 });
+  const rc = await adv.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now: now + 86_400_000 });
   ok(Boolean(rc.hold), "control: its cap opens again the next UTC day");
   // A stale hold (a process that died) is given back by the next claim.
   const st = newStore();
   const sc = await st.create(parse(good()));
-  const h = await st.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now });
+  const h = await st.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now });
   ok(st.snapshot().campaigns[sc.id].heldMicro === 3_000, "a claim holds its charge");
-  await st.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now: now + m.CLAIM_TTL_MS + 1 });
+  await st.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now: now + m.CLAIM_TTL_MS + 1 });
   ok(!Object.hasOwn(st.snapshot().holds, h.hold.id), "a claim older than the claim window is given back by the next claim");
+}
+
+// 5a. The per-address cap: fresh wallets from one client address (an IPv6 /64
+// is one address) share one daily count, claimed in the same update as every
+// other cap; a refused claim leaves the call paid exactly as before.
+{
+  on();
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const MAX = m.addressDailyMax();
+  ok(MAX === m.ADDRESS_DAILY_MAX && MAX >= 1 && MAX < 20, `the per-address count defaults to ${m.ADDRESS_DAILY_MAX} a day`);
+  ok(m.addressDailyMax({ SPONSORED_ADDRESS_DAILY_MAX: "5" }) === 5 && m.addressDailyMax({ SPONSORED_ADDRESS_DAILY_MAX: "0" }) === MAX && m.addressDailyMax({ SPONSORED_ADDRESS_DAILY_MAX: "two" }) === MAX && m.addressDailyMax({ SPONSORED_ADDRESS_DAILY_MAX: "1.5" }) === MAX, "SPONSORED_ADDRESS_DAILY_MAX sets it; zero, a fraction or text reads as the default");
+  // The store: 60 fresh wallets from one IPv4 address, then from 60 addresses rotated inside one IPv6 /64.
+  const st = newStore();
+  await st.create(parse(good()));
+  let one = 0; const reasons = new Set();
+  for (let i = 0; i < 60; i++) { const r = await st.claim({ slug: "hash", payer: wallet(), address: "203.0.113.77", listMicro: 2_000, now }); if (r.hold) one++; else reasons.add(r.reason); }
+  ok(one === MAX && [...reasons].join() === "address cap", `ATTACK: 60 fresh wallets from one IPv4 address take ${one} sponsored calls (the per-address ${MAX}); the rest read "address cap"`);
+  let v6 = 0;
+  for (let i = 0; i < 60; i++) { const r = await st.claim({ slug: "hash", payer: wallet(), address: `2001:db8:77:1:${((i * 4099) & 0xffff).toString(16)}:${i.toString(16)}::${(i + 1).toString(16)}`, listMicro: 2_000, now }); if (r.hold) v6++; }
+  ok(v6 === MAX, `ATTACK: 60 fresh wallets rotating addresses inside one IPv6 /64 take ${v6} (one count for the /64)`);
+  const other64 = await st.claim({ slug: "hash", payer: wallet(), address: "2001:db8:77:2::1", listMicro: 2_000, now });
+  ok(Boolean(other64.hold), "CONTROL: another /64 has its own count");
+  const mapped = await st.claim({ slug: "hash", payer: wallet(), address: "::ffff:203.0.113.77", listMicro: 2_000, now });
+  ok(mapped.reason === "address cap", "an IPv4-mapped spelling of the capped address is the same address");
+  const nextIp = await st.claim({ slug: "hash", payer: wallet(), address: "203.0.113.78", listMicro: 2_000, now });
+  ok(Boolean(nextIp.hold), "CONTROL: the next IPv4 address has its own count (IPv4 is counted as given)");
+  const tomorrow = await st.claim({ slug: "hash", payer: wallet(), address: "203.0.113.77", listMicro: 2_000, now: now + 86_400_000 });
+  ok(Boolean(tomorrow.hold), "CONTROL: the next UTC day the address takes one again");
+  ok(!JSON.stringify(st.snapshot()).includes("203.0.113.77") && !JSON.stringify(st.snapshot()).includes("2001:db8:77"), "the document keeps a digest of the address, never the address");
+  ok((await st.claim({ slug: "hash", payer: wallet(), listMicro: 2_000, now })).reason === "no client address" && (await st.claim({ slug: "hash", payer: wallet(), address: " ", listMicro: 2_000, now })).reason === "no client address", "a claim with no client address takes none");
+  // Many different addresses: each served.
+  const many = newStore();
+  await many.create(parse(good()));
+  let spread = 0;
+  for (let i = 0; i < 60; i++) { const r = await many.claim({ slug: "hash", payer: wallet(), address: addr(), listMicro: 2_000, now }); if (r.hold) spread++; }
+  ok(spread === 60, `CONTROL: 60 fresh wallets from 60 different addresses are each served (${spread})`);
+  // A claim given back returns its place in the address's count.
+  const rel = newStore();
+  await rel.create(parse(good()));
+  const held = [];
+  for (let i = 0; i < MAX; i++) held.push(await rel.claim({ slug: "hash", payer: wallet(), address: "198.51.100.9", listMicro: 2_000, now }));
+  ok((await rel.claim({ slug: "hash", payer: wallet(), address: "198.51.100.9", listMicro: 2_000, now })).reason === "address cap", "the address is at its count");
+  await rel.release(held[0].hold);
+  ok(Boolean((await rel.claim({ slug: "hash", payer: wallet(), address: "198.51.100.9", listMicro: 2_000, now })).hold), "a claim given back (a call not served) returns the address's place");
+  // The daily prune drops old day rows (the address digests with them).
+  const pr = newStore();
+  await pr.create(parse(good()));
+  await pr.claim({ slug: "hash", payer: wallet(), address: "198.51.100.10", listMicro: 2_000, now });
+  await pr.pruneCampaigns(now + 3 * 86_400_000);
+  ok(Object.keys(pr.snapshot().days).length === 0, "the daily prune deletes day counters older than yesterday, with no claim to prune them");
+  // Through the claim on a paid request: 60 wallets, one address.
+  const live = newStore();
+  await live.create(parse(good()));
+  const claim = (c) => m.claimSponsoredFirstCall(c.req, c.res, DEF, { store: live, calledBefore: () => false, readBalance: async () => 10n ** 12n });
+  let granted = 0, paidAsUsual = 0;
+  for (let i = 0; i < 60; i++) {
+    const p = payment(wallet());
+    const c = fakeCall(p, { input: "x" }, "192.0.2.44");
+    const g = await claim(c);
+    c.res.json({ hash: "abc" });
+    if (g?.granted) { granted++; fca.allowanceSettleDecision(ctxOf(p)); await m.finishSponsoredFirstCall(c.req, { store: live }); continue; }
+    // Refused: nothing is attached, the settle hook leaves the payment to settle, the body is the tool's own.
+    if (fca.allowanceSettleDecision(ctxOf(p)) === undefined && c.res.sent?.sponsoredOffer === undefined && c.res.sent?.hash === "abc" && c.res.getHeader("x-agent402-offer") === undefined) paidAsUsual++;
+  }
+  ok(granted === MAX && paidAsUsual === 60 - MAX, `ATTACK through the paid route: 60 wallets from one address get ${granted} sponsored calls; the other ${paidAsUsual} are paid as usual (settled, no offer field or header)`);
+  const v6live = newStore();
+  await v6live.create(parse(good()));
+  let g64 = 0;
+  for (let i = 0; i < 20; i++) { const c = fakeCall(payment(wallet()), { input: "x" }, `2001:db8:99:5::${(i + 1).toString(16)}`); if ((await m.claimSponsoredFirstCall(c.req, c.res, DEF, { store: v6live, calledBefore: () => false, readBalance: async () => 10n ** 12n }))?.granted) g64++; }
+  const c64b = fakeCall(payment(wallet()), { input: "x" }, "2001:db8:99:6::1");
+  ok(g64 === MAX && (await m.claimSponsoredFirstCall(c64b.req, c64b.res, DEF, { store: v6live, calledBefore: () => false, readBalance: async () => 10n ** 12n }))?.granted === true, `ATTACK: 20 wallets rotating inside one /64 get ${g64}; CONTROL: a wallet from another /64 is still served`);
+  const noIp = fakeCall(payment(wallet()), { input: "x" }, undefined);
+  delete noIp.req.ip;
+  ok(await m.claimSponsoredFirstCall(noIp.req, noIp.res, DEF, { store: v6live, calledBefore: () => false, readBalance: async () => 10n ** 12n }) === null, "a request whose client address cannot be read takes none (paid as usual)");
+  ok(/caps:\s*\{[^}]*addressPerDay: addressDailyMax\(\)/.test(readFileSync(new URL("../src/sponsored-listing.js", import.meta.url), "utf8")), "the operator report states the per-address count");
 }
 
 // 5b. Every rail: where the offer is honored, how nothing is taken, and the
@@ -397,7 +483,9 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const tempoSrc = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   const creditsSrc = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
   ok(/if \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/.test(tempoSrc), "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
-  ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\);/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");
+  // The waiver is one plain alternative of the return (more may follow it,
+  // each on its own line), never negated or and-ed away.
+  ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\)\s*(?:;|\/\/|\|\|)/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");
   // The offer row names the rails and the refusals.
   const env = m.sponsoredEnvelope({ store, query: "make a hash", organicSlugs: ["uuid", "hash"], ranking: () => [{ slug: "uuid", score: 20 }, { slug: "hash", score: 9, row: { slug: "hash" } }], rowFields: () => ({}), catalogBySlug: bySlug });
   ok(JSON.stringify(env?.sponsored?.[0]?.offer?.rails) === JSON.stringify(m.OFFER_RAILS) && env.sponsored[0].offer.notHonoredOn.length === m.OFFER_REFUSED_RAILS.length, "the ad's offer lists the rails it is honored on and the ones it is not, with reasons");
@@ -430,7 +518,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
 {
   const src = readFileSync(new URL("../src/sponsored-listing.js", import.meta.url), "utf8");
   const imports = [...src.matchAll(/^import [^;]*? from "([^"]+)";/gm)].map((x) => x[1]);
-  const allowed = new Set(["./payer.js", "./payment-header.js", "./charge-waiver.js", "./shared-limit.js", "./shared-limits.js", "node:crypto", "./json-document.js", "./state-db.js", "./first-call-allowance.js", "./hangup-forgiveness.js", "./composite-spend-guard.js", "./slow-routes.js", "./async-jobs.js", "./inflight-cover.js", "./loop-deadline.js", "./handler-input.js", "./nc-sales-tax.js", "./resale-terms.js", "./price-usd.js", "./sponsored-switch.js"]);
+  const allowed = new Set(["./rate-limit.js", "./payer.js", "./payment-header.js", "./charge-waiver.js", "./shared-limit.js", "./shared-limits.js", "node:crypto", "./json-document.js", "./state-db.js", "./first-call-allowance.js", "./hangup-forgiveness.js", "./composite-spend-guard.js", "./slow-routes.js", "./async-jobs.js", "./inflight-cover.js", "./loop-deadline.js", "./handler-input.js", "./nc-sales-tax.js", "./resale-terms.js", "./price-usd.js", "./sponsored-switch.js"]);
   const extra = imports.filter((i) => !allowed.has(i));
   ok(imports.length > 5 && extra.length === 0, `the module imports only the stores, the grant and the read-only rules (no buyer, refund, credits or transfer module)${extra.length ? `: ${extra.join(", ")}` : ""}`);
   const code = src.replace(/^\s*\/\/.*$/gm, "").replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
@@ -445,7 +533,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const store = newStore();
   await store.create(parse(good()));
   const t0 = Date.now();
-  const got = await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000c1", listMicro: 2000, now: t0 });
+  const got = await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000c1", address: addr(), listMicro: 2000, now: t0 });
   ok(Boolean(got?.hold), "a redemption is claimed for the retention case");
   await store.commit(got.hold, t0);
   const month = 31 * 86_400_000;
@@ -489,7 +577,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const pend = await store.create(parseRaw(good()));
   const ranking = () => [{ slug: "uuid", score: 20, row: { slug: "uuid" } }, { slug: "hash", score: 9, row: { slug: "hash", name: "Hash", price: "$0.002" } }];
   const env = () => m.sponsoredEnvelope({ store, query: "hash a string", organicSlugs: ["uuid", "hash"], ranking, rowFields: (r) => r, catalogBySlug: bySlug, count: false });
-  ok(env() === null && (await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d1", listMicro: 2000 })).reason === "no campaign", "a campaign whose domain is not verified shows nowhere and takes no claim");
+  ok(env() === null && (await store.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d1", address: addr(), listMicro: 2000 })).reason === "no campaign", "a campaign whose domain is not verified shows nowhere and takes no claim");
   let refused = false;
   try { await store.setStatus(pend.id, "active"); } catch (e) { refused = e.statusCode === 409; }
   ok(refused, "a resume cannot start a campaign whose domain is not verified");
@@ -522,7 +610,7 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   const recordOwed = async (row) => { owed.push(row); return "minted"; };
   const s2 = newStore();
   await s2.create(cc);
-  const got = await s2.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d2", listMicro: 2000 });
+  const got = await s2.claim({ slug: "hash", payer: "0x00000000000000000000000000000000000000d2", address: addr(), listMicro: 2000 });
   ok((await budget.closeCampaignBudget(s2.snapshot().campaigns[cc.id], { credits, recordOwed })) === null, "a running campaign's budget is not closed");
   const ended = await s2.end(cc.id);
   ok(ended.status === "ended" && (await budget.closeCampaignBudget(ended, { credits, recordOwed })) === null, "with a call in flight an ended campaign's budget waits");

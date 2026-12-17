@@ -317,6 +317,35 @@ const choiceAnswer = (choice, confidence) => reply(200, { answers: { best: { typ
   await makeJevJudge({ apiKey: "k", decisionOneKey: "or-k", fetchImpl: capped.fetchImpl }).judge("fear", listing, { meter: cm });
   ok(capped.hosts() === TYPESAFE && cm.some((m) => m.model === JEV_OR && m.outcome === "skipped_ceiling"), "decide: the fallback is booked against the same daily ceiling and skipped past it");
   delete process.env.DECIDE_JEV_DAILY_MAX_TOKENS;
+  {
+    // A TypeSafe 429 that names a wait holds the direct leg until then; the
+    // judgments in between go to the OpenRouter legs, and after it Jev is
+    // asked again. A 429 that names no wait holds nothing.
+    const throttle = (ra) => ({ ok: false, status: 429, headers: { get: (k) => (String(k).toLowerCase() === "retry-after" ? ra : null) }, text: async () => "{}", json: async () => ({}) });
+    let t = Date.parse("2026-12-13T12:00:00Z");
+    let jev = throttle("20");
+    const s = stub({ [TYPESAFE]: () => jev, [OPENROUTER]: d1 });
+    const judgeT = makeJevJudge({ apiKey: "k", decisionOneKey: "or-k", fetchImpl: s.fetchImpl, now: () => t });
+    const tm = [];
+    ok((await judgeT.judge("fear", listing, { meter: tm }))?.fits?.s1c1 === 0.9 && s.hosts() === `${TYPESAFE},${OPENROUTER}`, "decide: a throttled Jev falls back on the first call");
+    ok(judgeT.status().jevHeldUntil === new Date(t + 20_000).toISOString(), `...and holds the direct leg for the wait it named (${judgeT.status().jevHeldUntil})`);
+    t += 10_000;
+    const before = s.calls.length;
+    const held = [];
+    ok((await judgeT.judge("fear", listing, { meter: held }))?.fits?.s1c1 === 0.9 && s.calls.slice(before).every((c) => c.host === OPENROUTER) && held[0]?.outcome === "skipped_throttled", "decide: inside the wait TypeSafe is not asked; the OpenRouter leg answers and the skip is metered");
+    t += 10_001;
+    jev = reply(200, { answers: { s1c1: { type: "noul", noul: 0.4 } }, usage: { input_tokens: 9 } });
+    const after = s.calls.length;
+    ok((await judgeT.judge("fear", listing))?.fits?.s1c1 === 0.4 && s.calls.slice(after).map((c) => c.host).join() === TYPESAFE && judgeT.status().jevHeldUntil === undefined, "decide: control: after the wait Jev is asked again and answers");
+    const s2 = stub({ [TYPESAFE]: throttle(null), [OPENROUTER]: d1 });
+    const judgeN = makeJevJudge({ apiKey: "k", decisionOneKey: "or-k", fetchImpl: s2.fetchImpl, now: () => t });
+    await judgeN.judge("fear", listing); await judgeN.judge("fear", listing);
+    ok(s2.calls.filter((c) => c.host === TYPESAFE).length === 2 && judgeN.status().jevHeldUntil === undefined, "decide: control: a 429 that names no wait holds nothing");
+    const s3 = stub({ [TYPESAFE]: throttle("20") });
+    const judgeA = makeJevJudge({ apiKey: "k", decisionOneKey: "", fetchImpl: s3.fetchImpl, now: () => t });
+    const am = [];
+    ok(await judgeA.judge("fear", listing) === null && await judgeA.judge("fear", listing, { meter: am }) === null && s3.calls.length === 1 && am[0]?.outcome === "skipped_throttled", "decide: with no fallback leg, a held Jev answers null at once (the planner's model judge runs) and sends nothing");
+  }
   const alone = stub({ [OPENROUTER]: d1 });
   ok((await makeJevJudge({ apiKey: "", decisionOneKey: "or-k", fetchImpl: alone.fetchImpl }).judge("fear", listing))?.fits?.s1c1 === 0.9 && alone.hosts() === OPENROUTER && alone.calls[0].body.model === JEV_OR, "decide: with no TypeSafe key Jev over OpenRouter serves first");
   setUpstreamCostsForTest(table());
@@ -398,6 +427,23 @@ const DOWN = reply(503, {});
     const s = stub(routes);
     let e = null; try { await judge(input, { fetchImpl: s.fetchImpl }); } catch (x) { e = x; }
     ok(e?.statusCode >= 500 && s.hosts() === want, `${why} ends the call as an uncharged ${e?.statusCode} with no further backend (${s.hosts()})`);
+  }
+
+  // Throttled legs: the 503 carries the soonest wait any leg named, only when
+  // every leg tried was rate limiting.
+  {
+    const throttle = (ra) => ({ ok: false, status: 429, headers: { get: (k) => (String(k).toLowerCase() === "retry-after" ? ra : null) }, text: async () => "{}", json: async () => ({}) });
+    const walk = async (routes, input = JUDGE_IN) => { const s = stub(routes); let e = null; try { await judge(input, { fetchImpl: s.fetchImpl }); } catch (x) { e = x; } return { e, s }; };
+    let { e, s } = await walk({ [TYPESAFE]: throttle("30"), [OPENROUTER]: throttle("12"), [OPENAI]: throttle("45") });
+    ok(e?.statusCode === 503 && e.retryAfter === 12 && s.hosts() === `${TYPESAFE},${OPENROUTER},${OPENAI}`, `every backend rate limiting: the 503 carries the soonest wait any named (${e?.retryAfter} s, after ${s.hosts()})`);
+    ({ e, s } = await walk({ [TYPESAFE]: throttle("30"), [OPENROUTER]: throttle(null), [OPENAI]: throttle("45") }));
+    ok(e?.retryAfter === 30, `a leg that names no wait does not shorten it (${e?.retryAfter})`);
+    ({ e, s } = await walk({ [TYPESAFE]: throttle("30"), [OPENROUTER]: DOWN, [OPENAI]: throttle("45") }));
+    ok(e?.statusCode >= 500 && e.retryAfter === undefined, "control: a walk where one leg failed another way carries no wait");
+    ({ e, s } = await walk({ [TYPESAFE]: throttle(null), [OPENROUTER]: throttle(null), [OPENAI]: throttle(null) }));
+    ok(e?.statusCode === 503 && e.retryAfter === undefined, "control: legs that name no wait leave the 503 as it was");
+    ({ e, s } = await walk({ [TYPESAFE]: throttle("30"), [OPENROUTER]: D1_OK }));
+    ok(!e && s.hosts() === `${TYPESAFE},${OPENROUTER}`, "control: a throttled Jev still falls back, and the answer is served");
   }
 
   // /v1/decisions: luna -> jev -> decision-one.

@@ -195,9 +195,19 @@ async function main() {
     ok(burst[0].html.includes('<meta name="robots" content="noindex, follow">'), "a listed seller's view carries the noindex robots meta");
     const caseVariant = await fetch(`${base}/base?seller=SELLER7.EXAMPLE`);
     ok(caseVariant.status === 200 && (await views()).builds === v2.builds, "a spelling that resolves to the same seller reuses its entry");
+    // Cached views in concurrent waves under the listen backlog: macOS caps a
+    // socket's backlog at 128 (kern.ipc.somaxconn) whatever the server asks,
+    // so a wave past it is refused at connect there and nowhere else; waves
+    // under it read the same views on every OS.
+    const CACHED_VIEWS = 200, WAVE = 100;
     const t1 = Date.now();
-    await Promise.all(Array.from({ length: 200 }, () => fetch(`${base}/base?seller=seller7.example`).then((r) => r.text())));
-    console.log(`  200 concurrent cached views of one seller: ${Date.now() - t1} ms`);
+    const cached = [];
+    for (let sent = 0; sent < CACHED_VIEWS; sent += WAVE) {
+      for (const r of await Promise.all(Array.from({ length: Math.min(WAVE, CACHED_VIEWS - sent) }, () => fetch(`${base}/base?seller=seller7.example`).then(async (r) => ({ status: r.status, html: await r.text() }))))) cached.push(r);
+    }
+    const v2b = await views();
+    console.log(`  ${CACHED_VIEWS} cached views of one seller, ${WAVE} at a time: ${Date.now() - t1} ms`);
+    ok(cached.length === CACHED_VIEWS && cached.every((r) => r.status === 200 && r.html === burst[0].html) && v2b.builds === v2.builds, `${CACHED_VIEWS} cached views of one seller, ${WAVE} at a time, all answer the same view and build nothing (${[...new Set(cached.map((r) => r.status))].join(",")}, builds ${v2.builds} -> ${v2b.builds})`);
 
     // Many distinct listed sellers: the LRU stays within its bound and the
     // heap stays flat.

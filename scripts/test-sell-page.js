@@ -9,7 +9,6 @@ import { sellPage, catalogPriceOf } from "../src/sell.js";
 import { X402_TOOLS } from "../src/tools/x402-kit.js";
 import { buildSellerPayabilityTool } from "../src/tools/seller-payability-kit.js";
 import { routingProofSentence } from "../src/routing-proof.js";
-import { ROUTE_ORDER } from "../src/route-order.js";
 import { decodeEntities, stripScripts, stripTags } from "./lib/html-text.js";
 import { pageCtaHrefs, inPageHtml } from "./lib/page-ctas.js";
 
@@ -102,9 +101,7 @@ ok((text.match(/include: "external"/g) || []).length >= 2, "the external opt-in 
 }
 ok(text.includes("/api/index?seller=<your host>"), "the per-seller dispatch verdict is linked");
 {
-  const meta = (html.match(/<div class="ml-meta"[^>]*>((?:<span>[^<]*<\/span>)+)<\/div>\s*<p[^>]*>Four places/) || [])[1] || "";
-  const spans = [...meta.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1]);
-  ok(spans.slice(0, ROUTE_ORDER.length).join("|") === ROUTE_ORDER.map((o) => o.short).join("|"), `the router meta row is ROUTE_ORDER, in order (${ROUTE_ORDER.map((o) => o.short).join(" > ")})`);
+  ok(/Four places buyers find you; the router chooses among the sellers listed for the task\./.test(text) && !/then judged fit|in the order above/.test(text), "the buyers section says the router chooses among listed sellers and shows no ranking order");
 }
 ok(text.includes("Settled Base USDC volume shows on the public on-chain leaderboard"), "the leaderboard claim is scoped to Base USDC (src/leaderboard.js)");
 ok(!/Gas is sponsored by the facilitator on EVM chains/.test(text) && text.includes("x402 exact scheme on EVM chains"), "the gas claim is scoped to the x402 exact scheme");

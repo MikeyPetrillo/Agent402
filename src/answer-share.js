@@ -43,7 +43,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from
 import { sanitizeReportProse } from "./report-grounding.js";
 import { stateDbEnabled, stateDbSchema, stateQuery, records, leased } from "./state-db.js";
 import { payerFromRequest } from "./payer.js";
-import { createLimiter, retryAfterSecondsOf } from "./rate-limit.js";
+import { createLimiter, limiterKey, retryAfterSecondsOf } from "./rate-limit.js";
 import { onResponseEnd } from "./hangup-settlement.js";
 import { allowanceOf } from "./allowance-state.js";
 import { brandMarkTile, CARD_ART_VERSION } from "./brand-mark.js";
@@ -244,7 +244,7 @@ const createLimit = createLimiter("answer-share", { perMin: Math.max(1, Math.cei
 const shareKeyOf = (req) => payerFromRequest(req)
   || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
   || (req?.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
-  || `ip:${req?.ip || "?"}`;
+  || `ip:${limiterKey(String(req?.ip || "?"))}`;
 
 const RESERVATION = Symbol("a402.answerShare");
 
@@ -365,25 +365,25 @@ export function renderAnswerHtml(answer, citations) {
 }
 
 const PAGE_CSS = `
-.as-wrap{max-width:1180px;margin:0 auto;padding:44px 30px 56px}
-.as-asked{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 8px}
-.as-q{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.1;letter-spacing:-.02em;color:var(--ink);margin:0;max-width:76ch;text-wrap:balance;overflow-wrap:break-word}
-.as-note{font-size:var(--fs-md);color:var(--muted);margin:14px 0 0;max-width:76ch}
-.as-answer{max-width:76ch;margin:30px 0 0;font-size:var(--fs-lg);line-height:1.6;color:var(--ink);overflow-wrap:break-word}
-.as-answer p,.as-answer ul,.as-answer ol{margin:0 0 16px}
-.as-answer h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:22px 0 10px}
+.as-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-8)}
+.as-asked{font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--faint);margin:0 0 var(--sp-2)}
+.as-q{font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1.1;letter-spacing:-.02em;color:var(--ink);margin:0;max-width:var(--measure);text-wrap:balance;overflow-wrap:break-word}
+.as-note{font-size:var(--fs-md);color:var(--muted);margin:var(--sp-3h) 0 0;max-width:var(--measure)}
+.as-answer{max-width:var(--measure);margin:var(--sp-6) 0 0;font-size:var(--fs-lg);line-height:1.6;color:var(--ink);overflow-wrap:break-word}
+.as-answer p,.as-answer ul,.as-answer ol{margin:0 0 var(--sp-4)}
+.as-answer h3{font-family:var(--font-body);font-weight:600;font-size:var(--fs-xl);margin:var(--sp-5) 0 var(--sp-2)}
 .as-answer a{color:var(--accent)}
 .as-cite{font-family:var(--font-mono);font-size:var(--fs-sm);text-decoration:none}
-.as-sources{max-width:76ch;margin:36px 0 0;padding:22px 0 0;border-top:1px solid var(--hairline)}
-.as-sources h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 14px;color:var(--ink)}
+.as-sources{max-width:var(--measure);margin:var(--sp-7) 0 0;padding:var(--sp-5) 0 0;border-top:1px solid var(--hairline)}
+.as-sources h2{font-family:var(--font-body);font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-3h);color:var(--ink)}
 .as-sources ol{list-style:none;margin:0;padding:0}
-.as-sources li{padding:12px 0;border-bottom:1px solid var(--hairline)}
-.as-src-n{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-right:8px}
+.as-sources li{padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline)}
+.as-src-n{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint);margin-right:var(--sp-2)}
 .as-src-link{font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);overflow-wrap:break-word}
-.as-src-snip{font-size:var(--fs-md);color:var(--muted);margin:6px 0 0}
-.as-foot{max-width:76ch;margin:30px 0 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint)}
+.as-src-snip{font-size:var(--fs-md);color:var(--muted);margin:var(--sp-1) 0 0}
+.as-foot{max-width:var(--measure);margin:var(--sp-6) 0 0;font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--faint)}
 .as-foot a{color:var(--ink)}
-@media(max-width:600px){.as-wrap{padding:30px 16px 40px}.as-q{font-size:var(--fs-2xl)}}
+@media(max-width:600px){.as-wrap{padding:var(--sp-6) var(--sp-4) var(--sp-7)}.as-q{font-size:var(--fs-2xl)}}
 `;
 
 /** The public page for one live share. `price` is the tool's catalog price ("$0.08"), `toolName` its catalog name. */
@@ -416,11 +416,11 @@ export function answerSharePage(rec, { baseUrl: origin = baseUrl, price = "", to
 
 /** The 410 page for an expired or removed share. */
 export function answerShareGonePage({ baseUrl: origin = baseUrl, removed = false } = {}) {
-  const body = `<div style="max-width:640px;margin:0 auto;padding:96px 26px 80px;text-align:center;">
-      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:14px;">410</div>
-      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 10px;color:var(--ink);">${removed ? "This shared answer was removed" : "This shared answer has expired"}</h1>
-      ${removed ? "" : `<p style="color:var(--muted);margin:0 0 28px;font-weight:300;">Shared answers are kept for ${SHARE_TTL_DAYS} days.</p>`}
-      <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+  const body = `<div style="max-width:640px;margin:0 auto;padding:var(--sp-9) var(--sp-5) var(--sp-9);text-align:center;">
+      <div style="font-family:var(--font-mono);font-weight:500;font-size:var(--fs-hero);line-height:1;letter-spacing:-.03em;color:var(--ink);margin-bottom:var(--sp-3h);">410</div>
+      <h1 style="font-weight:800;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-2);color:var(--ink);">${removed ? "This shared answer was removed" : "This shared answer has expired"}</h1>
+      ${removed ? "" : `<p style="color:var(--muted);margin:0 0 var(--sp-6);font-weight:300;">Shared answers are kept for ${SHARE_TTL_DAYS} days.</p>`}
+      <div style="display:flex;gap:var(--sp-2);justify-content:center;flex-wrap:wrap;">
         <a class="btn btn-secondary" href="/tools/answer">web.answer</a>
         <a class="btn btn-secondary" href="/">Home</a>
       </div>

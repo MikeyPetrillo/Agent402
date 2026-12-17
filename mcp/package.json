@@ -1,6 +1,6 @@
 {
   "name": "agent402-mcp",
-  "version": "0.23.4",
+  "version": "0.23.5",
   "mcpName": "tools.agent402/agent402",
   "author": "Havok Holdings LLC (formerly CardHavok LLC) <mike@agent402.tools> (https://agent402.tools)",
   "homepage": "https://agent402.tools",
@@ -56,7 +56,8 @@
     "x402-schemes.js",
     "solana-rpc.js",
     "mpp-session-pay.js",
-    "held-payments.js"
+    "held-payments.js",
+    "fund-link.js"
   ],
   "engines": {
     "node": ">=22"
@@ -96,7 +97,7 @@
     "@x402/evm": "2.34.0",
     "@x402/fetch": "2.34.0",
     "@x402/svm": "2.34.0",
-    "mppx": "0.22.13",
+    "mppx": "0.22.14",
     "viem": "2.58.10"
   },
   "overrides": {

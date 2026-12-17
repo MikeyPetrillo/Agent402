@@ -325,15 +325,32 @@ try {
       const r = await pay(WALLET_ONLY, PAYER_D);
       ok(r.status === 402 && settles === before + 1, `facilitator 503 at settle ${i}: served, not settled -> 402, never 429 (status ${r.status}, settles ${settles})`);
     }
-    // ONE authorization re-presented while the facilitator fails (ours): the
-    // same signed credential is served every time and never refused, since a
+    // ONE authorization re-presented while the facilitator refuses on its
+    // side before sending anything (its billing refusal, ours): the same
+    // signed credential is served every time and never refused, since a
     // failure of ours never counts against an authorization.
     const PAYER_R = "0x00000000000000000000000000000000000000d6";
     const same = credential(await acceptFor(WALLET_ONLY), PAYER_R);
     const resend = (cred = same) => fetch(`${B}${WALLET_ONLY.path}`, { method: WALLET_ONLY.method, headers: { "content-type": "application/json", "payment-signature": cred } });
+    settleMode = "quota";
     const st = [];
     for (let i = 0; i < MAX + 2; i++) { const s0 = settles; const r = await resend(); st.push(`${r.status}${settles === s0 + 1 ? "" : "!"}`); }
     ok(st.every((x) => x === "402"), `one authorization re-presented after ${MAX + 2} settles that failed on our side: served every time, never refused (${st.join(",")})`);
+    // The facilitator's HTTP 503 does not show whether the transfer was sent
+    // (src/payments.js isPrimaryAmbiguousSettleFailure): the authorization is
+    // booked for the late-settlement read, and the same authorization sent
+    // again is answered that settlement-unconfirmed 402 with no second
+    // settle (scripts/test-primary-ambiguous-settle.js). It is still never
+    // refused 429, however often it comes back.
+    settleMode = "down";
+    const PAYER_U = "0x00000000000000000000000000000000000000d8";
+    const sameU = credential(await acceptFor(WALLET_ONLY), PAYER_U);
+    const su = [];
+    for (let i = 0; i < MAX + 2; i++) {
+      const s0 = settles; const r = await resend(sameU); const b = await r.json().catch(() => ({}));
+      su.push(`${r.status}${b.reason === "settlement-unconfirmed" ? "u" : ""}${settles === s0 + (i === 0 ? 1 : 0) ? "" : "!"}`);
+    }
+    ok(su.every((x) => x === "402u"), `one authorization re-presented after a 503 at settle: settled once, then answered settlement-unconfirmed with no second settle, never refused (${su.join(",")})`);
     // The same re-presentation when the settle is a verdict on the buyer's
     // payment: a wallet that has settled calls (so its own share rule does not
     // refuse it) re-sends one authorization; it is served MAX times, then that

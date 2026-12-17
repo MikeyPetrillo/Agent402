@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (37 scripts, one process each)
+# @step 1: Offline suites (41 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -66,8 +66,14 @@ t node scripts/test-mcp-x402-structured.js
 t node scripts/test-mcp-loopback-cut.js
 # Connector sign-in (OAuth 2.1, MCP_OAUTH=on): a grant's daily cap on the key's own record, frozen and disabled keys refuse; switch off = every route 404 and unauthenticated /mcp byte-identical but for a paid refusal's next-step sentence; PKCE S256 only, exact redirect_uri, state, single-use short-lived codes, refresh rotation with reuse revoking the grant, consent page unframed with CSRF, email code tries and lockout, buy by card, paid calls held and debited from credits, cap and identity-bound and third-party refusals, connected apps list, cap and revoke, limits from the environment (paid boot, Stripe stub, mail sink)
 t node scripts/test-mcp-oauth.js
+# Revocation ends sessions opened before it: a revoked credits key ends its connector grants' access and refresh tokens, a revoked grant ends both, an operator sign-out or token rotation ends older sessions, a wallet sign-out ends that session, each with a live control (port-0 boots - offline)
+t node scripts/test-session-revocation.js
+# The token endpoint's per-app counter cannot be spent by a stranger: junk token requests naming an app's client_id from two other networks leave that app's refresh and code exchange at 200, while guesses from one network stay refused within the per-network bound (paid boot, TRUST_PROXY_HOPS=1, Stripe stub, mail sink, port 0)
+t node scripts/test-mcp-oauth-token-lockout.js
 # Connector sign-in pages as a person and a screen reader meet them: one h1 per step and on the error page, error lines with role=alert tied to their field and in the error color after the cascade, a lockout that disables the code form and offers a new code, Allow before Deny, the balance page linked, no key named (paid boot, Stripe stub, mail sink)
 t node scripts/test-mcp-oauth-pages.js
+# Starter balance never a sale, booted: a first connector sign-in's starter balance pays real credits calls (connector and direct key) that write no sales-ledger row, no PostHog settlement, no paid stats, funnel or traffic figure, with a bought balance as control (paid boot, Stripe stub, mail sink, port 0)
+t node scripts/test-credits-starter-boot.js
 # Credits connector: every answer paid from credits ends with what the debit took, never a balance, never a charge a header names; a long tool answers with a private link, held then debited only on success (real connector, loopback and credits gate over a file store, port 0)
 t node scripts/test-mcp-credits-connector.js
 # Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)
@@ -78,8 +84,10 @@ t node scripts/test-claude-directory-page.js
 t node scripts/test-credits-description.js
 # Class guard, per-key limits: every spelling of an address or mailbox is one key, every limiter in src/ registered with its identity, and the limiters batches 6 and 7 touched hold their bound rotated across a /64, a /48, mailbox spellings and payment headers, sequentially and in parallel (offline, bare express, port 0)
 t node scripts/test-limiter-identity.js
+# Class guard, per-address keys: no key in src/ is built from the raw client address (a template, a Map, a counter or digest) unless folded through limiterKey, every handoff that keys on an address inside folds it, and the cheap ones are driven rotated across a /64 with another /64 and IPv4 as controls (offline)
+t node scripts/test-address-key-fold.js
 
-# @step 2: Offline suites (60 scripts, one process each)
+# @step 2: Offline suites (63 scripts, one process each)
 # /llms.txt content lock (tool count + discovery URLs + PoW/MCP/wallet signals)
 t node scripts/test-llms-txt.js
 # Every HTML page names /llms.txt (head link + Link header); /api/pricing and the x402 manifest name EVM-only routes
@@ -97,6 +105,8 @@ t node scripts/test-default-payer.js
 t node scripts/test-sponsored-tempo-sender.js
 # The free one-time Onramp link for a short local wallet: off unless all three Onramp settings are set (a 404, and /llms.txt, /openapi.json and /api/pricing byte for byte the same on and off), the token request signed for exactly its method, host and path with one address and no client address, 400 before minting, 429 limited, 503 naming no address (offline plus two FREE_MODE boots, port 0)
 t node scripts/test-onramp-session.js
+# Base58 case flips: a negative "another casing is another address" check flips a letter whose other case is base58 too (o, i and L leave the alphabet), and no suite flips one letter by hand (offline)
+t node scripts/test-base58-case.js
 t node scripts/test-own-origin-only.js
 # No third-party seller host or counterparty name in any tracked file (hashed list)
 t node scripts/test-no-third-party-names.js
@@ -140,6 +150,8 @@ t node scripts/test-listing-agent-imperatives.js
 t env AGENT402_SHOW_ROUTER=1 node scripts/test-seller-provided-envelope.js
 # Seller text is judged as served, after every drop, cut and join: joined sentences, joined names, fields side by side; every envelope is built by sellerProvided (offline)
 t node scripts/test-served-text-screen.js
+# Identifier fields (networks, currencies, offer tokens) are served only by closed grammars, and free text is read through one tokenizer before one verdict; 30 real rows serve as before (offline)
+t node scripts/test-seller-text-grammars.js
 t node scripts/test-router-envelope-readback.js
 # No seller-text screen (aim, name, address, listing, MPP) holds the loop on 1,990 to 100,000-character hostile text, ASCII or not (offline)
 t node scripts/test-redos-seller-text.js
@@ -188,6 +200,8 @@ t node scripts/test-web-bot-auth.js
 t node scripts/test-visa-tap.js
 # Configuration reference: every environment variable src/ reads has a purpose line; docs/configuration.md is current (offline)
 t node scripts/test-config-reference.js
+# No buyer-facing error (a thrown handler error, a JSON error body) names a setting src/ reads; a short allowed list for boot and operator text (offline)
+t node scripts/test-buyer-error-env-names.js
 # Debug and test switches are never honored on a production boot (src/test-seams.js; offline)
 t node scripts/test-debug-off-in-production.js
 # Every declared package is imported (offline)

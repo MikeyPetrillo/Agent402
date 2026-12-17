@@ -75,6 +75,7 @@ const ALLOW = [
   ["scripts/test-mcp-self-consistency.js", "attempt <= 2", RETRY],
   ["scripts/test-referral-gate.js", "a <= retries", "a stub store's update() retry; the retry count is the behavior under test"],
   ["scripts/test-revenue-live-refresh.js", "const untilSeries = async (max = 6)", "drives fake minute timers and returns the tick count it took; the count is the result, not a wall-clock wait"],
+  ["scripts/test-stream-cap-cut.js", "!gone && i < 400", "the stub upstream streaming an endless answer: each turn writes one more token until the gateway cuts the stream and hangs up; the count caps the stub stream length, and nothing is asserted on it ending"],
   ["scripts/test-stock-token-history.js", "ticks < maxTicks", "drives fake ticks; the bounded tick count is the behavior under test"],
   ["scripts/test-wallet-e2e.js", "attempt <= 3", RETRY],
   ["scripts/test-wrap-quality.js", "k < 600", "scrolls a page in the browser in spaced steps; a pump, not a wait"],

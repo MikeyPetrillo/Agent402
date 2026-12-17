@@ -4,13 +4,15 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (36 scripts, one process each)
+# @step 1: Offline suites (40 scripts, one process each)
 # CLAUDE.md's repository map: every src path or glob it names exists, and every Lightning wire module (the rail, L402, x402 lnbtc, MPP lightning) is named there, pointing to the payments rules (offline)
 t node scripts/test-claude-md-map.js
-# Offsite backup (stub S3 — consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, retention prunes date prefixes — offline)
+# Offsite backup (stub S3: consistent sqlite snapshots, cache excluded, budget holds visibly, bill guard refuses over-cap, no backup deleted (the lifecycle rule keeps the period), the manifest last, the delete probe; offline)
 t node scripts/test-backup.js
 # backup-restore.js gives back every object shape the nightly run writes (offline)
 t node scripts/test-backup-restore.js
+# The backup vault job copies complete nights only reading the backup bucket, never deletes or rewrites a night, refuses a tampered manifest or schema object; the server's unproven word on each vault fault, ok on a current one (offline, stub buckets on port 0)
+t node scripts/test-backup-vault.js
 t node scripts/test-dataset-snapshot.js
 t node scripts/test-dataset-health.js
 t node scripts/test-price-parse.js
@@ -26,7 +28,7 @@ t node scripts/test-chain-join-wider.js
 # The audit report: the paying wallet's rows on every rail and nobody else's, kept receipts that verify, a summary receipt over the report and the CSV that fails on tamper, caps and cursors, receipts kept on a final 200 only and swept (offline)
 t node scripts/test-audit-report.js
 t node scripts/test-feedback-kit.js
-t node scripts/test-chain-namespace.js
+TARGET_URL=http://127.0.0.1:3000 t node scripts/test-chain-namespace.js
 t node scripts/test-standing-band.js
 t node scripts/test-wish-reports.js
 t node scripts/test-x402-spend-controls.js
@@ -51,6 +53,8 @@ t node scripts/test-lightning-units.js
 t node scripts/test-canary-session-leg.js
 # Lightning on a booted paid server: absent from every surface when off; when on, offered on own tools only (not my-usage, not route-execute), paid once, a failed run owed, the buyer's claim and the operator send (offline, test wallet)
 t node scripts/test-lightning-surfaces.js
+# No published payment offer is zero or empty on a paid route: every x-payment-info price and offer in /openapi.json (Lightning as amount null with the dollar price in amountUsd), each /api/pricing row, any offer in the machine documents and the connector, and every 402 accept and MPP challenge, with the MPP methods each 402 offers equal to its x-payment-info list; each Lightning invoice is the published dollar price at the rate (booted, every MPP method on, test wallet, offline)
+t node scripts/test-published-offer-amounts.js
 # Lightning phase 2: the x402 lnbtc scheme's own vectors and error strings, our L402 macaroons, and both on a booted mainnet server beside the MPP method (one invoice, L402 first, MPP clients still parse every challenge, each proof served once) (offline, test wallet)
 t node scripts/test-lightning-phase2.js
 # A thrown refusal's charged field follows the rail: false where the payment settles after the run, true and owed for a Tempo push or Lightning payment final before it (writer per rail; Lightning booted on every wire; Tempo push through the real gate and refund ledger) (offline, test wallet)
@@ -59,6 +63,10 @@ t node scripts/test-charged-by-rail.js
 t node scripts/test-lightning-pay-copy.js
 # Lightning beside the other ways to pay: the homepage, /pricing and /api/rails name it only while a wire is on, with the wires, the floor read from the setting, the shared paid-before-the-run note and /docs/Lightning; rails and its counts unchanged; with every wire off each page is the on render less its Lightning fragments, byte for byte (offline, test wallet)
 t node scripts/test-lightning-listed.js
+# /lightning, paying in bitcoin over Lightning: answers as an unknown path and is left out of the sitemap, /llms-full.txt and /start with every wire off; with the wires on it is served with the home page's paid-before-the-run sentence, every dollar figure the floor or the catalog price, the route kinds it is not offered on in words, a client per wire, and listed in the sitemap, /llms-full.txt and /start (offline, test wallet, port 0)
+t node scripts/test-lightning-page.js
+# /lightning's not-offered list is the rail's own reasons, one sentence each and none extra (offline)
+t node scripts/test-lightning-not-offered.js
 # Lightning is bitcoin: every page in the sitemap, agent surface (llms, openapi, discovery, rails, conformance, the connector) and markdown file that names Lightning names bitcoin, beside its first mention on a page; JSON only has to name it (offline, test wallet, port 0)
 t node scripts/test-lightning-names-bitcoin.js
 # Lightning wallet service (services/lightning-wallet): unsigned, forged, tampered, stale and replayed requests refused 401 before the wallet, answers signed to their request (a changed or replayed answer is not read), bounded JSON bodies, no CORS, send ceilings, the entry never prints the seed or secret; driven by the main server's own client (offline, port 0)
@@ -66,7 +74,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (111 scripts, one process each)
+# @step 2: Offline suites (114 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -131,6 +139,8 @@ t node scripts/test-health-router-warming.js
 t node scripts/test-plan-sketch.js
 # Report synthesis: a length stop is retried once, then trimmed to a complete block and marked (offline)
 t node scripts/test-report-synthesis.js
+# Report deadline: one deadline per report run (run seconds or the payment window, less the settle margin); no call starts without a useful step, the length re-run is skipped when short (offline, stubbed upstream)
+t node scripts/test-report-deadline.js
 # Report synthesis model: the newer model only with its own cost row, else the prior one; every kit reads the one decision (offline)
 t node scripts/test-report-synth-model.js
 # Images route: a link that joins the walk only with its own cost row; every image call names response_format (offline)
@@ -153,6 +163,8 @@ t node scripts/test-chain-block-time.js
 t node scripts/test-facilitator-credit-watch.js
 # Heartbeat security advisory triage check: script vs a stub GitHub API, and the step's shell with gh stubbed (offline)
 t node scripts/test-advisory-triage.js
+# Heartbeat dependency alert age check: open critical/high alerts past the limit page, acked ids and numbers do not, cursor pages and the shared Link reader, unreadable never a pass, the step's shell with gh stubbed (offline)
+t node scripts/test-dependabot-alert-check.js
 # The heartbeat's holiday source sponsorship read: active, not active and unreadable, the token never echoed, the workflow step wired (offline)
 t node scripts/test-holiday-sponsorship-check.js
 # Heartbeat 7-day MPP reconciliation window step, run with curl/gh stubbed (offline)
@@ -164,6 +176,8 @@ t node scripts/test-revenue-cold.js
 t node scripts/test-revenue-shared-scan.js
 # The paged Tempo read equals the one-query read it replaced: same rows once each, same sum, (ts, id) order, with ties across page boundaries (offline)
 t node scripts/test-tempo-paging-oracle.js
+# Facilitator keys by host: the listed host gets x-api-key on verify, settle and /supported (Robinhood list, Solana listed facilitator, gas and health probes, referral settler); an unlisted host in the same fallback chain and every lookalike host get nothing; unset sends byte-identical requests; malformed entries warn by position; the key is in no log line or served answer (paid-mode boot vs stub facilitators - offline)
+t node scripts/test-facilitator-host-keys.js
 # Settle-fallback chain (Solvador first on its advertised networks -> PayAI -> Solvador last resort; double-settle gate between fallbacks - offline)
 t node scripts/test-settle-fallback.js
 # A settle chain a fallback ends unconfirmed: 402 settlement-unconfirmed with no offer, the authorization booked (per-payer bound journaled), never counted against the wallet, the same payment answered again with no run (paid-mode boot vs stub facilitators - offline)
@@ -276,7 +290,7 @@ t node scripts/test-leaderboard-page.js
 # MPP index self-serve registration + snapshot honesty tests (offline)
 t node scripts/test-mpp-index.js
 
-# @step 3: Offline suites (58 scripts, one process each)
+# @step 3: Offline suites (59 scripts, one process each)
 # Ledger-backed rail transfers (empty ledger must fall back, never render zero)
 t node scripts/test-ledger-recent.js
 # The shared HTML escapers escape the single quote; leaderboard notes are escaped per note
@@ -354,6 +368,8 @@ t node scripts/test-self-listing-exclusion.js
 t node scripts/test-ocr-crash.js
 # OCR language workers stay under their cap, evicted ones are terminated, data is read only from the local directory
 t node scripts/test-ocr-workers.js
+# A private cache folder in a shared temp directory: the user's own, 0700, never a link or another user's folder (the OCR cache, offline)
+t node scripts/test-private-cache-dir.js
 # A color profile, text and further frames inside an image cost each decoder bounded memory and never get the image refused (offline)
 t node scripts/test-image-metadata-bounds.js
 # HEIC photos decode in their own thread under the tool caps; pixel bombs, damaged files, deadline and memory ceiling
@@ -390,7 +406,7 @@ t node scripts/test-tempo-sponsor-fee-token.js
 t node scripts/test-tempo-credential-check.js
 t node scripts/test-mpp-interop-reference-seller.js
 
-# @step 4: Offline suites (58 scripts, one process each)
+# @step 4: Offline suites (62 scripts, one process each)
 # MPP leaderboard (live-offer recipients via mppx codec, one batched Tempo getLogs per chunk, grouping/ranking/priming, split-on-error + stale-keeps-previous, page badges - offline)
 t node scripts/test-mpp-leaderboard.js
 # Agent-kit tests (token-count, text-chunk, json-validate, jsonl)
@@ -417,6 +433,10 @@ t node scripts/test-cleanroom-openapi-alias.js
 t node scripts/test-reliability-claims.js
 # Four false absolutes (a claim must stay true as the service widens)
 t node scripts/test-copy-absolutes.js
+# Model retirement copy stays true on either side of its date: no "while it is served as itself", "ends on <date>" or "until <date>" near a model id in the wiki, docs, READMEs or src strings (offline, reads no clock)
+t node scripts/test-retirement-copy.js
+# No router recipe on a public page: no floor, unproven ceiling or daily cap figure, read from their source modules
+t node scripts/test-router-recipe-copy.js
 # Class guard, claims broader than the code: each registered public claim about charging, refunds, caps, receipts and limits checked against the code fact it states, and no new unscoped absolute or free paid route on a public surface (baseline only shrinks; offline)
 t node scripts/test-claim-registry.js
 # Upto settlement copy names the per-request fixed part the quote carries
@@ -475,6 +495,8 @@ t node scripts/test-openclaw-trust-verdict.js
 t node scripts/test-openclaw-prompt-verdict.js
 # Coding-agent setup pages (/integrations/claude-code, codex-cli, aider, opencode): each page's config reaches the model provider's proxy on its wire, caps and port are the package's, listed in the index, sitemaps and llms.txt (offline)
 t node scripts/test-coding-harness-pages.js
+# The memory page and the Grok Build page: catalog prices, memory.js bounds, the audit retention /privacy reads, FREE_MODE identity, the connector entry its instructions publish, the pinned package, listed and dated (offline)
+t node scripts/test-memory-cursor-pages.js
 # Published packages against their registries: a repo version the registry lacks fails on main without its release tag or a publish run (warns elsewhere); every agent402-client floor is at the supported client (bounded reads; an unread registry is not measured)
 t node scripts/test-package-registry-sync.js
 t node scripts/test-pack-copy-retired.js
@@ -486,6 +508,8 @@ t node scripts/test-sitemap-superset.js
 # Published SDK snippets never let the SDK send an environment credential to our host
 t node scripts/test-sdk-snippet-credentials.js
 t node scripts/test-plugin-manifests.js
+# The Claude directory plugin connects only to /mcp/claude and lists what it serves
+t node scripts/test-plugin-directory.js
 # Docs that state a requirement match the engines that enforce it
 t node scripts/test-doc-claims.js
 # The cheap EVM token risk facts (no verdict; an unchecked fact is unknown)

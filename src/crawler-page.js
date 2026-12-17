@@ -50,19 +50,19 @@ const SECTIONS = [
     p: [
       `Agent402 publishes an index of services that advertise machine payments over x402 or MPP. For each x402 origin in it, the crawler reads <code>/robots.txt</code>, the x402 manifest at <code>/.well-known/x402</code>, and <code>/openapi.json</code> to name and describe the routes. When an origin publishes no manifest, it also tries <code>/agents.json</code>, then <code>/llms.txt</code>.`,
       `It sends an unpaid request to paid routes the index lists, to read the price and payment networks in their 402 challenge. A route already read is asked again after ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, sooner only when the price your own documents state for it moves far from the one it quoted, or when you register again at <a href="/sell">/sell</a>.${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? ` The scheduled crawl sends a route this price request at most once in ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. One more is sent inside that time when the first got a server error, a redirect or no answer, when a route your documents do not list answered not found, or when the price your documents state has changed since.` : ""} This request skips a route your own documents mark free. A <code>POST</code> goes only to a route your documents mark paid (a price, payment terms, or a listing in <code>/.well-known/x402</code>), and carries one body at most: after an answer other than a 402, no second body is sent. A route that answers the request itself without a 402 (a success, a 400 or a 429) is not asked again for ${esc(span(QUOTE_REFUSED_BACKOFF_MS))}, and each further such answer doubles the wait, up to ${esc(span(QUOTE_REFUSED_BACKOFF_MAX_MS))}; registering again lifts the wait. The check that a site's paid routes still ask for payment is one request to a paid route, on a rotation across the index, with the example input your own documents give (a <code>GET</code>'s parameters, a <code>POST</code>'s body, else an empty JSON body)${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; a body answered without a 402 is not sent again for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}` : ""}. When that route refuses the shape of our request, another may be asked, at most ${1 + PAYWALL_PROBE_MORE_ROUTES} in one check${ROUTE_PROBE_MIN_INTERVAL_MS > 0 ? `; when the last refuses it too, the check is not repeated for ${esc(span(ROUTE_PROBE_MIN_INTERVAL_MS))}. It` : ", and it"} runs at most once in ${esc(span(LIVE_QUOTE_MAX_AGE_MS))}, whatever it found, for a site whose paid routes are all priced above what our router buys, or sooner when you register again.${PAYWALL_SCORING_PER_CYCLE > 0 ? ` A site with fewer than ${esc(String(MIN_SAMPLES.paywallUptime))} such checks in its ${esc(String(REPUTATION_WINDOW_DAYS))}-day reputation window, too few to score, gets one more each crawl cycle from a small allowance, at least ${esc(span(PAYWALL_SCORING_MIN_GAP_MS))} after its last, until it has them.` : ""}`,
-      `When an origin claims to have moved from another, it reads <code>/.well-known/agent402-succession</code> on both to confirm the claim. When anyone asks for a seller's owner detail, it reads <code>/.well-known/agent402-owner</code> on its origin to confirm it. For the MPP index, it confirms a server's <code>WWW-Authenticate: Payment</code> challenge with a single unpaid request that carries no example input, and may read its <code>/llms.txt</code>.`,
+      `When an origin claims to have moved from another, it reads <code>/.well-known/agent402-succession</code> on both to confirm it. When anyone asks for a seller's owner detail, it reads <code>/.well-known/agent402-owner</code> on its origin to confirm it. For the MPP index, it confirms a server's <code>WWW-Authenticate: Payment</code> challenge with a single unpaid request that carries no example input, and may read its <code>/llms.txt</code>.`,
       `We do not log in, submit forms, or pay to see more. A 402 challenge publicly advertises price and payment rails.`,
     ],
   },
   {
     h: "Our User-Agents",
     p: [
-      `Each part of our service sends its own User-Agent, so you can rate-limit or block one alone:`,
+      `Each part sends its own User-Agent, so you can rate-limit or block one alone:`,
       `<code>${esc(CRAWLER_UA)}</code>: the index crawler, reading the discovery documents listed above.`,
       `<code>${esc(PROBE_UA)}</code>: the unpaid request that reads a paid route's price and payment networks from its 402 challenge, and checks that the route still asks for payment.`,
       `<code>${esc(ROUTER_UA)}</code>: our router buying from you for a paying caller, including the one unpaid request that opens each purchase. It also carries <code>X-Agent402-Via: router</code>.`,
       `<code>${esc(FETCH_UA)}</code>: a tool in our catalog fetching a URL its caller named, one request for one caller.`,
-      `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added, so the page renders as it does for a visitor (the page-speed tool's mobile measurement sends the mobile browser string with the same token).`,
+      `<code>${esc(BROWSER_FETCH_UA)}</code>: the same, for a tool that loads the page in a headless browser (render, screenshot, page speed): a browser's own string with the ${esc(FETCH_TOKEN)} token added (the page-speed tool's mobile measurement sends the mobile browser string with it).`,
       `<code>${esc(SITE_CRAWL_UA)}</code>: the site-crawl tools, run for one caller: up to 20 pages a call, or ${esc(String(LARGE_CRAWL.MAX_PAGES))} of one origin at ${esc(String(LARGE_CRAWL.CONCURRENCY))} requests at a time at most (site-crawl-large).`,
       `<code>${esc(SUGGEST_UA)}</code>: the search-suggest tool reading Wikipedia's title suggestions for one caller, one request at a time; it reads no other host.`,
       `No request to a site in our index, or to a URL a caller names, carries the older <code>${esc(RETIRED_BARE_UA)}</code> token; only some catalog tools' requests to the fixed data APIs they are built on carry it.`,
@@ -110,22 +110,22 @@ const SECTIONS = [
     h: "Router purchases",
     p: [
       `When our router buys from a service for a paying caller, it pays the 402: a customer, not a crawl.`,
-      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint. If you would rather we did not buy from you, say so and we will stop.`,
+      `<code>robots.txt</code> does not govern these: a purchase is a request for a service you priced, and declining one is up to your endpoint.`,
     ],
   },
   {
     h: "Getting removed",
     p: [
-      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the domain, or open an issue, and we will remove the origin from the index and stop crawling it. We do not require a reason.`,
-      `A robots.txt rule limits what the crawler reads from the next cycle on, but it does not remove a listing: the row stays with what we last read.`,
+      `Email <a href="mailto:help@agent402.tools">help@agent402.tools</a> from an address at the listed domain and we will remove the origin from the index and stop crawling it; we need no reason. We act on a request to remove an origin, read it more slowly or stop buying from it only with such an email or, when no address at the domain can write to us, a note we name in our reply, served on the origin. Nothing else, an issue on our repository included, changes a listing.`,
+      `A robots.txt rule limits later reads but does not remove a listing: the row keeps what we last read.`,
     ],
   },
   {
     h: "What we publish",
     p: [
       `The public index carries what a service advertises about itself: its endpoints, the prices and payment networks it declares, whether our own probe could reach it, and the payout addresses it names in its own challenges. Payout addresses are public: every buyer sees them in each challenge.`,
-      `We publish counts of settled payments per payee, read from public chains, and buyer figures in the index are counts. Payments on public chains are public: some of our pages show individual payments as the chain records them, for example the live view on our home page, which shows shortened payer addresses with links to the public transactions. We do not sell payer data.`,
-      `Measurements made by third parties are not redistributed. Where our pages display someone else's figures we label them as theirs, and they are excluded by name from any dataset we distribute.`,
+      `We publish counts of settled payments per payee, read from public chains; buyer figures in the index are counts. Some pages, such as the live view on our home page, show individual payments as the chain records them, with shortened payer addresses linked to the public transactions. We do not sell payer data.`,
+      `Measurements made by third parties are not redistributed: we label someone else's figures on our pages as theirs and leave them out of any dataset we distribute.`,
     ],
     links: [["/api/index", "The index, free and unauthenticated"], ["/marketplace", "How it is rendered"]],
   },
@@ -169,23 +169,23 @@ export function crawlerPage(baseUrl, { unpaidQuoteBudget = unpaidQuoteBudgetPerH
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Crawler", "/crawler"]]);
   const body = `
 <header style="border-bottom:1px solid var(--hairline);">
-  <div style="max-width:1180px;margin:0 auto;padding:52px 30px 44px;">
+  <div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-7);">
     ${crumbs.nav}
     <h1 class="ml-h1-display" style="max-width:900px;">Our crawler.</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:820px;margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0;">Who we are, what we read, and how to be removed. If you found this page from a User-Agent in your logs, that was us.</p>
   </div>
 </header>
 ${sections.map((s) => `
-<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:40px 30px 0;">
-  <div style="display:grid;grid-template-columns:220px 1fr;gap:30px;padding-bottom:36px;border-bottom:1px solid var(--hairline);" class="sec-2col">
-    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:4px 0 0;">${esc(s.h)}</h2>
+<section${s.id ? ` id="${esc(s.id)}"` : ""} style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) 0;">
+  <div style="display:grid;grid-template-columns:220px 1fr;gap:var(--sp-6);padding-bottom:var(--sp-7);border-bottom:1px solid var(--hairline);" class="sec-2col">
+    <h2 style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);font-weight:700;margin:var(--sp-1) 0 0;">${esc(s.h)}</h2>
     <div>
-      ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:820px;margin:0 0 14px;">${p}</p>`).join("")}
-      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 14px;max-width:900px;"><table class="cr-rules">
+      ${s.p.map((p) => `<p style="font-size:var(--fs-lg);line-height:1.65;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-3h);">${p}</p>`).join("")}
+      ${(s.rows || []).length ? `<div style="overflow-x:auto;margin:0 0 var(--sp-3h);max-width:900px;"><table class="cr-rules">
         <thead><tr><th scope="col">Rule</th><th scope="col">What the crawler does</th></tr></thead>
         <tbody>${s.rows.map(([k, v]) => `<tr><th scope="row">${esc(k)}</th><td>${v}</td></tr>`).join("")}</tbody>
       </table></div>` : ""}
-      ${(s.links || []).length ? `<div style="display:flex;gap:18px;flex-wrap:wrap;">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:1px;">${esc(label)} \u2192</a>`).join("")}</div>` : ""}
+      ${(s.links || []).length ? `<div class="ml-items">${s.links.map(([href, label]) => `<a href="${esc(href)}" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--ink);padding-bottom:var(--sp-0h);">${esc(label)} \u2192</a>`).join("")}</div>` : ""}
     </div>
   </div>
 </section>`).join("")}
@@ -193,10 +193,10 @@ ${ledgerFooterCompact()}`;
   // The rules table: label and rule side by side, the label over its rule on a phone.
   const extraCss = `@media (max-width:900px){.sec-2col{grid-template-columns:minmax(0,1fr)!important}}
 .cr-rules{width:100%;border-collapse:collapse;font-size:var(--fs-md);line-height:1.55;color:var(--muted)}
-.cr-rules th,.cr-rules td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--hairline)}
+.cr-rules th,.cr-rules td{text-align:left;vertical-align:top;padding:var(--sp-2) var(--sp-3) var(--sp-2) 0;border-bottom:1px solid var(--hairline)}
 .cr-rules thead th{font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:500;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);white-space:nowrap}
 .cr-rules tbody th{color:var(--ink);font-weight:600;width:170px}
-@media (max-width:700px){.cr-rules thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cr-rules tbody th,.cr-rules tbody td{display:block;width:auto;padding-right:0}.cr-rules tbody th{border-bottom:0;padding-bottom:0}.cr-rules tbody td{padding-top:4px}}`;
+@media (max-width:700px){.cr-rules thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.cr-rules tbody th,.cr-rules tbody td{display:block;width:auto;padding-right:0}.cr-rules tbody th{border-bottom:0;padding-bottom:0}.cr-rules tbody td{padding-top:var(--sp-1)}}`;
   const jsonLd = [
     crumbs.ld,
     { "@type": "WebPage", "@id": canonical, name: title, description, publisher: siteOrgRef(baseUrl) },

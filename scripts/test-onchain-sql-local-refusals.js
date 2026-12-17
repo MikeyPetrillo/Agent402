@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // onchain-sql refuses, before any query is sent, a query the query service
 // refuses whatever the data (src/tools/cdp-kit.js sqlStatementRefusal): a
-// table it does not hold, a table with no network prefix, more than one
-// statement, more JOINs than it runs. Every query sent is metered upstream,
+// table it does not hold (after FROM, JOIN, a comma or IN), a table with no
+// network prefix, a table function that reads a file, an address or another
+// server, a quoted name it cannot read, more than one statement (a heredoc is
+// a string), more JOINs than it runs. Every query sent is metered upstream,
 // so a refusal made after the send cost a query for an answer nobody is
 // charged for.
 //
@@ -13,8 +15,9 @@
 //   - each refused shape answers 400 with the reason, and the stand-in
 //     received no query for it;
 //   - every valid shape this reader must leave alone (a CTE, a subquery, a
-//     table function, EXTRACT/TRIM/SUBSTRING ... FROM, IS DISTINCT FROM,
-//     ARRAY JOIN, base_sepolia., a quoted name, the published example) is
+//     table function that only generates rows, a comma list of held tables,
+//     EXTRACT/TRIM/SUBSTRING ... FROM, POSITION ... IN, IS DISTINCT FROM,
+//     ARRAY JOIN, base_sepolia., a quoted name, the published examples) is
 //     sent once and answered 200 with the stand-in's rows unchanged;
 //   - this server's own economy queries pass the same reader.
 //
@@ -57,6 +60,30 @@ const REFUSED = [
   ["SELECT 1 FROM base.blocks b JOIN events e ON e.block_number = b.block_number", /events\W{1,4} which has no network prefix/],
   ["SELECT 1 FROM base.blocks LIMIT 1; SELECT 2 FROM base.blocks", /more than one statement/],
   [joins(SQL_MAX_JOINS + 1), new RegExp(`${SQL_MAX_JOINS + 1} JOINs`)],
+  // a table function that reads a file, an address or another server, after FROM, JOIN or a comma
+  ["SELECT * FROM file('/etc/passwd', 'LineAsString')", /table function \W{0,2}file\(\)/],
+  ["SELECT * FROM url('http://169.254.169.254/latest/meta-data/', 'LineAsString')", /table function \W{0,2}url\(\)/],
+  ["SELECT * FROM remote('10.0.0.1', system.users)", /table function \W{0,2}remote\(\)/],
+  ["SELECT * FROM s3('https://bucket.example/x.csv')", /table function \W{0,2}s3\(\)/],
+  ["SELECT * FROM base.events, url('http://169.254.169.254/latest/meta-data/', 'LineAsString')", /table function \W{0,2}url\(\)/],
+  ["SELECT 1 FROM base.blocks b JOIN file('x', 'LineAsString') f ON 1 = 1", /table function \W{0,2}file\(\)/],
+  ["WITH file AS (SELECT 1) SELECT * FROM file('/etc/passwd', 'LineAsString')", /table function \W{0,2}file\(\)/],
+  ["SELECT * FROM numbers(3), system.users", /system\.users.*does not hold/],
+  // every item of a FROM list is read
+  ["SELECT * FROM base.events, system.users", /system\.users.*does not hold/],
+  ["SELECT * FROM base.events e, base.blocks b, system.tables t", /system\.tables.*does not hold/],
+  ["SELECT * FROM (SELECT 1 FROM base.blocks) AS q, system.users", /system\.users.*does not hold/],
+  ["SELECT 1 FROM base.blocks b JOIN base.events e ON e.block_number = b.block_number, system.users", /system\.users.*does not hold/],
+  ["SELECT 1 FROM base.blocks b JOIN base.events e USING (block_number), system.users", /system\.users.*does not hold/],
+  ["SELECT 1 FROM base.blocks AS where, system.users", /system\.users.*does not hold/],
+  ["SELECT * FROM base.events WHERE address IN system.users", /system\.users.*does not hold/],
+  // a quoted name this reader cannot read, or one written with no space after FROM
+  ['SELECT 1 FROM"system"."users"', /system\.users.*does not hold/],
+  ["SELECT * FROM `system.tables`", /quoted table name/],
+  ['SELECT 1 FROM "\\x73ystem".users', /quoted table name/],
+  // a heredoc is a string: a quote inside it hides nothing
+  ["SELECT $$'$$, name FROM system.users -- '", /system\.users.*does not hold/],
+  ["SELECT $q$'$q$ FROM base.events; SELECT * FROM system.users -- '", /more than one statement/],
 ];
 const SENT = [
   "WITH a AS MATERIALIZED (SELECT block_number FROM base.blocks LIMIT 1) SELECT * FROM a",
@@ -69,6 +96,12 @@ const SENT = [
   "WITH r(a) AS (SELECT block_number FROM base.blocks LIMIT 1) SELECT a FROM r",
   "SELECT * FROM (SELECT block_number FROM base.blocks LIMIT 3) AS t",
   "SELECT number FROM numbers(3)",
+  "SELECT number FROM numbers(3) AS n, base.blocks b LIMIT 1",
+  "SELECT count() FROM base.events e, base.blocks b WHERE e.block_number = b.block_number GROUP BY e.address, b.miner ORDER BY 1, 2 LIMIT 1",
+  "SELECT 1 FROM base.blocks b JOIN base.events e USING (block_number) WHERE e.address IN (SELECT address FROM base.events LIMIT 1) LIMIT 1",
+  "SELECT position(miner IN b.block_hash) FROM base.blocks b WHERE block_number IN (1, 2) LIMIT 1",
+  "SELECT $$it's$$ AS s, 1 FROM base.blocks LIMIT 1",
+  ...CDP_TOOLS.filter((t) => /^onchain-sql(?:-lean)?(?:-v2)?$/.test(t.slug)).map((t) => t.discovery.input.sql),
   "SELECT extract(DAY FROM timestamp) AS d, trim(BOTH ' ' FROM miner) AS m, substring(block_hash FROM 1 FOR 6) AS h FROM base.blocks LIMIT 1",
   "SELECT 1 FROM base.blocks WHERE miner IS NOT DISTINCT FROM miner LIMIT 1",
   "SELECT h FROM base.transactions ARRAY JOIN blob_versioned_hashes AS h LIMIT 1",

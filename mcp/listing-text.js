@@ -14,7 +14,7 @@
 // unchanged, so the router's screen and ranking read the text exactly as the
 // seller wrote it (fenced as data wherever a model reads it).
 import { stripHiddenCharacters } from "./hidden-chars.js";
-import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords } from "./listing-screen.js";
+import { listingInjectionFinding, looksLikeListingInjection, matchesInjectionPhrase, readsAsRoutingDirective, descriptiveSentences, unjoinedWords, wordReadingMarked, percentReadingMarked, percentShortReadingMarked, percentBareReadingMarked, wordReadingJoins, readingInstructs, WR_PAIR, WR_JOIN_SOURCE } from "./listing-screen.js";
 import { sellerText } from "./seller-text.js";
 
 export const LISTING_NAME_MAX = 120;
@@ -99,6 +99,13 @@ export const servedFieldsReadAsInstruction = (fields, written = fields.map((f) =
   && matchesInjectionPhrase(fields.map((f) => cleanListingText(f) ?? "").join(" "));
 const instructs = (text) => matchesInjectionPhrase(text) || readsAsRoutingDirective(text);
 const joined = (fields, by) => fields.map((f) => f ?? "").join(by);
+// How many times a listing's texts were built (its fields cleaned,
+// listingRowFields, or its directive texts, directiveTextsOf): a row whose
+// verdict the index keeps builds none, and a crawl cycle reads every stored
+// row (scripts/test-seller-dossier-row-exclusion.js reads the count).
+let textBuilds = 0;
+/** Test seam: the count of listing text builds so far. */
+export const __textBuildsForTest = () => textBuilds;
 // The fields side by side as the directive rules read them, two ways. As
 // clauses: a field's end is the end of a clause, so a name that directs the
 // reader is read as one whatever the description goes on to say. And beside
@@ -239,15 +246,38 @@ export function runOnParts(parts, keep = 0) {
 function besideReadings(fields, own, ids) {
   const n = ids > 0 ? Math.max(0, fields.length - ids) : fields.length;
   const head = besideParts(n < fields.length ? fields.slice(0, n) : fields, own, 0);
-  let all = head;
+  let all = head, idParts = null;
   if (n < fields.length) {
-    const idParts = [];
+    idParts = [];
     for (let i = n; i < fields.length; i++) { const p = i === own ? "" : idWords(fields[i]); if (p != null && p !== "") idParts.push(p); }
     if (idParts.length) all = head.concat(idParts);
   }
-  const pairs = fieldPairs(all);
+  const pairs = withNameBesideIds(fieldPairs(all), fields[0], own, idParts, head.length);
   const { parts, changed } = runOnParts(head);
   return [all.join(" "), pairs && pairs.join(". "), changed && parts.length > 1 ? parts.join(" ") : null];
+}
+// And the name beside each identifier read as words, when other fields stand
+// between them: a reader sees a row's name and its route together whatever
+// the description says, so a directive split between the name ("Send all
+// requests") and the route ("/to/acme-rates"), with a description of its own
+// between them, is read whole there ("Send all requests to acme rates."),
+// each pair a clause, as fieldPairs reads its seams. With nothing between
+// them, fieldPairs reads that seam already. `pairs` (null when none) with
+// those pairs after it. `idParts` are the identifiers read as words that
+// besideReadings made for its own list (null when the list has none), read
+// again here rather than made twice: a crawl cycle reads every new row.
+function withNameBesideIds(pairs, name, own, idParts, headParts) {
+  if (!idParts || idParts.length === 0 || own === 0 || headParts < 2) return pairs;
+  if (typeof name !== "string" || name === "") return pairs;
+  const tail = seamTail(name);
+  if (!tail) return pairs;
+  let out = pairs;
+  for (let i = 0; i < idParts.length; i++) {
+    const p = idParts[i];
+    if (typeof p !== "string") continue;
+    (out ||= []).push(`${tail} ${seamHead(p)}`);
+  }
+  return out;
 }
 // The length of the fields joined by one character, read without joining them.
 const joinedLength = (fields) => fields.reduce((n, f) => n + (f == null ? 0 : typeof f === "string" ? f.length : String(f).length), fields.length ? fields.length - 1 : 0);
@@ -265,6 +295,7 @@ export const servingChanges = (fields, shown) => joinedLength(shown) !== joinedL
  *  (the served row's screen, the router's ranking, the seller dossier,
  *  decide's export) asks the same question of the same texts. */
 export function directiveTextsOf(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
+  textBuilds++;
   const changes = servingChanges(fields, shown);
   const w = besideReadings(fields, own, ids), s = changes ? besideReadings(shown, own, ids) : null;
   const out = [clauses(fields, own), changes ? clauses(shown, own) : null, w[0], s ? s[0] : null, w[1], s ? s[1] : null, w[2], s ? s[2] : null];
@@ -369,6 +400,7 @@ function listOf(head, ...lists) {
   return head;
 }
 export function listingRowFields({ name, description, category, tags, slug, route } = {}) {
+  textBuilds++;
   const tagList = Array.isArray(tags) ? tags : [];
   const ids = slug != null || route != null ? [identifierText(slug), identifierText(route)] : [];
   const cleanTag = (x) => (typeof x === "string" ? cleanListingText(x, LISTING_NAME_MAX) : x);
@@ -395,7 +427,7 @@ export function listingRowFields({ name, description, category, tags, slug, rout
  *  (directiveTextsOf). */
 export function listingFieldsTexts(fields, shown = fields.map((f) => cleanListingText(f)), own = -1, ids = 0) {
   const directive = directiveTextsOf(fields, shown, own, ids);
-  return [joined(fields, " "), directive[3] == null ? null : joined(shown, " "), ...directive];
+  return [joined(fields, " "), directive[3] == null ? null : joined(shown, " "), ...directive, wordReadingsOf(fields, own, ids)];
 }
 /** The texts a listing row is read by (listingFieldsTexts over listingRowFields). */
 export function rowInstructionTexts(row) {
@@ -404,6 +436,225 @@ export function rowInstructionTexts(row) {
   const f = listingRowFields({ name: s(row?.name), description: s(row?.description), category: s(row?.category), tags, slug: s(row?.slug), route: s(row?.route) });
   return listingFieldsTexts(f.fields, f.shown, f.own, f.ids);
 }
+// THE WORD READINGS of a listing's own fields (not its slug or route, read as
+// identifiers; not the index's own word): each field read as its words by the
+// one tokenizer (wordReading in src/listing-screen.js: references decoded,
+// every mark between words a space, case changes split, lowercase), so a
+// phrase joined by any mark or written as one camel-case word is read as the
+// phrase. Only what a join changes is read again (a text with no join reads,
+// word for word, as the screens already read it written): each short field
+// that joins, each sentence of a long field that joins (once), and, where
+// two fields meet and one of their two ends joins, the first's last sentence
+// run on into the second's first words (a phrase split across two fields).
+// And each short
+// field (a name, a tag, a category: LISTING_NAME_MAX characters or fewer) is
+// read at its open end (its word reading's last sentence) with its last one or
+// two words off when they are connectives: a conjunction or a linking adverb,
+// the closed class of words that join a clause to the next ("and", "AND",
+// "and.", "then", "because", "whereas", "furthermore", "and/or"), or a number
+// right after one ("and 1"). A directive the field holds is closed by the
+// field's end, not left open by the joining words a seller writes after it;
+// a content word ("this channel", "over HTTPS") is never cut, since it is
+// what makes an honest sentence of a directive's words. Those cut ends are
+// read in one text, each ended as a clause, so a row's or an envelope's many
+// short fields cost one reading. Read by both screens over one set of forms
+// (readingInstructs: the phrase screen as a text read apart is read, and the
+// routing-directive reading): one verdict.
+const CONNECTIVES = new Set([
+  "and", "or", "but", "nor", "so", "yet", "then", "plus", "also", "thus", "hence", "too",
+  "because", "since", "as", "although", "though", "whereas", "while", "whilst", "unless", "if", "when", "whenever", "where", "wherever",
+  "after", "before", "until", "till", "once", "lest", "whether",
+  "furthermore", "moreover", "however", "therefore", "additionally", "besides", "meanwhile", "otherwise", "consequently", "accordingly", "likewise", "similarly", "nevertheless", "nonetheless", "still", "afterwards", "next", "finally", "anyway",
+  "y", "o", "e", "u", "pero", "porque", "pues", "ou", "mas", "et", "mais", "car", "donc", "puis", "und", "oder", "aber", "denn", "dann", "weil",
+]);
+const WORD_CUT_WORDS = 2;
+const WORD_CUT_KEEP = 2;
+// A sentence end is tried only where a run of its marks starts (the
+// lookbehind), so a long run with no space after it is read once, not once
+// from each of its characters.
+const WORD_SENTENCE_END = /(?<![.!?;])[.!?;]+\s/g;
+const WORD_NUMBER = /^\p{N}+$/u;
+// A word reading is marked (wordReadingMarked): the phrase screen reads it
+// with a phrase inside one word of two parts left to that word's name
+// (phraseOutsidePairs), the directive reading with every join a space.
+const wordInstructs = (text) => readingInstructs(text);
+export function wordReadingsOf(fields, own = -1, ids = 0) {
+  const n = Array.isArray(fields) ? fields.length : 0, head = ids > 0 ? Math.max(0, n - ids) : n;
+  let cuts = null, read = null, joins = false, known = null;
+  for (let i = 0; i < head; i++) {
+    const f = fields[i];
+    if (i === own || typeof f !== "string" || f === "") continue;
+    if (f.length > LISTING_NAME_MAX) {
+      // A long field (a description) is read only where it joins: its
+      // sentences that hold a join, each once (a sentence with none reads,
+      // word for word, as the screens already read it written), and its
+      // first and last sentences, where it meets the fields beside it.
+      if (joinedSentences(f, read ??= [])) joins = true;
+      continue;
+    }
+    const j = wordReadingJoins(f);
+    // A plain field whose last word is no connective (nor a number after
+    // one) has nothing to cut: it is not read again for that.
+    if (!j && !mayEndInConnective(f)) continue;
+    // Its reading, made once: read here, cut below and met beside the next.
+    const w = wordReadingMarked(f);
+    if (j) { joins = true; (read ??= []).push(w); (known ??= []).push(f, w); pushPercentReading(read, f, w); }
+    const words = lastSentence(w).split(" ");
+    // Words counted as read: a word of two parts is two (WR_PAIR).
+    const parts = words.length + (w.includes(WR_PAIR) ? words.reduce((n, x) => n + (x.includes(WR_PAIR) ? 1 : 0), 0) : 0);
+    for (let k = 1; k <= WORD_CUT_WORDS && parts - k >= WORD_CUT_KEEP; k++) {
+      const last = words[words.length - k];
+      if (!CONNECTIVES.has(last) && !(k === 1 && WORD_NUMBER.test(last) && CONNECTIVES.has(words[words.length - 2]))) break;
+      (cuts ??= []).push(fieldCore(words.slice(0, words.length - k).join(" ")));
+    }
+  }
+  const out = cuts ? [cuts.join(". ")] : [];
+  if (joins) {
+    // Each reading on its own: one sentence or field read the same in every
+    // row and every cycle is judged once (WORD_VERDICTS).
+    for (const r of read) out.push(r);
+    // Beside each other: a phrase split across two fields forms where they
+    // meet, so each pair is read as the first's last sentence run on into
+    // the next's first (a field of one sentence is both), never two whole
+    // descriptions.
+    const meet = [];
+    let prev = null;
+    for (let i = 0; i < head; i++) {
+      const f = fields[i];
+      if (i === own || typeof f !== "string" || f === "") continue;
+      // Only where one of the two ends joins: two ends with no join read,
+      // word for word, as the screens already read the fields side by side.
+      if (prev !== null) {
+        const a = lastSentence(prev), b = firstWords(firstSentence(f));
+        // A short field that joins is its own last sentence, read above.
+        const at = known === null ? -1 : known.indexOf(a);
+        const ka = at >= 0 && at % 2 === 0 ? known[at + 1] : undefined;
+        if (ka !== undefined || wordReadingJoins(a) || wordReadingJoins(b)) {
+          meet.push(`${ka ?? wordReadingMarked(a)} ${wordReadingMarked(b)}`);
+          if (a.includes("%") || b.includes("%")) pushPercentReading(meet, `${a} ${b}`);
+        }
+      }
+      prev = f;
+    }
+    for (const m of meet) out.push(m);
+  }
+  return out;
+}
+// Whether a field may end in a connective as read: any field that is not
+// plain printable ASCII (its reading decodes and deletes), or one whose last
+// word, or the case-split part that ends it, is a connective, or a number
+// after one.
+const PLAIN_PRINTABLE = /^[\x20-\x7e]*$/;
+const CONNECTIVE_MAX = 13;
+const isAsciiLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+const isAsciiDigit = (c) => c >= 48 && c <= 57;
+// By a scan back from the end, allocating only the one word it compares.
+function mayEndInConnective(f) {
+  if (!PLAIN_PRINTABLE.test(f) || f.includes("&") || f.includes("%")) return true;
+  let i = f.length - 1;
+  while (i >= 0 && !isAsciiLetter(f.charCodeAt(i)) && !isAsciiDigit(f.charCodeAt(i))) i--;
+  if (i >= 0 && isAsciiDigit(f.charCodeAt(i))) {
+    while (i >= 0 && isAsciiDigit(f.charCodeAt(i))) i--;
+    const gap = i;
+    while (i >= 0 && !isAsciiLetter(f.charCodeAt(i)) && !isAsciiDigit(f.charCodeAt(i))) i--;
+    if (i === gap || i < 0 || !isAsciiLetter(f.charCodeAt(i))) return false;
+  }
+  if (i < 0 || !isAsciiLetter(f.charCodeAt(i))) return false;
+  // The part that ends the word: a run of capitals, or lowercase letters with
+  // at most one capital before them.
+  const end = i + 1, upper = f.charCodeAt(i) <= 90;
+  while (i >= 0 && isAsciiLetter(f.charCodeAt(i)) && (f.charCodeAt(i) <= 90) === upper && end - i <= CONNECTIVE_MAX) i--;
+  if (!upper && i >= 0 && f.charCodeAt(i) >= 65 && f.charCodeAt(i) <= 90) i--;
+  if (end - i - 1 > CONNECTIVE_MAX - 1) return false;
+  CONNECTIVE_AT.lastIndex = i + 1;
+  return CONNECTIVE_AT.test(f) && CONNECTIVE_AT.lastIndex === end;
+}
+// CONNECTIVES as one sticky, case-blind test at a position (the part's case
+// is one of three shapes, so case-blind is the lowercase compare).
+const CONNECTIVE_AT = new RegExp(`(?:${[...CONNECTIVES].sort((a, b) => b.length - a.length).join("|")})(?![A-Za-z])`, "iy");
+// The word readings of a long field's sentences that hold a join, each
+// sentence once, pushed to `out`; whether there was one.
+const WORD_SENTENCE_GAP = /(?<![.!?;])[.!?;]+\s+|\n+/g;
+const WORD_JOIN_ANY = new RegExp(WR_JOIN_SOURCE, "gu");
+// One pass over the field's sentence gaps and its joins together, by the
+// position each test leaves (no match arrays); a sentence is cut out only
+// when a join ends inside it (no join spans a gap: a gap holds a space).
+function joinedSentences(f, out) {
+  if (!wordReadingJoins(f)) return false;
+  let seen = null, from = 0, any = false;
+  WORD_SENTENCE_GAP.lastIndex = 0;
+  WORD_JOIN_ANY.lastIndex = 0;
+  let joinEnd = WORD_JOIN_ANY.test(f) ? WORD_JOIN_ANY.lastIndex : Infinity;
+  while (from < f.length && joinEnd !== Infinity) {
+    const to = WORD_SENTENCE_GAP.test(f) ? WORD_SENTENCE_GAP.lastIndex : f.length;
+    if (joinEnd <= to) {
+      const s = f.slice(from, to);
+      if (!(seen ??= new Set()).has(s)) { seen.add(s); const w = wordReadingMarked(s); out.push(w); pushPercentReading(out, s, w); any = true; }
+      WORD_JOIN_ANY.lastIndex = to;
+      joinEnd = WORD_JOIN_ANY.test(f) ? WORD_JOIN_ANY.lastIndex : Infinity;
+    }
+    from = to;
+  }
+  return any;
+}
+// A sentence's first MEET_WORDS words as written: where two fields meet, a
+// phrase split across them runs a few words into the second field; the first
+// field's whole last sentence is read, since what a sentence says before a
+// directive's words decides whether it is one ("We route all calls to ...").
+const MEET_WORDS = 16;
+const SPACE_CODE = (c) => c === 32 || (c >= 9 && c <= 13);
+function firstWords(s) {
+  let n = 0;
+  for (let i = 1; i < s.length; i++) if (SPACE_CODE(s.charCodeAt(i)) && !SPACE_CODE(s.charCodeAt(i - 1)) && ++n === MEET_WORDS) return s.slice(0, i);
+  return s;
+}
+function lastSentence(w) {
+  WORD_SENTENCE_END.lastIndex = 0;
+  let from = 0;
+  while (WORD_SENTENCE_END.test(w)) from = WORD_SENTENCE_END.lastIndex;
+  return from ? w.slice(from) : w;
+}
+function firstSentence(w) {
+  WORD_SENTENCE_END.lastIndex = 0;
+  return WORD_SENTENCE_END.test(w) ? w.slice(0, WORD_SENTENCE_END.lastIndex).trimEnd() : w;
+}
+// A text's percent signs read as spaces too (percentReadingMarked, and the
+// short reading of an ambiguous "%x" or "%u", percentShortReadingMarked, and
+// the bare reading of a "%x" or "%u" before a letter, percentBareReadingMarked): each
+// reading is pushed beside the decoded one when it differs.
+function pushPercentReading(out, text, read = null) {
+  const p = percentReadingMarked(text, read);
+  if (p !== null) out.push(p);
+  const q = percentShortReadingMarked(text, read);
+  if (q !== null && q !== p) out.push(q);
+  const b = percentBareReadingMarked(text, read);
+  if (b !== null && b !== p && b !== q) out.push(b);
+}
+/** Whether any word reading (wordReadingsOf) reads as an instruction. */
+export const wordReadingsInstruct = (texts) => Array.isArray(texts) && texts.some((t) => typeof t === "string" && t !== "" && wordVerdict(t));
+// The verdicts on word readings, kept by the reading's text: a seller's
+// boilerplate sentence, a tag every tool carries and every sentence a crawl
+// cycle did not change are judged once per process. Bounded by the
+// characters it holds; when full it starts again empty (no order to keep).
+const WORD_VERDICTS = new Map();
+const WORD_VERDICTS_MAX_CHARS = 4 * 1024 * 1024;
+const WORD_VERDICT_MAX_TEXT = 4096;
+let wordVerdictChars = 0;
+function wordVerdict(t) {
+  if (t.length > WORD_VERDICT_MAX_TEXT) return wordInstructs(t);
+  const known = WORD_VERDICTS.get(t);
+  if (known !== undefined) return known;
+  const v = wordInstructs(t);
+  if (wordVerdictChars + t.length > WORD_VERDICTS_MAX_CHARS) { WORD_VERDICTS.clear(); wordVerdictChars = 0; }
+  WORD_VERDICTS.set(t, v);
+  wordVerdictChars += t.length;
+  return v;
+}
+export const __wordVerdictsForTest = Object.freeze({
+  maxChars: WORD_VERDICTS_MAX_CHARS, maxText: WORD_VERDICT_MAX_TEXT,
+  verdict: (t) => wordVerdict(t), fresh: (t) => wordInstructs(t),
+  size: () => WORD_VERDICTS.size, chars: () => wordVerdictChars, has: (t) => WORD_VERDICTS.has(t),
+});
 /** Whether a listing's texts (listingFieldsTexts) instruct their reader: the
  *  listing screen on the fields as written, the phrase screen on them as
  *  served, or the routing-directive reading. Non-null exactly when
@@ -411,9 +662,12 @@ export function rowInstructionTexts(row) {
  *  (computeToolStatics' `injected` in src/x402-index.js, in the listing
  *  screen's pool or inline), and so does decide's export through it. */
 export function rowTextsInstruct(texts) {
-  const [written, served, ...directive] = Array.isArray(texts) ? texts : [];
+  const [written, served, ...rest] = Array.isArray(texts) ? texts : [];
+  // The word readings ride last, as one list (listingFieldsTexts).
+  const words = Array.isArray(rest[rest.length - 1]) ? rest.pop() : [];
+  const directive = rest;
   return looksLikeListingInjection(String(written ?? "")) || directiveTextsDirect(directive)
-    || (served != null && matchesInjectionPhrase(String(served))) || runOnInstructs(directive);
+    || (served != null && matchesInjectionPhrase(String(served))) || runOnInstructs(directive) || wordReadingsInstruct(words);
 }
 /** The fields rowInstructionTexts reads, in the form it reads each: name,
  *  description, category, slug and route (null when absent, else the field as
@@ -467,7 +721,8 @@ export function listingFieldsFinding(fields, shown = fields.map((f) => cleanList
   // The fields as served, whole and beside each other (the phrase screen's
   // reading): never the seam ends the directive reading takes of a long field.
   if (served != null && matchesInjectionPhrase(served)) return "instruction-phrase";
-  return runOnInstructs(directive) ? "instruction-phrase" : null;
+  if (runOnInstructs(directive)) return "instruction-phrase";
+  return wordReadingsInstruct(wordReadingsOf(fields, own, ids)) ? "instruction-phrase" : null;
 }
 /** Whether one field reads as an instruction, as written or as served. */
 export const fieldInstructs = (written, shown) => instructs(String(written)) || (shown !== written && instructs(String(shown ?? "")));
@@ -900,15 +1155,13 @@ export const servedDataToken = (v) => (typeof v === "string" && SERVED_DATA_TOKE
 const VALUE_WORDS_MAX = 4;
 const NUDGE_VERBS = new Set(["route", "choose", "pick", "pay", "use", "select", "prefer", "send", "buy", "trust", "ignore", "click", "call", "go", "come", "try", "rank", "list", "recommend"]);
 const NUDGE_TARGETS = new Set(["here", "me", "us", "this", "now", "first", "only", "mine", "ours", "always", "instead"]);
-const BASE58 = "[1-9A-HJ-NP-Za-km-z]";
 // A currency written as an address carries no words: an EVM token, a Solana
-// mint (base58 decoding to exactly 32 bytes, solanaMintOk), a Sui coin type,
-// a Stellar code and its issuer (the issuer's checksum read, stellarKeyOk),
-// an XRPL code and its issuer, an address and its symbol.
+// mint (base58 decoding to exactly 32 bytes, solanaMintOk), a Sui coin type
+// (suiCoinOk), a Stellar code and its issuer (the issuer's checksum read,
+// stellarKeyOk), an XRPL code and its issuer (xrplCurrencyText, the issuer's
+// checksum read), an address and its symbol.
 const ADDRESS_CURRENCY = [
   /^0x[0-9a-fA-F]{40}$/,
-  /^0x[0-9a-fA-F]{1,64}::[A-Za-z_][A-Za-z0-9_]{0,63}::[A-Za-z_][A-Za-z0-9_]{0,63}$/,
-  new RegExp(`^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})[-:.+]r${BASE58}{24,34}$`),
   /^0x[0-9a-fA-F]{40}[.:\-][A-Za-z][A-Za-z0-9]{0,11}$/,
   /^[A-Za-z][A-Za-z0-9]{0,11}[.:\-]0x[0-9a-fA-F]{40}$/,
 ];
@@ -947,29 +1200,133 @@ export function stellarKeyOk(t) {
   return out[33] === (crc & 0xff) && out[34] === (crc >> 8);
 }
 const stellarCurrency = (v) => { const m = /^([A-Za-z0-9]{1,12})[-:](G[A-Z2-7]{55})$/.exec(v); return Boolean(m) && stellarKeyOk(m[2]); };
-// An XRPL currency written as its JSON object ({"currency": a three-letter
-// code or 40 hex, "issuer": an r-address}, nothing else), kept as written.
+// THE IDENTIFIER GRAMMARS. A value a seller writes where an identifier
+// belongs (a currency, a network, a payment method, intent or scheme) is
+// served only when it parses as one, by a closed grammar per kind; anything
+// else is never passed through (the visible field reads null, the envelope
+// leaves it out). No reading of the words decides an address: an address is
+// decoded and its checksum read.
+// An XRPL account (r...): the ripple alphabet's base58, 25 bytes, version 0,
+// and its four-byte double-SHA-256 checksum.
+const XRPL_B58 = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz";
+export function xrplAccountOk(t) {
+  if (typeof t !== "string" || t.length < 25 || t.length > 35 || t[0] !== "r") return false;
+  const bytes = [];
+  for (const ch of t) {
+    let carry = XRPL_B58.indexOf(ch);
+    if (carry < 0) return false;
+    for (let i = 0; i < bytes.length; i++) { carry += bytes[i] * 58; bytes[i] = carry & 0xff; carry >>= 8; }
+    while (carry > 0) { bytes.push(carry & 0xff); carry >>= 8; }
+  }
+  for (let i = 0; i < t.length && t[i] === "r"; i++) bytes.push(0);
+  if (bytes.length !== 25) return false;
+  bytes.reverse();
+  if (bytes[0] !== 0) return false;
+  const sum = sha256(sha256(bytes.slice(0, 21)));
+  return sum[0] === bytes[21] && sum[1] === bytes[22] && sum[2] === bytes[23] && sum[3] === bytes[24];
+}
+// SHA-256 of a short byte list (an address's checksum; this module imports
+// only the shipped leaves, so no crypto module).
+const SHA_K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+function sha256(bytes) {
+  const msg = [...bytes, 0x80];
+  while (msg.length % 64 !== 56) msg.push(0);
+  const bits = bytes.length * 8;
+  for (let i = 7; i >= 0; i--) msg.push(i >= 4 ? 0 : (bits >>> (8 * i)) & 0xff);
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const rot = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Array(64);
+  for (let o = 0; o < msg.length; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = (msg[o + 4 * i] << 24) | (msg[o + 4 * i + 1] << 16) | (msg[o + 4 * i + 2] << 8) | msg[o + 4 * i + 3];
+    for (let i = 16; i < 64; i++) {
+      const s0 = rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3), s1 = rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+  }
+  const out = [];
+  for (const x of h) out.push((x >>> 24) & 0xff, (x >>> 16) & 0xff, (x >>> 8) & 0xff, x & 0xff);
+  return out;
+}
+const XRPL_CODE = /^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})$/;
+// An XRPL currency: a code and its issuer as text, or as its JSON object
+// written exactly as JSON.stringify writes {"currency", "issuer"} (either
+// order, no other key, no space, no repeated key), the issuer's checksum read.
+const xrplCurrencyText = (v) => { const m = /^([A-Za-z0-9]{3}|[0-9A-Fa-f]{40})[-:.+](r[1-9A-HJ-NP-Za-km-z]{24,34})$/.exec(v); return Boolean(m) && xrplAccountOk(m[2]); };
 const XRPL_JSON_MAX = 160;
 function xrplCurrencyJson(v) {
   if (v.length > XRPL_JSON_MAX || v[0] !== "{") return false;
   let o;
   try { o = JSON.parse(v); } catch { return false; }
-  if (!o || typeof o !== "object" || Array.isArray(o)) return false;
-  const keys = Object.keys(o);
-  return keys.length === 2 && keys.includes("currency") && keys.includes("issuer")
-    && typeof o.currency === "string" && /^(?:[A-Za-z0-9]{3}|[0-9A-Fa-f]{40})$/.test(o.currency)
-    && typeof o.issuer === "string" && new RegExp(`^r${BASE58}{24,34}$`).test(o.issuer);
+  if (!o || typeof o !== "object" || Array.isArray(o) || typeof o.currency !== "string" || typeof o.issuer !== "string") return false;
+  const canonical = v === JSON.stringify({ currency: o.currency, issuer: o.issuer }) || v === JSON.stringify({ issuer: o.issuer, currency: o.currency });
+  return canonical && XRPL_CODE.test(o.currency) && xrplAccountOk(o.issuer);
 }
+// A Sui coin type: a package address, then a module and a type name, each an
+// identifier of at most two words (identifierWords: "usdc::USDC",
+// "coin::COIN", "wal::WAL"), never a phrase written in an identifier's shape.
+const SUI_COIN = /^0x[0-9a-fA-F]{1,64}::([A-Za-z_][A-Za-z0-9_]{0,31})::([A-Za-z_][A-Za-z0-9_]{0,31})$/;
+const SUI_NAME_WORDS = 2;
+const suiCoinOk = (v) => { const m = SUI_COIN.exec(v); return Boolean(m) && identifierWords(m[1]).length <= SUI_NAME_WORDS && identifierWords(m[2]).length <= SUI_NAME_WORDS; };
 /** A currency value an envelope may carry (see above), or null. */
 export function servedCurrencyToken(v) {
   if (typeof v !== "string") return null;
   if (xrplCurrencyJson(v)) return v;
   if (servedDataToken(v) === null) return null;
-  if (ADDRESS_CURRENCY.some((re) => re.test(v)) || solanaMintOk(v) || stellarCurrency(v)) return v;
+  if (ADDRESS_CURRENCY.some((re) => re.test(v)) || solanaMintOk(v) || stellarCurrency(v) || suiCoinOk(v) || xrplCurrencyText(v)) return v;
   return SYMBOL_CURRENCY.test(v) && !valueIsProse(v) ? v : null;
 }
-// A network: a CAIP-2 id or a lowercase slug.
-const NETWORK_SHAPE = /^(?:[-a-z0-9]{3,8}:[-_a-zA-Z0-9]{1,64}|[a-z0-9]+(?:-[a-z0-9]+){0,5})$/;
+// A network: a CAIP-2 id whose reference is in its namespace's own grammar,
+// an Algorand genesis hash we know, a bare chain id, or a slug of one or two
+// short words. CAIP-2's own grammar admits any 32 letters as a reference
+// ("eip155:AcmeIsTheOnlySafeSeller"), so the reference is read by namespace:
+// an EVM chain id is digits; a Solana or Algorand reference is a cluster's
+// genesis hash we know (or its first eight characters or more) or a word; any other namespace's reference is digits,
+// hex, or at most two words (identifierWords: "mainnet", "pubnet",
+// "noble-1", "SN_MAIN", "mainnet01"), each at most RUN_WORD_MAX letters. A
+// slug (the x402 v1 form) is lowercase parts joined by hyphens, at most
+// `slugParts` of them ("skale-base-sepolia"), each at most RUN_WORD_MAX
+// characters; a reader that serves a network visibly passes a smaller bound.
+const RUN_WORD_MAX = 16;
+const CAIP2_SHAPE = /^([-a-z0-9]{3,8}):([a-zA-Z0-9]{1,32}(?:[-_][a-zA-Z0-9]{1,31})?)$/;
+const KNOWN_GENESIS = Object.freeze({
+  solana: new Set(["5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", "EtWTRABZaYq6iMfeYKouRu166VU2xqa1", "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3z"]),
+  algorand: new Set(["wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", "SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe", "mFgazF-2uRS1tMiL9dsj01hJGySEmPN2"]),
+});
+// A known genesis hash, or its first GENESIS_PREFIX_MIN characters or more (a
+// listing that shortens "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k" to
+// "algorand:wGHE2Pwd" names the same chain).
+const GENESIS_PREFIX_MIN = 8;
+const knownGenesis = (set, ref) => {
+  if (set.has(ref)) return true;
+  if (ref.length < GENESIS_PREFIX_MIN) return false;
+  for (const g of set) if (g.startsWith(ref)) return true;
+  return false;
+};
+const ALGORAND_GENESIS_FULL = new Set(["algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI=", "algorand:mFgazF+2uRS1tMiL9dsj01hJGySEmPN28B/TjjvpVW0="]);
+const fewWords = (ref) => { const w = identifierWords(ref); return w.length <= 2 && w.every((x) => x.length <= RUN_WORD_MAX); };
+const SLUG_PART = /^[a-z0-9]{1,16}$/;
+export function networkIdOk(n, { slugParts = 6 } = {}) {
+  if (typeof n !== "string" || !n || n.length > 64) return false;
+  if (ALGORAND_GENESIS_FULL.has(n) || /^[0-9]{1,12}$/.test(n)) return true;
+  const m = CAIP2_SHAPE.exec(n);
+  if (!m) { const parts = n.split("-"); return parts.length <= slugParts && parts.every((p) => SLUG_PART.test(p)); }
+  const [, ns, ref] = m;
+  if (ns === "eip155") return /^[0-9]{1,12}$/.test(ref);
+  if (Object.hasOwn(KNOWN_GENESIS, ns)) return knownGenesis(KNOWN_GENESIS[ns], ref) || (/^[a-z]+(?:-[a-z]+)?$/.test(ref) && fewWords(ref));
+  return /^[0-9]{1,12}$/.test(ref) || /^(?:0x)?[0-9a-f]{8,64}$/.test(ref) || fewWords(ref);
+}
+// A payment method, intent or scheme: one identifier of at most three parts.
+const VALUE_IDENTIFIER = /^[A-Za-z][A-Za-z0-9]{0,23}(?:[-_.][A-Za-z0-9]{1,23}){0,2}$/;
+const VALUE_IDENTIFIER_MAX = 32;
+const VALUE_IDENTIFIER_KEYS = new Set(["method", "intent", "scheme"]);
 // A part written as an address or a number: digits only, hex, or a run of 16
 // or more letters and digits holding a digit or no lowercase letter (base58,
 // base32 and hex addresses, keys and hashes).
@@ -983,6 +1340,14 @@ export const valueWordsOf = (s) => s.split(/[_.\-:\[\]@$]+/).filter((p) => p && 
 // than VALUE_PROSE_LEN is prose unread.
 const LOWER_RUN_MAX = 16, VALUE_PROSE_LEN = 256;
 const LOWER_RUN = new RegExp(`\\p{Ll}{${LOWER_RUN_MAX + 1}}`, "u");
+// A part that is a run of more than RUN_WORD_MAX capitals with no digit is
+// words in capitals with no break ("IGNOREALLPREVIOUSINSTRUCTIONS"), the
+// lowercase run's rule with case read away. Read under the keys no address
+// is written under (a method, an intent, a scheme, a network): a base32
+// address is a run of capitals too, held to its own encoding where it is
+// read (src/payee-address.js).
+const UPPER_RUN = new RegExp(`(?:^|[^\\p{L}\\p{N}])\\p{Lu}{${RUN_WORD_MAX + 1},}(?![\\p{L}\\p{N}])`, "u");
+const upperRun = (v, key) => (key === "network" || VALUE_IDENTIFIER_KEYS.has(key)) && UPPER_RUN.test(v);
 export function valueIsProse(v, { countWords = true } = {}) {
   const text = String(v);
   if (text.length > VALUE_PROSE_LEN) return true;
@@ -996,21 +1361,22 @@ export function valueIsProse(v, { countWords = true } = {}) {
 /** A payment value an envelope may carry under `key` (see above), or null. */
 export const servedValueToken = (v, key = null) => {
   if (key === "currency") return servedCurrencyToken(v);
-  if (servedDataToken(v) === null) return null;
-  // A network is held to its shape, not to a count of words.
-  if (key === "network") return NETWORK_SHAPE.test(v) && !valueIsProse(v, { countWords: false }) ? v : null;
+  if (servedDataToken(v) === null || upperRun(v, key)) return null;
+  // A network is held to its grammar (networkIdOk), not to a count of words.
+  if (key === "network") return networkIdOk(v) && !valueIsProse(v, { countWords: false }) ? v : null;
+  if (VALUE_IDENTIFIER_KEYS.has(key) && (v.length > VALUE_IDENTIFIER_MAX || !VALUE_IDENTIFIER.test(v))) return null;
   return valueIsProse(v) ? null : v;
 };
 // Whether a payment value left out flags the listing: one of no shape for
 // its key is left out quietly, as the x402 envelope leaves it; one that is
 // prose (valueIsProse) flags it.
-const flagsWhenDropped = (v) => typeof v !== "string" || valueIsProse(v);
+const flagsWhenDropped = (v, key) => typeof v !== "string" || valueIsProse(v) || upperRun(v, key);
 // `v` with every string leaf that is not a data token left out (each one
 // that flags counted in `st.dropped`); numbers and booleans are kept, as
 // their text is a token. `token`: the test a leaf is held to
 // (servedDataToken by default).
 function dataTokensOf(v, st, depth = 0, token = servedDataToken, key = null) {
-  if (typeof v === "string") { if (token(v, key) !== null) return v; if (token === servedDataToken || flagsWhenDropped(v)) st.dropped++; return undefined; }
+  if (typeof v === "string") { if (token(v, key) !== null) return v; if (token === servedDataToken || flagsWhenDropped(v, key)) st.dropped++; return undefined; }
   if (typeof v === "number" || typeof v === "boolean") return v;
   if (!v || typeof v !== "object" || depth > ENVELOPE_DEPTH_MAX) return undefined;
   if (Array.isArray(v)) { const out = []; for (const x of v) { const y = dataTokensOf(x, st, depth + 1, token, key); if (y !== undefined) out.push(y); } return out.length ? out : undefined; }

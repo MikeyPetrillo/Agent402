@@ -91,6 +91,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { USDC_DOMAIN_BY_NETWORK } from "./evm-usdc-domain.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { handlerInputOf, withIgnoredParams } from "./handler-input.js";
+import { notePaymentVerified } from "./verified-payment.js";
 import { notCallersInput } from "./tool-error-fields.js";
 import { withLoopTimeout } from "./loop-deadline.js";
 import { binaryTypesOf } from "./tool-media-type.js";
@@ -104,6 +105,9 @@ import { cdnSyncLeftMs } from "./cdn-sync-window.js";
 import { resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { saleLocationOf } from "./buyer-location.js";
 import { responseOnce } from "./response-events.js";
+import { ownOriginOnlyRefusalOf } from "./own-origin-only.js";
+import { referralSlugsOf } from "./referral-slugs.js";
+import { buyerCausedRefusalCode } from "./refused-credential-gate.js";
 
 export const REFERRAL_NETWORK = "eip155:8453";
 export const REFERRAL_CHAIN_ID = 8453;
@@ -121,6 +125,10 @@ export const REFERRAL_SETTLE_ANSWER_MS = 55_000;
  *  is settled and arrives cut). An answer over it is never settled
  *  (REFERRAL_MAX_ANSWER_BYTES). */
 export const REFERRAL_DELIVERABLE_BYTES = 64_000;
+/** How long a call whose answer was over the bound is refused before a buyer
+ *  signs for it again, and how many such calls are remembered. */
+export const REFERRAL_OVERSIZED_CALL_MS = 60 * 60_000;
+export const REFERRAL_OVERSIZED_CALL_MAX = 10_000;
 /** A request that came through the CDN proxy is answered this long before
  *  the deadline its synchronous answer must meet (src/cdn-sync-window.js). */
 export const REFERRAL_CDN_MARGIN_MS = 3_000;
@@ -507,7 +515,7 @@ export function referralConfig(env = process.env) {
     const facilitatorUrl = cleanUrl(env?.REFERRAL_FACILITATOR_URL);
     const signerKey = String(env?.REFERRAL_SIGNER_KEY || "").trim();
     const setupUrl = cleanUrl(env?.REFERRAL_SETUP_URL);
-    const slugs = [...new Set(String(env?.REFERRAL_SLUGS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean))];
+    const slugs = referralSlugsOf(env);
     if (!ADDR.test(payTo) || !facilitatorUrl || !setupUrl || !usableSignerKey(signerKey)) return null;
     // Who the split contract must have routed a payment to for it to be ours.
     const merchantId = String(env?.REFERRAL_MERCHANT_ID || "").trim();
@@ -703,7 +711,10 @@ export const REFERRAL_PARITY_GRANDFATHERED = Object.freeze([]);
 /** A per-request priced tool's smallest request: its declared
  *  `discovery.startingInput`, else its `fromInput` (the body its 402 quotes
  *  at the list price, checked at boot in server.js). undefined when neither. */
-const startingInputOf = (def) => def?.discovery?.startingInput ?? def?.fromInput;
+// A fromInput published with its own quote above the list price
+// (fromInputQuoteUsd, server.js) is not quoted at the list price, so it is
+// never the starting input.
+const startingInputOf = (def) => def?.discovery?.startingInput ?? (Number.isFinite(def?.fromInputQuoteUsd) ? undefined : def?.fromInput);
 /** The input a request with no input runs: a per-request priced tool's
  *  smallest request (startingInputOf: the one quoted at its list price),
  *  else the published example. null when the tool has neither as a
@@ -750,6 +761,9 @@ export function referralIneligibility(def, { identityBound = false, lastingEffec
   if (lastingEffect) return "its effect outlives the answer";
   if (paysThirdParty) return "pays an outside seller";
   if (longRunning) return "long-running or composite route";
+  // Its /ref path is refused to other sites by path too (src/own-origin-only.js).
+  const ownOrigin = ownOriginOnlyRefusalOf(def);
+  if (ownOrigin) return ownOrigin;
   if (binaryTypesOf(def)) return "answers bytes, not JSON";
   // A referred buyer is never pointed at this server's own surfaces: a tool
   // whose published example or input hints name this host is left out (an
@@ -936,6 +950,8 @@ export function referralCallDigestOf(req) {
 }
 
 /** Reason codes of this gate's own, with the sentence each answer carries. */
+/** The 429 of an address past its count of refused payments. */
+const ADDRESS_REFUSED = { error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 };
 export const REFERRAL_REASONS = Object.freeze({
   invalid_request: "The payment header does not decode to a payment. Nothing was charged.",
   invalid_payload: "The payment carries no usable authorization and signature. Nothing was charged.",
@@ -1027,7 +1043,10 @@ export function createLineSampler({ perMinute = 20, now = Date.now, print = () =
  * @param {(req) => void} [o.isolate]          keep this run out of the direct routes' money guards
  * @param {(req, endsAtMs) => void} [o.presentWindow]  present the run's deadline as its payment window
  * @param {(ms, fn) => any} [o.withCeiling]    run fn with handler budgets capped at ms
- * @param {{limited, note}} [o.credentialLimiter]  the refused-credential limiter
+ * @param {{limited, note, payerLimited?, notePayer?}} [o.credentialLimiter]  the refused-credential limiter:
+ *   limited/note on the client address for credentials that fail a local check,
+ *   payerLimited/notePayer on the payer wallet for signed payments refused at the facilitator,
+ *   admitSigned(req, res, payer, terms) on the client address for those (src/refused-credential-gate.js), and noteSettled(payer) once one settled
  * @param {() => ({active: boolean, leftMs: number})} [o.draining]
  * @param {(tx, payer, slug) => number} [o.saleBooked]  how many sales stand for this payer and slug under this transaction
  * @param {(req) => void} [o.onSettledSale]    a settled sale by this client (paid-client allowance)
@@ -1179,6 +1198,37 @@ export function createReferralGate({
   const laneLeave = (keys) => { for (const key of keys) { const l = lane.get(key); if (l && l.inflight > 0) l.inflight--; } };
   /** Slugs whose published example run ended 413 (this process's own record). */
   const exampleTooLarge = new Map();
+  /** Calls (referralCallDigestOf: route, query, body) whose answer was over
+   *  the bound, so the same call is refused before a buyer signs for it again
+   *  (nothing is run for it). Kept REFERRAL_OVERSIZED_CALL_MS, at most
+   *  REFERRAL_OVERSIZED_CALL_MAX (the oldest goes first). */
+  const oversizedCalls = new Map(); // call digest -> { at, bytes, fields }
+  // An empty request runs the published example, which the call digest does
+  // not hold: the example itself is added, so a narrowed example is a new call.
+  const oversizedKeyOf = (req) => {
+    const call = referralCallDigestOf(req);
+    if (req?.__a402ReferralExample !== true) return call;
+    let example = "";
+    try { example = JSON.stringify(req.__handlerInput ?? null); } catch { example = ""; }
+    return createHash("sha256").update(`${call}\n${example}`).digest("hex");
+  };
+  const rememberOversized = (req, bytes, fields) => {
+    let digest;
+    try { digest = oversizedKeyOf(req); } catch { return; }
+    if (typeof digest !== "string" || !digest) return;
+    oversizedCalls.delete(digest);
+    oversizedCalls.set(digest, { at: now(), bytes, fields });
+    while (oversizedCalls.size > REFERRAL_OVERSIZED_CALL_MAX) oversizedCalls.delete(oversizedCalls.keys().next().value);
+  };
+  const knownOversized = (req) => {
+    if (!oversizedCalls.size) return null;
+    let digest;
+    try { digest = oversizedKeyOf(req); } catch { return null; }
+    const hit = oversizedCalls.get(digest);
+    if (!hit) return null;
+    if (now() - hit.at > REFERRAL_OVERSIZED_CALL_MS) { oversizedCalls.delete(digest); return null; }
+    return hit;
+  };
   const laneNote = (keys, tag = null, oversize = false) => { const t = now(); for (const key of keys) { const l = laneOf(key, true); if (tag && l.fails.some((n) => n[1] === tag)) continue; l.fails.push([t, tag, oversize]); } };
   const laneClear = (keys, tag) => { if (!tag) return; for (const key of keys) { const l = lane.get(key); if (l) l.fails = l.fails.filter((n) => n[1] !== tag); } };
   const laneOk = (keys) => { const t = now(); for (const key of keys) laneOf(key, true).oks.push(t); };
@@ -2041,6 +2091,10 @@ export function createReferralGate({
       // A request with no input runs the tool's published example (below):
       // the 402 for it says so and shows that input, in a field of this
       // server's own beside the fields the network reads.
+      // The most bytes one answer may be on this route, stated before the
+      // buyer signs: a larger answer is refused before its settlement, so it
+      // is never charged, and the same call is then refused before signing.
+      answerBound: { maxAnswerBytes: config.maxAnswerBytes, note: `An answer over ${config.maxAnswerBytes} bytes is not delivered on this route: it is refused before the x402 payment is settled, and the payment is never settled. Ask for less in one call if a request may return more.` },
       ...(req.__a402ReferralExample === true && bareInputOf(def) ? { emptyRequest: { note: bareInputIsStarting(def) ? "A request with no input runs this tool's smallest request, shown here as input, at the price quoted: its list price. Send your own input to run that instead; the price follows the request." : "A request with no input runs this tool's published example, shown here as input, at the price quoted. Send your own input to run that instead.", input: bareInputOf(def) } } : {}),
     };
   }
@@ -2342,6 +2396,7 @@ export function createReferralGate({
     laneClear(entry.laneKeys || [], entry.key);
     laneOk(entry.laneKeys || []);
     try { if (req) onSettledSale(req); } catch { /* a convenience, never a reason to fail */ }
+    try { credentialLimiter?.noteSettled?.(entry.payer); } catch { /* as above */ }
   }
 
   /** What a request through the CDN proxy has left before its answer must
@@ -2691,6 +2746,10 @@ export function createReferralGate({
     const amount = amountFor(def, req);
     if (amount === null) return res.status(404).json({ error: "Not found" });
     const requirement = requirementFor(def, amount);
+    // The same call answered over the bound a short while ago: refused here,
+    // before a buyer signs (or before a payment sent with it is read), with
+    // nothing run and nothing charged.
+    { const over = knownOversized(req); if (over) { counters.answerTooLarge++; if (req.__a402ReferralExample === true) exampleTooLarge.set(def.slug, { at: now(), bytes: over.bytes }); return res.status(413).json({ error: `This call's answer was ${over.bytes} bytes a short while ago, over the ${config.maxAnswerBytes} bytes one answer may be on this route, so it is refused before any payment: the tool did not run and no payment was read. Narrow the request: ${over.fields.length ? `ask for less with this tool's own input fields (${over.fields.join(", ")})` : "ask for less in one call"}.`, tool: def.slug, reason: "answer_too_large", answerBytes: over.bytes, maxAnswerBytes: config.maxAnswerBytes, narrowWith: over.fields, beforePayment: true }); } }
 
     const raw = headerText(req.headers["payment-signature"]);
     if (typeof raw !== "string" || !raw) {
@@ -2708,11 +2767,18 @@ export function createReferralGate({
     }
     // A payment is taken on GET and POST only (a HEAD answer has no body to deliver).
     if (req.method !== "GET" && req.method !== "POST") { res.setHeader("Allow", "GET, POST"); return res.status(405).json({ error: "A paid call is a GET or a POST. Nothing was charged.", tool: def.slug }); }
-    if (credentialLimiter?.limited(req)) {
-      res.setHeader("Retry-After", "60");
-      return res.status(429).json({ error: "Too many refused payment credentials from this address; send a payment that verifies, or slow down. Nothing was charged.", retryAfterSeconds: 60 });
-    }
-    const refuseCredential = (reason) => { counters.refused++; credentialLimiter?.note(req); return refusePayment(res, reason); };
+    // The address count refuses only what could not be a real payment: a
+    // credential that fails a local check below reads 429 once its address
+    // is past the budget. One that passes every local check is never refused
+    // by the address; a refusal of it is counted against its payer, and past
+    // that wallet's budget its next payment reads 429 (credentialLimiter.payer*).
+    const refuseCredential = (reason) => {
+      if (credentialLimiter?.limited(req)) {
+        res.setHeader("Retry-After", "60");
+        return res.status(429).json(ADDRESS_REFUSED);
+      }
+      counters.refused++; credentialLimiter?.note(req); return refusePayment(res, reason);
+    };
 
     const payment = decodePaymentHeader(raw);
     if (!payment) return refuseCredential("invalid_request");
@@ -2724,6 +2790,18 @@ export function createReferralGate({
     // server: a forged one costs nothing outbound. A signature that is not an
     // ECDSA one by `from` (a contract wallet's) is not taken on this route.
     if (!(await isLocalReceiveSignature(auth, signature))) { counters.signatureRefused++; return refuseCredential("invalid_exact_evm_payload_signature"); }
+    if (credentialLimiter?.payerLimited?.(payer)) {
+      res.setHeader("Retry-After", "60");
+      return res.status(429).json({ error: "Too many refused payments from this wallet; fund it or sign a payment that verifies, then retry.", reason: "payer_refused_payments", retryAfterSeconds: 60 });
+    }
+    // A key costs nothing to make, so refusals of signed payments are bounded per client address too.
+    const admitted = typeof credentialLimiter?.admitSigned === "function" ? await credentialLimiter.admitSigned(req, res, payer, { network: REFERRAL_NETWORK, asset: requirement.asset, amount: auth.value }) : true;
+    if (admitted === "gone") return undefined;
+    if (admitted === "busy") return refusePayment(res, "busy", { status: 503, retryable: true, retryAfter: 5 });
+    if (admitted === "over") {
+      res.setHeader("Retry-After", "60");
+      return res.status(429).json(ADDRESS_REFUSED);
+    }
 
     const key = referralReplayKey(auth);
     const digest = createHash("sha256").update(`${signature.toLowerCase()}\n${lc(auth.to)}\n${auth.value}\n${auth.validAfter}\n${auth.validBefore}`).digest("hex");
@@ -2971,11 +3049,19 @@ export function createReferralGate({
         verifyAccepted();
         counters.verifyRefused++;
         refusalLog.line(`verify refused ${def.slug} payer=${shortPayer(payer)} reason=${v.ok ? "payer_mismatch" : v.reason} status=${v.status}`);
-        credentialLimiter?.note(req);
+        // Signed by this payer and refused at the facilitator for a reason the
+        // buyer caused (a documented verdict, not retryable, on a code the
+        // direct routes count too: buyerCausedRefusalCode): its wallet's count,
+        // and the address's count of signed payments. A payer the facilitator named otherwise, a
+        // retryable refusal or any other reason is not counted.
+        if (!v.ok && v.side === "buyer" && !v.retryable && !v.inDoubt && buyerCausedRefusalCode(v.reason)) {
+          if (typeof credentialLimiter?.notePayer === "function") credentialLimiter.notePayer(payer, req); else credentialLimiter?.note(req);
+        }
         return refusePayment(res, v.ok ? "invalid_payment" : (v.reason || "invalid_payment"), { retryable: v.retryable });
       }
       noteAnswered("verify");
       verifyAccepted();
+      notePaymentVerified(req);
       if (clientGone()) { release(); return undefined; }
       // A run slot, now that the payment verified: past the bound nothing runs.
       if (inflight >= config.maxInflight) { release(); counters.busy++; return refusePayment(res, "busy", { status: 503, retryable: true, retryAfter: 5 }); }
@@ -3099,6 +3185,7 @@ export function createReferralGate({
         if (req.__a402ReferralExample === true) exampleTooLarge.set(def.slug, { at: now(), bytes: outBytes });
         // The tool's own input fields, by name, are how a request is narrowed.
         const fields = Object.keys(def.discovery?.inputSchema?.properties || {}).filter((f) => /^[A-Za-z_][A-Za-z0-9_.-]{0,40}$/.test(f)).slice(0, 24);
+        rememberOversized(req, outBytes, fields);
         return res.status(413).json({ error: `This call's answer is ${outBytes} bytes, over the ${config.maxAnswerBytes} bytes one answer may be on this route, so this server did not settle the payment. Narrow the request: ${fields.length ? `ask for less with this tool's own input fields (${fields.join(", ")})` : "ask for less in one call"}, and sign a new authorization.`, tool: def.slug, reason: "answer_too_large", answerBytes: outBytes, maxAnswerBytes: config.maxAnswerBytes, narrowWith: fields });
       }
       if (req.__a402ReferralExample === true && exampleTooLarge.size) exampleTooLarge.delete(def.slug);

@@ -14,6 +14,9 @@
 # The base is read from the Dockerfile (its last FROM line, the runtime stage,
 # digest included) every run; nothing here names an image or a release, so the
 # step cannot drift from the image (scripts/test-image-ffmpeg.js holds that).
+# The build pulls that digest from Google's Docker Hub mirror, never Docker
+# Hub, which answers a runner's anonymous pull "denied" at times; the digest
+# is the same image (scripts/lib/ci-images.js).
 # TWO MODES, TWO STEPS. `build` installs ffmpeg into the base with apt (an
 # install, so it runs in a step of its own with every secret blanked,
 # scripts/test-ci-secretless-install.js, and refuses to start while a secret is
@@ -43,7 +46,7 @@ if [ "$mode" = build ]; then
   # An install: no credential may be in this process's environment (names only are printed).
   held="$(env | awk -F= '$2 != "" && $1 ~ /(_KEY|_TOKEN|_SECRET|_JSON)$/ && $1 !~ /^(ACTIONS_|RUNNER_)/ { print $1 }' | sort | tr '\n' ' ')"
   [ -z "$held" ] || { echo "::error::image-ffmpeg build runs an install; blank these in its step: ${held}" >&2; exit 1; }
-  printf 'FROM %s\nRUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*\n' "$base" \
+  printf 'FROM mirror.gcr.io/library/%s\nRUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*\n' "$base" \
     | docker build -q -t "$tag" - >/dev/null
   echo "built ${tag} on the Dockerfile's runtime base"
   exit 0

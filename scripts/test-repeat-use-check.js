@@ -11,13 +11,14 @@
 //     the buy step, a page job that installs nothing, the fixed issue title.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { degradedPaths, checkPlan, planTotalUsd, verdictOf, installRunCap, exitCodeFor, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
+import { degradedPaths, checkPlan, planTotalUsd, verdictOf, retryWaitSeconds, RETRY_WAIT_MIN_S, RETRY_WAIT_MAX_S, installRunCap, exitCodeFor, RUN_MAX_USD_DEFAULT, CHAT_BUY_MAX_USD, BODY_OVERRIDES } from "./repeat-use-check.js";
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { load } from "js-yaml";
 import { REPEAT_USE_SLUGS } from "../src/repeat-use-tools.js";
+import { repeatUseDefs } from "./lib/repeat-use-defs.js";
 import { TITLE_RE } from "./lib/monitor-issue-text.js";
 
 let pass = 0, fail = 0;
@@ -35,16 +36,7 @@ ok(degradedPaths(ex, { ...ex, coins: { ethereum: { price: 3 } } }).length === 0,
 ok(degradedPaths({ d: 1 }, { d: null }, { mayBeNull: ["d"] }).length === 0, "a documented optional field may be null");
 
 // ---------------------------------------------------------------- the plan
-const kits = await Promise.all([
-  import("../src/tools/derivatives-kit.js").then((m) => m.DERIVATIVES_TOOLS),
-  import("../src/tools/signal-feed-kit.js").then((m) => m.SIGNAL_FEED_TOOLS),
-  import("../src/tools/cdp-kit.js").then((m) => m.CDP_TOOLS),
-  import("../src/tools/crypto-kit.js").then((m) => m.CRYPTO_TOOLS),
-  import("../src/tools/crypto-markets-kit.js").then((m) => m.CRYPTO_MARKETS_TOOLS),
-  import("../src/tools/solana-intel-kit.js").then((m) => m.SOLANA_INTEL_TOOLS),
-  import("../src/tools/llm-gateway-kit.js").then((m) => m.LLM_GATEWAY_TOOLS),
-]);
-const defs = kits.flat();
+const defs = await repeatUseDefs(REPEAT_USE_SLUGS);
 const plan = checkPlan(defs);
 ok(plan.length === REPEAT_USE_SLUGS.length && plan.every((b) => !b.missing), `one buy per repeat-use tool (${plan.length})`);
 const price = (slug) => Number(String(defs.find((t) => t.slug === slug).price).replace(/[^0-9.]/g, ""));
@@ -95,6 +87,15 @@ ok(!verdictOf({ status: 402, settled: false, body: {}, example: e1, slug: "x" })
 ok(!verdictOf({ status: 503, settled: false, body: {}, example: e1, slug: "x" }).ok, "an error status is a failure");
 ok(!verdictOf({ status: 200, settled: false, body: { a: [2] }, example: e1, slug: "x" }).ok, "a 200 without a settlement receipt is a failure");
 ok(/degraded/.test(verdictOf({ status: 200, settled: true, body: { a: [] }, example: e1, slug: "x" }).why || ""), "a degraded answer is a failure");
+// A 503 with Retry-After (onchain-sql-v2's unread column types, never
+// charged) reads as a refused call it retried, not as a degraded answer.
+const refusedV = verdictOf({ status: 503, settled: false, body: { error: "x", reason: "column_types_unread" }, example: e1, slug: "x", retryAfter: "5", retried: true });
+ok(!refusedV.ok && refusedV.refused === true && /^refused 503 with Retry-After again after a retry \(column_types_unread\)$/.test(refusedV.why) && !/degraded/.test(refusedV.why), `a 503 with Retry-After reads refused, retried (${refusedV.why})`);
+const plain503 = verdictOf({ status: 503, settled: false, body: {}, example: e1, slug: "x" });
+ok(!plain503.ok && plain503.why === "status 503" && !plain503.refused, "control: a 503 with no Retry-After reads as its status");
+ok(retryWaitSeconds("5") === RETRY_WAIT_MIN_S && retryWaitSeconds("20") === 20 && retryWaitSeconds("3600") === RETRY_WAIT_MAX_S && retryWaitSeconds(null) === RETRY_WAIT_MIN_S && retryWaitSeconds("soon") === RETRY_WAIT_MIN_S, "the retry waits the answer's Retry-After, held between its bounds");
+const src = readFileSync(new URL("./repeat-use-check.js", import.meta.url), "utf8");
+ok(/retryAfter = r\.headers\.get\("retry-after"\)/.test(src) && /setTimeout\(res, retryWaitSeconds\(retryAfter\) \* 1000\)/.test(src) && /verdictOf\(\{ status, settled, body, example: b\.example, slug: b\.slug, retryAfter, retried \}\)/.test(src), "the buy loop reads Retry-After, waits it before the retry and hands it to the verdict");
 
 // ---------------------------------------------------------------- the workflow
 const wf = readFileSync(new URL("../.github/workflows/repeat-use-check.yml", import.meta.url), "utf8");

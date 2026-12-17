@@ -19,6 +19,16 @@
 // Off unless EVM_CHAIN_BOARDS=on: the rebuild is a few hundred eth_getLogs
 // calls per chain twice a day, at its own board slots (src/board-refresh-slots.js).
 // Off, the stats page names each of these chains as not read.
+//
+// RANKED CHAINS (RANKED_EVM_CHAINS: Celo). A ranked chain's sellers are also
+// ranked on /leaderboard and /api/leaderboard?chain=<key> the way the Base
+// board ranks Base's: the same scan's ranked rows (calls settled, USDC
+// settled, distinct buyers, concentration, by the board's per-call and
+// price-match rules) are kept beside its counts, in `boards`, never in
+// `chains`, so the stats reading stays free of addresses. A ranked chain is
+// read whatever EVM_CHAIN_BOARDS says, at the same slots, unless its own
+// switch is off (CELO_BOARD=off): with the boards off, the rebuild reads the
+// ranked chains alone. Its rows are bounded (RANKED_BOARD_ROWS_MAX).
 import { liveRails } from "./rails.js";
 import { rankableChains, runLeaderboard, DEFAULTS } from "./leaderboard.js";
 import { blocksForSeconds } from "./chain-block-time.js";
@@ -33,10 +43,48 @@ const { docFor } = createDocumentCache();
 export const EVM_CHAIN_BOARDS_FILE = process.env.EVM_CHAIN_BOARDS_FILE || "/data/evm-chain-boards.json";
 export const EVM_CHAIN_BOARDS_WINDOW_SECONDS = 7 * 86_400;
 const BASE_CAIP2 = "eip155:8453";
+/** EVM chains (besides Base) ranked on /leaderboard: CAIP-2 id -> its switch's reading. */
+const RANKED = Object.freeze({ "eip155:42220": (env) => env.CELO_BOARD });
+export const RANKED_EVM_CHAINS = Object.freeze(Object.keys(RANKED));
+/** The most rows a ranked board keeps (the operator's /api/leaderboard ceiling). */
+export const RANKED_BOARD_ROWS_MAX = 500;
 
 /** Whether the boards run (EVM_CHAIN_BOARDS=on). */
 export function evmChainBoardsEnabled(env = process.env) {
   return String(env.EVM_CHAIN_BOARDS || "").trim().toLowerCase() === "on";
+}
+
+/** Whether a ranked chain's board runs: on unless its switch reads off (CELO_BOARD=off). */
+export function rankedChainEnabled(caip2, env = process.env) {
+  const sw = Object.hasOwn(RANKED, caip2) ? RANKED[caip2] : null;
+  return Boolean(sw) && String(sw(env) || "").trim().toLowerCase() !== "off";
+}
+
+/** The ranked chains this server reads now (CAIP-2 ids). */
+export function rankedChainsOn(env = process.env) {
+  return RANKED_EVM_CHAINS.filter((c) => rankedChainEnabled(c, env));
+}
+
+/** The chains one rebuild reads: every board chain while EVM_CHAIN_BOARDS=on, else the ranked chains alone. */
+export function boardChainsToRead({ chains = evmBoardChains().chains, env = process.env } = {}) {
+  if (evmChainBoardsEnabled(env)) return chains;
+  const on = new Set(rankedChainsOn(env));
+  return chains.filter((c) => on.has(c.caip2));
+}
+
+/**
+ * A ranked chain's board from its scan: the snapshot fields the Base board
+ * serves, rows capped at RANKED_BOARD_ROWS_MAX; never the router's wallet
+ * evidence, the funding pass or the RPC figures (pure, for tests).
+ */
+export function rankedBoardOf(snap, chain, now = Date.now()) {
+  const rows = Array.isArray(snap?.leaderboard) ? snap.leaderboard : [];
+  const keep = ["windowSeconds", "windowLabel", "maxCallUsd", "priceMatchMaxUsd", "scannedSellers", "walletsQueried", "scannedBlocks", "partial", "windowNote", "sellersSampled", "sellerSampleNote", "sellersEligible", "scanSkipped", "reason"];
+  const out = { spec: "x402-leaderboard/1", chain: chain.key, network: chain.caip2, chainName: chain.name || chain.key, asOf: snap?.asOf || new Date(now).toISOString() };
+  for (const k of keep) if (snap && snap[k] !== undefined) out[k] = snap[k];
+  out.leaderboard = rows.slice(0, RANKED_BOARD_ROWS_MAX);
+  if (rows.length > RANKED_BOARD_ROWS_MAX) { out.rowsCapped = true; out.rowsTotal = rows.length; }
+  return out;
 }
 
 /**
@@ -97,9 +145,43 @@ export function plannedGetLogsCalls(chainKey, wallets, { blocksFor = blocksForSe
 let current = null; // { generatedAt, windowSeconds, chains: { [caip2]: {...counts, asOf} | { error } } }
 let slotSchedule = null;
 
-/** The served reading: counts per chain, or null before the first rebuild. */
+/** The served reading: counts per chain, or null before the first rebuild (never a ranked board's rows). */
 export function evmChainBoardsSnapshot() {
-  return current ? { ...current, chains: { ...current.chains } } : null;
+  if (!current) return null;
+  const { boards: _rows, ...counts } = current;
+  return { ...counts, chains: { ...current.chains } };
+}
+
+/** The keys of the ranked chains served now ("celo"). */
+export function rankedBoardKeysOn(env = process.env) {
+  const on = new Set(rankedChainsOn(env));
+  return evmBoardChains().chains.filter((c) => on.has(c.caip2)).map((c) => c.key);
+}
+
+/**
+ * What /api/leaderboard's ?chain= value names: a ranked chain's key when its
+ * board is on, false when it names a ranked chain switched off (a 404), null
+ * for anything else (Base is served, as before).
+ */
+export function rankedBoardForQuery(value, env = process.env) {
+  const k = String(value || "").toLowerCase();
+  const c = k ? evmBoardChains().chains.find((x) => x.key === k && RANKED_EVM_CHAINS.includes(x.caip2)) : null;
+  if (!c) return null;
+  return rankedChainEnabled(c.caip2, env) ? c.key : false;
+}
+
+/**
+ * A ranked chain's board by its key ("celo") or CAIP-2 id, as /leaderboard
+ * and /api/leaderboard?chain= serve it; a warming placeholder before its
+ * first rebuild; null for a chain that is not ranked or whose switch is off.
+ */
+export function rankedEvmBoard(chainKey, env = process.env) {
+  const k = String(chainKey || "").toLowerCase();
+  const c = evmBoardChains().chains.find((x) => x.key === k || x.caip2 === k);
+  if (!c || !rankedChainEnabled(c.caip2, env)) return null;
+  const b = current?.boards?.[c.caip2];
+  if (b && Array.isArray(b.leaderboard)) return { ...b, warming: false, cache: { cachedAt: b.asOf || null, lastError: b.lastError || null, generatedAt: current.generatedAt || null } };
+  return { spec: "x402-leaderboard/1", chain: c.key, network: c.caip2, chainName: c.name || c.key, asOf: null, warming: true, scannedBlocks: 0, windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, windowLabel: "7d", maxCallUsd: DEFAULTS.maxCallUsd, leaderboard: [], cache: { cachedAt: null, lastError: b?.error || null, generatedAt: current?.generatedAt || null } };
 }
 
 /**
@@ -107,9 +189,13 @@ export function evmChainBoardsSnapshot() {
  * scan fails keeps its previous counts (marked with the error) or reads the
  * error alone. Never throws.
  */
-export async function refreshEvmChainBoards({ payTosFor, prices = null, own = new Set(), signal = null, scan = runLeaderboard, chains = evmBoardChains().chains, now = () => Date.now(), log = (line) => console.log(line) } = {}) {
+export async function refreshEvmChainBoards({ payTosFor, prices = null, own = new Set(), signal = null, scan = runLeaderboard, chains = evmBoardChains().chains, ranked = new Set(rankedChainsOn()), now = () => Date.now(), log = (line) => console.log(line) } = {}) {
   const prev = current?.chains || {};
-  const next = { ...prev };
+  const prevBoards = current?.boards || {};
+  // Only the chains this rebuild reads stand in the new reading (each keeps its
+  // last counts when its scan fails), so a chain no longer read is not served.
+  const next = {};
+  const boards = {};
   const summary = [];
   for (const c of chains) {
     if (signal?.aborted) return { aborted: true };
@@ -122,17 +208,19 @@ export async function refreshEvmChainBoards({ payTosFor, prices = null, own = ne
       if (snap?.aborted) return { aborted: true };
       const rpc = rpcFigures(snap);
       next[c.caip2] = { ...chainCounts(snap), ...rpc, asOf: snap?.asOf || new Date(now()).toISOString() };
+      if (ranked.has(c.caip2)) boards[c.caip2] = rankedBoardOf(snap, c, now());
       summary.push(`${c.key} ${rpc.getLogsCalls} eth_getLogs${rpc.failedCalls ? ` (${rpc.failedCalls} failed)` : ""} via ${rpcHostsWord(rpc.rpcHosts)}`);
     } catch (e) {
       const error = redactSecrets(String(e?.message || e)).slice(0, 160);
       next[c.caip2] = prev[c.caip2] && !prev[c.caip2].error ? { ...prev[c.caip2], lastError: error } : { error };
+      if (ranked.has(c.caip2)) boards[c.caip2] = prevBoards[c.caip2] && Array.isArray(prevBoards[c.caip2].leaderboard) ? { ...prevBoards[c.caip2], lastError: error } : { error };
       summary.push(`${c.key} failed`);
     }
   }
   // One line per rebuild: each chain's eth_getLogs calls and the hosts that
   // answered them (host only, never a URL: an Alchemy URL carries its key).
   log(`[evm-chain-boards] rebuild: ${summary.join("; ")}`);
-  current = { generatedAt: now(), windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, chains: next };
+  current = { generatedAt: now(), windowSeconds: EVM_CHAIN_BOARDS_WINDOW_SECONDS, chains: next, ...(Object.keys(boards).length ? { boards } : {}) };
   try { docFor(EVM_CHAIN_BOARDS_FILE).saveSync(current); } catch { /* the reading stays in memory */ }
   return current;
 }
@@ -167,9 +255,10 @@ export function evmChainBoardsBackend() { return docFor(EVM_CHAIN_BOARDS_FILE).b
 /** Resolves once the last save has landed (tests, shutdown). */
 export function flushEvmChainBoards() { return docFor(EVM_CHAIN_BOARDS_FILE).flush(); }
 
-/** Start the boards at their slots (no-op unless EVM_CHAIN_BOARDS=on). */
+/** Start the boards at their slots (no-op unless EVM_CHAIN_BOARDS=on or a ranked chain is on). */
 export function startEvmChainBoards({ payTosFor, prices = null, ownWallets = [], delayMs = 240_000 } = {}) {
-  if (!evmChainBoardsEnabled()) { console.log("[evm-chain-boards] off (EVM_CHAIN_BOARDS is not on)"); return; }
+  if (!evmChainBoardsEnabled() && !rankedChainsOn().length) { console.log("[evm-chain-boards] off (EVM_CHAIN_BOARDS is not on and no ranked chain is on)"); return; }
+  if (!evmChainBoardsEnabled()) console.log(`[evm-chain-boards] ranked chains only: ${boardChainsToRead().map((c) => c.key).join(", ") || "none"}`);
   if (slotSchedule) return;
   loadEvmChainBoards();
   const own = new Set([...OUR_EVM_WALLETS, ...ownWallets].filter((w) => typeof w === "string" && w).map((w) => w.toLowerCase()));
@@ -178,7 +267,7 @@ export function startEvmChainBoards({ payTosFor, prices = null, ownWallets = [],
     run: async ({ slot, signal }) => {
       // A reading another container saved for this slot is adopted, not read again.
       if (slot && await adoptFreshStored()) return current;
-      return refreshEvmChainBoards({ payTosFor, prices, own, signal });
+      return refreshEvmChainBoards({ payTosFor, prices, own, signal, chains: boardChainsToRead() });
     },
     snapshotAt: () => Number(current?.generatedAt) || 0,
     bootDelayMs: delayMs,
@@ -187,4 +276,4 @@ export function startEvmChainBoards({ payTosFor, prices = null, ownWallets = [],
 export function stopEvmChainBoards() { if (slotSchedule) slotSchedule.stop(); slotSchedule = null; }
 export function __testReset() { current = null; stopEvmChainBoards(); }
 
-registerMemoryStore("evm-chain-boards.current", () => current, { note: "other-chain settlement counts" });
+registerMemoryStore("evm-chain-boards.current", () => current, { note: "other-chain settlement counts and the ranked chains' boards" });

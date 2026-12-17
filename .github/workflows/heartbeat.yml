@@ -102,7 +102,7 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Narrow credential for POST /api/status/probe; falls back to OP_TOKEN.
           PROBE_TOKEN: ${{ secrets.STATUS_PROBE_TOKEN }}
           STATUS: ${{ steps.probe.outputs.status }}
@@ -429,6 +429,53 @@ jobs:
             [ -n "$OPEN2" ] || node scripts/check-issue.js --title "$TITLE2"
           fi
 
+      # Open critical and high Dependabot alerts past the patch target: a
+      # known-vulnerable dependency waits on a maintainer, and nothing else
+      # pages on one that ages. The built-in token cannot read Dependabot
+      # alerts, so the read uses ADVISORY_READ_TOKEN (fine-grained, this
+      # repository, Dependabot alerts read), passed to the script only. The
+      # issue is public: the fixed text (no alert number, GHSA id, package,
+      # severity, age or count; those go to the job log), opened once and never
+      # commented on while it stays open, closed when clear. A GHSA id or alert
+      # number listed in repo var DEPENDABOT_ALERT_ACK (comma list) does not
+      # page; the limits are repo vars DEPENDABOT_ALERT_MAX_HOURS (critical,
+      # default 48) and DEPENDABOT_HIGH_ALERT_MAX_HOURS (high, default 168). A
+      # read that fails (no token, a token without the permission, 401/403/5xx)
+      # opens its own fixed-text issue, never a pass, and leaves the alert
+      # issue as it was.
+      - name: Dependency alert age check (alarm on an open critical or high alert past the limit)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDABOT_READ_TOKEN: ${{ secrets.ADVISORY_READ_TOKEN }}
+          DEPENDABOT_ALERT_ACK: ${{ vars.DEPENDABOT_ALERT_ACK }}
+          DEPENDABOT_ALERT_MAX_HOURS: ${{ vars.DEPENDABOT_ALERT_MAX_HOURS }}
+          DEPENDABOT_HIGH_ALERT_MAX_HOURS: ${{ vars.DEPENDABOT_HIGH_ALERT_MAX_HOURS }}
+        run: |
+          TITLE="Scheduled check needs review: dependency-alert"
+          TITLE2="Scheduled check needs review: dependency-alert-read"
+          CODE=0
+          node scripts/dependabot-alert-check.js || CODE=$?
+          # Only an open issue with exactly this title, opened by the workflow
+          # bot, is the alarm.
+          find_open() {
+            ALARM_NAME="$1" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$1\"" --json number,title,author --jq '[.[] | select(.title == env.ALARM_NAME) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty' 2>/dev/null || echo ""
+          }
+          OPEN=$(find_open "$TITLE")
+          OPEN2=$(find_open "$TITLE2")
+          if [ "$CODE" = "0" ]; then
+            [ -z "$OPEN" ] || gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            [ -z "$OPEN2" ] || gh issue close "$OPEN2" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          elif [ "$CODE" = "1" ]; then
+            [ -z "$OPEN2" ] || gh issue close "$OPEN2" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            # Open once; a repeat run posts nothing while the issue stays open.
+            [ -n "$OPEN" ] || node scripts/check-issue.js --title "$TITLE"
+          else
+            echo "::warning::dependency alert age check UNREADABLE (exit $CODE) - not silently passing"
+            [ -n "$OPEN2" ] || node scripts/check-issue.js --title "$TITLE2"
+          fi
+
       # Holiday source sponsorship: the holiday tools' source allows commercial
       # use only while the sponsorship is active (src/tools/holiday-source.js).
       # Reads it with SPONSORSHIP_READ_TOKEN (the sponsoring account, read:user;
@@ -466,7 +513,8 @@ jobs:
       # Canary burner balance watch: an empty burner once read as a settlement
       # outage on the status page. Warn before it runs dry. Public RPC, no keys;
       # an unreadable balance warns loudly rather than silently passing.
-      # The mark is one full keep-alive pass above the ceiling, plus the most
+      # The mark is one full keep-alive pass above the ceiling, one day of MCP
+      # listings passes while BAZAAR_MCP_KEEPALIVE is on, plus the most
       # one presence check and one repeat-use check may sign, plus a margin
       # (scripts/keepalive-plan.js low-water, from the live catalog), never
       # under the repo var CANARY_BURNER_LOW_USD, which is also the mark when
@@ -489,6 +537,8 @@ jobs:
           BAZAAR_PRESENCE_MCP_MAX_USD: ${{ vars.BAZAAR_PRESENCE_MCP_MAX_USD }}
           # The daily repeat-use check's run cap counts too (empty: its default).
           REPEAT_USE_CHECK_MAX_USD: ${{ vars.REPEAT_USE_CHECK_MAX_USD }}
+          # So does the weekly buyer-journey check's run cap (empty: its default).
+          BUYER_JOURNEY_MAX_USD: ${{ vars.BUYER_JOURNEY_MAX_USD }}
         run: |
           WARN_USD=$(TARGET_URL=https://agent402.tools GH_TOKEN="" node scripts/keepalive-plan.js low-water 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+)?$' | tail -1)
           FALLBACK=0
@@ -1004,7 +1054,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Keys the public reasons mark below; it has no other role.
           MARK_KEY: ${{ secrets.REFERRAL_MARK_KEY }}
         run: |
@@ -1171,6 +1221,29 @@ jobs:
             gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
           fi
 
+      # The seller's-eye check (sellerEye, src/seller-eye.js): attention pages
+      # (one seller's record differed from the documents the crawl holds for
+      # it on two checks in a row); ok and off clear; idle, unknown and
+      # absent do neither. The sellers stay on /__operator/seller-eye.json.
+      # The status Worker runs the same check under the same title.
+      - name: Seller's-eye check (alarm when a seller's record differs from its documents)
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.sellerEye.status // "unknown"' 2>/dev/null || echo unknown)
+          echo "sellerEye: $STATUS"
+          TITLE="Scheduled check needs review: seller-eye"
+          EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          if [ "$STATUS" = "attention" ]; then
+            if [ -z "$EXISTING" ]; then
+              node scripts/check-issue.js --title "$TITLE" --trust-owner || true
+            fi
+          elif { [ "$STATUS" = "ok" ] || [ "$STATUS" = "off" ]; } && [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
+          fi
+
       # The MPP reconciler's own run word (mppReconcile.run,
       # src/mpp-reconcile.js): stale pages (no run has finished inside its
       # gap, so the mismatch words read unknown and page nothing); ok and
@@ -1236,6 +1309,51 @@ jobs:
               node scripts/check-issue.js --title "$TITLE" --trust-owner || true
             fi
           elif { [ "$STATUS" = "none" ] || [ "$STATUS" = "by-order" ] || [ "$STATUS" = "off" ]; } && [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
+          fi
+
+      # The rail watch (src/rail-watch.js): dropped = a configured payment
+      # network is out of the offer because no facilitator confirms it now (it
+      # rejoins by itself once one does, except a network this process can take
+      # back only at a restart, which the watch log names); unread and unknown never page; ok and
+      # off close. The status Worker runs the same check under the same title.
+      - name: Payment rail left the offer
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.railWatch.status // "unknown"' 2>/dev/null || echo unknown)
+          echo "payment rail watch: $STATUS"
+          TITLE="Scheduled check needs review: payment-rail-watch"
+          EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          if [ "$STATUS" = "dropped" ]; then
+            if [ -z "$EXISTING" ]; then
+              node scripts/check-issue.js --title "$TITLE" --trust-owner || true
+            fi
+          elif { [ "$STATUS" = "ok" ] || [ "$STATUS" = "off" ]; } && [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
+          fi
+
+      # What the listing budget leaves off (src/accepts-cap.js): withheld = a
+      # payment option switched on here is missing from some route's 402;
+      # unknown never pages; none and off close. The status Worker runs the
+      # same check under the same title.
+      - name: Payment option withheld from a route
+        if: always()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          STATUS=$(curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.acceptsWithheld.status // "unknown"' 2>/dev/null || echo unknown)
+          echo "payment options withheld: $STATUS"
+          TITLE="Scheduled check needs review: payment-options-withheld"
+          EXISTING=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$TITLE in:title" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
+          if [ "$STATUS" = "withheld" ]; then
+            if [ -z "$EXISTING" ]; then
+              node scripts/check-issue.js --title "$TITLE" --trust-owner || true
+            fi
+          elif { [ "$STATUS" = "none" ] || [ "$STATUS" = "off" ]; } && [ -n "$EXISTING" ]; then
             gh issue close "$EXISTING" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
           fi
 
@@ -1385,13 +1503,17 @@ jobs:
       # /api/gateway-status. held (a state table, or the whole database
       # snapshot, did not go up), failed (the run threw, or the encryption
       # key does not parse), stale (no successful run in 26 h while
-      # configured), unencrypted (no encryption key in production) and
+      # configured), unencrypted (no encryption key in production),
       # unconfigured (no bucket variables in production with a state
-      # database, so no backup runs) page; ok closes; off (no bucket on a boot
+      # database, so no backup runs), not-expiring (a night past the
+      # retention period is still stored: a lifecycle rule is missing) and
+      # unproven (the protected copy or its monthly restore drill is not
+      # current, scripts/backup-vault.js) page;
+      # ok closes; off (no bucket on a boot
       # that is not production or has no state database) and
       # unknown do neither. Two readings 30 s apart, because a boot can read
       # stale once before the persisted status has loaded.
-      - name: Offsite backup check (alarm on a held, failed, stale, unencrypted or unconfigured backup)
+      - name: Offsite backup check (alarm on a held, failed, stale, unencrypted, unconfigured, not-expiring or unproven backup)
         if: always()
         continue-on-error: true
         env:
@@ -1399,12 +1521,12 @@ jobs:
         run: |
           read_bk() { curl -s --max-time 15 "$PROD/api/gateway-status" | jq -r '.backup.status // "unknown"' 2>/dev/null || echo unknown; }
           WORD=$(read_bk)
-          case "$WORD" in held|failed|stale|unencrypted|unconfigured) sleep 30; WORD=$(read_bk) ;; esac
+          case "$WORD" in held|failed|stale|unencrypted|unconfigured|not-expiring|unproven) sleep 30; WORD=$(read_bk) ;; esac
           echo "offsite backup: $WORD"
           TITLE="Scheduled check needs review: offsite-backup"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
-            held|failed|stale|unencrypted|unconfigured)
+            held|failed|stale|unencrypted|unconfigured|not-expiring|unproven)
               if [ -z "$OPEN" ]; then
                 node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
               else
@@ -1648,7 +1770,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.childSafetyReport.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in clear|pending|due|unknown) ;; *) WORD=unknown ;; esac
@@ -1680,7 +1802,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.formInboxSweep.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|stale|unknown) ;; *) WORD=unknown ;; esac
@@ -1714,7 +1836,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.unclaimedReport.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|due|overdue|unknown) ;; *) WORD=unknown ;; esac
@@ -1747,7 +1869,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           WORD=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" | jq -r '.sellerFaults.status // "unknown"' 2>/dev/null || echo unknown)
           case "$WORD" in ok|spreading|unknown) ;; *) WORD=unknown ;; esac
@@ -1982,7 +2104,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.refundsOwed.status // "unknown"' 2>/dev/null || echo unknown)
@@ -2026,7 +2148,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           GW=$(curl -s --max-time 15 -H "X-Operator-Token: $OP_TOKEN" "$PROD/api/gateway-status" || echo '{}')
           WORD=$(printf '%s' "$GW" | jq -r '.creditsRefunds.status // "unknown"' 2>/dev/null || echo unknown)
@@ -2681,7 +2803,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           if [ -z "$OP_TOKEN" ]; then echo "no operator token; skipping"; exit 0; fi
           read1() { curl -s --max-time 15 -H "Authorization: Bearer $OP_TOKEN" "$PROD/__operator/serving-health.json"; }
@@ -2709,6 +2831,15 @@ jobs:
           if [ -n "$SLOW_SLUGS" ]; then CULPRIT_NOTE="${CULPRIT_NOTE} Slow paid calls: $SLOW_SLUGS."; fi
           echo "serving health: $STATUS ($SUMMARY)"
           echo "stall culprits: ${CULPRITS:-none named} cause: ${STALL_CAUSE:-none}"
+          # The jobs and named turns the counted stalls ran beside, and how
+          # many stalls each cause word took, on a line of their own: the
+          # culprit list above takes eight names, so a full hour of route keys
+          # left the jobs off it and a "mixed" page named nothing to fix.
+          # Names and counts only, never a value.
+          STALL_JOBS=$(echo "$J" | jq -r '(.stallCulprits.jobs // []) | map(gsub("[^A-Za-z0-9 /:*()._-]"; "") | .[0:60]) | map(select(length > 0)) | .[0:8] | join(", ")' 2>/dev/null || echo "")
+          STALL_TURNS=$(echo "$J" | jq -r '(.stallCulprits.turns // []) | map(gsub("[^A-Za-z0-9 /:*()._-]"; "") | .[0:60]) | map(select(length > 0)) | .[0:8] | join(", ")' 2>/dev/null || echo "")
+          STALL_CAUSES=$(echo "$J" | jq -r '(.stallCauses // {}) | to_entries | map((.key | gsub("[^a-z-]"; "") | .[0:20]) + "=" + (.value | tostring | gsub("[^0-9]"; ""))) | join(" ")' 2>/dev/null || echo "")
+          echo "stall jobs: ${STALL_JOBS:-none named} turns: ${STALL_TURNS:-none named} causes: ${STALL_CAUSES:-none}"
           echo "slow paid calls: ${SLOW_SLUGS:-none}"
           TITLE="Scheduled check needs review: serving-health"
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
@@ -2781,7 +2912,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_rec() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.status // "unknown"' 2>/dev/null || echo unknown; }
           STATUS=$(read_rec)
@@ -2821,7 +2952,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_win() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '"\(.mppReconcile.window7d // "unknown") \(.mppReconcile.status // "unknown") \(.mppReconcile.day // "?")"' 2>/dev/null || true; }
           read -r WIN DAILY DAY <<< "$(read_win)" || true
@@ -2853,7 +2984,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
         run: |
           read_cf() { curl -s --max-time 20 "$PROD/api/gateway-status" 2>/dev/null | jq -r '.mppReconcile.chargedFailedStatus // "unknown"' 2>/dev/null || echo unknown; }
           CF=$(read_cf)
@@ -3020,7 +3151,7 @@ jobs:
           # "true" when the BNB_RAIL repo variable is on: the operator intends
           # the BNB Chain rail, so the rails check requires eip155:56.
           BNB_RAIL_INTENDED: ${{ vars.BNB_RAIL == 'on' }}
-          OP_TOKEN: ${{ secrets.AGENT402_OPERATOR_TOKEN }}
+          OP_TOKEN: ${{ secrets.OPERATOR_TOKEN_HEARTBEAT || secrets.AGENT402_OPERATOR_TOKEN }}
           # Narrow credential for POST /api/status/probe; falls back to OP_TOKEN.
           PROBE_TOKEN: ${{ secrets.STATUS_PROBE_TOKEN }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

@@ -308,7 +308,7 @@ export const IMAGE_TOOLS = [
     // Reads an inline image under its own caps: served free from a large connector message.
     largeInput: true,
     description:
-      "Make a square thumbnail of an image - scales and center-crops to NxN (default 128). Send a base64 image and optional size. Returns the thumbnail. Deterministic, no network.",
+      "Make a square thumbnail of an image: scales and center-crops to NxN (default 128). Send a base64 image and optional size. Returns the thumbnail. Deterministic, no network.",
     tags: ["image", "thumbnail", "crop", "square", "preview"],
     binaryTypes: IMAGE_OUT_TYPES,
     mimeType: MIME.png, // the example sends no format: png
@@ -387,7 +387,7 @@ export const IMAGE_TOOLS = [
   {
     route: "POST /api/image-crop", name: "Image crop", slug: "image-crop", category: "web", price: "$0.002",
     description:
-      "Crop an image to a pixel box, and/or rotate (90/180/270) and flip it - applied in that order. Send a public image URL or a base64 image. Returns the result as binary, or as a JSON data URI with dataUri:true. Deterministic.",
+      "Crop an image to a pixel box, and/or rotate (90/180/270) and flip it: applied in that order. Send a public image URL or a base64 image. Returns the result as binary, or as a JSON data URI with dataUri:true. Deterministic.",
     tags: ["image", "crop", "rotate", "flip", "transform"],
     discovery: {
       bodyType: "json",

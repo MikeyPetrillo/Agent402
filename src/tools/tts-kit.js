@@ -49,7 +49,7 @@
 // counts exactly what OpenRouter bills.
 
 import { markAiVoice } from "../ai-voice.js";
-import { redactSecrets } from "./redact.js";
+import { upstreamErrorDetail } from "./upstream-error-detail.js";
 import { SPEECH_MODELS, OPENROUTER_ATTRIBUTION } from "./llm-gateway-kit.js";
 // Our data policy on every OpenRouter speech request: data_collection deny,
 // and zdr on the models whose every endpoint is ZDR (see the module).
@@ -197,7 +197,7 @@ export function validateInput(input, tierSlug) {
  *  walk onto a model this price does not cover. */
 async function callKokoro(text, voice, format, tierSlug) {
   const key = OPENROUTER_KEY();
-  if (!key) throw bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503);
+  if (!key) throw bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503);
   await settleBeforeUpstream(); // the settle point (src/settle-first.js): after every input check, before the paid call
   const tier = TIERS[tierSlug];
   // OpenAI voice name -> Kokoro's own id, from the shared table.
@@ -213,9 +213,7 @@ async function callKokoro(text, voice, format, tierSlug) {
   }, { label: "Speech upstream", step: "speech", timeoutMs: KOKORO_READ_MS, tag: "[tts]", input: { size: text.length, max: tier.maxChars } });
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    const safe = redactSecrets(errText);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(errText, res.status);
     // 5xx and 429 are the provider's; anything else is this request being
     // wrong, and a 400 teaches the agent to fix it (same rule as the
     // ElevenLabs tiers). Either way a >= 400 cancels settlement: nobody is charged.
@@ -372,7 +370,7 @@ async function callElevenLabs(text, voice, format, tierSlug, deadline) {
  *  (certainly unbilled: may try elsewhere) and `throttle` (429/401/403). */
 async function callSpeechModel(model, nativeVoice, text, format, timeoutMs) {
   const key = OPENROUTER_KEY();
-  if (!key) throw Object.assign(bad("Speech gateway not configured (OPENROUTER_API_KEY unset)", 503), { outage: true });
+  if (!key) throw Object.assign(bad("Speech gateway unavailable: this tool's upstream is not configured on this server", 503), { outage: true });
   // The settle point (src/settle-first.js): a run the server armed settles
   // here, once, before its first paid speech call; a backup link awaits the
   // same outcome. A payment that did not settle throws (no outage flag, so
@@ -409,9 +407,7 @@ async function callSpeechModel(model, nativeVoice, text, format, timeoutMs) {
   }
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    const safe = redactSecrets(errText);
-    let msg = safe.slice(0, 200);
-    try { msg = JSON.parse(safe).error?.message || msg; } catch {}
+    const msg = upstreamErrorDetail(errText, res.status);
     // 402 is our gateway credit running out: ours, unbilled, and every
     // OpenRouter model shares it, so stop and use what does not.
     if (res.status === 402) throw Object.assign(bad("Speech gateway temporarily unavailable - retry shortly", 503), { outage: true, throttle: true, credit: true });
@@ -570,6 +566,12 @@ const quotedFields = (tierSlug) => ({
   quoteMaxUsd: ttsQuoteUsd(tierSlug, TIERS[tierSlug].maxChars),
   quoteFormula: ttsQuoteFormula(tierSlug),
   validateInput: (input) => { validateInput(input, tierSlug); },
+  // The list price is the empty text's floor, which no request reaches (an
+  // empty text is refused), so the keep-alive body is a two-character text
+  // quoted just above it; server.js publishes that quote beside it
+  // (fromInputQuoteUsd) and the keep-alive pays it and no more.
+  fromInput: { text: "Hi", voice: "alloy", format: "mp3" },
+  fromInputQuoted: true,
 });
 
 // The lite price, read by the /api/tts description so it is never typed twice.

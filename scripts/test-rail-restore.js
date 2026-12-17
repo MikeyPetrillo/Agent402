@@ -14,7 +14,8 @@
 //   C. it fails at boot, then answers WITHOUT Celo: Celo never joins, and the
 //      re-read ends;
 //   D. it answers at boot without Celo: Celo is dropped, nothing is re-read,
-//      and a later listing does not add it (a restart reads it).
+//      and a later listing does not add it (with the rail watch off; the
+//      watch, which re-admits it, is scripts/test-rail-watch.js).
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { bootServer } from "./lib/boot-server.js";
@@ -167,16 +168,18 @@ function fakeTimers() {
   ok(made === 1 && r.reason === "probe-timeout", `a try that cannot run its minimum inside the bound is not started (${made} tries)`);
 }
 
-// Arc is never restored live: its contract-wallet route gate is registered
-// only when Arc is in the boot offer. Its facilitator has no stub here (the
-// client reads Circle's own host), so the two places that keep it out are
-// read from the source: it is not a re-read candidate, and the restore
-// refuses it before anything else.
+// Arc dropped at boot is never restored live: its contract-wallet route gate
+// is registered only when Arc is in the boot offer. Its facilitator has no
+// stub here (the client reads Circle's own host), so the two places that keep
+// it out are read from the source: it is not a re-read candidate, and the
+// restore refuses it before anything else unless Arc was in the boot offer
+// (then only the rail watch can have taken it out, and the gate exists).
 {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/payments.js", import.meta.url), "utf8");
-  const body = (/const restoreRail = \(caip2, \{ client, label, supported \}\) => \{\n([^\n]*)\n/.exec(src) || [])[1] || "";
-  ok(body.trim() === "if (caip2 === ARC_CAIP2) return false;", `restoreRail refuses Arc first (${body.trim().slice(0, 60)})`);
+  const body = (/const restoreRail = \(caip2, \{ client, label, supported, listers = null \}\) => \{\n([^\n]*)\n/.exec(src) || [])[1] || "";
+  ok(body.trim() === "if (caip2 === ARC_CAIP2 && !arcInBootOffer) return false;", `restoreRail refuses Arc first unless it was in the boot offer (${body.trim().slice(0, 60)})`);
+  ok(/const arcInBootOffer = evmCaip2\.includes\(ARC_CAIP2\);/.test(src) && src.indexOf("const arcInBootOffer") > src.indexOf("dropping ${ARC_CAIP2} (Arc) from the offered networks"), "and the boot offer is read after Arc's boot drop");
   ok(/const candidates = droppedOnFailedRead\.filter\(\(c\) => c !== ARC_CAIP2\);/.test(src) && /createRailRecheck\(\{ failed: failedReads, dropped: candidates,/.test(src), "and Arc is left out of the networks the re-read waits on");
 }
 
@@ -228,6 +231,9 @@ const boot = (label, extra = {}) => bootServer({
     // A premium on Celo: /api/pricing and /openapi.json quote a chain's premium only while it is offered.
     NETWORK_PRICE_PREMIUMS: `${CELO}=0.001`, NETWORK_PRICE_FLOORS: "",
     X402_RAIL_RECHECK_MS: String(RECHECK_MS), X402_RAIL_RECHECK_MAX_MS: String(RECHECK_MS * 2),
+    // The scheduled rail watch (scripts/test-rail-watch.js) is off here, so
+    // each leg reads the boot re-read alone.
+    X402_RAIL_WATCH_MS: "off",
     X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off",
     ...extra,
   },

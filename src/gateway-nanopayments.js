@@ -77,6 +77,7 @@ import { x402McpEntryOf, MCP_X402_SALE_PATH } from "./mcp-x402-routes.js";
 import { USDC_DOMAIN_BY_NETWORK } from "./evm-usdc-domain.js";
 import { GATEWAY_KIND_NAME, GATEWAY_PENDING_BOOKED, GATEWAY_WIRE, SETTLEMENT_FAILED_REASON, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment } from "./gateway-wire.js";
 import { responseOnce } from "./response-events.js";
+import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
 
 export { GATEWAY_KIND_NAME, GATEWAY_WIRE, SETTLEMENT_PENDING_REASON, isGatewayBatchedPayment, isGatewayBatchedHeader, isGatewayBatchedRequest, settlementKindOf } from "./gateway-wire.js";
 
@@ -493,6 +494,7 @@ export class GatewayNanopaymentsClient {
   async _request(op, path, { method = "GET", body, timeoutMs }) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    Object.assign(headers, facilitatorHostKeyHeaders(`${GATEWAY_API_BASE}${path}`, headers));
     let res;
     try {
       res = await this._fetch(`${GATEWAY_API_BASE}${path}`, {

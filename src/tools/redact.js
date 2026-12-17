@@ -388,6 +388,57 @@ export function redactSecrets(text) {
   return out.replace(USERINFO_IN_TEXT_RE, "$1[redacted]@");
 }
 
+// A 5xx a handler did not plan says what failed inside this server: a
+// dependency's own message can carry an absolute path (this build's tree, a
+// package under node_modules, a file URL), stack frames, a private network
+// host and port, a database statement or driver wording, or a setting's name.
+// None of that is the buyer's to read, so such a message is answered as the
+// fixed FAULT_TEXT, as is one that runs past FAULT_TEXT_SCAN_MAX (4,096)
+// characters; every other message (our own 5xx wording, an upstream's relayed
+// reason) is answered unchanged, and the log keeps the original.
+export const FAULT_TEXT = "The tool failed on our side.";
+// Every pattern costs time linear in the text: a fault's message can carry a
+// caller's whole input (a 20,000-character dotted name), so no pattern opens
+// with an unbounded run that a later literal can fail after (that rescans the
+// run from every start and held the event loop for a second). A stack frame's
+// newline is the LAST one before "at" ([^\S\n]*, not \s*), and an internal
+// host is the label character before ".internal", not the whole name.
+const INTERNAL_DETAIL_RES = [
+  /file:\/\/\/[\w.@~%-]/i,
+  /node_modules|node:internal\//,
+  /(?<![\w.:/~%-])\/(?:app|Users|home|private|tmp|var|opt|usr|srv|root|workspace|mnt|etc|proc|runner)\/[\w.@+-]/,
+  /\n[^\S\n]*at\s\S/,
+  /\bat\s+(?:[^\s()]+\s+)?\(?(?:file:|node:|\/)[^\s()]*:\d+:\d+/,
+  /[a-z0-9-]\.internal\b/i,
+  // A private, loopback or shared-address-space (CGNAT, 100.64.0.0/10) IPv4
+  // address with its port.
+  /\b(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}):\d{1,5}\b|\[::1\]:\d/,
+  // A unique-local (fc00::/7) or link-local and site-local (fe80::/9) IPv6
+  // address: its first group and the separator after the next, a fixed width
+  // read once from each start.
+  /(?<![\w:.])(?:f[cd][0-9a-f]{2}|fe[89a-f][0-9a-f]):[0-9a-f]{0,4}:/i,
+  // A data store's or a queue's connection URL (its userinfo is a credential,
+  // its host a private one): the scheme and its separator.
+  /\b(?:rediss?|postgres(?:ql)?|mongodb(?:\+srv)?|amqps?|mysql):\/\//i,
+  /\bSELECT\b[^\n]{0,200}?\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\w+\s+SET\b|\bDELETE\s+FROM\b|\bCREATE\s+(?:TABLE|INDEX)\b|syntax error at or near|relation "[^"\n]{0,200}" does not exist|duplicate key value violates|\bSQLITE_[A-Z]+/,
+  /\b[A-Z][A-Z0-9]*_(?:[A-Z0-9]+_)*(?:URL|URLS|KEY|TOKEN|SECRET|PASSWORD|MNEMONIC)\b/,
+];
+// A message longer than this is answered as FAULT_TEXT unread, so the rule's
+// cost is bounded by this length whatever a pattern does: no 5xx message a
+// buyer is owed runs to pages, and one that does is a fault quoting its input.
+export const FAULT_TEXT_SCAN_MAX = 4096;
+/** Whether `text` holds internal detail, read over its whole length (each pattern is linear). */
+export function holdsInternalDetail(text) {
+  const s = String(text ?? "");
+  return INTERNAL_DETAIL_RES.some((re) => re.test(s));
+}
+/** The text a 5xx answer carries for `text` (already passed through redactSecrets). */
+export function faultAnswerText(text) {
+  const s = String(text ?? "");
+  if (s.length > FAULT_TEXT_SCAN_MAX) return FAULT_TEXT;
+  return holdsInternalDetail(s) ? FAULT_TEXT : s;
+}
+
 // Upstream error text a keyless kit relays to the buyer: the message field of
 // a JSON body when there is one (else the text), redacted whole before it is
 // cut, with hidden and control characters removed and whitespace folded, at

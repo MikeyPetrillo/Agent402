@@ -41,7 +41,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { routeQuery, _cacheForTests, _setBazaarQualityForTest, _routeIndexStatsForTest, warmRouteIndex, _routeIndexSettledForTest, computeAliasOrigins, __testSetBazaarTools, _cleanSellerEntryForTests } = await import("../src/x402-index.js");
+const { routeQuery, _cacheForTests, _setBazaarQualityForTest, _routeIndexStatsForTest, warmRouteIndex, _routeIndexSettledForTest, computeAliasOrigins, __testSetBazaarTools, _cleanSellerEntryForTests, POOL_SPANS } = await import("../src/x402-index.js");
+const { turnsDuring, _resetTurnsForTest } = await import("../src/active-jobs.js");
 const { capSellerEntry } = await import("../src/seller-tool-cap.js");
 const { buildRoutePerfFixture, GOLDEN_QUERIES } = await import("./lib/route-perf-fixture.js");
 
@@ -292,12 +293,24 @@ const cache = _cacheForTests();
     for (let i = 0; i < REGISTRY_ROWS; i += 128) registryRows[i] = { seller: big, route: `/listed${i}`, networks: i % 256 ? `eip155:${5000000 + i}` : [`eip155:${5000000 + i}`] };
     registryRows[REGISTRY_ROWS - 1] = { seller: big, route: "/last", networks: [], evmDomainByNetwork: { "eip155:8453": { asset: "0xdead", name: "Second" }, "eip155:137": { asset: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", name: "USD Coin" } } };
     __testSetBazaarTools(big, registryRows);
-    const onePassNets = [...new Set([...bigValue.tools.flatMap((t) => t.networks || []), ...registryRows.flatMap((t) => t.networks || [])])];
+    // The one-pass union the fold must equal, read row by row into one set.
+    // Spread through flatMap, it left these rows' 8 million network slots as
+    // arrays of garbage (the heap fell from about 1,040 MB to 420 MB at the
+    // collection), the old generation was then far past its limit, and the
+    // full collection that forced ran inside the window below with its
+    // marking cut short: most of the live heap was marked in one
+    // stop-the-world pause, on whichever of the indexer's slices it met (over
+    // 220 ms locally with the collector on one thread, as on a small runner).
+    const onePassSet = new Set();
+    for (const list of [bigValue.tools, registryRows]) for (const t of list) { const n = t.networks || []; if (Array.isArray(n)) for (const x of n) onePassSet.add(x); else onePassSet.add(n); }
+    const onePassNets = [...onePassSet];
     // The window opens BEFORE cache.set: the store's own work on the caller's
     // turn (the cap, then a synchronous clean of every kept row) is inside it,
     // with the indexer's slices after it. This suite lifts the per-seller cap
     // (scripts/lib/uncapped-sellers.js), so that clean is of all 80,000 rows
     // here; it is timed on its own below as well, and at production's cap.
+    _resetTurnsForTest();
+    const windowFrom = Date.now();
     const meter = gapMeter();
     const setMs = timeOurs(() => cache.set(big, bigValue)).ms;
     // Wait for the outcome under a deadline, not a fixed count of pauses: a
@@ -306,6 +319,17 @@ const cache = _cacheForTests();
     const { worst, worstWall } = meter.stop();
     ok(!_routeIndexStatsForTest().partial, "an 80,000-tool seller's background index finishes inside the 60 s deadline");
     ok(worst < BG_GAP.ms, `an 80,000-tool seller with ${REGISTRY_ROWS} registry rows is stored and indexed in the background without a long event-loop gap (worst ${worst.toFixed(0)} ms ours, ${worstWall.toFixed(0)} ms wall; ${BG_GAP.note})`);
+    // Each sub-step of the pass is a named span (POOL_SPANS, src/x402-index.js),
+    // kept when it reaches 20 ms: the fold over the 80,000 rows and the
+    // registry's 4,000,000, the decoration, the postings and the service key.
+    // One that did its whole walk in one turn is named here by the sub-step.
+    const spanMs = new Map(Object.values(POOL_SPANS).map((n) => [n, 0]));
+    for (const line of turnsDuring(windowFrom, Date.now(), 64)) {
+      const m = /^(.*) (\d+)ms$/.exec(line);
+      if (m && spanMs.has(m[1])) spanMs.set(m[1], Math.max(spanMs.get(m[1]), Number(m[2])));
+    }
+    const overSteps = [...spanMs].filter(([, ms]) => ms >= BG_GAP.ms);
+    ok(!overSteps.length, `...and no sub-step of the index pass holds one turn (${[...spanMs].map(([n, ms]) => `${n} ${ms ? `${ms} ms` : "under 20 ms"}`).join(", ")}; ${BG_GAP.note})${overSteps.length ? `: over the bound ${overSteps.map(([n]) => n).join(", ")}` : ""}`);
     ok(setMs < BG_GAP.ms, `...of which the store's own turn, the clean of all 80,000 rows with the cap lifted, is ${setMs.toFixed(0)} ms (${BG_GAP.note})`);
     const served = routeQuery({ query: "quux79999", top: 5, include: "external", ...ctx }).results.find((x) => (x.sellerProvided?.slug ?? x.slug) === "zanzibar-79999");
     ok(served && onePassNets.length > 16000 && JSON.stringify(served.networks) === JSON.stringify(onePassNets), `...and a row with no networks of its own reads the folded union exactly as one pass over the entry's rows and then the registry's gives it (${served?.networks?.length} networks, ${onePassNets.length} in one pass)`);

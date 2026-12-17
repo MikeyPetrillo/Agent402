@@ -21,6 +21,8 @@
 //      the name and reads any length. Read through readOwnFile or
 //      readPlainFile. A read of the package's own package.json, of standard
 //      input (0) or of /proc is not a finding.
+//   6. an image of mcp/ or openclaw/ (any Dockerfile that copies the server)
+//      or the npm "files" list missing a file the server reads.
 // Controls: each pattern is matched on a sample of the old code, and the
 // helper's own code and an exclusive openSync stage are not.
 //
@@ -28,6 +30,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { packageGraph, imageGaps, notShipped, dockerfileCopies } from "./lib/package-image-files.js";
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const TREES = ["mcp", "client", "tollbooth", "adapters", "openclaw"];
@@ -117,6 +120,28 @@ ok(readFileSync(join(ROOT, "mcp/staged-write.js"), "utf8") === readFileSync(join
 for (const pkg of ["mcp", "openclaw"]) {
   const files = JSON.parse(readFileSync(join(ROOT, pkg, "package.json"), "utf8")).files || [];
   ok(files.includes("staged-write.js"), `${pkg}/package.json ships staged-write.js`);
+}
+// 6. A module routed through the helper ships with it: every image of a
+// package (a Dockerfile that copies its server; scripts/lib/package-image-files.js)
+// copies the helper and every other file the server reads, and the npm
+// "files" list ships them, so moving a writer onto the helper cannot leave an
+// image that builds and then fails to start (scripts/test-mcp-dockerfiles.js
+// reads the same graph).
+for (const pkg of ["mcp", "openclaw"]) {
+  const { need, unresolved, entries, pkg: manifest } = packageGraph(ROOT, pkg);
+  ok(need.has("staged-write.js"), `${pkg}: the server reads staged-write.js`);
+  ok(unresolved.length === 0, `${pkg}: every local reference resolves inside the package (${unresolved.join(", ") || "none unresolved"})`);
+  for (const { dockerfile, missing } of imageGaps(ROOT, pkg, need, entries)) ok(missing.length === 0, `${dockerfile} copies every file the ${pkg} server reads${missing.length ? ` (missing: ${missing.join(", ")})` : ""}`);
+  const gaps = notShipped(manifest, need);
+  ok(gaps.length === 0, `${pkg}/package.json ships every file the server reads${gaps.length ? ` (missing: ${gaps.join(", ")})` : ""}`);
+}
+{
+  // Control: an image one file short is reported, and the full list is not.
+  const { need, entries } = packageGraph(ROOT, "mcp");
+  const full = readFileSync(join(ROOT, "mcp/Dockerfile"), "utf8");
+  const short = full.replace(/ mcp\/staged-write\.js/, "");
+  const gap = (text) => imageGaps(ROOT, "mcp", need, entries, ["image"], () => text)[0]?.missing;
+  ok(short !== full && gap(short)?.join(",") === "staged-write.js" && gap(full)?.length === 0 && dockerfileCopies(short, "mcp").copied.has("index.js"), "control: mcp/Dockerfile without staged-write.js is caught by name; the full list is not");
 }
 
 if (failures) { console.error(`staged writes: ${failures} failed, ${pass} passed`); process.exit(1); }

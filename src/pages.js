@@ -15,6 +15,7 @@ import { RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { gatewayProductSentence } from "./gateway-product-copy.js";
 import { PAYMENT_RETRY_VERBS_NOTE } from "./tool-error-fields.js";
 import { openapiRequestBody } from "./openapi-request.js";
+import { urlCapProperties } from "./url-input-cap.js";
 import { asyncAdvice } from "./slow-routes.js";
 import { leaderboardCadence } from "./refresh-cadence.js";
 import { returningWalletHeaderParams } from "./returning-wallet.js";
@@ -44,13 +45,15 @@ import { cashcatGuidanceSentence } from "./cashcat-accept.js";
 import { defHasLastingEffect } from "./hangup-forgiveness.js";
 import { mppOffersFor, mppRailsPhrase, mppOfferShortProse, mppOfferGateClauseIfOffered, mppOfferGateSentenceIfOffered } from "./mpp-offers.js";
 import { mppSessionRouteOffers, MPP_SESSIONS_GUIDE_SLUG } from "./mpp-sessions.js";
+import { onrampOffered, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS, BUY_USDC_GUIDE_PATH, BUY_USDC_TERMS, BUY_USDC_PROOF } from "./onramp-offer.js";
+import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { tempoOfferedFor, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { WALLET_ONLY_POLICY_REASON, powCostPhrase } from "./pow.js";
 import { creditsSalesEnabled, creditsConnectorOn, noSignupSentence, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { ncTaxableKind } from "./nc-sales-tax.js";
 import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
-import { routerRankingSentence, routingProofSentence } from "./routing-proof.js";
+import { routerChoiceSentence, routingProofSentence } from "./routing-proof.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { mppFlagshipRows } from "./mpp-flagship.js";
 import { PRICED_BY_MODEL_NOTE } from "./tools/llm-gateway-kit.js";
@@ -67,24 +70,27 @@ import { monitorSalesEnabled } from "./wind-down.js";
 import { publicIndexNoSaleText } from "./facilitator-public-index.js";
 import { ATTRIBUTION_TAILS } from "./data-attribution.js";
 import { TOOL_LINES, TOOL_LINE_MAX_WORDS } from "./tool-lines.js";
+import { AGENT402_MCP_VERSION } from "./mcp-flagship.js";
+import { proseHtml, proseCodeHtml } from "./prose-html.js";
+import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 // A price in base units of an offer's token (src/base-units.js), or null
 // when the price is not a dollar figure.
 const baseUnitsOrNull = (usd, decimals) => { try { return String(usdToBaseUnits(usd, decimals)); } catch { return null; } };
 
 export const CATEGORIES = {
-  web: { label: "Web & documents", blurb: "Read the live web: browser rendering, screenshots, article extraction, PDFs, metadata." },
-  memory: { label: "Agent memory & coordination", blurb: "The stateful layer a stateless agent can't build for itself: durable wallet-keyed KV with TTL, atomic counters/locks, shared namespaces other agents can reach (grants), a tamper-evident audit log, and similarity recall. The payment is the identity - no signup." },
-  network: { label: "Network & domains", blurb: "DNS, TLS certificates, WHOIS/RDAP, uptime checks, robots.txt and sitemaps." },
+  web: { label: "Web and documents", blurb: "Read the live web: browser rendering, screenshots, article extraction, PDFs, metadata." },
+  memory: { label: "Agent memory and coordination", blurb: "The stateful layer a stateless agent can't build for itself: durable wallet-keyed KV with TTL, atomic counters/locks, shared namespaces other agents can reach (grants), a tamper-evident audit log, and similarity recall. The payment is the identity, so there is no signup." },
+  network: { label: "Network and domains", blurb: "DNS, TLS certificates, WHOIS/RDAP, uptime checks, robots.txt and sitemaps." },
   data: { label: "Live public data", blurb: "Keyless real-time government and market data: dataset search across data.gov, NWS weather alerts, USGS earthquakes, currency rates, barcode product lookup." },
-  payments: { label: "Payments & x402", blurb: "Non-custodial x402 tooling: decode HTTP 402 quotes, verify on-chain USDC settlements, read balances, tx status and gas across the EVM chains each tool lists, and build EIP-3009 transfer authorizations. The agent signs with its own key - these tools never touch funds." },
-  conversion: { label: "Data conversion", blurb: "JSON ⇄ CSV/YAML/XML, markdown ⇄ HTML, diffs and queries - formats agents juggle constantly." },
+  payments: { label: "Payments and x402", blurb: "Non-custodial x402 tooling: decode HTTP 402 quotes, verify on-chain USDC settlements, read balances, tx status and gas across the EVM chains each tool lists, and build EIP-3009 transfer authorizations. The agent signs with its own key; these tools never touch funds." },
+  conversion: { label: "Data conversion", blurb: "JSON ⇄ CSV/YAML/XML, markdown ⇄ HTML, diffs and queries: the formats agents juggle constantly." },
   text: { label: "Text processing", blurb: "Slugs, case conversion, diffs, regex, keywords, token estimates, edit distance, readability, PII redaction." },
-  math: { label: "Math & finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")}, …) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
-  encoding: { label: "Encoding & crypto", blurb: "Hashes, HMAC signatures, base64/hex, JWT decoding, TOTP codes." },
-  identifiers: { label: "Generators & IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
-  time: { label: "Time & scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
-  validation: { label: "Validation & parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
+  math: { label: "Math and finance", blurb: `Safe expression calculator, statistics, unit conversion across ${Object.keys(UNIT_CATEGORIES).length} categories (${Object.keys(UNIT_CATEGORIES).slice(0, 3).join(", ")} and more) via POST /api/unit-convert, percentage/number formatting, CIDR subnets, compound interest and loan math.` },
+  encoding: { label: "Encoding and crypto", blurb: "Hashes, HMAC signatures, base64/hex, JWT decoding, TOTP codes." },
+  identifiers: { label: "Generators and IDs", blurb: "UUIDs, ULIDs, passwords, secure randomness, QR codes." },
+  time: { label: "Time and scheduling", blurb: "Timezone-aware clocks, epoch conversion, cron parsing, durations." },
+  validation: { label: "Validation and parsing", blurb: "Emails (with MX), URLs, IPs, user agents, colors, semver, IBAN, card numbers." },
   llm: { label: "LLM gateway", blurb: "An OpenAI-compatible API you pay per call, no account. Model-backed: third-party models answer, on flat quality tiers and a metered tier, plus embeddings and image generation, model-optional auto-routing, streaming, and a default-on prompt cache. See /v1 in the OpenAPI spec for the full wire format." },
   // Every category the catalog actually uses must have an entry here. This map
   // is the source for the /tools category pages, the /api/pricing categories
@@ -93,14 +99,14 @@ export const CATEGORIES = {
   // does not reconcile, and tools absent from the agent-readable catalog. It
   // was short by ten keys covering 195 entries (37% of the catalog), which is
   // why seller-trust and the chain-read primitives were invisible to agents.
-  crypto: { label: "Crypto & onchain data", blurb: "Keyless reads across chains: token prices and metadata, order books, stablecoin peg health, wallet balances and transaction history, NFT holdings and metadata, gas snapshots." },
-  chain: { label: "Sanctions & address screening", blurb: "Sanctions checks: screen any blockchain address against every digital currency address on the OFAC SDN list, or a person or company name against the list's entries, with the sanctioned entity named on a match." },
+  crypto: { label: "Crypto and onchain data", blurb: "Keyless reads across chains: token prices and metadata, order books, stablecoin peg health, wallet balances and transaction history, NFT holdings and metadata, gas snapshots." },
+  chain: { label: "Sanctions and address screening", blurb: "Sanctions checks: screen any blockchain address against every digital currency address on the OFAC SDN list, or a person or company name against the list's entries, with the sanctioned entity named on a match." },
   wallet: { label: "Wallet operations", blurb: "Multi-chain balance reads, testnet funding, onramp links, and SQL over onchain data. Non-custodial: the agent signs with its own key." },
-  ai: { label: "AI & compute", blurb: "Inference and generation priced per call: chat tiers, image generation, text-to-speech and speech-to-text." },
+  ai: { label: "AI and compute", blurb: "Inference and generation priced per call: chat tiers, image generation, text-to-speech and speech-to-text." },
   "skill-pack": { label: "Skill packs", blurb: "Multi-tool workflows that run server-side in one request: one payment, one settlement, and a single response with a partial-success envelope if a step fails. Cheaper to integrate than orchestrating the steps yourself." },
-  "date-time": { label: "Calendar & date math", blurb: "ISO weeks, leap years, day-of-year, epoch conversion, and movable-feast dates - the calendar edge cases that are easy to get subtly wrong." },
-  research: { label: "Market & demand research", blurb: "Analyzed reads over this catalog's own demand and the open x402 ecosystem: what agents ask for, what sells, and company research." },
-  agent: { label: "Routing & delegation", blurb: "The Smart Order Router: describe a task and it resolves the best-matching tool and runs it in one call, from this catalog or bought from an external x402 seller and resold to you, in tiers by underlying price." },
+  "date-time": { label: "Calendar and date math", blurb: "ISO weeks, leap years, day-of-year, epoch conversion, and movable-feast dates: the calendar edge cases that are easy to get subtly wrong." },
+  research: { label: "Market and demand research", blurb: "Analyzed reads over this catalog's own demand and the open x402 ecosystem: what agents ask for, what sells, and company research." },
+  agent: { label: "Routing and delegation", blurb: "The Smart Order Router: describe a task and it resolves the best-matching tool and runs it in one call, from this catalog or bought from an external x402 seller and resold to you, in tiers by underlying price." },
   api: { label: "API primitives", blurb: "Building blocks for services that front an agent: CAPTCHA generation and verification." },
   x402: { label: "x402 seller intelligence", blurb: "Evidence about other x402 sellers, at three depths: the router's own gate field by field (crawl health, advertised chains, observed settlement counts), the assembled record for one origin (price provenance, advertised wallets against the wallets actually paid, settlement evidence per source, the dispatch verdict per chain), and a live payability check that buys one real call and reports every leg." },
 };
@@ -408,9 +414,9 @@ export function toolRunHtml(tool, { computePayable = false } = {}) {
 }
 export const TOOL_RUN_SCRIPT = () => `<script src="${jsSrc("tool-run.js")}" defer></script>`;
 const TOOL_RUN_CSS = `
-  .tp-run { margin:4px 0 13px; }
+  .tp-run { margin:var(--sp-1) 0 var(--sp-3); }
   .tp-run[hidden], .tp-run [hidden] { display:none; }
-  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:8px 0 0; min-height:1em; }
+  .tp-run-status { color:var(--muted); font-size:var(--fs-sm); margin:var(--sp-2) 0 0; min-height:1em; }
   .tp-run .ml-code pre { max-height:28em; overflow:auto; }
   .tp-run .ml-code pre.err { color:var(--on-panel-bad); }
   `;
@@ -461,7 +467,8 @@ export function paramLimits(v, exampleValue) {
   if (Number.isFinite(lo) && Number.isFinite(hi)) out.push(`From ${e(String(lo))} to ${e(String(hi))}.`);
   else if (Number.isFinite(lo)) out.push(`At least ${e(String(lo))}.`);
   else if (Number.isFinite(hi)) out.push(`At most ${e(String(hi))}.`);
-  if (Number.isFinite(v.maxLength)) out.push(`Up to ${e(String(v.maxLength))} characters.`);
+  // A limit the description already states ("max 500 chars") is not said twice.
+  if (Number.isFinite(v.maxLength) && !new RegExp(`\\b${v.maxLength}\\b`).test(String(v.description || ""))) out.push(`Up to ${e(String(v.maxLength))} characters.`);
   if (Number.isFinite(v.maxItems)) out.push(`Up to ${e(String(v.maxItems))} items.`);
   if (typeof v.format === "string") out.push(`Format ${lit(v.format)}.`);
   if (exampleValue !== undefined && exampleValue !== null && typeof exampleValue !== "object" && String(exampleValue).length <= 48 && !en) out.push(`The example sends ${lit(exampleValue)}.`);
@@ -660,7 +667,10 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     let sample = typeof v === "string" ? v : v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `${v.length} item${v.length === 1 ? "" : "s"} in the example` : null;
     if (sample === null) sample = objectFieldsSample(v);
     else if (sample && sample.length > 80) sample = sample.slice(0, 77) + "...";
-    return `<tr><td><code>${e(k)}</code></td><td>${e(exampleValueType(v))}</td><td>${respRequired.has(k) ? "yes" : "no"}</td><td>${e(sample ?? "")}</td></tr>`;
+    // A string of several lines (a report, a document) is quoted as the literal it is, not set as running text.
+    // An expression (a call such as sha256(...)) in one sentence is quoted as code too.
+    const literal = typeof v === "string" && (v.includes("\n") || (/[A-Za-z_$][\w$]*\([^()]*/.test(v) && /[=;]/.test(v) && !/[.!?]\s+[A-Z]/.test(v)));
+    return `<tr><td><code>${e(k)}</code></td><td>${e(exampleValueType(v))}</td><td>${respRequired.has(k) ? "yes" : "no"}</td><td>${literal ? `<code>${e(sample ?? "")}</code>` : e(sample ?? "")}</td></tr>`;
   }), ...optionalOut.map(([k, v]) => `<tr><td><code>${e(k)}</code></td><td>${e(String(v?.type || ""))}</td><td>no</td><td>${e(String(v?.description || ""))}</td></tr>`)].join("\n");
 
   // --- Errors and behavior: one line per fact, only facts that hold for this tool.
@@ -712,7 +722,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     facts.push(`Long-running: x402 is offered on EVM chains only${lrMpp ? ` and MPP on ${e(lrMpp)}` : ""}; Tempo is not offered.`);
   }
   // MPP sessions (src/mpp-sessions.js), where this route's 402 carries one.
-  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only when it answers 200.`);
+  if (mpp && mppSessionRouteOffers(tool, priceUsdOf(tool)).length) facts.push(`MPP session: pay this tool from one deposit in a payment channel on Tempo, with a signed voucher per call and no transaction per call (<a href="/guides/${MPP_SESSIONS_GUIDE_SLUG}">how sessions work</a>). A call is counted against the channel only on ${SUCCESS_ANSWER}.`);
   if (tool.judgedChoice && toolJudgeEnabled()) facts.push(`A judgment model picks among the shortlisted tools; the chosen tool runs unchanged, so the answer is the tool's own.`);
   if (tool.quoteRange && tool.quoteFormula) facts.push(`The quote is ${e(tool.quoteFormula)}.`);
   if (isMeteredChatSlug(tool.slug)) facts.push(e(meteredTimeoutSentence()));
@@ -727,15 +737,16 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
       : `A bodyless <code>GET</code> or <code>HEAD</code> returns the same 402 quote.`);
   }
   // The replay cache holds JSON answers only (it captures res.json) and only
-  // up to IDEM_MAX_BODY_BYTES; bytes and streams are never replayed.
+  // up to IDEM_MAX_BODY_BYTES (past the inline bound, by reference on disk:
+  // src/idempotency-large.js); bytes and streams are never replayed.
   if (binaryTypes) facts.push(`An <code>Idempotency-Key</code> does not replay bytes: a retried paid call runs and is charged again.`);
   else facts.push(`An <code>Idempotency-Key</code> replays the first 200 uncharged (an answer larger than ${e(IDEM_MAX_BODY_LABEL)}${String(tool.path).startsWith("/v1/") ? " or streamed is" : " is"} not replayed).`);
 
   // --- MCP usage.
   const mcpArgs = JSON.stringify({ slug: tool.slug, params: input }, null, 2);
   const mcpNote = computePayable
-    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@0.23.4</code>.`
-    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@0.23.4</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
+    ? `Hosted connector (<code>${e(baseUrl)}/mcp</code>): free, rate-limited. Stdio package: <code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>.`
+    : `Hosted connector (<code>${e(baseUrl)}/mcp</code>): paid in the call. Stdio package (<code>npx -y agent402-mcp@${AGENT402_MCP_VERSION}</code>): pays from a wallet${tool.identityBound || paysThirdParty(tool) ? "" : creditsSalesEnabled() ? " or <code>AGENT402_CREDITS_KEY</code>" : " or an <code>AGENT402_CREDITS_KEY</code> issued earlier"}.`;
 
   const aliases = (Array.isArray(tool.aliases) ? tool.aliases : []).filter((a) => a && a !== tool.slug);
   const tagsLine = (tool.tags || []).length ? (tool.tags || []).slice(0, 8).map((t) => `<code>${e(t)}</code>`).join(" ") : "";
@@ -775,40 +786,57 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   // column ends, so one long token never sets the column's width: whole when
   // a line holds it, and on a phone filling each line from the sentence on.
   const TOOL_PAGE_CSS = `
-  .tp-wrap { max-width:1180px; margin:0 auto; padding:56px 30px; }
-  .tp-h1 { font-family:var(--font-body); font-weight:800; font-size:var(--fs-3xl); line-height:1; letter-spacing:-.02em; margin-bottom:10px; text-wrap:balance; }
+  .tp-wrap { max-width:1180px; margin:0 auto; padding:var(--sp-8) var(--sp-6); }
+  .tp-h1 { font-family:var(--font-body); font-weight:800; font-size:var(--fs-3xl); line-height:1; letter-spacing:-.02em; margin-bottom:var(--sp-2); text-wrap:balance; }
   @media (max-width:640px){ .tp-h1 { font-size:var(--fs-2xl); line-height:1.1; } }
-  @media (max-width:600px){ .tp-wrap { padding-left:16px; padding-right:16px; } }
-  .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:8px 16px; margin:8px 0 6px; }
-  .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:4px; }
+  /* A tool name is a label: on a narrow phone it takes the next step down, so a long name with its tier or wire in
+     parentheses sets in two lines, never a word a line. */
+  @media (max-width:420px){ .tp-h1 { font-size:var(--fs-xl); line-height:1.15; } }
+  @media (max-width:600px){ .tp-wrap { padding-left:var(--sp-4); padding-right:var(--sp-4); } }
+  .tp-badge { display:inline-block; max-width:100%; background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); font-size:var(--fs-sm); padding:var(--sp-2) var(--sp-4); margin:var(--sp-2) 0 var(--sp-1); }
+  .tp-badge-row { display:flex; flex-wrap:wrap; row-gap:var(--sp-1); }
   .tp-badge-row > span { white-space:nowrap; }
   ${sepRowCss(".tp-badge-row", 8, { balance: true })}
   .tp-badge-row > span::before { color:var(--on-panel-dim); }
-  .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:760px; }
-  .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:760px; margin:14px 0 6px; }
-  .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:1px 5px; font-size:var(--fs-code-inline);border-radius:var(--radius); }
-  .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:40px 0 10px; letter-spacing:-.01em; }
+  .tp-sub { color:var(--muted); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); }
+  .tp-lead { color:var(--ink); font-size:var(--fs-lg); line-height:1.6; max-width:var(--measure); margin:var(--sp-3h) 0 var(--sp-1); }
+  /* On a phone the lead is balanced (as the home lead is), so a list of names never leaves one alone on its last line. */
+  @media (max-width:600px){ .tp-lead { text-wrap:balance; text-wrap-style:balance; } }
+  .tp-sub code, .tp-lead code, .tp-facts code { background:var(--card); border:1px solid var(--hairline); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-code-inline);border-radius:var(--radius); }
+  .tp-h2 { font-weight:700; font-size:var(--fs-xl); margin:var(--sp-7) 0 var(--sp-2); letter-spacing:-.01em; }
   .tp-table { border-collapse:collapse; width:100%; font-size:var(--fs-md); }
-  .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:10px 12px; text-align:left; vertical-align:top; }
+  .tp-table td, .tp-table th { border:1px solid var(--hairline); padding:var(--sp-2) var(--sp-3); text-align:left; vertical-align:top; }
   .tp-table th { background:var(--card); }
+  /* On a phone a row is a card: its short cells (name, type, required) on one line, and its long last cell (a description,
+     or the example's value) the full width under them, so a sentence or a list of field names is never kept to a quarter
+     of the screen. */
+  @media (max-width:600px){
+    .tp-table, .tp-table > tbody { display:block; }
+    .tp-table tr { display:grid; grid-template-columns:minmax(0,max-content) max-content minmax(max-content,1fr); border:1px solid var(--hairline); border-top:0; }
+    .tp-table tr:first-child { border-top:1px solid var(--hairline); }
+    .tp-table td, .tp-table th { border:0; }
+    .tp-table tr > :last-child { grid-column:1 / -1; border-top:1px solid var(--hairline); }
+    .tp-table th { background:none; }
+    .tp-table tr:first-child { background:var(--card); }
+  }
   .tp-hash { overflow-wrap:anywhere; }
   @media (max-width:600px){ .tp-hash { word-break:break-all; } }
   .tp-tw { overflow-x:auto; }
-  .tp-wrap .ml-code { margin:13px 0; }
+  .tp-wrap .ml-code { margin:var(--sp-3) 0; }
   /* Target size (DESIGN.md): a link that is not inside a sentence is at least 24px tall. */
-  .tp-meta a, .tp-links a { display:inline-block; padding:4px 0; }
+  .tp-meta a, .tp-links a { display:inline-block; padding:var(--sp-1) 0; }
   /* Linked names in a two-column list (one column on a phone); a last name left alone takes the row. */
-  .tp-links { list-style:none; padding:0; margin:12px 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; max-width:820px; }
-  .tp-links li { background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); padding:4px 12px; min-width:0; overflow-wrap:break-word; }
+  .tp-links { list-style:none; padding:0; margin:var(--sp-3) 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--sp-2) var(--sp-3); }
+  .tp-links li { background:var(--card); border:1px solid var(--hairline); border-radius:var(--radius); padding:var(--sp-1) var(--sp-3); min-width:0; overflow-wrap:break-word; }
   .tp-links li:last-child:nth-child(odd) { grid-column:1/-1; }
   @media (max-width:600px){ .tp-links { grid-template-columns:minmax(0,1fr); } }
-  .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; }
-  .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:2px 8px; font-family:var(--font-mono); vertical-align:middle; }
-  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:20px; }
-  .tp-facts li { margin-bottom:6px; }
-  .tp-meta { display:flex; flex-wrap:wrap; gap:6px 20px; color:var(--faint); font-size:var(--fs-sm); font-family:var(--font-mono); margin-top:10px; }
+  .tp-links a { color:var(--accent); font-weight:700; font-size:var(--fs-base); text-decoration:none; text-wrap:balance; }
+  .tp-free { display:inline-block; background:var(--ok); color:var(--paper); font-weight:700; font-size:var(--fs-2xs); letter-spacing:.02em; padding:var(--sp-0h) var(--sp-2); font-family:var(--font-mono); vertical-align:middle; }
+  .tp-facts { color:var(--muted); font-size:var(--fs-base); line-height:1.65; max-width:820px; padding-left:var(--sp-4h); }
+  .tp-facts li { margin-bottom:var(--sp-1); }
+  .tp-meta { display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-4h); color:var(--faint); font-size:var(--fs-sm); font-family:var(--font-mono); margin-top:var(--sp-2); }
   .tp-meta > span { white-space:nowrap; }
-  .tp-meta > .tp-tags { white-space:normal; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; }
+  .tp-meta > .tp-tags { white-space:normal; display:flex; flex-wrap:wrap; gap:var(--sp-1) var(--sp-2); align-items:baseline; }
   .tp-tags > * { white-space:nowrap; }
   `;
 
@@ -824,7 +852,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
     cacheTtl ? `<span style="color:var(--on-panel-dim);" title="Server caches identical responses for ${e(fmtTtl(cacheTtl))}.">Cached ${e(fmtTtl(cacheTtl))}</span>` : ""
   }</div></div>`;
   const metaHtml = `<div class="tp-meta"><span>Category: <a href="${e(catHref)}" style="color:var(--accent);">${e(catLabel)}</a></span>${tagsLine ? `<span class="tp-tags"><span>Tags:</span> ${tagsLine}</span>` : ""}${aliases.length ? `<span class="tp-tags"><span>Also found as:</span> ${aliases.slice(0, 6).map((a) => `<code>${e(a)}</code>`).join(" ")}</span>` : ""}${isPack ? `<span><a href="/skills/${e(packSlug)}" style="color:var(--accent);">Pack overview</a></span>` : ""}</div>
-  <p style="margin:16px 0 0;">${computePayable
+  <p style="margin:var(--sp-4) 0 0;">${computePayable
     ? `<a class="btn btn-secondary btn-sm ml-cta" href="/playground?slug=${e(tool.slug)}" rel="nofollow" style="display:inline-block;">Try in playground →</a>`
     : `<a class="btn btn-secondary btn-sm ml-cta" href="${e(NAV_PRIMARY_ACTION.href)}" style="display:inline-block;">${e(NAV_PRIMARY_ACTION.label)} →</a>`}</p>`;
   // The address to paste into an AI app: the credits connector while the
@@ -848,7 +876,7 @@ export function toolPage(baseUrl, tool, related, { computePayable = false, powDi
   const aboutHtml = aboutText || namesEdgar(tool)
     ? `<h2 class="tp-h2">Details</h2>
   ${aboutText ? `<p class="tp-sub tp-about">${e(aboutText)}</p>` : ""}
-  ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:8px 0 0;max-width:76ch;">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
+  ${namesEdgar(tool) ? `<p class="tp-mark-notice" style="font-size:var(--fs-xs);color:var(--faint);margin:var(--sp-2) 0 0;max-width:var(--measure);">${e(EDGAR_MARK_NOTICE)}</p>` : ""}`
     : "";
 
   const bodyNoGuides = `<div class="tp-wrap">
@@ -967,21 +995,19 @@ function ledgerPriceLine(tool) {
   const p = ledgerEsc(priceWords(tool).short);
   const route = `<span style="white-space:normal;"><code style="background:transparent;color:var(--faint);font-size:var(--fs-xs);">${ledgerEsc(tool.method)} ${ledgerEsc(tool.path)}</code></span>`;
   const price = isComputePayable(tool)
-    ? `<span><span style="background:var(--ok);color:var(--paper);font-weight:700;font-size:var(--fs-2xs);padding:1px 6px;font-family:var(--font-mono);">FREE</span> w/ compute</span><span>or ${p}</span>`
+    ? `<span><span style="background:var(--ok);color:var(--paper);font-weight:700;font-size:var(--fs-2xs);padding:var(--sp-0h) var(--sp-1);font-family:var(--font-mono);">FREE</span> w/ compute</span><span>or ${p}</span>`
     : `<span>${p}</span>`;
   return `<div class="ml-meta" style="margin:0;font-size:var(--fs-xs);color:var(--accent);">${price}${route}</div>`;
 }
 
-/** The category page's card grid: two columns on a tablet, three on a desktop; a last card left alone takes the
- *  whole row. Exported so the wrap check lays a grid of every remainder out with it (scripts/test-wrap-quality.js). */
-export const CATEGORY_GRID_CSS = `
-  .cp-grid { display:grid; gap:14px; margin:20px 0; }
-  .cp-grid > div { border-radius:var(--radius); }
-  @media (min-width:640px) and (max-width:1023px){ .cp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(odd) { grid-column:1/-1; } }
-  @media (min-width:1024px){ .cp-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } .cp-grid > :last-child:nth-child(3n+1) { grid-column:1/-1; } }
-  `;
-
 /** Category landing page — /tools/:category shows all tools in one category. */
+/** A tool name in a card heading: a closing parenthetical (its tier or wire) is one unit, so a name too
+ * long for its card breaks before the qualifier, never inside it, and names in one row wrap alike. */
+function cardNameHtml(name, e) {
+  const m = /^(.*\S)\s+(\([^()]+\))$/.exec(String(name));
+  return m ? `${e(m[1])} <span class="ml-name-q">${e(m[2])}</span>` : e(name);
+}
+
 export function categoryPage(baseUrl, catalog, catKey) {
   const e = ledgerEsc;
   const cat = CATEGORIES[catKey];
@@ -1004,25 +1030,24 @@ export function categoryPage(baseUrl, catalog, catKey) {
   };
   const cards = tools.map((t) => {
     const desc = toolLine(t);
-    return `<div style="background:var(--card);border:1px solid var(--hairline);padding:18px 20px;display:flex;flex-direction:column;gap:8px;min-width:0;overflow-wrap:break-word;border-radius:var(--radius);">
-  <h3 style="font-size:var(--fs-base);margin:0;"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${e(t.name)}</a></h3>
+    return `<div class="ml-card">
+  <h3 style="font-size:var(--fs-base);"><a href="/tools/${e(t.slug)}" class="ml-tap" style="text-decoration:none;color:var(--ink);">${cardNameHtml(t.name, e)}</a></h3>
   ${ledgerPriceLine(t)}
-  <p style="color:var(--muted);font-size:var(--fs-sm);margin:0;line-height:1.5;flex:1;">${e(desc)}</p>
-  ${isComputePayable(t)
+  <p>${e(desc)}</p>
+  <div class="ml-card-foot">${isComputePayable(t)
     ? `<a href="/playground?slug=${e(t.slug)}" class="ml-tap" rel="nofollow" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">try in playground →</a>`
-    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}
+    : `<a href="${e(NAV_PRIMARY_ACTION.href)}" class="ml-tap" style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);text-decoration:none;font-weight:700;">${e(NAV_PRIMARY_ACTION.label.toLowerCase())} →</a>`}</div>
 </div>`;
   }).join("\n");
 
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"], [cat.label, `/tools/category/${catKey}`]]);
-  const CAT_CSS = CATEGORY_GRID_CSS;
 
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
   ${crumbs.nav}
-  <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:10px;">${e(cat.label)}</h1>
-  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;">${e(cat.blurb)}</p>
-  <div style="background:var(--card);border:1px solid var(--hairline);padding:16px 20px;margin:18px 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? ` - <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
-  <div class="cp-grid">${cards}</div>
+  <h1 style="font-family:var(--font-body);font-weight:800;font-size:var(--fs-3xl);line-height:1;letter-spacing:-.02em;margin-bottom:var(--sp-2);">${e(cat.label)}</h1>
+  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);">${proseHtml(cat.blurb, e)}</p>
+  <div style="background:var(--card);border:1px solid var(--hairline);padding:var(--sp-4) var(--sp-4h);margin:var(--sp-4h) 0;font-size:var(--fs-base);border-radius:var(--radius);"><b style="color:var(--accent);">${nTools}</b> in this category${freeCount ? `, <b style="color:var(--accent);">${freeCount} free</b> via proof-of-work` : ""}. <a href="/tools" class="ml-tap" style="color:var(--accent);">\u2190 All tools</a></div>
+  <div class="ml-grid ml-grid-2" style="margin:var(--sp-4h) 0;">${cards}</div>
 </div>
 ${ledgerFooterCompact()}`;
 
@@ -1033,7 +1058,6 @@ ${ledgerFooterCompact()}`;
     baseUrl,
     activePath: "/tools",
     jsonLd: [jsonLd, crumbs.ld],
-    extraCss: CAT_CSS,
     body,
     // The category's markdown catalog (src/category-markdown.js).
     alternates: [{ type: "text/markdown", href: `${baseUrl}/tools/${catKey}.md` }],
@@ -1072,20 +1096,20 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   const data = faqDataSentences();
   const byCard = [storefront ? 'finished reports at <a href="/reports">/reports</a>' : "", creditsOnSale ? 'prepaid credits at <a href="/credits">/credits</a>' : ""].filter(Boolean).join(" and ");
   return [
-  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work - a sha256 puzzle solved by your own CPU (${powCostPhrase()}) - and the hosted MCP connector runs that same set with no wallet and no signup (rate-limited). Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
+  { g: "paying", q: FAQ_FREE_Q, a: `Most pure-CPU tools are: they accept proof-of-work, a sha256 puzzle solved by your own CPU (${powCostPhrase()}), and the hosted MCP connector runs that same set with no wallet and no signup (rate-limited). Every other tool is priced per call, at the price listed in <a href="/pricing">/pricing</a>.` },
   { g: "paying", q: FAQ_CRYPTO_Q, a: `Not to start. The free tools run with no wallet${byCard ? `, and a card buys ${byCard}` : ""}. An agent that pays per call from a wallet pays in a stablecoin: ${RAILS_SHORT}. <a href="/start#fund">/start</a> shows how to fund a wallet.` },
   { g: "paying", q: FAQ_PHONE_Q, a: `Yes. Add the Agent402 connector to Claude from your phone's browser and its tools run in the Claude app: the free tools with no wallet${viaCredits ? ", and most paid tools by card from a credits balance" : ""}. The steps are on <a href="/start#phone">/start</a>.${viaCredits ? "" : " Paid tools run from a computer with a wallet that pays per call."}` },
   { g: "paying", q: "Do I need an account or API key?", a: creditsOnSale
     // While credits are sold there IS a sign-in: a buyer signs in with an email
     // before paying, and the same email opens the balance (and connects an app).
     ? `Not to call a tool: payment - USDC, proof-of-work, or a prepaid card-credits key you bought at <a href="/credits">/credits</a> - is the only credential, charged per call. Credits are the one sign-in: you sign in with your email to buy them${connector ? ", to open your balance and to connect an MCP app to it" : " and to open your balance"}.`
-    : `No. Nothing here has a signup. Payment - USDC, proof-of-work, or a prepaid card-credits key you already hold - is the only credential, charged per call.` },
+    : `No. Nothing here has a signup. Payment (USDC, proof-of-work, or a prepaid card-credits key you already hold) is the only credential, charged per call.` },
   { g: "paying", q: "Can I pay without a crypto wallet?", a: `Yes: buy a finished report at <a href="/reports">/reports</a> (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per report"} by card, refunded if it fails)${monitorSalesEnabled() ? ` or subscribe to a monitor at <a href="/monitors">/monitors</a> (${reportLadderProse({ monitorProducts: MONITOR_PRODUCTS }).monthly || "priced per month"} a month, cancel anytime)` : ""}.${creditsOnSale ? ' Prepaid credits at <a href="/credits">/credits</a> pay any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds; the unspent balance is refunded on request to the payment method that paid.' : " Prepaid credits are not on sale; a credits key bought earlier still pays any paid tool except the wallet-scoped ones and the routes that buy from an outside seller, with <code>Authorization: Bearer a402_…</code>, debited only when a call succeeds."}` },
   // DERIVED. Every figure in this answer was typed once and then outlived two
   // repricings: the pack ceiling was over ten times the real one and the card
   // range was quoted below its own floor, which a reader meets at checkout.
   { g: "paying", q: "What does it cost?", a: `Flat per-call prices from $0.001; most tools are ${TYPICAL_PRICE_RANGE.text}, premium AI and media tiers higher, skill packs ${PACK_PRICE_RANGE.text}, and report products ${agentReportPriceRange()?.text || "priced per product"} for an agent (${cardReportPriceRange(HUMAN_PRODUCTS)?.text || "priced per product"} by card, which includes payment processing). Every price is in <a href="/api/pricing">/api/pricing</a> and quoted in each 402; the metered model route quotes each request from its body.` },
-  { g: "paying", q: "Which blockchain and asset does it use?", a: `${RAILS_PAREN}. The buyer needs only the stablecoin - gas is sponsored by the facilitator on EVM chains.` },
+  { g: "paying", q: "Which blockchain and asset does it use?", a: `${RAILS_PAREN}. The buyer needs only the stablecoin: gas is sponsored by the facilitator on EVM chains.` },
   { g: "paying", q: "What happens if a tool fails after I pay?", a: `Over x402 an error is not charged: settlement runs only after a successful (under-400) response. ${SETTLE_FIRST_SENTENCE} A payment final before the call runs (a Tempo push transfer over MPP) is recorded when the call fails and repaid on chain; look one up with <code>GET /api/refunds/lookup?tx=&lt;hash&gt;</code>. Its <code>status</code> reads ${PUBLIC_REFUND_STATUSES.map((w) => `<code>${w}</code>`).join(", ")}, or <code>none</code> when no refund is recorded; <code>remitted</code> means the refund went unclaimed for three years and was paid to North Carolina's unclaimed property program, where the owner can claim it. A few tools charge a partial result by design and say so in their description.` },
   { g: "protocols", q: "What is x402?", a: 'An open HTTP payment standard built on the 402 Payment Required status code, for machine-to-machine pay-per-call payments in stablecoins, with settlement infrastructure from Coinbase. How a paid request works here: <a href="/what-is-x402">x402 and MPP on Agent402</a>.' },
   { g: "protocols", q: "What is MPP, and does Agent402 support it?", a: 'Yes. MPP (Machine Payments Protocol) carries the same pay-per-call handshake in HTTP&rsquo;s standard auth headers. Every paid endpoint accepts its evm method, and most also accept its tempo method (memory and the long-running report routes take evm only), at the same URL and price. Header by header: <a href="/what-is-x402#compare">the comparison table</a>; how a payment works here: <a href="/what-is-mpp">MPP on Agent402</a>.' },
@@ -1095,10 +1119,10 @@ export function faqItems({ creditsOnSale = creditsSalesEnabled(), connector = cr
   { g: "sellers", q: "Can I find tools on other x402 sellers from here?", a: `Yes. <code>POST /api/route</code> ranks tools across every x402 seller we have crawled, found in public discovery registries re-read ${discoveryIntervalLabel()} and re-probed ${crawlIntervalLabel()}; a seller whose latest crawl failed is skipped until a crawl succeeds (its last five crawls set its health score), and a new one starts routable. Browse <a href="/marketplace">/marketplace</a> or page through <a href="/api/index">/api/index</a> (<code>?seller=&lt;host&gt;</code> for one origin), both free.` },
   { g: "sellers", q: "How do I list my own API?", a: 'For free: your origin is auto-discovered from public x402 discovery registries once it is live, or paste it on <a href="/sell">/sell</a> (or call <code>POST /api/index/register</code>) for an immediate probe. Settlement lands straight in your wallet, with 0% take.' },
   { g: "sellers", q: "How do I see which x402 sellers are most used?", a: `<code>GET <a href="/api/leaderboard">/api/leaderboard</a></code> returns the head of the on-chain ranking of x402 sellers by Base USDC settled volume: 25 rows by default, up to 50 with <code>?top=N</code>, and <code>totalSellers</code> for the full count. It refreshes ${leaderboardCadence()}, leaves Agent402 out unless you add <code>?include=all</code>, and <a href="/leaderboard">/leaderboard</a> shows how it is built.` },
-  { g: "sellers", q: "How does the Smart Order Router decide which seller to route to?", a: `${routerRankingSentence()} If the model declines every candidate, route-and-execute refuses before anything is paid. ${routingProofSentence()} More: <a href="/guides/smart-order-router">the router guide</a>.` },
+  { g: "sellers", q: "How does the Smart Order Router decide which seller to route to?", a: `${routerChoiceSentence()} If the model declines every candidate, route-and-execute refuses before anything is paid. ${routingProofSentence()} More: <a href="/guides/smart-order-router">the router guide</a>.` },
   { g: "service", q: "How do I know the service is honest?", a: 'The server is open source; CI re-tests every tool that runs without a third-party key against its own documented example before each deploy. The wallet-identity tools (memory and usage), which need a paying wallet, ' + (kalshiToolsEnabled() ? 'and one prediction-market family whose upstream throttles CI runners ' : '') + 'get a looser check, and one rate-limited data family runs on a rotation, covered across runs. Revenue settles on chain to the receiving wallets listed in <a href="/.well-known/x402">/.well-known/x402</a> (agent402.base.eth on Base and the other EVM chains).' },
-  { g: "service", q: "Is Agent402 self-hostable and open source?", a: 'Yes - the server is open source under the AGPL-3.0 license (the client SDK, MCP connector, and tollbooth are MIT). Clone the repo and run it yourself for free, with or without payments enabled. It also ships agent402-tollbooth, an open-source pay-per-crawl gate for charging AI crawlers on your own site.' },
-  { g: "service", q: "Who runs Agent402?", a: `Havok Holdings LLC - a public, contactable maintainer reachable at <a href="mailto:help@agent402.tools">help@agent402.tools</a>, on <a href="${REPO_URL}">GitHub</a>, and on <a href="https://x.com/Agent402Tools">X</a>.` },
+  { g: "service", q: "Is Agent402 self-hostable and open source?", a: 'Yes: the server is open source under the AGPL-3.0 license (the client SDK, MCP connector, and tollbooth are MIT). Clone the repo and run it yourself for free, with or without payments enabled. It also ships agent402-tollbooth, an open-source pay-per-crawl gate for charging AI crawlers on your own site.' },
+  { g: "service", q: "Who runs Agent402?", a: `Havok Holdings LLC: a public, contactable maintainer reachable at <a href="mailto:help@agent402.tools">help@agent402.tools</a>, on <a href="${REPO_URL}">GitHub</a>, and on <a href="https://x.com/Agent402Tools">X</a>.` },
   ];
 }
 
@@ -1121,34 +1145,34 @@ export function faqPage(baseUrl) {
 
   const FAQ_CSS = `
   .fq-item { border-bottom:1px solid var(--hairline); }
-  .fq-group { max-width:900px; margin:0 0 40px; }
-  .fq-group h2 { padding-bottom:6px; border-bottom:1px solid var(--hairline); }
-  .fq-item > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:20px 0; font-family:var(--font-body); font-weight:800; font-size:var(--fs-lg); line-height:1.3; color:var(--ink); }
+  .fq-group { max-width:900px; margin:0 0 var(--sp-7); }
+  .fq-group h2 { padding-bottom:var(--sp-1); border-bottom:1px solid var(--hairline); }
+  .fq-item > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:var(--sp-4); padding:var(--sp-4h) 0; font-family:var(--font-body); font-weight:800; font-size:var(--fs-lg); line-height:1.3; color:var(--ink); }
   .fq-item > summary::-webkit-details-marker { display:none; }
   .fq-mark { font-family:var(--font-mono); font-weight:400; font-size:var(--fs-xl); line-height:1; color:var(--accent); flex:none; transition:transform var(--dur-fast) ease; display:inline-block; }
   .fq-item[open] .fq-mark { transform:rotate(45deg); }
   @media (prefers-reduced-motion:reduce){ .fq-mark { transition:none; } }
-  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 22px; max-width:760px; }
+  .fq-item p { color:var(--muted); font-size:var(--fs-base); line-height:1.7; margin:0; padding:0 0 var(--sp-5); max-width:760px; }
   .fq-item a { color:var(--accent); }
-  .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:2px 6px; font-size:var(--fs-sm); }
+  .fq-item code { background:var(--panel); color:var(--on-panel); font-family:var(--font-mono); padding:var(--sp-0h) var(--sp-1); font-size:var(--fs-sm); }
   .fq-item code a { color:var(--accent-lit); }
   `;
 
-  const item = (it, open) => `<details class="fq-item"${open ? " open" : ""}><summary><span>${e(it.q)}</span><span class="fq-mark">+</span></summary><p>${it.a}</p></details>`;
+  const item = (it, open) => `<details class="fq-item"${open ? " open" : ""}><summary><span>${e(it.q)}</span><span class="fq-mark">+</span></summary><p>${proseCodeHtml(it.a)}</p></details>`;
   const groups = FAQ_GROUPS.map(([id, label], gi) => {
     const rows = FAQ_ITEMS.filter((it) => it.g === id);
     if (!rows.length) return "";
     return `<section id="${id}" class="fq-group">
-  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 6px;color:var(--ink);">${e(label)}</h2>
+  <h2 style="font-weight:700;font-size:var(--fs-2xl);line-height:1.1;letter-spacing:-.02em;margin:0 0 var(--sp-1);color:var(--ink);">${e(label)}</h2>
   ${rows.map((it, i) => item(it, gi === 0 && i === 0)).join("\n")}
   </section>`;
   }).join("\n");
 
-  const body = `<div style="max-width:1180px;margin:0 auto;padding:56px 30px;">
+  const body = `<div style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6);">
   <section>
-  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:10px;">FAQ</div>
+  <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-2);">FAQ</div>
   <h1 class="ml-h1-display">Frequently asked questions</h1>
-  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:720px;margin-bottom:32px;">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
+  <p style="color:var(--muted);font-size:var(--fs-lg);line-height:1.6;max-width:var(--measure);margin-bottom:var(--sp-6);">Agent402 is the open-source payment and trust layer for x402 and MPP, with 500+ ready tools an AI agent pays for per call.</p>
   </section>
   ${groups}
 </div>
@@ -1197,7 +1221,7 @@ const ASYNC_JOB_SCHEMA = {
     statusUrl: { type: "string" }, message: { type: "string" }, pollIntervalSeconds: { type: "integer", description: "Seconds to wait before the next poll (also sent as Retry-After)." },
     createdAt: { type: "string" }, updatedAt: { type: "string" }, expiresAt: { type: "string" },
     result: { type: "object", description: "On completed (state succeeded): { httpStatus, headers (payment receipt), body }." },
-    error: { type: "object", description: "On failed: { httpStatus, body or message }." },
+    error: { type: "object", description: "On failed: { httpStatus, body or message }. A run that failed with 502 or 504 reads httpStatus 503 with originalStatus (502 or 504), as the same call answered synchronously does." },
   },
 };
 // A well-formed Base payment hash: a generator or sweep that sends the
@@ -1302,7 +1326,10 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     // also accepted; stripe only at or above the card minimum; nothing when a
     // method is switched off). The prose clause and x-payment-info both read it.
     const toolPriceUsd = Number(String(tool.price ?? "").replace(/[^0-9.]/g, "")) || 0;
-    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: tool.quoteRange != null || typeof tool.quote === "function", def: tool });
+    // `metered` is the rail's own test (server.js lightningPriceFor: a route
+    // quoted from its body); a flat route priced by model has a quoteRange
+    // and is not metered, and its 402 offers Lightning at the request's price.
+    const mppOffers = mppOffersFor({ priceUsd: toolPriceUsd, identityBound: tool.identityBound, longRunning: tool.longRunning, slug: tool.slug, paysThirdParty: paysThirdParty(tool), metered: typeof tool.quote === "function", def: tool });
     const mppRails = mppRailsPhrase(mppOffers);
     const op = {
       operationId: `${tool.slug}${method === "GET" ? "Get" : ""}`,
@@ -1374,7 +1401,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
           // (its preferred currency); `offers` below carries every currency.
           protocols: [
             { x402: {} },
-            ...["tempo", "evm", "stripe"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
+            ...["tempo", "evm", "stripe", "lightning"].filter(firstOf).map((m) => ({ mpp: { method: m, intent: "charge", currency: firstOf(m).currency } })),
             // The session intent (src/mpp-sessions.js), where this route takes it.
             ...(() => { const s = mpp.find((o) => o.intent === "session"); return s ? [{ mpp: { method: s.method, intent: "session", currency: s.currency } }] : []; })(),
           ],
@@ -1384,10 +1411,16 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
           // How a dynamic price is computed from the body, where the route states it.
           ...(range && tool.quoteFormula ? { quoteFormula: tool.quoteFormula } : {}),
           ...(Object.keys(premium).length ? { premiumUsdByNetwork: premium } : {}),
+          // An offer priced at a rate (Lightning: sats at the BTC/USD rate
+          // when the 402 is issued) has no fixed amount in its currency: it
+          // states amount null and the dollar price in amountUsd, never the
+          // dollar price converted at the currency's decimals (which read a
+          // $0.01 route as 0 sats).
           offers: mpp.map((o) => ({
             intent: o.intent,
             method: o.method,
-            amount: range ? null : baseUnitsOrNull(priceUsd, o.decimals),
+            amount: range || o.atRate ? null : baseUnitsOrNull(priceUsd, o.decimals),
+            ...(o.atRate && !range ? { amountUsd: fmtUsd(priceUsd) } : {}),
             currency: o.currency,
             ...(o.chainId ? { chainId: o.chainId } : {}),
             description: o.description,
@@ -1441,7 +1474,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
     ];
     if (method === "GET") {
       op.parameters = [
-        ...Object.entries(props).map(([name, schema]) => ({
+        ...Object.entries(urlCapProperties(props)).map(([name, schema]) => ({
           name,
           in: "query",
           required: required.includes(name),
@@ -1792,6 +1825,27 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
       },
     },
   };
+  // The one-time Buy USDC link (src/onramp-session.js), only while its route
+  // is registered (src/onramp-offer.js onrampOffered).
+  if (onrampOffered()) paths[ONRAMP_SESSION_PATH] = {
+    post: {
+      operationId: "createOnrampSession",
+      security: [],
+      summary: "A one-time link to buy USDC for a wallet",
+      description: `${BUY_USDC_LINE} For a wallet short of funds on Base or Solana: answers a link to Coinbase's own page to buy USDC for that one address, to fund the wallet for the rails it already pays on. Open it in a browser (not a frame). The link works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes, so ask for one only when someone will use it. ${BUY_USDC_PROOF} The message is a sign-in message for this site (EIP-191 personal_sign on base; an Ed25519 signature of its UTF-8 bytes, base58, on solana); each challenge works once and expires in ${BUY_USDC_EXPIRES_SECONDS / 60} minutes. ${BUY_USDC_TERMS} Agent402 never receives the money and keeps no record of the address. A refused payment's 402 carries nextStep.buyUsdc with this request for the paying wallet. JSON only; not served to pages on other sites. Guide: ${BUY_USDC_GUIDE_PATH}.`,
+      tags: ["payment"],
+      requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["address"], properties: { address: { type: "string", maxLength: 64, description: "The wallet's public address: 0x-prefixed on base, base58 on solana." }, network: { type: "string", enum: ["base", "solana"], default: "base" }, message: { type: "string", maxLength: 2048, description: "The challenge message from the 401, unchanged. Omit it (and signature) to ask for a challenge." }, signature: { type: "string", maxLength: 200, description: "The wallet's signature of message: 0x + 130 hex on base, a 64-byte Ed25519 signature in base58 on solana." } } }, example: { address: "0x000000000000000000000000000000000000dEaD", network: "base" } } } },
+      responses: {
+        200: { description: "The one-time link.", content: { "application/json": { schema: { type: "object", required: ["onrampUrl", "network", "asset", "singleUse", "expiresInSeconds"], properties: { onrampUrl: { type: "string", format: "uri" }, network: { type: "string" }, asset: { type: "string", enum: ["USDC"] }, singleUse: { type: "boolean" }, expiresInSeconds: { type: "integer" }, note: { type: "string" } } } } } },
+        400: { description: "An unknown network, an address that is not that network's shape, or a signature that is not a signature's shape." },
+        401: { description: "No signature yet: the body carries challenge.message to sign with this wallet. Or the signed challenge is refused (code names why: wrong_challenge, expired, bad_message, bad_signature, challenge_used)." },
+        403: { description: "A browser request from a page on another site." },
+        415: { description: "A body that is not JSON." },
+        429: { description: "Too many links from this address; retry after Retry-After seconds." },
+        503: { description: "A link could not be made just now; retry after Retry-After seconds." },
+      },
+    },
+  };
   paths["/api/router-benchmarks"] = {
     get: {
       operationId: "getRouterBenchmarks",
@@ -1885,7 +1939,7 @@ export function openapiSpec(baseUrl, catalog, { jsonBodyLimitOf = null, ownershi
         mpp: { type: "http", scheme: "Payment", description: "MPP (Machine Payments Protocol) credential answering the 402's WWW-Authenticate: Payment challenge (evm/charge, tempo/charge, stripe/charge)." },
         // Purchase is offered only while credits are on sale (CREDITS_SALES);
         // a key already issued keeps working either way.
-        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on a 200; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
+        creditsKey: { type: "http", scheme: "bearer", bearerFormat: "a402_<key>", description: `Prepaid credits key (Authorization: Bearer a402_<key>), accepted on any paid operation except the wallet-identity-bound ones and the operations that buy from an outside seller (the router's execute tiers, seller-payability, decide-execute and the flight routes), which are paid with a wallet. The list price is held before the call and debited only on ${SUCCESS_ANSWER}; read the remaining balance at GET /api/credits/balance with the same header.${creditsSalesEnabled() ? " New keys are sold at /credits." : " New credits are not on sale; a key already issued keeps working."}` },
       },
     },
     // MPP discovery (paymentauth.org draft-payment-discovery) service-level

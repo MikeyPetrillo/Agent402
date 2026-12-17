@@ -20,6 +20,7 @@
 // as a deprecated alias. Tools above the cap return a self-correcting 409
 // that names the tool and its direct route, so the buyer can call it at list
 // price instead.
+import { limiterKey } from "../rate-limit.js";
 import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
@@ -50,6 +51,7 @@ import { recordRouterPurchase, retractRouterPurchase } from "../router-purchases
 import { adaptParamsToExample } from "../mpp-input-examples.js";
 import { boundRequestUrl, isQueryMethod, BOUND_URL_MAX_CHARS } from "../bound-request-url.js";
 import { runAsCallerOf } from "../dispatch-caller.js";
+import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
 
@@ -258,7 +260,7 @@ export function dispatchable(def) {
   }
   // Mints on this server's own key (src/own-origin-only.js): served only on
   // its own route, where a page on another site is refused.
-  if (def.ownOriginOnly === true) return { ok: false, why: "this tool mints a one-time link on this server's key - call it directly" };
+  if (ownOriginOnlyRefusalOf(def)) return { ok: false, why: "this tool mints a one-time link on this server's key - call it directly" };
   if (spendsBeforeSettlement(def)) return { ok: false, why: "this tool spends before settlement or runs long - call it directly so its own payment checks apply" };
   const bodyType = def.discovery?.bodyType;
   if (bodyType && bodyType !== "json") return { ok: false, why: `bodyType "${bodyType}" is not dispatchable through the JSON params envelope` };
@@ -607,7 +609,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
     // when one is configured; the tool page says so (src/pages.js).
     judgedChoice: true,
     description:
-      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call - flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index - x402 sellers, or MPP sellers on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt. When this server signs receipts, an outside purchase's receipt also carries purchaseReceipt, a signed record of what the router bought (seller URL, price, chain, settlement transaction, request and result digests) that anyone can check at /api/receipts/verify. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
+      `Describe a task (or name a slug) and the Smart Order Router resolves the best-matching tool and RUNS it in the same call, for a flat $${EXEC_PRICE_USD.toFixed(2)} covering any tool listed at $${UNDERLYING_MAX_USD} or less, from THIS host's catalog or any external seller in the open index: an x402 seller, or an MPP seller on Tempo (Agent402 buys the result over x402 or MPP and sells it to you). One payment, one request, result + receipt. When this server signs receipts, an outside purchase's receipt also carries purchaseReceipt, a signed record of what the router bought (seller URL, price, chain, settlement transaction, request and result digests) that anyone can check at /api/receipts/verify. /api/route quotes which tier a task needs; pricier tools return a self-correcting 409 with their direct route.`,
     // Tags are the discoverability surface: a tag hit scores +3 in the ranker
     // (vs +1 for a description substring), and an audit on 2026-07-28 found
     // the natural phrasings agents actually use - "buy a tool from another
@@ -827,7 +829,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req?.mppTempoSender ? `tempo:${req.mppTempoSender}` : null)
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
-            || (req?.ip ? `ip:${req.ip}` : null);
+            || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
           const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
           let filteredForPayer = 0;
