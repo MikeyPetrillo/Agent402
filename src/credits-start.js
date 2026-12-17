@@ -53,7 +53,7 @@ export const START_CHOICES = Object.freeze([
     app: "Use Agent402 to read this PDF and give me the main points: ", show: (j) => text(j.markdown) },
   { id: "weather", label: "Check the weather", slug: "weather-current", field: { name: "place", label: "Place", max: 100, example: "Paris" },
     app: "Use Agent402 to check the weather right now in ",
-    show: (j, i) => { const c = j.current || {}, at = [j.place?.name, j.place?.region, j.place?.country].filter((x, n, all) => typeof x === "string" && x && all.indexOf(x) === n).join(", ") || i.place; return text(`${at}: ${c.condition}, ${c.temperature} ${c.unit}, feels like ${c.feelsLike} ${c.unit}. Wind ${c.windSpeed} ${c.windUnit}, humidity ${c.humidity}%.`, [...attribution(j), j.place?.credit].join(" ")); } },
+    show: (j, i) => { const c = j.current || {}, at = [j.place?.name, j.place?.region, j.place?.country].filter((x, n, all) => typeof x === "string" && x && all.indexOf(x) === n).join(", ") || i.place; return text(`${at}: ${c.condition}, ${c.temperature} ${c.unit}, feels like ${c.feelsLike} ${c.unit}. Wind ${c.windSpeed} ${c.windUnit}, humidity ${c.humidity}%.`, [...attribution(j), j.place?.credit].join(" ").replace(/\bCC BY((?:-[A-Z]{2})*) (\d)/g, "CC\u00a0BY$1\u00a0$2")); } },
   { id: "pages", label: "Get a web page as text", slug: "extract", field: { name: "url", label: "Link to the page", ...LINK },
     app: "Use Agent402 to read this page and give me the main points: ", show: (j) => text(j.title, j.markdown) },
   { id: "images", label: "Make a picture", slug: "image-gen", field: { name: "prompt", label: "What the picture shows", max: 1_000, example: "A lighthouse at sunrise, painted in watercolor" },
@@ -116,6 +116,7 @@ export const START_CSS = `
   .st-copy{align-items:stretch}
   .st-copy .ml-code{margin:0}
   .st-copy [data-fill].st-typed{overflow-wrap:anywhere}
+  .st-keep{white-space:nowrap}
   .st p{font-size:var(--fs-md);line-height:1.55;color:var(--muted);margin:0}
   .st-said:empty{display:none}
   .st-said.bad{color:var(--bad)}
@@ -153,7 +154,7 @@ const fill = (how, v) => `<span data-fill="${how}">${how === "query" ? esc(asQue
 function callHtml(c) {
   const auth = esc('-H "Authorization: Bearer YOUR_CREDITS_KEY"');
   return c.method === "GET" ? `curl ${auth} "${seamed(`${c.url}?${c.field.name}=`)}${fill("query", c.value)}"`
-    : `curl -X ${esc(c.method)} ${auth} -H "Content-Type: application/json" -d '{"${esc(c.field.name)}":"${fill("json", c.value)}"}' ${seamed(c.url)}`;
+    : `curl -X ${esc(c.method)} ${auth} -H "Content-Type: application/json" <span class="st-keep">-d '{"${esc(c.field.name)}":"</span>${fill("json", c.value)}"}' ${seamed(c.url)}`;
 }
 const longerHtml = (l) => `<p>Up to ${esc(l.upTo)} minutes.${l.slug ? ` Up to ${esc(l.then)} minutes costs ${esc(l.price)} with <a href="/tools/${esc(l.slug)}">${esc(l.slug)}</a>.` : ""}</p>`;
 

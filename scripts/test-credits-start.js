@@ -116,6 +116,7 @@ app.use(express.json());
 app.use((req, _res, next) => { seen.push({ m: req.method, url: req.originalUrl, cookie: req.headers.cookie || "", body: JSON.stringify(req.body || {}), auth: req.headers.authorization || "" }); next(); });
 app.use(loop.stripMcpMarker);
 app.use("/js", express.static(join(ROOT, "assets", "js")));
+app.use("/fonts", express.static(join(ROOT, "assets", "fonts")));
 let shownStart = () => start.choices();
 mountCreditsAccount(app, { express, account, credits, baseUrl: U, salesOn: () => true, clientIp: () => "203.0.113.5", writeLimiter: null, packs: () => [{ id: "credits-5", usd: 5 }], capUsd: () => 100, start, startLimiter: createLimiter("credits-start-test", { perMin: 1000, perHour: 10000 }), log: () => {},
   page: { account: () => creditsAccountPage(U, { packs: [{ id: "credits-5", usd: 5 }], start: shownStart() }), verify: () => "", notice: () => "", noticeOff: () => "" } });
@@ -151,7 +152,7 @@ const bal = (k = A) => credits.balance(k.key).balanceUsd;
   const at = bal();
   const r = await run({ choice: "weather", priceUsd: 0.002 });
   ok(r.status === 200 && near(at - bal(), 0.002) && near(r.j.chargedUsd, 0.002) && near(r.j.balanceUsd, bal()), `a press runs the example and takes the price on the button (${JSON.stringify(r.j).slice(0, 160)})`);
-  ok(/^Paris, Île-de-France, France: Partly cloudy, 22\.4 °C/.test(r.j.shown.text) && /Open-Meteo/.test(r.j.shown.text) && /GeoNames/.test(r.j.shown.text) && runs.at(-1).input.place === "Paris", "the answer is worded, with its source credited");
+  ok(/^Paris, Île-de-France, France: Partly cloudy, 22\.4 °C/.test(r.j.shown.text) && /Open-Meteo\.com \(CC\u00a0BY\u00a04\.0\)/.test(r.j.shown.text) && /GeoNames \(CC\u00a0BY\u00a04\.0\)/.test(r.j.shown.text) && runs.at(-1).input.place === "Paris", "the answer is worded, with its source credited");
   ok(vias.at(-1) === "http", "the sale is not booked as the connector's");
   const id = press(), before = runs.length, b1 = bal();
   const [x, y] = [await run({ choice: "pdfs", priceUsd: 0.003, press: id }), await run({ choice: "pdfs", priceUsd: 0.003, press: id })];
@@ -237,10 +238,10 @@ try {
     return { ctx, page, errors };
   };
   const overflow = (page) => page.evaluate(() => ({ doc: document.documentElement.scrollWidth - innerWidth, cut: [...document.querySelectorAll(".st button, .st h2, .st h3, .st p, .st pre, .st .ml-code-head")].filter((e) => e.offsetParent && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 30)) }));
-  for (const path of ["/credits/thanks", "/credits/account"]) for (const theme of ["light", "dark"]) for (const width of [360, 390, 768, 1024, 1440]) {
+  for (const path of ["/credits/thanks", "/credits/account"]) for (const theme of ["light", "dark"]) for (const width of [360, 375, 390, 768, 1024, 1440]) {
     const { ctx, page, errors } = await openPage(path, width, theme);
     ok(await page.locator(".st-panel:not([hidden])").count() === 0, `${path} ${width} px ${theme}: no choice is open until one is pressed`);
-    if (SHOTS && [360, 768, 1440].includes(width)) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
     const topOf = (id) => page.evaluate((x) => document.querySelector(`[data-choice="${x}"]`).getBoundingClientRect().top, id);
     const jumps = [];
     for (const at of ["top", "end"]) {
@@ -258,12 +259,13 @@ try {
     const o = await overflow(page);
     const rows = await page.evaluate(() => { const by = {}; document.querySelectorAll(".st-choices .btn").forEach((b) => { const t = Math.round(b.getBoundingClientRect().top); by[t] = (by[t] || 0) + 1; }); return Object.values(by); });
     ok(o.doc <= 0 && o.cut.length === 0 && new Set(rows).size === 1 && errors.length === 0, `${path} ${width} px ${theme}: nothing cut or past the edge, even rows of choices (${JSON.stringify({ ...o, rows, errors })})`);
+    ok(await page.evaluate(() => document.fonts.check("16px Geist")), `${path} ${width} px ${theme}: laid out in the site's own fonts`);
     if (width === 390 || width === 1440) {
       await page.addScriptTag({ path: join(ROOT, "node_modules", "axe-core", "axe.min.js") });
       const bad = await page.evaluate(async () => (await window.axe.run(".st", { runOnly: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] })).violations.map((v) => `${v.id}: ${v.nodes[0].target}`));
       ok(bad.length === 0, `${path} ${width} px ${theme}: no accessibility violation (axe, WCAG 2.2 AA)${bad.length ? `: ${bad.join("; ")}` : ""}`);
     }
-    if (SHOTS && [360, 768, 1440].includes(width)) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-open-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${path.split("/").pop()}-open-${width}-${theme}.png`), fullPage: path.endsWith("thanks") });
     await ctx.close();
   }
   {
@@ -286,7 +288,10 @@ try {
     ok(/^Done\. \$0\.001 charged\. \$4\.\d+ left\.$/.test(said) && runs.length === before + 1 && near(at - bal(), 0.001), `the press runs once and the charge is said ("${said}")`);
     ok(await page.getAttribute("#st-pages .st-said", "aria-live") === "polite" && await page.evaluate(() => document.activeElement?.getAttribute("data-run")) === "pages", "it is announced and the focus stays on the button");
     ok(await page.locator("#st-pages .st-out img").count() === 0 && /onerror/.test(await page.textContent("#st-pages .st-out")), "a page's markup is shown as text, never run");
-    ok(Math.abs(Number((await page.textContent(".acct-amt")).slice(1)) - bal()) < 0.01, "the balance on the page follows");
+    await page.waitForFunction((v) => document.querySelector(".acct-amt").textContent === v, `$${bal().toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1")}`, { timeout: 5_000 }).catch(() => {});
+    const card = await page.textContent(".acct-card[data-key]");
+    const calls = credits.balance(A.key).calls;
+    ok((await page.textContent(".acct-amt")) === `$${bal().toFixed(3)}` && card.includes(`Spent $${(5 - bal()).toFixed(3)}`) && card.includes(calls === 1 ? "1 call" : `${calls} calls`) && !/\b1 calls\b/.test(card), `the balance card is drawn again after a run, to a fraction of a cent (${card.slice(0, 120)})`);
     // The person's own value: in the run, in both lines to copy, with a shell-safe quote.
     const count = runs.length;
     await page.fill("#st-in-pages", "not a link"); await page.click('[data-run="pages"]');
@@ -316,7 +321,7 @@ try {
     ok(unnamed === 0, "every control and result has a name");
     await page.click('[data-choice="images"]'); await page.click('[data-run="images"]');
     await page.waitForSelector("#st-images img");
-    ok(await page.getAttribute("#st-images img", "alt") === "A lighthouse at sunrise, painted in watercolor" && /AI-generated/.test(await page.textContent("#st-images .st-out")), "a picture has its words and its AI mark");
+    ok(await page.getAttribute("#st-images img", "alt") === "A lighthouse at sunrise, painted in watercolor" && /AI-generated/.test((await page.textContent("#st-images .st-out")).replace(/\u2060/g, "")), "a picture has its words and its AI mark");
     if (SHOTS) { await page.click('[data-choice="pages"]'); await page.click('[data-run="pages"]'); await page.waitForSelector("#st-pages .st-out:not([hidden])"); await page.screenshot({ path: join(SHOTS, "account-after-run-1280-light.png") }); }
     await ctx.close();
   }

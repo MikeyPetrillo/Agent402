@@ -38,7 +38,9 @@
     return "Balance bought " + mine + (twin ? " (" + id.slice(-4) + ")" : "");
   }
   function usd(n) { return "$" + Number(n || 0).toFixed(2); }
-  function usdFine(n) { var v = Number(n || 0); return "$" + (v !== 0 && Math.abs(v) < 0.01 ? v.toFixed(4) : v.toFixed(2)); }
+  // Cents, and the fractions of a cent a balance holds (up to four places): $4.998, never $5.00.
+  function usdFine(n) { var v = Number(n || 0); return "$" + v.toFixed(4).replace(/(\.\d\d\d*?)0+$/, "$1"); }
+  function callsText(n) { n = Number(n) || 0; return n + (n === 1 ? " call" : " calls"); }
   function post(path, body) {
     return fetch(API + path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { j._status = r.status; return j; }); });
@@ -180,7 +182,7 @@
     if (b.callsLeft && b.callsLeft.text) card.appendChild(h("p", { class: "acct-calls", text: b.callsLeft.text + "." }));
     card.appendChild(h("div", { class: "acct-meta" }, [
       h("span", { text: "Key id " + b.keyId }), b.use === "personal" ? h("span", { text: "Personal use" }) : null, h("span", { text: b.starter === true ? "Given " + usd(b.starterUsd) + " (promotional)" : "Loaded " + usd(b.loadedUsd) }), h("span", { text: "Spent " + usdFine(b.spentUsd) }),
-      b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: (b.calls || 0) + " calls" }),
+      b.heldUsd > 0 ? h("span", { text: "Held " + usdFine(b.heldUsd) }) : null, h("span", { text: callsText(b.calls) }),
     ]));
     var actions = h("div", { class: "acct-row" });
     if (open && b.starter === true) actions.appendChild(h("p", { text: "A starter balance cannot be topped up. Buy credits below as a balance of their own." }));
@@ -357,9 +359,16 @@
     var apps = h("div");
     var on = s.continuePack ? null : startOn(allBalances);
     if (on) {
-      var sec = window.a402CreditsStart.mount(root, { keyId: on.keyId, open: on.open, onRun: function (j) {
-        var amt = root.querySelector('[data-key="' + on.keyId + '"] .acct-amt');
-        if (amt && j.balanceUsd != null) amt.textContent = usdFine(j.balanceUsd);
+      // After a run the balance's card is drawn again from the server: amount, spent, calls and history.
+      var sec = window.a402CreditsStart.mount(root, { keyId: on.keyId, open: on.open, onRun: function () {
+        fetch(API + "/session.json", { credentials: "same-origin" }).then(function (r) { return r.status === 200 ? r.json() : null; }).then(function (t) {
+          var b = t && (t.balances || []).filter(function (x) { return x.keyId === on.keyId; })[0];
+          var old = root.querySelector('.acct-card[data-key="' + on.keyId + '"]');
+          if (!b || !old) return;
+          allBalances = t.balances;
+          old.replaceWith(balanceCard(b, t.packs || [], t.lowNoticeUsd));
+          bind(root);
+        }).catch(function () {});
       } });
       if (sec && on.many) sec.insertBefore(h("p", { text: "Runs are paid from: " + on.name + "." }), sec.querySelector(".st-choices"));
     }
