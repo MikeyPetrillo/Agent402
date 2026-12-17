@@ -54,7 +54,15 @@ const base = `http://127.0.0.1:${srv.address().port}`;
 // The one field that moves with the clock (a stale snapshot's next refresh is
 // read from now) is set aside; every other byte is compared.
 const publicRead = async () => (await (await fetch(`${base}/api/revenue`)).text()).replace(/"nextRefreshAt":"[^"]*"/, '"nextRefreshAt":"-"');
-const publicBefore = await publicRead();
+// The first answer can come before the boot's own reads land: the baseline is
+// the first one that two reads a moment apart agree on.
+let publicBefore = await publicRead();
+for (let i = 0; i < 20; i++) {
+  await new Promise((r) => setTimeout(r, 250));
+  const again = await publicRead();
+  if (again === publicBefore) break;
+  publicBefore = again;
+}
 const summaryBefore = JSON.stringify(salesSummary({ days: 30 }));
 
 // --- the record ---
