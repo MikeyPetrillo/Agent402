@@ -1054,6 +1054,13 @@ export const cardInValue = (value) => cardSpans(foldedWithPlaces(value).text).le
 export function maskPost(values, { names = [] } = {}) {
   const cuedName = values.map((_, i) => SSN_CONTEXT_RE.test(nameWords(names[i] || "").join(" ")));
   let fs = values.map((v) => foldedWithPlaces(v));
+  // A key's parts are read across fields before any field is read alone: the
+  // digits inside one hex half can pass the card check, and once they are
+  // masked the half is no part of a key and the other half would be kept.
+  for (const [i, spans] of postSpans(fs.map((f) => f.text))) {
+    const keys = spans.filter((s) => s[2] === "private_key");
+    if (keys.length) fs[i] = maskFolded(fs[i], keys);
+  }
   let dirty = fs.map(() => true);
   const bound = values.length + 2;
   for (let pass = 0; ; pass++) {

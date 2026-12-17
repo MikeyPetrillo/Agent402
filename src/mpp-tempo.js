@@ -3040,7 +3040,7 @@ export function createTempoGate({ validate = validateTempoCredential, broadcast 
         // with next() would be wrong (headers may be committed) and would
         // leave the response hanging with the sale unrecorded; end it loudly
         // instead so the charged-failure detection can see a finished response.
-        console.error(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: replay of the buffered response threw after settlement (${req.method} ${req.path} tx=${b.receipt?.reference || "?"}): ${String(err?.message || err).slice(0, 300)}`);
+        console.error(`[mpp-tempo] CHARGED-BUT-NOT-SERVED: replay of the buffered response threw after settlement (${req.method} ${req.path} tx=${out.transaction || "?"}): ${String(err?.message || err).slice(0, 300)}`);
         try { if (!res.writableEnded) { if (!res.headersSent) res.status(500); res.end(); } } catch { /* nothing left to do */ }
       }
     }).catch((err) => {

@@ -272,12 +272,15 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
       ["12 seed words in four fields, a name and a message between", { a: words.slice(0, 3).join(" "), name: "Jane Roe", b: words.slice(3, 6).join(" "), note: "hello there, see you", c: words.slice(6, 9).join(" "), d: words.slice(9).join(" ") }],
       ["a hex key in two halves, a name between", { k1: k.slice(0, 32), holder: "Jane", k2: k.slice(32) }],
       ["a hex key in four quarters with 0x, a message between", { k1: "0x" + k.slice(0, 16), note: "thanks!", k2: k.slice(16, 32), k3: k.slice(32, 48), k4: k.slice(48) }],
+      // Fixed keys whose digits hold a number that passes the card check (one key in some 600).
+      ["a hex key whose first half holds a card-shaped run, a name between", { k1: "b51188706371185a9d50db66e37899b1", holder: "Jane", k2: "000afeb58f6524e508e676acc60eda45" }],
+      ["a hex key in quarters, one of them mostly a card-shaped run", { k1: "0x233049f81ef929e1", note: "thanks!", k2: "2965429555511e7a", k3: "d0542a7e99d8a989", k4: "48a9397581f3779f" }],
       ["a base58 key in two halves, a message between", { left: s58.slice(0, 40), note: "see attached please", right: s58.slice(40) }],
       ["an SSN 3-2-4 in three fields, a name between", { a: "123", holder: "Jane", b: "45", c: "6789" }],
     ];
     const betweenParts = [
       ["recovery_phrase", words.map((_, i) => `word${i + 1}`)], ["recovery_phrase", ["part1", "part2"]], ["recovery_phrase", ["a", "b", "c", "d"]],
-      ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["left", "right"]], ["ssn", ["a", "b", "c"]],
+      ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["left", "right"]], ["ssn", ["a", "b", "c"]],
     ];
     const hidden = between.filter(([, body], i) => post(body) !== null || !partsMasked(body, ...betweenParts[i]));
     ok(hidden.length === 0, `parts with an ordinary field between them are masked and the post delivered with that field as sent (${between.length}; not masked: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
