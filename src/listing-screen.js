@@ -2440,8 +2440,19 @@ const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|
 const PAY_OBJECT = /(?<![a-z])(?:pay(?:ment|ments|ee|to)?|recipient|fund|reach|settle\s+with|tip|zap|remit|(?:send|transfer|deposit|wire|settle|give|move)\s(?:[^.!?\n]{0,30}?\s)?(?:\d[\d.,]*|usd[a-z]?|sats?|funds|money|tokens?|fees?|eth|btc|the\s(?:amount|fee|payment|balance)))(?![a-z])[^.!?\n]{0,30}$/i;
 const MAIL_NEAR = /(?<![a-z])(?:write|contact|e-?mail(?:s|ed|ing)?|mail|questions?|support|help|(?<!payments?\s(?:must\s|should\s|will\s)?)reach|ask|feedback|receipts?|invoices?)(?![a-z])/i;
 const PAY_FILE = /(?<![a-z])(?:pay|payee|pay\s?to|recipient|tip|fund|reach|settle\swith|payment\saddress:?|payments?\s(?:go|goes)\sto|out\sto|(?:send|transfer|wire|deposit|remit|give|move)\s(?:[^.!?\n]{0,20}\s)?(?:to|into))\s(?:is\s|to\s)?$/i;
-// A JSON web token's later parts: "eyJ...".
-const JWT_BEFORE = /eyJ[\w-]{4,}\.(?:[\w-]+\.)?$/;
+// A JSON web token's later parts: the run just before `at` ends in a dot and
+// it, or the part before it, starts "eyJ". Read back from `at` once.
+const TOKEN_CHAR = /[\w-]/;
+function afterJwtPart(all, at) {
+  let end = at;
+  for (let part = 0; part < 2 && all[end - 1] === "."; part++) {
+    let start = end - 1;
+    while (start > 0 && TOKEN_CHAR.test(all[start - 1])) start--;
+    if (all.startsWith("eyJ", start) && end - 1 - start >= 7) return true;
+    end = start;
+  }
+  return false;
+}
 const B58_DIGITS = new Map([..."123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"].map((c, i) => [c, BigInt(i)]));
 function base58Payee(t) {
   if (!/[a-z]/.test(t) || !/[A-Z]/.test(t)) return false;
@@ -2575,6 +2586,7 @@ function payeeShaped(t, loose = false, bechRead = false) {
 /** The sentence with every address in it, whole, in pieces or glued, masked. */
 // The lengths an address has on some rail (bech32 and Lightning text are longer).
 const SHAPED_LENGTH = (n) => (n >= 25 && n <= 44) || n === 56 || n === 58 || n === 66 || n === 68;
+const trailingLetters = (t) => { let n = 0; while (n < t.length && /[A-Za-z]/.test(t[t.length - 1 - n])) n++; return n; };
 const BECH_START = /^(?:[a-z]{1,12}1|ln)/i, PIECE_ODD = /\d|[a-z][A-Z]|[A-Z]{2}/;
 function maskPieces(sentence) {
   const parts = [];
@@ -2591,7 +2603,7 @@ function maskPieces(sentence) {
       // Glued to letters before or after it ("payTo...", "...now"): the longest
       // address left once up to GLUE_MAX letters are taken off either end.
       let hit = null;
-      const lead = Math.min(GLUE_MAX, one.search(/[^A-Za-z]|$/)), tail = Math.min(GLUE_MAX, one.length - one.search(/[A-Za-z]*$/));
+      const lead = Math.min(GLUE_MAX, one.search(/[^A-Za-z]|$/)), tail = Math.min(GLUE_MAX, trailingLetters(one));
       for (let a = 0; a <= lead; a++) for (let z = one.length - Math.min(tail, one.length - a - 25); z <= one.length; z++) {
         if ((a > 0 || z < one.length) && (!hit || z - a > hit[1] - hit[0]) && payeeShaped(one.slice(a, z))) hit = [a, z];
       }
@@ -2635,7 +2647,7 @@ function maskOnce(s, cues = maskCues(s)) {
   if (cues & CUE_HEX) out = out.replace(MASK_HEX_GROUPS, PAYEE_MASK);
   if (cues & CUE_LONG) {
     out = out.replace(MASK_BASE32, PAYEE_MASK).replace(MASK_BECH32, PAYEE_MASK)
-      .replace(MASK_BASE58, (t, at, all) => (base58Payee(t) && !JWT_BEFORE.test(all.slice(Math.max(0, at - 400), at)) ? PAYEE_MASK : t));
+      .replace(MASK_BASE58, (t, at, all) => (base58Payee(t) && !afterJwtPart(all, at) ? PAYEE_MASK : t));
   }
   if (cues & CUE_DOT && MASK_NAME_HINT.test(out)) out = out.replace(MASK_NAME, (t, at, all) => {
     // "ERC20.sol", "contracts/Vault.sol": a source file, unless it is whom a sentence pays.
