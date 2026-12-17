@@ -343,7 +343,10 @@ try {
     await jsonWork("result", { result: {}, cap: 10 }); // the thread is up before the timing
     const video = { httpStatus: 200, headers: {}, body: { data: [{ b64_json: "A".repeat(60 * 1024 * 1024) }] } };
     const v = await L.create({ slug: "v1-videos" });
-    const maxMs = bound(30, 2).ms;
+    // What is left on the loop is the copy of 60 MB to the thread, which a slow
+    // host's page faults stretch (50 ms beside a 23 ms baseline on CI); writing
+    // it in place is 70 to 84 ms beside a 20 ms one, still over three times it.
+    const maxMs = bound(30, 3).ms;
     const jobs0 = jsonWorkState().done;
     const g = gapMeter(2, { lessCollector: true });
     await new Promise((r) => setTimeout(r, 5));

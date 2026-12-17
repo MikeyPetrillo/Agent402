@@ -113,7 +113,7 @@ export const PDF_SUMMARIZE_TOOLS = [
     category: "web",
     price: "$0.030",
     description:
-      "Fetch a PDF from a URL, extract its text, and return a concise AI-generated summary. Input is cut at about 28,000 characters, and `truncatedInput` says when. The model is told to add nothing beyond the document and can still make mistakes. Body: {\"url\":\"https://…/file.pdf\",\"maxWords\":200?}. Uses the same OpenAI-compatible gateway as /v1/chat/completions internally; the model that actually served is disclosed in the response.",
+      "Fetch a PDF from a URL, extract its text (about the first 28,000 characters), and return a concise AI-generated summary; the model is told to add nothing beyond the document and can still make mistakes. Body: {\"url\":\"https://…/file.pdf\",\"maxWords\":200?}. Uses the same gateway as /v1/chat/completions; the model that served is disclosed in the response, and `truncatedInput` marks a cut.",
     tags: ["pdf", "summarize", "summary", "documents", "ai", "text-extraction"],
     discovery: {
       bodyType: "json",
