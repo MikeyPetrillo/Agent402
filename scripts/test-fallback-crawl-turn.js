@@ -17,7 +17,7 @@
 // rows whose usage counts are zero, among 2,400 single-row sellers with
 // counts. Offline: every fetch is a stub that answers on a later turn.
 import "./lib/offline-stores.js";
-import { readFileSync } from "node:fs"; // per-process and file backends whatever the caller exports (see the file)
+import { indexSource } from "./lib/server-source.js";
 import "./lib/loopback-only-preload.js"; // nothing here reaches a real host
 import assert from "node:assert/strict";
 import v8 from "node:v8";
@@ -245,7 +245,7 @@ ok(r.worst < LIMIT.ms, `a ${ROWS}-row registry fallback crawl holds the loop und
   const bare = idx._underCapStepsForTest(rows, ORIGIN), held = idx._underCapStepsForTest(rows, ORIGIN, prev);
   ok(bare.kept.length === 1024 && bare.steps >= 16, `1,024 rows pass in ${bare.steps} steps, four or more for each 256`);
   ok(held.kept.length === 1024 && held.steps >= bare.steps + 4 && held.kept.every((t) => t.price === "$0.01"), `and 1,024 remembered rows are read in steps of their own (${held.steps})`);
-  ok(/slice\(d\) \{ stretch\(d\); noteTurn\("crawl-fallback under-cap"/.test(readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8")), "each slice is named in the lag line");
+  ok(/slice\(d\) \{ stretch\(d\); noteTurn\("crawl-fallback under-cap"/.test(indexSource()), "each slice is named in the lag line");
 }
 console.log = realLog;
 console.log(`\n${n} checks passed`);
