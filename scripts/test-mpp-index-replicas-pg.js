@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { requireTestPg } from "./lib/test-pg.js";
+import { waitUntil } from "./lib/wait-until.js";
 const { url: pgUrl } = requireTestPg({ label: "test-mpp-index-replicas-pg" });
 
 // The suite talks to Postgres through a link that adds 25 ms each way (a slow
@@ -69,8 +70,7 @@ try {
   await A.loadSubmittedSeeds(); await B.loadSubmittedSeeds();
   // Registration waits for the removal list, as on the x402 side.
   const xi = await import("../src/x402-index.js");
-  for (let i = 0; i < 100 && !xi.removalsKnown(); i++) await new Promise((r) => setTimeout(r, 50));
-  ok(xi.removalsKnown(), "the removal list is read from the database");
+  ok(await waitUntil(() => xi.removalsKnown(), { stepMs: 50 }), "the removal list is read from the database");
 
   // ---- a registration on A reaches B -----------------------------------------
   const X = "https://seller-x.example", Y = "https://seller-y.example";
