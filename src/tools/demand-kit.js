@@ -27,17 +27,21 @@ export const PDF_RUNNING_HEADER = /(?:^|\s)Page\s+\d+(?:\s+of\s+\d+)?$/i;
 const JOINING_WORD = /\b(?:a|an|the|of|to|and|or|for|in|on|as|by|with|at|from|that|is|are|be)$/i;
 export function textToMarkdown(text) {
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
-  // A "Page N" line is a running header only when the same words recur with
-  // another page number; a single "Continued on Page 4" is the author's text.
+  // A "Page N" line is a running header only when the same words recur across
+  // the document and, where the text layer marks its pages ("-- k of n --",
+  // which closes page k), N is the page the line sits on. "Continued on Page
+  // 4" and "Continued on Page 7" are the author's text: they name other pages.
+  const headerKey = (line) => line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
+  const headerPage = (line) => Number((line.match(/Page\s+(\d+)(?:\s+of\s+\d+)?$/i) || [])[1]);
+  const marked = lines.some((raw) => PDF_PAGE_MARKER.test(raw.trim()));
   const headerSeen = new Map();
   for (const raw of lines) {
     const line = raw.trim();
-    if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) {
-      const key = line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
-      headerSeen.set(key, (headerSeen.get(key) || 0) + 1);
-    }
+    if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) headerSeen.set(headerKey(line), (headerSeen.get(headerKey(line)) || 0) + 1);
   }
-  const isRunningHeader = (line) => line.length <= 80 && PDF_RUNNING_HEADER.test(line) && (headerSeen.get(line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase()) || 0) >= 2;
+  let page = 1;
+  const isRunningHeader = (line) => line.length <= 80 && PDF_RUNNING_HEADER.test(line)
+    && (headerSeen.get(headerKey(line)) || 0) >= 2 && (!marked || headerPage(line) === page);
   const out = [];
   let para = [];
   const flush = () => {
@@ -56,7 +60,8 @@ export function textToMarkdown(text) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) { flush(); continue; }
-    if (PDF_PAGE_MARKER.test(line) || isRunningHeader(line)) { flush(); continue; }
+    if (PDF_PAGE_MARKER.test(line)) { flush(); page++; continue; }
+    if (isRunningHeader(line)) { flush(); continue; }
     if (/^[•◦▪‣·*]\s*/.test(line)) { flush(); out.push("- " + line.replace(/^[•◦▪‣·*]\s*/, "")); continue; }
     if (isHeading(line) && para.length === 0) { out.push("## " + line); continue; }
     para.push(line);

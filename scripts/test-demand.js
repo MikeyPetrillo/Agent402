@@ -18,14 +18,17 @@ console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullet
 // (the shapes of a tax form's text layer): none becomes a heading.
 {
   const form = textToMarkdown(
-    "Form W-9 (Rev. 3-2024) \tPage 3\n1040 on line 1. Enter your business, trade, or DBA\nname on line 2.\n\n2553 electing to be taxed as a\ncorporation.\n\n-- 3 of 6 --\n\nLine 3b\nCheck the box.\n\n-- 4 of 6 --\nForm W-9 (Rev. 3-2024) \tPage 4\nSign here."
+    "Request for Taxpayer\n\n-- 1 of 6 --\nForm W-9 (Rev. 3-2024) \tPage 2\n1040 on line 1. Enter your business, trade, or DBA\nname on line 2.\n\n2553 electing to be taxed as a\ncorporation.\n\n-- 2 of 6 --\nForm W-9 (Rev. 3-2024) \tPage 3\n\nLine 3b\nCheck the box.\n\n-- 3 of 6 --"
   );
-  const heads = form.match(/^## .*/gm) || [];
+  const heads = (form.match(/^## .*/gm) || []).filter((h) => h !== "## Request for Taxpayer");
   if (heads.join("|") !== "## Line 3b") fail(`only "Line 3b" is a heading here, got ${JSON.stringify(heads)}:\n${form}`);
   if (/-- \d+ of \d+ --/.test(form)) fail(`page markers leaked:\n${form}`);
-  if (/Page [34]/.test(form)) fail(`running page header leaked:\n${form}`);
+  if (/Page [23]/.test(form)) fail(`running page header leaked:\n${form}`);
   // A "Page N" line that appears once is the author's text, not a running header.
   if (!textToMarkdown("See the notes.\nContinued on Page 4\nMore text.").includes("Continued on Page 4")) fail("a one-off \"Continued on Page 4\" line was dropped");
+  // Lines that repeat but name other pages than their own are the author's text.
+  const cont = textToMarkdown("Intro.\nContinued on Page 4\n-- 1 of 3 --\nMore.\nContinued on Page 7\n-- 2 of 3 --\nEnd.");
+  if (!cont.includes("Continued on Page 4") || !cont.includes("Continued on Page 7")) fail(`repeated "Continued on Page N" lines on other pages were dropped:\n${cont}`);
   if (!form.includes("1040 on line 1. Enter your business, trade, or DBA name on line 2.")) fail(`numbered prose not kept as a paragraph:\n${form}`);
   if (!form.includes("2553 electing to be taxed as a corporation.")) fail(`fragment not joined to its sentence:\n${form}`);
   if (!textToMarkdown("12 Results\nThe data.").includes("## 12 Results")) fail("a short numbered section with a capitalized title is still a heading");
