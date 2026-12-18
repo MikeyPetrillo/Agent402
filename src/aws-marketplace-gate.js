@@ -57,7 +57,8 @@ import { namesOwnHost } from "./referral-gate.js";
 import { withoutChargeSentences } from "./not-charged.js";
 import { faultAnswerText } from "./tools/redact.js";
 import { resaleBarredReason, resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
+import { secretEqual } from "./secret-equal.js";
 import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
@@ -231,7 +232,7 @@ export function isAwsOwnBuyRequest(keyDigest, req) {
   if (!Buffer.isBuffer(keyDigest) || keyDigest.length !== 32) return false;
   takeAwsOwnBuyHeader(req);
   const got = ownBuyHeld.get(req);
-  return Buffer.isBuffer(got) && got.length === keyDigest.length && timingSafeEqual(got, keyDigest);
+  return Buffer.isBuffer(got) && secretEqual(got, keyDigest);
 }
 
 // An input field that names a URL for the tool to read: a name ending in url or

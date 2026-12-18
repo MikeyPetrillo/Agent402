@@ -598,7 +598,7 @@ await new Promise((r) => srv.close(r));
   ok(!("x-agent402-own-buy" in fake.headers) && fake.rawHeaders.join(",") === "Host,h" && !JSON.stringify(fake).includes(KEY), "the header leaves req.headers and req.rawHeaders, and nothing on the request holds it");
   ok(isAwsOwnBuyRequest(dig, fake) && !isAwsOwnBuyRequest(null, fake) && !isAwsOwnBuyRequest(dig, { headers: {} }) && !isAwsOwnBuyRequest(dig, { headers: { "x-agent402-own-buy": KEY.slice(0, -1) + "X" } }), "the match is the digest of the value sent, only with the key on");
   const gateSrc = readFileSync(new URL("../src/aws-marketplace-gate.js", import.meta.url), "utf8");
-  ok(/timingSafeEqual\(got, keyDigest\)/.test(gateSrc), "the digests are compared with crypto.timingSafeEqual");
+  ok(/secretEqual\(got, keyDigest\)/.test(gateSrc) && !/timingSafeEqual/.test(gateSrc), "the digests are compared through secretEqual (src/secret-equal.js)");
   const srvSrc = serverSource();
   const ukAt = srvSrc.indexOf("app.use(upstreamKeyIntake());"), obAt = srvSrc.indexOf("app.use(awsOwnBuyIntake());");
   ok(ukAt > 0 && obAt > ukAt && obAt - ukAt < 400, "the server takes the header off every request first, next to the upstream key intake");
