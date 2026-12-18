@@ -7,6 +7,12 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.3 - 2026-12-18
+
+### 2026-12-18 (Research tool prices)
+Tools:
+- `demand-radar` and `bestsellers` cost $0.05 a call, up from $0.005.
+
 ## v2.29.2 - 2026-12-17
 
 ### 2026-12-17 (Dotted names and model tags)

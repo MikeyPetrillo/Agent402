@@ -103,6 +103,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-18",
+    title: "Research tool prices",
+    items: [
+      "Tools: `demand-radar` and `bestsellers` cost $0.05 a call, up from $0.005.",
+    ],
+  },
+  {
     date: "2026-12-17",
     title: "Dotted names and model tags",
     items: [
