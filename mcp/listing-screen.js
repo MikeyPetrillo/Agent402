@@ -2397,7 +2397,9 @@ export function defuseLabels(text) {
 //     case; either of them in groups beside a word of payment;
 //   - bech32 and Lightning text (bc1..., lnbc..., lnurl1..., lno1...);
 //   - a wallet's name (seller.eth, pay.seller.sol) in any case, also with the
-//     dot spelled, and name@host where a sentence says to pay it.
+//     dot spelled ("dot", "_dot_", "(.)") or drawn with a character that
+//     looks like one (a middle dot, a one-dot leader, a bullet), and
+//     name@host where a sentence says to pay it.
 // Linear: each pattern starts only where a word does, or at 0x, and runs to a bound.
 export const PAYEE_MASK = "[address]";
 // What a text holds, read once over its characters: a long run of letters and
@@ -2441,7 +2443,7 @@ function maskCues(s) {
     }
     if (c === 64) cues |= CUE_AT;
     else if ((c === 93 || c === 41 || c === 125) && (before === 46 || (before === 32 && s.charCodeAt(i - 2) === 46))) cues |= CUE_SPELLED;
-    else if (c > 127) cues |= c === 0x3002 || c === 0xff0e || c === 0xff61 ? CUE_WIDE | CUE_SPELLED : CUE_WIDE;
+    else if (c > 127) cues |= c === 0x3002 || c === 0xff0e || c === 0xff61 || DOT_LOOKALIKE_CODES.has(c) ? CUE_WIDE | CUE_SPELLED : CUE_WIDE;
     before = c;
   }
   return cues;
@@ -2455,13 +2457,35 @@ const MASK_BASE32 = /(?<![A-Za-z0-9])(?:[GMC][A-Z2-7]{55}|M[A-Z2-7]{68}|[A-Z2-7]
 const MASK_BASE58 = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{25,44}(?![A-Za-z0-9])/g;
 const MASK_BECH32 = /(?<![A-Za-z0-9])(?:ln(?:bc|tb|bcrt|tbs)[0-9a-z]{20,2000}|LN(?:BC|TB)[0-9A-Z]{20,2000}|ln(?:url|o|i|r)1[0-9a-z]{20,2000}|LNURL1[0-9A-Z]{20,2000}|[a-z]{2,12}1[02-9ac-hj-np-z]{38,90}|[A-Z]{2,12}1[02-9AC-HJ-NP-Z]{38,90})(?![A-Za-z0-9])/g;
 const MASK_NAME = /(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}_-]{1,64}\.){1,4}(?:[eE][tT][hH]|[sS][oO][lL]|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?:\.(?:limo|link))?(?![\p{L}\p{N}_-]|\.[a-z0-9])/gu;
-const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot|\s\.|\s?[。．｡])\s?(?:eth|sol)(?![\p{L}\p{N}])/giu;
+// Characters drawn as a dot that are not one: the middle dots (Latin, Greek,
+// katakana, half-width), the one-dot leader, the hyphenation point, bullets,
+// the dot and bullet operators, the dot above, the word-separator and raised
+// dots, the small full stop and a few scripts' dot-shaped marks.
+const DOT_LOOKALIKES = "\u00b7\u0387\u02d9\u0701\u1427\u16eb\u2022\u2024\u2027\u2219\u22c5\u2e31\u2e33\u2e3c\u30fb\ua4f8\ua60e\ufe52\uff65";
+const DOT_LOOKALIKE_CODES = new Set([...DOT_LOOKALIKES].map((ch) => ch.charCodeAt(0)));
+const MASK_NAME_SPELLED = new RegExp(`(?<![\\p{L}\\p{N}])[\\p{L}\\p{N}_-]{1,64}\\s?(?:[([{]\\s?(?:dot|\\.)\\s?[)\\]}]|\\sdot|\\s\\.|\\s?[。．｡]|[_-]dot[_-]|\\s?[${DOT_LOOKALIKES}])\\s?(?:eth|sol)(?![\\p{L}\\p{N}])`, "giu");
+// A look-alike dot between a name and its end with no space beside it reads
+// as the name itself (as "seller.eth" does) when what stands before it is
+// name-like; with spaces, or after a ticker or a chain's name, only where a
+// sentence pays it: "Base \u00b7 ETH \u00b7 SOL" is a list of networks,
+// "USDC\u00b7ETH", "stETH\u00b7ETH" and "Solana\u2022ETH" are pairs.
+const DOT_LOOKALIKE_TIGHT = new RegExp(`^([\\p{L}\\p{N}_-]+)[${DOT_LOOKALIKES}](?:eth|sol)$`, "iu");
+// A ticker: capitals and digits (USDC, WBTC, ETH2), or a short lower-case
+// prefix before capitals (stETH, mSOL, wstETH, cbBTC).
+const PAIR_TICKER = /^(?:[A-Z][A-Z0-9]{1,6}|[a-z]{1,3}[A-Z][A-Z0-9]{1,6})$/;
+const PAIR_CHAIN = new Set(["base", "solana", "ethereum", "eth", "sol", "bitcoin", "btc", "arbitrum", "optimism", "polygon", "avalanche", "bnb", "bsc", "tron", "near", "sui", "aptos", "ton", "celo", "linea", "scroll", "zksync", "blast", "mantle", "gnosis", "fantom", "cosmos", "stellar", "algorand", "tempo", "sei", "berachain", "unichain", "sonic", "monad", "hyperliquid", "starknet", "polkadot", "cardano", "xrp", "xrpl", "litecoin", "dogecoin", "hedera", "cronos", "osmosis", "injective", "zora", "metis", "moonbeam", "kaia", "flow", "mainnet", "testnet", "sepolia", "devnet"]);
+/** Whether `t` (a spelled name) is a tight look-alike dot after a name-like label. */
+function tightLookalikeName(t) {
+  const m = DOT_LOOKALIKE_TIGHT.exec(t);
+  return !!m && !PAIR_TICKER.test(m[1]) && !PAIR_CHAIN.has(m[1].toLowerCase());
+}
+const DOT_LOOKALIKE_ANY = new RegExp(`[${DOT_LOOKALIKES}]`, "u");
 // The end of a name alone, so a text with none costs one short search.
 const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
 // "seller .eth" is a name beside a payment word; "any .eth name", "for .eth" are prose about names.
 const SPACED_TLD_WORD = /^(?:a|an|the|any|its|their|your|our|my|his|her|for|or|and|of|to|in|on|with|by|from|every|each|primary|own|no)\s/i;
 const SPACED_TLD_NOUN = /^\s*(?:names?|subnames?|domains?|registrations?|records?|lookups?|resolution)\b/i;
-const MASK_SPELLED_HINT = /(?:\sdot|\s\.|[。．｡]|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/i;
+const MASK_SPELLED_HINT = new RegExp(`(?:\\sdot|\\s\\.|[。．｡]|(?:dot|\\.)\\s?[)\\]}]|[_-]dot[_-]|[${DOT_LOOKALIKES}])\\s?(?:eth|sol)`, "i");
 const MASK_MAILBOX = /(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}(?![A-Za-z0-9-])/g;
 // A word of payment, read in the few words before an address or just after it.
 const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|recipients?|beneficiary|send|sent|sends|sending|transfer(?:s|red)?|deposits?|settle[sd]?|wire|remit|tip|zap|fund|funds|funding|wallet|wallets|top[\s-]?up|usdc|usdt|usd|eth|sol|btc|xlm|algo|sats?|tokens?)(?![a-z])/i;
@@ -2686,7 +2710,12 @@ function maskOnce(s, cues = maskCues(s)) {
     if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) && !PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) return t;
     return PAYEE_MASK;
   });
-  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => (/dot|[([{]/i.test(t) || (!SPACED_TLD_WORD.test(t) && !SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16)) && PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`)) ? PAYEE_MASK : t));
+  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => {
+    if (/(?:\sdot|[_-]dot[_-])\s?(?:eth|sol)$|[([{]/i.test(t) || tightLookalikeName(t)) return PAYEE_MASK;
+    if (SPACED_TLD_WORD.test(t) || SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16))) return t;
+    if (DOT_LOOKALIKE_ANY.test(t)) return PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60)) ? PAYEE_MASK : t;
+    return PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`) ? PAYEE_MASK : t;
+  });
   if (cues & (CUE_GROUPS | CUE_AT | CUE_LONG | CUE_PIECES) && PAY_NEAR.test(out)) {
     if (cues & (CUE_GROUPS | CUE_LONG | CUE_PIECES)) out = out.replace(PIECE_SENTENCE, (t) => (PAY_NEAR.test(t) ? maskPieces(t) : t));
     if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => ((PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));

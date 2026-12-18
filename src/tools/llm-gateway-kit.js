@@ -1428,9 +1428,12 @@ const ROUTING_SHORTCUT_TAGS = new Set(["nitro", "floor", "exacto", "free"]);
  *  variant's, so it never prices the variant: the id reads as unknown and no
  *  tier admits it (tierAllows) until the table carries a row of its own. */
 function variantOnOtherModelRow(id, rowPrefix) {
-  const colon = id.indexOf(":");
-  if (colon < 0 || ROUTING_SHORTCUT_TAGS.has(id.slice(colon + 1))) return false;
-  return !rowPrefix.endsWith("/") && rowPrefix.length < colon;
+  // The tags as refuseCostVariants reads them: a full-width or escaped colon
+  // separates as ":" does, ":\uff4e\uff49\uff54\uff52\uff4f" and ":nitro," are the shortcut,
+  // ":nitro,tee" is a variant like ":nitro:tee".
+  const { base, tags } = modelVariantTags(id);
+  if (!tags.length || ROUTING_SHORTCUT_TAGS.has(tags.join(":"))) return false;
+  return !rowPrefix.endsWith("/") && rowPrefix.length < base.length;
 }
 function variantOutOfRow(id) {
   const best = longestCostRow(id);
@@ -2414,12 +2417,35 @@ const PASSTHROUGH = [
  *  this and accepted "<model>:online" on nano (security review 2026-08-19). */
 export function refuseCostVariants(model) {
   // Every tag counts, not just the first: ":nitro:online" and "::online"
-  // carry the search fee as surely as ":online" does.
-  const tags = String(model || "").includes(":") ? String(model).slice(String(model).indexOf(":") + 1).toLowerCase().split(":").map((t) => t.trim()) : [];
+  // carry the search fee as surely as ":online" does. The tags are read as
+  // modelVariantTags normalizes them, so ":onl\u200bine", "\uff1aonline",
+  // "%3Aonline" and ":nitro,online" are refused like ":online".
+  const { base, tags } = modelVariantTags(model);
   const variant = tags.includes("online") ? "online" : tags.includes("batch") ? "batch" : tags.join(":");
-  if (variant === "online") throw bad(`Model variant ":online" is not offered on this tier. Use "${String(model).slice(0, String(model).indexOf(":"))}" instead${routeHint(" (or POST /v1/grounded/chat/completions for grounded answers)")}.`);
+  if (variant === "online") throw bad(`Model variant ":online" is not offered on this tier. Use "${base}" instead${routeHint(" (or POST /v1/grounded/chat/completions for grounded answers)")}.`);
   if (/-contributor(?:$|:)/i.test(String(model || ""))) throw bad(`Model "${String(model)}" is not offered - "contributor" listings are priced for the provider's use of the request data, and a buyer's prompt is never routed there. Use "${String(model).replace(/-contributor/i, "")}" instead.`);
-  if (variant === "batch") throw bad(`Model variant ":batch" is not offered - batch ids are asynchronous (24h window) and not served on a synchronous path. Use "${String(model).slice(0, String(model).indexOf(":"))}" instead.`);
+  if (variant === "batch") throw bad(`Model variant ":batch" is not offered - batch ids are asynchronous (24h window) and not served on a synchronous path. Use "${base}" instead.`);
+}
+// A model id's variant tags as a reader of the id might take them: zero-width
+// and other format characters dropped, NFKC-folded (a full-width colon or
+// letters read as plain ones), percent-escapes decoded (twice at most, so
+// "%253A" is a colon too), and commas and spaces read as separators between
+// tags as colons are. `base` is the id before the first separating colon.
+const MODEL_ID_FORMAT_CHARS = /[\p{Cf}\u034f\u115f\u1160\u3164\uffa0]/gu;
+function foldModelId(s) {
+  return s.replace(MODEL_ID_FORMAT_CHARS, "").normalize("NFKC").replace(MODEL_ID_FORMAT_CHARS, "");
+}
+function percentDecodeOnce(s) {
+  if (!s.includes("%")) return s;
+  try { return decodeURIComponent(s); } catch { return s.replace(/%([0-9a-f]{2})/gi, (t, h) => (parseInt(h, 16) < 0x80 ? String.fromCharCode(parseInt(h, 16)) : t)); }
+}
+export function modelVariantTags(model) {
+  let id = foldModelId(String(model ?? ""));
+  for (let i = 0; i < 2 && id.includes("%"); i++) id = foldModelId(percentDecodeOnce(id));
+  const colon = id.indexOf(":");
+  if (colon < 0) return { base: id.trim(), tags: [] };
+  const tags = id.slice(colon + 1).toLowerCase().split(/[:,\s]+/).filter(Boolean);
+  return { base: id.slice(0, colon).trim(), tags };
 }
 /** Which routes currently sell a given server tool - used so a refusal on the
  *  budget tiers names where the tool DOES live instead of just saying no. */

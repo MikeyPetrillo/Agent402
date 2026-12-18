@@ -66,6 +66,7 @@ const {
   audioProbeState = () => ({ spawned: 0, running: 0, waiting: 0 }),
   AUDIO_PROBE_WORKERS_MAX = 2,
   __setAudioProbeDeadlineForTest = () => {},
+  __setAudioProbeSelfStopForTest = () => {},
 } = probeModule;
 // A turn that held the loop is read when the meter's timer next runs.
 const settled = () => new Promise((r) => setTimeout(r, 20));
@@ -134,8 +135,10 @@ const lim = bound(50, 5);
 }
 
 // 4. A probe past its deadline gives way: null, and the worker is ended.
-// An MP3 of 300,000 frames, which the parser scans one by one (hundreds of ms).
-const slowMp3 = () => { const frame = Buffer.alloc(72); frame[0] = 0xff; frame[1] = 0xe3; frame[2] = 0x18; frame[3] = 0xc4; return Buffer.concat(Array.from({ length: 300_000 }, () => frame)); };
+// An MP3 of 300,000 frames, each followed by one stray byte, which the parser
+// resyncs past frame by frame (hundreds of ms; back-to-back frames of one
+// bitrate are read in tens of ms since music-metadata 13).
+const slowMp3 = () => { const frame = Buffer.alloc(73); frame[0] = 0xff; frame[1] = 0xe3; frame[2] = 0x18; frame[3] = 0xc4; return Buffer.concat(Array.from({ length: 300_000 }, () => frame)); };
 __setAudioProbeDeadlineForTest(1);
 {
   const d = await probeDurationSeconds(slowMp3(), "audio.mp3");
@@ -194,22 +197,38 @@ __setAudioProbeDeadlineForTest(null);
   ok(Math.abs(d - 780) < 0.01 && worst < lim.ms, `a ${(big.length / 1048576).toFixed(0)} MB WAV probes to ${d} s without holding the loop (${worst.toFixed(1)} ms)`);
 }
 
-// 9. A parse still running at its deadline (an MP3 of 300,000 frames the
-//    parser scans one by one, hundreds of milliseconds) answers null near the
-//    deadline, its worker is terminated, and the next probe is answered by a
-//    fresh worker.
+// 9. A parse still running near its deadline (an MP3 of 300,000 frames the
+//    parser scans one by one, hundreds of milliseconds) stops itself: the
+//    worker aborts it (AbortSignal) a margin before the deadline and answers
+//    null, and is kept. The backstop, with that stop turned off: the parse
+//    still running at the deadline answers null there, its worker is
+//    terminated, and the next probe is answered by a fresh worker.
 {
   const slow = slowMp3();
   await probeDurationSeconds(wav(1, 1), "audio.wav");
-  const liveBefore = audioProbeState().live;
+  const liveBefore = audioProbeState().live, spawnedBefore = audioProbeState().spawned, parsedBefore = audioProbeState().parsed;
+  // 400 ms: the stop falls 100 ms before it (a quarter), room for a loaded runner's reply.
+  __setAudioProbeDeadlineForTest(400);
+  let t0 = performance.now();
+  let d = await probeDurationSeconds(slow, "audio.mp3");
+  let ms = performance.now() - t0;
+  const stopped = audioProbeState();
+  ok(d === null && ms < 400, `a parse past its stop time stops itself and answers null before the deadline (${ms.toFixed(0)} ms, got ${d})`);
+  ok(stopped.parsed === parsedBefore + 1 && stopped.live === liveBefore && stopped.spawned === spawnedBefore && stopped.running === 0, `its worker answered and is kept (${liveBefore} alive before, ${stopped.live} after, ${stopped.spawned - spawnedBefore} started)`);
+  const after = await probeDurationSeconds(wav(1, 3), "audio.wav");
+  ok(Math.abs(after - 3) < 0.01 && audioProbeState().spawned === spawnedBefore, `the kept worker answers the next probe (${after} s, no worker started)`);
+
+  __setAudioProbeSelfStopForTest(false);
   __setAudioProbeDeadlineForTest(150);
-  const t0 = performance.now();
-  const d = await probeDurationSeconds(slow, "audio.mp3");
-  const ms = performance.now() - t0;
+  const liveBefore2 = audioProbeState().live;
+  t0 = performance.now();
+  d = await probeDurationSeconds(slow, "audio.mp3");
+  ms = performance.now() - t0;
+  __setAudioProbeSelfStopForTest(true);
   __setAudioProbeDeadlineForTest(null);
-  ok(d === null && ms < 1_000, `a parse past its deadline answers null at the deadline (${ms.toFixed(0)} ms, got ${d})`);
+  ok(d === null && ms >= 140 && ms < 1_000, `backstop: a parse not stopped answers null at the deadline (${ms.toFixed(0)} ms, got ${d})`);
   const afterKill = audioProbeState();
-  ok(liveBefore >= 1 && afterKill.live === liveBefore - 1 && afterKill.running === 0, `its worker is terminated and leaves the pool (${liveBefore} alive before, ${afterKill.live} after)`);
+  ok(liveBefore2 >= 1 && afterKill.live === liveBefore2 - 1 && afterKill.running === 0, `backstop: its worker is terminated and leaves the pool (${liveBefore2} alive before, ${afterKill.live} after)`);
   // Two at once take every worker the pool holds, so one is a fresh start.
   const pair = await Promise.all([probeDurationSeconds(wav(1, 4), "audio.wav"), probeDurationSeconds(wav(1, 5), "audio.wav")]);
   const refilled = audioProbeState();
