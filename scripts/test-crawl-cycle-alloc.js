@@ -53,7 +53,17 @@ import { join } from "node:path";
 import { childJson } from "./lib/child-json.js";
 import { gcLineAllocated, markerLine } from "./lib/gc-trace.js";
 
-const CYCLE_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CYCLE_KB || 48);
+// The cycle's figure moves with the CPU it gets: the serve screens and
+// prewarm reads that run in the background turn budget (6 ms a turn) do more
+// of their work inside the phase on a loaded machine (an allocation profile
+// of a loaded run against an idle one: the extra is spread over
+// computeToolStatics, screenListingForServe and the listing readings, about
+// 2%). Measured on one machine, 45,806 rows: idle 45.4 to 47.7 KB a row (16
+// runs), four at once 47.9 to 49.5 KB (17 runs); the weekly sweep, three
+// suites at once on a CI runner, read 48.1 against the old bound of 48. 52 is
+// 2.5 KB over the highest loaded reading and still far under the figure
+// before the cuts this suite pins (they took a third off, about 23 KB a row).
+const CYCLE_KB_PER_ROW = Number(process.env.CRAWL_ALLOC_CYCLE_KB || 52);
 // The readers' phase counts the directory rebuild a stale read starts (it is
 // awaited inside the phase). This was a measurement change, not a looser
 // bound: the bound was 5.8 KB a row while that rebuild ran on past the phase's
