@@ -155,7 +155,7 @@ const ROUTES = {
   hashShare: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world", share: true }) },
   hashShareQ: { path: "/api/hash?share=1", method: "POST", body: JSON.stringify({ text: "hello world" }) },
   hashBad: { path: "/api/hash", method: "POST", body: JSON.stringify({ text: "hello world", algo: "nope" }) },
-  radar: { path: "/api/demand-radar?limit=1", method: "GET" },
+  radar: { path: "/api/x402-trending?limit=1", method: "GET" },
   audit: { path: "/api/x402-audit?url=http%3A%2F%2F127.0.0.1%2Fpaid", method: "GET" },
   base64: { path: "/api/base64", method: "POST", body: JSON.stringify({ text: "hi", mode: "encode" }) },
 };
@@ -213,9 +213,9 @@ try {
   // ---------------- Boot B: switch on ----------------
   Bt = await boot({
     FIRST_CALL_ALLOWANCE: "on",
-    FIRST_CALL_ALLOWANCE_SLUGS: "hash,demand-radar,x402-audit",
+    FIRST_CALL_ALLOWANCE_SLUGS: "hash,x402-trending,x402-audit",
     FIRST_CALL_ALLOWANCE_MAX_USD: "0.005", // x402-audit ($0.01) is over it
-    FIRST_CALL_ALLOWANCE_DAILY_USD: "0.01", // five grants of hash ($0.001) and one of demand-radar ($0.005)
+    FIRST_CALL_ALLOWANCE_DAILY_USD: "0.01", // five grants of hash ($0.001) and one of x402-trending ($0.005)
     FIRST_CALL_ALLOWANCE_IP_PER_DAY: "1",
     // No forgiveness ticket: a granted call's hang-up reaches the debt recorder.
     HANGUP_FORGIVE: "off",

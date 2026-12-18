@@ -491,7 +491,7 @@ async function bootAndPay({ withKey, primary = "revert", cdn = false, outageWait
     const srv = await booting;
     proc = srv?.child ?? null;
     assert.ok(srv, "server booted");
-    const B = srv.url, PATH = "/api/demand-radar?limit=1";
+    const B = srv.url, PATH = "/api/x402-trending?limit=1";
     const r402 = await fetch(`${B}${PATH}`);
     const accepted = JSON.parse(Buffer.from(r402.headers.get("payment-required"), "base64").toString()).accepts.find((a) => a.network === RH);
     assert.ok(accepted, "USDG on 4663 is offered");

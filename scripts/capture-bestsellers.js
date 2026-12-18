@@ -41,7 +41,7 @@ const account = privateKeyToAccount(pk);
 const client = disableVendorSpendControls(new x402Client());
 registerExactEvmScheme(client, { signer: account });
 // One Base buy of a list-priced route: nothing above CAPTURE_MAX_USD is signed.
-guardCappedSigning(client, { maxUsd: capFromEnv("CAPTURE_MAX_USD", 0.01, { script: "capture-bestsellers" }), networks: ["eip155:8453"] });
+guardCappedSigning(client, { maxUsd: capFromEnv("CAPTURE_MAX_USD", 0.06, { script: "capture-bestsellers" }), networks: ["eip155:8453"] });
 
 // Same internal-traffic marker as paid-canary.js: header set on the Request
 // object (rebuilding init would drop the X-PAYMENT header on the paid retry).
