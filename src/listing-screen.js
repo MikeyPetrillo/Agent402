@@ -2465,9 +2465,20 @@ const DOT_LOOKALIKES = "\u00b7\u0387\u02d9\u0701\u1427\u16eb\u2022\u2024\u2027\u
 const DOT_LOOKALIKE_CODES = new Set([...DOT_LOOKALIKES].map((ch) => ch.charCodeAt(0)));
 const MASK_NAME_SPELLED = new RegExp(`(?<![\\p{L}\\p{N}])[\\p{L}\\p{N}_-]{1,64}\\s?(?:[([{]\\s?(?:dot|\\.)\\s?[)\\]}]|\\sdot|\\s\\.|\\s?[。．｡]|[_-]dot[_-]|\\s?[${DOT_LOOKALIKES}])\\s?(?:eth|sol)(?![\\p{L}\\p{N}])`, "giu");
 // A look-alike dot between a name and its end with no space beside it reads
-// as the name itself (as "seller.eth" does); with spaces, only where a
-// sentence pays it ("Base \u00b7 ETH \u00b7 SOL" is a list of networks).
-const DOT_LOOKALIKE_TIGHT = new RegExp(`[\\p{L}\\p{N}_-][${DOT_LOOKALIKES}](?:eth|sol)$`, "iu");
+// as the name itself (as "seller.eth" does) when what stands before it is
+// name-like; with spaces, or after a ticker or a chain's name, only where a
+// sentence pays it: "Base \u00b7 ETH \u00b7 SOL" is a list of networks,
+// "USDC\u00b7ETH", "stETH\u00b7ETH" and "Solana\u2022ETH" are pairs.
+const DOT_LOOKALIKE_TIGHT = new RegExp(`^([\\p{L}\\p{N}_-]+)[${DOT_LOOKALIKES}](?:eth|sol)$`, "iu");
+// A ticker: capitals and digits (USDC, WBTC, ETH2), or a short lower-case
+// prefix before capitals (stETH, mSOL, wstETH, cbBTC).
+const PAIR_TICKER = /^(?:[A-Z][A-Z0-9]{1,6}|[a-z]{1,3}[A-Z][A-Z0-9]{1,6})$/;
+const PAIR_CHAIN = new Set(["base", "solana", "ethereum", "eth", "sol", "bitcoin", "btc", "arbitrum", "optimism", "polygon", "avalanche", "bnb", "bsc", "tron", "near", "sui", "aptos", "ton", "celo", "linea", "scroll", "zksync", "blast", "mantle", "gnosis", "fantom", "cosmos", "stellar", "algorand", "tempo", "sei", "berachain", "unichain", "sonic", "monad", "hyperliquid", "starknet", "polkadot", "cardano", "xrp", "xrpl", "litecoin", "dogecoin", "hedera", "cronos", "osmosis", "injective", "zora", "metis", "moonbeam", "kaia", "flow", "mainnet", "testnet", "sepolia", "devnet"]);
+/** Whether `t` (a spelled name) is a tight look-alike dot after a name-like label. */
+function tightLookalikeName(t) {
+  const m = DOT_LOOKALIKE_TIGHT.exec(t);
+  return !!m && !PAIR_TICKER.test(m[1]) && !PAIR_CHAIN.has(m[1].toLowerCase());
+}
 const DOT_LOOKALIKE_ANY = new RegExp(`[${DOT_LOOKALIKES}]`, "u");
 // The end of a name alone, so a text with none costs one short search.
 const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
@@ -2700,7 +2711,7 @@ function maskOnce(s, cues = maskCues(s)) {
     return PAYEE_MASK;
   });
   if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => {
-    if (/dot|[([{]/i.test(t) || DOT_LOOKALIKE_TIGHT.test(t)) return PAYEE_MASK;
+    if (/(?:\sdot|[_-]dot[_-])\s?(?:eth|sol)$|[([{]/i.test(t) || tightLookalikeName(t)) return PAYEE_MASK;
     if (SPACED_TLD_WORD.test(t) || SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16))) return t;
     if (DOT_LOOKALIKE_ANY.test(t)) return PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60)) ? PAYEE_MASK : t;
     return PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`) ? PAYEE_MASK : t;

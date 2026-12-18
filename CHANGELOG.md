@@ -13,8 +13,8 @@ Older releases, v2.11.0 and earlier, are in
 Listings:
 - A wallet name written with "_dot_" or a character drawn as a dot (a
   middle dot, a one-dot leader, a bullet) is shown as [address], as
-  "seller DOT eth" already was; a list of networks between middle dots
-  stays as written.
+  "seller DOT eth" already was; pairs and lists of tickers or networks
+  (USDC·ETH, Base•Solana) stay as written.
 Packages:
 - agent402-mcp 0.23.8 shows a wallet name written with "_dot_" or a
   character drawn as a dot as [address].
