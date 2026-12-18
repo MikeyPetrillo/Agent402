@@ -257,7 +257,8 @@ import { privateKeyToAccount } from "viem/accounts";
 const client = new x402Client();
 client.setSpendControls?.(false); // maxPerCallUsd below is the cap
 registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
-const a = new Agent402({ fetch: wrapFetchWithPayment(fetch, client), x402Client: client, maxPerCallUsd: 0.05 });
+const payFetch = wrapFetchWithPayment(fetch, client);
+const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05 });
 
 const ${name} = await a.call("${slug}", ${input});
 \`\`\`
