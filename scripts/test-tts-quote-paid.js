@@ -32,6 +32,7 @@ import { randomBytes } from "node:crypto";
 import { Challenge } from "mppx";
 import Database from "better-sqlite3";
 import { bootServer } from "./lib/boot-server.js";
+import { upstreamCostsRequired } from "./lib/require-upstream-costs.js"; // a fork PR or the secretless sweep (UPSTREAM_COSTS_OPTIONAL=1) skips, as locally
 import { ownStoreEnv } from "./lib/own-stores.js";
 import { ttsQuoteUsd, ttsQuoteFormula, TTS_TIERS } from "../src/tools/tts-kit.js";
 import { hashKey } from "../src/credits.js";
@@ -214,8 +215,8 @@ try {
     ok(r.status === 402 && !stripeChallenge(r) && /method="tempo"/.test(r.headers.get("www-authenticate") || ""), `${path} at 2,000 characters: Tempo is offered, no stripe/charge challenge (${r.status})`);
   }
   const costTable = !!(process.env.UPSTREAM_COSTS_JSON || process.env.UPSTREAM_COSTS_FILE);
-  if (!costTable && !process.env.CI) console.log("skip - the metered card control needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a quote past the card minimum");
-  else if (!costTable) ok(false, "the metered card control needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a quote past the card minimum; it is not set under CI");
+  if (!costTable && !upstreamCostsRequired()) console.log("skip - the metered card control needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a quote past the card minimum");
+  else if (!costTable) ok(false, "the metered card control needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a quote past the card minimum; it is not set under CI (UPSTREAM_COSTS_OPTIONAL unset)");
   else {
     const big = { model: "anthropic/claude-opus-5", max_tokens: 8192, messages: [{ role: "user", content: "Summarize the history of payment protocols. ".repeat(400) }] };
     const r = await post("/v1/metered/chat/completions", big);
