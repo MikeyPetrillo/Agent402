@@ -2697,6 +2697,8 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   try {
     ok(Object.keys(TIERS).every((s) => !tierAllows(s, TEE)) && costFor(TEE) === null, "1214:tee without a row of its own: no tier admits it and it is never priced by the flash row");
     ok(!tierAllows("v1-chat", `${SNAP}:TEE`), "...nor with the tag upper-case");
+    ok([`${SNAP}\uff1atee`, `${SNAP}:\uff54\uff45\uff45`, `${SNAP}:t\u200bee`, `${SNAP}%3Atee`, `${SNAP}:nitro,tee`, `${SNAP}:nitro tee`].every((id) => !tierAllows("v1-chat", id) && costFor(id) === null), "...nor written with a full-width or escaped colon, full-width or zero-width letters, or beside a shortcut after a comma or space");
+    ok([`${SNAP}:\uff4e\uff49\uff54\uff52\uff4f`, `${SNAP}:nitro,`].every((id) => tierAllows("v1-chat", id) && same(costFor(id), flashRow)), "control: a shortcut in full-width letters or with a trailing comma rides the row that prices it");
     ok(tierAllows("v1-chat", SNAP) && same(costFor(SNAP), flashRow), "control: the plain 1214 snapshot is admitted and priced as before");
     ok([":nitro", ":floor", ":exacto"].every((sfx) => tierAllows("v1-chat", `${SNAP}${sfx}`) && same(costFor(`${SNAP}${sfx}`), flashRow)), "control: routing shortcuts on 1214 ride the row that prices it");
     ok(tierAllows("v1-chat", `${OWN}:tee`) && same(costFor(`${OWN}:tee`), ROW(OWN)), "control: 1017:tee is priced by its base's own row, as before");
@@ -2799,6 +2801,28 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   for (const id of ["openai/gpt-6-luna", "openai/gpt-6-luna:nitro", "openai/gpt-6-luna:floor"]) {
     let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
     ok(!refused, `refuseCostVariants admits ${id}`);
+  }
+}
+
+// The tags are normalized before they are read: format characters dropped,
+// NFKC-folded, percent-decoded, commas and spaces read as separators. Each
+// spelling is answered by the same 400 as ":online" or ":batch", before any
+// quote (the route's own price, never a cross-tier one) and so uncharged.
+{
+  const { refuseCostVariants, modelVariantTags, validateRequest } = await import("../src/tools/llm-gateway-kit.js");
+  const L = "openai/gpt-6-luna";
+  const spellings = {
+    online: [`${L}:onl\u200bine`, `${L}:\u2060online`, `${L}:\u00adonline`, `${L}\uff1aonline`, `${L}:\uff4f\uff4e\uff4c\uff49\uff4e\uff45`, `${L}:ONLINE\ufeff`, `${L}%3Aonline`, `${L}:%6Fnline`, `${L}%253Aonline`, `${L}:nitro,online`, `${L}:nitro online`, `${L}:nitro, online`, `${L}:%E2%80%8Bonline`],
+    batch: [`${L}:b\u200batch`, `${L}\uff1abatch`, `${L}%3Abatch`, `${L}:floor,batch`, `${L}:exacto batch`],
+  };
+  for (const [tag, ids] of Object.entries(spellings)) for (const id of ids) {
+    let e = null; try { validateRequest({ model: id, messages: [{ role: "user", content: "hi" }] }, "v1-chat"); } catch (x) { e = x; }
+    ok(e?.statusCode === 400 && e.message.includes(`":${tag}"`) && e.message.includes(`"${L}"`), `${JSON.stringify(id)} is refused as ":${tag}" with the plain id named (${e?.statusCode} ${String(e?.message).slice(0, 50)})`);
+  }
+  ok(JSON.stringify(modelVariantTags(`${L}:Nitro,,  Floor`)) === JSON.stringify({ base: L, tags: ["nitro", "floor"] }) && modelVariantTags(L).tags.length === 0, "commas and runs of spaces separate tags; an id with no colon carries none");
+  for (const id of [`${L}:%zz`, `${L}:%E0%A4%A`, `${L}:nit\u200bro`, `${L}:\uff4e\uff49\uff54\uff52\uff4f`]) {
+    let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
+    ok(!refused, `refuseCostVariants leaves ${JSON.stringify(id)} to the variant rule (not a cost tag)`);
   }
 }
 
