@@ -4,13 +4,15 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (70 scripts, one process each)
+# @step 1: Offline suites (71 scripts, one process each)
 # "Router Sybil resistance (M6 — Attack IV: per-seller diversity cap, metadata-injection listings dropped)"
 t node scripts/test-router-sybil.js
 # Data-kit tests (barcode-lookup, fx-rate, weather-forecast — live keyless APIs)
 t node scripts/test-data-kit.js
 # Holidays kit: public-holidays v4 contract, cache bounds, business-day math on published calendars, rails, exchanges (offline)
 t node scripts/test-holidays-kit.js
+# Earthquakes: a numeric minimum reads the right feed bucket, limit, total and truncated (offline)
+t node scripts/test-earthquakes-input.js
 # Dated rows: calendars that run out, paths that switch themselves off on a date, renewals; graded on both sides of each date (offline)
 t node scripts/test-dated-rows.js
 # One UTC day: a counted span is moved past a UTC midnight inside it, and starts at once otherwise (offline, fake clock)

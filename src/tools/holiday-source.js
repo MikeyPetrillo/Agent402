@@ -133,21 +133,33 @@ export function parseIsoDate(v, field = "date") {
 }
 
 // ── rows ─────────────────────────────────────────────────────────────────────
-function normalize(h) {
+// Names the source gives that a country itself does not use, per country and
+// date (MM-DD), with the name that country's own calendars use. Canada keeps
+// December 26 as Boxing Day (Canada Labour Code s. 166, "Boxing Day"); the
+// source lists it as St. Stephen's Day, Ireland's name for the same date.
+export const HOLIDAY_NAME_FIXES = Object.freeze({
+  CA: Object.freeze({ "12-26": Object.freeze({ from: "St. Stephen's Day", to: "Boxing Day" }) }),
+});
+/** The name a country uses for a source row's holiday. Pure; exported for tests. */
+export function holidayNameFor(country, date, name) {
+  const fix = HOLIDAY_NAME_FIXES[String(country || "").toUpperCase()]?.[String(date || "").slice(5)];
+  return fix && name === fix.from ? fix.to : name;
+}
+function normalize(h, country = null) {
   if (!h || typeof h !== "object" || typeof h.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(h.date)) return null;
   const subs = Array.isArray(h.subdivisionCodes) ? h.subdivisionCodes.filter((s) => typeof s === "string").slice(0, 100) : null;
   return {
     date: h.date,
-    name: typeof h.name === "string" ? h.name : null,
+    name: typeof h.name === "string" ? holidayNameFor(country, h.date, h.name) : null,
     nationalHoliday: h.nationalHoliday === true,
     subdivisionCodes: subs && subs.length ? subs : null,
     holidayTypes: Array.isArray(h.holidayTypes) ? h.holidayTypes.filter((t) => HOLIDAY_TYPES.includes(t)) : [],
   };
 }
-function rowsOf(j) {
+function rowsOf(j, country = null) {
   if (j === null) return [];
   if (!Array.isArray(j)) throw bad("The holiday source returned an unexpected shape", 502);
-  return j.slice(0, MAX_ROWS).map(normalize).filter(Boolean);
+  return j.slice(0, MAX_ROWS).map((h) => normalize(h, country)).filter(Boolean);
 }
 function mapSourceError(e, country, what) {
   if (e?.upstreamStatus === 404) return bad(`no holiday data for country "${country}" - the source covers about 120 countries by ISO 3166-1 alpha-2 code`);
@@ -162,7 +174,7 @@ export async function holidaysForYear(country, year) {
   if (hit && now() - hit.fetchedAt < FRESH_MS) return { rows: hit.rows, fetchedAt: hit.fetchedAt, stale: false };
   let rows;
   try {
-    rows = rowsOf(await read(`${HOLIDAY_API}/Holidays/${country}/${year}`));
+    rows = rowsOf(await read(`${HOLIDAY_API}/Holidays/${country}/${year}`), country);
   } catch (e) {
     const mapped = mapSourceError(e, country, `year ${year}`);
     if (mapped.statusCode === 400 || !hit) throw mapped;
@@ -180,7 +192,7 @@ export async function nextHolidays(country) {
   if (hit && now() - hit.fetchedAt < FRESH_MS) return { rows: hit.rows, fetchedAt: hit.fetchedAt, stale: false };
   let rows;
   try {
-    rows = rowsOf(await read(`${HOLIDAY_API}/Holidays/${country}/Next`));
+    rows = rowsOf(await read(`${HOLIDAY_API}/Holidays/${country}/Next`), country);
   } catch (e) {
     const mapped = mapSourceError(e, country, "the request");
     if (mapped.statusCode === 400 || !hit) throw mapped;
@@ -208,11 +220,11 @@ export const V3_END_OF_LIFE = "2027-01-31";
 const V3_LAST_MS = Date.parse("2027-02-01T00:00:00Z");
 export const v3Alive = () => now() < V3_LAST_MS;
 
-function normalizeV3(h) {
+function normalizeV3(h, country = null) {
   if (!h || typeof h !== "object" || typeof h.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(h.date)) return null;
   const counties = Array.isArray(h.counties) ? h.counties.filter((x) => typeof x === "string").slice(0, 100) : null;
   return {
-    date: h.date, localName: typeof h.localName === "string" ? h.localName : null, name: typeof h.name === "string" ? h.name : null,
+    date: h.date, localName: typeof h.localName === "string" ? h.localName : null, name: typeof h.name === "string" ? holidayNameFor(country, h.date, h.name) : null,
     nationalHoliday: h.global === true, subdivisionCodes: counties && counties.length ? counties : null,
     holidayTypes: Array.isArray(h.types) ? h.types.filter((t) => HOLIDAY_TYPES.includes(t)) : [],
   };
@@ -225,7 +237,7 @@ async function v3Year(country, year) {
   try {
     const j = await read(`${V3_API}/PublicHolidays/${year}/${country}`);
     if (j !== null && !Array.isArray(j)) throw bad("The holiday source returned an unexpected shape", 502);
-    rows = (j || []).slice(0, MAX_ROWS).map(normalizeV3).filter(Boolean);
+    rows = (j || []).slice(0, MAX_ROWS).map((h) => normalizeV3(h, country)).filter(Boolean);
   } catch (e) {
     const mapped = e?.upstreamStatus >= 400 && e?.upstreamStatus < 500 ? bad(`no holiday data for country "${country}" in ${year}`) : e;
     if (mapped.statusCode === 400 || !hit) throw mapped;

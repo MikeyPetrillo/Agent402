@@ -215,6 +215,20 @@ const tr = list.find((t) => t.name === "audio.transcribe");
 ok(JSON.stringify(Object.keys(tr.inputSchema.properties)) === JSON.stringify(["url", "language"]) && tr.inputSchema.additionalProperties === false && !/diariz|speaker|srt/i.test(tr.description), "audio.transcribe offers url and language only, and its text names no other option");
 ok(!("expand" in list.find((t) => t.name === "browser.render").inputSchema.properties), "browser.render keeps the catalog's listing omissions");
 ok(/Open-Meteo/.test(list.find((t) => t.name === "weather.current").description), "a data tool keeps its source credit");
+{
+  // Every paid listing states its price, ahead of the source credits, so a
+  // long credit line cannot clip it (weather.air_quality lost it before).
+  const priced = list.filter((t) => servedNames.includes(t.name));
+  ok(priced.every((t) => /(?:^|\. )(?:Up to |From )?\$\d[\d.]* a call(?:, charged by use)?, paid from this account's credits\./.test(t.description)), "every paid listing states its price per call");
+  const aq = list.find((t) => t.name === "weather.air_quality");
+  ok(/\$0?\.?\d.* a call/.test(aq.description) && /Open-Meteo/.test(aq.description), `weather.air_quality lists its price and keeps its source credit (${aq.description.length} chars)`);
+  ok(priced.every((t) => t.description.indexOf("a call, ") < (t.description.search(/Open-Meteo|Copernicus|NWS|USGS|SEC|Treasury|ECB|GeoNames|Nager/) + 1 || Infinity) || !/Open-Meteo|Copernicus/.test(t.description)), "the price comes before the source credits");
+  // A route that settles what the call used is listed "up to" its price.
+  const { offersUpto } = await import("../src/payments.js");
+  const meteredRows = DIRECTORY_TOOLS.filter((e) => offersUpto(bySlug.get(e.slug)) && !bySlug.get(e.slug).quoteRange);
+  ok(meteredRows.every((e) => /Up to \$[\d.]+ a call, charged by use/.test(list.find((t) => t.name === e.name).description)), `a by-use route is listed "up to" its price (${meteredRows.map((e) => e.name).join(", ") || "none metered in this build"})`);
+  ok(/rendered: false/.test(list.find((t) => t.name === "browser.render").description) && /price is the same either way/.test(list.find((t) => t.name === "browser.render").description), "browser.render says a page read without the browser costs the same");
+}
 ok((await rpc("prompts/list", {})).prompts.length === 0, "prompts/list is empty");
 
 // Each allowed tool, called by its listed name, is served and charged from credits.
@@ -249,7 +263,15 @@ await refusedRuns("an x402 payment in the call", "weather.current", { place: "Pa
   ok(c.structuredContent.results.every((r) => servedNames.includes(r.name)) && !DIRECTORY_DENIED_TEXT.test(JSON.stringify(c.structuredContent.results)), "a search for denied classes returns nothing outside the allowlist");
   ok(adsAsked === 0 && !/sponsored/i.test(JSON.stringify([s, c])), "no ad is asked for or served, with SPONSORED_LISTINGS on");
   const all = await call(DIRECTORY_SEARCH_NAME, { query: "a the of", limit: 100 });
-  ok(Array.isArray(all.structuredContent.results), "a query of function words answers a list");
+  ok(Array.isArray(all.structuredContent.results) && all.structuredContent.results.length === 0 && /No tool here matched/.test(texts(all)), "a query of function words matches no tool and says so");
+  const cat = await call(DIRECTORY_SEARCH_NAME, { query: "generate an image of a cat" });
+  ok(cat.structuredContent.results.length === 0 && cat.structuredContent.matched === 0, `a request no tool serves matches nothing (${cat.structuredContent.results.map((r) => r.name).join(", ")})`);
+  const hourly = await call(DIRECTORY_SEARCH_NAME, { query: "which tool can give me an hourly forecast?" });
+  ok(hourly.structuredContent.results[0]?.name === "weather.hourly", "a plain question still finds its tool first");
+  const sec = await call(DIRECTORY_SEARCH_NAME, { query: "company filings" });
+  ok(sec.structuredContent.results.some((r) => r.name === "sec.filings"), "a two-word job finds the tool named for it");
+  const tr2 = await call(DIRECTORY_SEARCH_NAME, { query: "transcribe" });
+  ok(tr2.structuredContent.results.find((r) => r.name === "audio.transcribe")?.price.match(/^(?:up to )?\$/), "tools.search gives each result's price as the listing says it");
 }
 {
   const b = await call("credits.balance", {});

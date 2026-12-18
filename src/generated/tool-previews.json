@@ -17,6 +17,7 @@
           "feelsLike": "number",
           "humidity": "number",
           "isDay": "boolean",
+          "precipUnit": "string",
           "precipitation": "number",
           "pressure": "number",
           "temperature": "number",
@@ -44,6 +45,7 @@
           "unit": "°C",
           "humidity": 55,
           "precipitation": 0,
+          "precipUnit": "mm",
           "condition": "Partly cloudy",
           "weatherCode": 2,
           "cloudCover": 40,
@@ -98,7 +100,7 @@
       "answer": {
         "pages": 1,
         "wordCount": 13,
-        "markdown": "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n\n## -- 1 of 1 --",
+        "markdown": "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.",
         "untrustedContent": true
       }
     },

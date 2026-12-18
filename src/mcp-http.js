@@ -3,7 +3,7 @@ import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_
 import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { anyAdsShown, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
-import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
+import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION, DIRECTORY_DESCRIPTION_MAX } from "./claude-directory.js";
 import { creditsDescription } from "./credits-description.js";
 import { awsPresence } from "./aws-presence.js";
 import { monitorSalesEnabled } from "./wind-down.js";
@@ -69,7 +69,7 @@ import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSki
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
-import { isIdentityBoundRoute } from "./payments.js";
+import { isIdentityBoundRoute, offersUpto } from "./payments.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
@@ -1265,6 +1265,21 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // is a debit), never destructive (nothing of the person's is written). Its
   // search and credits.balance never charge and stay read-only (SAFE).
   const DIRECTORY_PAID = NET;
+  // What a directory tool's call costs, as its listing and tools.search say
+  // it: the fixed price, "from" a quoted floor, or "up to" the price for a
+  // route that settles what the call used (the media meter's routes, such as
+  // audio.transcribe, where credits are debited by the audio's length).
+  const directoryPriceLabel = (def) => (offersUpto(def) && !(def?.quoteRange && Number(def.quoteRange.maxUsd) > Number(def.quoteRange.minUsd)) ? `up to ${def.price}` : callPriceLabel(def));
+  const directoryPriceSentence = (def) => {
+    const label = directoryPriceLabel(def);
+    return label.startsWith("up to ") ? `Up to ${def.price} a call, charged by use, paid from this account's credits.` : `${label.charAt(0).toUpperCase()}${label.slice(1)} a call, paid from this account's credits.`;
+  };
+  // The listed description: the entry's lead, then its price, then the source
+  // credits its catalog text carries. The price comes before the credits so a
+  // long credit line can never push it out of the listing (weather.air_quality
+  // lost its price to the clip before this); the bound is wider than the
+  // catalog connectors' because every word here was written for the listing.
+  const directoryListingText = (e) => clipToolDescription(`${e.lead} ${directoryPriceSentence(e.def)} ${e.description.slice(e.lead.length)}`, DIRECTORY_DESCRIPTION_MAX);
   const directorySearchTool = () => ({
     name: DIRECTORY_SEARCH_NAME,
     title: "Search this connector's tools",
@@ -1293,7 +1308,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     name: e.name,
     title: e.title,
     annotations: { title: e.title, ...DIRECTORY_PAID },
-    description: clipToolDescription(`${e.description} ${callPriceLabel(e.def)} a call, paid from this account's credits.`),
+    description: directoryListingText(e),
     inputSchema: e.inputSchema,
     outputSchema: flagshipOutputSchemaOf(e.def),
   }));
@@ -1447,7 +1462,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     function directorySearchResult(args) {
       const q = String(args?.query ?? "").trim();
       const { rows, matched } = searchDirectory(directoryServed, q, args?.limit);
-      const results = rows.map(([, e]) => ({ name: e.name, title: e.title, description: e.description, price: e.def.price, inputSchema: e.inputSchema }));
+      const results = rows.map(([, e]) => ({ name: e.name, title: e.title, description: e.description, price: directoryPriceLabel(e.def), inputSchema: e.inputSchema }));
       return mcpJsonResult({
         results,
         matched,

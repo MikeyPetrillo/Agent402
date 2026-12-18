@@ -30,6 +30,7 @@ export async function articleFromHtml(html, finalUrl, { dates = false } = {}) {
   // instruction to an AI. The page is left as is: what extraction returns is
   // unchanged (Readability keeps its own visibility rules).
   const hiddenContent = scrubHidden(dom.window.document, { mode: "keep" });
+  dropPageChrome(dom.window.document);
   const article = new Readability(dom.window.document).parse();
   if (!article || !article.content) {
     const err = new Error("Could not extract readable content from this page");
@@ -51,6 +52,28 @@ export async function articleFromHtml(html, finalUrl, { dates = false } = {}) {
     hiddenContent,
     ...(dates ? { publishedDate: calendarDay(article.publishedTime) } : {}),
   });
+}
+
+// Page furniture that is not the article: section edit links, citation
+// markers, reference lists, navigation boxes and category bars (MediaWiki's
+// own class names, which wikis and many docs sites share). Left in, they
+// inflate the word count, and a heading wrapped with its edit link reads to
+// Readability as a link-heavy block and is dropped with the link.
+const PAGE_CHROME = [
+  ".mw-editsection", "sup.reference", "ol.references", ".reflist", ".mw-references-wrap",
+  ".navbox", ".navbox-styles", ".vertical-navbox", ".catlinks", ".printfooter", ".mw-jump-link",
+  "[role=\"navigation\"]",
+].join(", ");
+
+/** Strip page chrome (PAGE_CHROME) and unwrap a block that only wraps one
+ *  heading, so the heading survives extraction. Changes `doc` in place. */
+export function dropPageChrome(doc) {
+  if (!doc?.querySelectorAll) return;
+  for (const el of doc.querySelectorAll(PAGE_CHROME)) el.remove();
+  for (const h of doc.querySelectorAll("div > h1, div > h2, div > h3, div > h4, div > h5, div > h6")) {
+    const wrap = h.parentElement;
+    if (wrap && wrap.children.length === 1 && wrap.textContent.trim() === h.textContent.trim() && wrap.parentNode) wrap.replaceWith(h);
+  }
 }
 
 /** A published time as YYYY-MM-DD, or null: only a parseable date between

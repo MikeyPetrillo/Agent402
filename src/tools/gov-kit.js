@@ -526,13 +526,63 @@ function readDrugRecallsInput(i) {
   if (!q) throw bad('"q" (drug name or product term) is required');
   return { q };
 }
+/** The rows an earthquakes answer lists from the feed's features: those at
+ *  or above `minMagnitude` (every row when null), the first `limit` of them,
+ *  with the total that matched and whether the list was cut. Pure; exported for tests. */
+export function pickQuakes(features, { minMagnitude = null, limit = QUAKE_DEFAULT_LIMIT } = {}) {
+  const matching = minMagnitude === null ? features : features.filter((f) => Number.isFinite(f?.properties?.mag) && f.properties.mag >= minMagnitude);
+  const quakes = matching.slice(0, limit).map((f) => ({
+    mag: f.properties?.mag ?? null,
+    place: f.properties?.place ?? null,
+    time: f.properties?.time ? new Date(f.properties.time).toISOString() : null,
+    depthKm: f.geometry?.coordinates?.[2] ?? null,
+    lon: f.geometry?.coordinates?.[0] ?? null,
+    lat: f.geometry?.coordinates?.[1] ?? null,
+    url: f.properties?.url ?? null,
+  }));
+  return { count: quakes.length, total: matching.length, truncated: matching.length > quakes.length, quakes };
+}
 /** The input checks of earthquakes, run before payment and before any source is read. */
-function readEarthquakesInput(i) {
-  const mag = i.minMag === undefined || i.minMag === null || i.minMag === "" ? "4.5" : String(i.minMag).trim().toLowerCase();
-  if (!["significant", "4.5", "2.5", "1.0", "all"].includes(mag)) throw bad('"minMag" must be significant, 4.5, 2.5, 1.0, or all');
-  const period = i.period === undefined || i.period === null || i.period === "" ? "day" : String(i.period).trim().toLowerCase();
+// The USGS summary feeds come in fixed magnitude buckets. A numeric minimum
+// reads the smallest bucket that holds every quake at or above it, then
+// filters the rows to the number asked for.
+const QUAKE_BUCKETS = ["significant", "4.5", "2.5", "1.0", "all"];
+export const QUAKE_DEFAULT_LIMIT = 20;
+export const QUAKE_MAX_LIMIT = 100;
+const blankInput = (v) => v === undefined || v === null || v === "";
+/** The feed bucket that covers every quake of magnitude `n` or more. */
+export function quakeBucketFor(n) {
+  return n >= 4.5 ? "4.5" : n >= 2.5 ? "2.5" : n >= 1 ? "1.0" : "all";
+}
+/** The input checks of earthquakes, run before payment and before any source is read. Exported for tests. */
+export function readEarthquakesInput(i) {
+  const raw = blankInput(i.minMag) ? "4.5" : String(i.minMag).trim().toLowerCase();
+  let minMagnitude = null;
+  if (!blankInput(i.minMagnitude)) {
+    minMagnitude = Number(i.minMagnitude);
+    if (!Number.isFinite(minMagnitude) || minMagnitude < -2 || minMagnitude > 10) throw bad('"minMagnitude" must be a number from -2 to 10, for example 5');
+  }
+  let mag = raw;
+  if (!QUAKE_BUCKETS.includes(raw)) {
+    const n = Number(raw);
+    if (!/^-?\d+(?:\.\d+)?$/.test(raw) || !Number.isFinite(n) || n < -2 || n > 10) throw bad('"minMag" must be significant, 4.5, 2.5, 1.0, all, or a number such as 5 (or use "minMagnitude")');
+    if (minMagnitude === null) minMagnitude = n;
+    mag = quakeBucketFor(n);
+  }
+  if (minMagnitude !== null && mag !== "significant") {
+    const need = quakeBucketFor(minMagnitude);
+    // The bucket read must hold every quake the minimum asks for.
+    if (QUAKE_BUCKETS.indexOf(need) > QUAKE_BUCKETS.indexOf(mag)) mag = need;
+  }
+  const period = blankInput(i.period) ? "day" : String(i.period).trim().toLowerCase();
   if (!["hour", "day", "week", "month"].includes(period)) throw bad('"period" must be hour, day, week, or month');
-  return { mag, period };
+  let limit = QUAKE_DEFAULT_LIMIT;
+  if (!blankInput(i.limit)) {
+    limit = Math.trunc(Number(i.limit));
+    if (!Number.isFinite(limit) || limit < 1) throw bad(`"limit" must be a whole number from 1 to ${QUAKE_MAX_LIMIT}`);
+    limit = Math.min(limit, QUAKE_MAX_LIMIT);
+  }
+  return { mag, period, minMagnitude, limit };
 }
 /** The input checks of weather-alerts, run before payment and before any source is read. */
 function readWeatherAlertsInput(i) {
@@ -624,12 +674,12 @@ export const GOV_TOOLS = [
   {
     route: "GET /api/weather-alerts", name: "US weather alerts", slug: "weather-alerts", category: "data", price: "$0.002",
     description:
-      "Active National Weather Service alerts for a US state as clean JSON: event, severity, headline, affected areas, onset/expiry. Live government data, no key. ?area=CA.",
+      "Active National Weather Service alerts for a US state as clean JSON: event, severity, headline, affected areas, onset, ends (when the event is expected to end) and expires (when the alert message itself expires and is replaced; it can come before the event ends). Live government data, no key. ?area=CA.",
     tags: ["weather", "alerts", "nws", "noaa", "government"],
     discovery: {
       input: { area: "CA" },
       inputSchema: { properties: { area: { type: "string", description: "Two-letter US state/territory code, e.g. CA, TX, FL" } }, required: ["area"] },
-      output: { example: { area: "CA", count: 2, alerts: [{ event: "Red Flag Warning", severity: "Severe", headline: "…", areas: "…", onset: "2026-06-12T12:00:00-07:00", expires: "…" }] } },
+      output: { example: { area: "CA", count: 2, alerts: [{ event: "Red Flag Warning", severity: "Severe", headline: "…", areas: "…", onset: "2026-06-12T12:00:00-07:00", ends: "2026-06-13T20:00:00-07:00", expires: "2026-06-12T20:00:00-07:00" }] } },
     },
     validateInput: readWeatherAlertsInput,
     handler: async (i) => {
@@ -641,6 +691,10 @@ export const GOV_TOOLS = [
         headline: f.properties?.headline ?? null,
         areas: f.properties?.areaDesc ?? null,
         onset: f.properties?.onset ?? null,
+        // ends: when the event itself is expected to end (NWS may leave it
+        // null); expires: when this alert message lapses and is reissued,
+        // which can come before the event ends.
+        ends: f.properties?.ends ?? null,
         expires: f.properties?.expires ?? null,
       }));
       return { area, count: alerts.length, alerts, source: "api.weather.gov (NWS, public domain)" };
@@ -649,32 +703,26 @@ export const GOV_TOOLS = [
   {
     route: "GET /api/earthquakes", name: "Recent earthquakes (USGS)", slug: "earthquakes", category: "data", price: "$0.001",
     description:
-      "Real-time USGS earthquake feed: magnitude, place, time, depth, coordinates. Live government data, no key. ?minMag=4.5&period=day (minMag: significant|4.5|2.5|1.0|all; period: hour|day|week|month).",
+      "Real-time USGS earthquake feed: magnitude, place, time, depth, coordinates. Live government data, no key. ?minMag=4.5&period=day (minMag: significant|4.5|2.5|1.0|all or a number such as 5; period: hour|day|week|month; limit up to 100, default 20). The answer gives the total that matched and says when the list was cut at the limit (truncated).",
     tags: ["earthquakes", "earthquake", "feed", "usgs", "geology", "government", "real-time"],
     discovery: {
       input: { minMag: "4.5", period: "day" },
       inputSchema: {
         properties: {
-          minMag: { type: "string", description: "significant, 4.5, 2.5, 1.0, or all (default 4.5)" },
+          minMag: { type: "string", description: "significant, 4.5, 2.5, 1.0, all, or a number such as 5 (default 4.5)" },
+          minMagnitude: { type: "number", description: "Only quakes of this magnitude or more, for example 5 (optional; reads the smallest feed that holds them)" },
           period: { type: "string", description: "hour, day, week, or month (default day)" },
+          limit: { type: "number", description: "Most quakes to return, 1-100 (default 20); the answer says when more matched" },
         },
       },
-      output: { example: { count: 6, quakes: [{ mag: 5.2, place: "120 km SSE of Hihifo, Tonga", time: "2026-06-12T03:14:00.000Z", depthKm: 10, lon: -173.9, lat: -16.9, url: "https://earthquake.usgs.gov/…" }] } },
+      output: { example: { count: 6, total: 6, truncated: false, quakes: [{ mag: 5.2, place: "120 km SSE of Hihifo, Tonga", time: "2026-06-12T03:14:00.000Z", depthKm: 10, lon: -173.9, lat: -16.9, url: "https://earthquake.usgs.gov/…" }] } },
     },
     validateInput: readEarthquakesInput,
     handler: async (i) => {
-      const { mag, period } = readEarthquakesInput(i);
+      const { mag, period, minMagnitude, limit } = readEarthquakesInput(i);
       const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${mag}_${period}.geojson`);
-      const quakes = sourceField(data, "features", "list", "The USGS earthquake feed").slice(0, 20).map((f) => ({
-        mag: f.properties?.mag ?? null,
-        place: f.properties?.place ?? null,
-        time: f.properties?.time ? new Date(f.properties.time).toISOString() : null,
-        depthKm: f.geometry?.coordinates?.[2] ?? null,
-        lon: f.geometry?.coordinates?.[0] ?? null,
-        lat: f.geometry?.coordinates?.[1] ?? null,
-        url: f.properties?.url ?? null,
-      }));
-      return { minMag: mag, period, count: quakes.length, quakes, source: "earthquake.usgs.gov (public domain)" };
+      const features = sourceField(data, "features", "list", "The USGS earthquake feed");
+      return { minMag: mag, ...(minMagnitude !== null ? { minMagnitude } : {}), period, ...pickQuakes(features, { minMagnitude, limit }), source: "earthquake.usgs.gov (public domain)" };
     },
   },
 

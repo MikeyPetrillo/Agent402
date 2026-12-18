@@ -16,7 +16,15 @@ function need(input, field) {
 
 /** Plain extracted PDF text -> readable markdown. Deterministic heuristics:
  *  blank-line paragraphs, short un-punctuated Title-Case/CAPS lines become
- *  headings, obvious bullets normalize to "-". Exported for unit tests. */
+ *  headings, obvious bullets normalize to "-". The text layer's page markers
+ *  ("-- 2 of 6 --") and running page headers ("Form X (Rev. 3-2024) Page 2")
+ *  are dropped, never headings. A line is not a heading when it reads as prose
+ *  continuing from the line before: it holds a comma, ends on a small joining
+ *  word ("as a", "of the"), or opens on a bare number followed by a lowercase
+ *  word ("1040 on line 1"). Exported for unit tests. */
+export const PDF_PAGE_MARKER = /^--\s*\d+\s+of\s+\d+\s*--$/;
+export const PDF_RUNNING_HEADER = /(?:^|\s)Page\s+\d+(?:\s+of\s+\d+)?$/i;
+const JOINING_WORD = /\b(?:a|an|the|of|to|and|or|for|in|on|as|by|with|at|from|that|is|are|be)$/i;
 export function textToMarkdown(text) {
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   const out = [];
@@ -26,10 +34,10 @@ export function textToMarkdown(text) {
     para = [];
   };
   const isHeading = (s) => {
-    const t = s.trim();
+    const t = s.trim().replace(/\s+/g, " ");
     if (t.length < 3 || t.length > 80) return false;
-    if (/[.;:,]$/.test(t)) return false;
-    if (/^\d+(\.\d+)*\s+\S/.test(t)) return true; // numbered section "2.1 Title"
+    if (/[.;:,]$/.test(t) || /, /.test(t) || JOINING_WORD.test(t)) return false;
+    if (/^\d+(\.\d+)*\.?\s+\S/.test(t)) return /^\d{1,2}(\.\d+)*\.?\s+[A-Z]/.test(t) && t.split(" ").length <= 10; // numbered section "2.1 Title", never "1040 on line 1"
     if (t === t.toUpperCase() && /[A-Z]{3}/.test(t)) return true; // ALL CAPS
     const words = t.split(/\s+/);
     return words.length <= 8 && words.every((w) => /^[A-Z0-9(]/.test(w) || w.length <= 3);
@@ -37,6 +45,7 @@ export function textToMarkdown(text) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) { flush(); continue; }
+    if (PDF_PAGE_MARKER.test(line) || (line.length <= 80 && PDF_RUNNING_HEADER.test(line))) { flush(); continue; }
     if (/^[•◦▪‣·*]\s*/.test(line)) { flush(); out.push("- " + line.replace(/^[•◦▪‣·*]\s*/, "")); continue; }
     if (isHeading(line) && para.length === 0) { out.push("## " + line); continue; }
     para.push(line);
@@ -56,7 +65,7 @@ export const DEMAND_TOOLS = [
       bodyType: "json",
       input: { url: "https://agent402.tools/fixtures/sample-invoice.pdf" },
       inputSchema: { properties: { url: { type: "string", description: `Public URL of the PDF (max ${capText(PDF_FETCH_MAX_BYTES)})` } }, required: ["url"] },
-      output: { example: { pages: 1, wordCount: 13, markdown: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n\n## -- 1 of 1 --", untrustedContent: true } },
+      output: { example: { pages: 1, wordCount: 13, markdown: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.", untrustedContent: true } },
     },
     validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => {

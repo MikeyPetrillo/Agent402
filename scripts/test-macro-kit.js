@@ -6,7 +6,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
 import { waitUntil } from "./lib/wait-until.js";
-import { MACRO_TOOLS, retryTransient, withStaleFallback, parseTreasuryYieldCsv, treasuryYieldCsvUrl, TREASURY_YIELD_SOURCE, _resetTreasuryYieldCacheForTest, _treasuryYieldReadsSettledForTest, _ageTreasuryYieldCacheForTest, refreshTreasuryYields, startTreasuryYieldRefresh, stopTreasuryYieldRefresh, TREASURY_YIELD_MAX_AGE_MS } from "../src/tools/macro-kit.js";
+import { MACRO_TOOLS, retryTransient, withStaleFallback, parseTreasuryYieldCsv, treasuryYieldCsvUrl, TREASURY_YIELD_SOURCE, yieldKeyOf, _resetTreasuryYieldCacheForTest, _treasuryYieldReadsSettledForTest, _ageTreasuryYieldCacheForTest, refreshTreasuryYields, startTreasuryYieldRefresh, stopTreasuryYieldRefresh, TREASURY_YIELD_MAX_AGE_MS } from "../src/tools/macro-kit.js";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runAsRouteCall } from "../src/not-charged.js";
@@ -98,6 +98,12 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
     const five = await h("treasury-yield-history")({ days: 5 });
     ok(five.count === 5 && five.history[0].recordDate === `${Y - 1}-12-30` && five.history[4].recordDate === `${Y}-01-06`, `history across New Year joins the earlier year, oldest first (${five.history.map((r) => r.recordDate).join(", ")})`);
     ok(JSON.stringify(reads) === JSON.stringify([`home.treasury.gov:${Y}`, `home.treasury.gov:${Y - 1}`]), `history reads the earlier year only when the window needs it (${reads.join(", ")})`);
+    const ten = await h("treasury-yield-history")({ days: 5, maturity: "10Y" });
+    ok(ten.maturity === "yr10" && ten.count === 5 && ten.history.every((r) => JSON.stringify(Object.keys(r)) === JSON.stringify(["recordDate", "yr10"])) && ten.history[4].yr10 === five.history[4].yr10, `maturity=10Y keeps only the 10-year column per day (${JSON.stringify(ten.history[4])})`);
+    ok(["10-year", "yr10", "10 yr", "10Y"].every((m) => yieldKeyOf(m) === "yr10") && yieldKeyOf("3M") === "mo3" && yieldKeyOf("3 Mo") === "mo3" && yieldKeyOf(undefined) === undefined && yieldKeyOf("4M") === null && yieldKeyOf("weekly") === null, "maturity labels read to the curve's keys; an unpublished tenor reads as none");
+    let badMaturity = 0;
+    try { await h("treasury-yield-history")({ days: 5, maturity: "4M" }); } catch (e) { badMaturity = e.statusCode; }
+    ok(badMaturity === 400, `an unpublished maturity is a 400 (${badMaturity})`);
     const all = await h("treasury-yield-history")({ days: 250 });
     ok(all.count === 6 && reads.length === 3 && reads[2] === `home.treasury.gov:${Y - 2}`, `a window longer than the files stops after three years (${all.count} rows, ${reads.join(", ")})`);
     const spread = await h("yield-curve-spread")({});

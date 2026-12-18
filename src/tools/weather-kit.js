@@ -447,6 +447,10 @@ export async function resolveLocation(i) {
   };
 }
 
+/** The unit Open-Meteo states for a precipitation field ("mm" by default,
+ *  "inch" when asked for), so an amount is never served without one. */
+export const precipUnitOf = (u) => (typeof u === "string" && u.trim() ? u.trim() : "mm");
+
 /** The location fields every weather answer starts with. */
 export const locationFields = (loc) => ({ lat: loc.lat, lon: loc.lon, ...(loc.place ? { place: loc.place } : {}) });
 
@@ -540,7 +544,7 @@ export const WEATHER_TOOLS = [
           current: {
             time: "2026-06-23T14:00",
             temperature: 22.4, feelsLike: 21.8, unit: "°C",
-            humidity: 55, precipitation: 0,
+            humidity: 55, precipitation: 0, precipUnit: "mm",
             condition: "Partly cloudy", weatherCode: 2,
             cloudCover: 40,
             windSpeed: 12.5, windDirection: 220, windGusts: 18.3, windUnit: "km/h",
@@ -575,6 +579,7 @@ export const WEATHER_TOOLS = [
           unit: tempUnit === "fahrenheit" ? "°F" : "°C",
           humidity: c.relative_humidity_2m ?? null,
           precipitation: c.precipitation ?? null,
+          precipUnit: precipUnitOf(data.current_units?.precipitation),
           condition: weatherCondition(c.weather_code),
           weatherCode: c.weather_code ?? null,
           cloudCover: c.cloud_cover ?? null,
@@ -650,6 +655,7 @@ export const WEATHER_TOOLS = [
         tempMin: d.temperature_2m_min?.[idx] ?? null,
         unit: tempUnit === "fahrenheit" ? "°F" : "°C",
         precipSum: d.precipitation_sum?.[idx] ?? null,
+        precipUnit: precipUnitOf(data.daily_units?.precipitation_sum),
         precipProbability: d.precipitation_probability_max?.[idx] ?? null,
         windMax: d.wind_speed_10m_max?.[idx] ?? null,
         windGusts: d.wind_gusts_10m_max?.[idx] ?? null,
@@ -687,7 +693,7 @@ export const WEATHER_TOOLS = [
           hours: [
             {
               time: "2026-06-23T14:00", temperature: 18.2, unit: "°C",
-              humidity: 62, precipProbability: 10, precipitation: 0,
+              humidity: 62, precipProbability: 10, precipitation: 0, precipUnit: "mm",
               condition: "Mainly clear", weatherCode: 1,
               cloudCover: 25, windSpeed: 14.8, windDirection: 195, windUnit: "km/h",
             },
@@ -720,6 +726,7 @@ export const WEATHER_TOOLS = [
         humidity: h.relative_humidity_2m?.[idx] ?? null,
         precipProbability: h.precipitation_probability?.[idx] ?? null,
         precipitation: h.precipitation?.[idx] ?? null,
+        precipUnit: precipUnitOf(data.hourly_units?.precipitation),
         condition: weatherCondition(h.weather_code?.[idx]),
         weatherCode: h.weather_code?.[idx] ?? null,
         cloudCover: h.cloud_cover?.[idx] ?? null,
@@ -791,6 +798,7 @@ export const WEATHER_TOOLS = [
         tempMin: d.temperature_2m_min?.[idx] ?? null,
         unit: tempUnit === "fahrenheit" ? "°F" : "°C",
         precipSum: d.precipitation_sum?.[idx] ?? null,
+        precipUnit: precipUnitOf(data.daily_units?.precipitation_sum),
         windMax: d.wind_speed_10m_max?.[idx] ?? null,
         windUnit: tempUnit === "fahrenheit" ? "mph" : "km/h",
       }));
@@ -820,6 +828,7 @@ export const WEATHER_TOOLS = [
           lat: 28.6139, lon: 77.2090,
           airQuality: {
             time: "2026-06-23T14:00",
+            timezone: "Asia/Kolkata",
             usAqi: 142,
             category: "Unhealthy for Sensitive Groups",
             pm25: 52.3, pm10: 88.1,
@@ -839,6 +848,9 @@ export const WEATHER_TOOLS = [
       const params = new URLSearchParams({
         latitude: lat, longitude: lon,
         current: "us_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone",
+        // Local time at the place, like the other weather tools (the API's
+        // default is GMT); the zone is named on the answer.
+        timezone: "auto",
       });
       const data = await openMeteoJson("airQuality", "/v1/air-quality", params);
       if (!data?.current) throw bad("Open-Meteo returned no air quality data", 502);
@@ -857,6 +869,7 @@ export const WEATHER_TOOLS = [
         ...locationFields(loc),
         airQuality: {
           time: c.time ?? null,
+          timezone: data.timezone ?? null,
           usAqi: aqi,
           category,
           pm25: c.pm2_5 ?? null,

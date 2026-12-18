@@ -14,6 +14,22 @@ if (!md.includes("This is the first paragraph of the document, wrapped across li
 if (!md.includes("- first bullet") || !md.includes("- second bullet")) fail(`bullets missed:\n${md}`);
 console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullets)");
 
+// Prose that only looks like a heading, page markers and running page headers
+// (the shapes of a tax form's text layer): none becomes a heading.
+{
+  const form = textToMarkdown(
+    "Form W-9 (Rev. 3-2024) \tPage 3\n1040 on line 1. Enter your business, trade, or DBA\nname on line 2.\n\n2553 electing to be taxed as a\ncorporation.\n\n-- 3 of 6 --\n\nLine 3b\nCheck the box.\n\n-- 4 of 6 --"
+  );
+  const heads = form.match(/^## .*/gm) || [];
+  if (heads.join("|") !== "## Line 3b") fail(`only "Line 3b" is a heading here, got ${JSON.stringify(heads)}:\n${form}`);
+  if (/-- \d+ of \d+ --/.test(form)) fail(`page markers leaked:\n${form}`);
+  if (/Page 3/.test(form)) fail(`running page header leaked:\n${form}`);
+  if (!form.includes("1040 on line 1. Enter your business, trade, or DBA name on line 2.")) fail(`numbered prose not kept as a paragraph:\n${form}`);
+  if (!form.includes("2553 electing to be taxed as a corporation.")) fail(`fragment not joined to its sentence:\n${form}`);
+  if (!textToMarkdown("12 Results\nThe data.").includes("## 12 Results")) fail("a short numbered section with a capitalized title is still a heading");
+  console.log("textToMarkdown ✓ (numbered prose, joining-word fragments, page markers and running headers are not headings)");
+}
+
 
 console.log("\ndemand-kit: all assertions passed");
 process.exit(0);

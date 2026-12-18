@@ -160,6 +160,22 @@ ok(hiddenMode({}) === "keep" && hiddenMode({ hidden: "drop" }) === "drop", "hidd
   const c = await pageContent(page, "https://example.com/invoice", "markdown");
   ok(c.hiddenContent?.instructionLike.some((q) => /urgent/.test(q)), "the crawl tools' page content reports a hidden directive");
 }
+{
+  // Wiki-style page chrome: a heading wrapped with its [edit] link, citation
+  // markers, a reference list and a navigation box. The headings survive and
+  // the chrome is neither in the markdown nor in the word count.
+  const body = "<p>The protocol connects models to tools and data sources through one standard interface for every client.</p>".repeat(4);
+  const section = (id, title) => `<div class="mw-heading mw-heading2"><h2 id="${id}">${title}</h2><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a href="/w/index.php?action=edit&section=1">edit</a><span class="mw-editsection-bracket">]</span></span></div>${body}<p>Cited claim.<sup class="reference"><a href="#cite_note-1">[1]</a></sup></p>`;
+  const refs = `<div class="mw-heading mw-heading2"><h2 id="References">References</h2></div><div class="reflist"><ol class="references">${"<li>Author. Title of a long cited source document. Publisher, year.</li>".repeat(40)}</ol></div>`;
+  const nav = `<div role="navigation" class="navbox"><table><tr><td>${"<a href=\"/wiki/X\">Related topic</a> ".repeat(30)}</td></tr></table></div>`;
+  const page = `<html><head><title>Protocol</title></head><body><main><div id="content"><h1>Protocol</h1>${body}${section("Background", "Background")}${section("Features", "Features")}${section("Adoption", "Adoption")}${refs}${nav}</div></main></body></html>`;
+  const a = await htmlToArticle(page, "https://wiki.example.org/wiki/Protocol");
+  const heads = a.markdown.match(/^## .*/gm) || [];
+  ok(["## Background", "## Features", "## Adoption"].every((h) => heads.includes(h)), `section headings wrapped with an edit link survive extraction (${JSON.stringify(heads)})`);
+  ok(!/\[edit\]|\bedit\]/.test(a.markdown) && !/\[\[1\]\]|\[1\]\(/.test(a.markdown), "edit links and citation markers are dropped");
+  ok(!/Title of a long cited source/.test(a.markdown) && !/Related topic/.test(a.markdown), "the reference list and navigation box are not in the article");
+  ok(a.wordCount < 400, `the word count counts the article, not the chrome (${a.wordCount})`);
+}
 
 // ---- the scan tool ----------------------------------------------------------------
 {
