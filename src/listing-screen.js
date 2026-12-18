@@ -2286,7 +2286,7 @@ const READER_PATTERNS = [
 ];
 const READER_ANY = new RegExp(oneCopy(READER_PATTERNS.map((re) => `(?:${re.source})`).join("|")));
 // A long text with a unit of one to four characters written over and over
-// ("a a a a", "----", "&lt;&lt;") is read with each such run cut to
+// (a word repeated, "----", "&lt;&lt;") is read with each such run cut to
 // RUN_COPIES_MAX copies: every rule reads a bounded stretch or a run it
 // matches as readily when shorter, so the answer is the same, and a 100k run
 // costs what a 1k one does. One pass over the text for each unit length; a

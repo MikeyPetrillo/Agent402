@@ -333,9 +333,9 @@ for (const t of ["Detects prompt-injection patterns in text", "Web search for cu
   const screenSrc = readFileSync(new URL("../src/listing-screen.js", import.meta.url), "utf8");
   const importsOf = (src) => [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   const imports = importsOf(screenSrc);
-  const SCREEN_DEPS = ["./hidden-chars.js", "./spread-safe.js"];
+  const SCREEN_DEPS = ["node:crypto", "./hidden-chars.js", "./spread-safe.js"]; // a Node built-in is no package
   ok(imports.length >= 1 && imports.every((m) => SCREEN_DEPS.includes(m)) && new Set(imports).size === imports.length && !/\bimport\s*\(/.test(screenSrc), `src/listing-screen.js imports only ${SCREEN_DEPS.join(" and ")} (${imports.join(",")})`);
-  for (const dep of SCREEN_DEPS) {
+  for (const dep of SCREEN_DEPS.filter((d) => !d.startsWith("node:"))) {
     const depSrc = readFileSync(new URL(`../src/${dep.slice(2)}`, import.meta.url), "utf8");
     ok(!/^\s*import\s/m.test(depSrc) && !/\bimport\s*\(/.test(depSrc) && !/\brequire\s*\(|process\.env|node:/.test(depSrc), `${dep} imports nothing and reads no environment, so the screen stays install-free`);
   }
