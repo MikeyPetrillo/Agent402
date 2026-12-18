@@ -161,6 +161,9 @@ export function stateDbTimeouts() {
     statementMs,
     queryMs: envMs("STATE_DB_QUERY_TIMEOUT_MS", statementMs + 2_000),
     idleTxMs: envMs("STATE_DB_IDLE_TX_TIMEOUT_MS", 30_000),
+    // The backup snapshot's statement limit (one FETCH of a very large row).
+    backupStatementMs: envMs("STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS", 600_000),
+    backupTotalMs: envMs("STATE_DB_BACKUP_TOTAL_TIMEOUT_MS", 1_800_000),
     connectMs: envMs("STATE_DB_CONNECT_TIMEOUT_MS", 10_000),
     leaseAcquireMs: envMs("STATE_DB_LEASE_ACQUIRE_MS", 10_000),
   };
@@ -1194,8 +1197,12 @@ export async function stateStoresReady({ timeoutMs = 15_000 } = {}) {
  * network reset mid-transaction is an uncaught exception. A client whose
  * connection broke is released with the error, so the pool discards it.
  * `timeoutMs` raises the statement limit for this transaction (a large import).
+ * `idleTxMs` (0 for none) replaces the pool's idle-in-transaction limit for
+ * this transaction only (SET LOCAL): the backup snapshot waits on gzip and the
+ * disk between statements, and Postgres ends a session idle in a transaction
+ * past that limit.
  */
-export async function withStateTx(fn, { timeoutMs = 0 } = {}) {
+export async function withStateTx(fn, { timeoutMs = 0, idleTxMs = null } = {}) {
   const p = await stateDb();
   if (!p) throw new Error("state database not configured");
   let client;
@@ -1231,6 +1238,7 @@ export async function withStateTx(fn, { timeoutMs = 0 } = {}) {
   try {
     await client.query("BEGIN");
     if (timeoutMs > 0) await client.query(`SET LOCAL statement_timeout = ${Math.floor(Number(timeoutMs))}`);
+    if (idleTxMs !== null && Number(idleTxMs) >= 0) await client.query(`SET LOCAL idle_in_transaction_session_timeout = ${Math.floor(Number(idleTxMs))}`);
     const out = await fn(client);
     await client.query("COMMIT");
     noteSuccess();

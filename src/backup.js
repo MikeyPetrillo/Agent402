@@ -62,7 +62,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "./json-document.js";
 import { isProductionEnv } from "./production-env.js";
-import { trackStoreReady, leased, stateDbEnabled, stateDbSchema, stateQuery, withStateTx } from "./state-db.js";
+import { trackStoreReady, leased, stateDbEnabled, stateDbSchema, stateDbTimeouts, stateQuery, withStateTx } from "./state-db.js";
 
 const cfg = () => ({
   endpoint: (process.env.BACKUP_S3_ENDPOINT || "").trim().replace(/\/+$/, ""),
@@ -881,32 +881,60 @@ function orderStateTables(tables) {
 /** Run fn(client) inside one REPEATABLE READ READ ONLY transaction on a
  *  dedicated connection: every read in it sees the same snapshot. It runs
  *  in withStateTx, so a connection that drops mid-snapshot is an error the
- *  caller sees (never an uncaught one) and the client is discarded. */
+ *  caller sees (never an uncaught one) and the client is discarded.
+ *  Between FETCHes the client waits on gzip and the disk, so the pool's
+ *  idle-in-transaction limit (30 s) is raised for this transaction only:
+ *  past it Postgres ended the session mid-stage and the whole snapshot
+ *  failed ("Client has encountered a connection error and is not
+ *  queryable"). Both the idle limit and the statement limit (one FETCH of a
+ *  very large row) are the backup's own (STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS),
+ *  so a stalled snapshot still ends; the client-side read limit follows.
+ *  Both are SET LOCAL: no other transaction's limits change. */
 async function withSnapshot(fn) {
   if (!stateDbEnabled()) throw new Error("state database not configured");
+  const ms = stateDbTimeouts().backupStatementMs;
   return withStateTx(async (client) => {
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     return fn(client);
+  }, { timeoutMs: ms, idleTxMs: ms });
+}
+
+/** Wait for `out` to drain; rejects if it errors or closes first (a gzip or
+ *  file stream destroyed by a full disk never drains). */
+export function waitDrain(out) {
+  if (out.destroyed || out.closed) return Promise.reject(out.errored || new Error("stream closed before drain"));
+  return new Promise((resolve, reject) => {
+    const done = (err) => {
+      out.off("drain", onDrain); out.off("error", onError); out.off("close", onClose);
+      if (err) reject(err); else resolve();
+    };
+    const onDrain = () => done();
+    const onError = (e) => done(e || new Error("stream error before drain"));
+    const onClose = () => done(out.errored || new Error("stream closed before drain"));
+    out.on("drain", onDrain); out.on("error", onError); out.on("close", onClose);
   });
 }
 
 /** Stream one table through a server-side cursor into gzip'd NDJSON (one
  *  row_to_json object per line). The row is read as TEXT, so no value passes
  *  through a JavaScript number: a bigint above 2^53 is written exactly. */
-async function stageOnClient(client, schema, table, gzPath, pageRows) {
+async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = null, deadline = Infinity) {
   if (!TABLE_RE.test(table)) throw new Error("bad table name");
   const out = createGzip({ level: 6 });
   const done = pipeline(out, privateWriteStream(gzPath));
+  done.catch(() => {}); // seen by the await below; a stream that dies mid-FETCH is no unhandled rejection
   let n = 0;
   try {
     await client.query(`DECLARE a402_backup_cur NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS r FROM ${schema}.${table} t`);
     for (;;) {
       const page = await client.query(`FETCH ${Math.max(1, Math.floor(pageRows))} FROM a402_backup_cur`);
       for (const row of page.rows) {
-        if (!out.write(row.r + "\n")) await new Promise((r) => out.once("drain", r));
+        if (!out.write(row.r + "\n")) await waitDrain(out);
         n++;
       }
+      if (onPage) await onPage(client, table, out);
       if (page.rows.length === 0) break;
+      if (Date.now() > deadline) throw new Error("snapshot time limit reached");
     }
     await client.query("CLOSE a402_backup_cur");
   } finally {
@@ -956,19 +984,26 @@ async function captureSchema(client, schema, tables) {
  *  read inside one repeatable-read transaction: one consistent snapshot of
  *  the whole database, written to disk before anything uploads. A table that
  *  fails to stage is reported in `failed` and the others still stage. Also
- *  writes the schema object (`schemaFile`). */
-export async function stageStateTables(dir, { pageRows = 5000, tables = null } = {}) {
+ *  writes the schema object (`schemaFile`). `onPage(client, table, out)`, a
+ *  test hook, is awaited after each page is written (a slow or full disk).
+ *  The whole snapshot has a time limit (STATE_DB_BACKUP_TOTAL_TIMEOUT_MS,
+ *  30 min): an open snapshot holds back Postgres cleanup for as long as it
+ *  runs, so past the limit the table in progress and every table not yet
+ *  staged are reported failed (the run reads held) and the snapshot ends. */
+export async function stageStateTables(dir, { pageRows = 5000, tables = null, onPage = null } = {}) {
   ensurePrivateDir(dir); // every staged part holds the whole database: private to this user (src/private-file.js)
   const schema = stateDbSchema();
+  const deadline = Date.now() + stateDbTimeouts().backupTotalMs;
   return withSnapshot(async (client) => {
     const names = (tables || (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name", [schema])).rows.map((x) => String(x.table_name)))
       .filter((t) => TABLE_RE.test(t) && !STATE_SKIP.has(t));
     const staged = [], failed = [];
     for (const table of names) {
       const file = join(dir, `state-${table}.ndjson.gz`);
+      if (Date.now() > deadline) { failed.push({ table, error: "snapshot time limit reached" }); continue; }
       await client.query("SAVEPOINT a402_table");
       try {
-        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows));
+        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows), onPage, deadline);
         await client.query("RELEASE SAVEPOINT a402_table");
         staged.push({ table, file, rows, bytes: statSync(file).size });
       } catch (e) {
@@ -998,13 +1033,14 @@ export async function stageStateTable(table, gzPath, { pageRows = 5000 } = {}) {
 async function stageDir(srcDir, name, gzPath) {
   const out = createGzip({ level: 6 });
   const done = pipeline(out, privateWriteStream(gzPath));
+  done.catch(() => {}); // seen by the await below; a stream that dies mid-FETCH is no unhandled rejection
   let n = 0;
   for (const f of readdirSync(srcDir)) {
     if (EXCLUDE.some((re) => re.test(f))) continue;
     if (++n > DIR_BUNDLE_MAX_FILES) break;
     let body;
     try { const st = statSync(join(srcDir, f)); if (!st.isFile()) continue; body = readFileSync(join(srcDir, f), "utf8"); } catch { continue; }
-    if (!out.write(JSON.stringify({ path: `${name}/${f}`, body }) + "\n")) await new Promise((r) => out.once("drain", r));
+    if (!out.write(JSON.stringify({ path: `${name}/${f}`, body }) + "\n")) await waitDrain(out);
   }
   out.end();
   await done;
