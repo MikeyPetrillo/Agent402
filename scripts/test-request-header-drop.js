@@ -7,6 +7,7 @@
 // X-Agent402-Upstream-Key or X-Agent402-Own-Buy answered 500 in production
 // (the link-identity intake reads headersDistinct after both).
 // Offline: a loopback HTTP server, no network.
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import http from "node:http";
 import { dropRequestHeader } from "../src/request-header-drop.js";
 import { takeUpstreamKey } from "../src/upstream-key.js";
