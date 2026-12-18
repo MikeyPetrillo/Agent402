@@ -334,13 +334,19 @@ await live("edgar-company-facts", { ticker: "AAPL", tags: "RevenueFromContractWi
     return r.mode === "full" && newestFy("RevenueFromContractWithCustomerExcludingAssessedTax") >= new Date().getUTCFullYear() - 2 && newestFy("Assets") >= new Date().getUTCFullYear() - 2;
   },
   "edgar-company-facts AAPL full mode: the ASC 606 revenue concept the description names reaches the last two fiscal years");
-// The published example (a bank) answers current years on Revenues.
+// The published example (a bank) answers current years on Revenues: its
+// newest annual Revenues row is the same fiscal year as its newest annual
+// Assets row, the filer's latest 10-K. A calendar-year filer's 10-K for a
+// year lands in the February after it, so the clock bound is three years
+// (a run 400 days ahead, in January, still sees the 10-K filed 23 months
+// before); the AAPL check above keeps two (its fiscal year ends in September).
 await live("edgar-company-facts", { ticker: "JPM", tags: "Revenues,Assets" },
   (r) => {
-    const rows = r.taxonomies?.["us-gaap"]?.Revenues?.units?.USD || [];
-    return r.mode === "full" && Math.max(0, maxOf(rows.filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0))) >= new Date().getUTCFullYear() - 2;
+    const g = r.taxonomies?.["us-gaap"];
+    const newestFy = (t) => Math.max(0, maxOf((g?.[t]?.units?.USD || []).filter((o) => o.form === "10-K").map((o) => Number(o.fy) || 0)));
+    return r.mode === "full" && newestFy("Revenues") > 0 && newestFy("Revenues") === newestFy("Assets") && newestFy("Revenues") >= new Date().getUTCFullYear() - 3;
   },
-  "edgar-company-facts JPM (the published example): Revenues reaches the last two fiscal years");
+  "edgar-company-facts JPM (the published example): Revenues reaches the filer's latest annual report");
 
 // XBRL frames — pick a period far enough in the past that filings are
 // definitely settled. CY2022Q4 is safe.
