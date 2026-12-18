@@ -17,9 +17,11 @@
 // The "(reset in Ns)" suffix rides on every ClawHub answer, not only on rate
 // limits, so only the "Too many writes" wording marks a limit. At most
 // MAX_ATTEMPTS tries per call inside one BUDGET_MS across both calls.
-// Imports nothing outside node: the publish job installs no packages.
+// Imports nothing outside node and this repository: the publish job installs
+// no packages.
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { CLAWHUB_PACKAGE as PACKAGE, CLAWHUB_PAGE as PAGE } from "./lib/clawhub-package.js";
 
 const env = process.env;
 const scale = Number(env.CLAWHUB_TIME_SCALE) > 0 ? Number(env.CLAWHUB_TIME_SCALE) : 1;
@@ -32,6 +34,10 @@ const started = Date.now();
 
 const RATE = /too many writes|too many requests|rate.?limit(ed)?/i;
 const NOT_FOUND = /not found/i;
+// ClawHub addresses a community package by its publisher scope: inspect of the
+// bare name answers not-found even for a published version, so the scoped name
+// (PACKAGE) is the one read. The publish below names ./openclaw and lands under
+// the logged-in publisher's scope (package.json keeps the bare npm name).
 const ID_CLAIMED = /plugin id\s+"?([^"\s]+)"?\s+is already claimed by another package/i;
 
 function run(args) {
@@ -62,9 +68,9 @@ const fail = (msg, out) => { if (out) console.log(out); console.log(`::error::${
 
 if (!version) fail("VERSION is not set");
 
-const ins = call(["package", "inspect", "agent402-model-provider", "--version", version]);
+const ins = call(["package", "inspect", PACKAGE, "--version", version]);
 if (ins.code === 0) {
-  console.log(`agent402-model-provider@${version} is already on ClawHub - nothing to do`);
+  console.log(`${PACKAGE}@${version} is already on ClawHub - nothing to do`);
   process.exit(0);
 }
 if (ins.limited) fail("ClawHub inspect stayed rate limited; not publishing blind", ins.out);
@@ -83,16 +89,16 @@ const pub = call([
 ]);
 if (pub.code === 0) {
   console.log(pub.out);
-  console.log(`published agent402-model-provider@${version} -> https://clawhub.ai/plugins/agent402-model-provider (hidden until ClawHub review completes)`);
+  console.log(`published ${PACKAGE}@${version} -> ${PAGE} (hidden until ClawHub review completes)`);
 } else if (pub.limited) {
   fail("ClawHub publish stayed rate limited", pub.out);
 } else if (/already exists/.test(pub.out)) {
   // A version still under review is hidden from inspect, so a re-run reaches
   // publish and is refused "already exists": the no-op inspect means.
-  console.log(`agent402-model-provider@${version} is already on ClawHub (hidden while under review) - nothing to do`);
+  console.log(`${PACKAGE}@${version} is already on ClawHub (hidden while under review) - nothing to do`);
 } else if (/is staged by failed publish attempt/.test(pub.out)) {
   console.log(pub.out);
-  console.log(`::warning::agent402-model-provider@${version} is staged on ClawHub behind a failed ClawHub scan; npm and the MCP Registry are published`);
+  console.log(`::warning::${PACKAGE}@${version} is staged on ClawHub behind a failed ClawHub scan; npm and the MCP Registry are published`);
 } else if (ID_CLAIMED.test(pub.out)) {
   const id = ID_CLAIMED.exec(pub.out)[1];
   setReason("plugin-id-claimed");

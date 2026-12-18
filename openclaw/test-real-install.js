@@ -5,9 +5,9 @@
 //   npm pack + npm i -g <tgz>    (the bin SYMLINK path - 0.1.0/0.1.1 were no-ops through it)
 //   openclaw plugins install <tgz>   (the documented install; 0.1.0-0.2.0 were REFUSED here:
 //                                    "plugin manifest requires configSchema")
-//   openclaw plugins install agent402-model-provider  (the PUBLISHED package by name, as a user
-//                                    runs it: npm, or ClawHub from 2026.11.5, plus
-//                                    npm:agent402-model-provider there; same verdict as the tgz)
+//   openclaw plugins install npm:agent402-model-provider  (the PUBLISHED package by name, as a user
+//                                    runs it, plus clawhub:@mikeypetrillo/agent402-model-provider
+//                                    same verdict as the tgz)
 //   agent402-model-provider setup --write  (through the symlink, against a stub gateway)
 //   openclaw models list / status    (the provider and primary OpenClaw actually sees)
 //   openclaw gateway run             (the plugin service must start the loopback proxy)
@@ -202,10 +202,9 @@ try {
   // install: the provenance notice is the host's word on every outside plugin,
   // not an artifact of installing from a tgz. A TTY user answers two y/N
   // prompts; CI gives the same consent with flags.
-  // The bare name goes where the host sends it: npm through 2026.11.4, ClawHub
-  // from 2026.11.5 (the same release is published to both). On a ClawHub-default
-  // host the npm channel is proven too, with the explicit `npm:` prefix.
-  const bareSource = /ClawHub by default/.test(installHelp.out) ? "clawhub" : "npm";
+  // From 2026.11.5 the host installs ClawHub package names by default (the same
+  // release is published to npm and ClawHub); the npm channel is proven on
+  // every host with the explicit `npm:` prefix.
   // The name a user installs today: this package's name once a real release of
   // it is on npm, and until then the earlier name it was published under
   // (scripts/lib/package-renames.js), whose release is the full plugin. A
@@ -218,19 +217,30 @@ try {
   const pub = released || !earlier ? ownName : earlier;
   if (pub !== ownName) console.log(`note - ${ownName} has no release on npm yet; the registry installs use ${pub}, the name its current release is under`);
   // The install line every page and README publishes is `npm:<pkg>` (it means
-  // npm on every host), so it is proven on every host. On a ClawHub-default
-  // host the bare name is tried as well; whether ClawHub shows the package at
-  // all is the listing check's to page (scripts/outside-listings-check.js,
-  // clawhub:absent), so a hidden listing is noted here, never read as the
-  // plugin failing to load. Any other bare-name failure still fails.
-  const registryInstalls = [[`npm:${pub}`, "npm"], ...(bareSource === "npm" ? [] : [[pub, bareSource]])];
-  for (const [spec, source] of registryInstalls) {
-    const regHome = join(work, `home-registry-${source}`);
+  // npm on every host), so it is proven on every host. ClawHub addresses a
+  // community plugin by its publisher scope (an unscoped bare name is never a
+  // ClawHub lookup), so the ClawHub legs use the scoped name the listing check
+  // reads (scripts/lib/clawhub-package.js):
+  // `clawhub:<scoped>` on every host whose install help names the prefix. The
+  // scoped name without a prefix is never installed: on a host that reads a
+  // bare name from npm it would name an npm scope we do not hold.
+  // Whether ClawHub shows the package at all is the listing check's to page
+  // (clawhub:absent), so a hidden listing is noted here, never read as the
+  // plugin failing to load. Any other ClawHub install failure still fails.
+  const { CLAWHUB_PACKAGE } = await import("../scripts/lib/clawhub-package.js");
+  const clawhubPrefix = /clawhub:/.test(installHelp.out);
+  if (!clawhubPrefix) console.log("note - this host's install help names no clawhub: prefix; the clawhub: install leg is not run");
+  const registryInstalls = [
+    [`npm:${pub}`, "npm", "npm"],
+    ...(clawhubPrefix ? [[`clawhub:${CLAWHUB_PACKAGE}`, "clawhub", "clawhub-prefix"]] : []),
+  ];
+  for (const [spec, source, leg] of registryInstalls) {
+    const regHome = join(work, `home-registry-${leg}`);
     await sh("mkdir", ["-p", regHome]);
     const regEnv = { ...env, HOME: regHome, OPENCLAW_STATE_DIR: regHome, OPENCLAW_CONFIG_PATH: join(regHome, "openclaw.json"), AGENT402_OPENCLAW_HOME: regHome };
     const ri = await sh(oc, ["plugins", "install", spec, "--force", ...CONSENT], { env: regEnv, cwd: regHome });
     if (source === "clawhub" && ri.status !== 0 && /Package not found on ClawHub/i.test(ri.out)) {
-      console.log(`note - ClawHub does not show ${pub} (a hidden or withdrawn listing): the bare-name install leg is skipped; the outside listings check pages clawhub:absent`);
+      console.log(`note - ClawHub does not show ${CLAWHUB_PACKAGE} (a hidden or withdrawn listing): the ${spec} install leg is skipped; the outside listings check pages clawhub:absent`);
       continue;
     }
     ok(ri.status === 0 && /Installed plugin: agent402/.test(ri.out), `openclaw plugins install ${spec} (${source}) installs (exit ${ri.status}: ${ri.out.trim().replace(/\s+/g, " ").slice(-300)})`);

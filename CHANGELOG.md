@@ -7,6 +7,21 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.4 - 2026-12-18
+
+### 2026-12-18 (Model provider on ClawHub)
+Packages:
+- agent402-model-provider 0.9.6: its README names the ClawHub install by the
+  publisher-scoped package name, with the `clawhub:` prefix.
+  `npm:agent402-model-provider` installs from npm on every host, as before.
+
+### 2026-12-18 (Private request headers)
+API:
+- A request carrying one of Agent402's own private request headers answers again instead of a 500: the header is taken off the request without breaking a later read of its headers.
+
+Index:
+- A removed seller stays out of the MPP index too, and an origin written with a trailing dot counts as the same seller.
+
 ## v2.29.3 - 2026-12-18
 
 ### 2026-12-18 (Research tool prices)

@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (63 scripts, one process each)
+# @step 1: Offline suites (64 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -112,6 +112,8 @@ t node scripts/test-golden-trajectories.js
 t node scripts/test-returning-wallet-paid.js
 # A buyer's own upstream key: the 402 quotes the own-key price only with the header, a cheap payment without it is refused unasked, the upstream gets the buyer's key and never ours, a refused key is 401 uncharged, and the key is in no log, answer, event or store (boots a paid server, stub facilitator and upstream)
 t node scripts/test-upstream-key.js
+# A private request header taken off a request leaves headers, headersDistinct and rawHeaders, and a later headersDistinct read still works (a bare rawHeaders splice made it throw: a 500 on every request carrying the header)
+t node scripts/test-request-header-drop.js
 # A buyer's own upstream key on the rails whose books read no signed amount (Solana, Stellar, Algorand): the sale is booked, and a charge the buyer left before is owed, at the own-key price, never the list price (boots a paid server on stub chains)
 t node scripts/test-upstream-key-rails.js
 # One-product MCP endpoint (/mcp/sec): profile lists only the SEC tools, hides the catalog meta tools, /mcp unchanged (boots a free server)

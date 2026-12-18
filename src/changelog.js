@@ -104,6 +104,21 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-18",
+    title: "Model provider on ClawHub",
+    items: [
+      "Packages: agent402-model-provider 0.9.6: its README names the ClawHub install by the publisher-scoped package name, with the `clawhub:` prefix. `npm:agent402-model-provider` installs from npm on every host, as before.",
+    ],
+  },
+  {
+    date: "2026-12-18",
+    title: "Private request headers",
+    items: [
+      "API: a request carrying one of Agent402's own private request headers answers again instead of a 500: the header is taken off the request without breaking a later read of its headers.",
+      "Index: a removed seller stays out of the MPP index too, and an origin written with a trailing dot counts as the same seller.",
+    ],
+  },
+  {
+    date: "2026-12-18",
     title: "Research tool prices",
     items: [
       "Tools: `demand-radar` and `bestsellers` cost $0.05 a call, up from $0.005.",

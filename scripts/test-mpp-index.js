@@ -8,7 +8,16 @@ import {
   __testResetSubmitted, __testSetSubmittedCap, __testReset, screenMppSellerForServe, mppIndexServed, verifyMppSeller, __testSetRegistryRow, MPP_LABEL_FIELDS_MAX,
   mppVisiblePath, MPP_SCREEN_ENDPOINTS_MAX, parseOffers, __testSeedMppEntry, selectReleasableMppSeeds, mergeSubmittedSeedRows,
 } from "../src/mpp-index.js";
-import { isMppChallenge } from "../src/x402-index.js";
+import { isMppChallenge, removeOrigin, restoreOrigin } from "../src/x402-index.js";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { mppCrawlDue, loadPersistedMppIndexCache, persistMppIndexCacheMerged, mppIndexSavesSettled } from "../src/mpp-index.js";
+
+// The operator's removed-origins list lives in a file of this run's own (read
+// lazily, so set before any call reads it).
+const removalDir = mkdtempSync(join(tmpdir(), "a402-mpp-remove-"));
+process.env.REMOVED_ORIGINS_FILE = join(removalDir, "removed-origins.json");
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { if (cond) { pass++; console.log(`ok - ${msg}`); } else { fail++; console.error(`FAIL - ${msg}`); } };
@@ -317,6 +326,76 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   const p = await verifyMppSeller(P, { probe: async (t) => ({ ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }), fetchText: async () => { throw new Error("none"); } });
   ok(!("listingCut" in p) && p.endpoints.length === 1 && !screenMppSellerForServe(p).untrustedContent, "control: a row inside the bound is kept whole and served unflagged");
 }
+
+// --- the operator's removed-origins list holds on the MPP side ---
+{
+  __testReset();
+  __testResetSubmitted();
+  const R = "https://removed-mpp.example";
+  // Origins with similar names: another TLD, a subdomain, another port, a prefix.
+  const LOOKALIKES = ["https://removed-mpp.example.org", "https://api.removed-mpp.example", "https://removed-mpp.example:8443", "https://removed-mpp.examples"];
+  const calls = [];
+  const probe = async (t) => { calls.push(t.url); return { ok: true, status: 402, url: t.url, at: Date.now(), offers: [], retryAfter: null, error: null }; };
+  const fetchText = async (u) => { calls.push(u); throw new Error("none"); };
+  const fetchDoc = async (u) => { calls.push(u); throw new Error("none"); };
+  const verify = (o) => verifyMppSeller(o, { probe, fetchText, fetchDoc });
+  const listed = () => new Set(mppIndexServed().sellers.map((x) => x.origin));
+  for (const o of [R, ...LOOKALIKES]) __testSetRegistryRow(o, { serviceUrl: o, name: "Weather", endpoints: [{ method: "GET", path: "/w" }] });
+  for (const o of [R, ...LOOKALIKES]) await verify(o);
+  ok([R, ...LOOKALIKES].every((o) => listed().has(o)), "removal: before it, the origin and its lookalikes are listed");
+  // A discovered-only origin (seeded, no listing yet) shows the drop is at once:
+  // the read's own backstop only fires on a listed one.
+  const SEEDED = "https://removed-seed.example";
+  seedFromOrigins([SEEDED, R, ...LOOKALIKES]);
+  const totalBefore = mppIndexSnapshot().discoveredTotal;
+
+  ok(removeOrigin(R).removed === true && removeOrigin(SEEDED).removed === true, "removal: the operator removes the origins (x402 removeOrigin)");
+  ok(mppIndexSnapshot().discoveredTotal === totalBefore - 2, `removal: the seeds are dropped at once, the counts with them (${totalBefore} -> ${mppIndexSnapshot().discoveredTotal})`);
+  ok(!listed().has(R), "removal: an already-listed origin is no longer listed");
+  ok(!mppIndexSnapshot().sellers.some((x) => x.origin === R), "removal: the snapshot every reader builds from (router, search, find, llms, counts) does not carry it");
+  ok(LOOKALIKES.every((o) => listed().has(o)), "removal: origins with similar names stay listed");
+
+  calls.length = 0;
+  ok(await verify(R) === null && calls.length === 0, `removal: a removed origin is sent nothing (${calls.length} requests)`);
+  ok(!listed().has(R), "removal: a probe attempt does not list it again");
+  const due = mppCrawlDue([R, ...LOOKALIKES]);
+  ok(!due.includes(R) && LOOKALIKES.every((o) => due.includes(o)), "removal: the crawl's due list skips it, and only it");
+  ok(seedFromOrigins([R]) === 0 && seedFromOrigins(["https://removed-mpp.example/"]) === 0, "removal: no seed source re-seeds it (same origin key, trailing slash too)");
+  // A trailing dot names the same host: folded to the bare key, so still removed.
+  ok(validateOriginInput(`${R}.`).origin === R && seedFromOrigins([`${R}.`, `${R}..`]) === 0, "removal: the dotted spelling folds to the removed key and is not seeded");
+  ok(parseMppScanList({ result: { data: { json: { total: 1, origins: [{ url: `${R}.` }] } } } }).rows.every((x) => x.origin === R), "removal: a registry row's dotted spelling reads as the bare origin");
+  ok(validateOriginInput(`${LOOKALIKES[0]}.`).origin === LOOKALIKES[0], "removal: a normal origin's dotted spelling is that origin");
+  let vcalls = 0;
+  const rd = await registerMppOrigin(validateOriginInput(`${R}.`).origin, { verify: async (o) => ({ origin: o, verified: true, verifiedAt: Date.now() }) });
+  ok(rd.removed === true && !listed().has(`${R}.`) && !listed().has(R), "removal: registering the dotted spelling is refused and nothing is listed");
+  const r = await registerMppOrigin(R, { verify: async (o) => { vcalls++; return { origin: o, verified: true, verifiedAt: Date.now() }; } });
+  ok(r.listed === false && r.removed === true && /removed/.test(r.error) && vcalls === 0, "removal: a registration is refused before any probe");
+  calls.length = 0;
+  for (const o of LOOKALIKES) await verify(o);
+  ok(calls.length === LOOKALIKES.length && LOOKALIKES.every((o) => calls.includes(`${o}/w`)), "removal: lookalikes are still probed");
+
+  // The stored listing: a warm start and a pull skip it, and a save drops it.
+  const file = join(removalDir, "mpp-cache.json");
+  const row = (o) => [o, { origin: o, verified: true, verifiedAt: Date.now(), lastProbeAt: Date.now(), name: "x" }];
+  writeFileSync(file, JSON.stringify({ savedAt: Date.now(), entries: [row(R), row("https://kept-warm.example")] }));
+  loadPersistedMppIndexCache(file);
+  ok(!listed().has(R) && listed().has("https://kept-warm.example"), "removal: a warm start skips the removed origin's stored row");
+  await persistMppIndexCacheMerged(file);
+  await mppIndexSavesSettled();
+  const stored = JSON.parse(readFileSync(file, "utf8")).entries.map((e) => e[0]);
+  ok(!stored.includes(R) && stored.includes("https://kept-warm.example"), `removal: a save drops the removed origin from the stored listing (${stored.length} rows)`);
+
+  // Restore lifts the block only; the origin returns on its source's next read.
+  ok(restoreOrigin(R).restored === true, "restore: the operator restores the origin");
+  ok(!listed().has(R), "restore: nothing is listed until a source names it again");
+  ok(seedFromOrigins([R]) === 1, "restore: a seed source can name it again");
+  calls.length = 0;
+  __testSetRegistryRow(R, { serviceUrl: R, name: "Weather", endpoints: [{ method: "GET", path: "/w" }] });
+  const back = await verify(R);
+  ok(back?.verified === true && calls.includes(`${R}/w`) && listed().has(R), "restore: the next crawl probes it and it is listed again");
+  restoreOrigin(SEEDED);
+}
+rmSync(removalDir, { recursive: true, force: true });
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

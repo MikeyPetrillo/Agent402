@@ -42,6 +42,7 @@
 // to the ordinary count.
 //
 // Nothing here creates a session, names a person or is logged with the token.
+import { dropRequestHeader } from "./request-header-drop.js";
 import { createHash } from "node:crypto";
 import { parseSwitch } from "./feature-flags.js";
 import { withLoopTimeout } from "./loop-deadline.js";
@@ -76,12 +77,7 @@ export function takeLinkAttestation(req) {
   // Only the PrivateToken scheme is ours: with one field it is removed; with
   // several, every field is removed when any is a PrivateToken (an ambiguous
   // credential is never passed to a payment gate).
-  delete req.headers.authorization;
-  if (Array.isArray(req.rawHeaders)) {
-    for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) {
-      if (String(req.rawHeaders[i]).toLowerCase() === "authorization") req.rawHeaders.splice(i, 2);
-    }
-  }
+  dropRequestHeader(req, "authorization");
   counts.taken++;
   const value = String(distinct[0]);
   if (distinct.length !== 1 || value.length > AAT_MAX_CHARS) { counts.malformed++; held.set(req, { malformed: true }); return; }

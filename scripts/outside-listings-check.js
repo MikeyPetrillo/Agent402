@@ -23,7 +23,8 @@
 //              from the registry's main branch, else from our listing pull
 //              request's branch while it is open): per-operation price vs
 //              /api/pricing, routes no longer live, and the networks PAY.md names.
-//   clawhub    the model provider plugin's ClawHub record (one public read):
+//   clawhub    the model provider plugin's ClawHub record, read by its scoped
+//              name (CLAWHUB_PACKAGE; one public read):
 //              its scan verdict and the version it serves vs the repository's
 //              (a release under review is hidden, so its version lags).
 //   bazaar     the hosted connector's MCP tool listings, read from the state the
@@ -62,6 +63,7 @@ import { RAILS, RETIRED_RAILS, railKey } from "../src/rails.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 import { mcpListingRoutes, mcpListingKey, mcpListingSlugOf, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
 import { pushAll } from "./lib/spread-safe.js";
+import { CLAWHUB_PACKAGE } from "./lib/clawhub-package.js";
 import { BARRED_UPSTREAMS, barredMentionPattern } from "../src/barred-upstreams.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -79,8 +81,9 @@ export const PAYSH_BASES = Object.freeze([
   "https://raw.githubusercontent.com/solana-foundation/pay-skills/main/providers/agent402-tools/tools",
   "https://raw.githubusercontent.com/MikeyPetrillo/pay-skills/add-agent402/providers/agent402-tools/tools",
 ]);
-/** The model provider plugin's package on ClawHub. */
-export const CLAWHUB_PACKAGE = "agent402-model-provider";
+/** The model provider plugin's package on ClawHub, by its publisher scope
+ *  (scripts/lib/clawhub-package.js). */
+export { CLAWHUB_PACKAGE };
 /** A barred source's finding id: its name, lower case, words joined by dashes. */
 export function barredSourceId(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -440,10 +443,9 @@ export function comparePaysh(openapi, payMd, live) {
 export function compareClawhub(answer, repoVersion) {
   if (!answer || typeof answer !== "object" || !("package" in answer)) throw Object.assign(new Error("unexpected answer shape"), { reason: "unparsable" });
   const p = answer.package;
-  // No record (or ClawHub's 404) is a listing finding: OpenClaw 2026.11.5 and
-  // later install a bare plugin name from ClawHub, and the package is then not
-  // installable there at all ("Package not found on ClawHub").
-  if (!p) return [{ surface: "clawhub", kind: "listing", key: "clawhub:absent", detail: `${CLAWHUB_PACKAGE} has no visible ClawHub record: a bare-name install on a ClawHub-default host fails until the publisher account restores it` }];
+  // No record (or ClawHub's 404) is a listing finding: the package is then not
+  // installable from ClawHub at all ("Package not found on ClawHub").
+  if (!p) return [{ surface: "clawhub", kind: "listing", key: "clawhub:absent", detail: `${CLAWHUB_PACKAGE} has no visible ClawHub record: a ClawHub install fails until the publisher account restores it` }];
   const out = [];
   const scan = typeof p.scanStatus === "string" ? p.scanStatus : "unknown";
   if (scan === "suspicious" || scan === "malicious") out.push({ surface: "clawhub", kind: "listing", key: `clawhub:scan:${scan}`, detail: `ClawHub's scan reads ${scan}: the listing is held back from installs until it is reviewed` });

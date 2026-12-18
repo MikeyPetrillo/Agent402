@@ -129,7 +129,7 @@ function stub(o, over = {}) {
       if (u.pathname.endsWith("/PAY.md")) return new Response(o.paysh.payMd, { status: 200, headers: { "content-type": "text/plain" } });
     }
     if (surface === "clawhub") {
-      ok(u.pathname === `/api/v1/packages/${CLAWHUB_PACKAGE}` && !init.headers?.authorization, "the ClawHub read is the package's public record, with no token");
+      ok(u.pathname === "/api/v1/packages/%40mikeypetrillo%2Fagent402-model-provider" && !init.headers?.authorization, `the ClawHub read is the package's public record by its publisher-scoped name, URL-encoded, with no token (${u.pathname})`);
       return json(o.clawhub);
     }
     if (surface === "aws") {
@@ -313,7 +313,7 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
   const o3 = outside();
   o3.clawhub = { package: null, owner: null };
   const r3 = await run({ env: ENV(o3), fetchImpl: stub(o3).fetchImpl, now: NOW });
-  ok(keys(r3.summary, "clawhub", "listing").join() === "clawhub:absent", "no ClawHub record is a listing finding (a bare-name install on a ClawHub-default host fails)");
+  ok(keys(r3.summary, "clawhub", "listing").join() === "clawhub:absent", "no ClawHub record is a listing finding (a ClawHub install fails)");
   // ClawHub answers 404 for a hidden or deleted package (#2148): measured, absent, paged like any listing finding.
   const o3b = outside();
   const gone = stub(o3b, { clawhub: 404 });
