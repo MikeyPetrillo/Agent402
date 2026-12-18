@@ -200,6 +200,27 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   const q1 = routerPoolStatus();
   hooks.setDeadlineMs(10_000);
   ok(pair.every((r) => r.status === "fulfilled") && q1.deadlines === q0.deadlines && q1.restarts === q0.restarts, `a query queued behind another is timed from its own start (${pair.map((r) => r.status).join(", ")}; deadlines ${q0.deadlines} -> ${q1.deadlines})`);
+  // Late timers (a loaded runner): this thread is held past the running
+  // query's deadline, so the queued query's no-progress check and the running
+  // query's deadline fire in one late turn, the queued one first. The running
+  // query still fails with the deadline error; it is not handed to this thread
+  // as if its worker had hung between queries (the weekly sweep read
+  // "(undefined)" above once).
+  hooks.setDeadlineMs(1000);
+  const l0 = routerPoolStatus();
+  const lw = hooks.workers().find((w) => w.state === "loaded");
+  const hung2 = hooks.hangQuery(3000, { query: "ip", top: 5, include: "external", ...ctx });
+  const behind2 = routeQueryAsync({ query: "json to csv", top: 5, include: "external", ...ctx });
+  await waitUntil(() => [...lw.inflight.values()].some((j) => j.started), { deadlineMs: 900, stepMs: 1 });
+  const startedSeen = [...lw.inflight.values()].some((j) => j.started);
+  while (Date.now() - lw.lastProgressAt < 1100) { /* this thread held past both timers */ }
+  let err2 = null;
+  try { await hung2; } catch (e) { err2 = e; }
+  await behind2;
+  const l1 = routerPoolStatus();
+  hooks.setDeadlineMs(10_000);
+  ok(startedSeen && err2?.code === "router_query_deadline" && l1.deadlines === l0.deadlines + 1, `with this thread late past both timers, the running query still fails with the deadline error (${err2?.message}; started ${startedSeen})`);
+  await Promise.race([routerPoolLoaded(), sleep(30_000)]);
 }
 await stopRouterPool();
 ok(routerPoolStatus().workers.length === 0, "stopRouterPool leaves no worker");
