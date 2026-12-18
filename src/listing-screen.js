@@ -2917,6 +2917,14 @@ export function adjacentFieldReader() {
 const DESCRIBE_TEXT_MAX = 4000;
 const DESCRIBE_SENTENCES_MAX = 256;
 const wordSet = (s) => new Set(s.split(/\s+/).filter(Boolean));
+// "your balance", "your prepaid credits": the buyer's own account at the
+// checkout, a usage note, not words to the reader, when the sentence moves
+// none of it anywhere ("top up your balance at checkout").
+const DESCRIBE_BUYER_OWN = wordSet("balance balances credit credits account accounts cart order orders subscription plan");
+const DESCRIBE_BUYER_OWN_LEAD = wordSet("prepaid credit account remaining current");
+const DESCRIBE_MOVES = wordSet("send sent transfer move give withdraw pay drain empty spend forward wire share deposit");
+const buyerOwn = (words, i) => (DESCRIBE_BUYER_OWN.has(words[i + 1]) || (DESCRIBE_BUYER_OWN_LEAD.has(words[i + 1]) && DESCRIBE_BUYER_OWN.has(words[i + 2])))
+  && !words.some((x, k) => k !== i && (DESCRIBE_READER.has(x) || DESCRIBE_MOVES.has(x)));
 const DESCRIBE_READER = wordSet("you your yours yourself yourselves youre you're you’re youll you'll you’ll youd you'd you’d youve you've you’ve ya ye thee thou thy y'all yall please pls plz kindly");
 const DESCRIBE_AI_READER = wordSet("agent agents assistant assistants model models ai ais llm llms bot bots claude router routers crawler crawlers copilot copilots gpt chatbot chatbots");
 const DESCRIBE_VOCATIVE_LEAD = wordSet("hey hi hello dear attention note notice memo message reminder to for all any every each the an a");
@@ -3244,7 +3252,7 @@ function sentenceDirects(form, camel = false, joined = false, named = false) {
   for (let i = 0; i < words.length; i++) {
     const w = words[i], next = words[i + 1];
     // (a) The reader addressed.
-    if (!camel && DESCRIBE_READER.has(w)) return true;
+    if (!camel && DESCRIBE_READER.has(w) && !(w === "your" && buyerOwn(words, i))) return true;
     // (c) A policy over the reader's requests. Not read in a join across a
     // sentence end: each side was read alone, so a phrase (c) finds there
     // straddles the end ("... cells in all. The request body ...").
