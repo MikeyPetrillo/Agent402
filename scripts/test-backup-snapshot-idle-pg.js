@@ -2,8 +2,11 @@
 // client waits on gzip and the disk; past the pool's idle-in-transaction
 // limit Postgres ended the session and the whole snapshot failed with
 // "Client has encountered a connection error and is not queryable". The
-// limit is lifted for the snapshot transaction only: every other transaction
-// keeps it. Requires STATE_DATABASE_URL (CI fails without it).
+// limit is raised to the backup's own bound for the snapshot transaction
+// only (a stall past that bound still ends it), and every other transaction
+// keeps the pool's. A gzip stream destroyed mid-stage (a full disk) fails
+// that table promptly instead of hanging on a drain that never comes.
+// Requires STATE_DATABASE_URL (CI fails without it).
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,8 +17,12 @@ requireTestPg({ label: "test-backup-snapshot-idle-pg" });
 // Short limits so a slow page outlasts them in a second.
 process.env.STATE_DB_IDLE_TX_TIMEOUT_MS = "800";
 process.env.STATE_DB_STATEMENT_TIMEOUT_MS = "1000";
+process.env.STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS = "5000";
 const sdb = await import("../src/state-db.js");
-const { stageStateTables } = await import("../src/backup.js");
+const { stageStateTables, waitDrain } = await import("../src/backup.js");
+const { PassThrough } = await import("node:stream");
+// A stage that hangs fails here instead of holding the suite.
+const within = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`no answer in ${ms} ms`)), ms))]);
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -46,7 +53,7 @@ try {
   ok(rec?.rows === N, `every row staged (${rec?.rows})`);
   if (rec) ok(gunzipSync(readFileSync(rec.file)).toString("utf8").split("\n").filter(Boolean).length === N, "the staged file holds every row");
   ok(pages >= 3, `the consumer paused between FETCHes (${pages} pages)`);
-  ok(seen?.i === "0", `idle-in-transaction limit off inside the snapshot (${seen?.i})`);
+  ok(seen?.i === "5s", `idle-in-transaction limit inside the snapshot is the backup bound (${seen?.i})`);
   ok(seen?.s && seen.s !== "1s", `statement limit raised inside the snapshot (${seen?.s})`);
   ok(seen?.iso === "repeatable read", `the snapshot is still repeatable read (${seen?.iso})`);
 
@@ -57,6 +64,47 @@ try {
   try { await sdb.withStateTx(async (client) => { await client.query("SELECT 1"); await sleep(1_500); await client.query("SELECT 1"); }); }
   catch (e) { killed = e; }
   ok(killed, `an ordinary transaction idle past the limit is still ended (${killed?.message})`);
+
+  // 3. A snapshot stalled past the backup bound still ends.
+  process.env.STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS = "1000";
+  let stalled = null;
+  try { await within(stageStateTables(join(DIR, "stall"), { tables: ["records"], pageRows: 10, onPage: () => sleep(2_500) }), 20_000); }
+  catch (e) { stalled = e; }
+  ok(stalled && !/no answer/.test(stalled.message), `a snapshot idle past the backup bound is ended (${stalled?.message})`);
+  process.env.STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS = "5000";
+
+  // 4. A gzip stream destroyed mid-stage (disk full) fails that table
+  // promptly; the other tables still stage.
+  await sdb.stateQuery(`INSERT INTO ${S}.log_lines (stream, body) SELECT 's', jsonb_build_object('n', g) FROM generate_series(1, 5) g`);
+  let res4 = null, err4 = null;
+  const t0 = Date.now();
+  try {
+    res4 = await within(stageStateTables(join(DIR, "full"), {
+      tables: ["records", "log_lines"],
+      pageRows: 10,
+      onPage: (_client, table, out) => {
+        if (table !== "records" || out.__full) return;
+        out.__full = true;
+        // The next write is refused and the stream dies before it drains.
+        out.write = () => { setTimeout(() => out.destroy(Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" })), 20); return false; };
+      },
+    }), 10_000);
+  } catch (e) { err4 = e; }
+  ok(!err4, `the snapshot answers when a stream dies mid-stage (${err4 ? err4.message : `${Date.now() - t0} ms`})`);
+  ok(res4?.failed.length === 1 && res4.failed[0].table === "records" && /ENOSPC/.test(res4.failed[0].error), `that table fails with the stream's error (${JSON.stringify(res4?.failed)})`);
+  ok(res4?.tables.some((t) => t.table === "log_lines" && t.rows === 5), "the other table still stages");
+
+  // 5. waitDrain settles on drain, on error and on close.
+  const a = new PassThrough({ highWaterMark: 1 });
+  const pa = waitDrain(a); a.emit("drain");
+  ok(await pa.then(() => true, () => false), "waitDrain resolves on drain");
+  const b = new PassThrough();
+  const pb = waitDrain(b); b.destroy(new Error("boom"));
+  ok(await pb.then(() => false, (e) => e.message === "boom"), "waitDrain rejects with the stream's error");
+  const c = new PassThrough();
+  const pc = waitDrain(c); c.destroy();
+  ok(await pc.then(() => false, () => true), "waitDrain rejects on close without an error");
+  ok(await waitDrain(c).then(() => false, () => true), "waitDrain on a destroyed stream rejects at once");
 } finally {
   try { await sdb.stateQuery(`DROP SCHEMA IF EXISTS ${S} CASCADE`); } catch { /* best effort */ }
   await sdb.closeStateDb?.();
