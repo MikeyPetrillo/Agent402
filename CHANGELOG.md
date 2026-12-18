@@ -12,7 +12,7 @@ Older releases, v2.11.0 and earlier, are in
 ### 2026-12-18 (Model provider on ClawHub)
 Packages:
 - agent402-model-provider 0.9.6: its README names the ClawHub install by the
-  publisher-scoped name, `clawhub:@mikeypetrillo/agent402-model-provider`.
+  publisher-scoped package name, with the `clawhub:` prefix.
   `npm:agent402-model-provider` installs from npm on every host, as before.
 
 ### 2026-12-18 (Private request headers)

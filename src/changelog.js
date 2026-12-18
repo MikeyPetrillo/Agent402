@@ -106,7 +106,7 @@ const ENTRIES = [
     date: "2026-12-18",
     title: "Model provider on ClawHub",
     items: [
-      "Packages: agent402-model-provider 0.9.6: its README names the ClawHub install by the publisher-scoped name, `clawhub:@mikeypetrillo/agent402-model-provider`. `npm:agent402-model-provider` installs from npm on every host, as before.",
+      "Packages: agent402-model-provider 0.9.6: its README names the ClawHub install by the publisher-scoped package name, with the `clawhub:` prefix. `npm:agent402-model-provider` installs from npm on every host, as before.",
     ],
   },
   {
