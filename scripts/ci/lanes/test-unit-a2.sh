@@ -142,6 +142,8 @@ t node scripts/test-solana-activity-store-pg.js
 t node scripts/test-stock-swap-reader-pg.js
 # Two boots on one state database against a stub chain set: the second reads every EVM scan's state back from Postgres instead of chain history.
 t node scripts/test-evm-boot-resume-pg.js
+# The backup snapshot outlives the pool's idle-in-transaction limit.
+t node scripts/test-backup-snapshot-idle-pg.js
 # The sanctions lists' stored copies on the database: the row from pieces, the write-through off the loop on a stalled disk, saves in order.
 t node scripts/test-sanctions-store-pg.js
 # The boot step drops the retired tollbooth_leads table, logs only its count, never recreates it.
