@@ -30,7 +30,8 @@ export function textToMarkdown(text) {
   // A "Page N" line is a running header only when the same words recur across
   // the document and, where the text layer marks its pages ("-- k of n --",
   // which closes page k), every copy stands the same distance from the page it
-  // sits on (N = page, or N = page - 1 after an unnumbered cover). "Continued
+  // sits on (N = page, or N = page - 1 after an unnumbered cover), on at least
+  // two pages. "Continued
   // on Page 4" on page 1 and "Continued on Page 7" on page 2 name other pages
   // at different distances: the author's text, kept.
   const headerKey = (line) => line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
@@ -44,9 +45,14 @@ export function textToMarkdown(text) {
       if (PDF_PAGE_MARKER.test(line)) { p++; continue; }
       if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) {
         const k = headerKey(line);
-        const seen = headerSeen.get(k) || { count: 0, offsets: new Set() };
+        const seen = headerSeen.get(k) || { count: 0, pages: 0, lastPage: 0, offsets: new Set() };
+        const n = headerPage(line);
         seen.count++;
-        seen.offsets.add(headerPage(line) - p);
+        if (seen.lastPage !== p) { seen.pages++; seen.lastPage = p; }
+        // A printed number is never ahead of the physical page: a positive
+        // offset is a pointer ("Continued on Page 2" on page 1), and a number
+        // past the safe range is not a page.
+        seen.offsets.add(Number.isSafeInteger(n) && n <= p ? n - p : NaN);
         headerSeen.set(k, seen);
       }
     }
@@ -54,7 +60,7 @@ export function textToMarkdown(text) {
   const isRunningHeader = (line) => {
     if (line.length > 80 || !PDF_RUNNING_HEADER.test(line)) return false;
     const seen = headerSeen.get(headerKey(line));
-    return Boolean(seen) && seen.count >= 2 && (!marked || seen.offsets.size === 1);
+    return Boolean(seen) && seen.count >= 2 && (!marked || (seen.pages >= 2 && seen.offsets.size === 1 && !seen.offsets.has(NaN)));
   };
   const out = [];
   let para = [];
