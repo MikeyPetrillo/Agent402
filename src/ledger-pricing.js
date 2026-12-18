@@ -43,7 +43,6 @@ function priceLabel(tools, pred) {
 
 export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnabled(), mpp = mppMethodsSummary().enabled } = {}) {
   const tools = toolList(catalog);
-  const totalCount = tools.length;
   // The paid plan's floor, read from the catalog like every row below.
   const floorPrices = tools.map(priceNum).filter((n) => Number.isFinite(n) && n > 0);
   const floor = floorPrices.length ? fmtUsd(minOf(floorPrices)) : "$0.001";
@@ -68,9 +67,9 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
   // The card path is in the title only while credits are on sale (worded by
   // creditsPayShort: crypto only while CREDITS_CRYPTO is on).
   const title = credits
-    ? `Pricing - pay per call by ${creditsPayShort()} or x402, ${fmtNum(totalCount)} tools | Agent402`
-    : `Pricing - x402 pay-per-call, ${fmtNum(totalCount)} tools | Agent402`;
-  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, all ${fmtNum(totalCount)} tools from ${floor}.`;
+    ? `Pricing - pay per call by ${creditsPayShort()} or x402, 500+ tools | Agent402`
+    : `Pricing - x402 pay-per-call, 500+ tools | Agent402`;
+  const description = `Two ways to pay: free via proof-of-work, or ${RAILS_SHORT} from ${floor}/call over ${wires}. No signup${credits ? " to pay from a wallet" : ""}, no minimum; card welcome for reports; monitors are the one subscription. ${fmtNum(freeCount)} tools free, the rest of the 500+ from ${floor}.`;
 
   // -- feature-list helpers --------------------------------------------------
   // On the dark paid card the tick is --accent-lit: panels never take the page accent.
@@ -181,7 +180,7 @@ export function ledgerPricingPage(baseUrl, catalog, { credits = creditsSalesEnab
         <p id="chains" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">x402 takes ${esc(RAILS_OR)}${tempoEnabled() ? "; MPP also settles natively on Tempo" : ""}.</p>${lightning ? `
         <p id="lightning" style="font-size:var(--fs-sm);line-height:1.5;color:var(--on-panel-muted);margin:0 0 var(--sp-4h);">${lightning.pricing('style="color:var(--on-panel);"')}</p>` : ""}
         <div style="display:flex;flex-direction:column;gap:var(--sp-2);font-size:var(--fs-md);color:var(--on-panel);border-top:1px solid var(--panel-rule-2);padding-top:var(--sp-4h);">
-          ${check(`All ${fmtNum(totalCount)} tools on an EVM chain, including browser and memory`, true)}
+          ${check(`Every tool on an EVM chain, including browser and memory`, true)}
           ${identityCount ? check(`${fmtNum(identityCount)} wallet-identity ${identityCount === 1 ? "tool takes" : "tools (memory among them) take"} an EVM payment only`, true) : ""}
           ${check("A fixed price per tool call; an upto payment for a metered model call settles actual usage plus the per-request fixed part the quote carries", true)}
           ${check("Non-custodial on this rail: you sign, we hold no balance", true)}

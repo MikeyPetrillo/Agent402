@@ -154,7 +154,7 @@ ${CLAUDE_CODE_ADD_COMMAND}`)}
 <h2>How a paid tool is paid</h2>
 <p>${payText}</p>
 <h2>More</h2>
-${links([["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", "Pay-per-call APIs"], ["/compare", "Compare"]])}`;
+${links([["/guides/add-paid-tools-to-mcp-client", "Add paid tools to your MCP client"], ["/integrations/mcp", "MCP package"], ["/docs/MCP-Connector", "Connector docs"], ["/how-to-pay", "How to pay"], ["/pay-per-call-api", "Pay-per-call APIs"], ["/compare", "Compare"]])}`;
   return page(baseUrl, {
     path: "/paid-mcp-tools",
     title: "Paid MCP tools for AI agents | Agent402",

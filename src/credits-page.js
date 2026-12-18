@@ -29,6 +29,7 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
 const connectorNote = (baseUrl) => `<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
 
 export const CREDITS_CSS = `
+  .cr-answer{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);font-weight:500;margin:0 0 var(--sp-3);max-width:var(--measure)}
   .cr-pick{margin-top:var(--sp-2)}
   .cr-pick h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
   .cr-pick fieldset{border:0;margin:0 0 var(--sp-3h);padding:0;min-width:0}
@@ -113,7 +114,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   <section class="hero">
     <div class="eyebrow">Prepaid credits · ${salesEnabled ? "no wallet" : "issued keys"}</div>
     <h1 class="ml-h1-display">${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
-    <p class="lede">${salesEnabled
+    ${salesEnabled ? `<p class="cr-answer" id="credits-answer">Pay-per-call tools for AI agents, paid by credit card with no crypto needed.</p>
+    ` : ""}<p class="lede">${salesEnabled
       ? `Buy credits once by ${creditsPayPhrase()} and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
@@ -162,7 +164,7 @@ ${ledgerFooterCompact()}
     robots: "noindex, follow",
   });
   return ledgerShell({
-    title: "Agent402 Credits: prepaid credits for 500+ tools",
+    title: "Pay-per-call tools for AI agents by card: Agent402 Credits",
     // Fits the 155-character snippet whole with the packs' range; no claim
     // about accounts (a buyer signs in with an email before paying).
     description: `Buy ${dollarRange(Object.values(packs))} of credits by ${creditsPayPhrase()}, get a key for 500+ paid tools. Debited only on success; unspent balance refunded on request.`,

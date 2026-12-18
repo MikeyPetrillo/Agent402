@@ -7,6 +7,20 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.5 - 2026-12-18
+
+### 2026-12-18 (Guides for buyer questions)
+Site:
+- Four new guides answer common buyer questions: SEC filings, crypto prices and web scraping per call for an AI agent, and adding paid tools to an MCP client. Each has a copy-paste example and an FAQ.
+- `/credits` says plainly that it is pay-per-call for AI agents by credit card, with no crypto needed.
+- Pages state the catalog size as "500+".
+
+MCP:
+- The Claude connector's page has a troubleshooting section, opening its address in a browser goes to that page, and tools that spend credits are marked as spending, so Claude asks before running them.
+
+Payments:
+- The MPP Lightning offer names the invoice's payee as its recipient.
+
 ## v2.29.4 - 2026-12-18
 
 ### 2026-12-18 (Model provider on ClawHub)

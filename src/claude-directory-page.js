@@ -1,8 +1,8 @@
 // /connectors/claude: the documentation page for the directory connector
 // (/mcp/claude, src/claude-directory.js), the address its directory listing
 // gives as Documentation. It says how to sign in, how credits and the daily
-// cap work, which tools the connector serves, how data is handled and where
-// to ask for help.
+// cap work, which tools the connector serves, how data is handled, what to
+// do when a call is refused and where to ask for help.
 //
 // Held to the same policy as the connector: no wallet, crypto, payment-wire
 // or ad wording in what it shows, and credits named as bought by card or
@@ -92,6 +92,15 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
 
   <h2 ${H2} id="data">Data handling</h2>
   <p ${P}>Your email is used to send the sign-in code and to find your credits balances. The connection records the app's name, the balance it pays from, its cap and when it was last used, so you can see and end it on your balance page. What a tool call keeps, and for how long, is set out in the ${link("/privacy", "privacy policy")}; use of the connector is subject to the ${link("/terms", "terms of service")}.</p>
+
+  <h2 ${H2} id="troubleshooting">Troubleshooting</h2>
+  <ul style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:var(--measure);">
+    <li ${LI}>Claude shows Connect or Reconnect: the sign-in did not finish. Connect again and complete the email code and the Allow step.</li>
+    <li ${LI}>A call is refused for the daily cap: raise the cap on your ${link(ACCOUNT_PATH, "balance page")}, or wait until the cap resets at 00:00 UTC.</li>
+    <li ${LI}>A call is refused because the balance is too low: add credits at ${link("/credits", "agent402.tools/credits")}.</li>
+    <li ${LI}>A call says nothing was run or charged: the tool or one of its inputs is not offered on this connector. ${code(DIRECTORY_SEARCH_NAME)} lists each tool with its inputs.</li>
+    <li ${LI}>A web page or PDF cannot be read: the address must be public, and a site's robots.txt can refuse it.</li>
+  </ul>
 
   <h2 ${H2} id="support">Support</h2>
   <p ${P}>Write to <a href="mailto:${esc(help)}" ${A}>${esc(help)}</a> with any question about the connector, a charge or your balance.</p>

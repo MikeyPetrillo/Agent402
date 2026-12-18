@@ -1,6 +1,7 @@
 // The MPP `lightning` charge method, pinned to draft-lightning-charge-00:
 //   challenge  method="lightning", intent="charge", request = { amount: "<whole
-//              sats>", currency: "sat", methodDetails: { invoice, paymentHash,
+//              sats>", currency: "sat", recipient: <the invoice's payee node
+//              key, when read from it>, methodDetails: { invoice, paymentHash,
 //              network } }, expires no later than the invoice; the id is our
 //              HMAC (MPP_SECRET_KEY) over the challenge, so the invoice inside
 //              it is authoritative.
@@ -18,13 +19,24 @@ import { mppLightningEnabled } from "./lightning-config.js";
 export const LIGHTNING_METHOD = "lightning";
 export const LIGHTNING_DRAFT = "draft-lightning-charge-00";
 
+/** The invoice's payee as the draft's optional `recipient` (method-native: the
+ *  node's compressed public key, 66 hex): the key mintLightningOffer read from
+ *  the invoice itself (src/bolt11.js recovers it from the invoice signature
+ *  and refuses an invoice whose `n` field names another key). Null when the
+ *  offer carries no such key, and the challenge then names no recipient: it
+ *  is never a key other than the invoice's payee. */
+export function payeeOf(offer) {
+  const k = String(offer?.payee || "");
+  return /^0[23][0-9a-f]{64}$/.test(k) ? k : null;
+}
+
 /** The serialized challenge for an offer. */
 export function lightningChallengeFor(offer, { realm, secretKey, network }) {
   const challenge = Challenge.from({
     realm,
     method: LIGHTNING_METHOD,
     intent: "charge",
-    request: { amount: String(offer.sats), currency: "sat", methodDetails: { invoice: offer.invoice, paymentHash: offer.paymentHash, network } },
+    request: { amount: String(offer.sats), currency: "sat", ...(payeeOf(offer) ? { recipient: payeeOf(offer) } : {}), methodDetails: { invoice: offer.invoice, paymentHash: offer.paymentHash, network } },
     expires: new Date(offer.expiresAt).toISOString(),
     secretKey,
   });

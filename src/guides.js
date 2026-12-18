@@ -26,7 +26,7 @@ import { mppSessionsConfigured, mppSessionConfig, MPP_SESSIONS_GUIDE_SLUG } from
 import { onrampOffered, BUY_USDC_GUIDE_SLUG, BUY_USDC_LINE, BUY_USDC_EXPIRES_SECONDS } from "./onramp-offer.js";
 import { ONRAMP_SESSION_PATH } from "./onramp-session.js";
 import { FLAGSHIP_SLUGS, FLAGSHIP_MCP_NAMES } from "./mcp-flagship.js";
-import { creditsSalesEnabled, creditsPrepaymentPhrase, creditsPayPhrase, creditsPayShort } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsPrepaymentPhrase, creditsPayPhrase, creditsPayShort, creditsConnectorOn, CREDITS_CONNECTOR_PATH } from "./credits-sales.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredRoutesInline, meteredFromPrice, meteredQuoteSentence, meteredTimeoutSentence, meteredDefaultModel, flatTiersLine, meteredCurl } from "./metered-lead.js";
 // The buying-at-volume guide quotes each limit from the code that enforces it.
@@ -205,30 +205,79 @@ const GUIDE_LINES = {
   "x402-in-5-minutes": "A working x402 example: read a 402 quote, pay it from your own wallet, get the result.",
   "pay-for-an-api-without-signing-up": "Pay per request from the agent's own wallet, with no account and no API key.",
   "proof-of-work-free-tier": "Pure-CPU tools free with no signup or wallet: solve a small sha256 puzzle per request.",
-  "verify-signed-receipts": "What a signed receipt says, where it arrives, and how to verify it offline or with one free call.",
-  "x402-seller-reliability": "Read a seller's reputation words before paying: what each metric means and how the router uses it.",
-  "charge-ai-crawlers": "Put agent402-tollbooth in front of a site: people browse free, AI crawlers pay per request or solve a proof-of-work.",
-  "usdc-model-gateway": "Call third-party models on the OpenAI-compatible wire format and pay each call in USDC, with no API key.",
+  "verify-signed-receipts": "What a signed receipt says and how to verify it, offline or free.",
+  "x402-seller-reliability": "What each reputation metric means and how the router uses it.",
+  "charge-ai-crawlers": "People browse free; AI crawlers pay per request or solve a proof-of-work.",
+  "usdc-model-gateway": "Third-party models on the OpenAI-compatible wire format, paid per call in USDC.",
   [BUY_USDC_GUIDE_SLUG]: "A one-time link to buy USDC on Coinbase for the wallet your agent pays from.",
   "x402-vs-mpp": "What each protocol is, where they differ on the wire, and when the choice matters.",
-  "buying-at-volume": "The limits and their Retry-After, retries that never pay twice, spend caps, job links and the errors to handle.",
-  "content-pipeline": "Research, script, speech, images, transcripts, subtitles and dubbing, each stage one paid call from one wallet.",
+  "buying-at-volume": "Limits, retries that never pay twice, spend caps and the errors to handle.",
+  "content-pipeline": "Research, script, speech, images, subtitles and dubbing, one paid call a stage.",
   "durable-memory-for-agents": "Wallet-keyed memory across sessions: writes, cross-wallet grants, audit logs and semantic recall.",
+  "sec-filings-api-for-ai-agents": "Filings, XBRL financials and insider trades from EDGAR.",
+  "crypto-price-api-for-ai-agents": "Checked coin and token prices, up to 25 a request.",
+  "web-scraping-api-for-ai-agents": "Pages and PDFs as markdown, and whole-site crawls.",
+  "add-paid-tools-to-mcp-client": "agent402-mcp from npm, paid per call under your caps.",
   "sell-your-api-over-x402": "Put a per-call USDC paywall in front of any HTTP endpoint and get discovered by agents.",
   "agent-to-agent-payments": "How one agent pays another's endpoint: the 402, the signed header, settlement and the receipt.",
-  "x402-payments-toolkit": "Read a quote, check balance and gas, build the authorization and verify the settlement, without touching funds.",
-  "usdg-payments-robinhood-chain": "Pay or accept USDG on Robinhood Chain over x402: chain parameters, buyer code and on-chain verification.",
-  "create-agent-wallet": "Generate the key locally, rehearse a payment with faucet USDC on Base Sepolia, then fund the wallet by card.",
+  "x402-payments-toolkit": "Read quotes, balances and gas, build authorizations and verify settlement, without touching funds.",
+  "usdg-payments-robinhood-chain": "Chain parameters, buyer code and on-chain verification for USDG.",
+  "create-agent-wallet": "Generate the key locally, rehearse on Base Sepolia, then fund the wallet.",
   "smart-order-router": "Describe a task, pay once, and the router buys the result from a proven seller.",
-  "x402-and-mpp": "How one server answers x402 and MPP from the same routes, and where MPP's tempo method settles on its own path.",
+  "x402-and-mpp": "One server answers x402 and MPP from the same routes; tempo settles on its own path.",
   "why-many-chains": "Why Agent402 settles on more chains than Base, chain by chain.",
-  "x402-facilitators": "What a facilitator's three endpoints do, when settlement happens, how fallbacks work, and when to run your own.",
-  "self-host-x402-server": "Boot the open-source server free, switch on payment to your own wallet, and add your own tool.",
+  "x402-facilitators": "A facilitator's three endpoints, settlement timing, fallbacks, and running your own.",
+  "self-host-x402-server": "Boot it free, take payment to your own wallet, add your own tool.",
   "pay-with-coinbase-agentic-wallet": "The exact commands, the spend caps to set, and the two extensions honored (payment-identifier, bazaar).",
-  "coinbase-business-get-paid-by-agents": "Put a USDC price on your API with agent402-tollbooth and settle each payment into a Coinbase Business account.",
-  "agent-hosts": "Models through an OpenAI-compatible base URL and tools through MCP. Copy the block for your host.",
+  "coinbase-business-get-paid-by-agents": "Price your API in USDC with agent402-tollbooth, settled into a Coinbase Business account.",
+  "agent-hosts": "Models through an OpenAI-compatible base URL, tools through MCP, per host.",
   "openclaw-model-provider": CREDITS_ON ? "One config block points OpenClaw at the gateway, paid with a prepaid credits key or per call from a wallet." : "One config block points OpenClaw at the gateway, paid per call in USDC from a wallet over x402.",
 };
+
+// The buyer-question guides (SEC filings, crypto prices, web scraping, paid
+// tools in an MCP client) share their "how to pay" list, their SDK snippet and
+// their MCP call, each read from the switches that sell a rail, so no guide
+// offers a way to pay this server does not take. A guide's `faq` renders as
+// its last section and as FAQPage JSON-LD from the same strings (guidePage).
+function buyerPayWaysMd() {
+  return `- **From a wallet, over x402.** The wallet holds ${RAILS_COUNT_MD} and signs the price the 402 names. Paying from a wallet needs no account and no API key.${mppOffered() ? `
+- **Over MPP.** The same 402 carries MPP \`WWW-Authenticate: Payment\` challenges, so an MPP client pays it instead.` : ""}${CREDITS_ON ? `
+- **By card, no crypto needed.** Buy [prepaid credits](/credits) by ${creditsPayPhrase({ noCrypto: true })} and send the key as \`Authorization: Bearer a402_...\`. Each paid call is debited at its list price only when it succeeds. Routes that buy from an outside seller, and wallet-scoped routes such as memory, take a wallet.` : ""}
+
+On x402, a call that answers an error is not charged. ${SETTLE_FIRST_SENTENCE} [How to pay, rail by rail](/how-to-pay).`;
+}
+function buyerSdkMd(slug, input, name) {
+  return `\`\`\`js
+import { Agent402 } from "agent402-client";
+import { wrapFetchWithPayment } from "@x402/fetch";
+import { x402Client } from "@x402/core/client";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
+import { privateKeyToAccount } from "viem/accounts";
+
+const client = new x402Client();
+client.setSpendControls?.(false); // maxPerCallUsd below is the cap
+registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_KEY) });
+const payFetch = wrapFetchWithPayment(fetch, client);
+const a = new Agent402({ fetch: payFetch, x402Client: client, maxPerCallUsd: 0.05 });
+
+const ${name} = await a.call("${slug}", ${input});
+\`\`\`
+
+[agent402-client](/integrations/client) refuses any quote above \`maxPerCallUsd\` before it signs.${CREDITS_ON ? ` With a credits key instead of a wallet: \`new Agent402({ creditsKey: process.env.AGENT402_CREDITS_KEY })\`.` : ""}`;
+}
+function buyerMcpMd(slug, params) {
+  return `With [agent402-mcp](/integrations/mcp) set up and paying (see [add paid tools to your MCP client](/guides/add-paid-tools-to-mcp-client)), the agent runs it with \`catalog.call\`:
+
+\`\`\`json
+{ "slug": "${slug}", "params": ${params} }
+\`\`\``;
+}
+/** The no-card answer every buyer-question FAQ shares. */
+const buyerCardAnswer = () => CREDITS_ON
+  ? `Yes. Prepaid credits are bought by ${creditsPayPhrase({ noCrypto: true })} at agent402.tools/credits, and the credits key pays these routes with no wallet and no crypto.`
+  : `Not on this server today: these routes are paid per call from a wallet over x402${mppOffered() ? " or MPP" : ""}.`;
+/** The failed-call answer, scoped to the rail it is true on. */
+const buyerFailedAnswer = () => `On x402, a call that answers an error is not charged.${CREDITS_ON ? " A credits key is debited only when the call succeeds." : ""}${SETTLE_FIRST_SENTENCE ? ` ${SETTLE_FIRST_SENTENCE}` : ""}`;
 
 const GUIDES = [
   {
@@ -366,9 +415,9 @@ at a [public wallet](https://agent402.tools/api/stats).
   },
   {
     slug: "pay-for-an-api-without-signing-up",
-    metaDescription: "An AI agent pays for an API per request from its own wallet over x402 or MPP: no account, no API key. The 402 names the price; a receipt comes back.",
+    metaDescription: "How to let your AI agent pay for API calls per request, with no API key: it pays from its own wallet over x402 or MPP, and the 402 names the price.",
     title: "How can an AI agent pay for an API without signing up?",
-    seoTitle: "Pay for an API without signing up",
+    seoTitle: "Let your AI agent pay for API calls, no API key",
     description:
       "Pay per request from the agent's own wallet over x402 or MPP, with no account and no API key: the 402 names the price, the wallet signs, and the answer comes back with its receipt. Pure-CPU tools are free through proof-of-work.",
     md: () => `
@@ -1909,6 +1958,287 @@ runs it. Weather data by Open-Meteo.com (CC BY 4.0).
 `,
   },
   {
+    slug: "sec-filings-api-for-ai-agents",
+    metaDescription: "An AI agent reads SEC filings, XBRL financials, insider trades and EDGAR full-text search, paid per call from a wallet, with no API key.",
+    title: "SEC filings API for AI agents, pay per call",
+    seoTitle: "SEC filings API for AI agents, pay per call",
+    description:
+      "A company's latest 10-K, 10-Q or 8-K, its reported financials, Form 4 insider trades and full-text search across EDGAR, one paid call each.",
+    md: () => `
+An AI agent can read SEC filings by calling Agent402's EDGAR routes and paying
+for each call: from its own wallet over x402${mppOffered() ? " or MPP" : ""}${CREDITS_ON ? `, or with a prepaid credits key bought by ${creditsPayShort()}` : ""}.
+Paying from a wallet needs no subscription and no API key.
+[\`edgar-filings\`](/tools/edgar-filings) returns a company's latest filings for
+{{price:edgar-filings}} a call.
+
+## Which tool answers which question
+
+| Question | Tool | Price per call |
+| --- | --- | --- |
+| What did the company file most recently (10-K, 10-Q, 8-K, S-1, Form 4)? | [\`edgar-filings\`](/tools/edgar-filings) | {{price:edgar-filings}} |
+| What is this ticker's CIK? | [\`edgar-company-lookup\`](/tools/edgar-company-lookup) | {{price:edgar-company-lookup}} |
+| Which XBRL figures (revenue, assets and the rest) did it report? | [\`edgar-company-facts\`](/tools/edgar-company-facts) | {{price:edgar-company-facts}} |
+| How did one figure change across filings? | [\`edgar-company-concept\`](/tools/edgar-company-concept) | {{price:edgar-company-concept}} |
+| Which officers and directors bought or sold? | [\`edgar-insider-trades\`](/tools/edgar-insider-trades) | {{price:edgar-insider-trades}} |
+| What does an investment manager hold (13F)? | [\`edgar-13f-holdings\`](/tools/edgar-13f-holdings) | {{price:edgar-13f-holdings}} |
+| Which filings contain a phrase? | [\`edgar-search\`](/tools/edgar-search) | {{price:edgar-search}} |
+
+The [SEC filings deep-dive](/skills/sec-filings-deep-dive) pack runs the EDGAR
+routes above in one call for {{price:skill-sec-filings-deep-dive}}.
+
+## Try it with curl
+
+\`\`\`bash
+curl -i "https://agent402.tools/api/edgar-filings?ticker=AAPL&form=10-K"
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the filings, newest first, each
+with its form, filing date, report date, accession number and a link to the
+document on the SEC's EDGAR site.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl -H "Authorization: Bearer a402_..." "https://agent402.tools/api/edgar-filings?ticker=AAPL&form=10-K"
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("edgar-filings", '{ ticker: "AAPL", form: "10-K" }', "filings")}
+
+## From an MCP client
+
+${buyerMcpMd("edgar-filings", '{ "ticker": "AAPL", "form": "10-K" }')}
+
+## How to pay
+
+${buyerPayWaysMd()}
+
+## Source
+
+Filings are public records the U.S. Securities and Exchange Commission
+publishes on EDGAR, and each filing row links its document there. Agent402
+is not affiliated with or endorsed by the SEC. Information only, not investment
+advice.
+`,
+    faq: () => [
+      { q: "Do I need an account or an API key to get SEC filings?", a: `No account or API key is needed to pay from a wallet: the agent pays each call over x402${mppOffered() ? " or MPP" : ""} and the payment is the access.${CREDITS_ON ? ` A prepaid credits key bought by ${creditsPayShort()} works too.` : ""}` },
+      { q: "How much does an SEC filings call cost?", a: "edgar-filings costs {{price:edgar-filings}} a call, edgar-company-facts {{price:edgar-company-facts}} and edgar-search {{price:edgar-search}}. Every price is in the 402 before anything is paid." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "crypto-price-api-for-ai-agents",
+    metaDescription: "An AI agent reads a checked current crypto price for up to 25 coins in one call, paid per request in USDC over x402 from a wallet, with no API key.",
+    title: "Crypto price API for AI agents, pay per request",
+    seoTitle: "Crypto price API for AI agents, pay per request",
+    description:
+      "Checked current prices for coins by symbol, by contract address or by Solana mint, one paid request each.",
+    md: () => `
+An AI agent can get a coin's current price by calling
+[\`crypto-price\`](/tools/crypto-price) and paying {{price:crypto-price}} per request: in USDC
+from its own wallet over x402${mppOffered() ? " or MPP" : ""}${CREDITS_ON ? `, or with a prepaid credits key bought by ${creditsPayShort()}` : ""}.
+One request reads up to 25 coins. Paying from a wallet needs no subscription and no
+API key.
+
+## Which tool answers which question
+
+| Question | Tool | Price per call |
+| --- | --- | --- |
+| What is BTC, ETH or SOL worth now? (symbols or coin ids, up to 25) | [\`crypto-price\`](/tools/crypto-price) | {{price:crypto-price}} |
+| What is this token worth? (contract address on a named platform, up to 25) | [\`coin-price-by-contract\`](/tools/coin-price-by-contract) | {{price:coin-price-by-contract}} |
+| What is this ERC-20 worth in USD? (one contract and network) | [\`token-price\`](/tools/token-price) | {{price:token-price}} |
+| What are these Solana mints worth? (up to 50, priced from on-chain pool accounts) | [\`sol-price\`](/tools/sol-price) | {{price:sol-price}} |
+| How did a token move over the last N days? | [\`token-price-history\`](/tools/token-price-history) | {{price:token-price-history}} |
+
+\`crypto-price\` and \`coin-price-by-contract\` check each USD price against a second
+source where one lists it and say whether they agree. Each answer is a checked
+current price with its age and a staleness flag, not a market-data feed: no
+price series, volume or market cap figures come back.
+\`token-price-history\` answers computed statistics (change, volatility,
+drawdown), not the series behind them.
+
+## Try it with curl
+
+\`\`\`bash
+curl -i "https://agent402.tools/api/crypto-price?coins=BTC,ETH&currency=usd"
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets each coin's price, its age, a
+staleness flag and the second-source check.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl -H "Authorization: Bearer a402_..." "https://agent402.tools/api/crypto-price?coins=BTC,ETH&currency=usd"
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("crypto-price", '{ coins: "BTC,ETH", currency: "usd" }', "prices")}
+
+## From an MCP client
+
+${buyerMcpMd("crypto-price", '{ "coins": "BTC,ETH", "currency": "usd" }')}
+
+## How to pay
+
+${buyerPayWaysMd()}
+
+\`crypto-price\` and \`coin-price-by-contract\` answers carry a \`credit\` field
+with the attribution their market data source requires. Information only, not investment advice.
+`,
+    faq: () => [
+      { q: "Can an AI agent pay per request for crypto prices in USDC?", a: `Yes. crypto-price answers HTTP 402 with its price of {{price:crypto-price}}, the agent's wallet signs a USDC payment over x402, and the same request sent again returns the prices.${mppOffered() ? " MPP clients pay the same 402." : ""}` },
+      { q: "How many coins does one request cover?", a: "crypto-price and coin-price-by-contract read up to 25 coins or contracts per request, and sol-price up to 50 Solana mints." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Is a failed request charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "web-scraping-api-for-ai-agents",
+    metaDescription: "An AI agent turns a web page into markdown, renders JavaScript pages in a real browser or crawls a site, paid per call from a wallet, with no API key.",
+    title: "Web scraping API for AI agents, pay per call",
+    seoTitle: "Web scraping API for AI agents, pay per call",
+    description:
+      "Turn a web page into clean markdown, render a JavaScript page in a real browser, crawl a site or read a PDF, one paid call each.",
+    md: () => `
+An AI agent can turn a web page into clean markdown by calling
+[\`extract\`](/tools/extract) for {{price:extract}} a call, or
+[\`render\`](/tools/render) for {{price:render}} when the page is built with
+JavaScript, and paying from its own wallet over x402${mppOffered() ? " or MPP" : ""}${CREDITS_ON ? `, or with a prepaid credits key bought by ${creditsPayShort()}` : ""}.
+Paying from a wallet needs no subscription and no API key.
+
+## Which tool answers which job
+
+| Job | Tool | Price per call |
+| --- | --- | --- |
+| Read one page's article text as markdown | [\`extract\`](/tools/extract) | {{price:extract}} |
+| Read a page that builds its content with JavaScript, in a real headless browser | [\`render\`](/tools/render) | {{price:render}} |
+| Crawl a site from a start URL, each page as markdown (up to 20 pages) | [\`site-crawl\`](/tools/site-crawl) | {{price:site-crawl}} |
+| Read a PDF as markdown | [\`pdf-to-markdown\`](/tools/pdf-to-markdown) | {{price:pdf-to-markdown}} |
+| Convert HTML you already have to markdown | [\`html-to-markdown\`](/tools/html-to-markdown) | {{price:html-to-markdown}} |
+
+Page text comes back marked as untrusted content, and \`hiddenContent\` reports
+text the page hides from a reader and quotes any of it that reads as an
+instruction to an AI. \`extract\`, \`render\`, \`site-crawl\` and \`pdf-to-markdown\` honor
+the site's robots.txt. \`html-to-markdown\` fetches nothing, so it also runs free
+with [proof-of-work](/guides/proof-of-work-free-tier).
+
+## Try it with curl
+
+\`\`\`bash
+curl -i -X POST https://agent402.tools/api/extract \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`
+
+The first answer is HTTP 402 with the price and the ways to pay. A client that
+pays it sends the same request again and gets the title, byline, excerpt, word
+count and the page as markdown. For a JavaScript page, send the same body to
+\`/api/render\`.${CREDITS_ON ? ` With a credits key, one request is enough:
+
+\`\`\`bash
+curl -X POST https://agent402.tools/api/extract -H "Authorization: Bearer a402_..." \\
+  -H 'Content-Type: application/json' -d '{"url":"https://example.com"}'
+\`\`\`` : ""}
+
+## From code
+
+${buyerSdkMd("extract", '{ url: "https://example.com" }', "page")}
+
+## From an MCP client
+
+${buyerMcpMd("extract", '{ "url": "https://example.com" }')}
+
+## How to pay
+
+${buyerPayWaysMd()}
+`,
+    faq: () => [
+      { q: "How do I turn a web page into markdown for an AI agent?", a: "Send the URL to extract (POST /api/extract with a url field). It answers the page's main text as markdown with its title, byline and word count. Use render instead when the page builds its content with JavaScript." },
+      { q: "How much does a scraping call cost?", a: "extract costs {{price:extract}} a call, render {{price:render}} and site-crawl {{price:site-crawl}} for up to 20 pages. Every price is in the 402 before anything is paid." },
+      { q: "Can I pay by credit card instead of crypto?", a: buyerCardAnswer() },
+      { q: "Is a failed call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
+    slug: "add-paid-tools-to-mcp-client",
+    metaDescription: "Add an MCP server with paid tools to Claude Code, Claude Desktop, Codex or Grok Build: agent402-mcp on npm, paid per use over x402 or with credits.",
+    title: "Add paid tools to your MCP client, pay per use",
+    seoTitle: "MCP server with paid tools, pay per use",
+    description:
+      "One MCP server from npm gives an agent 500+ tools it finds by task and pays per call, with spend caps you set.",
+    md: () => `
+To add paid tools to an MCP client such as Claude Code, Claude Desktop, Codex
+or Grok Build, add the [\`agent402-mcp\`](/integrations/mcp) server from npm and give it a
+wallet${CREDITS_ON ? " or a prepaid credits key" : ""}. The agent then finds 500+ tools by task and pays for each call
+itself, in USDC over x402${CREDITS_ON ? ` or from credits bought by ${creditsPayShort()}` : ""}. Pure-CPU tools run free with
+proof-of-work.
+
+## Add the server
+
+\`\`\`bash
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} init
+\`\`\`
+
+\`init\` finds the MCP clients on this computer, shows each change and makes it
+when you say yes, then proves the setup with one free proof-of-work call. To add
+it by hand, put this in the client's MCP config:
+
+\`\`\`json
+{
+  "mcpServers": {
+    "agent402": {
+      "command": "npx",
+      "args": ["-y", "agent402-mcp@${AGENT402_MCP_VERSION}"],
+      "env": { "AGENT402_MAX_PER_CALL": "0.05", "AGENT402_BUDGET": "5" }
+    }
+  }
+}
+\`\`\`
+
+## Give it a way to pay
+
+\`\`\`bash
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup        # stores a wallet key in the OS credential store
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} wallet new   # or makes a new wallet and prints its address
+\`\`\`
+
+Fund the wallet with a few dollars of USDC on Base; a Base payment needs no ETH.
+\`SOLANA_AGENT_KEY\` pays in USDC on Solana instead.${CREDITS_ON ? ` With no wallet, set
+\`AGENT402_CREDITS_KEY\` to a [credits key](/credits) bought by ${creditsPayShort()}: it pays
+Agent402's own tools with no crypto.` : ""} \`AGENT402_MAX_PER_CALL\` refuses any call priced
+above it, and \`AGENT402_BUDGET\` caps what the session spends.
+
+## Or the hosted connector
+
+\`\`\`bash
+claude mcp add --transport http -s user agent402 https://agent402.tools/mcp
+\`\`\`
+
+The free tools answer straight away, and the paid ones {{connectorPaidAnswer}}.${creditsConnectorOn() ? ` The address \`https://agent402.tools${CREDITS_CONNECTOR_PATH}\` signs in by email instead and
+pays from your credits balance under a daily cap you set.` : ""}
+
+## A paid call
+
+The agent describes the task to \`catalog.find\`, which answers the best tool
+with its price and inputs, and runs it with \`catalog.call\`:
+
+\`\`\`json
+{ "slug": "edgar-filings", "params": { "ticker": "AAPL", "form": "10-K" } }
+\`\`\`
+
+[\`edgar-filings\`](/tools/edgar-filings) costs {{price:edgar-filings}}; the server
+pays it and returns the filings in the tool result. Most tools cost
+${TYPICAL_PRICE_RANGE.text} a call.
+`,
+    faq: () => [
+      { q: "Which MCP clients can use paid tools this way?", a: "Any client that runs a local MCP server or connects to a remote one over streamable HTTP. agent402-mcp init sets up Claude Code, Claude Desktop, Codex, Grok Build and OpenCode." },
+      { q: "Do I need crypto to pay for MCP tool calls?", a: CREDITS_ON ? `No. Set AGENT402_CREDITS_KEY to a prepaid credits key bought by ${creditsPayShort()} and it pays Agent402's own tools. Routes that buy from an outside seller, and wallet-scoped routes such as memory, need a wallet.` : "Paid tools are paid in USDC from a wallet over x402. Pure-CPU tools run free with proof-of-work and need no wallet." },
+      { q: "How do I stop the agent overspending?", a: "Set AGENT402_MAX_PER_CALL to refuse any call priced above it and AGENT402_BUDGET to cap what the session spends. Each tool's price is in catalog.find's answer before it runs." },
+      { q: "Is a failed tool call charged?", a: buyerFailedAnswer() },
+    ],
+  },
+  {
     slug: "sell-your-api-over-x402",
     metaDescription: "Put a per-call USDC paywall in front of any HTTP endpoint with x402: quote over HTTP 402, settle through a facilitator and get found by agents.",
     title: "Sell your API to AI agents over x402, no billing system required",
@@ -2476,8 +2806,9 @@ Browse the live economy the router draws from at
   },
   {
     slug: "x402-and-mpp",
+    metaDescription: "How to accept both x402 and MPP payments on the same API routes: one HTTP 402 carries both offers, and the client pays whichever it speaks.",
     title: "x402 and MPP on the same paywall: one server, two payment protocols",
-    seoTitle: "x402 and MPP on the same paywall",
+    seoTitle: "Accept both x402 and MPP payments on one API",
     description:
       "x402 is not the only HTTP payment scheme in flight. Agent402 serves both x402 and MPP's evm method from the exact same routes with identical settlement, plus a second, native MPP method (tempo) with its own separate settlement path.",
     md: `
@@ -3789,6 +4120,12 @@ const GUIDE_PAGE_CSS = `
 // served only while it answers true.
 const visibleGuides = () => GUIDES.filter((g) => typeof g.shown !== "function" || g.shown());
 
+/** A guide's FAQ entries, tokens resolved against the catalog: [{ q, a }]. */
+function guideFaq(guide, catalog) {
+  const list = typeof guide.faq === "function" ? guide.faq() : guide.faq || [];
+  return list.map(({ q, a }) => ({ q: resolveGuideTokens(q, catalog), a: resolveGuideTokens(a, catalog) }));
+}
+
 export function guidesIndex(baseUrl) {
   const title = "Guides: x402 payments, MPP, and memory for AI agents";
   const description = "Practical guides to the machine-to-machine economy: paying APIs with x402 or proof-of-work, and durable wallet-keyed memory for autonomous agents.";
@@ -3838,7 +4175,9 @@ export function guideMarkdown(baseUrl, slug, catalog = null) {
   const title = resolveRailCountTokens(found.title);
   const description = resolveGuideTokens(found.description, catalog);
   const body = String(resolveGuideTokens(md, catalog)).replace(/\]\(\/(?!\/)/g, `](${baseUrl}/`).trim();
-  return `# ${title}\n\n${description}\n\n${body}\n\nPage: ${baseUrl}/guides/${found.slug}\n`;
+  const faq = guideFaq(found, catalog);
+  const faqMd = faq.length ? `\n\n## FAQ\n\n${faq.map(({ q, a }) => `### ${q}\n\n${a}`).join("\n\n")}` : "";
+  return `# ${title}\n\n${description}\n\n${body}${faqMd}\n\nPage: ${baseUrl}/guides/${found.slug}\n`;
 }
 
 export function guidePage(baseUrl, slug, catalog = null) {
@@ -3863,19 +4202,26 @@ export function guidePage(baseUrl, slug, catalog = null) {
     publisher: siteOrgRef(baseUrl),
   };
 
+  // A guide's FAQ: the visible questions and the FAQPage JSON-LD are the same
+  // resolved strings, so the markup never says what the page does not.
+  const faq = guideFaq(found, catalog);
+  const faqHtml = faq.length ? `<h2 id="faq">FAQ</h2>\n${faq.map(({ q, a }) => `<h3>${esc(q)}</h3>\n<p>${esc(a)}</p>`).join("\n")}` : "";
+  const faqLd = faq.length ? [{ "@context": "https://schema.org", "@type": "FAQPage", "@id": `${canonical}#faq`, mainEntity: faq.map(({ q, a }) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })) }] : [];
+
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Guides", "/guides"], [g.title, `/guides/${g.slug}`]]);
   const body = `<div class="gp-wrap ml-col">
   ${crumbs.nav}
   <h1 title="${esc(g.title)}">${esc(g.title)}</h1>
   <div class="gp-body">
     ${wrapCodeBlocks(marked.parse(g.md).replace(/<table>/g, '<div class="gp-tw"><table>').replace(/<\/table>/g, "</table></div>"))}
+    ${faqHtml}
   </div>
   ${integrationsBlock(g.slug)}
   <a href="/guides" class="gp-back">Back to guides</a>
 </div>
 ${ledgerFooterCompact()}`;
 
-  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
+  return ledgerShell({ title, description: firstFit([g.metaDescription, g.description]) || g.description, canonical, baseUrl, activePath: "/guides", jsonLd: [jsonLd, crumbs.ld, ...faqLd], extraCss: GUIDE_PAGE_CSS, body, article: articleDates(`/guides/${g.slug}`), alternates: [{ type: "text/markdown", href: `${canonical}.md` }] });
 }
 
 export const guideSlugs = () => visibleGuides().map((g) => g.slug);

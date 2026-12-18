@@ -18,26 +18,26 @@
     "src/company.js": "2026-12-17",
     "src/contribute.js": "2026-12-17",
     "src/crawler-page.js": "2026-12-17",
-    "src/credits-page.js": "2026-12-17",
+    "src/credits-page.js": "2026-12-18",
     "src/decide-page.js": "2026-12-16",
     "src/focus-page.js": "2026-12-17",
     "src/focus-products.js": "2026-12-17",
     "src/free-tool-pages.js": "2026-12-14",
     "src/glossary.js": "2026-12-17",
     "src/grok-build-page.js": "2026-12-17",
-    "src/guides.js": "2026-12-17",
+    "src/guides.js": "2026-12-18",
     "src/help-pages.js": "2026-12-17",
     "src/how-to-pay.js": "2026-12-17",
     "src/human-reports-page.js": "2026-12-16",
     "src/index-tools-page.js": "2026-12-14",
     "src/integration-pages.js": "2026-12-15",
     "src/learn.js": "2026-12-17",
-    "src/ledger-catalog.js": "2026-12-16",
-    "src/ledger-docs.js": "2026-12-15",
-    "src/ledger-home.js": "2026-12-17",
+    "src/ledger-catalog.js": "2026-12-18",
+    "src/ledger-docs.js": "2026-12-18",
+    "src/ledger-home.js": "2026-12-18",
     "src/ledger-integrations.js": "2026-12-17",
     "src/ledger-leaderboard.js": "2026-12-17",
-    "src/ledger-pricing.js": "2026-12-14",
+    "src/ledger-pricing.js": "2026-12-18",
     "src/lightning-page.js": "2026-12-14",
     "src/lightning-pay-copy.js": "2026-12-14",
     "src/managed-agents-page.js": "2026-12-16",
@@ -60,11 +60,11 @@
     "src/scorecard.js": "2026-12-17",
     "src/script-page.js": "2026-12-17",
     "src/sdk-playground.js": "2026-12-14",
-    "src/search-landings.js": "2026-12-17",
+    "src/search-landings.js": "2026-12-18",
     "src/search-page.js": "2026-12-17",
     "src/security-page.js": "2026-12-17",
     "src/sell.js": "2026-12-17",
-    "src/seo.js": "2026-12-17",
+    "src/seo.js": "2026-12-18",
     "src/server.js": "2026-12-18",
     "src/skill-md.js": "2026-12-15",
     "src/skill-page-copy.js": "2026-12-17",
@@ -473,6 +473,10 @@
       "published": "2026-06-23",
       "modified": "2026-12-14"
     },
+    "/guides/add-paid-tools-to-mcp-client": {
+      "published": "2026-12-18",
+      "modified": "2026-12-18"
+    },
     "/guides/agent-hosts": {
       "published": "2026-08-27",
       "modified": "2026-12-15"
@@ -505,6 +509,10 @@
       "published": "2026-07-03",
       "modified": "2026-12-14"
     },
+    "/guides/crypto-price-api-for-ai-agents": {
+      "published": "2026-12-18",
+      "modified": "2026-12-18"
+    },
     "/guides/durable-memory-for-agents": {
       "published": "2026-06-13",
       "modified": "2026-12-15"
@@ -515,7 +523,7 @@
     },
     "/guides/pay-for-an-api-without-signing-up": {
       "published": "2026-12-01",
-      "modified": "2026-12-12"
+      "modified": "2026-12-18"
     },
     "/guides/pay-with-coinbase-agentic-wallet": {
       "published": "2026-08-19",
@@ -524,6 +532,10 @@
     "/guides/proof-of-work-free-tier": {
       "published": "2026-12-12",
       "modified": "2026-12-12"
+    },
+    "/guides/sec-filings-api-for-ai-agents": {
+      "published": "2026-12-18",
+      "modified": "2026-12-18"
     },
     "/guides/self-host-x402-server": {
       "published": "2026-12-01",
@@ -553,13 +565,17 @@
       "published": "2026-12-02",
       "modified": "2026-12-04"
     },
+    "/guides/web-scraping-api-for-ai-agents": {
+      "published": "2026-12-18",
+      "modified": "2026-12-18"
+    },
     "/guides/why-many-chains": {
       "published": "2026-11-23",
       "modified": "2026-12-14"
     },
     "/guides/x402-and-mpp": {
       "published": "2026-08-10",
-      "modified": "2026-12-14"
+      "modified": "2026-12-18"
     },
     "/guides/x402-facilitators": {
       "published": "2026-12-01",
