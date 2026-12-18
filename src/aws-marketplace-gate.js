@@ -57,7 +57,7 @@ import { namesOwnHost } from "./referral-gate.js";
 import { withoutChargeSentences } from "./not-charged.js";
 import { faultAnswerText } from "./tools/redact.js";
 import { resaleBarredReason, resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
@@ -173,6 +173,7 @@ export function awsMarketplaceConfig(env = process.env, { baseUrl = "" } = {}) {
     extraJwks: Object.freeze(extra),
     serviceUrl: `${origin}${AWS_PREFIX}`,
     ownBuyers: awsOwnBuyers(env),
+    ownBuyKeyDigest: awsOwnBuyKeyDigest(env),
   });
 }
 
@@ -186,6 +187,51 @@ export function awsOwnBuyers(env = process.env) {
 /** Whether a verified buyer id is one of ours. */
 export function isOwnAwsBuyer(ownBuyers, buyer) {
   return typeof buyer === "string" && buyer !== "" && ownBuyers instanceof Set && ownBuyers.has(buyer);
+}
+
+/** The request header that marks a paid /aws call as our own test buy. */
+export const AWS_OWN_BUY_HEADER = "X-Agent402-Own-Buy";
+const OWN_BUY_HEADER_LC = AWS_OWN_BUY_HEADER.toLowerCase();
+/** The shortest AWS_MARKETPLACE_OWN_BUY_KEY taken; a shorter one leaves the feature off. */
+export const AWS_OWN_BUY_KEY_MIN_CHARS = 32;
+const sha256 = (s) => createHash("sha256").update(String(s), "utf8").digest();
+/** The SHA-256 digest of AWS_MARKETPLACE_OWN_BUY_KEY, or null when it is
+ *  unset or shorter than AWS_OWN_BUY_KEY_MIN_CHARS (the feature is off). The
+ *  key itself is never kept in the config, printed or logged. */
+export function awsOwnBuyKeyDigest(env = process.env) {
+  const key = String(env.AWS_MARKETPLACE_OWN_BUY_KEY || "").trim();
+  return key.length >= AWS_OWN_BUY_KEY_MIN_CHARS ? sha256(key) : null;
+}
+// request -> digest of the X-Agent402-Own-Buy value it carried. Only the
+// digest is held, never the value, and never on the request object itself.
+const ownBuyHeld = new WeakMap();
+/** Take X-Agent402-Own-Buy off one request (req.headers and req.rawHeaders),
+ *  keeping only its digest, so no later reader (a log, the paywall, an
+ *  answer) ever sees it. Safe to call more than once. */
+export function takeAwsOwnBuyHeader(req) {
+  if (!req || typeof req !== "object" || !req.headers) return;
+  const raw = req.headers[OWN_BUY_HEADER_LC];
+  if (Array.isArray(req.rawHeaders)) {
+    for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) {
+      if (String(req.rawHeaders[i]).toLowerCase() === OWN_BUY_HEADER_LC) req.rawHeaders.splice(i, 2);
+    }
+  }
+  if (raw === undefined) return;
+  delete req.headers[OWN_BUY_HEADER_LC];
+  const value = (Array.isArray(raw) ? raw.join(",") : String(raw)).trim();
+  if (value && value.length <= 1024) ownBuyHeld.set(req, sha256(value));
+}
+/** Middleware: mounted first, so the header leaves every request before anything reads it. */
+export function awsOwnBuyIntake() {
+  return function awsOwnBuyIntakeMw(req, _res, next) { takeAwsOwnBuyHeader(req); next(); };
+}
+/** Whether `req` carried X-Agent402-Own-Buy equal to the configured key
+ *  (digests compared in constant time); false when the key is off. */
+export function isAwsOwnBuyRequest(keyDigest, req) {
+  if (!Buffer.isBuffer(keyDigest) || keyDigest.length !== 32) return false;
+  takeAwsOwnBuyHeader(req);
+  const got = ownBuyHeld.get(req);
+  return Buffer.isBuffer(got) && got.length === keyDigest.length && timingSafeEqual(got, keyDigest);
 }
 
 // An input field that names a URL for the tool to read: a name ending in url or
@@ -588,18 +634,20 @@ export async function createAwsMarketplaceGate({
       const { retriesLeft } = await claims.end(pay.paymentId, { served });
       if (served) {
         counters.served++;
+        let own = false;
         // A resend of a payment that failed before: its unanswered entry is answered now.
         if (known) { try { await unansweredBook.resolve(pay.paymentId, "served"); } catch { /* bookkeeping only */ } }
         try {
-          // A buy from one of our own AWS buyers is ours: booked internal.
-          const own = isOwnAwsBuyer(config.ownBuyers, pay.buyer);
+          // A buy from one of our own AWS buyers, or one that carried our
+          // own-buy key (X-Agent402-Own-Buy), is ours: booked internal.
+          own = isAwsOwnBuyRequest(config.ownBuyKeyDigest, req) || isOwnAwsBuyer(config.ownBuyers, pay.buyer);
           recordSale({ slug: def.slug, priceUsd: flatUsdOf(def), quoteUsd: flatUsdOf(def), rail: AWS_RAIL, network: AWS_NETWORK, payer: null, tx: pay.paymentId, wire: AWS_WIRE, synthetic: own || isSynthetic(req), ...saleLocationOf(req) });
           counters.booked++;
           if (own) counters.bookedOwn++;
         } catch { /* booking never fails a served call */ }
         try {
           if (typeof pay.buyer === "string" && pay.buyer) {
-            recentBuyers.push({ ts: new Date(now()).toISOString(), slug: def.slug, paymentIdTail: String(pay.paymentId).slice(-6), buyer: pay.buyer, own: isOwnAwsBuyer(config.ownBuyers, pay.buyer) });
+            recentBuyers.push({ ts: new Date(now()).toISOString(), slug: def.slug, paymentIdTail: String(pay.paymentId).slice(-6), buyer: pay.buyer, own });
             if (recentBuyers.length > RECENT_BUYERS_MAX) recentBuyers.splice(0, recentBuyers.length - RECENT_BUYERS_MAX);
           }
         } catch { /* bookkeeping only */ }
@@ -679,6 +727,8 @@ export async function createAwsMarketplaceGate({
   }
 
   async function handler(req, res, next) {
+    // The own-buy header leaves the request before the paywall or a log reads it.
+    takeAwsOwnBuyHeader(req);
     const slug = awsSlugOfPath(req.path, defs);
     if (!slug) return next();
     const def = defs.get(slug);

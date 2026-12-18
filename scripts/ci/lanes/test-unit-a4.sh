@@ -228,7 +228,7 @@ t node scripts/test-referral-gate.js
 t node scripts/test-referral-listing-parity.js
 # /ref split legs per proven sale: stored shape, yearly totals per recipient, one row per payment (offline)
 t node scripts/test-referral-legs.js
-# The AWS Marketplace front door (/aws/<slug>): one aws:base offer, a signed quote that an altered price breaks, one sale per payment id, replayed or expired tokens refused unbooked, off answers as an unknown path, direct 402s byte-identical (stub payment-service keys, keys made in the test).
+# The AWS Marketplace front door (/aws/<slug>): one aws:base offer, our own test buy booked internal by its own-buy key and the header never echoed, a signed quote that an altered price breaks, one sale per payment id, replayed or expired tokens refused unbooked, off answers as an unknown path, direct 402s byte-identical (stub payment-service keys, keys made in the test).
 t node scripts/test-aws-marketplace-gate.js
 # The AWS Marketplace listing's own surfaces: the 73 default tools served, /aws/start links nowhere past the listing and lists each tool at its catalog price, /aws/openapi.json lists exactly the served tools with examples that validate, no /aws description names a tool or path outside the served set, /terms names AWS purchases (keys made in the test).
 t node scripts/test-aws-start-page.js

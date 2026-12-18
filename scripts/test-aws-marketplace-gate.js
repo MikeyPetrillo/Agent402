@@ -27,7 +27,7 @@ import { bootPaidServer } from "./lib/paid-boot.js";
 import { notChargedOn, withoutChargeSentences } from "../src/not-charged.js";
 
 const gateMod = await import("../src/aws-marketplace-gate.js");
-const { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsIneligibility, awsRoutes, createAwsPaymentClaims, createAwsMarketplaceGate, createAwsRateLimits, paymentJwksBase, callerUrlFields, awsOwnBuyers, isOwnAwsBuyer, AWS_DEFAULT_SLUGS, AWS_DEFAULTS } = gateMod;
+const { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsIneligibility, awsRoutes, createAwsPaymentClaims, createAwsMarketplaceGate, createAwsRateLimits, paymentJwksBase, callerUrlFields, awsOwnBuyers, isOwnAwsBuyer, awsOwnBuyKeyDigest, takeAwsOwnBuyHeader, isAwsOwnBuyRequest, AWS_OWN_BUY_HEADER, AWS_DEFAULT_SLUGS, AWS_DEFAULTS } = gateMod;
 const { limiterKey } = await import("../src/rate-limit.js");
 const { markResaleBarred, markResaleComputed } = await import("../src/resale-terms.js");
 const { PRIVATE_RAILS, COUNTED_RAILS, isCountedRail, isPaidRail, UNCOUNTED_PRIVATE_RAILS, PUBLIC_RAIL_SQL } = await import("../src/paid-rails.js");
@@ -583,6 +583,98 @@ await new Promise((r) => srv.close(r));
     const written = JSON.stringify(sold) + logged.join("\n") + JSON.stringify(g3.stats());
     ok(!/own-buyer|outside-buyer|buyer-n\d|forged-sub/.test(written), "no buyer id reaches a booked sale, a log line or the counters");
   } finally { await new Promise((r) => srv3.close(r)); }
+}
+
+// ---- our own test buy, marked by AWS_MARKETPLACE_OWN_BUY_KEY ---------------------------
+{
+  const KEY = "own-buy-key-0123456789abcdef0123456789abcdef";
+  const SHORT = "k".repeat(31);
+  ok(awsOwnBuyKeyDigest({}) === null && awsOwnBuyKeyDigest({ AWS_MARKETPLACE_OWN_BUY_KEY: SHORT }) === null && awsOwnBuyKeyDigest({ AWS_MARKETPLACE_OWN_BUY_KEY: "  " }) === null, "AWS_MARKETPLACE_OWN_BUY_KEY: unset, blank or under 32 characters is off");
+  const dig = awsOwnBuyKeyDigest({ AWS_MARKETPLACE_OWN_BUY_KEY: ` ${KEY} ` });
+  ok(Buffer.isBuffer(dig) && dig.length === 32 && dig.equals(createHash("sha256").update(KEY).digest()) && awsOwnBuyKeyDigest({ AWS_MARKETPLACE_OWN_BUY_KEY: "k".repeat(32) }) !== null, "a key of 32 or more characters is held as its SHA-256 digest only");
+  ok(AWS_OWN_BUY_HEADER === "X-Agent402-Own-Buy", "the header is X-Agent402-Own-Buy");
+  const fake = { headers: { "x-agent402-own-buy": KEY, host: "h" }, rawHeaders: ["Host", "h", "X-Agent402-Own-Buy", KEY] };
+  takeAwsOwnBuyHeader(fake);
+  ok(!("x-agent402-own-buy" in fake.headers) && fake.rawHeaders.join(",") === "Host,h" && !JSON.stringify(fake).includes(KEY), "the header leaves req.headers and req.rawHeaders, and nothing on the request holds it");
+  ok(isAwsOwnBuyRequest(dig, fake) && !isAwsOwnBuyRequest(null, fake) && !isAwsOwnBuyRequest(dig, { headers: {} }) && !isAwsOwnBuyRequest(dig, { headers: { "x-agent402-own-buy": KEY.slice(0, -1) + "X" } }), "the match is the digest of the value sent, only with the key on");
+  const gateSrc = readFileSync(new URL("../src/aws-marketplace-gate.js", import.meta.url), "utf8");
+  ok(/timingSafeEqual\(got, keyDigest\)/.test(gateSrc), "the digests are compared with crypto.timingSafeEqual");
+  const srvSrc = serverSource();
+  const ukAt = srvSrc.indexOf("app.use(upstreamKeyIntake());"), obAt = srvSrc.indexOf("app.use(awsOwnBuyIntake());");
+  ok(ukAt > 0 && obAt > ukAt && obAt - ukAt < 400, "the server takes the header off every request first, next to the upstream key intake");
+  ok(!/own-buy/i.test(readFileSync(new URL("../src/cors.js", import.meta.url), "utf8")), "no CORS allow-list names the header (/aws has no cross-origin answer)");
+
+  // A gate with the given env; every buyer here is an outside buyer by sub.
+  const headerSeen = [];
+  const defs = new Map([["echo", { ...DEFS["POST /api/echo"], handler: async (input, req) => { headerSeen.push(JSON.stringify(req.headers) + JSON.stringify(req.rawHeaders || [])); return { echoed: input?.text ?? null }; } }]]);
+  const boot = async (extraEnv) => {
+    const sold = [], logged = [];
+    const cfg = awsMarketplaceConfig({ ...ENV, ...extraEnv }, { baseUrl: "http://127.0.0.1:1" });
+    const g = await createAwsMarketplaceGate({
+      config: cfg, defs, claims: createAwsPaymentClaims({ log: (m) => logged.push(String(m)) }), recordSale: (row) => { sold.push(row); },
+      clientKey: (req) => limiterKey(String(req.headers["x-test-ip"] || "127.0.0.1")), log: (m) => logged.push(String(m)),
+    });
+    const app = express();
+    app.use(express.json());
+    app.all(["/aws", "/aws/:slug"], (req, res, next) => g.handler(req, res, next));
+    const srv = await new Promise((r) => { const x = app.listen(0, "127.0.0.1", () => r(x)); });
+    const B = `http://127.0.0.1:${srv.address().port}`;
+    const send = (body, ip, headers = {}) => fetch(`${B}/aws/echo`, { method: "POST", headers: { "content-type": "application/json", "x-test-ip": ip, ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const freshPay = async (ip) => { const r = await send(undefined, ip); const req = readRequired(r); const t = paymentToken(req.accepts[0].extra.quoteToken, { sub: "outside-buyer" }); return { hdr: paymentHeader(req, t.token), id: t.id }; };
+    const buy = async (ip, extra) => {
+      const p = await freshPay(ip);
+      const r = await send({ text: "x" }, ip, { "payment-signature": p.hdr, ...extra });
+      const body = await r.text();
+      await new Promise((res) => setTimeout(res, 20));
+      return { r, body, row: sold.find((x) => x.tx === p.id), id: p.id };
+    };
+    return { g, sold, logged, send, buy, close: () => new Promise((r) => srv.close(r)) };
+  };
+  const OWN_H = { "X-Agent402-Own-Buy": KEY };
+  // Date aside, and the payment id (also inside the base64 PAYMENT-RESPONSE) read as <id>.
+  const strip = (r, id) => [...r.headers.entries()].filter(([k]) => k !== "date").map(([k, v]) => `${k}: ${(k === "payment-response" ? Buffer.from(v, "base64").toString("utf8") : String(v)).split(id).join("<id>")}`).sort().join("\n");
+
+  const on = await boot({ AWS_MARKETPLACE_OWN_BUY_KEY: KEY });
+  try {
+    const right = await on.buy("198.51.100.210", OWN_H);
+    const wrong = await on.buy("198.51.100.211", { "X-Agent402-Own-Buy": KEY.slice(0, -1) + "Z" });
+    const none = await on.buy("198.51.100.212");
+    ok(right.r.status === 200 && right.row?.synthetic === true && right.row.payer === null, "the right key books the sale internal (synthetic), still with no payer");
+    ok(wrong.r.status === 200 && wrong.row?.synthetic === false, "a wrong key books the sale as outside");
+    ok(none.r.status === 200 && none.row?.synthetic === false, "no header books the sale as outside");
+    ok(on.g.stats().bookedOwn === 1 && on.g.stats().booked === 3, "the own-sale counter counts the keyed buy only");
+    const rb = on.g.recentBuyers();
+    ok(rb.length === 3 && rb[0].own === true && rb[1].own === false && rb[2].own === false, "recentBuyers marks the keyed buy own");
+    ok(right.body === none.body && right.body === wrong.body, "the answer body is byte-identical with and without the header");
+    ok(strip(right.r, right.id) === strip(none.r, none.id), `the answer headers are identical with and without the header (date aside)\n${strip(right.r, right.id)}\n---\n${strip(none.r, none.id)}`);
+    const rowRest = (row) => JSON.stringify(Object.entries(row).filter(([k]) => k !== "tx" && k !== "synthetic"));
+    ok(rowRest(right.row) === rowRest(none.row), "the booked row differs only by synthetic: same price, quote, rail and wire");
+    // The unpaid 402 with and without the header: same status, same headers, same offer.
+    const q1 = await on.send(undefined, "198.51.100.213", OWN_H), q2 = await on.send(undefined, "198.51.100.214");
+    const offer = (r) => { const o = readRequired(r); return JSON.stringify({ ...o, accepts: o.accepts.map((a) => ({ ...a, extra: { ...a.extra, quoteToken: undefined } })) }); };
+    const qb1 = await q1.text(), qb2 = await q2.text();
+    ok(q1.status === 402 && q2.status === 402 && offer(q1) === offer(q2) && [...q1.headers.keys()].join() === [...q2.headers.keys()].join() && qb1.length === qb2.length, "the unpaid 402 is the same quote, price and headers with the header");
+    const all = [right.body, wrong.body, none.body, qb1, ...[right.r, wrong.r, none.r, q1].map((r) => JSON.stringify([...r.headers.entries()]))].join("\n");
+    ok(!all.includes(KEY) && !/own-buy/i.test(all), "the header and the key are never in an answer's body or headers");
+    ok(!headerSeen.some((h) => h.includes(KEY) || /own-buy/i.test(h)), "the tool handler never sees the header");
+    const written = JSON.stringify(on.sold) + on.logged.join("\n") + JSON.stringify(on.g.stats()) + JSON.stringify(on.g.recentBuyers());
+    ok(!written.includes(KEY) && !written.includes(createHash("sha256").update(KEY).digest("hex")), "the key never reaches a booked sale, a log line, the counters or recentBuyers");
+  } finally { await on.close(); }
+
+  for (const [label, env] of [["unset", {}], ["shorter than 32 characters", { AWS_MARKETPLACE_OWN_BUY_KEY: SHORT }]]) {
+    const off = await boot(env);
+    try {
+      const k = label === "unset" ? KEY : SHORT;
+      const b = await off.buy("198.51.100.220", { "X-Agent402-Own-Buy": k });
+      ok(b.r.status === 200 && b.row?.synthetic === false && off.g.stats().bookedOwn === 0, `with the key ${label}, a buy carrying the header books as outside`);
+    } finally { await off.close(); }
+  }
+  // OWN_BUYERS still works beside the key.
+  const both = await boot({ AWS_MARKETPLACE_OWN_BUY_KEY: KEY, AWS_MARKETPLACE_OWN_BUYERS: "outside-buyer" });
+  try {
+    const b = await both.buy("198.51.100.230");
+    ok(b.row?.synthetic === true, "a listed own buyer is still booked internal with the key set and no header");
+  } finally { await both.close(); }
 }
 
 // ---- recentBuyers is read only on the operator route ------------------------------
