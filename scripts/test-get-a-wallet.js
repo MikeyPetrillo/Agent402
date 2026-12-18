@@ -3,7 +3,7 @@
 // told to paste) also shows where to get one: the /start#fund link and the
 // `agent402-mcp wallet new` command (src/get-a-wallet.js).
 //
-//   node scripts/test-get-a-wallet.js     (boots its own FREE_MODE server on port 0)
+//   node scripts/test-get-a-wallet.js     (boots its own FREE_MODE server on port 0, offline)
 //
 // Pages are read from the sitemap, as served, so a new page with a placeholder
 // is held to the rule with no list to update here.
@@ -26,7 +26,11 @@ ok(carries(`<p>${getWalletHtml()}</p>`) && !carries("<p>Fund it.</p>") && getWal
   "control: the shared step carries the link and the command");
 ok(/^npx -y agent402-mcp@\d+\.\d+\.\d+ wallet new$/.test(WALLET_NEW_COMMAND), `the command is pinned to the package version (${WALLET_NEW_COMMAND})`);
 
-const srv = await bootServer({ env: { FREE_MODE: "true" }, stores: "get-a-wallet" });
+// Offline: the sitemap's SEC entity pages would otherwise read live EDGAR
+// (each degrades at once instead), whose answers follow the real calendar,
+// so a run under a shifted clock waited out empty-search retries page by page.
+const OFFLINE = ["--import", "./scripts/lib/guard-dns-offline.js", "--import", "./scripts/lib/loopback-only-preload.js"];
+const srv = await bootServer({ env: { FREE_MODE: "true" }, stores: "get-a-wallet", args: OFFLINE });
 try {
   const map = await (await fetch(`${srv.url}/sitemap.xml`)).text();
   // Tool and skill pages carry no install lines; every other page is read.
