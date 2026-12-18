@@ -134,8 +134,10 @@ const lim = bound(50, 5);
 }
 
 // 4. A probe past its deadline gives way: null, and the worker is ended.
-// An MP3 of 300,000 frames, which the parser scans one by one (hundreds of ms).
-const slowMp3 = () => { const frame = Buffer.alloc(72); frame[0] = 0xff; frame[1] = 0xe3; frame[2] = 0x18; frame[3] = 0xc4; return Buffer.concat(Array.from({ length: 300_000 }, () => frame)); };
+// An MP3 of 300,000 frames, each followed by one stray byte, which the parser
+// resyncs past frame by frame (hundreds of ms; back-to-back frames of one
+// bitrate are read in tens of ms since music-metadata 13).
+const slowMp3 = () => { const frame = Buffer.alloc(73); frame[0] = 0xff; frame[1] = 0xe3; frame[2] = 0x18; frame[3] = 0xc4; return Buffer.concat(Array.from({ length: 300_000 }, () => frame)); };
 __setAudioProbeDeadlineForTest(1);
 {
   const d = await probeDurationSeconds(slowMp3(), "audio.mp3");
