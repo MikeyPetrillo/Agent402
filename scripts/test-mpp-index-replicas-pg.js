@@ -4,7 +4,11 @@
 //     older probe never replaces a newer one;
 //   - two containers taking submissions at once keep each other's seeds;
 //   - a crawl that did not run here (another container holds its lease) saves nothing;
-//   - every check reads after the background saves land, over a slow link.
+//   - every check reads after the background saves land, over a slow link;
+//   - a removal another container records in the shared removed-origins row
+//     drops the origin from both copies and the stored listing once this
+//     process re-reads the row (refreshRemovedOrigins, the MPP pull's first
+//     step), and a restore recorded there lifts it.
 //   STATE_DATABASE_URL=postgres://... node scripts/test-mpp-index-replicas-pg.js
 import "./lib/own-stats.js"; // a stats store of this suite's own (see the file)
 import { mkdtempSync, rmSync } from "node:fs";
@@ -41,6 +45,8 @@ const DIR = mkdtempSync(join(tmpdir(), "mpp-index-replicas-pg-"));
 process.env.MPP_INDEX_CACHE_FILE = join(DIR, "mpp-index-cache.json");
 process.env.MPP_SUBMITTED_SEEDS_FILE = join(DIR, "mpp-submitted-seeds.json");
 process.env.X402_INDEX_CRAWL = "off";
+const REMOVED_DOC = "mpp-replicas-removed-origins.json";
+process.env.REMOVED_ORIGINS_FILE = join(DIR, REMOVED_DOC);
 
 const sdb = await import("../src/state-db.js");
 const { createJsonDocument } = await import("../src/json-document.js");
@@ -61,6 +67,10 @@ try {
   A = await import("../src/mpp-index.js?container=a");
   B = await import("../src/mpp-index.js?container=b");
   await A.loadSubmittedSeeds(); await B.loadSubmittedSeeds();
+  // Registration waits for the removal list, as on the x402 side.
+  const xi = await import("../src/x402-index.js");
+  for (let i = 0; i < 100 && !xi.removalsKnown(); i++) await new Promise((r) => setTimeout(r, 50));
+  ok(xi.removalsKnown(), "the removal list is read from the database");
 
   // ---- a registration on A reaches B -----------------------------------------
   const X = "https://seller-x.example", Y = "https://seller-y.example";
@@ -108,6 +118,32 @@ try {
   await sdb.leases.acquire?.("mpp-index-crawl", { owner: "other-container", ttlMs: 60_000 });
   const r = await B.runMppCrawl();
   ok(r && r.skipped === "leased", `B's crawl is skipped while another container holds the lease (${JSON.stringify(r)})`);
+
+  // ---- a removal another container records holds on both copies ------------
+  const RM = "https://removed-replica.example", NEAR = "https://removed-replica.example.org";
+  await A.registerMppOrigin(RM, { verify: verifiedAt(20_000) });
+  await A.registerMppOrigin(NEAR, { verify: verifiedAt(20_000) });
+  await settle();
+  await B.pullMppIndexChanges();
+  ok(listed(A).has(RM) && listed(B).has(RM) && (await storedOrigins()).has(RM), "both copies and the stored listing hold the origin before its removal");
+  await sdb.documents.put(REMOVED_DOC, [{ origin: RM, removedAt: Date.now(), note: "other container" }]);
+  ok(listed(A).has(RM), "this process has not read the shared row yet (the list is re-read, not assumed)");
+  await xi.refreshRemovedOrigins();
+  ok(xi.isRemovedOrigin(RM) && !listed(A).has(RM) && !listed(B).has(RM), "after one re-read neither copy lists it");
+  ok(listed(A).has(NEAR) && listed(B).has(NEAR), "an origin with a similar name stays listed");
+  await settle();
+  const storedNow = await storedOrigins();
+  ok(!storedNow.has(RM) && storedNow.has(NEAR), "the stored listing drops it too");
+  await B.pullMppIndexChanges();
+  ok(!listed(B).has(RM), "a pull does not bring it back");
+  const refused = await B.registerMppOrigin(RM, { verify: verifiedAt(30_000) });
+  ok(refused.listed === false && refused.removed === true, "a registration on the other copy is refused");
+  // The other container restores it: the row no longer names it.
+  await sdb.documents.put(REMOVED_DOC, []);
+  await xi.refreshRemovedOrigins();
+  ok(!xi.isRemovedOrigin(RM), "a restore recorded in the shared row lifts the removal here");
+  const back = await B.registerMppOrigin(RM, { verify: verifiedAt(31_000) });
+  ok(back.listed === true && listed(B).has(RM), "and the origin can be listed again");
 } catch (e) {
   fail++; console.error(`FAIL - threw: ${e?.stack || e}`);
 } finally {

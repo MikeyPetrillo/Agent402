@@ -34,7 +34,7 @@ import { safeFetch, probePublicUrl } from "./tools/fetch-guard.js";
 import { CRAWLER_UA } from "./user-agents.js";
 import { sellerLoad, landingGate, RequestHeld, SLOW_READ_INTERVAL_MS, runAsRegistrant } from "./seller-load.js";
 import { isSlowOrigin } from "./crawl-cadence.js";
-import { validateOriginInput, isMppChallenge, mppDualStackOrigins, memoServeScreen, memoServeScreenKept } from "./x402-index.js";
+import { validateOriginInput, isMppChallenge, mppDualStackOrigins, memoServeScreen, memoServeScreenKept, isRemovedOrigin, removalsKnown, onOriginRemoval, refreshRemovedOrigins, REMOVED_ORIGIN_ERROR, REMOVALS_NOT_LOADED_ERROR } from "./x402-index.js";
 import { screenMppSellerText, mppSellerScreenInput, mppSellerScreenWork, mppSellerMeasured, MPP_SCREEN_WORK_MAX, MPP_SCREEN_ENDPOINTS_MAX } from "./mpp-seller-screen.js";
 import { screenText } from "./listing-screen-offload.js";
 import { contained } from "./contained-turn.js";
@@ -110,6 +110,32 @@ const OK_AT_WRITE_EVERY_MS = 86_400_000;
 const submittedOkAt = new Map();
 const releasedSeeds = new Set();
 
+// REMOVAL: the operator's removed-origins list (POST /__operator/sellers/remove,
+// src/x402-index.js removeOrigin) holds here too. It is read only through
+// isRemovedOrigin, the x402 index's own accessor (same origin keys, the list
+// it keeps in step with the state database), never copied. A removed origin
+// is never seeded, probed or listed: every seed source and the stored listing
+// skip it, the crawl and a registration send it nothing, and what is already
+// held is dropped when the removal is purged (onOriginRemoval: an operator
+// removal, a load, another container's removal) and again on every read.
+// A restore lifts the block only: an origin a registry or our x402 crawl
+// names is seeded again on that source's next read, a submitted one when its
+// owner registers again, as on the x402 side.
+/** Drop everything held for removed origins. Returns how many listings went. */
+function dropRemovedMppOrigins() {
+  let listings = 0, submitted = false;
+  for (const o of [...cache.keys()]) if (isRemovedOrigin(o)) { cache.delete(o); listings++; }
+  for (const o of [...discoveredSeeds]) if (isRemovedOrigin(o)) discoveredSeeds.delete(o);
+  for (const o of [...submittedSeeds]) if (isRemovedOrigin(o)) { submittedSeeds.delete(o); submitted = true; }
+  for (const m of [registryByOrigin, mppScanByOrigin, seedSource, submittedHints, submittedOkAt, discoveryDocCache, crawlBackoff]) {
+    for (const o of [...m.keys()]) if (isRemovedOrigin(o)) m.delete(o);
+  }
+  if (submitted) persistSubmittedSeeds();
+  if (listings) void persistMppIndexCacheMerged();
+  return listings;
+}
+onOriginRemoval(() => { dropRemovedMppOrigins(); });
+
 /** Validate a submitter-supplied probe path/method. Pure; exported for tests. */
 export function validateProbeHint({ path, method } = {}) {
   const out = {};
@@ -152,9 +178,9 @@ function applySubmittedSeeds(arr) {
       if (submittedSeeds.size >= submittedSeedsCap) break;
       // Two on-disk shapes: the original bare origin string, and (since the
       // probe hint landed) { origin, path?, method? }. Both load.
-      if (typeof o === "string") { if (releasedSeeds.has(o)) continue; submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
+      if (typeof o === "string") { if (releasedSeeds.has(o) || isRemovedOrigin(o)) continue; submittedSeeds.add(o); discoveredSeeds.add(o); continue; }
       if (o && typeof o.origin === "string") {
-        if (releasedSeeds.has(o.origin)) continue;
+        if (releasedSeeds.has(o.origin) || isRemovedOrigin(o.origin)) continue;
         submittedSeeds.add(o.origin); discoveredSeeds.add(o.origin);
         const at = Number(o.okAt);
         if (Number.isFinite(at) && at > (submittedOkAt.get(o.origin) || 0)) submittedOkAt.set(o.origin, at);
@@ -228,7 +254,7 @@ function persistSubmittedSeeds() {
     if (d.backend === "pg" && (d.loadState === "loading" || d.loadState === "failed")) { submittedUnsaved = true; return; }
     // A read-modify-write of the row: two containers taking submissions at
     // once each keep the other's.
-    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows, releasedSeeds), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
+    void trackSave(d.update((stored) => mergeSubmittedSeedRows(stored, rows, releasedSeeds).filter((row) => !isRemovedOrigin(seedOriginOf(row))), { fallback: [] }).then((r) => { if (!r.ok) submittedUnsaved = true; else applySubmittedSeeds(r.body); }));
   } catch { /* best-effort - no volume in local/dev */ }
 }
 
@@ -263,16 +289,17 @@ async function discoverMppRegistryUnleased() {
     const { html } = await safeFetch(MPP_DISCOVERY_URL, { maxBytes: MAX_REGISTRY_BYTES, headers: { Accept: "application/json" }, userAgent: CRAWLER_UA });
     const parsed = JSON.parse(html);
     const services = Array.isArray(parsed?.services) ? parsed.services : [];
-    let added = 0, skippedPathScoped = 0;
+    let added = 0, skippedPathScoped = 0, skippedRemoved = 0;
     for (const svc of services) {
       const raw = firstSellerText(svc?.serviceUrl, svc?.url);
       const v = validateOriginInput(raw);
       if (v.error) { skippedPathScoped++; continue; }
+      if (isRemovedOrigin(v.origin)) { skippedRemoved++; continue; }
       registryByOrigin.set(v.origin, svc);
       if (!discoveredSeeds.has(v.origin)) added++;
       discoveredSeeds.add(v.origin);
     }
-    discoveryStatus = { url: MPP_DISCOVERY_URL, fetchedAt: Date.now(), services: services.length, added, skippedPathScoped, error: null };
+    discoveryStatus = { url: MPP_DISCOVERY_URL, fetchedAt: Date.now(), services: services.length, added, skippedPathScoped, ...(skippedRemoved ? { skippedRemoved } : {}), error: null };
     return discoveryStatus;
   } catch (e) {
     discoveryStatus = { url: MPP_DISCOVERY_URL, fetchedAt: Date.now(), services: 0, added: 0, skippedPathScoped: 0, error: String(e?.message || e).slice(0, 200) };
@@ -345,7 +372,7 @@ export function seedFromOrigins(origins, source = "x402-crawl") {
   let added = 0;
   for (const raw of origins || []) {
     const v = validateOriginInput(String(raw || ""));
-    if (v.error) continue;
+    if (v.error || isRemovedOrigin(v.origin)) continue;
     if (!discoveredSeeds.has(v.origin)) { added++; if (!seedSource.has(v.origin)) seedSource.set(v.origin, source); }
     discoveredSeeds.add(v.origin);
   }
@@ -376,6 +403,7 @@ async function discoverMppScanUnleased() {
       const { total: t, rows } = parseMppScanList(html);
       total = t;
       for (const row of rows) {
+        if (isRemovedOrigin(row.origin)) continue;
         seen.add(row.origin);
         mppScanByOrigin.set(row.origin, row);
         if (!discoveredSeeds.has(row.origin)) { added++; if (!seedSource.has(row.origin)) seedSource.set(row.origin, "mppscan"); }
@@ -391,6 +419,7 @@ async function discoverMppScanUnleased() {
     try {
       const { html } = await safeFetch(MPPSCAN_DISCOVERY_URL, { maxBytes: MAX_REGISTRY_BYTES, headers: { Accept: "text/html" }, userAgent: CRAWLER_UA });
       for (const o of parseMppScanOrigins(html)) {
+        if (isRemovedOrigin(o)) continue;
         seen.add(o);
         if (!discoveredSeeds.has(o)) { added++; if (!seedSource.has(o)) seedSource.set(o, "mppscan"); }
         discoveredSeeds.add(o);
@@ -610,6 +639,9 @@ function capStored(v) {
  *  `probe` and `fetchText` are injectable for tests (the guarded network
  *  primitives refuse a local stub); production passes neither. */
 export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate = false } = {}) {
+  // A removed origin is sent nothing (its discovery document, its probe, its
+  // llms.txt) and anything held for it goes.
+  if (isRemovedOrigin(origin)) { dropRemovedMppOrigins(); return null; }
   const svc = registryByOrigin.get(origin) || null;
   let result;
   let target;
@@ -676,6 +708,8 @@ export async function verifyMppSeller(origin, { probe, fetchText, fetchDoc, gate
     fromMppScan: seedSource.get(origin) === "mppscan",
     fromX402Crawl: seedSource.get(origin) === "x402-crawl",
   };
+  // Removed while the probe was out: its answer is not kept.
+  if (isRemovedOrigin(origin)) { dropRemovedMppOrigins(); return null; }
   cache.set(origin, entry);
   queueMppSellerScreen(entry);
   return entry;
@@ -693,6 +727,11 @@ export async function registerMppOrigin(origin, { registrant = null, ...opts } =
   return runAsRegistrant(registrant, () => registerMppOriginNow(origin, opts));
 }
 async function registerMppOriginNow(origin, { verify, path, method } = {}) {
+  // Until the removal list is read, any origin could be one the operator
+  // removed: nothing is sent or listed (the x402 registration's rule). Asked
+  // first, since asking starts the list's load when nothing else has.
+  if (!removalsKnown()) return { listed: false, origin, notLoaded: true, error: REMOVALS_NOT_LOADED_ERROR };
+  if (isRemovedOrigin(origin)) return { listed: false, origin, removed: true, error: REMOVED_ORIGIN_ERROR };
   const existing = cache.get(origin);
   if (existing?.verified) return { listed: true, origin, seller: await mppSellerSummaryScreened(existing) };
   if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap && !releaseOneMppSeed()) {
@@ -717,6 +756,7 @@ async function registerMppOriginNow(origin, { verify, path, method } = {}) {
     }
     entry = { verified: false, lastProbeError: String(e?.message || e) };
   }
+  if (isRemovedOrigin(origin)) { submittedHints.delete(origin); dropRemovedMppOrigins(); return { listed: false, origin, removed: true, error: REMOVED_ORIGIN_ERROR }; }
   if (!entry?.verified) { if (priorHint) submittedHints.set(origin, priorHint); else submittedHints.delete(origin); }
   // Own the cache write here rather than relying on doVerify's own side effect
   // (the real verifyMppSeller() already writes it; an injected test verifier
@@ -794,13 +834,15 @@ const SLOW_MPP_INTERVAL_MS = SLOW_READ_INTERVAL_MS;
 /** The seeds a crawl cycle probes: past their failure back-off, and a slow
  *  origin only once its slow interval has passed since its last probe. */
 export function mppCrawlDue(seeds, now = Date.now()) {
-  return seeds.filter((o) => probeDue(o, now)
+  return seeds.filter((o) => !isRemovedOrigin(o) && probeDue(o, now)
     && !(isSlowOrigin(o) && (now - (Number(cache.get(o)?.lastProbeAt) || 0) < SLOW_MPP_INTERVAL_MS || sellerLoad.slowWaiting(o, "mpp", now))));
 }
 
 export const runMppCrawl = leased("mpp-index-crawl", { ttlMs: 30 * 60_000, failOpen: true }, runMppCrawlUnleased);
 async function runMppCrawlUnleased() {
   if (crawlInFlight) return;
+  // Until the removal list is read no origin is probed: any could be removed.
+  if (!removalsKnown()) return { skipped: "removals-not-loaded" };
   crawlInFlight = true;
   try {
     // Every cycle, fold in whatever the x402 crawler has detected as
@@ -847,7 +889,9 @@ export function persistMppIndexCacheMerged(file = MPP_INDEX_CACHE_FILE) {
     if (d.backend === "pg" && (d.loadState === "loading" || d.loadState === "failed")) return Promise.resolve(false);
     return trackSave(d.update((stored) => {
       const next = mergeMppIndexEntries(stored, local);
-      return next.entries.length ? next : SKIP_UPDATE;
+      // A removed origin leaves the stored listing too, whichever container wrote it.
+      next.entries = next.entries.filter(([o]) => !isRemovedOrigin(o));
+      return next.entries.length || (Array.isArray(stored?.entries) && stored.entries.length) ? next : SKIP_UPDATE;
     }, { fallback: null }).then((r) => r.ok).catch(() => false));
   } catch { return Promise.resolve(false); }
 }
@@ -868,6 +912,7 @@ export async function pullMppIndexChanges(file = MPP_INDEX_CACHE_FILE) {
       for (const e of Array.isArray(r.body?.entries) ? r.body.entries : []) {
         if (!Array.isArray(e) || typeof e[0] !== "string" || !e[1]) continue;
         const [origin, v] = e;
+        if (isRemovedOrigin(origin)) continue;
         const cur = cache.get(origin);
         if (cur && probeStamp(cur) >= probeStamp(v)) continue;
         cache.set(origin, cur ? capStored(v) : { ...capStored(v), warmStarted: true });
@@ -902,7 +947,7 @@ function applyMppIndexCache(parsed) {
     const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
     let n = 0;
     for (const [origin, v] of entries) {
-      if (typeof origin !== "string" || !origin || cache.has(origin)) continue;
+      if (typeof origin !== "string" || !origin || cache.has(origin) || isRemovedOrigin(origin)) continue;
       // Warm-started rows are shown as last-known-verified, never re-labelled
       // fresh - the next crawl cycle re-probes and either confirms or corrects
       // this within one interval, same posture as the x402 side's warmStarted flag.
@@ -917,13 +962,17 @@ function applyMppIndexCache(parsed) {
 
 export function startMppCrawler() {
   if (crawlerTimer) return;
+  removalsKnown(); // starts the removal list's load when the x402 crawler has not
   loadSubmittedSeeds();
   const warmed = loadPersistedMppIndexCache();
   if (warmed) console.log(`[mpp-index] warm-started ${warmed} sellers from ${MPP_INDEX_CACHE_FILE}`);
   Promise.all([discoverMppRegistry(), discoverMppScan()]).then(() => runMppCrawl()).then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {});
   crawlerTimer = setInterval(() => { runMppCrawl().then((r) => persistMppIndexCache(MPP_INDEX_CACHE_FILE, r)).catch(() => {}); }, MPP_CRAWL_INTERVAL_MS);
   if (docFor(MPP_INDEX_CACHE_FILE).backend === "pg") {
-    pullTimer = setInterval(() => { void pullMppIndexChanges(); }, MPP_PULL_INTERVAL_MS);
+    // The removal list is re-read first (the x402 crawler's pull may be off):
+    // a removal or restore another container recorded holds here before the
+    // listing is pulled.
+    pullTimer = setInterval(() => { void refreshRemovedOrigins().catch(() => {}).then(() => pullMppIndexChanges()); }, MPP_PULL_INTERVAL_MS);
     pullTimer.unref?.();
   }
   discoveryTimer = setInterval(() => { discoverMppRegistry(); discoverMppScan(); }, MPP_DISCOVERY_INTERVAL_MS);
@@ -1081,6 +1130,12 @@ export async function __testMppScreensDrained() {
 export { MPP_LABEL_FIELDS_MAX, MPP_DOCS_FIELDS, MPP_PROVIDER_FIELDS, mppMethodForServe, mppVisiblePath, mppPathForServe, MPP_OFFER_METHODS, MPP_OFFER_INTENTS, MPP_OFFER_CURRENCY_CODES, MPP_SCREEN_WORK_MAX, MPP_SCREEN_READINGS, MPP_SCREEN_ENDPOINTS_MAX, mppSellerScreenWork } from "./mpp-seller-screen.js";
 
 export function mppIndexSnapshot() {
+  // Every reader (/api/mpp-index, search, find, the router, llms, the counts)
+  // is built from this: a removed origin is dropped before it is read.
+  // Every write path already refuses one and a purge drops it at once; this
+  // is the backstop, a scan of the listing only (cheap: nothing when the list
+  // is empty), dropping the rest of what is held when it finds one.
+  for (const o of cache.keys()) if (isRemovedOrigin(o)) { dropRemovedMppOrigins(); break; }
   const all = [...cache.values()];
   const verified = all.filter((v) => v.verified);
   return {

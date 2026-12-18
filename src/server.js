@@ -9970,12 +9970,17 @@ app.post("/api/mpp-index/register", async (req, res) => {
   if (!(await mppRegLimiter.ipAllowed(ip, now))) return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
   const v = validateMppOriginInput(req.body?.origin, { selfOrigin: BASE_URL });
   if (v.error) return res.status(400).json({ error: v.error });
+  // The operator's removed-origins list holds on the MPP side too (src/mpp-index.js).
+  if (isRemovedOrigin(v.origin)) return res.status(410).json({ error: REMOVED_ORIGIN_ERROR });
   const taken = await mppRegLimiter.take(ip, now);
   if (!taken.ok && taken.reason === "ip") return res.set("Retry-After", String(REG_WINDOW_MS / 1000)).status(429).json({ error: "rate limit: 5 submissions per hour per IP" });
   if (!taken.ok) return res.set("Retry-After", "600").status(429).json({ error: `rate limit: registration is busy (global cap ${REG_GLOBAL_MAX}/hour), try again later`, retryAfterSeconds: 600 });
   // Optional probe hint: the priced path (and GET/POST) the seller's 402 lives
   // on, for sellers not yet in the registry (validated in registerMppOrigin).
   const result = await registerMppOrigin(v.origin, { path: req.body?.path, method: req.body?.method, registrant: ip });
+  // Nothing was sent or listed: the call's slots go back.
+  if (result?.removed) { mppRegLimiter.giveBack(taken.slot); return res.status(410).json({ error: REMOVED_ORIGIN_ERROR }); }
+  if (result?.notLoaded) { mppRegLimiter.giveBack(taken.slot); return res.status(503).set("Retry-After", "30").json(result); }
   if (result?.held) {
     mppRegLimiter.giveBackGlobal(taken.slot);
     return res.status(429).set("Retry-After", String(result.retryAfterSeconds || 60)).json(result);

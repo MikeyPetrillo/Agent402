@@ -2284,7 +2284,23 @@ function purgeOrigin(key) {
   probeExampleMemo.purge(match);
   try { clearOriginProbeState(key); } catch { /* best-effort */ }
   try { deleteSellerRegistration(key); } catch { /* best-effort */ }
+  for (const fn of removalListeners) { try { fn(key); } catch { /* one reader's failure never stops the purge */ } }
   return held;
+}
+// Other directories keyed on origins (the MPP index) drop what they hold for
+// a removed origin when it is purged here: an operator removal, a load, or a
+// removal another container recorded. They read the list itself through
+// isRemovedOrigin, so this is only the signal to drop at once.
+const removalListeners = new Set();
+/** Call fn(key) whenever a removed origin is purged. Returns an unsubscribe. */
+export function onOriginRemoval(fn) { removalListeners.add(fn); return () => removalListeners.delete(fn); }
+/** Re-read the removal list from the database (new removals purge, restores
+ *  another container recorded lift), for a directory whose own pull timer
+ *  runs without the x402 crawler's. No-op without a database. */
+export async function refreshRemovedOrigins() {
+  ensureRemovalsLoaded();
+  await reloadRemovedOrigins();
+  try { await sideRefresh(removedFile()); } catch { /* the next pull tries again */ }
 }
 
 /**

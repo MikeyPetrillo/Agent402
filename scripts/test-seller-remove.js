@@ -13,8 +13,8 @@
 //     name, a wildcard or a path is refused rather than guessed at;
 //   - restore lifts the block without re-adding seeds;
 //   - booted: the operator routes 404 without the token, remove/list/restore
-//     work with it, and POST /api/index/register answers 410 for a removed
-//     origin.
+//     work with it, and POST /api/index/register and /api/mpp-index/register
+//     answer 410 for a removed origin.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { strict as assert } from "node:assert";
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -228,6 +228,11 @@ try {
   ok(res.status === 410 && j.error === "origin removed at the owner's request" && Object.keys(j).length === 1, "register refuses a removed origin with 410 and no detail");
   res = await post("/api/index/register", { origin: `https://new-${TAG}.example.com`, replaces: B });
   ok(res.status === 410, "register refuses a removed origin as `replaces`");
+  res = await post("/api/mpp-index/register", { origin: B });
+  j = await res.json();
+  ok(res.status === 410 && j.error === "origin removed at the owner's request" && Object.keys(j).length === 1, "MPP register refuses a removed origin with 410 and no detail");
+  j = await (await fetch(`${base}/api/mpp-index`)).json();
+  ok(!(j.sellers || []).some((x) => x.origin === B), "the MPP index does not list the removed origin");
 
   res = await post("/__operator/sellers/restore", { origin: B }, auth);
   j = await res.json();
