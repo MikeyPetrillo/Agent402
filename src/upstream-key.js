@@ -69,6 +69,7 @@
 // COUNTS. upstreamKeyStatus() is the operator's view
 // (/__operator/upstream-key.json): outcomes per tool since boot. No key, no
 // payer and no address is in it.
+import { dropRequestHeader } from "./request-header-drop.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { verifiedPayerOf } from "./verified-payment.js";
 import { parseSwitch } from "./feature-flags.js";
@@ -186,13 +187,8 @@ const held = new WeakMap(); // request -> { key } | { refused }
 export function takeUpstreamKey(req) {
   if (!req || typeof req !== "object" || !req.headers) return;
   const raw = req.headers[HEADER];
-  if (Array.isArray(req.rawHeaders)) {
-    for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) {
-      if (String(req.rawHeaders[i]).toLowerCase() === HEADER) req.rawHeaders.splice(i, 2);
-    }
-  }
+  dropRequestHeader(req, HEADER);
   if (raw === undefined) return;
-  delete req.headers[HEADER];
   // Off: removed unread, and nothing is kept for any later reader.
   if (!upstreamKeyEnabled()) { counters.removedWhileOff++; return; }
   const value = Array.isArray(raw) ? raw.join(",") : String(raw);

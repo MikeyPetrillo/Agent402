@@ -112,6 +112,7 @@ t node scripts/test-golden-trajectories.js
 t node scripts/test-returning-wallet-paid.js
 # A buyer's own upstream key: the 402 quotes the own-key price only with the header, a cheap payment without it is refused unasked, the upstream gets the buyer's key and never ours, a refused key is 401 uncharged, and the key is in no log, answer, event or store (boots a paid server, stub facilitator and upstream)
 t node scripts/test-upstream-key.js
+t node scripts/test-request-header-drop.js
 # A buyer's own upstream key on the rails whose books read no signed amount (Solana, Stellar, Algorand): the sale is booked, and a charge the buyer left before is owed, at the own-key price, never the list price (boots a paid server on stub chains)
 t node scripts/test-upstream-key-rails.js
 # One-product MCP endpoint (/mcp/sec): profile lists only the SEC tools, hides the catalog meta tools, /mcp unchanged (boots a free server)

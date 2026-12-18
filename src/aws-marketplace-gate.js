@@ -59,6 +59,7 @@ import { faultAnswerText } from "./tools/redact.js";
 import { resaleBarredReason, resaleClearanceRefusal, resaleRefusedReason, refAnswerOf } from "./resale-terms.js";
 import { createHash } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
+import { dropRequestHeader } from "./request-header-drop.js";
 import { limiterKey } from "./rate-limit.js";
 import { AWS_LISTING_SLUGS } from "./aws-listing.js";
 import { createAwsUnansweredBook, awsUnansweredWord } from "./aws-unanswered.js";
@@ -212,13 +213,8 @@ const ownBuyHeld = new WeakMap();
 export function takeAwsOwnBuyHeader(req) {
   if (!req || typeof req !== "object" || !req.headers) return;
   const raw = req.headers[OWN_BUY_HEADER_LC];
-  if (Array.isArray(req.rawHeaders)) {
-    for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) {
-      if (String(req.rawHeaders[i]).toLowerCase() === OWN_BUY_HEADER_LC) req.rawHeaders.splice(i, 2);
-    }
-  }
+  dropRequestHeader(req, OWN_BUY_HEADER_LC);
   if (raw === undefined) return;
-  delete req.headers[OWN_BUY_HEADER_LC];
   const value = (Array.isArray(raw) ? raw.join(",") : String(raw)).trim();
   if (value && value.length <= 1024) ownBuyHeld.set(req, sha256(value));
 }
