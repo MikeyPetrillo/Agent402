@@ -418,5 +418,11 @@ try {
   ok(!/Nothing was taken/.test(notJson.body.error) && /If it was charged/.test(notJson.body.error) && / Nothing was taken from your balance\.$/.test(failed.body.error), `a 200 the page cannot read never says nothing was taken ("${notJson.body.error}"); a 502 still does`);
 }
 
+// The thanks page takes a checkout session id or nothing.
+{
+  const src = (await import("./lib/server-source.js")).serverSource();
+  ok(/creditsThanksPage\(stripeSessionId\(req\.query\.session\)/.test(src) && /\^cs_\[A-Za-z0-9_\]\{1,250\}\$/.test(src), "the thanks page reads only a Stripe checkout session id");
+}
+
 console.log(`\ntest-credits-start: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
