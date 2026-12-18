@@ -2678,6 +2678,34 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   } finally { setUpstreamCostsForTest(full); }
 }
 
+// A ":<tag>" the upstream lists as a model of its own (":tee", with its own
+// endpoints) is never priced by a row naming a different, shorter model id:
+// the dated deepseek-v4.1-flash-1214:tee rode deepseek-v4.1-flash's row while
+// its endpoints sat above it (#2080). Without a row of its own no tier admits
+// it; routing shortcuts, a base with its own row and a family row are unchanged.
+{
+  const { setUpstreamCostsForTest } = await import("../src/upstream-costs.js");
+  const { costFor } = await import("../src/tools/llm-gateway-kit.js");
+  const FLASH = "deepseek/deepseek-v4.1-flash", SNAP = "deepseek/deepseek-v4.1-flash-1214", TEE = `${SNAP}:tee`;
+  const OWN = "deepseek/deepseek-v4.1-flash-1017", FAMILY = "qwen/";
+  const full = upstreamCosts();
+  // Rows are compared by value: the table is normalized (copied) on each set.
+  const same = (a, b) => !!a && !!b && JSON.stringify(a) === JSON.stringify(b);
+  const flashRow = full.models.find(([p]) => p === FLASH)?.[1];
+  ok(!!flashRow && !!ROW(OWN) && !!ROW(FAMILY), "the table carries the flash row, the 1017 snapshot's own row and the qwen/ family row");
+  setUpstreamCostsForTest({ ...full, models: full.models.filter(([p]) => !p.startsWith(SNAP)) });
+  try {
+    ok(Object.keys(TIERS).every((s) => !tierAllows(s, TEE)) && costFor(TEE) === null, "1214:tee without a row of its own: no tier admits it and it is never priced by the flash row");
+    ok(!tierAllows("v1-chat", `${SNAP}:TEE`), "...nor with the tag upper-case");
+    ok(tierAllows("v1-chat", SNAP) && same(costFor(SNAP), flashRow), "control: the plain 1214 snapshot is admitted and priced as before");
+    ok([":nitro", ":floor", ":exacto"].every((sfx) => tierAllows("v1-chat", `${SNAP}${sfx}`) && same(costFor(`${SNAP}${sfx}`), flashRow)), "control: routing shortcuts on 1214 ride the row that prices it");
+    ok(tierAllows("v1-chat", `${OWN}:tee`) && same(costFor(`${OWN}:tee`), ROW(OWN)), "control: 1017:tee is priced by its base's own row, as before");
+    ok(tierAllows("v1-chat", "qwen/qwen3.6-27b:tee") && same(costFor("qwen/qwen3.6-27b:tee"), ROW(FAMILY)), "control: a qwen :tee is priced by the qwen/ family row, as before");
+    setUpstreamCostsForTest({ ...full, models: [...full.models.filter(([p]) => !p.startsWith(SNAP)), [SNAP, ROW(OWN)]] });
+    ok(tierAllows("v1-chat", TEE) && same(costFor(TEE), ROW(OWN)), "with a row of the snapshot's own id, 1214:tee is admitted and priced by it");
+  } finally { setUpstreamCostsForTest(full); }
+}
+
 // deepseek-v4.1-flash holds every rung deepseek-chat held (2026-11-12), and a
 // caller naming deepseek-chat is still served: the id, bare or full, resolves
 // to itself on every tier that admitted it, and a failed deepseek-chat call
@@ -2758,6 +2786,19 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
     const q = meteredQuoteUsd(input);
     let wc = Infinity; try { wc = worstCaseUpstreamCost(validateRequest(input, "v1-chat-metered", { clamp: false }), TIERS["v1-chat-metered"], 0).totalUsd; } catch { /* refused: fails below */ }
     ok(!q.invalid && q.model === m && q.usd >= wc, `metered ${m}: the quote covers the call's worst-case cost`);
+  }
+}
+
+// Stacked tags: any ":online" or ":batch" tag is refused, wherever it sits.
+{
+  const { refuseCostVariants } = await import("../src/tools/llm-gateway-kit.js");
+  for (const id of ["openai/gpt-6-luna:nitro:online", "openai/gpt-6-luna::online", "openai/gpt-6-luna:online:nitro", "openai/gpt-6-luna:exacto:online", "openai/gpt-6-luna:nitro:batch", "openai/gpt-6-luna:ONLINE"]) {
+    let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
+    ok(refused, `refuseCostVariants refuses ${id}`);
+  }
+  for (const id of ["openai/gpt-6-luna", "openai/gpt-6-luna:nitro", "openai/gpt-6-luna:floor"]) {
+    let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
+    ok(!refused, `refuseCostVariants admits ${id}`);
   }
 }
 

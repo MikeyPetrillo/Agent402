@@ -6763,7 +6763,9 @@ app.get("/credits", (req, res) => res.set("Cache-Control", "public, max-age=120"
 // The six ready examples after a purchase (src/credits-start.js). FREE_MODE has
 // no credits gate, so nothing to run from a balance.
 const creditsStart = !FREE_MODE && _credits && _creditsAccount ? createCreditsStart({ catalog: () => CATALOG, baseUrl: BASE_URL, loopback: createMcpMppLoopback({ port: () => loopbackPort }), balanceOf: async (keyId) => (await _credits.grantAccount(keyId, "balance-page"))?.balanceUsd ?? null }) : null;
-app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL, { start: creditsStart && creditsSalesEnabled() ? creditsStart.choices() : [] })));
+// A Stripe Checkout session id or nothing: the page writes it into an attribute.
+const stripeSessionId = (v) => (typeof v === "string" && /^cs_[A-Za-z0-9_]{1,250}$/.test(v) ? v : "");
+app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(stripeSessionId(req.query.session), BASE_URL, { start: creditsStart && creditsSalesEnabled() ? creditsStart.choices() : [] })));
 if (_credits) {
   app.post("/api/credits/checkout", async (req, res) => {
     // Sales off: refuse before Stripe is touched, so no session is created and

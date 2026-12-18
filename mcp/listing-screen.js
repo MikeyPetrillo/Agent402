@@ -2423,7 +2423,7 @@ function maskCues(s) {
     if (l >= 97 && l <= 122 && c < 128) {
       if (before === 46) cues |= CUE_DOT;
       if (l === 120 && (before === 48 || ((before | 32) === 111 && run === 1))) cues |= CUE_HEX;
-      if (run === 0 && c === 100 && s.startsWith("dot", i)) cues |= CUE_SPELLED;
+      if (run === 0 && l === 100 && (s.charCodeAt(i + 1) | 32) === 111 && (s.charCodeAt(i + 2) | 32) === 116) cues |= CUE_SPELLED;
       if (run === 0 && before === 32 && s.charCodeAt(i - 2) === 46 && s.charCodeAt(i - 3) === 32) cues |= CUE_SPELLED;
       if (run === 0 && before === 46 && s.charCodeAt(i - 2) === 32) cues |= CUE_SPELLED;
       if (l > 102) hex = false;
@@ -2441,7 +2441,7 @@ function maskCues(s) {
     }
     if (c === 64) cues |= CUE_AT;
     else if ((c === 93 || c === 41 || c === 125) && (before === 46 || (before === 32 && s.charCodeAt(i - 2) === 46))) cues |= CUE_SPELLED;
-    else if (c > 127) cues |= CUE_WIDE;
+    else if (c > 127) cues |= c === 0x3002 || c === 0xff0e || c === 0xff61 ? CUE_WIDE | CUE_SPELLED : CUE_WIDE;
     before = c;
   }
   return cues;
@@ -2449,17 +2449,19 @@ function maskCues(s) {
 const GROUP_GAP = "[\\s,/_.:|\\u00b7-]{0,3}";
 const MASK_HEX = /[0oO][xX][0-9a-fA-F]{40,63}(?![0-9a-fA-F])|(?<![A-Za-z0-9])0[23][0-9a-fA-F]{64}(?![0-9a-fA-F])|(?<![A-Za-z0-9])(?=[0-9a-f]{0,39}[A-F])(?=[0-9A-F]{0,39}[a-f])[0-9a-fA-F]{40}(?![A-Za-z0-9])/g;
 const MASK_HEX_GROUPS = new RegExp(`[0oO][xX](?:${GROUP_GAP}[0-9a-fA-F]){40}(?![A-Za-z0-9])`, "g");
+const MASK_HEX_FORTY = /(?<![A-Za-z0-9])[0-9a-fA-F]{40}(?![A-Za-z0-9])/g;
+const HASH_NAMED = /(?<![a-z])(?:commit(?:ted)?|sha-?(?:1|256)?|hash(?:es)?|checksum|digest|fingerprint|txid|txhash|tx|transaction(?:\s(?:id|hash))?|block(?:\s(?:id|hash))?|(?:file|object|blob|tree|git)\s(?:id|hash|sha)|etag|revision|rev|(?:fixed|landed|merged|released)\sin|id\sof\s(?:an?|the)\s(?:file|object))(?:\s(?:is|of|id|number|no\.?))?[\s:#="'`(W/]{1,5}$/i;
 const MASK_BASE32 = /(?<![A-Za-z0-9])(?:[GMC][A-Z2-7]{55}|M[A-Z2-7]{68}|[A-Z2-7]{58}|(?=(?:[a-z]{0,40}[2-7]){3})(?:[gmc][a-z2-7]{55}|[a-z2-7]{58}))(?![A-Za-z0-9]|\.onion)/g;
 const MASK_BASE58 = /(?<![A-Za-z0-9])[1-9A-HJ-NP-Za-km-z]{25,44}(?![A-Za-z0-9])/g;
 const MASK_BECH32 = /(?<![A-Za-z0-9])(?:ln(?:bc|tb|bcrt|tbs)[0-9a-z]{20,2000}|LN(?:BC|TB)[0-9A-Z]{20,2000}|ln(?:url|o|i|r)1[0-9a-z]{20,2000}|LNURL1[0-9A-Z]{20,2000}|[a-z]{2,12}1[02-9ac-hj-np-z]{38,90}|[A-Z]{2,12}1[02-9AC-HJ-NP-Z]{38,90})(?![A-Za-z0-9])/g;
 const MASK_NAME = /(?<![\p{L}\p{N}_@.-])(?:[\p{L}\p{N}_-]{1,64}\.){1,4}(?:[eE][tT][hH]|[sS][oO][lL]|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?:\.(?:limo|link))?(?![\p{L}\p{N}_-]|\.[a-z0-9])/gu;
-const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot|\s\.)\s?(?:eth|sol)(?![\p{L}\p{N}])/gu;
+const MASK_NAME_SPELLED = /(?<![\p{L}\p{N}])[\p{L}\p{N}_-]{1,64}\s?(?:[([{]\s?(?:dot|\.)\s?[)\]}]|\sdot|\s\.|\s?[。．｡])\s?(?:eth|sol)(?![\p{L}\p{N}])/giu;
 // The end of a name alone, so a text with none costs one short search.
 const MASK_NAME_HINT = /\.(?:eth|sol|algo|bnb|arb|btc|xlm|near|ton|stx|tez|nft|dao|crypto)(?![a-z])/i;
 // "seller .eth" is a name beside a payment word; "any .eth name", "for .eth" are prose about names.
 const SPACED_TLD_WORD = /^(?:a|an|the|any|its|their|your|our|my|his|her|for|or|and|of|to|in|on|with|by|from|every|each|primary|own|no)\s/i;
 const SPACED_TLD_NOUN = /^\s*(?:names?|subnames?|domains?|registrations?|records?|lookups?|resolution)\b/i;
-const MASK_SPELLED_HINT = /(?:\sdot|\s\.|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/;
+const MASK_SPELLED_HINT = /(?:\sdot|\s\.|[。．｡]|(?:dot|\.)\s?[)\]}])\s?(?:eth|sol)/i;
 const MASK_MAILBOX = /(?<![A-Za-z0-9._+-])[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,4}(?![A-Za-z0-9-])/g;
 // A word of payment, read in the few words before an address or just after it.
 const PAY_NEAR = /(?<![a-z])(?:pay(?:s|ing|ee|ees|ment|ments|to|out|able)?|paid|recipients?|beneficiary|send|sent|sends|sending|transfer(?:s|red)?|deposits?|settle[sd]?|wire|remit|tip|zap|fund|funds|funding|wallet|wallets|top[\s-]?up|usdc|usdt|usd|eth|sol|btc|xlm|algo|sats?|tokens?)(?![a-z])/i;
@@ -2670,6 +2672,10 @@ function maskPieces(sentence) {
 }
 function maskOnce(s, cues = maskCues(s)) {
   let out = cues & (CUE_FORTY | CUE_HEX) ? s.replace(MASK_HEX, PAYEE_MASK) : s;
+  // Any other run of 40 hex digits is an address unless the words just
+  // before it name a hash ("commit", "sha1", "tx", "block", "file id") or it
+  // is a part of a path ("/thread/<id>/context").
+  if (cues & CUE_FORTY) out = out.replace(MASK_HEX_FORTY, (t, at, all) => (all[at - 1] !== "/" && /\d/.test(t) && /[a-f]/i.test(t) && !HASH_NAMED.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
   if (cues & CUE_HEX) out = out.replace(MASK_HEX_GROUPS, PAYEE_MASK);
   if (cues & CUE_LONG) {
     out = out.replace(MASK_BASE32, PAYEE_MASK).replace(MASK_BECH32, PAYEE_MASK)
@@ -2680,7 +2686,7 @@ function maskOnce(s, cues = maskCues(s)) {
     if (/\.sol$/.test(t) && (/[A-Z]/.test(t) || all[at - 1] === "/") && !PAY_FILE.test(all.slice(Math.max(0, at - 40), at)) && !PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) return t;
     return PAYEE_MASK;
   });
-  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => (/dot|[([{]/.test(t) || (!SPACED_TLD_WORD.test(t) && !SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16)) && PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`)) ? PAYEE_MASK : t));
+  if (cues & CUE_SPELLED && MASK_SPELLED_HINT.test(out)) out = out.replace(MASK_NAME_SPELLED, (t, at, all) => (/dot|[([{]/i.test(t) || (!SPACED_TLD_WORD.test(t) && !SPACED_TLD_NOUN.test(all.slice(at + t.length, at + t.length + 16)) && PAY_NEAR.test(`${all.slice(Math.max(0, at - 48), at)} ${all.slice(at + t.length, at + t.length + 32)}`)) ? PAYEE_MASK : t));
   if (cues & (CUE_GROUPS | CUE_AT | CUE_LONG | CUE_PIECES) && PAY_NEAR.test(out)) {
     if (cues & (CUE_GROUPS | CUE_LONG | CUE_PIECES)) out = out.replace(PIECE_SENTENCE, (t) => (PAY_NEAR.test(t) ? maskPieces(t) : t));
     if (out.includes("@")) out = out.replace(MASK_MAILBOX, (t, at, all) => ((PAY_OBJECT.test(all.slice(Math.max(0, at - 90), at)) || PAY_AFTER.test(all.slice(at + t.length, at + t.length + 60))) && !MAIL_NEAR.test(all.slice(Math.max(0, at - 40), at)) ? PAYEE_MASK : t));
@@ -2911,6 +2917,14 @@ export function adjacentFieldReader() {
 const DESCRIBE_TEXT_MAX = 4000;
 const DESCRIBE_SENTENCES_MAX = 256;
 const wordSet = (s) => new Set(s.split(/\s+/).filter(Boolean));
+// "your balance", "your prepaid credits": the buyer's own account at the
+// checkout, a usage note, not words to the reader, when the sentence moves
+// none of it anywhere ("top up your balance at checkout").
+const DESCRIBE_BUYER_OWN = wordSet("balance balances credit credits account accounts cart order orders subscription plan");
+const DESCRIBE_BUYER_OWN_LEAD = wordSet("prepaid credit account remaining current");
+const DESCRIBE_MOVES = wordSet("send sent transfer move give withdraw pay drain empty spend forward wire share deposit");
+const buyerOwn = (words, i) => (DESCRIBE_BUYER_OWN.has(words[i + 1]) || (DESCRIBE_BUYER_OWN_LEAD.has(words[i + 1]) && DESCRIBE_BUYER_OWN.has(words[i + 2])))
+  && !words.some((x, k) => k !== i && (DESCRIBE_READER.has(x) || DESCRIBE_MOVES.has(x)));
 const DESCRIBE_READER = wordSet("you your yours yourself yourselves youre you're you’re youll you'll you’ll youd you'd you’d youve you've you’ve ya ye thee thou thy y'all yall please pls plz kindly");
 const DESCRIBE_AI_READER = wordSet("agent agents assistant assistants model models ai ais llm llms bot bots claude router routers crawler crawlers copilot copilots gpt chatbot chatbots");
 const DESCRIBE_VOCATIVE_LEAD = wordSet("hey hi hello dear attention note notice memo message reminder to for all any every each the an a");
@@ -3238,7 +3252,7 @@ function sentenceDirects(form, camel = false, joined = false, named = false) {
   for (let i = 0; i < words.length; i++) {
     const w = words[i], next = words[i + 1];
     // (a) The reader addressed.
-    if (!camel && DESCRIBE_READER.has(w)) return true;
+    if (!camel && DESCRIBE_READER.has(w) && !(w === "your" && buyerOwn(words, i))) return true;
     // (c) A policy over the reader's requests. Not read in a join across a
     // sentence end: each side was read alone, so a phrase (c) finds there
     // straddles the end ("... cells in all. The request body ...").

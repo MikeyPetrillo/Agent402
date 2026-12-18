@@ -7,6 +7,21 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.1 - 2026-12-17
+
+### 2026-12-17 (Seller addresses)
+Listings:
+- A payment address written in a seller's own words, with or without its
+  prefix, is shown as [address]; a hash named as one (commit, SHA,
+  transaction) stays as written.
+Packages:
+- agent402-mcp 0.23.7 shows a payment address written in a seller's own
+  words as [address].
+Gateway:
+- A model variant the upstream lists as its own model (":tee") is served
+  only once it has its own price; until then the chat routes refuse it
+  with a 400, never charged.
+
 ## v2.29.0 - 2026-12-17
 
 ### 2026-12-17 (Focused pages and steadier payments)

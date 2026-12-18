@@ -104,6 +104,15 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-17",
+    title: "Seller addresses",
+    items: [
+      "Listings: A payment address written in a seller's own words, with or without its prefix, is shown as [address]; a hash named as one (commit, SHA, transaction) stays as written.",
+      "Packages: agent402-mcp 0.23.7 shows a payment address written in a seller's own words as [address].",
+      "Gateway: A model variant the upstream lists as its own model (\":tee\") is served only once it has its own price; until then the chat routes refuse it with a 400, never charged.",
+    ],
+  },
+  {
+    date: "2026-12-17",
     title: "Focused pages and steadier payments",
     items: [
       "Site: AI chat, images and video, and blockchain data each have one page with live prices, a first call to copy and their own OpenAPI document.",
