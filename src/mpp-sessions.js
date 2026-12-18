@@ -124,6 +124,10 @@ const num = (env, name, dflt, min = 0) => {
   const n = Number(env[name]);
   return Number.isFinite(n) && n >= min ? n : dflt;
 };
+// The one knob a minted challenge's reuse key reads: the key is built on every
+// 402, and reading the whole config there (a dozen environment reads, about
+// 2 of the 3 us a reused challenge cost) was most of a reuse's cost.
+const suggestedDepositUsdOf = (env = process.env) => num(env, "MPP_SESSION_SUGGESTED_DEPOSIT_USD", 1, 0.01);
 /** The limits and cadences, in USD and seconds. */
 export function mppSessionConfig(env = process.env) {
   return {
@@ -134,7 +138,7 @@ export function mppSessionConfig(env = process.env) {
     settleMinUsd: num(env, "MPP_SESSION_SETTLE_MIN_USD", 0.25, 0.000001),
     settleIntervalSeconds: num(env, "MPP_SESSION_SETTLE_INTERVAL_SECONDS", 600, 30),
     sweepSeconds: Math.min(300, num(env, "MPP_SESSION_SWEEP_SECONDS", 120, 15)),
-    suggestedDepositUsd: num(env, "MPP_SESSION_SUGGESTED_DEPOSIT_USD", 1, 0.01),
+    suggestedDepositUsd: suggestedDepositUsdOf(env),
     holdStaleSeconds: num(env, "MPP_SESSION_HOLD_STALE_SECONDS", 600, 1),
     // A running call's lease on its hold: renewed every third of it, never
     // longer than the stale age (so a stopped process's hold is reclaimable
@@ -462,7 +466,7 @@ const mintCache = new Map(); // key -> { header, until }
 export function mintSessionChallenge({ priceUsd, description, realm, secretKey, timeoutSeconds = 300, nonce = null, now = Date.now() }) {
   const e = getEngine();
   if (!e || !secretKey || !(Number(priceUsd) > 0)) return null;
-  const key = nonce === null ? `${realm}|${priceUsd}|${description || ""}|${timeoutSeconds}|${e.account.address}|${recipientOf()}|${currenciesOf().join(",")}|${mppSessionConfig().suggestedDepositUsd}` : null;
+  const key = nonce === null ? `${realm}|${priceUsd}|${description || ""}|${timeoutSeconds}|${e.account.address}|${recipientOf()}|${currenciesOf().join(",")}|${suggestedDepositUsdOf()}` : null;
   const hit = key ? mintCache.get(key) : null;
   if (hit && now < hit.until) return hit.header;
   const base = nonce ?? randomUUID();

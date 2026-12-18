@@ -1330,7 +1330,7 @@ import { firstCallAllowanceEnabled, claimFirstCallAllowance, finishFirstCallAllo
 import { hangupForgiven, hangupAddressKey, hangupTicketDenial, hangupTicketAbandoned, hangupDebtReason, reserveHangupForgiveness, settleHangupTicket, hangupForgivenessStatus, loadHangupForgiveness, flushHangupForgiveness, hasLastingEffect, defHasLastingEffect } from "./hangup-forgiveness.js";
 import { referralConfig, referralConfigProblem, referralTimingWarnings, referralRoutes, referralSlugOfPath, createReferralGate, referralRefundWriter } from "./referral-gate.js";
 import { createReferralSettler } from "./referral-settle.js";
-import { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsRoutes, awsSlugOfPath, createAwsPaymentClaims, createAwsMarketplaceGate, AWS_JWKS_PATH } from "./aws-marketplace-gate.js";
+import { awsMarketplaceConfig, awsMarketplaceConfigProblem, awsRoutes, awsSlugOfPath, createAwsPaymentClaims, createAwsMarketplaceGate, AWS_JWKS_PATH, awsOwnBuyIntake, AWS_OWN_BUY_KEY_MIN_CHARS } from "./aws-marketplace-gate.js";
 import { createAwsUnansweredBook } from "./aws-unanswered.js";
 import { awsDescriptionOf } from "./aws-listing.js";
 import { awsStartPage, AWS_START_PATH, AWS_OPENAPI_PATH } from "./aws-start-page.js";
@@ -3286,6 +3286,7 @@ function referralDefOfPath(path) {
 let AWS_CONFIG = null;
 try { AWS_CONFIG = FREE_MODE ? null : awsMarketplaceConfig(process.env, { baseUrl: BASE_URL }); } catch { AWS_CONFIG = null; }
 if (!FREE_MODE && !AWS_CONFIG) { const why = awsMarketplaceConfigProblem(process.env); if (why) console.warn(`WARNING: AWS Marketplace gate is off: ${why}`); }
+if (AWS_CONFIG && String(process.env.AWS_MARKETPLACE_OWN_BUY_KEY || "").trim() && !AWS_CONFIG.ownBuyKeyDigest) console.warn(`WARNING: AWS_MARKETPLACE_OWN_BUY_KEY is shorter than ${AWS_OWN_BUY_KEY_MIN_CHARS} characters and is ignored: no /aws buy is booked internal by it.`);
 // The public listing's address (src/aws-presence.js): an unusable one names no listing anywhere.
 { const why = awsListingUrlProblem(process.env); if (why) console.warn(`WARNING: the AWS Marketplace listing is not linked: ${why}`); }
 const AWS_ROUTES = AWS_CONFIG ? awsRoutes(AWS_CONFIG, CATALOG, (def) => ({
@@ -3456,6 +3457,10 @@ app.use(stripMcpMarker);
 // strip above reads its own header by name only, and the compact-header
 // hook mounted before it reads nothing until a 402's head is written.
 app.use(upstreamKeyIntake());
+// Our own AWS test buy's key (X-Agent402-Own-Buy) leaves the request next,
+// on every path; only its digest is kept, for the /aws gate's booking
+// (src/aws-marketplace-gate.js takeAwsOwnBuyHeader).
+app.use(awsOwnBuyIntake());
 // A request with more than one Host header answers 400 next, before any
 // middleware that reads the Host (src/security-headers.js refuseRepeatedHost).
 // The marker strip and the key intake above read only their own headers by

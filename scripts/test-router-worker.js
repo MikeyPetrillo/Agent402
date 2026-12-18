@@ -52,6 +52,13 @@ const t0 = performance.now();
 startRouterPool();
 await routerPoolLoaded();
 const loadMs = Math.round(performance.now() - t0);
+// A replacement worker does the same load as this first one (import, resync,
+// warm the index), so its wait is scaled from this load on this machine, not
+// a fixed 30 s: a loaded CI runner (the weekly sweep, three suites at once)
+// took close to 30 s for a load that takes 8 s idle, and both loads move
+// together (measured six at once: first 15.3 to 16.1 s, replacement 14.8 to
+// 15.1 s, clock shifted or not). A worker that never loads still fails it.
+const RELOAD_WAIT_MS = Math.max(30_000, 3 * loadMs);
 const st0 = routerPoolStatus();
 ok(st0.loaded && st0.workers.length === 1, `one worker loaded with the ${cache.size}-seller fixture in ${loadMs} ms (resync ${st0.lastResyncMs} ms, ${st0.cloneMs} ms of main-thread cloning)`);
 // Every copy to the worker is bounded: at most 200 sellers and 20,000 tools
@@ -163,7 +170,7 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   ok(same(a, b), "a query while no worker is loaded answers identically from this thread");
   ok(mid.crashes === before.crashes + 1 && !mid.loaded && mid.served.inThread >= 1, `the crash was counted and the query ran in-thread (crashes ${mid.crashes}, inThread ${mid.served.inThread})`);
   const t1 = performance.now();
-  await Promise.race([routerPoolLoaded(), sleep(30_000)]);
+  await Promise.race([routerPoolLoaded(), sleep(RELOAD_WAIT_MS)]);
   const after = routerPoolStatus();
   ok(after.loaded && after.restarts >= 1, `a replacement worker loaded in ${Math.round(performance.now() - t1)} ms (restarts ${after.restarts})`);
   const served = after.served.worker;
@@ -189,7 +196,7 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   const mid = routerPoolStatus();
   ok(mid.deadlines === before.deadlines + 1 && mid.fallbacks >= before.fallbacks + 1, `the deadline was counted and the queued query fell back (deadlines ${mid.deadlines}, fallbacks ${mid.fallbacks})`);
   hooks.setDeadlineMs(10_000);
-  await Promise.race([routerPoolLoaded(), sleep(30_000)]);
+  await Promise.race([routerPoolLoaded(), sleep(RELOAD_WAIT_MS)]);
   ok(routerPoolStatus().loaded, "a fresh worker is loaded after the recycle");
   // The deadline times a query's own run, not its wait in the queue: two
   // 700 ms queries posted together under a 1,000 ms deadline both answer (the
@@ -220,7 +227,7 @@ ok(busyCalls === compared && busyTotal > 0, `onBusy reported the worker's CPU fo
   const l1 = routerPoolStatus();
   hooks.setDeadlineMs(10_000);
   ok(startedSeen && err2?.code === "router_query_deadline" && l1.deadlines === l0.deadlines + 1, `with this thread late past both timers, the running query still fails with the deadline error (${err2?.message}; started ${startedSeen})`);
-  await Promise.race([routerPoolLoaded(), sleep(30_000)]);
+  await Promise.race([routerPoolLoaded(), sleep(RELOAD_WAIT_MS)]);
 }
 await stopRouterPool();
 ok(routerPoolStatus().workers.length === 0, "stopRouterPool leaves no worker");

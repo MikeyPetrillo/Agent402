@@ -450,7 +450,7 @@ const base = (amount) => ({ scheme: "exact", network: "eip155:8453", asset: "0x8
   // Wallet-only and sub-cent, answered from local state: the settle breaker's
   // catalog consult runs on it, so a count against the buyer is observable.
   // (POST to a GET-only route is served through the method alias.)
-  const RADAR = { path: "/api/demand-radar", body: JSON.stringify({ limit: 1 }) };
+  const RADAR = { path: "/api/x402-trending", body: JSON.stringify({ limit: 1 }) };
   const offer402At = async (B, t) => {
     const r = await fetch(`${B}${t.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: t.body });
     const pr = r.status === 402 ? JSON.parse(Buffer.from(r.headers.get("payment-required") || "", "base64").toString("utf8")) : null;

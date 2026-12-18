@@ -149,7 +149,7 @@ const NOW = Date.parse("2026-07-16T00:00:00Z");
 // --- the published definition: no revenue lens on any surface it feeds ------------
 {
   const def = X402_TOOLS.find((t) => t.slug === "bestsellers");
-  ok(def && def.price === "$0.005", `bestsellers keeps its price (${def?.price})`);
+  ok(def && def.price === "$0.05", `bestsellers keeps its price (${def?.price})`);
   ok(JSON.stringify(def.discovery.inputSchema.properties.sort.enum) === JSON.stringify(BESTSELLER_SORTS), "the inputSchema enum is the accepted lenses");
   const published = JSON.stringify({ d: def.description, p: def.pageSummary || "", s: def.discovery });
   ok(!/'usd'|"usd"|usd=|revenue|revenueUsd|revenueShare|avgTicketUsd/i.test(published), "description, schema and examples name no usd lens and no per-tool revenue");

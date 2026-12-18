@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1372 variables in 133 groups.
+1373 variables in 133 groups.
 
 ## Contents
 
@@ -135,7 +135,8 @@ holds it.
 | --- | --- | --- | --- |
 | `AWS_MARKETPLACE_JWKS_EXTRA` | JSON public key (or list) published beside the quote key, for a key rotation. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_LISTING_URL` | The public https address of the Agent402 listing in AWS Marketplace (on aws.amazon.com, under /marketplace/). Set, while the /aws gate is on, it indexes /aws/start, links the listing from it and links that guide from /how-to-pay, /pricing, /integrations, the homepage, the Docs menu, /llms.txt, /llms-full.txt, /openapi.json and payment.info; unset or unusable names the listing nowhere. |  | `src/aws-presence.js`, `src/changelog.js` |
-| `AWS_MARKETPLACE_OWN_BUYERS` | Comma list of our own AWS Marketplace buyer ids (the verified payment token's sub claim). A sale from one is booked internal, like any other payment of ours, so no public figure counts it; unset treats every buyer as outside. Exact strings, never printed. |  | `src/aws-marketplace-gate.js` |
+| `AWS_MARKETPLACE_OWN_BUYERS` | Comma list of our own AWS Marketplace buyer ids (the verified payment token's sub claim; AWS's tokens for our own buys carry no sub in practice, so AWS_MARKETPLACE_OWN_BUY_KEY is the working route). A sale from one is booked internal, like any other payment of ours, so no public figure counts it; unset treats every buyer as outside. Exact strings, never printed. |  | `src/aws-marketplace-gate.js` |
+| `AWS_MARKETPLACE_OWN_BUY_KEY` | Secret that marks a paid /aws call as our own test buy: one sent with an X-Agent402-Own-Buy request header equal to it is booked internal, like an AWS_MARKETPLACE_OWN_BUYERS match; the header changes nothing else and leaves every request before anything reads it. Unset, or shorter than 32 characters, turns this off (a credential, set on the host, never printed). |  | `src/aws-marketplace-gate.js`, `src/server.js` |
 | `AWS_MARKETPLACE_PAID_PER_MIN` | Paid requests with a payment not yet accepted for a run, per AWS buyer and per client address, per minute under /aws before a 429 that leaves the payment usable (1 to 100000); an accepted payment is never refused. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PAYMENT_JWKS_URL` | Base URL of the payment service's signing keys (an https AWS host, or loopback for a local test); unset reads AWS's own. |  | `src/aws-marketplace-gate.js` |
 | `AWS_MARKETPLACE_PRODUCT_ID` | The AWS Marketplace product id (prod-...) every quote names; the gate stays off without it. |  | `src/aws-marketplace-gate.js` |
