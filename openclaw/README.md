@@ -53,10 +53,8 @@ npm package on every OpenClaw host. On ClawHub the plugin is listed under its
 publisher scope as `@mikeypetrillo/agent402-model-provider`
 (https://clawhub.ai/mikeypetrillo/plugins/agent402):
 `openclaw plugins install clawhub:@mikeypetrillo/agent402-model-provider` takes
-the ClawHub listing on any OpenClaw host and shows its security audit first, and
-OpenClaw 2026.11.5 and later also take
-`openclaw plugins install @mikeypetrillo/agent402-model-provider`. The unscoped
-name without a prefix is not a ClawHub install.
+the ClawHub listing on any OpenClaw host and shows its security audit first.
+The unscoped name without a prefix is not a ClawHub install.
 
 OpenClaw 2026.10.1 and later reserve the verified-source badge for plugins in
 OpenClaw's own official inventory, so `openclaw plugins doctor` and `plugins

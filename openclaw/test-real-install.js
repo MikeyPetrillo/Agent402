@@ -7,7 +7,7 @@
 //                                    "plugin manifest requires configSchema")
 //   openclaw plugins install npm:agent402-model-provider  (the PUBLISHED package by name, as a user
 //                                    runs it, plus clawhub:@mikeypetrillo/agent402-model-provider
-//                                    and, from 2026.11.5, the bare scoped name; same verdict as the tgz)
+//                                    same verdict as the tgz)
 //   agent402-model-provider setup --write  (through the symlink, against a stub gateway)
 //   openclaw models list / status    (the provider and primary OpenClaw actually sees)
 //   openclaw gateway run             (the plugin service must start the loopback proxy)
@@ -205,7 +205,6 @@ try {
   // From 2026.11.5 the host installs ClawHub package names by default (the same
   // release is published to npm and ClawHub); the npm channel is proven on
   // every host with the explicit `npm:` prefix.
-  const bareSource = /ClawHub by default/.test(installHelp.out) ? "clawhub" : "npm";
   // The name a user installs today: this package's name once a real release of
   // it is on npm, and until then the earlier name it was published under
   // (scripts/lib/package-renames.js), whose release is the full plugin. A
@@ -222,8 +221,9 @@ try {
   // community plugin by its publisher scope (an unscoped bare name is never a
   // ClawHub lookup), so the ClawHub legs use the scoped name the listing check
   // reads (scripts/lib/clawhub-package.js):
-  // `clawhub:<scoped>` on every host whose install help names the prefix, and
-  // the bare scoped name on a ClawHub-default host (2026.11.5 and later).
+  // `clawhub:<scoped>` on every host whose install help names the prefix. The
+  // scoped name without a prefix is never installed: on a host that reads a
+  // bare name from npm it would name an npm scope we do not hold.
   // Whether ClawHub shows the package at all is the listing check's to page
   // (clawhub:absent), so a hidden listing is noted here, never read as the
   // plugin failing to load. Any other ClawHub install failure still fails.
@@ -233,7 +233,6 @@ try {
   const registryInstalls = [
     [`npm:${pub}`, "npm", "npm"],
     ...(clawhubPrefix ? [[`clawhub:${CLAWHUB_PACKAGE}`, "clawhub", "clawhub-prefix"]] : []),
-    ...(bareSource === "clawhub" ? [[CLAWHUB_PACKAGE, "clawhub", "clawhub-bare"]] : []),
   ];
   for (const [spec, source, leg] of registryInstalls) {
     const regHome = join(work, `home-registry-${leg}`);
