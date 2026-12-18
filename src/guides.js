@@ -1995,7 +1995,7 @@ curl -i "https://agent402.tools/api/edgar-filings?ticker=AAPL&form=10-K"
 The first answer is HTTP 402 with the price and the ways to pay. A client that
 pays it sends the same request again and gets the filings, newest first, each
 with its form, filing date, report date, accession number and a link to the
-document on sec.gov.${CREDITS_ON ? ` With a credits key, one request is enough:
+document on the SEC's EDGAR site.${CREDITS_ON ? ` With a credits key, one request is enough:
 
 \`\`\`bash
 curl -H "Authorization: Bearer a402_..." "https://agent402.tools/api/edgar-filings?ticker=AAPL&form=10-K"
@@ -2016,7 +2016,7 @@ ${buyerPayWaysMd()}
 ## Source
 
 Filings are public records the U.S. Securities and Exchange Commission
-publishes on EDGAR, and each filing row links its document on sec.gov. Agent402
+publishes on EDGAR, and each filing row links its document there. Agent402
 is not affiliated with or endorsed by the SEC. Information only, not investment
 advice.
 `,
