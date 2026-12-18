@@ -7,6 +7,22 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.2 - 2026-12-17
+
+### 2026-12-17 (Dotted names and model tags)
+Listings:
+- A wallet name written with "_dot_" or a character drawn as a dot (a
+  middle dot, a one-dot leader, a bullet) is shown as [address], as
+  "seller DOT eth" already was; a list of networks between middle dots
+  stays as written.
+Packages:
+- agent402-mcp 0.23.8 shows a wallet name written with "_dot_" or a
+  character drawn as a dot as [address].
+Gateway:
+- A ":online" or ":batch" model tag written with hidden characters,
+  full-width letters, percent escapes, or after a comma or space is
+  refused with the same 400 as ":online" or ":batch", never charged.
+
 ## v2.29.1 - 2026-12-17
 
 ### 2026-12-17 (Seller addresses)
