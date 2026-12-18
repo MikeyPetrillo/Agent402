@@ -114,6 +114,26 @@ try {
   ok(row && row.challengeId === ch.id && row.sats === Number(ch.request.amount) && row.invoice === ch.request.methodDetails.invoice, "the invoice is on record with its challenge id, sats and invoice");
   ok(Date.parse(ch.expires) <= row.expiresAt && row.expiresAt - now() <= 900_000, "the challenge expires no later than its invoice, within 15 minutes");
   ok(ch.request.methodDetails.network === "regtest", "the network is named");
+  {
+    // recipient (optional in draft-lightning-charge-00, method-native): the
+    // invoice's own payee node key, never another value.
+    const { decodeBolt11 } = await import("../src/bolt11.js");
+    const { payeeOf, lightningChallengeFor, readLightningCredential } = await import("../src/mpp-lightning.js");
+    const decoded = decodeBolt11(ch.request.methodDetails.invoice);
+    const walletKey = typeof t.wallet.payeeKey === "function" ? await t.wallet.payeeKey() : null;
+    ok(/^0[23][0-9a-f]{64}$/.test(String(ch.request.recipient)) && ch.request.recipient === decoded?.payee, `recipient is the invoice's payee node key, as decoded from the invoice (${String(ch.request.recipient).slice(0, 10)}...)`);
+    ok(!walletKey || walletKey === ch.request.recipient, "and it is the key the wallet signs its invoices with");
+    const offer = { sats: 21, invoice: "lnbcrt1x", paymentHash: "a".repeat(64), expiresAt: Date.now() + 60_000 };
+    for (const payee of [undefined, "", "zz", "04" + "a".repeat(128), "02" + "A".repeat(64)]) {
+      const { header } = lightningChallengeFor({ ...offer, payee }, { realm: "test.local", secretKey: process.env.MPP_SECRET_KEY, network: "regtest" });
+      ok(payeeOf({ payee }) === null && !("recipient" in Challenge.deserialize(header).request), `no recipient without a readable payee key (${JSON.stringify(payee)})`);
+    }
+    // The credential path never requires it: a challenge without recipient still reads.
+    const bare = Challenge.from({ realm: "test.local", method: "lightning", intent: "charge", request: { amount: "21", currency: "sat", methodDetails: { invoice: "lnbcrt1x", paymentHash: "b".repeat(64), network: "regtest" } }, expires: new Date(Date.now() + 60_000).toISOString(), secretKey: process.env.MPP_SECRET_KEY });
+    const cred = Credential.serialize(Credential.from({ challenge: bare, payload: { preimage: "c".repeat(64) } }));
+    const read = readLightningCredential(cred, { secretKey: process.env.MPP_SECRET_KEY, realm: "test.local" });
+    ok(read.ok === true && read.paymentHash === "b".repeat(64), "control: a credential whose challenge names no recipient still reads");
+  }
 
   // ---- pay it and spend the proof; two sends at once.
   const pre = t.wallet.__markPaid(row.walletId);
