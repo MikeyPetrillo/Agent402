@@ -9,6 +9,13 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.29.4 - 2026-12-18
 
+### 2026-12-18 (Model provider on ClawHub)
+Packages:
+- agent402-model-provider 0.9.6: its README names the ClawHub install by the
+  publisher-scoped name, `clawhub:@mikeypetrillo/agent402-model-provider`, and
+  on OpenClaw 2026.11.5 and later `@mikeypetrillo/agent402-model-provider`.
+  `npm:agent402-model-provider` installs from npm on every host, as before.
+
 ### 2026-12-18 (Private request headers)
 API:
 - A request carrying one of Agent402's own private request headers answers again instead of a 500: the header is taken off the request without breaking a later read of its headers.

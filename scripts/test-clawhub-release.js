@@ -21,6 +21,7 @@ function scenario(plan, { scale = "0.02", output = "" } = {}) {
 const fs = require("fs"); const d = ${JSON.stringify(dir)};
 const log = d + "/calls.txt"; const n = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\\n").filter(Boolean).length : 0;
 fs.appendFileSync(log, process.argv.slice(2, 4).join(" ") + "\\n");
+fs.appendFileSync(d + "/args.txt", JSON.stringify(process.argv.slice(2)) + "\\n");
 const plan = JSON.parse(fs.readFileSync(d + "/plan.json", "utf8"));
 const [code, out] = plan[Math.min(n, plan.length - 1)];
 (code ? process.stderr : process.stdout).write(out + "\\n"); process.exit(code);
@@ -31,7 +32,8 @@ const [code, out] = plan[Math.min(n, plan.length - 1)];
     env: { ...process.env, CLAWHUB_CMD: bin, VERSION: "1.2.3", CLAWHUB_TIME_SCALE: scale, GITHUB_REPOSITORY: "o/r", GITHUB_SHA: "abc", GITHUB_REF_NAME: "main", GITHUB_OUTPUT: output },
   });
   const calls = existsSync(join(dir, "calls.txt")) ? readFileSync(join(dir, "calls.txt"), "utf8").split("\n").filter(Boolean) : [];
-  return { code: r.status, out: r.stdout + r.stderr, calls };
+  const args = existsSync(join(dir, "args.txt")) ? readFileSync(join(dir, "args.txt"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  return { code: r.status, out: r.stdout + r.stderr, calls, args };
 }
 const LIMIT = [1, "Too many writes in a short period of time (reset in 5s)"];
 const NF = [1, "Error: Version not found (reset in 35s)"];
@@ -42,6 +44,16 @@ ok(r.code === 0 && r.calls.join("|") === INS && /already on ClawHub/.test(r.out)
 
 r = scenario([NF, [0, "done"]]);
 ok(r.code === 0 && r.calls.join("|") === `${INS}|${PUB}`, "not found then published");
+// ClawHub addresses a community package by its publisher scope: the bare name
+// reads not-found even for a published version, so inspect names the scoped
+// package (the same name the outside listings check reads), and the printed
+// page is the scoped listing.
+{
+  const { CLAWHUB_PACKAGE } = await import("./outside-listings-check.js");
+  ok(CLAWHUB_PACKAGE === "@mikeypetrillo/agent402-model-provider" && r.args[0][2] === CLAWHUB_PACKAGE && r.args[0][4] === "1.2.3", `inspect names the publisher-scoped package and the version (${JSON.stringify(r.args[0])})`);
+  ok(r.args[1][2] === "./openclaw" && !r.args[1].includes("agent402-model-provider"), "publish names the package directory, which ClawHub files under the logged-in publisher's scope");
+  ok(/published @mikeypetrillo\/agent402-model-provider@1\.2\.3 -> https:\/\/clawhub\.ai\/mikeypetrillo\/plugins\/agent402 /.test(r.out) && !/clawhub\.ai\/plugins\//.test(r.out), "the publish line names the scoped package and its real ClawHub page");
+}
 
 r = scenario([[1, "Package not found or not visible to this account. (reset in 33s)"], [0, "done"]]);
 ok(r.code === 0 && r.calls[1] === PUB, "package not found also publishes");

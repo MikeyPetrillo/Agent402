@@ -4520,7 +4520,8 @@ jobs:
           done
 
       # ClawHub is OpenClaw's discovery surface (`openclaw plugins install
-      # clawhub:agent402-model-provider`); their docs keep no static third-party
+      # clawhub:@mikeypetrillo/agent402-model-provider`: ClawHub files the
+      # package under the publisher's scope); their docs keep no static third-party
       # catalog, so this release is the listing. Token-authenticated (repo secret
       # CLAWHUB_TOKEN, a ClawHub CLI token on the publisher account; the CLI reads
       # it from its config file, written under a job-scoped path so nothing lands

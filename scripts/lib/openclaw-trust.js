@@ -9,7 +9,8 @@
 // 2026.11.2 names an outside plugin installed from npm by its package name
 // "third-party-npm" (checked before its provenance-invalid fall-through): the
 // same untrusted verdict, more precisely labeled.
-// 2026.11.5 resolves a bare package name on ClawHub; a ClawHub install of an
+// 2026.11.5 resolves a ClawHub package name (@publisher/package) on ClawHub
+// by default; a ClawHub install of an
 // outside plugin reads provenance-invalid, like an archive.
 // 2026.12.6 names an install whose record says it came from a local archive
 // "origin-path" (resolvePluginTrust: `n.source === "archive"` after the record

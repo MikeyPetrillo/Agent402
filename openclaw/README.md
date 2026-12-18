@@ -49,10 +49,14 @@ context overflow). The plugin starts a loopback proxy (`127.0.0.1:8412`) that
 pays Agent402 and forwards; OpenClaw only ever sees a local OpenAI-compatible URL.
 
 Each release is published to npm and ClawHub. The `npm:` prefix installs the
-npm package on every OpenClaw host. OpenClaw 2026.11.5 and later install a bare
-name from ClawHub, and earlier hosts from npm;
-`openclaw plugins install clawhub:agent402-model-provider` takes the ClawHub listing
-and shows its security audit first.
+npm package on every OpenClaw host. On ClawHub the plugin is listed under its
+publisher scope as `@mikeypetrillo/agent402-model-provider`
+(https://clawhub.ai/mikeypetrillo/plugins/agent402):
+`openclaw plugins install clawhub:@mikeypetrillo/agent402-model-provider` takes
+the ClawHub listing on any OpenClaw host and shows its security audit first, and
+OpenClaw 2026.11.5 and later also take
+`openclaw plugins install @mikeypetrillo/agent402-model-provider`. The unscoped
+name without a prefix is not a ClawHub install.
 
 OpenClaw 2026.10.1 and later reserve the verified-source badge for plugins in
 OpenClaw's own official inventory, so `openclaw plugins doctor` and `plugins
