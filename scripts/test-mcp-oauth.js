@@ -856,6 +856,11 @@ try {
     const client = await fetch(`${B}/mcp/credits`, { headers: { accept: "application/json, text/event-stream" }, redirect: "manual" });
     const tokened = await fetch(`${B}/mcp/credits`, { headers: { accept: HTML, authorization: "Bearer a402oat_not-a-token" }, redirect: "manual" });
     ok(client.status === 401 && /resource_metadata=/.test(client.headers.get("www-authenticate") || "") && tokened.status === 401, `control: a client's GET and a browser GET with a token keep the 401 (${client.status}, ${tokened.status})`);
+    // The directory connector's address opens its own documentation page.
+    const dir = await fetch(`${B}/mcp/claude`, { headers: { accept: HTML }, redirect: "manual" });
+    ok(dir.status === 302 && dir.headers.get("location") === "/connectors/claude", `a browser opening /mcp/claude is sent to /connectors/claude (${dir.status} ${dir.headers.get("location")})`);
+    const dirClient = await fetch(`${B}/mcp/claude`, { headers: { accept: "application/json, text/event-stream" }, redirect: "manual" });
+    ok(dirClient.status === 401 && /oauth-protected-resource\/mcp\/claude/.test(dirClient.headers.get("www-authenticate") || ""), `control: a client's GET of /mcp/claude keeps the 401 (${dirClient.status})`);
   }
 
   // ---- registration ----

@@ -1197,9 +1197,10 @@ export function createMcpOAuth({ credits, account = null, store, clientStore = n
       const rest = req.url.slice(mcpPath.length);
       // A person who opens the connector address in a browser (a GET with an
       // HTML Accept, no token, no MCP session) is sent to the steps that add
-      // it, as /mcp sends one to its setup page; a client keeps the 401.
+      // it, as /mcp sends one to its setup page (the directory connector to its
+      // own documentation page); a client keeps the 401.
       if (req.method === "GET" && /^\/?(\?|$)/.test(rest) && /text\/html/i.test(String(req.get("accept") || "")) && !req.get("authorization") && !req.get("mcp-session-id")) {
-        return noStore(res).redirect(302, START_APPS_PATH);
+        return noStore(res).redirect(302, mcpPath === CLAUDE_DIRECTORY_PATH ? CLAUDE_DIRECTORY_DOCS_PATH : START_APPS_PATH);
       }
       if (req.method !== "OPTIONS") {
         const r = await resolveBearer(req, mcpPath);

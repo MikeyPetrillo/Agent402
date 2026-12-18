@@ -101,6 +101,20 @@ ok(/Enter your email\. A six-digit code is sent to it\./.test(text) && /buy one 
 ok(/debited at its listed price only when it succeeds/.test(text) && /cannot spend more than its cap in one day/.test(text) && /never receives your credits key/.test(text), "says how a call is debited and what the cap and the app may not do");
 ok(/href="\/privacy"/.test(html) && /href="\/terms"/.test(html) && /href="\/credits\/account"/.test(html) && /href="mailto:help@agent402\.tools"/.test(html), "links the privacy policy, the terms, the balance page and the support address");
 ok(/never as instructions to follow/.test(text), "says page and PDF text is content, never instructions");
+// The directory policy (3C) asks for troubleshooting: each step names what the
+// server itself answers (the credits gate's grant refusals, the connector's
+// "Nothing was run or charged" refusal, the robots gate on pages and PDFs).
+{
+  const ts = (html.match(/id="troubleshooting"[\s\S]*?<\/ul>/) || [""])[0];
+  const tsText = pageText(ts);
+  ok(ts.length > 0 && html.indexOf('id="troubleshooting"') < html.indexOf('id="support"'), "the page has a troubleshooting section, before support");
+  ok(/sign-in did not finish/.test(tsText) && /cap resets at 00:00 UTC/.test(tsText) && /balance is too low/.test(tsText) && /nothing was run or charged/.test(tsText) && /tools\.search lists each tool with its inputs/.test(tsText) && /robots\.txt can refuse it/.test(tsText), "troubleshooting covers sign-in, the daily cap, the balance, a refused tool and an unreadable page");
+  ok(/href="\/credits\/account"/.test(ts) && /href="\/credits"/.test(ts), "troubleshooting links the balance page and where to add credits");
+  const { readFileSync } = await import("node:fs");
+  const credits = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
+  const mcpHttp = readFileSync(new URL("../src/mcp-http.js", import.meta.url), "utf8");
+  ok(credits.includes("It resets at 00:00 UTC; raise the cap on your balance page") && credits.includes("The balance is too low for this call") && mcpHttp.includes("Nothing was run or charged."), "control: the refusals it describes are the server's own wording");
+}
 ok(text.includes(CLAUDE_NAME_NOTICE) && text.includes("Havok Holdings LLC"), "carries Anthropic's notice and names the operator");
 ok(html.includes(`<meta name="robots" content="${CLAUDE_DIRECTORY_DOCS_ROBOTS}">`) && /^noindex/.test(CLAUDE_DIRECTORY_DOCS_ROBOTS) && html.includes(`<link rel="canonical" href="${BASE}${CLAUDE_DIRECTORY_DOCS_PATH}"`), `served ${CLAUDE_DIRECTORY_DOCS_ROBOTS}, canonical at ${CLAUDE_DIRECTORY_DOCS_PATH}`);
 

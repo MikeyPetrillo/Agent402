@@ -1259,10 +1259,12 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
    *  <path>/fingerprints.json both read this, so the two always agree. */
   // The directory connector's listing (src/claude-directory.js): its search,
   // each served tool under its own name and inputs, then credits.balance. A
-  // served tool reads and charges this account's credits, never writes
-  // anything of the person's: read-only and open-world, not idempotent (each
-  // call is a debit).
-  const DIRECTORY_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  // served tool charges this account's credits, so it is annotated as every
+  // other connector annotates a tool that can charge (NET): not read-only, so
+  // the host asks before each paid call; open-world, not idempotent (each call
+  // is a debit), never destructive (nothing of the person's is written). Its
+  // search and credits.balance never charge and stay read-only (SAFE).
+  const DIRECTORY_PAID = NET;
   const directorySearchTool = () => ({
     name: DIRECTORY_SEARCH_NAME,
     title: "Search this connector's tools",
@@ -1290,7 +1292,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const directoryTools = () => directoryServed.map((e) => ({
     name: e.name,
     title: e.title,
-    annotations: { title: e.title, ...DIRECTORY_READ },
+    annotations: { title: e.title, ...DIRECTORY_PAID },
     description: clipToolDescription(`${e.description} ${callPriceLabel(e.def)} a call, paid from this account's credits.`),
     inputSchema: e.inputSchema,
     outputSchema: flagshipOutputSchemaOf(e.def),
