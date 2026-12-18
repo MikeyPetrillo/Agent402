@@ -104,6 +104,24 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-18",
+    title: "Claude connector listings and tool answers",
+    items: [
+      "MCP: The Claude connector lists each tool's price ahead of its source credits, so no listing loses it; audio.transcribe is listed as \"up to\" its price, since credits are charged by the recording's length.",
+      "MCP: The Claude connector's tools.search no longer matches a tool on filler words: a request no tool serves now gets no matches and the list of tools.",
+      "MCP: browser.render says that a page read without the browser (rendered: false) costs the same.",
+      "Tools: Air quality reads in the place's local time and names its timezone; every weather forecast names its precipitation unit.",
+      "Tools: US weather alerts add the event's end time beside the alert message's expiry.",
+      "Tools: Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.",
+      "Tools: SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.",
+      "Tools: Treasury yield history can return one maturity, such as 10Y.",
+      "Tools: PDF to markdown no longer turns numbered sentences or page markers into headings.",
+      "Tools: Page reads keep section headings and drop edit links, reference lists and navigation boxes, so word counts reflect the article.",
+      "Tools: Upcoming holidays name December 26 in Canada Boxing Day.",
+      "Reliability: A paid browser call that reaches a worker still starting up waits for it instead of failing on the first refused connection.",
+    ],
+  },
+  {
+    date: "2026-12-18",
     title: "Guides for buyer questions",
     items: [
       "Site: Four new guides answer common buyer questions: SEC filings, crypto prices and web scraping per call for an AI agent, and adding paid tools to an MCP client. Each has a copy-paste example and an FAQ.",

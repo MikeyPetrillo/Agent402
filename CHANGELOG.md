@@ -7,6 +7,27 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.6 - 2026-12-18
+
+### 2026-12-18 (Claude connector listings and tool answers)
+MCP:
+- The Claude connector lists each tool's price ahead of its source credits, so no listing loses it; audio.transcribe is listed as "up to" its price, since credits are charged by the recording's length.
+- The Claude connector's tools.search no longer matches a tool on filler words: a request no tool serves now gets no matches and the list of tools.
+- browser.render says that a page read without the browser (rendered: false) costs the same.
+
+Tools:
+- Air quality reads in the place's local time and names its timezone; every weather forecast names its precipitation unit.
+- US weather alerts add the event's end time beside the alert message's expiry.
+- Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.
+- SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.
+- Treasury yield history can return one maturity, such as 10Y.
+- PDF to markdown no longer turns numbered sentences or page markers into headings.
+- Page reads keep section headings and drop edit links, reference lists and navigation boxes, so word counts reflect the article.
+- Upcoming holidays name December 26 in Canada Boxing Day.
+
+Reliability:
+- A paid browser call that reaches a worker still starting up waits for it instead of failing on the first refused connection.
+
 ## v2.29.5 - 2026-12-18
 
 ### 2026-12-18 (Guides for buyer questions)
