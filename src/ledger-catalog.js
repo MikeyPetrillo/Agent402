@@ -105,8 +105,8 @@ export function ledgerCatalogPage(baseUrl, catalog, skillPacks, query = {}, { ca
 
   // ---- SEO ----
   const canonical = baseUrl + "/tools";
-  const title = `${fmtNum(count)} pay-per-call tools for AI agents - Agent402 Tools`;
-  const description = `${fmtNum(count)} tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. ${noSignupSentence("No signup, no API keys.")} Browse by category, or describe a task and let the router resolve it.`;
+  const title = "500+ pay-per-call tools for AI agents - Agent402 Tools";
+  const description = `500+ tools an AI agent can call and pay for per request in USDC. ${fmtNum(freeCount)} run free on proof-of-work. ${noSignupSentence("No signup, no API keys.")} Browse by category, or describe a task and let the router resolve it.`;
 
   const orgLd = siteOrgLd(baseUrl);
   const crumbs = breadcrumbTrail(baseUrl, [HOME_CRUMB, ["Tools", "/tools"]]);
@@ -177,7 +177,7 @@ ${TOOL_PREVIEW_CSS}`;
   <div style="max-width:1180px;margin:0 auto;padding:var(--sp-7) var(--sp-6) var(--sp-6);">
     ${crumbs.nav}
     <h1 class="ml-h1-display">Our tools</h1>
-    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">${fmtNum(count)} tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
+    <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);margin:0;max-width:var(--measure);">500+ tools an agent can call and pay for per request. ${fmtNum(freeCount)} of them run free on proof-of-work. These are <em style="color:var(--ink);font-style:normal;font-weight:500;">our own</em> tools; for every tool in the index, ours and other sellers', see <a href="/marketplace/tools" style="color:var(--ink);border-bottom:1px solid var(--accent);text-decoration:none;">all indexed tools</a>.</p>
 
     <div class="cat-search-wrap" style="display:flex;gap:0;background:var(--card);max-width:100%;margin:var(--sp-5) 0 0;">
       <label for="cat-search" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);">Search tools</label>

@@ -373,7 +373,7 @@ const catalog = {
   for (const [k, v] of [["CREDITS_SALES", saved.c], ["STRIPE_SECRET_KEY", saved.s]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   // The social card (/card.png) reads the same switches.
   const cs = socialCardText(537, { credits: false, storefront: true });
-  ok(cs.subtitle === "Agents find, pay for and verify paid calls over x402 and MPP." && cs.railsTag === "x402 · MPP · reports by card" && cs.toolsTag === "537 tools on the same rails", `social card, storefront on: card scoped to reports, the count a supporting tag (${cs.subtitle} | ${cs.railsTag} | ${cs.toolsTag})`);
+  ok(cs.subtitle === "Agents find, pay for and verify paid calls over x402 and MPP." && cs.railsTag === "x402 · MPP · reports by card" && cs.toolsTag === "500+ tools on the same rails", `social card, storefront on: card scoped to reports, the evergreen count a supporting tag (${cs.subtitle} | ${cs.railsTag} | ${cs.toolsTag})`);
   ok(socialCardText(537, { credits: true, storefront: true }).railsTag === "x402 · MPP · card", "social card, credits on sale: any tool by card");
   const cn = socialCardText(537, { credits: false, storefront: false });
   ok(!/card/i.test(cn.subtitle + cn.railsTag) && cn.railsTag === "x402 · MPP", `social card, no card sale: no card on it (${cn.subtitle} | ${cn.railsTag})`);

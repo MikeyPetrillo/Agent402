@@ -83,7 +83,6 @@ export function ledgerDocsPage(baseUrl, catalog) {
   // The no-terminal path first: the custom connector step /start gives Claude desktop.
   const CONNECTOR_APP = startApps(baseUrl).find((a) => a.id === "claude-desktop");
   const tools = toolList(catalog);
-  const totalCount = tools.length;
   const freeCount = tools.filter(isComputePayable).length;
   const gateway = gatewayHtml(catalog);
   const extractPrice = slugPrice(catalog, "extract");
@@ -91,7 +90,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const cashcat = cashcatBuyerSentence(Object.values(catalog || {}));
   const canonical = baseUrl + "/docs";
   const title = "Docs - Agent402 x402 + MCP server";
-  const description = `The Agent402 docs: add ${fmtNum(totalCount)} x402 tools, most of them deterministic code, plus an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call in USDC over x402 or MPP.`;
+  const description = `The Agent402 docs: add 500+ x402 tools, most of them deterministic code, plus an OpenAI-compatible /v1 gateway to your agent. Start free with proof-of-work, then pay per call in USDC over x402 or MPP.`;
 
   const articleLd = {
     "@context": "https://schema.org",
@@ -126,7 +125,7 @@ export function ledgerDocsPage(baseUrl, catalog) {
   const main = `
       <section>
       <h1 class="ml-h1-display">Docs</h1>
-      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add ${fmtNum(totalCount)} tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
+      <p style="font-size:var(--fs-lg);line-height:1.55;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Add 500+ tools, the cross-seller index and router, and an OpenAI-compatible <code>/v1</code> gateway to your agent. Start free with proof-of-work, then pay per call over ${creditsSalesEnabled() ? `x402, MPP or <a id="docs-credits" href="/credits" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px;">prepaid credits</a>` : "x402 or MPP"}.</p>
 
       <div id="quickstart">${codeBlock(`<span style="color:var(--on-panel-faint);"># one file, no install - pays with COMPUTE (no wallet)
 </span>curl -s https://agent402.tools/demo.js -o demo.js

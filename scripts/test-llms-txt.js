@@ -88,15 +88,17 @@ try {
     ok(noCard.includes("/api/seller-payability"), "control: with card off, the seller check is featured");
   }
 
-  // Tool count claim must match the live catalog. We get the live count from
-  // /api/pricing (same source-of-truth /openapi.json + capabilities.tools use)
-  // and assert llms.txt mentions it. If the text hard-codes 1100 but catalog
-  // is 1199, an agent reading llms.txt and deciding "small catalog, not worth
-  // calling" would be making a decision on stale data.
+  // The tool count claim is the one evergreen count every surface states
+  // ("500+", scripts/sync-count.js BRAND_FLOOR), held true against the live
+  // catalog. The exact total rots with every deploy and disagreed with "500+"
+  // elsewhere, so the prose never states it; /api/pricing (the same source
+  // /openapi.json and capabilities.tools read) carries it for a machine.
+  const { BRAND_FLOOR } = await import("./sync-count.js");
   const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
   const liveCount = pricing.endpoints?.length ?? 0;
-  ok(liveCount > 0, `live catalog has tools (got ${liveCount})`);
-  ok(txt.includes(String(liveCount)), `llms.txt mentions live catalog size '${liveCount}' (drift = trust signal broken)`);
+  ok(liveCount >= BRAND_FLOOR, `live catalog holds the evergreen claim (${liveCount} >= ${BRAND_FLOOR})`);
+  ok(txt.includes(`${BRAND_FLOOR}+ ready tools`), `llms.txt states the evergreen count "${BRAND_FLOOR}+"`);
+  ok(!new RegExp(`(?<![\\d,.$])${liveCount}(?![\\d,])\\s+(?:paid |ready )?tools\\b|of the ${liveCount}\\b`).test(txt), `llms.txt states no exact catalog total in prose (${liveCount})`);
 
   // Discovery URLs — what an agent reads next.
   for (const path of ["/api/find", "/api/route", "/api/leaderboard", "/openapi.json", "/.well-known/x402", "/api/pricing"]) {

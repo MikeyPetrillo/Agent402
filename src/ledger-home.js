@@ -122,12 +122,12 @@ export function cardPayClause({ credits = creditsSalesEnabled(), storefront = hu
 
 /** The social card's subtitle and rail tag (/card.png, /card.svg): the card
  *  clause is scoped by cardPayClause. */
-export function socialCardText(toolCount, opts) {
+export function socialCardText(_toolCount, opts) {
   const card = cardPayClause(opts);
   return {
     subtitle: "Agents find, pay for and verify paid calls over x402 and MPP.",
     railsTag: card === "or by card" ? "x402 · MPP · card" : card ? "x402 · MPP · reports by card" : "x402 · MPP",
-    toolsTag: `${Number(toolCount).toLocaleString("en-US")} tools on the same rails`,
+    toolsTag: "500+ tools on the same rails",
   };
 }
 
@@ -151,10 +151,9 @@ export function leadActionsHtml(tools) {
     : html), esc(LEAD_ACTIONS_LINE));
 }
 
-export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed(), credits = creditsSalesEnabled(), connector = creditsConnectorOn(), aws = awsPresence() } = {}) {
+export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, _skillPacks, { settledOnChain = 0, external = null, proof = [], chainsOffered, mpp = true, receipts = receiptsServed(), credits = creditsSalesEnabled(), connector = creditsConnectorOn(), aws = awsPresence() } = {}) {
   const tools = toolList(catalog);
   const count = tools.length;
-  const packCount = Array.isArray(skillPacks) ? skillPacks.length : 42;
   const served = stats?.toolCallsServed || {};
   // The hero's paid figure is EXTERNAL payments only (buyers outside our
   // wallets, the /revenue headline); our own test purchases are footnoted
@@ -230,7 +229,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
 
   const orgLd = siteOrgLd(baseUrl);
   const websiteLd = { "@type": "WebSite", "@id": `${baseUrl}/#website`, name: "Agent402", alternateName: ["Agent402.Tools", "Agent402 Tools", "Agent402 - applied layer of Agentic Finance"], url: baseUrl, publisher: { "@id": `${baseUrl}/#organization` }, description: "The applied layer of Agentic Finance: open index, Smart Order Router and on-chain ranking for agents paying and getting paid over x402 and MPP.", about: { "@type": "DefinedTerm", name: "Agentic Finance", alternateName: "AIFI", url: `${baseUrl}/agentic-finance` }, potentialAction: { "@type": "SearchAction", target: `${baseUrl}/api/find?q={search_term_string}`, "query-input": "required name=search_term_string" } };
-  const appLd = { "@type": "SoftwareApplication", "@id": `${baseUrl}/#app`, name: "Agent402", url: baseUrl, applicationCategory: "DeveloperApplication", operatingSystem: RAILS.map((r) => r.name).join(", "), license: "https://www.gnu.org/licenses/agpl-3.0.html", description: `Open-source, self-hostable payment and trust layer for agentic commerce over x402 and MPP: x402 settlement after a successful answer, refunds on chain proof, an open index of outside x402 sellers and a Smart Order Router, with ${fmtNum(count)} tools on the same rails (${packCount} of them multi-tool skill packs).`, offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: String(minPriceUsd(catalog)), highPrice: maxPriceUsd(catalog).toFixed(2), priceCurrency: "USD", description: `Per-call micropayments in USDC and USDG across ${RAILS.length} chains, free with proof-of-work, or by card: finished reports ${usd0(CARD_LO)} to ${usd0(CARD_HI)}, monitors ${usd0(MON_USD)} a month` } };
+  const appLd = { "@type": "SoftwareApplication", "@id": `${baseUrl}/#app`, name: "Agent402", url: baseUrl, applicationCategory: "DeveloperApplication", operatingSystem: RAILS.map((r) => r.name).join(", "), license: "https://www.gnu.org/licenses/agpl-3.0.html", description: `Open-source, self-hostable payment and trust layer for agentic commerce over x402 and MPP: x402 settlement after a successful answer, refunds on chain proof, an open index of outside x402 sellers and a Smart Order Router, with 500+ ready tools on the same rails, multi-tool skill packs among them.`, offers: { "@type": "AggregateOffer", offerCount: String(count), lowPrice: String(minPriceUsd(catalog)), highPrice: maxPriceUsd(catalog).toFixed(2), priceCurrency: "USD", description: `Per-call micropayments in USDC and USDG across ${RAILS.length} chains, free with proof-of-work, or by card: finished reports ${usd0(CARD_LO)} to ${usd0(CARD_HI)}, monitors ${usd0(MON_USD)} a month` } };
   const surfacesLd = { "@type": "ItemList", "@id": `${baseUrl}/#surfaces`, name: "Free x402 discovery primitives", itemListElement: [
     { "@type": "ListItem", position: 1, name: "Find - resolve a task to the best-matching tool", url: `${baseUrl}/api/find` },
     { "@type": "ListItem", position: 2, name: "Route - neutral Smart Order Router across every x402 seller", url: `${baseUrl}/api/route` },

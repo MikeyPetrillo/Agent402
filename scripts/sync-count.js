@@ -27,6 +27,8 @@
 //      literal "500+ ready tools" supporting line, and its H1 no tool count
 //      at all: marketing leads with the payment and trust layer, and the
 //      flagship surface can't silently drift back to an exact count.
+//   4. ONE COUNT: no served prose surface (PROSE_SURFACES) states the exact
+//      catalog total; the evergreen claim is the one count.
 import { bootServer } from "./lib/boot-server.js";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -39,6 +41,8 @@ export const BRAND_FLOOR = 500; // the number in the public "500+" claim
 // pack count was already being read here for the summary line without anything
 // asserting on it. A count printed but never checked is how the claim drifted.
 export const PACK_BRAND_FLOOR = 80;
+// The served prose surfaces held to the one count (check 4 below).
+export const PROSE_SURFACES = ["/", "/docs", "/llms.txt", "/llms-full.txt", "/tools", "/pricing", "/credits", "/sell", "/guides", "/start", "/faq", "/paid-mcp-tools", "/pay-per-call-api", "/openapi.json"];
 
 // Returns null when the total is at or above the floor, else the CI failure
 // message. Exported (and main() gated below) so the assertion is unit-testable
@@ -108,6 +112,27 @@ async function main() {
     const readmeLead = readme.split(/\n## /)[0];
     if (!readmeLead.includes(claim) || /\d+\+? (ready )?tools/.test(readmeH1)) {
       console.error(`sync-count: the README lead no longer carries the evergreen "${claim}" line, or its H1 names a tool count; restore it (exact counts on marketing surfaces are banned; runtime surfaces derive the real number).`);
+      { exitCode = 1; return; }
+    }
+
+    // 4. ONE COUNT ON THE PAGES: the served prose surfaces a buyer, a search
+    // engine or an answer engine reads state the evergreen claim, never the
+    // exact total (which rots with every deploy and disagreed with "500+" on
+    // the same page). Machine fields (/health, /api/pricing, offerCount)
+    // stay derived and are not read here.
+    const exact = new RegExp(`(?<![\\d,.$])(?:${total}|${total.toLocaleString("en-US").replace(",", "\\,")})(?![\\d,])\\s+(?:paid |ready |pay-per-call |x402 )?tools\\b|of the ${total}\\b`);
+    const stated = [];
+    for (const path of PROSE_SURFACES) {
+      let text = "";
+      try { text = await (await fetch(`${BASE}${path}`)).text(); } catch { /* read below */ }
+      if (!text) { stated.push(`${path} (unread)`); continue; }
+      // The catalog's filter status (/tools, "N tools" shown under the current
+      // filters) is a live list count, not a claim, and is not read.
+      const m = text.replace(/<p id="tl-count"[^>]*>[^<]*<\/p>/g, "").match(exact);
+      if (m) stated.push(`${path} ("${m[0]}")`);
+    }
+    if (stated.length) {
+      console.error(`sync-count: the exact catalog total (${total}) is stated in prose on ${stated.join(", ")}; say "${claim.replace(" ready", "")}" there (machine fields stay derived).`);
       { exitCode = 1; return; }
     }
 
