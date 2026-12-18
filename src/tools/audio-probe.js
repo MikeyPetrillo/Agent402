@@ -20,7 +20,11 @@
 //     included: one that waits for a worker waits inside that deadline (no
 //     count refuses it), and one whose parse is still running at the
 //     deadline answers null and its worker is terminated; the next probe
-//     starts a fresh one. A worker that crashes or exits answers its probe
+//     starts a fresh one. Before that, the parse stops itself: the worker
+//     is told to stop AUDIO_PROBE_STOP_MARGIN_MS (at most a quarter of the
+//     deadline) before it, aborts the parse there (audio-probe-worker.js)
+//     and answers null, and is kept; termination is the backstop for a
+//     parse that does not stop. A worker that crashes or exits answers its probe
 //     null the same way. The bytes reach the worker as a copy made in slices
 //     of AUDIO_PROBE_COPY_SLICE between event-loop turns and then
 //     transferred, so a 25 MB upload never holds the serving thread for one
@@ -36,6 +40,7 @@ export const AUDIO_PROBE_DEADLINE_MS = 5_000;
 export const AUDIO_PROBE_WORKERS_MAX = 2;
 export const AUDIO_PROBE_IDLE_MS = 60_000;
 export const AUDIO_PROBE_COPY_SLICE = 2 * 1024 * 1024;
+export const AUDIO_PROBE_STOP_MARGIN_MS = 250;
 const HEAP_MB = 256;
 
 const ascii = (buf, at) => buf.toString("latin1", at, at + 4);
@@ -132,8 +137,12 @@ let nextId = 1;
 export function audioProbeState() {
   return { spawned, live: slots.length, running: slots.filter((s) => s.job).length, waiting: waiting.length, parsed };
 }
+let selfStop = true;
 /** Tests: another deadline (null restores the default). */
 export function __setAudioProbeDeadlineForTest(ms) { deadlineMs = ms ?? AUDIO_PROBE_DEADLINE_MS; }
+/** Tests: whether a worker is told to stop its parse before the deadline
+ *  (off, only the deadline's termination ends a long parse). */
+export function __setAudioProbeSelfStopForTest(on) { selfStop = on !== false; }
 
 function retire(slot) {
   const i = slots.indexOf(slot);
@@ -232,7 +241,8 @@ export async function probeAudioContainer(buf, filename) {
         if (s.job !== job) return;
         if (!ab) { s.job = null; job.done(null); goIdle(s); pump(); return; }
         try {
-          s.worker.postMessage({ id: job.id, ab, filename: String(filename || "") }, [ab]);
+          const stopInMs = selfStop ? Math.max(0, endAt - Date.now() - Math.min(AUDIO_PROBE_STOP_MARGIN_MS, deadlineMs / 4)) : undefined;
+          s.worker.postMessage({ id: job.id, ab, filename: String(filename || ""), stopInMs }, [ab]);
           job.posted = true;
         } catch {
           retire(s);
