@@ -2413,7 +2413,10 @@ const PASSTHROUGH = [
  *  every wire (chat, Messages, Responses): the first two wires shipped without
  *  this and accepted "<model>:online" on nano (security review 2026-08-19). */
 export function refuseCostVariants(model) {
-  const variant = String(model || "").includes(":") ? String(model).slice(String(model).indexOf(":") + 1).toLowerCase() : "";
+  // Every tag counts, not just the first: ":nitro:online" and "::online"
+  // carry the search fee as surely as ":online" does.
+  const tags = String(model || "").includes(":") ? String(model).slice(String(model).indexOf(":") + 1).toLowerCase().split(":").map((t) => t.trim()) : [];
+  const variant = tags.includes("online") ? "online" : tags.includes("batch") ? "batch" : tags.join(":");
   if (variant === "online") throw bad(`Model variant ":online" is not offered on this tier. Use "${String(model).slice(0, String(model).indexOf(":"))}" instead${routeHint(" (or POST /v1/grounded/chat/completions for grounded answers)")}.`);
   if (/-contributor(?:$|:)/i.test(String(model || ""))) throw bad(`Model "${String(model)}" is not offered - "contributor" listings are priced for the provider's use of the request data, and a buyer's prompt is never routed there. Use "${String(model).replace(/-contributor/i, "")}" instead.`);
   if (variant === "batch") throw bad(`Model variant ":batch" is not offered - batch ids are asynchronous (24h window) and not served on a synchronous path. Use "${String(model).slice(0, String(model).indexOf(":"))}" instead.`);

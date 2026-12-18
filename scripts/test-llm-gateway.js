@@ -2789,5 +2789,18 @@ ok(LLM_GATEWAY_TOOLS.every((t) => t.route.startsWith("POST /v1/")), "routes live
   }
 }
 
+// Stacked tags: any ":online" or ":batch" tag is refused, wherever it sits.
+{
+  const { refuseCostVariants } = await import("../src/tools/llm-gateway-kit.js");
+  for (const id of ["openai/gpt-6-luna:nitro:online", "openai/gpt-6-luna::online", "openai/gpt-6-luna:online:nitro", "openai/gpt-6-luna:exacto:online", "openai/gpt-6-luna:nitro:batch", "openai/gpt-6-luna:ONLINE"]) {
+    let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
+    ok(refused, `refuseCostVariants refuses ${id}`);
+  }
+  for (const id of ["openai/gpt-6-luna", "openai/gpt-6-luna:nitro", "openai/gpt-6-luna:floor"]) {
+    let refused = false; try { refuseCostVariants(id); } catch { refused = true; }
+    ok(!refused, `refuseCostVariants admits ${id}`);
+  }
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
