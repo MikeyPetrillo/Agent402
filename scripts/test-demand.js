@@ -29,9 +29,11 @@ console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullet
   // Lines that repeat but name other pages than their own are the author's text.
   const cont = textToMarkdown("Intro.\nContinued on Page 4\n-- 1 of 3 --\nMore.\nContinued on Page 7\n-- 2 of 3 --\nEnd.");
   if (!cont.includes("Continued on Page 4") || !cont.includes("Continued on Page 7")) fail(`repeated "Continued on Page N" lines on other pages were dropped:\n${cont}`);
-  // Printed numbers offset from the physical pages (an unnumbered cover) are still a running header.
+  // A header numbered apart from the physical pages (an unnumbered cover) stays as text, never a heading.
   const offset = textToMarkdown("Cover\n-- 1 of 3 --\nGuide Page 1\nBody one.\n-- 2 of 3 --\nGuide Page 2\nBody two.\n-- 3 of 3 --");
-  if (/Guide Page/.test(offset)) fail(`an offset running header leaked:\n${offset}`);
+  if (/^## .*Guide Page/m.test(offset) || (offset.match(/Guide Page/g) || []).length !== 2) fail(`a header numbered apart from its pages must stay as plain text, never a heading:\n${offset}`);
+  const back = textToMarkdown("A.\n-- 1 of 3 --\nContinued from Page 1\nB.\n-- 2 of 3 --\nContinued from Page 2\nC.\n-- 3 of 3 --");
+  if (!back.includes("Continued from Page 1") || !back.includes("Continued from Page 2")) fail(`back-pointers were dropped:\n${back}`);
   // Next-page pointers, same-page repeats and huge numbers are the author's text.
   const next = textToMarkdown("A.\nContinued on Page 2\n-- 1 of 3 --\nB.\nContinued on Page 3\n-- 2 of 3 --\nC.\n-- 3 of 3 --");
   if (!next.includes("Continued on Page 2") || !next.includes("Continued on Page 3")) fail(`next-page pointers were dropped:\n${next}`);

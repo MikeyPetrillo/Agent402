@@ -27,13 +27,12 @@ export const PDF_RUNNING_HEADER = /(?:^|\s)Page\s+\d+(?:\s+of\s+\d+)?$/i;
 const JOINING_WORD = /\b(?:a|an|the|of|to|and|or|for|in|on|as|by|with|at|from|that|is|are|be)$/i;
 export function textToMarkdown(text) {
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
-  // A "Page N" line is a running header only when the same words recur across
-  // the document and, where the text layer marks its pages ("-- k of n --",
-  // which closes page k), every copy stands the same distance from the page it
-  // sits on (N = page, or N = page - 1 after an unnumbered cover), on at least
-  // two pages. "Continued
-  // on Page 4" on page 1 and "Continued on Page 7" on page 2 name other pages
-  // at different distances: the author's text, kept.
+  // A "Page N" line is a running header only when the same words recur on at
+  // least two pages and, where the text layer marks its pages ("-- k of n --",
+  // which closes page k), every copy names the page it sits on. A pointer to
+  // another page ("Continued on Page 2", "Continued from Page 1") is the
+  // author's text and stays; so does a header numbered apart from the physical
+  // pages (after an unnumbered cover), as plain text, never a heading.
   const headerKey = (line) => line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
   const headerPage = (line) => Number((line.match(/Page\s+(\d+)(?:\s+of\s+\d+)?$/i) || [])[1]);
   const marked = lines.some((raw) => PDF_PAGE_MARKER.test(raw.trim()));
@@ -49,10 +48,9 @@ export function textToMarkdown(text) {
         const n = headerPage(line);
         seen.count++;
         if (seen.lastPage !== p) { seen.pages++; seen.lastPage = p; }
-        // A printed number is never ahead of the physical page: a positive
-        // offset is a pointer ("Continued on Page 2" on page 1), and a number
-        // past the safe range is not a page.
-        seen.offsets.add(Number.isSafeInteger(n) && n <= p ? n - p : NaN);
+        // Only a copy naming its own page counts; a number past the safe
+        // range is not a page.
+        seen.offsets.add(Number.isSafeInteger(n) && n === p ? 0 : NaN);
         headerSeen.set(k, seen);
       }
     }
@@ -71,7 +69,7 @@ export function textToMarkdown(text) {
   const isHeading = (s) => {
     const t = s.trim().replace(/\s+/g, " ");
     if (t.length < 3 || t.length > 80) return false;
-    if (/[.;:,]$/.test(t) || /, /.test(t) || JOINING_WORD.test(t)) return false;
+    if (/[.;:,]$/.test(t) || /, /.test(t) || JOINING_WORD.test(t) || PDF_RUNNING_HEADER.test(t)) return false;
     if (/^\d+(\.\d+)*\.?\s+\S/.test(t)) return /^\d{1,2}(\.\d+)*\.?\s+[A-Z]/.test(t) && t.split(" ").length <= 10; // numbered section "2.1 Title", never "1040 on line 1"
     if (t === t.toUpperCase() && /[A-Z]{3}/.test(t)) return true; // ALL CAPS
     const words = t.split(/\s+/);
