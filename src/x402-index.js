@@ -690,7 +690,10 @@ export function isUnderSeller(url, key) {
   let u;
   try { u = new URL(String(url)); } catch { return false; }
   const { origin, prefix } = sellerKeyParts(key);
-  if (`${u.protocol}//${originHostOf(u)}` !== origin.toLowerCase()) return false;
+  // Compared as written (u.host), not folded by originHostOf: keys are folded
+  // when they are made, and the route checks built on this (routeLeavesSeller
+  // and its text-first answer) read the key's host exactly as the parser does.
+  if (`${u.protocol}//${u.host.toLowerCase()}` !== origin.toLowerCase()) return false;
   if (!prefix) return true;
   return u.pathname === prefix || u.pathname.startsWith(`${prefix}/`);
 }
