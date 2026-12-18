@@ -62,7 +62,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJsonDocument } from "./json-document.js";
 import { isProductionEnv } from "./production-env.js";
-import { trackStoreReady, leased, stateDbEnabled, stateDbSchema, stateQuery, withStateTx } from "./state-db.js";
+import { trackStoreReady, leased, stateDbEnabled, stateDbSchema, stateDbTimeouts, stateQuery, withStateTx } from "./state-db.js";
 
 const cfg = () => ({
   endpoint: (process.env.BACKUP_S3_ENDPOINT || "").trim().replace(/\/+$/, ""),
@@ -881,19 +881,26 @@ function orderStateTables(tables) {
 /** Run fn(client) inside one REPEATABLE READ READ ONLY transaction on a
  *  dedicated connection: every read in it sees the same snapshot. It runs
  *  in withStateTx, so a connection that drops mid-snapshot is an error the
- *  caller sees (never an uncaught one) and the client is discarded. */
+ *  caller sees (never an uncaught one) and the client is discarded.
+ *  Between FETCHes the client waits on gzip and the disk, so the pool's
+ *  idle-in-transaction limit (30 s) is off for this transaction only: past
+ *  it Postgres ended the session mid-stage and the whole snapshot failed
+ *  ("Client has encountered a connection error and is not queryable"). One
+ *  FETCH of a very large row gets the backup's own statement limit, and the
+ *  client-side read limit follows it. Both are SET LOCAL: no other
+ *  transaction's limits change. */
 async function withSnapshot(fn) {
   if (!stateDbEnabled()) throw new Error("state database not configured");
   return withStateTx(async (client) => {
     await client.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
     return fn(client);
-  });
+  }, { timeoutMs: stateDbTimeouts().backupStatementMs, idleTxMs: 0 });
 }
 
 /** Stream one table through a server-side cursor into gzip'd NDJSON (one
  *  row_to_json object per line). The row is read as TEXT, so no value passes
  *  through a JavaScript number: a bigint above 2^53 is written exactly. */
-async function stageOnClient(client, schema, table, gzPath, pageRows) {
+async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = null) {
   if (!TABLE_RE.test(table)) throw new Error("bad table name");
   const out = createGzip({ level: 6 });
   const done = pipeline(out, privateWriteStream(gzPath));
@@ -906,6 +913,7 @@ async function stageOnClient(client, schema, table, gzPath, pageRows) {
         if (!out.write(row.r + "\n")) await new Promise((r) => out.once("drain", r));
         n++;
       }
+      if (onPage) await onPage(client, table);
       if (page.rows.length === 0) break;
     }
     await client.query("CLOSE a402_backup_cur");
@@ -956,8 +964,9 @@ async function captureSchema(client, schema, tables) {
  *  read inside one repeatable-read transaction: one consistent snapshot of
  *  the whole database, written to disk before anything uploads. A table that
  *  fails to stage is reported in `failed` and the others still stage. Also
- *  writes the schema object (`schemaFile`). */
-export async function stageStateTables(dir, { pageRows = 5000, tables = null } = {}) {
+ *  writes the schema object (`schemaFile`). `onPage(client, table)`, a test
+ *  hook, is awaited after each page is written (a slow disk). */
+export async function stageStateTables(dir, { pageRows = 5000, tables = null, onPage = null } = {}) {
   ensurePrivateDir(dir); // every staged part holds the whole database: private to this user (src/private-file.js)
   const schema = stateDbSchema();
   return withSnapshot(async (client) => {
@@ -968,7 +977,7 @@ export async function stageStateTables(dir, { pageRows = 5000, tables = null } =
       const file = join(dir, `state-${table}.ndjson.gz`);
       await client.query("SAVEPOINT a402_table");
       try {
-        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows));
+        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows), onPage);
         await client.query("RELEASE SAVEPOINT a402_table");
         staged.push({ table, file, rows, bytes: statSync(file).size });
       } catch (e) {
