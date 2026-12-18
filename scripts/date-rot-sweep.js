@@ -15,7 +15,8 @@
 // servers against each other and are timed for their own runner), any step
 // whose env names a shared store (REDIS_URL, STATE_DATABASE_URL), any line
 // that is not a plain `node <script>` (a container image, a booted target,
-// the corpus), the suites in TODAY (they read today on purpose) and
+// the corpus) or that names a booted target (`env TARGET_URL=...`), the
+// suites in TODAY (they read today on purpose) and
 // UNSHIFTABLE (the preload cannot shift them faithfully: a clock outside node,
 // a child's exact environment), both in scripts/lib/date-rot.js, and
 // scripts/test-date-rot.js (the harness, which sets each run's clock itself).
@@ -54,6 +55,9 @@ for (const { lane, step, cmd } of laneCommands()) {
   const m = /^(?:env((?: [A-Z][A-Z0-9_]*=\S*)+) )?node (scripts\/[\w./-]+\.m?js|[\w-]+\/[\w./-]+\.m?js)((?: [^\s;&|<>`$()]+)*)$/.exec(cmd);
   if (!m || /test-corpus\.js$/.test(m[2])) continue;
   if (TODAY[m[2]] || UNSHIFTABLE[m[2]] || HARNESS.has(m[2])) continue;
+  // A suite pointed at a booted target (`env TARGET_URL=...`) reads the
+  // server its lane starts beside it; none runs here, so it is left out.
+  if (/(?:^| )TARGET_URL=/.test(m[1] || "")) continue;
   const key = `${lane}#${step} ${cmd}`;
   if (seen.has(cmd) || (ONLY && !new RegExp(ONLY).test(key))) continue;
   seen.add(cmd);
