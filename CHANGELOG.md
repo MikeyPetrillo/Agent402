@@ -17,6 +17,10 @@ Listings:
 Packages:
 - agent402-mcp 0.23.7 shows a payment address written in a seller's own
   words as [address].
+Gateway:
+- A model variant the upstream lists as its own model (":tee") is served
+  only once it has its own price; until then the chat routes refuse it
+  with a 400, never charged.
 
 ## v2.29.0 - 2026-12-17
 

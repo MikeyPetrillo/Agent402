@@ -1248,6 +1248,7 @@ export function tierAllows(tierSlug, model, requested) {
   const id = canonicalModel(model).toLowerCase();
   if (retiringModel(id)) return false;
   if (rowGatedOut(tierSlug, id)) return false;
+  if (variantOutOfRow(id)) return false;
   if ([tier.defaultModel, tier.defaultModelCompat].some((d) => d && d.toLowerCase() === id)) return true;
   // Belt for refuseCostVariants: a "-contributor" listing is never admitted
   // by a family prefix (meta/muse-spark admits meta/muse-spark-1.3-...).
@@ -1408,6 +1409,34 @@ function requireFee(v) {
   return v;
 }
 
+function longestCostRow(id) {
+  let best = null;
+  for (const [prefix, cost] of modelCostRows()) {
+    if (id.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) best = { prefix, cost };
+  }
+  return best;
+}
+// Variant tags that only pick among the base listing's own endpoints (or its
+// free ones), so whatever row prices the base also bounds them.
+const ROUTING_SHORTCUT_TAGS = new Set(["nitro", "floor", "exacto", "free"]);
+/** True when `id` (canonical, lower-case) carries any other ":<tag>" (":tee"),
+ *  which the upstream lists as a model of its own with its own, dearer
+ *  endpoints, and `rowPrefix` is a row naming a different model: a shorter
+ *  model id (deepseek-v4.1-flash for a dated deepseek-v4.1-flash-1214:tee),
+ *  not the base id itself, a row naming the variant, or a family row ("qwen/").
+ *  Such a row is sized to the other model's endpoints and can sit below the
+ *  variant's, so it never prices the variant: the id reads as unknown and no
+ *  tier admits it (tierAllows) until the table carries a row of its own. */
+function variantOnOtherModelRow(id, rowPrefix) {
+  const colon = id.indexOf(":");
+  if (colon < 0 || ROUTING_SHORTCUT_TAGS.has(id.slice(colon + 1))) return false;
+  return !rowPrefix.endsWith("/") && rowPrefix.length < colon;
+}
+function variantOutOfRow(id) {
+  const best = longestCostRow(id);
+  return !!best && variantOnOtherModelRow(id, best.prefix);
+}
+
 /** Upstream list price for a model (longest matching prefix), or null when
  *  the family is unknown - callers fall back to the tier's max_price bound.
  *  With `promptTokens`, the price at that prompt size: a row with long-context
@@ -1415,10 +1444,8 @@ function requireFee(v) {
  *  and without it, or below every tier, the base row itself. */
 export function costFor(model, promptTokens) {
   const id = canonicalModel(model).toLowerCase();
-  let best = null;
-  for (const [prefix, cost] of modelCostRows()) {
-    if (id.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) best = { prefix, cost };
-  }
+  const best = longestCostRow(id);
+  if (best && variantOnOtherModelRow(id, best.prefix)) return null;
   // A model whose own row is required (REQUIRED_MODEL_ROWS) is never priced
   // by a broader family row, which may list below it: without its row it
   // reads as unknown (flat tiers price at their max_price bound, metered refuses).
