@@ -224,8 +224,11 @@ ok(/Open-Meteo/.test(list.find((t) => t.name === "weather.current").description)
   ok(/\$0?\.?\d.* a call/.test(aq.description) && /Open-Meteo/.test(aq.description), `weather.air_quality lists its price and keeps its source credit (${aq.description.length} chars)`);
   ok(priced.every((t) => t.description.indexOf("a call, ") < (t.description.search(/Open-Meteo|Copernicus|NWS|USGS|SEC|Treasury|ECB|GeoNames|Nager/) + 1 || Infinity) || !/Open-Meteo|Copernicus/.test(t.description)), "the price comes before the source credits");
   // A route that settles what the call used is listed "up to" its price.
+  // Only while credits are debited by use (GATEWAY_METERED_BILLING=on too).
   const { offersUpto } = await import("../src/payments.js");
-  const meteredRows = DIRECTORY_TOOLS.filter((e) => offersUpto(bySlug.get(e.slug)) && !bySlug.get(e.slug).quoteRange);
+  const { meterEnabled } = await import("../src/gateway-meter.js");
+  const meteredRows = DIRECTORY_TOOLS.filter((e) => meterEnabled() && offersUpto(bySlug.get(e.slug)) && !bySlug.get(e.slug).quoteRange);
+  ok(list.filter((t) => servedNames.includes(t.name) && !meteredRows.some((e) => e.name === t.name)).every((t) => !/Up to \$/.test(t.description)), "no other listing says up to");
   ok(meteredRows.every((e) => /Up to \$[\d.]+ a call, charged by use/.test(list.find((t) => t.name === e.name).description)), `a by-use route is listed "up to" its price (${meteredRows.map((e) => e.name).join(", ") || "none metered in this build"})`);
   ok(/rendered: false/.test(list.find((t) => t.name === "browser.render").description) && /price is the same either way/.test(list.find((t) => t.name === "browser.render").description), "browser.render says a page read without the browser costs the same");
 }

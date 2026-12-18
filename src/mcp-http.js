@@ -70,6 +70,7 @@ import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-g
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
 import { isIdentityBoundRoute, offersUpto } from "./payments.js";
+import { meterEnabled } from "./gateway-meter.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
@@ -1268,8 +1269,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // What a directory tool's call costs, as its listing and tools.search say
   // it: the fixed price, "from" a quoted floor, or "up to" the price for a
   // route that settles what the call used (the media meter's routes, such as
-  // audio.transcribe, where credits are debited by the audio's length).
-  const directoryPriceLabel = (def) => (offersUpto(def) && !(def?.quoteRange && Number(def.quoteRange.maxUsd) > Number(def.quoteRange.minUsd)) ? `up to ${def.price}` : callPriceLabel(def));
+  // audio.transcribe, where credits are debited by the audio's length). A
+  // credits debit follows use only while the operator meters it
+  // (GATEWAY_METERED_BILLING=on, meterEnabled); otherwise it takes the price.
+  const directoryPriceLabel = (def) => (offersUpto(def) && meterEnabled() && !(def?.quoteRange && Number(def.quoteRange.maxUsd) > Number(def.quoteRange.minUsd)) ? `up to ${def.price}` : callPriceLabel(def));
   const directoryPriceSentence = (def) => {
     const label = directoryPriceLabel(def);
     return label.startsWith("up to ") ? `Up to ${def.price} a call, charged by use, paid from this account's credits.` : `${label.charAt(0).toUpperCase()}${label.slice(1)} a call, paid from this account's credits.`;

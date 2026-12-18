@@ -8,6 +8,7 @@ import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp
 import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
+import { mediaMeterEnabled, meterEnabled } from "./gateway-meter.js";
 import { starterOffered } from "./credits-starter.js";
 import { cashcatAcceptOn } from "./cashcat-accept.js";
 import { jobNotifyEnabled } from "./job-notify.js";
@@ -104,12 +105,20 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-18",
+    title: "Claude connector: by-use prices",
+    shownWhen: () => mediaMeterEnabled() && meterEnabled(),
+    items: [
+      "MCP: The Claude connector lists audio.transcribe as \"up to\" its price, since credits are charged by the recording's length.",
+    ],
+  },
+  {
+    date: "2026-12-18",
     title: "Claude connector listings and tool answers",
     items: [
-      "MCP: The Claude connector lists each tool's price ahead of its source credits, so no listing loses it; audio.transcribe is listed as \"up to\" its price, since credits are charged by the recording's length.",
+      "MCP: The Claude connector lists each tool's price ahead of its source credits, so no listing loses it.",
       "MCP: The Claude connector's tools.search no longer matches a tool on filler words: a request no tool serves now gets no matches and the list of tools.",
       "MCP: browser.render says that a page read without the browser (rendered: false) costs the same.",
-      "Tools: Air quality reads in the place's local time and names its timezone; every weather forecast names its precipitation unit.",
+      "Tools: Air quality reads in the place's local time and names its timezone; every weather answer, and the weather risk brief, names its precipitation unit.",
       "Tools: US weather alerts add the event's end time beside the alert message's expiry.",
       "Tools: Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.",
       "Tools: SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.",

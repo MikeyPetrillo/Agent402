@@ -27,6 +27,17 @@ export const PDF_RUNNING_HEADER = /(?:^|\s)Page\s+\d+(?:\s+of\s+\d+)?$/i;
 const JOINING_WORD = /\b(?:a|an|the|of|to|and|or|for|in|on|as|by|with|at|from|that|is|are|be)$/i;
 export function textToMarkdown(text) {
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
+  // A "Page N" line is a running header only when the same words recur with
+  // another page number; a single "Continued on Page 4" is the author's text.
+  const headerSeen = new Map();
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) {
+      const key = line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
+      headerSeen.set(key, (headerSeen.get(key) || 0) + 1);
+    }
+  }
+  const isRunningHeader = (line) => line.length <= 80 && PDF_RUNNING_HEADER.test(line) && (headerSeen.get(line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase()) || 0) >= 2;
   const out = [];
   let para = [];
   const flush = () => {
@@ -45,7 +56,7 @@ export function textToMarkdown(text) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) { flush(); continue; }
-    if (PDF_PAGE_MARKER.test(line) || (line.length <= 80 && PDF_RUNNING_HEADER.test(line))) { flush(); continue; }
+    if (PDF_PAGE_MARKER.test(line) || isRunningHeader(line)) { flush(); continue; }
     if (/^[•◦▪‣·*]\s*/.test(line)) { flush(); out.push("- " + line.replace(/^[•◦▪‣·*]\s*/, "")); continue; }
     if (isHeading(line) && para.length === 0) { out.push("## " + line); continue; }
     para.push(line);

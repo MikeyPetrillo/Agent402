@@ -9,14 +9,18 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.29.6 - 2026-12-18
 
+### 2026-12-18 (Claude connector: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
+MCP:
+- The Claude connector lists audio.transcribe as "up to" its price, since credits are charged by the recording's length.
+
 ### 2026-12-18 (Claude connector listings and tool answers)
 MCP:
-- The Claude connector lists each tool's price ahead of its source credits, so no listing loses it; audio.transcribe is listed as "up to" its price, since credits are charged by the recording's length.
+- The Claude connector lists each tool's price ahead of its source credits, so no listing loses it.
 - The Claude connector's tools.search no longer matches a tool on filler words: a request no tool serves now gets no matches and the list of tools.
 - browser.render says that a page read without the browser (rendered: false) costs the same.
 
 Tools:
-- Air quality reads in the place's local time and names its timezone; every weather forecast names its precipitation unit.
+- Air quality reads in the place's local time and names its timezone; every weather answer, and the weather risk brief, names its precipitation unit.
 - US weather alerts add the event's end time beside the alert message's expiry.
 - Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.
 - SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.
