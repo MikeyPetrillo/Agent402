@@ -29,6 +29,9 @@ console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullet
   // Lines that repeat but name other pages than their own are the author's text.
   const cont = textToMarkdown("Intro.\nContinued on Page 4\n-- 1 of 3 --\nMore.\nContinued on Page 7\n-- 2 of 3 --\nEnd.");
   if (!cont.includes("Continued on Page 4") || !cont.includes("Continued on Page 7")) fail(`repeated "Continued on Page N" lines on other pages were dropped:\n${cont}`);
+  // Printed numbers offset from the physical pages (an unnumbered cover) are still a running header.
+  const offset = textToMarkdown("Cover\n-- 1 of 3 --\nGuide Page 1\nBody one.\n-- 2 of 3 --\nGuide Page 2\nBody two.\n-- 3 of 3 --");
+  if (/Guide Page/.test(offset)) fail(`an offset running header leaked:\n${offset}`);
   if (!form.includes("1040 on line 1. Enter your business, trade, or DBA name on line 2.")) fail(`numbered prose not kept as a paragraph:\n${form}`);
   if (!form.includes("2553 electing to be taxed as a corporation.")) fail(`fragment not joined to its sentence:\n${form}`);
   if (!textToMarkdown("12 Results\nThe data.").includes("## 12 Results")) fail("a short numbered section with a capitalized title is still a heading");

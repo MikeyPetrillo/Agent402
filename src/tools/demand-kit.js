@@ -29,19 +29,33 @@ export function textToMarkdown(text) {
   const lines = String(text).replace(/\r\n/g, "\n").split("\n");
   // A "Page N" line is a running header only when the same words recur across
   // the document and, where the text layer marks its pages ("-- k of n --",
-  // which closes page k), N is the page the line sits on. "Continued on Page
-  // 4" and "Continued on Page 7" are the author's text: they name other pages.
+  // which closes page k), every copy stands the same distance from the page it
+  // sits on (N = page, or N = page - 1 after an unnumbered cover). "Continued
+  // on Page 4" on page 1 and "Continued on Page 7" on page 2 name other pages
+  // at different distances: the author's text, kept.
   const headerKey = (line) => line.replace(PDF_RUNNING_HEADER, "").trim().toLowerCase();
   const headerPage = (line) => Number((line.match(/Page\s+(\d+)(?:\s+of\s+\d+)?$/i) || [])[1]);
   const marked = lines.some((raw) => PDF_PAGE_MARKER.test(raw.trim()));
-  const headerSeen = new Map();
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) headerSeen.set(headerKey(line), (headerSeen.get(headerKey(line)) || 0) + 1);
+  const headerSeen = new Map(); // key -> { count, offsets: Set of N - page }
+  {
+    let p = 1;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (PDF_PAGE_MARKER.test(line)) { p++; continue; }
+      if (line.length <= 80 && PDF_RUNNING_HEADER.test(line)) {
+        const k = headerKey(line);
+        const seen = headerSeen.get(k) || { count: 0, offsets: new Set() };
+        seen.count++;
+        seen.offsets.add(headerPage(line) - p);
+        headerSeen.set(k, seen);
+      }
+    }
   }
-  let page = 1;
-  const isRunningHeader = (line) => line.length <= 80 && PDF_RUNNING_HEADER.test(line)
-    && (headerSeen.get(headerKey(line)) || 0) >= 2 && (!marked || headerPage(line) === page);
+  const isRunningHeader = (line) => {
+    if (line.length > 80 || !PDF_RUNNING_HEADER.test(line)) return false;
+    const seen = headerSeen.get(headerKey(line));
+    return Boolean(seen) && seen.count >= 2 && (!marked || seen.offsets.size === 1);
+  };
   const out = [];
   let para = [];
   const flush = () => {
@@ -60,7 +74,7 @@ export function textToMarkdown(text) {
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) { flush(); continue; }
-    if (PDF_PAGE_MARKER.test(line)) { flush(); page++; continue; }
+    if (PDF_PAGE_MARKER.test(line)) { flush(); continue; }
     if (isRunningHeader(line)) { flush(); continue; }
     if (/^[•◦▪‣·*]\s*/.test(line)) { flush(); out.push("- " + line.replace(/^[•◦▪‣·*]\s*/, "")); continue; }
     if (isHeading(line) && para.length === 0) { out.push("## " + line); continue; }
