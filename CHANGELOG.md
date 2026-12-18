@@ -16,7 +16,7 @@ Site:
 - Pages state the catalog size as "500+".
 
 MCP:
-- The Claude connector's page has a troubleshooting section, opening its address in a browser goes to that page, and tools that spend credits ask before each call.
+- The Claude connector's page has a troubleshooting section, opening its address in a browser goes to that page, and tools that spend credits are marked as spending, so Claude asks before running them.
 
 Payments:
 - The MPP Lightning offer names the invoice's payee as its recipient.

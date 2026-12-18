@@ -2050,7 +2050,7 @@ API key.
 | What are these Solana mints worth? (up to 50, priced from on-chain pool accounts) | [\`sol-price\`](/tools/sol-price) | {{price:sol-price}} |
 | How did a token move over the last N days? | [\`token-price-history\`](/tools/token-price-history) | {{price:token-price-history}} |
 
-\`crypto-price\` and \`coin-price-by-contract\` check each price against a second
+\`crypto-price\` and \`coin-price-by-contract\` check each USD price against a second
 source where one lists it and say whether they agree. Each answer is a checked
 current price with its age and a staleness flag, not a market-data feed: no
 price series, volume or market cap figures come back.
@@ -2119,8 +2119,8 @@ Paying from a wallet needs no subscription and no API key.
 
 Page text comes back marked as untrusted content, and \`hiddenContent\` reports
 text the page hides from a reader and quotes any of it that reads as an
-instruction to an AI. \`extract\`, \`site-crawl\` and \`pdf-to-markdown\` honor the
-site's robots.txt. \`html-to-markdown\` fetches nothing, so it also runs free
+instruction to an AI. \`extract\`, \`render\`, \`site-crawl\` and \`pdf-to-markdown\` honor
+the site's robots.txt. \`html-to-markdown\` fetches nothing, so it also runs free
 with [proof-of-work](/guides/proof-of-work-free-tier).
 
 ## Try it with curl
@@ -2198,7 +2198,7 @@ it by hand, put this in the client's MCP config:
 ## Give it a way to pay
 
 \`\`\`bash
-npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup        # stores a wallet key in the OS keychain
+npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup        # stores a wallet key in the OS credential store
 npx -y agent402-mcp@${AGENT402_MCP_VERSION} wallet new   # or makes a new wallet and prints its address
 \`\`\`
 
