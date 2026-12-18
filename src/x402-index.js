@@ -597,8 +597,13 @@ const SELLER_PREFIX_SEGMENT_RE = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
  * the canonical key, and every request is then built from that key.
  */
 export function originHostOf(u) {
-  const h = String(u.hostname || "").toLowerCase().replace(/\.+$/, "");
-  return u.port ? `${h}:${u.port}` : h;
+  // Trailing dots counted off the end (a pattern anchored at $ rescans a long
+  // dot run from every start).
+  const h = String(u.hostname || "").toLowerCase();
+  let end = h.length;
+  while (end > 0 && h.charCodeAt(end - 1) === 46) end--;
+  const host = h.slice(0, end);
+  return u.port ? `${host}:${u.port}` : host;
 }
 
 export function normalizeSellerKey(raw, { protocols = ["https:"] } = {}) {
