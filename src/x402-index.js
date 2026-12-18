@@ -587,6 +587,20 @@ const SELLER_PREFIX_SEGMENT_RE = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
  * SELLER_PREFIX_MAX_CHARS or SELLER_PREFIX_MAX_SEGMENTS. Returns
  * { key, origin, prefix } or { error }.
  */
+/**
+ * host[:port] of a parsed URL as every origin key spells it: lower case, and
+ * trailing dots dropped. "seller.example." is the same DNS name as
+ * "seller.example" (the dot only marks it fully qualified), so the two must
+ * key, store, dedupe and match a removal as one seller; without this the
+ * dotted spelling was a second seller that a removal of the bare one missed.
+ * Folded rather than refused: an honest seller pasting the dotted form gets
+ * the canonical key, and every request is then built from that key.
+ */
+export function originHostOf(u) {
+  const h = String(u.hostname || "").toLowerCase().replace(/\.+$/, "");
+  return u.port ? `${h}:${u.port}` : h;
+}
+
 export function normalizeSellerKey(raw, { protocols = ["https:"] } = {}) {
   const str = String(raw || "").trim();
   let u;
@@ -594,7 +608,7 @@ export function normalizeSellerKey(raw, { protocols = ["https:"] } = {}) {
   if (!protocols.includes(u.protocol)) return { error: "origin must be https" };
   if (u.username || u.password) return { error: "origin must not contain credentials" };
   if (u.search || u.hash || /[?#]/.test(str)) return { error: "submit the origin, optionally with a path prefix, but no query or fragment" };
-  const origin = `${u.protocol}//${u.host.toLowerCase()}`;
+  const origin = `${u.protocol}//${originHostOf(u)}`;
   // WHATWG URL resolves "." and ".." before we see the path, so the raw text is
   // checked: a prefix that only means something after resolution is refused.
   const rawPath = str.slice(str.indexOf(u.host) + u.host.length).replace(/^:\d+/, "");
@@ -655,7 +669,7 @@ export function indexedRoutesAt(url, method = null, { baseUrl = "" } = {}) {
   // The origin's own key, and each path seller above this path.
   const segs = u.pathname.split("/").filter(Boolean).slice(0, SELLER_PREFIX_MAX_SEGMENTS);
   for (const scheme of ["https:", "http:"]) {
-    const origin = `${scheme}//${u.host.toLowerCase()}`;
+    const origin = `${scheme}//${originHostOf(u)}`;
     if (isSelfSeller(origin, { baseUrl })) continue;
     for (let i = 0; i <= segs.length; i++) {
       const key = i ? `${origin}/${segs.slice(0, i).join("/")}` : origin;
@@ -676,7 +690,7 @@ export function isUnderSeller(url, key) {
   let u;
   try { u = new URL(String(url)); } catch { return false; }
   const { origin, prefix } = sellerKeyParts(key);
-  if (`${u.protocol}//${u.host.toLowerCase()}` !== origin.toLowerCase()) return false;
+  if (`${u.protocol}//${originHostOf(u)}` !== origin.toLowerCase()) return false;
   if (!prefix) return true;
   return u.pathname === prefix || u.pathname.startsWith(`${prefix}/`);
 }
@@ -855,7 +869,7 @@ function removalKeyOf(raw) {
   try {
     const u = new URL(String(raw || "").trim());
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    return `${u.protocol}//${u.host.toLowerCase()}`;
+    return `${u.protocol}//${originHostOf(u)}`;
   } catch { return null; }
 }
 /** Has the operator removed this origin from the index? Exact origin (scheme +
@@ -2194,13 +2208,13 @@ export function strictOriginKey(raw) {
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
   if (u.username || u.password) return null;
   if (u.search || u.hash) return null;
-  if (!u.hostname.includes(".")) return null;
+  if (!originHostOf(u).includes(".")) return null;
   // A path seller is removed by its exact key; a bare origin as before.
   if (u.pathname && u.pathname !== "/") {
     const n = normalizeSellerKey(str, { protocols: ["http:", "https:"] });
     return n.error ? null : n.key;
   }
-  return `${u.protocol}//${u.host.toLowerCase()}`;
+  return `${u.protocol}//${originHostOf(u)}`;
 }
 
 // Whether the removal list's load has been started in this process (by the
@@ -2548,7 +2562,7 @@ export function validateOriginInput(raw, { selfOrigin, allowPath = false } = {})
   // and every other caller keep requiring a bare origin.
   if (allowPath && u.pathname && u.pathname !== "/") {
     if (u.protocol !== "https:") return { error: "origin must be https" };
-    if (!u.hostname.includes(".")) return { error: "origin must be a public hostname" };
+    if (!originHostOf(u).includes(".")) return { error: "origin must be a public hostname" };
     const n = normalizeSellerKey(raw);
     if (n.error) return { error: n.error };
     // The same self check a bare origin meets below (a www twin, a trailing
@@ -2588,8 +2602,8 @@ export function validateOriginInput(raw, { selfOrigin, allowPath = false } = {})
   // `operatorKey` still groups by hostname alone, deliberately: two ports on
   // one host are one operator and share one crawl budget.
   if ((u.pathname && u.pathname !== "/") || u.search || u.hash) return { error: "submit the bare origin (no path or query)" };
-  if (!u.hostname.includes(".")) return { error: "origin must be a public hostname" };
-  const origin = `https://${u.host.toLowerCase()}`;
+  if (!originHostOf(u).includes(".")) return { error: "origin must be a public hostname" };
+  const origin = `https://${originHostOf(u)}`;
   if (isSelfSeller(origin, { baseUrl: selfOrigin || "" })) return { error: "this host is already the local catalog" };
   return { origin };
 }
@@ -3272,8 +3286,8 @@ function extractOrigin(rawUrl) {
     // Registries carry dev entries (localhost:3000, 127.0.0.1:*) — skip
     // dotless/loopback hosts up front. safeFetch's SSRF guard would block the
     // crawl anyway; this keeps them out of the seed set and off /index.
-    if (!u.hostname.includes(".") || u.hostname === "127.0.0.1" || u.hostname === "0.0.0.0") return null;
-    return `${u.protocol}//${u.host}`;
+    if (!originHostOf(u).includes(".") || u.hostname === "127.0.0.1" || u.hostname === "0.0.0.0") return null;
+    return `${u.protocol}//${originHostOf(u)}`;
   } catch {
     return null;
   }

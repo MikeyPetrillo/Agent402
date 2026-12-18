@@ -78,6 +78,16 @@ ok(idx._cacheForTests().has(O_ALT), "a different port on the same host is NOT re
 ok(!idx.isRemovedOrigin(O_ALT), "isRemovedOrigin is port-exact");
 ok(idx._cacheForTests().has(OTHER), "an unrelated origin is untouched");
 ok(!idx.isRemovedOrigin(`http://seller-${TAG}.example.com`), "a different scheme is not the same origin");
+// A trailing dot names the same host: one key everywhere, never a second seller.
+const DOTTED = `${O}.`;
+ok(idx.isRemovedOrigin(DOTTED) && idx.isRemovedOrigin(`${O}..`) && idx.isRemovedOrigin(`${O}.:443`), "the dotted spelling of a removed origin is removed too");
+ok(idx.validateOriginInput(DOTTED).origin === O && idx.validateOriginInput(`${O}./api`, { allowPath: true }).origin === `${O}/api`, "the origin validators fold a trailing dot to the bare key");
+ok(idx.strictOriginKey(DOTTED) === O && idx.normalizeSellerKey(`${O_ALT.replace(":8443", ".:8443")}`).key === O_ALT, "removal and seller keys fold it, a port kept");
+ok(idx.validateOriginInput("https://nodot.").error && idx.strictOriginKey("https://nodot.") === null, "a dotless host with a trailing dot is still refused");
+r = await idx.registerOrigin(idx.validateOriginInput(DOTTED).origin, { crawl });
+ok(r.listed === false && r.removed === true, "registering the dotted spelling is refused as removed");
+ok(!idx._cacheForTests().has(DOTTED) && !idx.seedList().includes(DOTTED), "the dotted spelling is not listed or seeded");
+ok(idx.validateOriginInput(`${OTHER}.`).origin === OTHER && !idx.isRemovedOrigin(`${OTHER}.`), "the dotted spelling of a normal origin is that origin, not removed");
 
 // Every write path refuses it.
 idx.__testSeedCache([[O, { ...entry }]]);
@@ -231,6 +241,9 @@ try {
   res = await post("/api/mpp-index/register", { origin: B });
   j = await res.json();
   ok(res.status === 410 && j.error === "origin removed at the owner's request" && Object.keys(j).length === 1, "MPP register refuses a removed origin with 410 and no detail");
+  for (const path of ["/api/index/register", "/api/mpp-index/register"]) {
+    ok((await post(path, { origin: `${B}.` })).status === 410, `${path} refuses the removed origin's dotted spelling with 410`);
+  }
   j = await (await fetch(`${base}/api/mpp-index`)).json();
   ok(!(j.sellers || []).some((x) => x.origin === B), "the MPP index does not list the removed origin");
 

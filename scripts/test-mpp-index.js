@@ -361,7 +361,13 @@ ok("discoveryMppScan" in mppIndexSnapshot(), "snapshot exposes the MPPScan disco
   const due = mppCrawlDue([R, ...LOOKALIKES]);
   ok(!due.includes(R) && LOOKALIKES.every((o) => due.includes(o)), "removal: the crawl's due list skips it, and only it");
   ok(seedFromOrigins([R]) === 0 && seedFromOrigins(["https://removed-mpp.example/"]) === 0, "removal: no seed source re-seeds it (same origin key, trailing slash too)");
+  // A trailing dot names the same host: folded to the bare key, so still removed.
+  ok(validateOriginInput(`${R}.`).origin === R && seedFromOrigins([`${R}.`, `${R}..`]) === 0, "removal: the dotted spelling folds to the removed key and is not seeded");
+  ok(parseMppScanList({ result: { data: { json: { total: 1, origins: [{ url: `${R}.` }] } } } }).rows.every((x) => x.origin === R), "removal: a registry row's dotted spelling reads as the bare origin");
+  ok(validateOriginInput(`${LOOKALIKES[0]}.`).origin === LOOKALIKES[0], "removal: a normal origin's dotted spelling is that origin");
   let vcalls = 0;
+  const rd = await registerMppOrigin(validateOriginInput(`${R}.`).origin, { verify: async (o) => ({ origin: o, verified: true, verifiedAt: Date.now() }) });
+  ok(rd.removed === true && !listed().has(`${R}.`) && !listed().has(R), "removal: registering the dotted spelling is refused and nothing is listed");
   const r = await registerMppOrigin(R, { verify: async (o) => { vcalls++; return { origin: o, verified: true, verifiedAt: Date.now() }; } });
   ok(r.listed === false && r.removed === true && /removed/.test(r.error) && vcalls === 0, "removal: a registration is refused before any probe");
   calls.length = 0;
