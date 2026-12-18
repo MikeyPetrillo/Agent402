@@ -33,6 +33,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { bootServer } from "./lib/boot-server.js";
+import { upstreamCostsRequired } from "./lib/require-upstream-costs.js"; // a fork PR or the secretless sweep (UPSTREAM_COSTS_OPTIONAL=1) skips, as locally
 import {
   decodePaymentRequired,
   explainsItself,
@@ -374,8 +375,8 @@ try {
   // priced from the private cost table; without it every quote is the floor, so
   // the check says what is missing (and still fails under CI, where it must run).
   const costTable = !!(process.env.UPSTREAM_COSTS_JSON || process.env.UPSTREAM_COSTS_FILE);
-  if (!costTable && !process.env.CI) console.log("skip - B4 needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a metered quote");
-  else if (!costTable) ok(false, "B4 needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a metered quote; it is not set under CI");
+  if (!costTable && !upstreamCostsRequired()) console.log("skip - B4 needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a metered quote");
+  else if (!costTable) ok(false, "B4 needs the private cost table (UPSTREAM_COSTS_FILE or UPSTREAM_COSTS_JSON) to price a metered quote; it is not set under CI (UPSTREAM_COSTS_OPTIONAL unset)");
   else {
     const METERED = "/v1/metered/chat/completions";
     const floor = await fetch(`${B}${METERED}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });

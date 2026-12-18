@@ -432,8 +432,13 @@ function onDeadline(job) {
   if (!job.started) {
     // Queued behind others. A worker that is making progress gets to keep its
     // queue; one that has shown none for a whole deadline is hung between
-    // queries and is replaced.
-    if (Date.now() - w.lastProgressAt < deadlineMs) { armDeadline(job); return; }
+    // queries and is replaced. A worker inside a started query is judged by
+    // that query's own deadline, never here: that query's `started` is the
+    // worker's last progress, so this check comes due with its deadline, and
+    // when both timers fire in one late turn (a loaded runner) this earlier
+    // one ran first, recycled the worker as hung and handed the overrunning
+    // query to this thread with no deadline error.
+    if (Date.now() - w.lastProgressAt < deadlineMs || [...w.inflight.values()].some((j) => j.started)) { armDeadline(job); return; }
     recycle(w, "made no progress for a deadline");
     return;
   }

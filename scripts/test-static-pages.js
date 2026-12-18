@@ -91,7 +91,11 @@ const PAGES = [
   { path: "/",            titleSubstr: "Agent402" },
 ];
 
-const proc = spawn(process.execPath, [join(ROOT, "src", "server.js")], {
+// Offline: the sitemap's SEC entity pages would otherwise read live EDGAR
+// (each degrades at once instead), whose answers follow the real calendar,
+// so a run under a shifted clock waited out empty-search retries page by page.
+const OFFLINE = ["--import", join(ROOT, "scripts/lib/guard-dns-offline.js"), "--import", join(ROOT, "scripts/lib/loopback-only-preload.js")];
+const proc = spawn(process.execPath, [...OFFLINE, join(ROOT, "src", "server.js")], {
   cwd: ROOT,
   // Its own file stores: a switch another run left in a shared default file
   // (the wind-down state among them) is never read by this server.
@@ -684,7 +688,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
     const PRIVACY_ITEM = /Domains where a page blocks our tools/;
     const offHtml = await (await fetch(`${BASE}/privacy`)).text();
     ok(!PRIVACY_ITEM.test(offHtml) && !/api\/blocking-domains/.test(offHtml), "off: /privacy does not name the blocking-domains record");
-    const on = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", BLOCKING_DOMAINS: "on" }, stores: "static-pages-blocking" });
+    const on = await bootServer({ env: { FREE_MODE: "true", X402_SYNC_ON_START: "false", BLOCKING_DOMAINS: "on" }, stores: "static-pages-blocking", args: OFFLINE });
     try {
       const res = await fetch(`${on.url}/privacy`);
       const html = await res.text();

@@ -65,10 +65,29 @@ jobs:
         env:
           UPSTREAM_COSTS_JSON: ""
         run: npm ci
+      # What the push lanes install per job before their suites (the real HTTP
+      # clients, the x402 MCP client, the facilitator's own packages, the OCR
+      # language data), run from those lanes' steps in deploy.yml
+      # (scripts/ci/deploy-step-run.js), so a pin there is the pin here.
+      # Without them the suites that read them failed unshifted too, every
+      # week, and were never judged. Secretless like the install above.
+      - name: Lane installs the swept suites read (secretless)
+        timeout-minutes: 10
+        env:
+          UPSTREAM_COSTS_JSON: ""
+        run: |
+          node scripts/ci/deploy-step-run.js test-unit-a4 "Install the real HTTP clients (secretless)" | bash
+          node scripts/ci/deploy-step-run.js test-unit-a3 "Install the x402 MCP test client (secretless)" | bash
+          node scripts/ci/deploy-step-run.js test-unit-b2 "Install facilitator dependencies (secretless)" | bash
+          node scripts/ci/deploy-step-run.js test-unit-a4 "OCR language data for the OCR suites (pinned, hash-checked; the server never downloads it)" | bash
       - name: Sweep (shift ${{ matrix.shift }}, shard ${{ matrix.shard }} of 2)
         # The cell fails on date rot (exit 1); the page job reads the matrix's
         # one result, so any cell's finding, or a cell that could not run, pages.
         env:
+          # No cost table here (no secrets at any scope): the suites that read
+          # it run on stand-in costs and skip their rate checks, as a fork PR's
+          # run does, instead of failing unshifted too (scripts/lib/require-upstream-costs.js).
+          UPSTREAM_COSTS_OPTIONAL: "1"
           FORCE_FAIL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_fail == true }}
           SHIFT: ${{ matrix.shift }}
           SHARD: ${{ matrix.shard }}
