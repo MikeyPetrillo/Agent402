@@ -104,6 +104,17 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-18",
+    title: "Guides for buyer questions",
+    items: [
+      "Site: Four new guides answer common buyer questions: SEC filings, crypto prices and web scraping per call for an AI agent, and adding paid tools to an MCP client. Each has a copy-paste example and an FAQ.",
+      "Site: `/credits` says plainly that it is pay-per-call for AI agents by credit card, with no crypto needed.",
+      "Site: Pages state the catalog size as \"500+\".",
+      "MCP: The Claude connector's page has a troubleshooting section, opening its address in a browser goes to that page, and tools that spend credits ask before each call.",
+      "Payments: The MPP Lightning offer names the invoice's payee as its recipient.",
+    ],
+  },
+  {
+    date: "2026-12-18",
     title: "Model provider on ClawHub",
     items: [
       "Packages: agent402-model-provider 0.9.6: its README names the ClawHub install by the publisher-scoped package name, with the `clawhub:` prefix. `npm:agent402-model-provider` installs from npm on every host, as before.",
