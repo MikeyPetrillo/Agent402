@@ -257,7 +257,12 @@ if (override.length) {
   const readCatalog = async () => {
     const res = await fetch(`${TARGET}/api/pricing`, { signal: AbortSignal.timeout(30000) });
     const body = await res.json();
-    return (body.endpoints || []).map((e) => ({ path: e.path, method: e.method || "GET", slug: e.slug || e.path }));
+    // A credits-only route (paymentMethods ["credits"], e.g. form-inbox) answers
+    // 402 with credits instructions and no x402 or MPP challenge: nothing here
+    // to measure, so it is not probed.
+    return (body.endpoints || [])
+      .filter((e) => !(Array.isArray(e.paymentMethods) && e.paymentMethods.length && e.paymentMethods.every((m) => m === "credits")))
+      .map((e) => ({ path: e.path, method: e.method || "GET", slug: e.slug || e.path }));
   };
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
