@@ -31,7 +31,8 @@
 // keccak256(challengeId)[0..6]), so the transfer must be a TransferWithMemo
 // to our recipient whose memo is bound to the challenge this credential
 // presents. A transaction matches at most one challenge.
-import { Credential } from "mppx";
+import { readCredential } from "./mpp-credential.js";
+import { readJsonCapped } from "./capped-body.js";
 import { keccak256, fromRlp, toBytes } from "viem";
 import { sponsoredTxIdFor } from "./tempo-charge-sponsor.js";
 
@@ -80,7 +81,7 @@ async function rpcCall(fetchImpl, rpcUrl, method, params, timeoutMs = 0) {
     ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
   });
   if (!res.ok) throw new Error(`rpc ${method} HTTP ${res.status}`);
-  const body = await res.json();
+  const body = await readJsonCapped(res);
   if (body.error) throw new Error(`rpc ${method}: ${String(body.error.message || body.error.code)}`);
   return body.result;
 }
@@ -111,7 +112,7 @@ export async function confirmTempoSettlement(authorizationHeader, {
   trace = null,
 } = {}) {
   try {
-    const credential = Credential.deserialize(authorizationHeader);
+    const credential = readCredential(authorizationHeader);
     const ch = credential?.challenge;
     const payload = credential?.payload;
     if (!ch || ch.method !== "tempo" || payload?.type !== "transaction") return null;
@@ -201,7 +202,7 @@ export async function tempoPushTransfer(authorizationHeader, {
   currencies: mustCurrencies = null,
 } = {}) {
   try {
-    const credential = Credential.deserialize(authorizationHeader);
+    const credential = readCredential(authorizationHeader);
     const ch = credential?.challenge;
     const payload = credential?.payload;
     if (!ch || ch.method !== "tempo" || payload?.type !== "hash") return null;

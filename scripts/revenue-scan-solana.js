@@ -31,15 +31,16 @@
 //   SIG_LIMIT            signatures scanned per token account (default 100)
 //   SOLANA_RPCS          comma-separated JSON-RPC endpoints
 import { fileURLToPath } from "node:url";
+import { OWN_SOLANA_WALLETS } from "../src/own-wallet-list.js";
 // Local, not imported from ./revenue-scan.js: the production image ships this
 // file without its sibling (Dockerfile; scripts/test-image-runtime-scripts.js).
 const ZERO_EVM_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 const WALLET = (process.env.SOLANA_REVENUE_WALLET || "").trim();
-// Default = the paid canary's Solana burner (public address only — the key
-// lives in CI secrets); its daily self-buys must never count as external.
-const OUR_WALLETS = new Set(
-  (process.env.OUR_SOLANA_WALLETS || "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o")
+// Default = the shared list (src/own-wallet-list.js): the paid canary's burner
+// among them, whose daily self-buys must never count as external.
+export const OUR_WALLETS = new Set(
+  (process.env.OUR_SOLANA_WALLETS || OWN_SOLANA_WALLETS.join(","))
     .split(",").map((s) => s.trim()).filter(Boolean)
 );
 const MAX_CALL_USD = parseFloat(process.env.MAX_CALL_USD || "0.75");

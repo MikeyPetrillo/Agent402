@@ -22,6 +22,7 @@ import { minOf, pushAll } from "./lib/spread-safe.js";
 import { withConnRetry } from "./lib/conn-retry.js";
 import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted intermediate CA
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
+import { JEV_PINNED } from "../src/jev-model.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions } from "./lib/buyer-guard.js";
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
@@ -41,8 +42,8 @@ import { canaryRailPlan, readConfiguredNetworks, absentLegOutcome, fundingDue } 
 // The run's one rail plan: the legs below and the offered-options audit
 // read it, so a leg this run skips by design is never graded as not run.
 const RAIL_PLAN = canaryRailPlan(process.env);
-// The Jev version the paid judge is pinned to (src/tools/judge-kit.js JEV_PINNED).
-const JEV_PINNED_VERSION = (process.env.JEV_MODEL || "jev-1.14.0").trim();
+// The Jev version the paid judge is pinned to (src/jev-model.js).
+const JEV_PINNED_VERSION = JEV_PINNED;
 
 // A failed leg names the network cause too: undici reports a bare "fetch
 // failed" and keeps the code and host in e.cause.
@@ -492,7 +493,7 @@ export const TOOLS = [
     method: "POST",
     body: { state: "The export button crashes the settings page in Safari. It works in Chrome.", questions: { severity: { type: "score", instructions: "How severe is the reported issue?", criteria: ["Cosmetic", "Workaround exists", "Blocking"] } } },
     priceUsd: 0.001,
-    // Jev is pinned to the tested version (JEV_PINNED in src/tools/judge-kit.js):
+    // Jev is pinned to the tested version (JEV_PINNED in src/jev-model.js):
     // an answer from any other Jev version means the pin no longer holds.
     check: (r) =>
       (/^jev/.test(String(r.model)) && r.model !== JEV_PINNED_VERSION && `judge answered from ${r.model}, not the pinned ${JEV_PINNED_VERSION}`) ||

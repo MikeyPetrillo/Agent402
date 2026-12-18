@@ -190,7 +190,7 @@ console.log(res.status, res.headers.get("payment-receipt"), await res.json());`;
   ${h3("When the run fails")}
   ${p(md(`${ln.owed} ${ln.claim}`))}
   ${pre("claim a refund, then read its status", lightningClaimSnippet(baseUrl))}
-`, true) : "");
+`) : "");
 
   // ---- credits ---------------------------------------------------------------------
   const creditsLede = creditsOn
@@ -225,7 +225,7 @@ ${section("rule", `
 
 ${section("x402", `
   ${eyebrow(`${num()} / X402`)}
-  ${h2("x402: a stablecoin from your own wallet.")}
+  ${h2("x402: stablecoin from your wallet.")}
   ${p(`x402 is served on every paid route. This server settles it on ${railCount} chain${rails.length === 1 ? "" : "s"}: ${esc(railPhrase)}.${capDropped ? ` ${esc(capDropped)}` : ""}`)}
   ${h3("What you need")}
   ${p(`A private key for a wallet that holds a little of the stablecoin on one chain from the table. The key never leaves your process: the client signs an authorization for exactly the quoted amount, and the facilitator moves the funds. ${evmOnlyCount ? `${evmOnlyCount} routes (the identity-bound and long-running report routes) take an EVM authorization only; ${link("/api/pricing", "/api/pricing")} lists each route's networks, and its 402 offers only those.` : ""}`)}
@@ -268,7 +268,7 @@ PAYMENT-RESPONSE: eyJzdWNjZXNzIjp0cnVlLCJ0cmFuc2FjdGlvbiI6IjB4…
 # base64 JSON: {"success":true,"transaction":"0x…","network":"eip155:8453","payer":"0x…"}
 { "title": "…", "markdown": "…", "wordCount": 1180 }`)}
   ${p(`${code("transaction")} is the on-chain settlement, checkable on the chain's explorer. A refused payment answers 402 again with a ${code("reason")} naming the field that differed from the offer; ${link("/x402-test", "/x402-test")} lists every reason, and a refusal costs nothing.`)}
-`, true)}
+`)}
 
 ${section("mpp", `
   ${eyebrow(`${num()} / MPP`)}
@@ -286,7 +286,7 @@ Payment-Receipt: eyJtZXRob2QiOiJ0ZW1wbyIsInJlZmVyZW5jZSI6IjB4…
   ${p(`${code("reference")} is the settlement transaction on the method's chain (for the ${code("evm")} method, the same transaction as an x402 receipt).`)}
   ${p(`<strong style="color:var(--ink);font-weight:700;">Charge and push.</strong> A Tempo <em>charge</em> credential is broadcast by this server only after the handler answers below 400, so a 4xx or 5xx on a Tempo charge is not charged. ${SETTLE_FIRST_SENTENCE} A Tempo <em>push</em> credential is a transfer your client already sent, finalized before the handler runs; if the answer fails or never reaches you, the amount is booked as owed to your wallet.`)}
   ${cardHtml}
-`, true)}
+`)}
 ${lnSection()}
 
 ${section("credits", `
@@ -378,7 +378,7 @@ ${section("failed", `
     row([tdMono("x402"), td("Not charged: the error cancels settlement before any facilitator call."), td("The result is withheld and you get a 402; nothing settled. A transfer that lands after a timed-out settle, a disconnect during settle, or a settle the facilitator answered as pending whose receipt was not read in time, is booked as a refund owed and repaid after on-chain proof."), td("Not charged while the hang-up budget holds (below); past it, the charge is booked as owed.")]),
     ...(gatewayOfferPublic() ? [row([tdMono("Gateway batched"), td("Not charged: the same settlement path as x402."), td("A 402 with Retry-After; resend the same payment to be served; a payment that settles and is never served is booked as owed."), td("Same budget rule as x402.")])] : []),
     row([tdMono("MPP evm"), td("Not charged: the same settlement path as x402."), td("Same as x402."), td("Same as x402.")]),
-    row([tdMono("Tempo charge"), td("Not charged: the credential is broadcast only after a response below 400."), td("A 402 and nothing broadcast."), td("Same budget rule as x402.")]),
+    row([tdMono("Tempo charge"), td(`Not charged: the credential is broadcast only after a response below 400. ${SETTLE_FIRST_SENTENCE}`), td("A 402 and nothing broadcast."), td("Same budget rule as x402.")]),
     row([tdMono("Tempo push"), td("The transfer was already on chain: the amount is booked as owed to you."), td("Booked as owed."), td("Booked as owed.")]),
     row([tdMono("card"), td("Nothing captured."), td("Nothing captured."), td("Same budget rule as x402.")]),
     row([tdMono("credits"), td("The hold is released; the balance is unchanged."), td("Not debited."), td("The hold is released while the budget holds; past it, the debit is booked as owed.")]),
@@ -390,7 +390,7 @@ ${section("failed", `
   <details class="hp-more"><summary>A hang-up before the first byte</summary>${p(`<strong style="color:var(--ink);font-weight:700;">The hang-up budget is bounded on purpose.</strong> A buyer whose connection closes before the first response byte is not settled while the service holds a forgiveness ticket for that request, priced at the charge, against a per-wallet, per-IP and service-wide budget that a paid success never refills. It never refuses service: once it is spent, the call settles as usual and the charge is booked as owed, repaid after on-chain proof. Routes whose effect outlives the answer (memory writes, attestations, purchases from outside sellers) never take a ticket.`, "margin:0;")}</details>
   <details class="hp-more"><summary>Retries with an Idempotency-Key</summary>${p(`<strong style="color:var(--ink);font-weight:700;">Retries.</strong> Send an ${code("Idempotency-Key")} header (or the x402 ${code("payment-identifier")} extension) and a repeat of the same credential, route and body within ${idemMinutes} minutes replays the settled 200 (answers up to ${esc(IDEM_MAX_BODY_LABEL)}) without a second settlement. On the x402 wallet path the key is bound to the exact signed authorization: a fresh signature is a fresh payment, so keep the signed request and resend it yourself, or use a credits key for the calls you retry. A request re-sent with the same signed EVM payment and no key is replayed the same way inside that window (${code("X-Replayed-Answer: 1")}); routes with a lasting effect and streamed calls are the exception.`, "margin:0;")}</details>
   ${p(`<strong style="color:var(--ink);font-weight:700;">Refunds.</strong> A charged-but-undelivered call is recorded as a debt with its settlement transaction as evidence and repaid by a capped job after review; the server never holds a spending key.`)}
-`, true)}
+`)}
 
 ${section("check", `
   ${eyebrow(`${num()} / WHERE TO CHECK`)}

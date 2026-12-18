@@ -25,6 +25,7 @@
 //
 // OPENAI_OVER_OPENROUTER=off sends every call to api.openai.com.
 
+import { capByCeiling, endedByCeiling } from "../run-ceiling.js";
 import { OPENROUTER_ATTRIBUTION } from "../openrouter-attribution.js";
 import { readUpstreamBody } from "../upstream-deadline.js";
 import { settleBeforeUpstreamHolding } from "../settle-first.js";
@@ -224,7 +225,11 @@ async function overOpenRouter(path, { model, body, user, timeoutMs }) {
  * whose fields OpenRouter would drop on OpenAI's own endpoint. `trace.fellBack`
  * is set to the first attempt's failure when the direct endpoint is tried.
  */
-export async function postOpenAi(path, { body, model, req = null, timeoutMs, directOnly = false, trace = null }) {
+export async function postOpenAi(path, { timeoutMs, ...call }) {
+  // Headers and body both end by the run's ceiling, when it has one (src/run-ceiling.js).
+  return endedByCeiling(() => postWithin(path, { ...call, timeoutMs: capByCeiling(timeoutMs) }));
+}
+async function postWithin(path, { body, model, req = null, timeoutMs, directOnly = false, trace = null }) {
   assertModelHere(`openai/${model}`);
   const routes = openAiRoutes(model, { directOnly });
   const until = Date.now() + timeoutMs;

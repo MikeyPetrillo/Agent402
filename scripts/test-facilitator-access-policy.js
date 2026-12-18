@@ -66,7 +66,7 @@ ok(/const relayRefused = RELAY_ONLY && result\?\.isValid \? relayRefusalOf\(resu
   ok(settleAt > 0 && relayAt > settleAt && relayAt < submitAt, "/settle applies the relay rule before anything is submitted");
 }
 ok(/if \(!tokenMatches\(token, AUTH_TOKEN\)\) return res\.status\(401\)/.test(idx) && !/token !== AUTH_TOKEN/.test(idx), "requireAuth uses the constant-time compare");
-ok(/import \{ openFacilitatorRefusal, tokenMatches, relayOnlyRefusal, relayOnlySwitch, addressList \} from "\.\/access-policy\.js";/.test(idx), "index.js imports the refusal and the relay rule");
+ok(/import \{ openFacilitatorRefusal, tokenMatches, relayOnlyRefusal, relayOnlySwitch, addressList(?:, signingHalted)? \} from "\.\/access-policy\.js";/.test(idx), "index.js imports the refusal and the relay rule");
 ok(/openFacilitatorRefusal\(\{[\s\S]*?allowOpen: process\.env\.FACILITATOR_ALLOW_OPEN === "1"[\s\S]*?\}\);\s*if \(openRefusal\) \{\s*console\.error\(openRefusal\);\s*process\.exit\(1\);/.test(idx), "startup exits 1 on an open mainnet config");
 // The real entry point, where the facilitator's own dependencies are installed:
 // an open pubnet config exits 1 with the refusal before the signer loads.

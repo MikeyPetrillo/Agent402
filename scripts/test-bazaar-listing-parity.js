@@ -19,35 +19,16 @@
 //   node scripts/test-bazaar-listing-parity.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { withoutLicenseFields, REWORDED_ATTRIBUTIONS } from "../src/data-attribution.js";
 import { WITHDRAWN_SOURCE_FIELDS } from "../src/resale-terms.js";
 import { mainRefusal } from "./ci/run-test-job.js";
+import { baseRef, withBaseTree } from "./lib/base-tree.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
-const git = (...a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const tryGit = (...a) => { try { return git(...a); } catch { return ""; } };
-
-/** The commit this tree's listings are held to. */
-function baseRef() {
-  if (process.env.BAZAAR_PARITY_BASE) return git("rev-parse", process.env.BAZAAR_PARITY_BASE);
-  const head = git("rev-parse", "HEAD");
-  for (const main of ["origin/main", "main"]) {
-    const m = tryGit("rev-parse", "--verify", "--quiet", main);
-    if (!m) continue;
-    // HEAD already on main (a push to main): compare with the commit before it.
-    if (execOk("merge-base", "--is-ancestor", head, m)) return tryGit("rev-parse", "HEAD^1") || null;
-    return tryGit("merge-base", head, m) || null;
-  }
-  return null;
-}
-function execOk(...a) { try { execFileSync("git", a, { cwd: ROOT, stdio: "ignore" }); return true; } catch { return false; } }
 
 /** The 402 of every catalog route of the server tree at `tree`. */
 async function dump(tree, label) {
@@ -234,26 +215,13 @@ export function listingLosses(then, now, withdrawn = WITHDRAWN_SOURCE_FIELDS, re
 
 // A local clone's origin/main is fetched first; one that cannot be is refused.
 const stale = process.env.BAZAAR_PARITY_BASE ? null : mainRefusal();
-const ref = stale ? null : baseRef();
+const ref = stale ? null : baseRef(process.env.BAZAAR_PARITY_BASE);
 if (stale) ok(false, `${stale} (name the base with BAZAAR_PARITY_BASE to compare without a remote)`);
 else if (!ref) {
   ok(!process.env.CI, "a base commit to compare with (origin/main, main or BAZAAR_PARITY_BASE) is readable");
   if (!process.env.CI) console.log("SKIP - no base commit readable (set BAZAAR_PARITY_BASE)");
 } else {
-  const baseDir = mkdtempSync(join(tmpdir(), "a402-listing-parity-"));
-  try {
-    execFileSync("sh", ["-c", `git archive ${ref} | tar -x -C "${baseDir}"`], { cwd: ROOT, stdio: ["ignore", "ignore", "inherit"] });
-    // The base boots on its own dependencies: the head's node_modules only when
-    // both lockfiles are the same, else a clean install of the base lockfile
-    // (a dependency move can drop an export the base imports, so the head's
-    // packages would not boot the base at all).
-    const sameLock = existsSync(join(baseDir, "package-lock.json")) && readFileSync(join(baseDir, "package-lock.json"), "utf8") === readFileSync(join(ROOT, "package-lock.json"), "utf8");
-    if (sameLock && existsSync(join(ROOT, "node_modules"))) symlinkSync(join(ROOT, "node_modules"), join(baseDir, "node_modules"), "dir");
-    else {
-      console.log("base lockfile differs from the head's: installing the base's dependencies");
-      execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: baseDir, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" } });
-    }
-    console.log(`base ${ref.slice(0, 9)}; head ${git("rev-parse", "--short", "HEAD")} (working tree)`);
+  await withBaseTree(ref, "listing-parity", async (baseDir) => {
     const then = await dump(baseDir, "base");
     const now = await dump(ROOT, "head");
     ok(then.size > 400 && now.size > 400, `both trees listed their catalog (${then.size} base, ${now.size} head)`);
@@ -267,7 +235,7 @@ else if (!ref) {
       if (l.length) losses.push(`${key}: ${l.join("; ")}`);
     }
     ok(losses.length === 0, `no route's 402 listing lost description or sample output against the base (${then.size} compared)${losses.length ? `:\n  ${losses.join("\n  ")}` : ""}`);
-  } finally { rmSync(baseDir, { recursive: true, force: true }); }
+  });
 }
 
 console.log(`\ntest-bazaar-listing-parity: ${pass} passed, ${fail} failed`);

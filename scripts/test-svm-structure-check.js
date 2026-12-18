@@ -193,6 +193,32 @@ for (const [want, name, ixs, opt] of bad) {
   ok(after.disagreed === total + 1 && after.windowHours === 24, "window: the operator keeps the process total and the window's length");
 }
 
+{ // The counts outlive the process: a restart reads them back, and adds to them.
+  const S = await import("../src/svm-structure-check.js");
+  S.__restartSvmStructureForTest();
+  let t = Date.now() + 400 * SVM_DISAGREE_WINDOW_MS; // days nothing above counted in
+  const hook = () => { const s = { before: [], after: [], onBeforeVerify: (f) => s.before.push(f), onAfterVerify: (f) => s.after.push(f) }; S.registerSvmStructureCheck(s, { mode: "observe", log: { warn() {} }, now: () => t }); return s; };
+  const bad = { payload: { transaction: await wire([limit, price, memo]) } };
+  const s1 = hook();
+  for (let i = 0; i < 3; i++) await s1.before[0]({ paymentPayload: { payload: {} }, requirements: accept });
+  await s1.before[0]({ paymentPayload: bad, requirements: accept });
+  await s1.after[0]({ paymentPayload: bad, requirements: accept, result: { isValid: true } });
+  ok((await S.flushSvmStructureCounts({ now: t })).flushed === true, "kept: the counts are written");
+  S.__restartSvmStructureForTest();
+  const s2 = hook();
+  await S.loadSvmStructureCounts();
+  const k = S.svmStructureStatus({ now: t });
+  ok(k.read === 0 && k.kept.stored && k.kept.read === 4 && k.kept.named.no_transfer === 1 && k.kept.disagreed === 1, `kept: a restarted process starts at 0 and still knows the total (${JSON.stringify(k.kept)})`);
+  ok(S.svmStructureWord({ now: t }).alert === "disagreed", "kept: a disagreement before the restart still holds the alert inside its window");
+  t += 86_400_000 + 1000;
+  await s2.before[0]({ paymentPayload: { payload: {} }, requirements: accept });
+  ok(S.svmStructureStatus({ now: t }).kept.read === 5 && S.svmStructureWord({ now: t }).alert === "ok", "kept: the next day's payments add to it, and the alert ends with its window");
+  await S.flushSvmStructureCounts({ now: t });
+  await S.flushSvmStructureCounts({ now: t });
+  ok(Object.keys(S.svmStructureStatus({ now: t }).kept.days).length === 2 && S.svmStructureStatus({ now: t }).kept.read === 5, "kept: written once, whatever the number of flushes");
+  S.__restartSvmStructureForTest();
+}
+
 // ---- 3. a paid server ----
 const HASH = { method: "POST", path: "/api/hash", body: { text: "structure" } };
 for (const mode of ["", "observe", "refuse"]) {

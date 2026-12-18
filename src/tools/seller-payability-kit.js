@@ -45,10 +45,11 @@
 //     the buyer's own authorization and turn a slow seller into a free check.
 // The target must also pass the SSRF guard and answer a real 402. The seller's
 // response body is third-party text, so it is truncated and marked untrusted.
+import { capByCeiling } from "../run-ceiling.js";
 import { limiterKey } from "../rate-limit.js";
 import { RELAY_HEADER } from "../own-origin-only.js";
 import { markUntrusted } from "./provenance.js";
-import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
+import { evmCredentialBudgetMs, sellerSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
 import { maySpend as realMaySpend, noteSpend as realNoteSpend, adjustSpend as realAdjustSpend, reserveSpend as realReserveSpend, composeReserve, spendRefusalFields } from "../external-spend-guard.js";
 import { usdcDomainVerdict, usdcDomainMismatchDetail } from "../evm-usdc-domain.js";
 import { payerFromRequest } from "../payer.js";
@@ -284,7 +285,7 @@ export function buildSellerPayabilityTool({
         headers: { Accept: "application/json", [RELAY_HEADER]: "1", ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
         ...(method === "POST" ? { body: JSON.stringify(body ?? {}) } : {}),
         redirect: "manual",
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        signal: AbortSignal.timeout(capByCeiling(PROBE_TIMEOUT_MS)),
       });
       const text = await readTextCapped(res, BARE_BODY_MAX_BYTES).catch(() => "");
       bare = { status: res.status, contentType: (res.headers.get("content-type") || "").slice(0, 80) || null, error: null };
@@ -315,7 +316,7 @@ export function buildSellerPayabilityTool({
       // The seller is paid only while the buyer's authorization can still
       // settle after it answers; otherwise nothing is signed and nothing is
       // charged (504), and the day's booking is given back.
-      const settleableMs = evmCredentialSettleableMs(req, { nowMs: now() });
+      const settleableMs = sellerSettleableMs(req, { nowMs: now() });
       if (settleableMs != null && settleableMs < EVM_SELLER_ALLOWANCE_MS) {
         adjustSpend(spendHandle, 0);
         throw bad(`Too little of your payment authorization's life is left to pay the seller and still settle this check (EVM credentials expire at their validBefore, and must still be valid 6 s after the check ends). Nothing was spent.${notChargedOn(req)} Retry with a fresh authorization: a stock client signs 300 s ahead.`, 504);

@@ -294,9 +294,9 @@ const stub = (status = 200, payload = null) => async (url, init) => {
   const rejects = (input) => { try { validateJudgeLongRequest(input); return null; } catch (e) { return e.statusCode; } };
   ok(rejects(body("z".repeat(LONG_LIMITS.stateChars + 1))) === 400, `a state past ${LONG_LIMITS.stateChars} characters is a 400`);
   ok(rejects(body("字".repeat(400_000))) === 400, `a body past ${LONG_LIMITS.bodyBytes} bytes is a 400 (the byte bound, read on the body sent)`);
-  ok(rejects({ ...body("x"), model: "jev-preview" }) === 400 && rejects({ ...body("x"), model: "gpt-6-luna" }) === 400 && rejects({ ...body("x"), model: "jev-latest" }) === null, "only jev-latest is offered");
+  ok(rejects({ ...body("x"), model: "jev-preview" }) === 400 && rejects({ ...body("x"), model: "gpt-6-luna" }) === 400 && ["jev-latest", "jev-1.16.0", "jev-1.14.0"].every((model) => rejects({ ...body("x"), model }) === null), "jev-latest and the Jev versions a buyer may name are offered, no other model");
   ok(LONG_LIMITS.questions === LIMITS.questions && LONG_LIMITS.instructionChars === LIMITS.instructionChars, "the question bounds are the judge's");
-  ok(tool.discovery.inputSchema.properties.state.maxLength === LONG_LIMITS.stateChars && tool.discovery.inputSchema.properties.model.enum.join() === "jev-latest", "the input schema states the route's own bounds");
+  ok(tool.discovery.inputSchema.properties.state.maxLength === LONG_LIMITS.stateChars && tool.discovery.inputSchema.properties.model.enum.join() === "jev-latest,jev-1.16.0,jev-1.14.0", "the input schema states the route's own bounds");
   ok(/Model-backed, not deterministic\./.test(tool.description) && !/\$\d/.test(tool.description), "the description says it is model-backed and types no price");
 }
 

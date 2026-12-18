@@ -17,6 +17,8 @@
 // Covered by scripts/test-chain-kit.js (offline validation tests, no key needed).
 
 import { ssrfDispatcher } from "./fetch-guard.js";
+import { readJsonCapped, RPC_BODY_MAX_BYTES, RPC_SCAN_MAX_BYTES, rpcAnswerCap } from "../capped-body.js";
+export { RPC_BODY_MAX_BYTES };
 import { sourceField, sourceFieldMissing } from "./source-field.js";
 import { relaysStrangersText, shownLink } from "./provenance.js";
 import { redactSecrets } from "./redact.js";
@@ -98,7 +100,7 @@ async function alchemyFetch(url, opts = {}, step = "data") {
     const err = bad(`Chain upstream error (HTTP ${res.status})`, 502);
     throw isSourceFailureStatus(res.status) ? markSourceOutage(err) : err;
   }
-  try { return await bodyUnderDeadline(res.json(), ctx); }
+  try { return await bodyUnderDeadline(readJsonCapped(res, RPC_SCAN_MAX_BYTES), ctx); }
   catch (err) { if (err?.statusCode) throw markIfSourceOutage(err); throw bad("Chain upstream returned non-JSON", 502); }
 }
 
@@ -267,7 +269,7 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
     if (attempt > 0 && keyedOnly && lastErr && !budgetSpent()) await new Promise((r) => setTimeout(r, SINGLE_LANE_RETRY_PAUSE_MS));
     for (const url of urls) {
       if (tried++ && budgetSpent()) break walk;
-      let res, text;
+      let res, data, notJson = false;
       const ctx = { label: "Chain RPC", step: method, timeoutMs: EVM_RPC_TIMEOUT_MS, tag: "[chain]" };
       if (sendHooks && typeof sendHooks.before === "function") sendHooks.before(url);
       try {
@@ -277,16 +279,26 @@ export async function publicJsonRpc(network, method, params, { urls: onlyUrls = 
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
           dispatcher: ssrfDispatcher,
         }, ctx);
-        text = await bodyUnderDeadline(res.text(), ctx);
+        // Read as a stream that stops at the cap, and long ones in turn: the
+        // nodes' answers never fill memory, whatever they send.
+        data = await bodyUnderDeadline(readJsonCapped(res, rpcAnswerCap(method)), ctx);
       } catch (e) {
-        if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
-        lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
+        if (e?.tooLarge) {
+          lastErr = e;
+          // Every node holds the same logs, so no other one's answer is shorter.
+          if (method === "eth_getLogs") throw Object.assign(bad(`RPC upstream unavailable for ${network.name} (${e.message})`, 502), { tooLarge: true });
+          continue;
+        }
+        if (e instanceof SyntaxError) notJson = true;
+        else {
+          if (sendHooks && typeof sendHooks.unsent === "function") sendHooks.unsent(url, e);
+          lastErr = markIfSourceOutage(e); continue; // deadline / transport -> next endpoint
+        }
       }
       // A lane's own failure (its 5xx or 429) is marked sourceOutage
       // (src/source-outage.js); the walk's answer keeps the mark of its last.
       const laneFailed = (err) => (isSourceFailureStatus(res.status) ? markSourceOutage(err) : err);
-      let data;
-      try { data = JSON.parse(text); } catch { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
+      if (notJson) { lastErr = laneFailed(new Error(`non-JSON from upstream (HTTP ${res.status})`)); continue; }
       if (data.error) {
         const msg = redactSecrets(String(data.error.message || "unknown node error")).slice(0, 300);
         // A JSON-RPC error is normally an ANSWER (a revert, a bad param) and is
@@ -394,6 +406,121 @@ function takeTokenId(raw) {
   if (/^\d+$/.test(s)) return BigInt(s);
   throw bad(`"tokenId" must be a decimal or 0x hex token id`);
 }
+/** The input checks of event-logs, run before payment and before any source is read. */
+function readEventLogsInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickRelayNetwork(i.network, "event-logs");
+  let topic0 = null;
+  if (i.topic0 !== undefined && i.topic0 !== null && i.topic0 !== "") {
+    if (typeof i.topic0 !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(i.topic0.trim())) {
+      throw bad(`"topic0" must be a 32-byte 0x hex event signature hash`);
+    }
+    topic0 = i.topic0.trim().toLowerCase();
+  }
+  return { address, network, topic0 };
+}
+/** The input checks of contract-code, run before payment and before any source is read. */
+function readContractCodeInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickNetwork(i.network);
+  return { address, network };
+}
+/** The input checks of erc721-owner, run before payment and before any source is read. */
+function readErc721OwnerInput(i) {
+  const contract = takeAddress(i.contract, "contract");
+  const tokenId = takeTokenId(i.tokenId);
+  const network = pickNetwork(i.network);
+  return { contract, tokenId, network };
+}
+/** The input checks of block-info, run before payment and before any source is read. */
+function readBlockInfoInput(i) {
+  const network = pickNetwork(i.network);
+  return { network, tag: takeBlockTag(i.block) };
+}
+/** The input checks of chain-info, run before payment and before any source is read. */
+function readChainInfoInput(i) {
+  const network = pickNetwork(i.network);
+  return { network };
+}
+/** The input checks of block-number, run before payment and before any source is read. */
+function readBlockNumberInput(i) {
+  const network = pickNetwork(i.network);
+  return { network };
+}
+/** The input checks of evm-rpc, run before payment and before any source is read. */
+function readEvmRpcInput(i) {
+  const network = pickRelayNetwork(i.network, "evm-rpc");
+  const rawMethod = typeof i.method === "string" ? i.method.trim() : "";
+  const method = EVM_RPC_METHOD_BY_LOWER.get(rawMethod.toLowerCase());
+  if (!method) {
+    throw bad(
+      `${rawMethod ? `Method "${rawMethod}" is not allowed - read-only whitelist only` : `"method" is required`}. Allowed: ${EVM_RPC_METHODS.join(", ")}`
+    );
+  }
+  let params = i.params === undefined || i.params === null ? [] : i.params;
+  if (!Array.isArray(params)) throw bad(`"params" must be an array (JSON-RPC positional parameters)`);
+  if (params.length > EVM_RPC_MAX_PARAMS) throw bad(`"params" is capped at ${EVM_RPC_MAX_PARAMS} entries (got ${params.length})`);
+  let serialized;
+  try { serialized = JSON.stringify(params); } catch { serialized = undefined; }
+  if (typeof serialized !== "string" || Buffer.byteLength(serialized, "utf8") > EVM_RPC_MAX_PARAMS_BYTES) {
+    throw bad(`"params" must be JSON-serializable and ≤${EVM_RPC_MAX_PARAMS_BYTES} bytes serialized`);
+  }
+  return { network, method, params };
+}
+/** The input checks of eth-call, run before payment and before any source is read. */
+function readEthCallInput(i) {
+  const method = typeof i.method === "string" ? i.method.trim() : "";
+  if (!method) throw bad(`"method" is required`);
+  if (!RPC_METHOD_WHITELIST.has(method)) {
+    throw bad(`Method "${method}" is not in the read-only whitelist. Allowed: ${[...RPC_METHOD_WHITELIST].join(", ")}`);
+  }
+  const params = Array.isArray(i.params) ? i.params : [];
+  const network = pickRelayNetwork(i.network, "eth-call");
+  return { method, params, network };
+}
+/** The input checks of gas-snapshot, run before payment and before any source is read. */
+function readGasSnapshotInput(i) {
+  const network = pickNetwork(i.network);
+  return { network };
+}
+/** The input checks of nft-metadata, run before payment and before any source is read. */
+function readNftMetadataInput(i) {
+  const contract = takeAddress(i.contract, "contract");
+  const tokenId = typeof i.tokenId === "string" ? i.tokenId.trim() : "";
+  if (!tokenId) throw bad(`"tokenId" is required (decimal or hex string)`);
+  const network = pickNetwork(i.network);
+  return { contract, tokenId, network };
+}
+/** The input checks of nft-holdings, run before payment and before any source is read. */
+function readNftHoldingsInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickNetwork(i.network);
+  return { address, network };
+}
+/** The input checks of wallet-transactions, run before payment and before any source is read. */
+function readWalletTransactionsInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickNetwork(i.network);
+  return { address, network };
+}
+/** The input checks of token-price, run before payment and before any source is read. */
+function readTokenPriceInput(i) {
+  const contract = takeAddress(i.contract, "contract");
+  const network = pickNetwork(i.network);
+  return { contract, network };
+}
+/** The input checks of token-metadata, run before payment and before any source is read. */
+function readTokenMetadataInput(i) {
+  const contract = takeAddress(i.contract, "contract");
+  const network = pickNetwork(i.network);
+  return { contract, network };
+}
+/** The input checks of wallet-balance, run before payment and before any source is read. */
+function readWalletBalanceInput(i) {
+  const address = takeAddress(i.address);
+  const network = pickNetwork(i.network);
+  return { address, network };
+}
 
 export const CHAIN_TOOLS = [
   // ===========================================================================
@@ -406,7 +533,7 @@ export const CHAIN_TOOLS = [
     category: "crypto",
     price: "$0.002",
     description:
-      "Look up the native coin balance (ETH/MATIC) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract: ready to display in a UI or feed into a portfolio tool.",
+      "Look up the native coin balance (ETH or POL) plus every ERC-20 holding for a wallet address on Ethereum, Base, Polygon, Arbitrum One, or OP Mainnet. Returns clean decimal balances (already scaled by token decimals) plus symbol and contract: ready to display in a UI or feed into a portfolio tool.",
     tags: ["crypto", "wallet", "balance", "erc20", "evm", "base", "ethereum", "token", "balances"],
     discovery: {
       bodyType: "json",
@@ -429,14 +556,14 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readWalletBalanceInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickNetwork(i.network);
+      const { address, network } = readWalletBalanceInput(i);
       // Native via eth_getBalance.
       const rawHex = await jsonRpc(network, "eth_getBalance", [address, "latest"]);
       if (typeof rawHex !== "string") throw sourceFieldMissing("The chain node (eth_getBalance)", "balance");
       const rawNative = hexToDecString(rawHex);
-      const nativeSymbol = network.name === "polygon" ? "MATIC" : "ETH";
+      const nativeSymbol = network.name === "polygon" ? "POL" : "ETH";
       const native = { symbol: nativeSymbol, balance: formatUnits(rawNative, 18), raw: rawNative };
       // ERC-20 portfolio via Data API.
       const portfolio = await dataApi("assets/tokens/by-address", {
@@ -491,9 +618,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readTokenMetadataInput,
     handler: async (i) => {
-      const contract = takeAddress(i.contract, "contract");
-      const network = pickNetwork(i.network);
+      const { contract, network } = readTokenMetadataInput(i);
       const meta = await jsonRpc(network, "alchemy_getTokenMetadata", [contract]);
       return {
         contract,
@@ -536,9 +663,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readTokenPriceInput,
     handler: async (i) => {
-      const contract = takeAddress(i.contract, "contract");
-      const network = pickNetwork(i.network);
+      const { contract, network } = readTokenPriceInput(i);
       const r = await pricesApi("tokens/by-address", {
         addresses: [{ network: network.pricesId, address: contract }],
       });
@@ -591,9 +718,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readWalletTransactionsInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickNetwork(i.network);
+      const { address, network } = readWalletTransactionsInput(i);
       const limit = Math.min(Math.max(parseInt(i.limit, 10) || 25, 1), 100);
       const fromBlock = typeof i.fromBlock === "string" && HEX_RE.test(i.fromBlock) ? i.fromBlock : "0x0";
       const categories = ["external", "erc20", "erc721", "erc1155"];
@@ -653,9 +780,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readNftHoldingsInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickNetwork(i.network);
+      const { address, network } = readNftHoldingsInput(i);
       const params = { owner: address, withMetadata: "true", pageSize: "100" };
       if (typeof i.pageKey === "string" && i.pageKey) params.pageKey = i.pageKey;
       const data = await nftApi(network, "getNFTsForOwner", params);
@@ -715,11 +842,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readNftMetadataInput,
     handler: async (i) => {
-      const contract = takeAddress(i.contract, "contract");
-      const tokenId = typeof i.tokenId === "string" ? i.tokenId.trim() : "";
-      if (!tokenId) throw bad(`"tokenId" is required (decimal or hex string)`);
-      const network = pickNetwork(i.network);
+      const { contract, tokenId, network } = readNftMetadataInput(i);
       const data = await nftApi(network, "getNFTMetadata", { contractAddress: contract, tokenId });
       sourceField(data, "contract", "object", "The NFT source");
       return {
@@ -770,8 +895,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readGasSnapshotInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
+      const { network } = readGasSnapshotInput(i);
       const history = await jsonRpc(network, "eth_feeHistory", ["0x4", "latest", [25, 50, 90]]);
       const baseHexArr = sourceField(history, "baseFeePerGas", "list", "The fee history source");
       if (!baseHexArr.length) throw sourceFieldMissing("The fee history source", "base fees");
@@ -831,14 +957,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readEthCallInput,
     handler: async (i) => {
-      const method = typeof i.method === "string" ? i.method.trim() : "";
-      if (!method) throw bad(`"method" is required`);
-      if (!RPC_METHOD_WHITELIST.has(method)) {
-        throw bad(`Method "${method}" is not in the read-only whitelist. Allowed: ${[...RPC_METHOD_WHITELIST].join(", ")}`);
-      }
-      const params = Array.isArray(i.params) ? i.params : [];
-      const network = pickRelayNetwork(i.network, "eth-call");
+      const { method, params, network } = readEthCallInput(i);
       // eth_getLogs reads event-logs' lanes: mainnet.base.org refuses it.
       const urls = rawRelayLanes(method);
       let result;
@@ -894,23 +1015,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readEvmRpcInput,
     handler: async (i) => {
-      const network = pickRelayNetwork(i.network, "evm-rpc");
-      const rawMethod = typeof i.method === "string" ? i.method.trim() : "";
-      const method = EVM_RPC_METHOD_BY_LOWER.get(rawMethod.toLowerCase());
-      if (!method) {
-        throw bad(
-          `${rawMethod ? `Method "${rawMethod}" is not allowed - read-only whitelist only` : `"method" is required`}. Allowed: ${EVM_RPC_METHODS.join(", ")}`
-        );
-      }
-      let params = i.params === undefined || i.params === null ? [] : i.params;
-      if (!Array.isArray(params)) throw bad(`"params" must be an array (JSON-RPC positional parameters)`);
-      if (params.length > EVM_RPC_MAX_PARAMS) throw bad(`"params" is capped at ${EVM_RPC_MAX_PARAMS} entries (got ${params.length})`);
-      let serialized;
-      try { serialized = JSON.stringify(params); } catch { serialized = undefined; }
-      if (typeof serialized !== "string" || Buffer.byteLength(serialized, "utf8") > EVM_RPC_MAX_PARAMS_BYTES) {
-        throw bad(`"params" must be JSON-serializable and ≤${EVM_RPC_MAX_PARAMS_BYTES} bytes serialized`);
-      }
+      let { network, method, params } = readEvmRpcInput(i);
       if (method === "eth_call" && params.length === 1) params = [...params, "latest"];
       const result = await publicJsonRpc(network, method, params, { urls: BASE_RELAY_RPCS });
       const resultJson = JSON.stringify(result);
@@ -953,8 +1060,9 @@ export const CHAIN_TOOLS = [
       },
       output: { example: { network: "base", blockNumber: 27000000, hex: "0x19bfcc0" } },
     },
+    validateInput: readBlockNumberInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
+      const { network } = readBlockNumberInput(i);
       const hex = await publicJsonRpc(network, "eth_blockNumber", []);
       return { network: network.name, blockNumber: Number(BigInt(hex)), hex };
     },
@@ -980,8 +1088,9 @@ export const CHAIN_TOOLS = [
       },
       output: { example: { network: "base", chainId: 8453, latestBlock: 27000000, gasPriceWei: "5000000", gasPriceGwei: "0.005" } },
     },
+    validateInput: readChainInfoInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
+      const { network } = readChainInfoInput(i);
       const [chainIdHex, blockHex, gasHex] = await Promise.all([
         publicJsonRpc(network, "eth_chainId", []),
         publicJsonRpc(network, "eth_blockNumber", []),
@@ -1026,9 +1135,10 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readBlockInfoInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      const block = await publicJsonRpc(network, "eth_getBlockByNumber", [takeBlockTag(i.block), false]);
+      const { network, tag } = readBlockInfoInput(i);
+      const block = await publicJsonRpc(network, "eth_getBlockByNumber", [tag, false]);
       if (!block) throw bad("Block not found - it may not exist yet on this chain", 404);
       const ts = Number(BigInt(block.timestamp));
       return {
@@ -1073,10 +1183,9 @@ export const CHAIN_TOOLS = [
       },
       output: { example: { network: "ethereum", contract: "0x57f1…", tokenId: "0xaf2c…", owner: "0x…" } },
     },
+    validateInput: readErc721OwnerInput,
     handler: async (i) => {
-      const contract = takeAddress(i.contract, "contract");
-      const tokenId = takeTokenId(i.tokenId);
-      const network = pickNetwork(i.network);
+      const { contract, tokenId, network } = readErc721OwnerInput(i);
       const data = "0x6352211e" + tokenId.toString(16).padStart(64, "0");
       let hex;
       try {
@@ -1118,9 +1227,9 @@ export const CHAIN_TOOLS = [
       },
       output: { example: { network: "base", address: "0x8335…", isContract: true, bytecodeBytes: 2148, keccak256: "0x…" } },
     },
+    validateInput: readContractCodeInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickNetwork(i.network);
+      const { address, network } = readContractCodeInput(i);
       const code = await publicJsonRpc(network, "eth_getCode", [address, "latest"]);
       const hexBody = typeof code === "string" && code.startsWith("0x") ? code.slice(2) : "";
       const isContract = hexBody.length > 0;
@@ -1170,16 +1279,9 @@ export const CHAIN_TOOLS = [
         },
       },
     },
+    validateInput: readEventLogsInput,
     handler: async (i) => {
-      const address = takeAddress(i.address);
-      const network = pickRelayNetwork(i.network, "event-logs");
-      let topic0 = null;
-      if (i.topic0 !== undefined && i.topic0 !== null && i.topic0 !== "") {
-        if (typeof i.topic0 !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(i.topic0.trim())) {
-          throw bad(`"topic0" must be a 32-byte 0x hex event signature hash`);
-        }
-        topic0 = i.topic0.trim().toLowerCase();
-      }
+      const { address, network, topic0 } = readEventLogsInput(i);
       const latestHex = await publicJsonRpc(network, "eth_blockNumber", [], { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED });
       const latest = Number(BigInt(latestHex));
       const toBlock = i.toBlock === undefined || i.toBlock === "latest" ? latest : takeBlockNumber(i.toBlock, "toBlock");
@@ -1189,21 +1291,31 @@ export const CHAIN_TOOLS = [
       if (toBlock - fromBlock + 1 > EVENT_LOGS_MAX_SPAN) {
         throw bad(`Block range is capped at ${EVENT_LOGS_MAX_SPAN} blocks per call (got ${toBlock - fromBlock + 1}) - page with fromBlock/toBlock`);
       }
-      const fetchRange = (from) =>
+      const fetchRange = (from, to = toBlock) =>
         publicJsonRpc(network, "eth_getLogs", [{
           address,
           fromBlock: "0x" + from.toString(16),
-          toBlock: "0x" + toBlock.toString(16),
+          toBlock: "0x" + to.toString(16),
           ...(topic0 ? { topics: [topic0] } : {}),
         }], { urls: EVENT_LOGS_RPCS, keyed: EVENT_LOGS_KEYED });
       let raw;
       try {
         raw = await fetchRange(fromBlock);
       } catch (e) {
-        if (pinnedFrom || !EVENT_LOGS_SIZE_ERR.test(String(e?.message ?? ""))) throw e;
+        if (pinnedFrom && e?.tooLarge) {
+          // A pinned range whose logs pass one read's cap: its first logs are the
+          // ones returned, so read it from the front, halved, until they are held.
+          raw = [];
+          let size = Math.ceil((toBlock - fromBlock + 1) / 2);
+          for (let from = fromBlock; from <= toBlock && raw.length <= EVENT_LOGS_MAX_RETURNED;) {
+            const to = Math.min(toBlock, from + size - 1);
+            try { for (const l of await fetchRange(from, to) || []) raw.push(l); from = to + 1; }
+            catch (e2) { if (!e2?.tooLarge || size <= 1) throw e2; size = Math.ceil(size / 2); }
+          }
+        } else if (pinnedFrom || !EVENT_LOGS_SIZE_ERR.test(String(e?.message ?? ""))) throw e;
         // Default range too busy for the node - narrow toward toBlock until it fits.
         let span = toBlock - fromBlock + 1;
-        for (;;) {
+        while (raw === undefined) {
           span = Math.floor(span / 2);
           if (span < 1) throw e;
           fromBlock = Math.max(0, toBlock - span + 1);

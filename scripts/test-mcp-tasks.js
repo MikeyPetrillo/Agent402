@@ -771,14 +771,14 @@ ok(ct.resultType === "task" && ct.result === undefined, "CreateTaskResult carrie
       const held0 = jobReadBudget.view().heldBytes;
       const c = await get2();
       const cj = await c.json();
-      ok(c.status === 200 && cj.result?.status === "completed" && heldAtLoad === held0 && opened.at(-1)?.n >= 2 * 1024 * 1024, `control: a tasks/get whose size read said working loads with no hold, then holds the result's size before it answers (${opened.at(-1)?.n} bytes)`);
+      ok(c.status === 200 && cj.result?.status === "completed" && heldAtLoad >= held0 + 2 * 1024 * 1024 && opened.at(-1)?.n >= 2 * 1024 * 1024, `a tasks/get whose size read said working, and whose task has finished since, holds the result's size before it reads the record (${opened.at(-1)?.n} bytes)`);
       const keys = opened.at(-1)?.keys || [];
       const hog2 = jobReadBudget.take(100_000 * 1024 * 1024);
       const loads0 = raceLoads;
       const b1 = await get2();
       const bj1 = await b1.json();
       hog2?.();
-      ok(b1.status === 503 && b1.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj1.error?.code === -32000 && !bj1.result && raceLoads === loads0 + 1, "with the budget spent, that tasks/get is refused once the record is read: 503 with Retry-After, no result sent");
+      ok(b1.status === 503 && b1.headers.get("retry-after") === String(JOB_READ_BUSY_RETRY_SECONDS) && bj1.error?.code === -32000 && !bj1.result && raceLoads === loads0, "with the budget spent, that tasks/get is refused before the record is read: 503 with Retry-After, no result sent");
       const share = jobReadBudget.view().shareBytes;
       const mine = jobReadBudget.open("task:mine", keys, share - 1024 * 1024);
       const busyShare0 = jobReadBudget.view().busyShare;
@@ -905,6 +905,23 @@ rmSync(TMP, { recursive: true, force: true });
   ok(e && st.records() === 4 && st.get(made.taskId) === null && st.get(other.taskId)?.status === "completed" && st.get(c.taskId) && st.get(d.taskId), "past the record bound the oldest failed record gives way, never a finished answer or a running one");
   st.fail(c.taskId, { httpStatus: 504 }); st.cancel(d.taskId);
   ok(st.create({ slug: "f" }) === null && st.get(c.taskId)?.status === "failed" && st.get(d.taskId)?.status === "cancelled", "a store of records that may not go refuses another");
+  // A full store of calls that cost nothing never refuses the next caller:
+  // the connector's own refusal shape (its status in the JSON-RPC data), a
+  // run that ended saying nothing was charged, and a tool's uncharged error.
+  for (const [what, end] of [
+    ["a connector task's refused payment", (s, id) => s.fail(id, { code: -32043, message: "x", data: { httpStatus: 402, challenges: [] } }, "Payment was required for this call; no payment was claimed.")],
+    ["a failed job that says nothing was charged", (s, id) => s.fail(id, { httpStatus: 422, body: {} }, "The call ended with HTTP 422. Nothing was charged.")],
+    ["a task whose tool refused its input uncharged", (s, id) => s.complete(id, { isError: true, content: [{ type: "text", text: "Agent402 (x) HTTP 400 - not charged: bad input" }] })],
+  ]) {
+    const d1 = join(TMP, `full-${what.length}`), full = createTaskStore({ dir: d1, now: () => t, limits: { maxRecords: 3 } });
+    const kept = full.create({ slug: "k" });
+    full.complete(kept.taskId, { content: [] });
+    const ids = [full.create({ slug: "x" }), full.create({ slug: "x" })].map((r) => r.taskId);
+    for (const id of ids) end(full, id);
+    const next = full.create({ slug: "y" });
+    ok(next && full.records() === 3 && full.get(ids[0]) === null && full.get(ids[1]) && full.get(kept.taskId)?.status === "completed", `a store full of ${what} gives up the oldest of them, never an answer`);
+    full.close();
+  }
   t += st.TTL_MS + 1000;
   ok(st.pruneExpired() === 4 && st.records() === 0 && readdirSync(dir).length === 0, `expired records are removed with no restart (${readdirSync(dir).length} files left)`);
   ok(st.create({ slug: "g" }) !== null, "and a new one is taken");

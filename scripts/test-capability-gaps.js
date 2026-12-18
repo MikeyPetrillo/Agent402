@@ -133,7 +133,8 @@ cache.clear();
 // tool's own text, so nothing else in find would mark them.
 for (const q of ["ip address location", "country of an ip", "ip to city", "where is 8.8.8.8"]) {
   const r = findTools(catalog, q, { k: 3 });
-  ok(r.results.length > 0 && r.capabilityGap === "ip-geolocation" && r.capabilityGapCovered === false && r.rarestTermCovered === false, `find: "${q}" is a miss on the gap alone (rarest "${r.rarestTerm}", covered ${r.rarestTermCovered})`);
+  // A tool about something else is not offered at all, so there may be no row.
+  ok(r.capabilityGap === "ip-geolocation" && r.capabilityGapCovered === false && r.rarestTermCovered === false, `find: "${q}" is a miss on the gap alone (rarest "${r.rarestTerm}", covered ${r.rarestTermCovered})`);
 }
 for (const q of GAP_QUERIES) {
   const r = findTools(catalog, q, { k: 3 });
@@ -198,7 +199,7 @@ const POSITIVE = [
   "ip to timezone", "ip timezone lookup", "time zone of 1.1.1.1",
 ];
 const NEGATIVE = [
-  "weather for my location", "place lookup", "ip address validation", "is this ip private", "geolocation of a photo exif", "locate a store near an address",
+  "weather for my location", "place lookup", "ip address validation", "is this ip private", "geolocation of a photo exif",
   "where is the ip for example.com", "where is the ip address of example.com", "what is my ip", "what's my ip address", "reverse dns for an ip",
   "ip location header parsing in nginx config", "IP law firm office locations", "ip camera locations in a warehouse", "locate the ip whitelist setting",
   "location of the ipv6 prefix in a cidr", "find the location header in an http response from 10.0.0.1", "geocode an address", "asn for an ip",
@@ -347,7 +348,7 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
   for (const q of COIN_POSITIVE) {
     const f = findTools(coinCatalog, q, { k: 3 }), r = croute(q);
     const x = await runOwn(q);
-    ok(capabilityGap(q)?.id === "coin-price-on-date" && f.results.length > 0 && f.capabilityGap === "coin-price-on-date" && f.capabilityGapCovered === false && f.rarestTermCovered === false
+    ok(capabilityGap(q)?.id === "coin-price-on-date" && f.capabilityGap === "coin-price-on-date" && f.capabilityGapCovered === false && f.rarestTermCovered === false
       && r.results.length > 0 && r.capabilityGap === "coin-price-on-date" && r.weakMatches === true && pickOf(r) === null
       && x.e?.statusCode === 404 && ran.length === 0 && COIN_404.test(x.e.message) && /Nothing was run\. Nothing was charged\./.test(x.e.message),
     `coin positive "${q}": a miss on find, on route, and the uncharged 404 on route-and-execute (find ${f.capabilityGap}/${f.rarestTermCovered}, route ${r.capabilityGap}/${r.weakMatches}, run ${x.e?.statusCode} ${ran.join()})`);
@@ -479,7 +480,7 @@ ok(POSITIVE.length >= 25 && NEGATIVE.length >= 25 && new Set([...POSITIVE, ...NE
   for (const q of STOCK_POSITIVE) {
     const f = findTools(stockCatalog, q, { k: 3 }), r = sroute(q);
     const x = await runOwn(q);
-    ok(capabilityGap(q)?.id === "stock-price-history" && f.results.length > 0 && f.capabilityGap === "stock-price-history" && f.capabilityGapCovered === false && f.rarestTermCovered === false
+    ok(capabilityGap(q)?.id === "stock-price-history" && f.capabilityGap === "stock-price-history" && f.capabilityGapCovered === false && f.rarestTermCovered === false
       && r.results.length > 0 && r.capabilityGap === "stock-price-history" && r.weakMatches === true && pickOf(r) === null && r.results.every((y) => y.weak === true) && /stock price history/.test(r.hint || "")
       && x.e?.statusCode === 404 && ran.length === 0 && STOCK_404.test(x.e.message) && /Nothing was run\. Nothing was charged\./.test(x.e.message),
     `stock positive "${q}": a miss on find, on route, and the uncharged 404 on route-and-execute (find ${f.capabilityGap}/${f.rarestTermCovered}, route ${r.capabilityGap}/${r.weakMatches}, run ${x.e?.statusCode} ${ran.join()})`);
@@ -661,6 +662,14 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
       ["google maps places", "google maps reviews for a restaurant", "google places search", "google business profile reviews", "google reviews of a dentist"],
       ["google search", "place lookup for paris", "geocode a city", "restaurant review sentiment", "map a list of values"],
       { slug: "google-maps-places", name: "Google Maps places" }],
+    ["nearby-places", false,
+      ["places near an address", "restaurants near me", "coffee shops near an address", "find places near me", "nearest pharmacy", "points of interest near a location", "locate a store near an address"],
+      ["weather near my hotel", "place lookup for paris", "geocode a city", "coordinates of a town", "store a value between sessions", "distance between two places"],
+      { slug: "nearby-places", name: "Nearby places" }],
+    ["postal-address", false,
+      ["validate a mailing address", "verify a postal address exists", "shipping address validation", "check a street address"],
+      ["verify an email address", "validate an email address", "is this ip address private", "check a wallet address", "email address validation"],
+      { slug: "postal-address-check", name: "Postal address check" }],
     ["sms", false,
       ["send an sms", "send a text message to a phone number", "send sms otp", "bulk sms", "sms api", "send a text to a phone number", "send text messages to customers"],
       ["sms character count", "sentiment of a text message", "text summary", "send text to the summarizer", "text to speech", "parse sms export"],
@@ -671,7 +680,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
       { slug: "voice-call", name: "Outbound phone call" }],
     ["physical-mail", false,
       ["send a physical letter", "mail a postcard", "send physical mail", "print and mail a letter", "send certified mail", "send postcards to customers"],
-      ["send a letter of credit", "cover letter writing", "letter frequency", "design a postcard", "send email", "email newsletter", "validate a mailing address"],
+      ["send a letter of credit", "cover letter writing", "letter frequency", "design a postcard", "send email", "email newsletter"],
       { slug: "send-postcard", name: "Send postcards" }],
     ["email-finder", true,
       ["find work email of a person", "email finder", "find the email of a person at a company", "work email lookup", "find email address for a domain", "business email finder"],
@@ -695,7 +704,7 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
       { slug: "hotel-search", name: "Hotel prices by city" }],
     ["parcel-status", false,
       ["track a package", "track my parcel", "where is my package", "package tracking", "shipment status", "track my example parcel", "tracking number lookup"],
-      ["npm package check", "track npm package downloads", "pypi package version", "package tracking for npm releases", "python package dependencies", "check a package for vulnerabilities", "mcp package check", "land parcel status", "carrier of a tracking number", "tracking link for a parcel", "validate a mailing address"],
+      ["npm package check", "track npm package downloads", "pypi package version", "package tracking for npm releases", "python package dependencies", "check a package for vulnerabilities", "mcp package check", "land parcel status", "carrier of a tracking number", "tracking link for a parcel"],
       { slug: "track-package", name: "Parcel tracking" }],
   ];
   let i = 0;

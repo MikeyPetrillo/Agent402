@@ -270,7 +270,7 @@ try {
   // Every model-backed tool either names the models it needs, or reaches
   // another company's model by itself (checked below or in its own kit).
   const wired = new Set(wireProviderRegions(listed.map((slug) => ({ slug }))));
-  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "second-opinion", "image-describe", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro",
+  const MOVES = new Set(["answer", "dub", "redact-chat", "summarize", "second-opinion", "image-describe", "pdf-summarize", "loop-gate", "decide", "decide-execute", "v1-rerank", "v1-audio-speech", "v1-images", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "v1-videos-clip-lite", "tts", "tts-hd", "tts-lite", "v1-audio-transcriptions", "v1-audio-transcriptions-pro",
     // video-join: its only model is the voiceover, spoken by the tts-lite handler itself (src/tools/video-join-kit.js VOICE_TIER).
     "video-join"]);
   const loose = listed.filter((s) => !wired.has(s) && !MOVES.has(s) && !/^skill-|-pack$/.test(s));

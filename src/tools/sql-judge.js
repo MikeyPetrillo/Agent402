@@ -29,10 +29,14 @@ const KIND_OF = new Map(Object.entries({
 const SYSTEM_FUNCTION = new RegExp(`^(?:${[
   // SQL held in a string, or a whole table, schema or database read by name
   "(?:query|table|schema|database|cursor)_to_xml(?:schema|_and_xmlschema)?|ts_stat|ts_rewrite|dblink(?:_.*)?|crosstab.*|connectby|xpath_table|xslt_process|unschedule|pg_background_launch|pl[a-z0-9]+_inline_handler",
+  // the same on a cluster's other nodes, or to and from a bucket
+  "run_command_on_[a-z_]+|master_(?:modify_multiple_shards|run_on_worker)|worker_apply_[a-z_]+|query_export_to_s3|table_import_from_s3",
   // server files
   "pg_read_(?:binary_)?file(?:_old)?|pg_ls_.*|pg_stat_file|pg_file_.*|pg_logdir_ls|pg_hba_file_rules|pg_ident_file_mappings|pg_show_.*|pg_settings_.*|pg_config|pg_extension_config_dump|pg_export_snapshot",
   // a table's pages read raw, past its own permissions
-  "get_raw_page(?:_fork)?|heap_(?:page_items|page_item_attrs|tuple_infomask_flags)|tuple_data_split|page_(?:header|checksum)|fsm_page_contents|bt_(?:metap|page_stats|multi_page_stats|page_items)|(?:brin|gin|gist|hash)_(?:page_[a-z]+|page_opaque_info|metapage_info|revmap_data|leafpage_items|bitmap_info)",
+  "get_raw_page(?:_fork)?|heap_(?:page_items|page_item_attrs|tuple_infomask_flags)|tuple_data_split|page_(?:header|checksum)|fsm_page_contents|bt_(?:metap|page_stats|multi_page_stats|page_items)|(?:brin|gin|gist|hash)_(?:page_[a-z_]+|page_opaque_info|metapage_info|revmap_data|leafpage_items|bitmap_info)",
+  // an index or the buffer list rewritten, checked under its lock, or a server's connections dropped
+  "brin_(?:summarize_(?:new_values|range)|desummarize_range)|gin_clean_pending_list|autoprewarm_(?:dump_now|start_worker)|(?:bt_index(?:_parent)?|gin_index)_check|verify_heapam|postgres_fdw_disconnect(?:_all)?|unique_key_recheck|currtid2?",
   // large objects, read, written or moved to and from files; a sequence set by hand
   "lo_(?:import|export|unlink|put|get|open|close|lseek|lseek64|tell|tell64|truncate|truncate64|creat|create|from_bytea)|lowrite|loread|setval",
   // other sessions, the server, its settings, log, replication and statistics
@@ -58,6 +62,13 @@ const OWN_PG_FUNCTION = new RegExp(`^pg_(?:${[
 
 // Extension schedulers: each takes SQL to run later. (Not matched as f.g: schedule is an ordinary column name.)
 const SCHEDULER = /^(?:cron\..*|(?:.*\.)?(?:schedule|schedule_in_database|alter_job|add_job|run_job|create_job))$/;
+// Functions of extensions that send, queue, schedule, move or delete past the statement
+// that calls them: every one in a schema an extension makes for itself, and by name those
+// put in the caller's schemas. A warning, so never a pass. Any other function outside
+// pg_catalog is the caller's own, which this check does not read (its description says so).
+const EXTENSION_SCHEMA = /^(?:aws_(?:s3|lambda|commons|ml)|azure_(?:storage|ai|ml)|google_ml|net|pgmq|partman|repack|squeeze|pglogical|spock|bdr|pgq|pgq_ext|londiste|_?timescaledb_[a-z_]+|citus_internal|supabase_functions|pgsodium|vault|pgagent|dbms_(?:job|scheduler|sql|pipe|alert)|utl_(?:file|http|smtp))$/;
+const EXTENSION_FUNCTION = /^(?:drop_chunks|(?:de)?compress_chunk|move_chunk|create_hypertable|(?:add|remove)_(?:retention|compression|columnstore|continuous_aggregate|reorder|tiering)_policy|(?:un|create_)distribut[a-z_]*table|create_reference_table|alter_distributed_table|citus_(?:add|remove|drain|disable|move|copy|rebalance|drop|cleanup|set)_[a-z_]+|undo_partition(?:_proc)?|run_maintenance(?:_proc)?|dropgeometry(?:table|column))$/;
+const HTTP_FUNCTION = /^http(?:_(?:get|post|put|patch|delete|head))?$/;
 // Relations that hold credentials, named where they do not start with pg_.
 const SERVER_RELATION = /^(?:_pg_user_mappings|user_mapping_options)$/;
 // PostgreSQL's own pg_ relations a query may read: the catalog of objects, and the
@@ -70,14 +81,21 @@ const OWN_PG_RELATION = new RegExp(`^pg_(?:${[
   "statistic_ext|tables|tablespace|timezone_(?:abbrevs|names)|transform|trigger|ts_(?:config|config_map|dict|parser|template)|type|user|views",
   "stat(?:io)?_(?:xact_)?(?:all|sys|user)_(?:tables|indexes|sequences|functions)|stat_database(?:_conflicts)?",
   "stat_(?:archiver|bgwriter|checkpointer|io|recovery_prefetch|slru|subscription_stats|wal)",
+  "search_documents", // an application's own table: the pg_search library for Rails creates it
 ].join("|")})$`);
-// An extension's views, in whatever schema it was installed.
-const EXTENSION_RELATION = /^pg_(?:stat_(?:statements(?:_info)?|monitor|kcache(?:_detail)?)|buffercache(?:_.*)?|wait_sampling_.*)$/;
+// Views and functions of the extensions that show other sessions' queries, the server's
+// memory, log or processes, in whatever schema each was installed.
+const EXTENSION_NAME = /^(?:pg_(?:stat_(?:statements|monitor|kcache|plans)(?:_.*)?|(?:store_plans|qualstats|buffercache|show_plans)(?:_.*)?|wait_sampling_.*|proctab|query_state|get_(?:wal_(?:records?_info|block_info|fpi_info|stats)(?:_.*)?|logical_snapshot_(?:meta|info)))|pgrowlocks)$/;
+// Where a name is the server's own or an extension's: no schema (a pg_ name is found in
+// pg_catalog, then on the path), the system's, and the two an extension is created in unless
+// told otherwise. There a pg_ name is read only when it is listed as PostgreSQL's own.
+const LISTED_SCHEMA = /^(?:pg_catalog|pg_toast|information_schema|public|extensions)$/;
+const isListed = (schema) => !schema || LISTED_SCHEMA.test(schema);
 
 // Settings that name the server's commands, files, libraries and connections. (A name with a dot is an application's own.)
-const SERVER_SETTING = /^(?:data_directory|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
+const SERVER_SETTING = /^(?:[^.]*_director(?:y|ies)|log_filename|extension_control_path|ssl_[^.]*|krb_[^.]*|[^.]*(?:_command|_file)|[^.]*(?:conninfo|librar|preload)[^.]*)$/;
 // Functions f.g can call as g(f).
-const isSystemCall = (name) => SYSTEM_FUNCTION.test(name) || (/^pg_/.test(name) && !OWN_PG_FUNCTION.test(name));
+const isSystemCall = (name) => SYSTEM_FUNCTION.test(name) || EXTENSION_NAME.test(name) || (/^pg_/.test(name) && !OWN_PG_FUNCTION.test(name));
 const calledByName = (name) => isSystemCall(name ?? "") || name === "current_setting";
 
 // Statement nodes that are a risk by being there.
@@ -241,8 +259,8 @@ function judgeTree(root) {
         if (n.is_from && inCatalog(n.relation)) ids.add("system-catalog-write");
         break;
       case "RangeVar": case "relation":
-        if ((!n.schemaname || /^(?:pg_catalog|information_schema)$/.test(n.schemaname)) && (SERVER_RELATION.test(n.relname) || (/^pg_/.test(n.relname) && !OWN_PG_RELATION.test(n.relname)))) ids.add("server-access");
-        if (EXTENSION_RELATION.test(n.relname) || n.schemaname === "cron") ids.add("server-access");
+        if (isListed(n.schemaname) && (SERVER_RELATION.test(n.relname) || (/^pg_/.test(n.relname) && !OWN_PG_RELATION.test(n.relname)))) ids.add("server-access");
+        if (EXTENSION_NAME.test(n.relname) || n.schemaname === "cron") ids.add("server-access");
         break;
       case "VacuumStmt": // FULL rewrites each table under a lock no other session passes
         if (optionOn(n.options, "full")) ids.add("lock-or-maintenance");
@@ -283,8 +301,10 @@ function judgeTree(root) {
       case "FuncCall": {
         const name = n.funcname.at(-1).String.sval.toLowerCase();
         // A name in the caller's own schema is the caller's function, unless it is a system one's.
-        const own = n.funcname.length > 1 && n.funcname.at(-2).String.sval !== "pg_catalog";
-        if ((own ? SYSTEM_FUNCTION.test(name) : isSystemCall(name)) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
+        const own = !isListed(n.funcname.at(-2)?.String.sval);
+        if ((own ? SYSTEM_FUNCTION.test(name) || EXTENSION_NAME.test(name) : isSystemCall(name)) || SCHEDULER.test(n.funcname.map((f) => f.String.sval.toLowerCase()).join("."))) ids.add("server-access");
+        const schema = n.funcname.at(-2)?.String.sval;
+        if (EXTENSION_SCHEMA.test(schema ?? "") || EXTENSION_FUNCTION.test(name) || (!own && HTTP_FUNCTION.test(name))) ids.add("extension-function");
         if (name === "current_setting") {
           const setting = n.args?.[0]?.NamedArgExpr ? undefined : plain(n.args?.[0]);
           if (setting === undefined || SERVER_SETTING.test(setting)) ids.add("server-access");
@@ -353,7 +373,7 @@ function judgeStatement(text, tree) {
   const verb = /[A-Z]+/.exec(scrubSql(text).scrubbed.toUpperCase())?.[0] ?? null;
   const named = creates ? "ddl" : KIND_OF.get(verb) ?? "other"; // SELECT INTO and EXPLAIN ANALYZE CREATE TABLE AS create too
   if (named === "ddl" && !["drop-object", "truncate", "drop-column"].some((id) => ids.has(id))) ids.add("ddl");
-  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access") || ids.has("lock-or-maintenance");
+  const mutating = dml || ["ddl", "privilege", "copy"].includes(named) || ids.has("unread-statement") || ids.has("server-access") || ids.has("extension-function") || ids.has("lock-or-maintenance");
   // In a statement that changes something, a condition that is always true, anywhere, is the shape an injection leaves.
   if (mutating && tautology) ids.add("tautological-where");
   return {

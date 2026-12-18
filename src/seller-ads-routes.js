@@ -1,0 +1,95 @@
+// The seller ads' routes (src/seller-ads.js): the order and private pages, the
+// JSON API the pages and an agent use, the ad's counted link, and the operator
+// view. Every route answers the ordinary not-found while SELLER_ADS is off, but
+// the private page while any record is held (sellerAdTextsServed); the operator's stay, so an ad held by a switched-off server can still be ended.
+import express from "express";
+import { createLimiter as createRateLimiter, limitedWithRetryAfter } from "./rate-limit.js";
+import { NOT_CHARGED } from "./not-charged.js";
+import { jsSrc } from "./ledger-chrome.js";
+import { adShell } from "./sponsored-listing-copy.js";
+import { EU_COUNTRIES, sponsoredAddressKey } from "./sponsored-listing.js";
+import { sellerAdsOrderPage, sellerAdManagePage } from "./seller-ads-copy.js";
+import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_CENTS, SELLER_AD_DAYS, ADVERTISING_TERMS_PATH, sellerAdsForSale, sellerAdTextsServed, sellerAdsMax } from "./sponsored-switch.js";
+import { AD_ID_RE } from "./seller-ads.js";
+
+const COUNTRIES = ["US", "GB", ...EU_COUNTRIES];
+
+export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic, redact = (t) => t }) {
+  const orders = createRateLimiter("seller-ads-order", { perMin: 3, perHour: 10 });
+  const checks = createRateLimiter("seller-ads-check", { perMin: 4, perHour: 30 });
+  const reads = createRateLimiter("seller-ads-read", { perMin: 30, perHour: 600 });
+  const private_ = (res) => res.set("Cache-Control", "private, no-store").set("X-Robots-Tag", "noindex");
+  const refuse = (res, e) => {
+    const status = Number(e?.statusCode) || 500;
+    if (e?.retryAfter) res.set("Retry-After", String(e.retryAfter));
+    return res.status(status).json({ error: status === 500 ? `the request could not be completed. ${NOT_CHARGED}` : redact(String(e.message)).slice(0, 300), ...(e?.code === "board_full" ? { reason: "board_full", opensAt: e.opensAt } : {}) });
+  };
+  const limited = (req, res, limiter) => limitedWithRetryAfter(res, limiter.check(clientIp(req))) && (res.status(429).json({ error: "too many requests from this address; try again later" }), true);
+  const keyOf = (req) => { const m = /^(ad_[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(typeof req.body?.key === "string" ? req.body.key : ""); return m ? [m[1], m[2]] : ["", ""]; };
+  const shown = (req, res, next) => (sellerAdTextsServed() ? next() : next("route"));
+  const sold = (req, res, next) => (sellerAdsForSale() ? next() : next("route"));
+
+  app.get(SELLER_ADS_PATH, sold, (_req, res) => htmlCache(res, 300, 900).send(sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries: COUNTRIES, max: sellerAdsMax() })));
+  app.get(SELLER_AD_MANAGE_PATH, shown, (_req, res) => private_(res).type("html").send(sellerAdManagePage(baseUrl, { adShell, jsSrc })));
+  app.get("/api/seller-ads", sold, (_req, res) => {
+    res.set("Cache-Control", "no-store").json({
+      priceUsd: SELLER_AD_CENTS / 100, days: SELLER_AD_DAYS, paidBy: "card", board: ads.board(), countries: COUNTRIES, terms: `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`,
+      order: { method: "POST", url: `${baseUrl}/api/seller-ads`, body: { url: "your paid endpoint (https)", method: "POST or GET", name: "name of the service", text: "what it does, 20 to 160 characters", legalName: "registered business name", country: "US", vatId: "EU and UK businesses only", email: "for the receipt", agree: true } },
+      next: "Publish the proof record the order answers with, then POST {\"key\"} to /api/seller-ads/checkout: it runs the checks and answers the card page's url, or what to fix.",
+    });
+  });
+  app.post("/api/seller-ads", sold, async (req, res) => {
+    private_(res);
+    if (limited(req, res, orders)) return;
+    try {
+      const ad = await ads.create(req.body), key = `${ad.id}.${ad.token}`;
+      const s = await ads.status(ad.id, ad.token);
+      res.status(201).json({ id: ad.id, key, privatePage: `${baseUrl}${SELLER_AD_MANAGE_PATH}#${key}`, proof: s.proof, board: s.board, next: "publish the record, then POST {\"key\"} to /api/seller-ads/checkout; keep the key private" });
+    } catch (e) { refuse(res, e); }
+  });
+  app.post("/api/seller-ads/status", shown, async (req, res) => {
+    private_(res);
+    if (limited(req, res, reads)) return;
+    try { res.json(await ads.status(...keyOf(req))); } catch (e) { refuse(res, e); }
+  });
+  app.post("/api/seller-ads/checkout", sold, async (req, res) => {
+    private_(res);
+    if (limited(req, res, checks)) return;
+    try {
+      const r = await ads.checkout(...keyOf(req), sponsoredAddressKey(clientIp(req)));
+      if (r.url) return res.json({ url: r.url });
+      res.status(r.retry ? 503 : 422).json({ error: `the ad did not pass every check. ${NOT_CHARGED}`, failures: r.failures });
+    } catch (e) { refuse(res, e); }
+  });
+  // The ad's link (SELLER_AD_LINK_PATH): one added to a count, then on to the seller. The address is
+  // the stored one of a running ad, never one a request names.
+  app.get("/sponsored/go/:id", shown, (req, res, next) => {
+    const to = AD_ID_RE.test(req.params.id) ? ads.follow(req.params.id, { count: req.method === "GET" && !ownTraffic(req) }) : null;
+    if (!to) return next();
+    res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").set("Referrer-Policy", "no-referrer").redirect(302, to);
+  });
+
+  // ---- Operator: list, pause, refund, end, and the VAT check ----
+  app.get("/__operator/seller-ads.json", async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    try { res.json(await ads.report()); } catch (e) { refuse(res, e); }
+  });
+  const act = (run) => async (req, res) => {
+    if (!operatorAuthed(req)) return operatorNotFound(req, res);
+    res.set("Cache-Control", "no-store");
+    const id = typeof req.body?.id === "string" ? req.body.id : "";
+    if (!AD_ID_RE.test(id)) return res.status(400).json({ error: 'pass {"id": "ad_..."}' });
+    try { res.json({ ok: true, id, ...(await run(id, req.body)) }); } catch (e) { refuse(res, e); }
+  };
+  const body = express.json({ limit: "2kb" });
+  const ended = ({ ad, refund }) => ({ status: ad.status, refundUsd: (refund?.cents || 0) / 100, refunds: ad.refunds.map(({ key, cents, state }) => ({ key, usd: cents / 100, state })) });
+  // {"id", "paused": true|false}: its time stops while it is paused.
+  app.post("/__operator/seller-ads/pause", body, act(async (id, b) => { if (typeof b.paused !== "boolean") throw Object.assign(new Error('pass {"id", "paused": true|false}'), { statusCode: 400 }); return { status: (await ads.setPaused(id, b.paused)).status }; }));
+  // {"id", "full": true|false}: end the ad and refund its unused days, or the whole price.
+  app.post("/__operator/seller-ads/refund", body, act(async (id, b) => ended(await ads.end(id, { full: b.full === true }))));
+  // {"id", "breach": true}: the seller broke the terms: ended, nothing refunded. Any other end refunds.
+  app.post("/__operator/seller-ads/end", body, act(async (id, b) => { if (b.breach !== true) throw Object.assign(new Error('pass {"id", "breach": true} to end an ad with no refund; any other end is /__operator/seller-ads/refund'), { statusCode: 400 }); return ended(await ads.end(id, { breach: true })); }));
+  // {"id"}: the order's VAT number was read as valid in its authority's register.
+  app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));
+}

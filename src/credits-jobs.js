@@ -28,7 +28,7 @@ import { ASYNC_JOBS_PER_CLIENT } from "./async-jobs.js";
 import { CREDITS_JOB_LOOPBACK_EXTRA_MS } from "./run-limits.js";
 import { NOT_CHARGED, withoutChargeClaim } from "./not-charged.js";
 import { reserveJobResult, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { jobReadBudget, readHold, jsonBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, resultBytesOf, base64Layout, sendBase64Span, sendBytesSpan, storeHintOf, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { provenCallerKeysOf } from "./dispatch-caller.js";
 import { createHash } from "node:crypto";
 import { newRunKey, salesLedgerChargeOf, ORPHAN_LEDGER_UNLOADED, UNRETAINED } from "./mcp-tasks.js";
@@ -329,11 +329,16 @@ export function createCreditsJobs({ store, loopback, baseUrl, defOf = () => null
     // address (src/dispatch-caller.js provenCallerKeysOf).
     const hold = readHold(readBudget, { id: ID_RE.test(id) ? `credits-job:${id}` : null, who: provenCallerKeysOf(req) });
     try {
-      if (ID_RE.test(id) && !hold.reserve(await storeSizeOf(store(), id), provisionalBytesOf(store()))) return busy(res);
-      let rec;
-      try { rec = await hold.load(() => read(id)); } catch (e) { return e?.loadTimedOut ? busy(res) : unread(res); }
+      let rec = null;
+      try {
+        if (ID_RE.test(id)) {
+          const held = await hold.read({ sizeOf: () => storeSizeOf(store(), id), provisionalBytes: provisionalBytesOf(store()), load: () => read(id), loadState: typeof store().getMeta === "function" ? () => read(id, { meta: true }) : null });
+          if (held.busy) return busy(res);
+          rec = held.value;
+        }
+      } catch (e) { return e?.loadTimedOut ? busy(res) : unread(res); }
       const done = rec && rec !== "expired" && rec.status === "completed";
-      if (!hold.fit(done ? jsonBytesOf(rec.result) : 0, done ? rec : undefined)) return busy(res);
+      if (!hold.fit(done ? resultBytesOf(rec) : 0, done ? rec : undefined)) return busy(res);
       return await fn(rec, hold);
     } finally { hold.release(); }
   }

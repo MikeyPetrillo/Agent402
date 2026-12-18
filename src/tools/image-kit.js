@@ -14,7 +14,7 @@
 // it. The remaining tools here take a URL, so they are wallet-only and stay
 // inline. Shared primitives live in image-ops.js so both sides run one
 // implementation.
-import { safeFetch, DEFAULT_FETCH_MAX_BYTES } from "./fetch-guard.js";
+import { safeFetch, DEFAULT_FETCH_MAX_BYTES, httpUrlOf } from "./fetch-guard.js";
 import { capText } from "./answer-cap.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import {
@@ -25,6 +25,7 @@ import { readInlineImage, isDataUrl, inlineImageSchemaText, decodableImage, snif
 import { heifLayout, heifExifBuffer } from "./image-heif.js";
 import { heicDecodeEnabled, withHeic } from "../heic-switch.js";
 import { currentCallUnpaid } from "../dispatch-caller.js";
+import { relaysStrangersText } from "./provenance.js";
 
 // The content types resize/convert/thumbnail answer with (raw bytes through
 // the route binder's __binary sentinel, chosen by `format`). Declared on each
@@ -89,6 +90,12 @@ async function transformOffThread(op, image, params) {
 // guard, 5MB cap, 15s timeout) OR the same base64 "image" field as the
 // original tools. URL capability = egress, so these slugs are wallet-only.
 export const IMAGE_FETCH_MAX_BYTES = DEFAULT_FETCH_MAX_BYTES;
+/** An image input's checks that read nothing: a URL to fetch is well formed, or an image was sent. */
+function checkImageInput(i) {
+  if (isDataUrl(i.url)) return;
+  if (typeof i.url === "string" && i.url.trim()) httpUrlOf(i.url.trim());
+  else if (typeof i.image !== "string" || !i.image.trim()) throw bad(`Provide "url" (public image URL) or "image" (base64 ${B64_FORMATS})`);
+}
 async function inputBuffer(i, tool, inline = {}) {
   // A data: URL where a URL is expected is an inline image: read, never fetched.
   if (isDataUrl(i.url)) return decodeB64(i.url, { name: "url", tool, ...inline });
@@ -345,6 +352,7 @@ export const IMAGE_TOOLS = [
       },
       output: { example: { format: "jpeg", width: 120, height: 80, bytes: 1654, hasExif: true, exif: { Make: "Agent402", Model: "Fixture Camera", Orientation: 1, DateTime: "2026:10:07 12:00:00", DateTimeOriginal: "2026:10:07 12:00:00" }, gps: { latitude: 51.477222, longitude: -0.0005 } } },
     },
+    validateInput: (i) => { checkImageInput(i); },
     handler: async (i) => {
       const buf = await inputBuffer(i, "image-exif", EXIF_INLINE);
       const heic = sniffImageFormat(buf) === "heic";
@@ -378,6 +386,7 @@ export const IMAGE_TOOLS = [
       },
       output: { example: { width: 120, height: 80, sampled: 6144, colors: [{ hex: "#1f7a8b", rgb: [31, 122, 139], ratio: 0.5938 }, { hex: "#df7a1e", rgb: [223, 122, 30], ratio: 0.2813 }, { hex: "#22223a", rgb: [34, 34, 58], ratio: 0.0938 }] } },
     },
+    validateInput: (i) => { checkImageInput(i); },
     handler: async (i) => {
       // Decode and sampling run in the image worker: the decode is synchronous
       // CPU, and this tool admits the larger wallet-only source cap.
@@ -409,6 +418,7 @@ export const IMAGE_TOOLS = [
       },
       output: { example: { dataUri: "data:image/png;base64,iVBORw0KG…", width: 60, height: 40, bytes: 144 } },
     },
+    validateInput: (i) => { checkImageInput(i); },
     handler: async (i) => {
       // Decode, crop and encode run in the image worker (synchronous CPU).
       const { width, height, ...out } = await runImageOffThread({
@@ -422,3 +432,6 @@ export const IMAGE_TOOLS = [
     },
   },
 ];
+
+// What others wrote (a picture's metadata) is marked as data (provenance.js).
+relaysStrangersText(IMAGE_TOOLS, { only: ["image-exif"] });

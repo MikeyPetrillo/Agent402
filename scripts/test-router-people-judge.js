@@ -39,6 +39,8 @@ ok(routeExcludedCategory(PLAIN) === null && !peopleAdjacent(PLAIN), "fixture: th
   asked = 0;
   v = await peopleDataVerdict(ADJACENT, { judge: says(0.1) });
   ok(v.refuse === false && v.by === "judge", "judge says not personal: passes");
+  // Sanctions and officer searches read 0.89 to 0.93 on the pinned Jev version; person lookups 0.99 and up.
+  ok((await peopleDataVerdict(ADJACENT, { judge: says(0.93) })).refuse === false && (await peopleDataVerdict(ADJACENT, { judge: says(0.99) })).refuse === true, "a 0.93 listing is bought, a 0.99 person lookup is refused");
   asked = 0;
   v = await peopleDataVerdict(ADJACENT, { judge: says(null) });
   ok(v.refuse === false && v.judged === false, "judge down (no judgment): the rule's pass stands, no refusal added");

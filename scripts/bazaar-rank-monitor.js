@@ -42,6 +42,9 @@ import { pathToFileURL } from "node:url";
 export const SEARCH_URL = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/search";
 export const SEARCH_LIMIT = 20; // the endpoint's maximum
 export const OUR_HOST = "agent402.tools";
+// What the listing checks send as their User-Agent: our name and the page that
+// says who we are and how to reach us.
+export const LISTING_CHECK_UA = "Agent402-Listing-Check/1.0 (+https://agent402.tools/crawler)";
 // The fixed flagship queries. `slug` is the tool's catalog slug, read only so
 // the demand list does not repeat a flagship.
 // The study's eight queries, in its order, each with the route that should answer it.
@@ -239,19 +242,19 @@ export function issueAction({ status, lines }, openBody) {
 // ---------------------------------------------------------------- fetcher
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function getJson(url, { fetchImpl = fetch, sleep = realSleep, deadline = Infinity, now = Date.now } = {}) {
+export async function getJson(url, { fetchImpl = fetch, sleep = realSleep, deadline = Infinity, now = Date.now, init = {}, tries = FETCH_TRIES } = {}) {
   let last = "unreachable";
-  for (let i = 0; i < FETCH_TRIES; i++) {
+  for (let i = 0; i < tries; i++) {
     if (now() >= deadline) throw new Error("deadline");
     let retry = true;
     try {
-      const r = await fetchImpl(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: "application/json" } });
+      const r = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: "application/json", "user-agent": LISTING_CHECK_UA, ...(init.headers || {}) } });
       if (r.ok) return await r.json();
       last = `HTTP ${r.status}`;
       retry = r.status >= 500;
     } catch (e) { last = e?.name === "TimeoutError" ? "timeout" : "unreachable"; }
     if (!retry) break;
-    if (i < FETCH_TRIES - 1) await sleep(RETRY_WAIT_MS);
+    if (i < tries - 1) await sleep(RETRY_WAIT_MS);
   }
   throw new Error(last);
 }

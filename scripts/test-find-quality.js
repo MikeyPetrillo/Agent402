@@ -2,8 +2,8 @@
 // each case lists the slugs that answer it, and a case is a top-3 hit when one of
 // them is among /api/find's first three rows (top-1 when one is first). The
 // connector's catalog.find runs the same ranker (findTools), so these rates are its
-// rates too; catalog.search, the connector's looser keyword list, is measured
-// beside it under floors of its own.
+// rates too; catalog.search reads the same ranking and is measured
+// through the connector, under the same floors.
 //
 // The suite fails when the top-3 rate overall, or in any area, falls under the
 // floor the fixture records (the rate a change reached, less a small margin), so a

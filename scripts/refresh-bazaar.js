@@ -125,6 +125,7 @@ import { usdMicros, passMicros, spendCapVerdict, fromInputOf, buyPriceUsd, clean
 import { selectMcpListings, isMcpFeedRow, mcpOfferProblems, mcpListingSlugOf, publishedPayTo, usdText, MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { connectMcp, askMcpOffer, buyMcpListing } from "./lib/mcp-x402-client.js";
 import { slowPreferOf, RESPOND_ASYNC } from "./lib/slow-route-buy.js";
+import { wantsFreshPayment, receiptOfResponse } from "./lib/fresh-payment.js";
 import { uptoClientOf, onlyPermitSponsoring, EIP2612_GAS_SPONSORING_KEY } from "../mcp/x402-schemes.js";
 // viem + @x402/* are loaded lazily so DRY_RUN works without them installed.
 
@@ -874,14 +875,16 @@ export function missingModeVerdict({ failCount, okCount, stillMissingPaths, boug
 }
 
 /** Whether a buy loop sends the same paid call again after buyOnce's answer:
- *  a 402 (a facilitator hiccup, a settlement timeout) or a 5xx from the route
- *  (an upstream flap), inside the three attempts, and never a failure that
+ *  a 402 that refused the payment uncharged and asks for a new one
+ *  (wantsFreshPayment, scripts/lib/fresh-payment.js: never one that names a
+ *  charge, a debt, a transfer or a receipt, or that cannot be read) or a 5xx
+ *  from the route (an upstream flap), inside the three attempts, and never a failure that
  *  came through a job or that buyOnce explained in a note: the job already
  *  paid for the route, and a second try would open a second paid job for it.
  *  Both buy loops (the sweep and the paid refresh) decide through this one
  *  function; scripts/test-bazaar-verdict.js pins it. */
 export function retryable(res, attempt) {
-  return (res.status === 402 || res.status >= 502) && attempt < 2 && !res.job && !res.note;
+  return (wantsFreshPayment(res.status, res.text, receiptOfResponse(res.res)) || res.status >= 502) && attempt < 2 && !res.job && !res.note;
 }
 
 /** One paid call, as the sweep needs it: the route's own answer, or, for a
@@ -898,15 +901,17 @@ export async function buyOnce(payFetch, url, init, { plainFetch = fetch, target 
   // A call sent with Prefer: respond-async up front (a route the catalog marks
   // slow) is one paid call: its 202 job is followed, and any other answer is
   // returned as is, never sent again bare.
+  // A 402's body is read here, once: what it names decides a second payment.
+  const answered = async (res) => (res.status === 402 ? { status: 402, res, text: await res.text().catch(() => "") } : { status: res.status, res });
   const upFront = Object.entries(init.headers || {}).some(([k, v]) => /^prefer$/i.test(k) && String(v).trim().toLowerCase() === RESPOND_ASYNC);
   let r2;
   let maxSeconds = Math.max(30, Number(routeMaxSeconds) || 180);
   if (upFront) {
     r2 = await payFetch(url, init);
-    if (r2.status !== 202) return { status: r2.status, res: r2 };
+    if (r2.status !== 202) return answered(r2);
   } else {
     const res = await payFetch(url, init);
-    if (res.status !== 400) return { status: res.status, res };
+    if (res.status !== 400) return answered(res);
     const text = await res.text().catch(() => "");
     let refusal = null;
     try { refusal = JSON.parse(text); } catch { refusal = null; }

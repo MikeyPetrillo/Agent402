@@ -1,6 +1,6 @@
 {
   "name": "agent402",
-  "version": "2.28.6",
+  "version": "2.29.0",
   "private": true,
   "description": "Agent402 is the payment and trust layer for agentic commerce: agents find, pay for and verify paid calls to Agent402, across x402 and MPP, with signed receipts on successful direct calls. Agent402.Tools is the open-source, self-hostable x402 + MCP server: 500+ ready tools and 80+ skill packs on the same rails, a crawled index and router for outside x402 sellers, plus a pay-per-crawl tollbooth. Run free, or charge per call over x402 (USDC on Base, Solana, Polygon, Arbitrum, Monad, Celo, Arc, Ink, Stellar & Algorand - plus USDG on Robinhood Chain). 11 chains supported.",
   "main": "src/server.js",
@@ -89,7 +89,7 @@
     "jsqr": "^1.4.0",
     "libpg-query": "18.3.0",
     "marked": "^18.4.2",
-    "mppx": "0.22.14",
+    "mppx": "0.23.5",
     "music-metadata": "^12.8.5",
     "ox": "0.14.71",
     "pdf-lib": "^1.17.1",

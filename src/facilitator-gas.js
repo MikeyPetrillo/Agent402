@@ -26,6 +26,7 @@
 // word through the tool-failure monitor (noteRelayerGas), which shares them
 // across replicas.
 import { positiveNum as num } from "./env-num.js";
+import { readJsonCapped } from "./capped-body.js";
 import { facilitatorHostKeyInit } from "./facilitator-host-keys.js";
 import { paysL1DataFee, readL1FeeUpperBound } from "./op-stack-l1-fee.js";
 
@@ -191,7 +192,7 @@ export function createRelayerGasCheck({ urls, network, rpcUrl, fetchImpl = fetch
   async function getJson(url, init = {}) {
     const r = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+    return readJsonCapped(r);
   }
   let rpcId = 0;
   async function rpc(method, params) {
@@ -438,7 +439,7 @@ export function createSvmFeePayerGasCheck({ targets, rpcUrls = [], network = SOL
           signal: AbortSignal.timeout(timeoutMs),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const body = await r.json();
+        const body = await readJsonCapped(r);
         if (body?.error) throw new Error(String(body.error?.message || "rpc error").slice(0, 120));
         const v = body?.result?.value;
         if (!Number.isSafeInteger(v) || v < 0) throw new Error("rpc answered no balance");

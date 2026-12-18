@@ -177,6 +177,36 @@ const idx = await import("../src/x402-index.js");
   const old = { ata: "ATA-P", ataCheckedAt: Date.now(), lastSig: "c5000", events: [{ t: nowSec, f: "x", s: "c5000" }] };
   const re = await lb.readPayToIncremental(P, old, { rpc: chainRpc(chain).fn, creditFromTx: buyer.creditFromTx, budget: { left: 1e9 } });
   ok(!("events" in old) && re.windows["24h"].callsSettled === 5000, "a payTo's old capped event list is discarded and its history re-read");
+  // A payTo that takes more than one run can read: bounded, marked, finished
+  // over later runs, the part past the public lane's history set aside as a
+  // gap, and every payment counted exactly once.
+  {
+    const busyNow = nowSec + 200_000;
+    const seed = mkChain(10, busyNow - 60 * 3600, 60).map((c) => ({ ...c, signature: `s${c.signature}` }));
+    const busy = [...mkChain(5000, busyNow - 5, 40).map((c) => ({ ...c, signature: `b${c.signature}` })), ...seed]; // 5,000 over 55 h
+    const stH = {};
+    const opts = (f, t = busyNow) => ({ rpc: f, creditFromTx: buyer.creditFromTx, budget: { left: 1e9 }, now: t * 1000 });
+    await lb.readPayToIncremental(P, stH, opts(chainRpc(seed).fn, busyNow - 59 * 3600));
+    const times = new Map(busy.map((c) => [c.signature, c.blockTime]));
+    const one = chainRpc(busy);
+    const asked = [], per = [];
+    const seen = async (m, p, o) => { if (m === "getTransaction") { asked.push(p[0]); per.push(o); } return one.fn(m, p); };
+    const h1 = await lb.readPayToIncremental(P, stH, opts(seen));
+    const recent = busy.filter((c) => c.blockTime >= busyNow - 24 * 3600).length;
+    ok(asked.length === lb.PAYTO_TX_PER_RUN && h1.behind === recent - lb.PAYTO_TX_PER_RUN && h1.backfilling && Object.values(h1.windows).every((w) => !w.complete), `one run reads at most ${lb.PAYTO_TX_PER_RUN} new payments of a payTo and says how many are left (${asked.length} read, ${h1.behind} behind)`);
+    ok(asked.every((x) => times.get(x) >= busyNow - 24 * 3600), "and they are ones the public lane still holds, not the oldest of the backlog");
+    ok(per.every((o, i) => o?.blockTime === times.get(asked[i])), "each read carries the transaction's time");
+    let h = h1, runs = 1;
+    while ((h.behind || h.gaps) && runs < 40) { h = await lb.readPayToIncremental(P, stH, opts(one.fn)); runs++; }
+    ok(h.windows["30d"].callsSettled === 5010 && !h.behind && !h.gaps && !h.backfilling, `later runs fill the rest, the gap included, each payment counted once (${h.windows["30d"].callsSettled} in ${runs} runs)`);
+    const before = one.calls.tx;
+    await lb.readPayToIncremental(P, stH, opts(one.fn));
+    ok(one.calls.tx === before, "and then nothing is read again");
+    // With the keyed lane's share spent, the gap waits and the row still stands.
+    const stG = JSON.parse(JSON.stringify({ ...stH, gaps: [{ until: seed[0].signature, before: busy[4000].signature, to: busy[4000].blockTime }] }));
+    const spent = await lb.readPayToIncremental(P, stG, opts(async (m, p) => { if (m === "getTransaction") throw Object.assign(new Error("spent"), { backgroundBudgetSpent: true }); return one.fn(m, p); }));
+    ok(spent.gaps === 1 && spent.windows["7d"].complete === false, "a gap held for the spent share leaves the row served and its window marked");
+  }
   // The snapshot ranks by USDC settled in the chosen window, like Base.
   lb.__setSolanaLeaderboardForTest({ at: Date.now(), scanned: 2, candidates: 2, rows: [
     { payTo: "Many", origins: ["https://many.example"], credits: 900, payers: 1, windows: { "24h": { callsSettled: 900, totalUsd: 9, uniqueBuyers: 1, complete: true }, "7d": { callsSettled: 900, totalUsd: 9, uniqueBuyers: 1, complete: true }, "30d": { callsSettled: 900, totalUsd: 9, uniqueBuyers: 1, complete: true } }, stale: false },
@@ -316,5 +346,28 @@ const idx = await import("../src/x402-index.js");
   ok(failed && st.stuck?.fast?.n === 1 && st.stuck?.slow?.n === 1, `a failed batch returns only once every read in it has ended and marked (${JSON.stringify(st.stuck || {})})`);
 }
 rpc.close();
+  // The board: the sellers after a busy one are read in the same run, the board
+  // is published, and the follow-up reads only the busy one.
+  {
+    lb.__resetSolanaLeaderboardForTest();
+    const BUSY = "Pay1111111111111111111111111111111111111111", readOf = [];
+    const rows = { [BUSY]: [{ credits: 2000, payers: 1, behind: 500, rpcCalls: 1 }, { credits: 2500, payers: 1, behind: 0, rpcCalls: 1 }] };
+    const readFn = async (p) => { readOf.push(p); return rows[p]?.shift() || { credits: 1, payers: 1, rpcCalls: 1 }; };
+    const listPayTos = async () => new Map([[BUSY, new Set(["https://a.example"])], [A, new Set(["https://b.example"])], [B, new Set(["https://c.example"])]]);
+    const r1 = await lb.refreshSolanaLeaderboard({ listPayTos, readFn, peerFreshMs: 0 });
+    const s1 = lb.getSolanaLeaderboardSnapshot();
+    ok(readOf.join() === [BUSY, A, B].join() && s1.sellers === 3 && r1?.continueAfterMs > 0, `a busy payTo does not hold the others: all read, the board published, a follow-up asked for (${readOf.length} read, ${r1?.continueAfterMs})`);
+    readOf.length = 0;
+    await new Promise((r) => setTimeout(r, 5));
+    const r2 = await lb.refreshSolanaLeaderboard({ listPayTos, readFn, peerFreshMs: 0 });
+    const s2 = lb.getSolanaLeaderboardSnapshot();
+    ok(readOf.join() === BUSY && s2.sellers === 3 && !r2?.continueAfterMs && s2.scannedAt === s1.scannedAt, `the follow-up reads only it and publishes the whole board under its full scan's time (${readOf.length})`);
+    readOf.length = 0; rows[BUSY] = [{ credits: 1, payers: 1, behind: 9 }, { credits: 1, payers: 1 }];
+    await lb.refreshSolanaLeaderboard({ listPayTos, readFn, peerFreshMs: 0 });
+    readOf.length = 0;
+    await lb.refreshSolanaLeaderboard({ listPayTos, readFn, peerFreshMs: 0, fullPass: true });
+    ok(readOf.length === 3, "a slot's run reads every payTo, whatever the follow-up had left");
+    lb.__resetSolanaLeaderboardForTest();
+  }
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

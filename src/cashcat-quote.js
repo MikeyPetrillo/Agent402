@@ -23,6 +23,7 @@
 // never makes the caller wait. A 402 reads the last quote synchronously.
 
 import { minOf } from "./spread-safe.js";
+import { readJsonCapped } from "./capped-body.js";
 import { encodeFunctionData, decodeFunctionResult, parseAbi, getAddress, isAddressEqual, keccak256 } from "viem";
 import { V3_FEE_TIERS, priceFromSqrtPriceX96, findV3Pools } from "./onchain-pool-price.js";
 
@@ -166,7 +167,7 @@ export function jsonRpcCaller(rpcUrl, { timeoutMs = 4000, fetchImpl = globalThis
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to, data }, "latest"] }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const j = await r.json();
+    const j = await readJsonCapped(r);
     if (j?.error || typeof j?.result !== "string") throw new Error(`eth_call failed (${String(j?.error?.message || r.status).slice(0, 80)})`);
     return j.result;
   };

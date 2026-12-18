@@ -11,7 +11,7 @@
 import { assertOwnPaidTarget } from "./lib/buyer-guard.js";
 import { createHmac } from "node:crypto";
 import { privateKeyToAccount } from "viem/accounts";
-import { installPublicLog, figure } from "./lib/public-log.js";
+import { installPublicLog, figure, outsideText } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) money figures print as words.
 installPublicLog();
 
@@ -57,15 +57,15 @@ const credential = await client.createCredential(new Response(null, { status: 40
 const paid = await fetch(url, { method: "POST", headers: { "content-type": "application/json", Authorization: credential, ...hb() }, body });
 const out = await paid.json().catch(() => ({}));
 const rc = paid.headers.get("payment-receipt");
-console.log("paid:", paid.status, JSON.stringify(out?.receipt || out).slice(0, 400));
+console.log("paid:", paid.status, (out?.receipt ? JSON.stringify(out.receipt) : outsideText(JSON.stringify(out))).slice(0, 400));
 // The PAYLOAD is the point: print what the seller returned (an excerpt) and
 // check it is the page we asked for, not just "an object came back".
 const resultText = JSON.stringify(out?.result ?? null);
-console.log("result excerpt:", resultText.slice(0, 600));
+console.log("result excerpt:", outsideText(resultText.slice(0, 600)));
 const expectText = process.env.EXPECT_TEXT || "Example Domain";
 const payloadOk = resultText.includes(expectText);
 console.log(`result contains ${JSON.stringify(expectText)}:`, payloadOk, `(result ${resultText.length} chars)`);
-console.log("our Payment-Receipt:", rc ? Receipt.deserialize(rc).status : null, "X-Tollbooth-Error/problem:", paid.headers.get("x-tollbooth-error") || (out && out.problem ? JSON.stringify(out.problem).slice(0, 200) : null));
+console.log("our Payment-Receipt:", rc ? Receipt.deserialize(rc).status : null, "X-Tollbooth-Error/problem:", paid.headers.get("x-tollbooth-error") || (out && out.problem ? outsideText(JSON.stringify(out.problem)).slice(0, 200) : null));
 const r = out?.receipt || {};
 // Keep the REAL response (receipt and result); the workflow uploads it as an artifact.
 try { const { writeFileSync } = await import("node:fs"); writeFileSync(process.env.RESPONSE_OUT || "tempo-sor-response.json", JSON.stringify(out)); } catch { /* best-effort */ }

@@ -27,6 +27,7 @@
 //   standard ($0.06–$0.30)  network/render mix
 //   light    ($0.05 floor)  pure-CPU bundles, PoW-eligible
 //
+import { pushAll } from "../spread-safe.js";
 import { SKILL_PACKS, PACK_PRICES, STOCK_TRIMMED_PACK_SLUGS, packServedInFull } from "../skills.js";
 import { STOCK_SLUGS, stockDataEnabled } from "./stock-provider.js";
 import { packAttributions, withAttributions } from "../data-attribution.js";
@@ -175,6 +176,137 @@ function parseLoanString(s) {
     annualRate: _firstNumber(/(?<![\d.])(\d{1,15}(?:\.\d{1,10})?)\s*%/, s) / 100,
     termYears: _years(_firstNumber(YEARS_RE, s)),
   };
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// trip-planner: one run for every stop the call lists.
+// ──────────────────────────────────────────────────────────────────────────
+/** The most stops one call plans: two paid-upstream reads each, inside the pack's price. */
+export const TRIP_MAX_STOPS = 6;
+const TRIP_ROAD_FACTOR = 1.3, TRIP_KPH = 80, TRIP_BUFFER_HOURS = 0.5;
+const FORECAST_DAYS_MAX = 16;
+/** The stops, in order: split on semicolons or line breaks when there is one
+ *  (so a stop may carry a comma, "Lyon, France"), else on commas. */
+export function tripStops(a) {
+  const text = String(a?.stops ?? "");
+  const stops = text.split(/[;\n]/.test(text) ? /[;\n]/ : ",").map((x) => x.trim()).filter(Boolean);
+  const bad = (m) => Object.assign(new Error(m), { statusCode: 400 });
+  if (!stops.length) throw bad(`"stops" must list the places in order, separated by commas or semicolons, for example "Boston MA, Albany NY"`);
+  if (stops.length > TRIP_MAX_STOPS) throw bad(`"stops" lists ${stops.length} places and one call plans at most ${TRIP_MAX_STOPS}. Split the trip, starting the next call at the last stop of this one`);
+  return stops;
+}
+// The first run of a tool keeps its own key; the next are numbered by stop or leg.
+const nth = (slug, i) => (i === 0 ? slug : `${slug}-${i + 1}`);
+const tripStep = (slug, i, mapInput) => ({ slug, ...(i ? { as: nth(slug, i) } : {}), mapInput });
+const tripPlace = (a, p, i) => {
+  const hit = p[nth("place-lookup", i)]?.results?.[0];
+  if (!hit) throw Object.assign(new Error(`stop ${i + 1} ("${tripStops(a)[i].slice(0, 60)}") was not found, so nothing is computed for it. Name a city or town, with its state or country`), { statusCode: 424 });
+  return hit;
+};
+// When the trip reaches stop i: the start for the first, the leg's arrival for the rest.
+const tripArrival = (a, p, i) => {
+  const at = i === 0 ? a.startIso : p[nth("add-time", i - 1)]?.result;
+  if (!at) throw Object.assign(new Error(`the arrival at stop ${i + 1} was not available from the previous step`), { statusCode: 424 });
+  return at;
+};
+const legHours = (km) => (km * TRIP_ROAD_FACTOR) / TRIP_KPH + TRIP_BUFFER_HOURS;
+const daysAhead = (iso) => Math.floor((Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`) - Date.parse(`${utcDayFromNow(0)}T00:00:00Z`)) / 86_400_000);
+/** The run for `n` stops. Each inner list runs together; the lists in order. */
+function tripSteps(n) {
+  const stops = Array.from({ length: n }, (_, i) => i), legs = stops.slice(1).map((i) => i - 1);
+  return [
+    stops.map((i) => tripStep("place-lookup", i, (a) => ({ q: tripStops(a)[i], count: 1 }))),
+    legs.map((i) => tripStep("geo-distance", i, (a, p) => {
+      const from = tripPlace(a, p, i), to = tripPlace(a, p, i + 1);
+      return { from: { lat: from.lat, lng: from.lon }, to: { lat: to.lat, lng: to.lon } };
+    })),
+    // Arrivals chain, so one after another: the last arrival plus this leg's
+    // drive (great-circle distance x 1.3 at 80 km/h) and a 30-minute stop.
+    ...legs.map((i) => [tripStep("add-time", i, (a, p) => {
+      const minutes = Math.round(legHours(requireNumber(p[nth("geo-distance", i)]?.km, `the distance of leg ${i + 1}`)) * 60);
+      return { date: tripArrival(a, p, i), duration: `${Math.floor(minutes / 60)}h ${minutes % 60}m` };
+    })]),
+    stops.map((i) => tripStep("business-days", i, (a, p) => ({ from: utcDayFromNow(0), to: String(tripArrival(a, p, i)).slice(0, 10) }))),
+    stops.map((i) => tripStep("time-convert", i, (a, p) => ({ value: tripArrival(a, p, i), tz: tripPlace(a, p, i).timezone || "UTC" }))),
+    stops.map((i) => tripStep("weather-daily", i, (a, p) => {
+      const hit = tripPlace(a, p, i);
+      // Enough days to reach the arrival when the forecast does, else the next three.
+      let ahead = null;
+      try { ahead = daysAhead(tripArrival(a, p, i)); } catch { ahead = null; }
+      return { lat: hit.lat, lon: hit.lon, days: ahead >= 0 && ahead < FORECAST_DAYS_MAX ? Math.min(FORECAST_DAYS_MAX, Math.max(3, ahead + 2)) : 3 };
+    })),
+  ];
+}
+const round1 = (n) => Math.round(n * 10) / 10;
+/** The itinerary, read from the steps: every stop and every leg, and the totals. */
+function tripAnswer(a, p) {
+  const names = tripStops(a);
+  const stops = names.map((query, i) => {
+    const hit = p[nth("place-lookup", i)]?.results?.[0];
+    let arrivalUtc = null;
+    try { arrivalUtc = hit ? new Date(tripArrival(a, p, i)).toISOString() : null; } catch { arrivalUtc = null; }
+    const local = p[nth("time-convert", i)]?.localIso ?? null;
+    const date = local ? String(local).slice(0, 10) : arrivalUtc?.slice(0, 10) ?? null;
+    const forecast = p[nth("weather-daily", i)]?.days?.find((d) => d.date === date) ?? null;
+    return {
+      stop: i + 1, query, found: Boolean(hit),
+      ...(hit ? { name: hit.name, region: hit.region ?? null, country: hit.country ?? null, lat: hit.lat, lon: hit.lon, timezone: hit.timezone ?? null } : {}),
+      arrivalUtc, arrivalLocal: local, businessDaysUntil: p[nth("business-days", i)]?.businessDays ?? null,
+      weekend: date ? [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay()) : null,
+      forecast,
+      ...(hit && !forecast && p[nth("weather-daily", i)] ? { forecastNote: `The arrival date is outside the ${FORECAST_DAYS_MAX}-day forecast; the next days at this stop are in its weather-daily step.` } : {}),
+    };
+  });
+  const legs = names.slice(1).map((_, i) => {
+    const d = p[nth("geo-distance", i)];
+    const km = Number.isFinite(d?.km) ? d.km : null;
+    return { from: names[i], to: names[i + 1], km, miles: d?.miles ?? null, drivingKmEstimate: km == null ? null : round1(km * TRIP_ROAD_FACTOR), hoursEstimate: km == null ? null : round1(legHours(km)) };
+  });
+  // A total is given only when every leg was measured.
+  const whole = legs.every((l) => l.km != null);
+  const sum = (k) => (whole ? round1(legs.reduce((n, l) => n + l[k], 0)) : null);
+  return { stops, legs, total: { km: sum("km"), drivingKmEstimate: sum("drivingKmEstimate"), hoursEstimate: whole ? round1(legs.reduce((n, l) => n + legHours(l.km), 0)) : null } };
+}
+
+// loan-comparison: the five layers for one offer. `key` names the argument,
+// `sfx` the second offer's keys.
+function loanSteps(key, sfx) {
+  const step = (slug, mapInput) => ({ slug, ...(sfx ? { as: `${slug}${sfx}` } : {}), mapInput });
+  // The payment stream: the principal in, one payment out per month.
+  const stream = (a, p) => {
+    const { principal, termYears } = parseLoanString(a[key]);
+    const payment = Number(p[`loan-payment${sfx}`]?.payment) || 0;
+    const periods = Math.round((termYears || 0) * 12);
+    const cashflows = [principal];
+    for (let i = 0; i < periods; i++) cashflows.push(-payment);
+    return cashflows;
+  };
+  return [
+    step("loan-payment", (a) => parseLoanString(a[key])),
+    step("amortization", (a) => ({ ...parseLoanString(a[key]), maxRows: 12 })),
+    // What the offer's principal would grow to at 7% over its own term.
+    step("compound-interest", (a) => {
+      const { principal, termYears } = parseLoanString(a[key]);
+      return { principal, annualRate: 0.07, years: termYears, compoundingPerYear: 12 };
+    }),
+    // NPV of the full payment stream at 5% a year. The stream is monthly and
+    // the tool discounts per period, so it gets the monthly rate.
+    step("npv", (a, p) => ({ cashflows: stream(a, p), discountRate: 0.05 / 12 })),
+    // IRR of the same stream, per month: a twelfth of the stated rate, for a plain fixed loan.
+    step("irr", (a, p) => ({ cashflows: stream(a, p) })),
+  ];
+}
+/** Both offers side by side, and which is lower on each measure. */
+function loanAnswer(a, p) {
+  const of = (key, sfx) => {
+    const pay = p[`loan-payment${sfx}`], rows = p[`amortization${sfx}`]?.schedule;
+    return { offer: String(a[key] ?? ""), monthlyPayment: pay?.payment ?? null, totalPaid: pay?.totalPaid ?? null, totalInterest: pay?.totalInterest ?? null, balanceAfterYear1: rows?.length === 12 ? rows[11].balance ?? null : null, npvAt5Percent: p[`npv${sfx}`]?.npv ?? null,
+      // The irr step answers per month; a loan's rate is quoted per year, twelve times that.
+      effectiveRate: Number.isFinite(p[`irr${sfx}`]?.irr) ? Math.round(p[`irr${sfx}`].irr * 12 * 1e5) / 1e5 : null };
+  };
+  const loanA = of("loanA", ""), loanB = of("loanB", "-b");
+  const lower = (k, better = (x, y) => x < y) => (loanA[k] == null || loanB[k] == null ? null : loanA[k] === loanB[k] ? "same" : better(loanA[k], loanB[k]) ? "loanA" : "loanB");
+  return { comparison: { loanA, loanB, lowerMonthlyPayment: lower("monthlyPayment"), lowerTotalInterest: lower("totalInterest"), lowerBalanceAfterYear1: lower("balanceAfterYear1"), cheaperAt5Percent: lower("npvAt5Percent", (x, y) => x > y), lowerEffectiveRate: lower("effectiveRate") } };
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -461,79 +593,15 @@ export const PACK_STEPS = {
     ],
   },
 
-  // Multi-stop trip skeleton: stops is comma-separated. Pack runs the canonical
-  // leg (first two stops) end-to-end - place-lookup -> distance -> ETA ->
-  // business-days -> local-time -> weather - and the agent re-calls with
-  // shifted stops for the full route. Two egress tools (place-lookup,
-  // weather-daily, both worldwide); rest pure-CPU.
-  "trip-planner": {
-    mode: "chain",
-    steps: [
-      { slug: "place-lookup",  mapInput: (a) => ({ q: String(a.stops ?? "").split(",")[0]?.trim() || "", count: 1 }) },
-      // geo-distance takes the SAME coords twice as a placeholder (returns
-      // 0 km) and the agent re-calls with the real pair. Keeps the pack's
-      // egress to one place lookup.
-      { slug: "geo-distance",  mapInput: (_a, p) => {
-          const hit = p["place-lookup"]?.results?.[0];
-          const coord = hit ? { lat: hit.lat, lng: hit.lon } : { lat: 0, lng: 0 };
-          return { from: coord, to: coord };
-      } },
-      // ETA = startIso + (km × 1.3 driving factor / 80 kph) hours + 0.5h buffer.
-      // With a self-pair leg this is just the buffer; agents pass the real
-      // distance when re-running.
-      { slug: "add-time",      mapInput: (a, p) => {
-          const km = Number(p["geo-distance"]?.km) || 0;
-          const hours = (km * 1.3) / 80 + 0.5;
-          const h = Math.floor(hours);
-          const m = Math.round((hours - h) * 60);
-          return { date: a.startIso, duration: `${h}h ${m}m` };
-      } },
-      { slug: "business-days", mapInput: (a) => ({ from: new Date().toISOString().slice(0, 10), to: String(a.startIso ?? "").slice(0, 10) }) },
-      // Render arrival in the first stop's timezone (place-lookup names it).
-      { slug: "time-convert",  mapInput: (_a, p) => ({ value: p["add-time"]?.result || "now", tz: p["place-lookup"]?.results?.[0]?.timezone || "America/New_York" }) },
-      { slug: "weather-daily", mapInput: (_a, p) => {
-          const hit = p["place-lookup"]?.results?.[0];
-          return { lat: hit?.lat ?? 40.71, lon: hit?.lon ?? -74.01, days: 3 };
-      } },
-    ],
-  },
+  // Multi-stop trip (tripSteps below): every stop is looked up, dated and
+  // forecast, and every leg between two stops measured. `steps` names the
+  // tools; `stepsFor` is the run for the stops this call lists.
+  "trip-planner": { mode: "chain", steps: tripSteps(2).flat(), stepsFor: (a) => tripSteps(tripStops(a).length), finish: tripAnswer },
 
-  // Loan comparison: runs the full workup on loanA only — the comparison
-  // emerges when the agent re-calls the pack with loanB in slot A.
-  // Parses "$300,000 at 6.5% for 30 years" → {principal, annualRate, termYears}.
-  "loan-comparison": {
-    mode: "chain",
-    steps: [
-      { slug: "loan-payment",      mapInput: (a) => parseLoanString(a.loanA) },
-      { slug: "amortization",      mapInput: (a) => ({ ...parseLoanString(a.loanA), maxRows: 12 }) },
-      // Opportunity cost: if you invested loanA's principal at 7% over the term
-      // instead of paying interest, where would you end up? Grounds the
-      // comparison against the passive-investing alternative.
-      { slug: "compound-interest", mapInput: (a) => {
-          const { principal, termYears } = parseLoanString(a.loanA);
-          return { principal, annualRate: 0.07, years: termYears, compoundingPerYear: 12 };
-      } },
-      // NPV of the full payment stream at a 5% personal discount rate.
-      { slug: "npv",               mapInput: (a, p) => {
-          const { principal, termYears } = parseLoanString(a.loanA);
-          const payment = Number(p["loan-payment"]?.payment) || 0;
-          const periods = Math.round((termYears || 0) * 12);
-          const cashflows = [principal];
-          for (let i = 0; i < periods; i++) cashflows.push(-payment);
-          return { cashflows, discountRate: 0.05 };
-      } },
-      // IRR of the same stream — equals the stated rate for plain fixed loans
-      // (sanity check), surfaces effective rate for any with points/fees.
-      { slug: "irr",               mapInput: (a, p) => {
-          const { principal, termYears } = parseLoanString(a.loanA);
-          const payment = Number(p["loan-payment"]?.payment) || 0;
-          const periods = Math.round((termYears || 0) * 12);
-          const cashflows = [principal];
-          for (let i = 0; i < periods; i++) cashflows.push(-payment);
-          return { cashflows };
-      } },
-    ],
-  },
+  // Loan comparison: the same five layers on each of the two offers, then both
+  // side by side (loanAnswer). Pure math, no upstream.
+  // Parses "$300,000 at 6.5% for 30 years" -> {principal, annualRate, termYears}.
+  "loan-comparison": { mode: "chain", steps: [...loanSteps("loanA", ""), ...loanSteps("loanB", "-b")], finish: loanAnswer },
 
   // ──────────────────────────────────────────────────────────────────────
   // Standard-tier network/render packs — all egress-heavy, wallet-only.
@@ -716,6 +784,9 @@ export const PACK_STEPS = {
       { slug: "render",           mapInput: (a) => ({ url: firstUrl(a.urls) }) },
       { slug: "image-ocr",        mapInput: (a) => ({ url: firstUrl(a.urls) }) },
     ],
+    // One address a call: every reader above is tried on it. An address listed
+    // after it is named as not read, never passed over in silence.
+    finish: (a) => { const rest = urlsOf(a.urls).slice(1); return { url: firstUrl(a.urls), ...(rest.length ? { notRead: rest.slice(0, 50), note: "One call reads one address, the first listed. Call again for each address in notRead." } : {}) }; },
   },
 
   // URL → clean markdown decision tree. http-headers triages; the right
@@ -2084,10 +2155,8 @@ export function characterSheetAnswer(args, prior) {
 
 // Pull the first URL out of a comma/newline-separated list for the
 // content-extraction pack's single-URL chain.
-function firstUrl(urls) {
-  if (!urls) return "";
-  return String(urls).split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)[0] || "";
-}
+const urlsOf = (urls) => (urls ? String(urls).split(/[\s,]+/).map((s) => s.trim()).filter(Boolean) : []);
+const firstUrl = (urls) => urlsOf(urls)[0] || "";
 
 // Pull a closes/values series out of whichever fetcher succeeded in the
 // forecasting-bake-off chain. stock-history wins for tickers (returns bars
@@ -2322,6 +2391,12 @@ async function runPack(packSlug, args, ctx) {
   // each failed step's key it asks for.
   const failureFacts = new WeakMap();
   const failedBefore = new Set(); // chain mode: the keys of the steps that failed before this one
+  // The steps of this run: a pack that runs a tool once per item its call
+  // lists builds them from the arguments (`stepsFor`: lists of steps, each
+  // list run together, the lists in order); any other runs its own list.
+  // A listing it cannot run throws here, before any step.
+  const plan = typeof config.stepsFor === "function" ? config.stepsFor(args) : config.steps.map((st) => [st]);
+  const runList = plan.flat();
   const runStep = async (step) => {
     // Internal steps bypass the HTTP route, so tool_call never sees them —
     // this event is what lets cost reconciliations attribute upstream spend
@@ -2439,17 +2514,17 @@ async function runPack(packSlug, args, ctx) {
   let steps;
   if (config.mode === "chain") {
     steps = [];
-    for (const s of config.steps) {
-      const out = await runStep(s);
-      steps.push(out);
-      if (!out.ok && !out.skipped) failedBefore.add(keyOf(s));
+    for (const group of plan) {
+      const outs = await Promise.all(group.map(runStep));
+      pushAll(steps, outs);
+      outs.forEach((out, i) => { if (!out.ok && !out.skipped) failedBefore.add(keyOf(group[i])); });
       // A required step that failed ends the chain: the pack is refused
       // below whatever the later steps answer, so none of them runs (no
       // fetch, no upstream call for an answer nobody gets).
-      if (!out.ok && !out.skipped && s.required === true) break;
+      if (outs.some((out, i) => !out.ok && !out.skipped && group[i].required === true)) break;
     }
   } else {
-    steps = await Promise.all(config.steps.map(runStep));
+    steps = await Promise.all(runList.map(runStep));
   }
 
   const attempted = steps.filter((s) => !s.skipped);
@@ -2460,7 +2535,7 @@ async function runPack(packSlug, args, ctx) {
   // rows, issue #2083). Refused like the all-failed case below, uncharged.
   // Read first: a chain stops at its failed required step, so this is the
   // refusal it gets even when no step before it succeeded.
-  const requiredFailed = steps.filter((s, i) => config.steps[i]?.required === true && !s.ok && !s.skipped);
+  const requiredFailed = steps.filter((s, i) => runList[i]?.required === true && !s.ok && !s.skipped);
   if (requiredFailed.length) {
     const failedAll = attempted.filter((s) => !s.ok);
     const allClientErrors = requiredFailed.every((s) => s.statusCode >= 400 && s.statusCode < 500);

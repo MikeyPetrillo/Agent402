@@ -59,12 +59,17 @@ function takeBaseline(raw) {
 
 // A selector is checked against an empty document before the fetch, so a typo
 // costs no request. Same check html-strip makes.
-async function takeSelector(raw) {
+/** A selector's text, its form alone checked (null: none). */
+function selectorText(raw) {
   if (raw === undefined || raw === null || raw === "") return null;
   if (typeof raw !== "string") throw bad('"selector" must be a CSS selector string');
   const s = raw.trim();
   if (!s) return null;
   if (s.length > MAX_SELECTOR_CHARS) throw bad(`"selector" is capped at ${MAX_SELECTOR_CHARS} characters`);
+  return s;
+}
+async function takeSelector(s) {
+  if (s === null) return null;
   // Checked in the HTML worker (checkSelector in ./xml-dom-ops.js), so the
   // main thread never imports jsdom.
   await runHtml("selector", { selector: s }, 0);
@@ -77,14 +82,19 @@ function looksBinary(buffer, contentType) {
   const head = buffer.subarray(0, 4096);
   return head.includes(0);
 }
-
-export async function pageChange(input = {}) {
+/** The input checks of page-change, run before payment and before any source is read. */
+function readPageChangeInput(input) {
   const url = takeUrl(input.url);
   const baseline = takeBaseline(input.baseline);
   const patterns = parseIgnore(input.ignore);
-  const selector = await takeSelector(input.selector);
+  const sentSelector = selectorText(input.selector);
   if (input.includeText !== undefined && typeof input.includeText !== "boolean") throw bad('"includeText" must be a boolean');
-  const includeText = input.includeText === true;
+  return { url, baseline, patterns, sentSelector, includeText: input.includeText === true };
+}
+
+export async function pageChange(input = {}) {
+  const { url, baseline, patterns, sentSelector, includeText } = readPageChangeInput(input);
+  const selector = await takeSelector(sentSelector);
 
   await assertRobotsAllow(url);
   const fetchedAt = new Date().toISOString();
@@ -211,6 +221,7 @@ export const PAGE_CHANGE_TOOLS = [
         },
       },
     },
+    validateInput: readPageChangeInput,
     handler: pageChange,
   },
 ];

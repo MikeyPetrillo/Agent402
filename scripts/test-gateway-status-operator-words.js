@@ -19,7 +19,7 @@ const PROBE = "probe_" + "b".repeat(40);
 const srv = await bootServer({ env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: OP, STATUS_PROBE_TOKEN: PROBE, SERVICE_WIND_DOWN: "" }, stores: "gw-operator-words" });
 try {
   const get = async (headers = {}) => { const r = await fetch(`${srv.url}/api/gateway-status`, { headers }); return { r, b: await r.json() }; };
-  const WORDS = { unclaimedReport: ["ok", "due", "overdue", "unknown"], childSafetyReport: ["clear", "pending", "due", "unknown"] };
+  const WORDS = { unclaimedReport: ["ok", "due", "overdue", "unknown"], childSafetyReport: ["clear", "pending", "due", "unknown"], operatorSignIn: ["ok", "unexpected", "unknown"], operatorGuessing: ["ok", "burst"] };
   const pub = await get();
   ok(pub.r.status === 200 && typeof pub.b.creditsRefunds === "object" && !("unclaimedReport" in pub.b), "the public answer has no unclaimedReport word");
   ok(/public/.test(pub.r.headers.get("cache-control") || ""), "control: the public answer is the cacheable one");

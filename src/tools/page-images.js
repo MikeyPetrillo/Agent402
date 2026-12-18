@@ -457,6 +457,7 @@ export const PAGE_IMAGES_TOOL = {
       },
     },
   },
+  validateInput: pageImagesInput,
   handler: async (input, ctx) => {
     const res = ctx?.res;
     if (!res || typeof res.on !== "function") return readPageImages(input, { signal: ctx?.signal });

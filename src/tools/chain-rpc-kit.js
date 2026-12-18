@@ -102,6 +102,52 @@ async function tokenDecimals(network, contract) {
     return dec === null ? null : Number(dec);
   } catch { return null; }
 }
+/** The input checks of chain-erc1155-balance, run before payment and before any source is read. */
+function readChainErc1155BalanceInput(input) {
+  const network = pickNetwork(input?.network);
+  const contract = takeAddress(input?.contract, "contract");
+  const address = takeAddress(input?.address);
+  const rawId = input?.tokenId;
+  if (rawId === undefined || rawId === null || rawId === "") throw bad('"tokenId" is required (decimal or 0x hex)');
+  const idStr = String(rawId).trim().toLowerCase();
+  let id;
+  try {
+    id = /^0x[0-9a-f]+$/.test(idStr) ? BigInt(idStr) : BigInt(idStr);
+  } catch { throw bad('"tokenId" must be a decimal or 0x-prefixed hex token id'); }
+  return { network, contract, address, id };
+}
+/** The input checks of chain-total-supply, run before payment and before any source is read. */
+function readChainTotalSupplyInput(input) {
+  const network = pickNetwork(input?.network);
+  const contract = takeAddress(input?.contract, "contract");
+  return { network, contract };
+}
+/** The input checks of chain-pending, run before payment and before any source is read. */
+function readChainPendingInput(input) {
+  const network = pickNetwork(input?.network);
+  return { network };
+}
+/** The input checks of chain-storage, run before payment and before any source is read. */
+function readChainStorageInput(input) {
+  const network = pickRelayNetwork(input?.network, "chain-storage");
+  const address = takeAddress(input?.address);
+  const block = takeBlockTag(input?.block);
+  const rawSlot = input?.slot;
+  if (rawSlot === undefined || rawSlot === null || rawSlot === "") throw bad('"slot" is required: a decimal slot index or a 0x-prefixed hex slot key');
+  const s = String(rawSlot).trim().toLowerCase();
+  let slot;
+  if (/^0x[0-9a-f]+$/.test(s)) slot = s;
+  else if (/^\d+$/.test(s)) slot = `0x${BigInt(s).toString(16)}`;
+  else throw bad('"slot" must be a decimal slot index or a 0x-prefixed hex slot key');
+  return { network, address, block, slot };
+}
+/** The input checks of chain-nonce, run before payment and before any source is read. */
+function readChainNonceInput(input) {
+  const network = pickNetwork(input?.network);
+  const address = takeAddress(input?.address);
+  const block = takeBlockTag(input?.block);
+  return { network, address, block };
+}
 
 export const CHAIN_RPC_TOOLS = [
   {
@@ -126,10 +172,9 @@ export const CHAIN_RPC_TOOLS = [
       },
       output: { example: { address: "0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0", network: "base", block: "latest", nonce: "412", nonceHex: "0x19c" } },
     },
+    validateInput: readChainNonceInput,
     handler: async (input) => {
-      const network = pickNetwork(input?.network);
-      const address = takeAddress(input?.address);
-      const block = takeBlockTag(input?.block);
+      const { network, address, block } = readChainNonceInput(input);
       const hex = await publicJsonRpc(network, "eth_getTransactionCount", [address, block]);
       const nonce = hexToDec(hex);
       if (nonce === null) throw Object.assign(new Error("The RPC did not return a transaction count for that account"), { statusCode: 502 });
@@ -166,17 +211,9 @@ export const CHAIN_RPC_TOOLS = [
         },
       },
     },
+    validateInput: readChainStorageInput,
     handler: async (input) => {
-      const network = pickRelayNetwork(input?.network, "chain-storage");
-      const address = takeAddress(input?.address);
-      const block = takeBlockTag(input?.block);
-      const rawSlot = input?.slot;
-      if (rawSlot === undefined || rawSlot === null || rawSlot === "") throw bad('"slot" is required: a decimal slot index or a 0x-prefixed hex slot key');
-      const s = String(rawSlot).trim().toLowerCase();
-      let slot;
-      if (/^0x[0-9a-f]+$/.test(s)) slot = s;
-      else if (/^\d+$/.test(s)) slot = `0x${BigInt(s).toString(16)}`;
-      else throw bad('"slot" must be a decimal slot index or a 0x-prefixed hex slot key');
+      const { network, address, block, slot } = readChainStorageInput(input);
       const value = await publicJsonRpc(network, "eth_getStorageAt", [address, slot, block], { urls: BASE_RELAY_RPCS });
       if (typeof value !== "string" || !/^0x[0-9a-f]*$/i.test(value)) {
         throw Object.assign(new Error("The RPC did not return a storage word for that slot"), { statusCode: 502 });
@@ -219,8 +256,9 @@ export const CHAIN_RPC_TOOLS = [
         },
       },
     },
+    validateInput: readChainPendingInput,
     handler: async (input) => {
-      const network = pickNetwork(input?.network);
+      const { network } = readChainPendingInput(input);
       const wantHashes = input?.hashes === true || input?.hashes === "true";
       const b = await publicJsonRpc(network, "eth_getBlockByNumber", ["pending", false]);
       if (!b || typeof b !== "object") {
@@ -264,9 +302,9 @@ export const CHAIN_RPC_TOOLS = [
       },
       output: { example: { contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", network: "base", totalSupply: "4182993441205067", decimals: 6, totalSupplyFormatted: "4182993441.205067" } },
     },
+    validateInput: readChainTotalSupplyInput,
     handler: async (input) => {
-      const network = pickNetwork(input?.network);
-      const contract = takeAddress(input?.contract, "contract");
+      const { network, contract } = readChainTotalSupplyInput(input);
       const notAToken = `${contract} did not answer totalSupply() on ${network.name} - it may not be an ERC-20, or not deployed on this chain`;
       const hex = await ethCall(network, contract, "0x18160ddd", { onRevert: notAToken });
       const raw = hexToDec(hex);
@@ -303,17 +341,9 @@ export const CHAIN_RPC_TOOLS = [
       },
       output: { example: { contract: "0x2953399124f0cbb46d2cbacd8a89cf0599974963", address: "0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0", tokenId: "1", network: "polygon", balance: "0" } },
     },
+    validateInput: readChainErc1155BalanceInput,
     handler: async (input) => {
-      const network = pickNetwork(input?.network);
-      const contract = takeAddress(input?.contract, "contract");
-      const address = takeAddress(input?.address);
-      const rawId = input?.tokenId;
-      if (rawId === undefined || rawId === null || rawId === "") throw bad('"tokenId" is required (decimal or 0x hex)');
-      const idStr = String(rawId).trim().toLowerCase();
-      let id;
-      try {
-        id = /^0x[0-9a-f]+$/.test(idStr) ? BigInt(idStr) : BigInt(idStr);
-      } catch { throw bad('"tokenId" must be a decimal or 0x-prefixed hex token id'); }
+      const { network, contract, address, id } = readChainErc1155BalanceInput(input);
       // balanceOf(address,uint256) on the ERC-1155 interface.
       const data = `0x00fdd58e${addrWord(address)}${uintWord(id)}`;
       const not1155 = `${contract} did not answer balanceOf(address,uint256) on ${network.name} - it may not be an ERC-1155, or not deployed on this chain`;

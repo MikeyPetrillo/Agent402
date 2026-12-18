@@ -305,6 +305,219 @@ const buyer = await import("../src/x402-buyer.js");
   }
 }
 
+// The chain reads' node answers: each is read to its method's cap, and an
+// oversized one hands the read to the next endpoint, which still answers.
+{
+  const { publicJsonRpc, RPC_BODY_MAX_BYTES } = await import("../src/tools/chain-kit.js");
+  const urls = ["https://one.node.example/", "https://two.node.example/"];
+  const over = RPC_BODY_MAX_BYTES + 32 * CHUNK;
+  let first = null;
+  globalThis.fetch = async (u) => {
+    if (String(u?.url || u).includes("one.node")) { first = metered(over); return new Response(first.stream, { status: 200 }); }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x10" }), { status: 200 });
+  };
+  const r = await publicJsonRpc({ name: "base" }, "eth_blockNumber", [], { urls }).catch((e) => e);
+  ok(r === "0x10" && bounded(first.pulled(), RPC_BODY_MAX_BYTES), `an oversized node answer stops at the cap (${first?.pulled()} of ${over} bytes pulled) and the next endpoint answers (${r?.message || r})`);
+  const { RPC_SCAN_MAX_BYTES } = await import("../src/capped-body.js");
+  const made = [];
+  globalThis.fetch = async () => { const m = metered(RPC_SCAN_MAX_BYTES + 32 * CHUNK); made.push(m); return new Response(m.stream, { status: 200 }); };
+  const e = await publicJsonRpc({ name: "base" }, "eth_getLogs", [{}], { urls }).catch((x) => x);
+  ok(e?.statusCode === 502 && /the answer is too large/.test(e.message) && made.length === 1 && bounded(made[0].pulled(), RPC_SCAN_MAX_BYTES), `a log answer past the scan cap is a 502 that says so, after one read (every node holds the same logs) (${e?.statusCode} ${e?.message})`);
+  const { EVENT_LOGS_SIZE_ERR } = await import("../src/tools/chain-kit.js");
+  ok(EVENT_LOGS_SIZE_ERR.test(String(e?.message)), "and event-logs narrows its default range on it, as on a node's own size limit");
+  ok((await import("../src/tools/wallet-pnl.js")).RANGE_REFUSAL.test(String(e?.message)), "and so does the wallet history walk");
+}
+
+// Every other read of a chain node stops at a cap too: the two kits with a
+// transport of their own, driven, and then every file that speaks JSON-RPC or
+// reads a chain's public index, read for a body taken whole.
+{
+  const { RPC_BODY_MAX_BYTES, readJsonCapped } = await import("../src/capped-body.js");
+  const over = RPC_BODY_MAX_BYTES + 32 * CHUNK;
+  for (const [file, exp, slug, input] of [["b20-kit", "B20_TOOLS", "b20-token-info", { address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" }], ["token-traders-kit", "TOKEN_TRADERS_TOOLS", "token-top-traders", null]]) {
+    const mod = await import(`../src/tools/${file}.js`);
+    const tool = (mod[exp] || Object.values(mod).find((v) => Array.isArray(v) && v.some?.((t) => t?.slug === slug))).find((t) => t.slug === slug);
+    const made = [];
+    globalThis.fetch = async () => { const m = metered(over); made.push(m); return new Response(m.stream, { status: 200, headers: { "content-type": "application/json" } }); };
+    const keyWas = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "test-not-a-key";
+    let e = null;
+    try { await tool.handler(input || tool.discovery.input, { headers: {}, ip: "127.0.0.1" }); } catch (x) { e = x; } finally { if (keyWas === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = keyWas; }
+    ok(made.length > 0 && made.every((m) => bounded(m.pulled(), RPC_BODY_MAX_BYTES)), `${slug}: each oversized node answer stops at the cap (${e?.statusCode ?? 200}, ${made.length} read, most ${made.reduce((n, m) => Math.max(n, m.pulled()), 0)} of ${over} bytes)`);
+  }
+
+  // An honest list can pass 16 MB: each reader of one serves it, and a log range
+  // past the scan cap is read in parts.
+  const hex = (n) => "0x" + n.toString(16), word = (n) => "0x" + BigInt(n).toString(16).padStart(64, "0");
+  const HEAD = 40_000_000, WHO = "0x" + "11".repeat(20), B20 = "0xb200" + "0".repeat(35) + "1";
+  const keccak = (await import("js-sha3")).default.keccak256, T = "0x" + keccak("Transfer(address,address,uint256)"), M = "0x" + keccak("Memo(address,bytes32)");
+  let perBlock = 0, most = 0, reads = 0;
+  const log = (address, b, k) => `{"address":"${address}","topics":["${k % 2 ? M : T}","${word(1)}","${word(2)}"],"data":"${word(5)}","blockHash":"${word(b)}","blockNumber":"${hex(b)}","blockTimestamp":"0x66000000","transactionHash":"${word(b)}","transactionIndex":"0x1","logIndex":"${hex(k)}","removed":false}`;
+  const node = async (u, init) => {
+    const q = JSON.parse(init.body), p = q.params[0];
+    let result = "null";
+    if (q.method === "eth_blockNumber") result = `"${hex(HEAD)}"`;
+    else if (q.method === "eth_getLogs") {
+      const rows = [], a = [p.address].flat()[0], to = p.toBlock === "latest" ? HEAD : Number(p.toBlock);
+      for (let b = Number(p.fromBlock); b <= to; b++) for (let k = 0; k < perBlock; k++) rows.push(log(a, b, k));
+      result = `[${rows.join(",")}]`; reads++;
+    } else if (q.method === "alchemy_getTransactionReceipts") result = `{"receipts":[${Array.from({ length: 900 }, (_, t) => `{"transactionHash":"${word(t)}","from":"${WHO}","to":"${WHO}","status":"0x1","gasUsed":"0x5208","effectiveGasPrice":"0x1","type":"0x2","transactionIndex":"${hex(t)}","blockNumber":"${hex(HEAD)}","logs":[${Array.from({ length: 35 }, (_, k) => log(WHO, HEAD, k)).join(",")}]}`).join(",")}]}`;
+    else if (q.method === "getBalance") result = `{"value":1}`;
+    else if (q.method === "getTokenAccountsByOwner") result = `{"value":[${p && q.params[1].programId.startsWith("Tokenkeg") ? Array.from({ length: 40_000 }, (_, k) => `{"pubkey":"${"A".repeat(44)}","account":{"data":{"parsed":{"info":{"isNative":false,"mint":"M${k}","owner":"${"B".repeat(44)}","state":"initialized","tokenAmount":{"amount":"5","decimals":0,"uiAmount":5,"uiAmountString":"5"}},"type":"account"},"program":"spl-token","space":165},"executable":false,"lamports":2039280,"owner":"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA","rentEpoch":18446744073709551615,"space":165}}`).join(",") : ""}]}`;
+    const text = `{"jsonrpc":"2.0","id":1,"result":${result}}`;
+    most = Math.max(most, text.length);
+    return new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const keyed = process.env.ALCHEMY_API_KEY; process.env.ALCHEMY_API_KEY = "test-not-a-key";
+  const { CHAIN_TOOLS } = await import("../src/tools/chain-kit.js"), { B20_TOOLS } = await import("../src/tools/b20-kit.js"), { ALCHEMY_DATA_TOOLS } = await import("../src/tools/alchemy-data-kit.js");
+  const { readWalletBalances } = await import("../src/tools/wallet-balances-rpc.js"), { tempoInboundEvidence } = await import("../src/tempo-buyer.js");
+  const tool = (list, slug) => (i) => list.find((t) => t.slug === slug).handler(i, { headers: {}, ip: "127.0.0.1" });
+  const logs = tool(CHAIN_TOOLS, "event-logs"), pinned = { address: WHO, network: "base", fromBlock: HEAD - 1999, toBlock: HEAD };
+  const fromFront = (r) => r.count === 200 && r.truncated === true && r.logs[0].blockNumber === HEAD - 1999 && r.fromBlock === HEAD - 1999 && r.toBlock === HEAD;
+  for (const [what, per, floor, maxReads, read, right] of [
+    ["event-logs, a pinned 2,000 blocks", 20, 16e6, 1, () => logs(pinned), fromFront],
+    ["event-logs, the same past the scan cap", 70, 64e6, 2, () => logs(pinned), fromFront],
+    ["eth-call's eth_getLogs", 20, 16e6, 1, () => tool(CHAIN_TOOLS, "eth-call")({ method: "eth_getLogs", params: [{ address: WHO, fromBlock: hex(HEAD - 1999), toBlock: hex(HEAD) }] }), (r) => r.result.length === 40_000],
+    ["b20-memos, one 9,000-block chunk", 4, 16e6, 1, () => tool(B20_TOOLS, "b20-memos")({ token: B20, blocks: 9000 }), (r) => r.count === 50 && r.truncated === false],
+    ["b20-memos, a chunk past the scan cap", 16, 64e6, 2, () => tool(B20_TOOLS, "b20-memos")({ token: B20, blocks: 9000 }), (r) => r.count === 50 && r.truncated === true && r.scannedFromBlock === HEAD - 4499],
+    ["block-receipts, a full block", 0, 16e6, 0, () => tool(ALCHEMY_DATA_TOOLS, "block-receipts")({ network: "base", block: HEAD }), (r) => (r.txCount ?? r.summary?.txCount) === 900],
+    ["wallet-balances, a wallet of 40,000 token accounts", 0, 16e6, 0, () => { process.env.SOLANA_RPC_URL = "https://solana.node.example/"; return readWalletBalances("So11111111111111111111111111111111111111112", "solana"); }, (r) => r.balances.length === 100 && r.truncated === true],
+    ["a Tempo recipient's evidence", 1, 16e6, 1, () => tempoInboundEvidence(WHO, { ourWallets: new Set() }), (r) => r.count > 90_000],
+  ]) {
+    perBlock = per; most = 0; reads = 0; globalThis.fetch = node;
+    const r = await read().catch((x) => x);
+    let good = false; try { good = right(r); } catch { /* an error, not an answer */ }
+    ok(good && most > floor && reads === maxReads, `${what}: an honest ${(most / 1e6).toFixed(1)} MB answer is served (${reads} log read(s); ${r?.statusCode ?? 200} ${r?.message ?? ""})`);
+  }
+  if (keyed === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = keyed;
+
+  const j = await readJsonCapped(new Response('\ufeff{"result":"0x1"}')), big = await readJsonCapped(new Response("[" + "1,".repeat(50) + "1]"), 20).catch((x) => x);
+  ok(j.result === "0x1" && /too large/.test(big.message), "readJsonCapped reads JSON as json() does (a byte-order mark dropped) and refuses a longer body");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const root = new URL("../src/", import.meta.url);
+  // Files whose body read whole is no chain node's: a fixed API of ours, or sample code.
+  const NOT_A_NODE = new Set(["guides.js", "mcp-http.js", "x402-index.js", "payment-verify.js", "upstream-buyer-status.js", "algorand-sellers.js", "mpp-tempo.js", "upstream-deadline.js", "tools/cdp-kit.js", "tools/x402-kit.js", "tools/onchain-identity-kit.js"]);
+  const whole = [];
+  for (const f of readdirSync(root, { recursive: true }).map(String).filter((x) => x.endsWith(".js"))) {
+    const src = readFileSync(new URL(f, root), "utf8");
+    if (NOT_A_NODE.has(f) || !/jsonrpc: "2\.0"|horizon\.stellar\.org|\/v2\/transactions\//.test(src)) continue;
+    if (/\b(?:r|res|resp|response)\.(?:json|text|arrayBuffer)\(\)/.test(src.replace(/^\s*\/\/.*$/gm, ""))) whole.push(f);
+  }
+  ok(whole.length === 0, `no file that asks a chain node takes a body whole (${whole.join(", ") || "none"})`);
+}
+
+// Long answers arriving at once are read and parsed in turn, process-wide:
+// twelve of 60 MB held 1.3 GB and the event loop for a second.
+{
+  const { publicJsonRpc } = await import("../src/tools/chain-kit.js");
+  const SIZE = 20_000_000, LONG = 8_000_000, urls = ["https://one.node.example/"];
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const bodies = [];
+  /** A JSON answer of `size` bytes, a chunk a pull; `signal` ends it as fetch does. */
+  const answer = (size, signal, slow = false) => {
+    const m = { pulled: 0 }, tail = Buffer.from('{"jsonrpc":"2.0","id":1,"result":"0x10"}');
+    bodies.push(m);
+    const stream = new ReadableStream({
+      start(c) { signal?.addEventListener("abort", () => { try { c.error(signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        if (slow) await nap(1);
+        if (m.pulled >= size) { try { c.enqueue(tail); c.close(); } catch { /* aborted */ } return; }
+        const n = Math.min(CHUNK, size - m.pulled);
+        m.pulled += n;
+        most = Math.max(most, bodies.filter((m) => m.pulled > LONG + 4 * CHUNK).length - longParses);
+        try { c.enqueue(new Uint8Array(n).fill(0x20)); } catch { /* aborted */ }
+      },
+    }, { highWaterMark: 0 });
+    return new Response(stream, { status: 200 });
+  };
+  let most = 0, turnParses = 0, worstTurn = 0, longParses = 0;
+  const realParse = JSON.parse;
+  JSON.parse = (t, r) => { if (typeof t === "string" && t.length > LONG) { longParses++; worstTurn = Math.max(worstTurn, ++turnParses); } return realParse(t, r); };
+  let sampling = true;
+  const sample = () => { turnParses = 0; if (sampling) setImmediate(sample); };
+  setImmediate(sample);
+  globalThis.fetch = async (u, init) => answer(init.body.includes("eth_getLogs") ? SIZE : 1000, init.signal);
+  const read = (method) => publicJsonRpc({ name: "base" }, method, [{}], { urls });
+  const many = Array.from({ length: 12 }, () => read("eth_getLogs"));
+  let left = 12; many.forEach((p) => p.finally(() => { left--; }).catch(() => {}));
+  const small = await read("eth_blockNumber").catch((e) => e), leftAtSmall = left;
+  const all = await Promise.all(many.map((p) => p.catch((e) => e)));
+  ok(all.every((r) => r === "0x10") && longParses === 12, `twelve long answers at once are all served (${all.filter((r) => r === "0x10").length} of 12)`);
+  ok(most <= 2, `at most two long answers are held past ${LONG / 1e6} MB at once (most ${most})`);
+  ok(worstTurn === 1, `one long parse a turn of the event loop (most ${worstTurn})`);
+  ok(small === "0x10" && leftAtSmall > 0, `a short answer does not wait for them (${leftAtSmall} long ones left when it came)`);
+
+  // A reader whose deadline passes while it waits leaves the line, and the turns
+  // come back: the next long answer is still served.
+  const { readJsonCapped, RPC_SCAN_MAX_BYTES } = await import("../src/capped-body.js");
+  const holders = [1, 2].map(() => readJsonCapped(answer(SIZE, null, true), RPC_SCAN_MAX_BYTES));
+  while (bodies.slice(-2).some((m) => m.pulled < LONG + 4 * CHUNK)) await nap(2);
+  const gone = await readJsonCapped(answer(SIZE, AbortSignal.timeout(60)), RPC_SCAN_MAX_BYTES).then(() => "served", (e) => e.name);
+  const after = await Promise.all([...holders, readJsonCapped(answer(SIZE), RPC_SCAN_MAX_BYTES)]).catch((e) => e);
+  ok(gone === "TimeoutError" && after.length === 3, `a waiting read ends at its own deadline (${gone}) and the line moves on`);
+  sampling = false; JSON.parse = realParse;
+
+  // One caller's run of long reads (60 MB every 60 ms, each a second at the
+  // node's pace) never keeps another caller's waiting; its own go ahead when their
+  // deadline is near, and none is refused.
+  const { runAsCallerOf } = await import("../src/dispatch-caller.js");
+  const MEGA = 1_000_000, end = Buffer.from('{"jsonrpc":"2.0","id":1,"result":"0x10"}');
+  globalThis.fetch = async (u, init) => {
+    const size = JSON.parse(init.body).params[0].size;
+    let sent = 0;
+    return new Response(new ReadableStream({
+      start(c) { init.signal?.addEventListener("abort", () => { try { c.error(init.signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        await nap(16);
+        try { if (sent >= size) { c.enqueue(end); c.close(); return; } sent += MEGA; c.enqueue(new Uint8Array(MEGA).fill(0x20)); } catch { /* aborted */ }
+      },
+    }));
+  };
+  const from = (ip, size) => runAsCallerOf({ headers: {}, ip }, () => publicJsonRpc({ name: "base" }, "eth_getLogs", [{ size }], { urls }));
+  const run = [];
+  let more = true;
+  const flood = (async () => { while (more) { run.push(from("203.0.113.1", 60 * MEGA).catch((e) => e)); await nap(60); } })();
+  const others = [];
+  for (const [wait, sizes] of [[1000, [10, 12, 20, 30, 45]], [7000, [10, 12, 20, 30, 45]]]) {
+    await nap(wait);
+    for (const x of await Promise.all(sizes.map(async (mb, k) => {
+      const at = performance.now(), r = await from(`198.51.100.${k + 1}`, mb * MEGA).catch((e) => e);
+      return { mb, r, ms: Math.round(performance.now() - at) };
+    }))) others.push(x);
+  }
+  more = false; await flood;
+  const own = await Promise.all(run);
+  ok(others.every((o) => o.r === "0x10" && o.ms < 4000), `another caller's long read is served beside one caller's run of them (${others.map((o) => `${o.mb} MB ${o.r === "0x10" ? "" : "FAILED "}${o.ms} ms`).join(", ")})`);
+  ok(own.every((r) => r === "0x10" || r?.statusCode === 503), `and the run's own reads are served, or past their deadline a 503 to send again (${own.filter((r) => r === "0x10").length} of ${own.length} served; ${[...new Set(own.map((r) => r?.message).filter(Boolean))].join(" | ").slice(0, 160)})`);
+
+  // Long answers hold at most LONG_ANSWERS_MAX_BYTES together, whoever sends
+  // them: thirty callers of 20 MB at once, under a ceiling of 100 MB.
+  const { longAnswersHeld } = await import("../src/capped-body.js");
+  process.env.LONG_ANSWERS_MAX_BYTES = String(100 * MEGA);
+  const open = new Map();
+  let peak = 0;
+  globalThis.fetch = async (u, init) => {
+    const { m } = JSON.parse(init.body).params[0];
+    let sent = 0;
+    return new Response(new ReadableStream({
+      start(c) { init.signal?.addEventListener("abort", () => { try { c.error(init.signal.reason); } catch { /* ended */ } }); },
+      async pull(c) {
+        await nap(4);
+        try {
+          if (sent >= 20 * MEGA) { c.enqueue(end); c.close(); return; }
+          c.enqueue(new Uint8Array(MEGA).fill(0x20));
+          sent += MEGA; open.set(m, sent);
+          peak = Math.max(peak, [...open.values()].reduce((a, b) => a + b, 0));
+        } catch { /* aborted */ }
+      },
+    }, { highWaterMark: 0 }), { headers: { "content-length": String(20 * MEGA + end.length) } });
+  };
+  const spread = await Promise.all(Array.from({ length: 30 }, (_, m) => runAsCallerOf({ headers: {}, ip: `192.0.2.${m + 1}` }, () => publicJsonRpc({ name: "base" }, "eth_getLogs", [{ m }], { urls })).catch((e) => e).finally(() => open.delete(m))));
+  delete process.env.LONG_ANSWERS_MAX_BYTES;
+  const still = longAnswersHeld?.();
+  ok(spread.every((r) => r === "0x10") && peak <= 200 * MEGA, `thirty callers' 20 MB answers are all served and hold ${Math.round(peak / MEGA)} MB at most, under a ceiling of 100 MB and the reads' first megabytes (${spread.filter((r) => r === "0x10").length} served)`);
+  ok(still?.turns === 0 && still?.waiting === 0 && still?.early === 0, `the room is empty again afterwards (${JSON.stringify(still)})`);
+}
+
 console.warn = origWarn; console.log = origLog;
 globalThis.fetch = origFetch;
 console.log(`\n${pass} passed, ${fail} failed`);

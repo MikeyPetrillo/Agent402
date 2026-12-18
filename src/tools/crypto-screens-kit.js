@@ -615,6 +615,13 @@ const bps = (p) => (p == null ? null : (p - 1) * 10_000);
 const worstBps = (lo, hi) => (lo == null && hi == null ? null : Math.max(Math.abs(bps(lo) ?? 0), Math.abs(bps(hi) ?? 0)));
 const DEPEG_METHOD = "Over the stablecoin category's 250 largest coins at or above the market-cap floor. A coin counts as USD-pegged when its 7-day median price (else its price now) is within 2% of $1. deviationBps: (price now - 1) x 10000; maxDeviation24hBps: the widest of the 24-hour high, low and the price now from $1, in basis points; maxDeviation7dBps: the widest of the 7-day hourly series and the 24-hour figure. status: on-peg within 50 bps now, stressed within 200 bps, depegged beyond. marketCapSharePct: the coin's share of the assessed coins' summed market cap; onPegMarketCapSharePct: the share held by coins under the threshold now. Flags off-peg-now, off-peg-24h and off-peg-7d: the deviation reaches thresholdBps. notAssessed.distanceFromUsdPct: (price now - 1) x 100. Coins are ordered by flag count, then by the size of the deviation now.";
 const pegStatus = (dev) => (dev == null ? "unknown" : Math.abs(dev) <= 50 ? "on-peg" : Math.abs(dev) <= 200 ? "stressed" : "depegged");
+/** The input checks of stablecoin-depeg-watch, run before payment and before any source is read. */
+function readStablecoinDepegWatchInput(i) {
+  const floor = takeNumber(i.minMarketCapUsd, "minMarketCapUsd", { min: 1_000_000, max: 1e13, dflt: 100_000_000 });
+  const threshold = takeNumber(i.thresholdBps, "thresholdBps", { min: 1, max: 5000, dflt: 50 });
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+  return { floor, threshold, limit };
+}
 
 const depegWatch = {
   route: "GET /api/stablecoin-depeg-watch",
@@ -650,10 +657,9 @@ const depegWatch = {
       },
     },
   },
+  validateInput: readStablecoinDepegWatchInput,
   handler: async (i = {}) => {
-    const floor = takeNumber(i.minMarketCapUsd, "minMarketCapUsd", { min: 1_000_000, max: 1e13, dflt: 100_000_000 });
-    const threshold = takeNumber(i.thresholdBps, "thresholdBps", { min: 1, max: 5000, dflt: 50 });
-    const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+    const { floor, threshold, limit } = readStablecoinDepegWatchInput(i);
     const read = await cgGet("/coins/markets", { vs_currency: "usd", category: "stablecoins", order: "market_cap_desc", per_page: DEPEG_PAGE, page: 1, sparkline: "true" }, SCREEN_TTL.depeg, reduceStables);
     return answerOnce(`depeg|${floor}|${threshold}|${limit}`, [read], () => {
     const page = read.data.map(stableRow);
@@ -714,6 +720,18 @@ const depegWatch = {
 const SPREAD_PAGE = 100;
 const SPREAD_METHOD = "One market per venue (its largest by volume among the coin's 100 largest tickers), each priced in USD; stale and anomalous tickers are counted in `excluded` and left out. deviationBps: (venue price - median venue price) / median x 10000. spread.highLowBps, interquartileBps and stdevBps are taken over the venues' deviations. volumeWeightedVsMedianBps: the volume-weighted mean price's deviation from the median, in the same units. pricePercentile: the share of venues priced at or below this venue (0-100). quoteWidthVsMedian: the venue's quoted bid-ask width over the median width across venues; spread.medianBidAskPct is that median, in percent. volumeSharePct: the venue's share of the venues' volume. Flags: outlier (deviation beyond 3 interquartile ranges and at least 10 bps), wide-quote (quoted bid-ask above 0.5%). Venues are ranked by the size of their deviation.";
 const unknownCoin = (coin) => bad(`No coin with the id "${coin}" is tracked - check the coin id`, 422);
+/** The input checks of exchange-spread, run before payment and before any source is read. */
+function readExchangeSpreadInput(i) {
+  const coin = takeId(i.coin, "coin");
+  let quote = null;
+  if (i.quote != null && i.quote !== "") {
+    if (typeof i.quote !== "string" || !SYMBOL_RE.test(i.quote.trim())) throw bad('"quote" must be a currency code such as USDT, USD or USDC');
+    quote = i.quote.trim().toUpperCase();
+  }
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 20 });
+  if (unknownCoins.has(coin)) throw unknownCoin(coin);
+  return { coin, quote, limit };
+}
 const exchangeSpread = {
   route: "GET /api/exchange-spread",
   name: "Cross-exchange price spread",
@@ -747,15 +765,9 @@ const exchangeSpread = {
       },
     },
   },
+  validateInput: readExchangeSpreadInput,
   handler: async (i = {}) => {
-    const coin = takeId(i.coin, "coin");
-    let quote = null;
-    if (i.quote != null && i.quote !== "") {
-      if (typeof i.quote !== "string" || !SYMBOL_RE.test(i.quote.trim())) throw bad('"quote" must be a currency code such as USDT, USD or USDC');
-      quote = i.quote.trim().toUpperCase();
-    }
-    const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 20 });
-    if (unknownCoins.has(coin)) throw unknownCoin(coin);
+    const { coin, quote, limit } = readExchangeSpreadInput(i);
     try { await knownIdGate("coin", coin); } catch (err) { if (err?.unknownId) unknownCoins.add(coin); throw err?.unknownId ? unknownCoin(coin) : err; }
     let read;
     try { read = await cgGet(`/coins/${encodeURIComponent(coin)}/tickers`, { order: "volume_desc", page: 1 }, SCREEN_TTL.spread); } catch (err) {
@@ -834,6 +846,14 @@ const reduceCategoryPage = {
 const screenRow = (a) => ({ id: a[0], symbol: a[1], name: a[2], cap: a[3], volume: a[4], ch24: a[5], ch7: a[6], athChange: a[7], fdv: a[8], marketRank: a[9] });
 const DEFI_SORTS = ["market_cap", "turnover", "change_24h", "change_7d", "ath_drawdown"];
 const DEFI_METHOD = "Over the category's 250 largest tokens by market cap. capRank: place by market cap among them; capSharePct: the token's share of their summed market cap; turnoverPct: 24h volume over market cap x 100; change24hVsCategoryPct and change7dVsCategoryPct: the token's move less the market-cap-weighted move of the category; change24hPercentile and change7dPercentile: the share of tokens (0-100) whose move is at or below the token's; athDrawdownBand: the distance below the all-time high in bands (within 20%, 20-50%, 50-80%, more than 80% below); fdvToCapRatio: fully diluted value over market cap. categoryTotals: turnover of the summed volume over the summed cap, the cap-weighted 24h and 7-day moves, the share of tokens up on the day and the top ten's share of the cap. Flags: high-turnover (above 25%), deep-drawdown (more than 80% below the high), dilution-overhang (fdvToCapRatio above 2). The sort orders by the measure named; ath_drawdown puts the deepest first.";
+/** The input checks of defi-screener, run before payment and before any source is read. */
+function readDefiScreenerInput(i) {
+  const sort = takeChoice(i.sort, "sort", DEFI_SORTS, "market_cap");
+  const minCap = takeNumber(i.minMarketCapUsd, "minMarketCapUsd", { min: 0, max: 1e13, dflt: 0 });
+  const minTurnover = takeNumber(i.minTurnoverPct, "minTurnoverPct", { min: 0, max: 100000, dflt: 0 });
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+  return { sort, minCap, minTurnover, limit };
+}
 
 const defiScreener = {
   route: "GET /api/defi-screener",
@@ -864,11 +884,9 @@ const defiScreener = {
       },
     },
   },
+  validateInput: readDefiScreenerInput,
   handler: async (i = {}) => {
-    const sort = takeChoice(i.sort, "sort", DEFI_SORTS, "market_cap");
-    const minCap = takeNumber(i.minMarketCapUsd, "minMarketCapUsd", { min: 0, max: 1e13, dflt: 0 });
-    const minTurnover = takeNumber(i.minTurnoverPct, "minTurnoverPct", { min: 0, max: 100000, dflt: 0 });
-    const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 25 });
+    const { sort, minCap, minTurnover, limit } = readDefiScreenerInput(i);
     const read = await cgGet("/coins/markets", { vs_currency: "usd", category: DEFI_CATEGORY, order: "market_cap_desc", per_page: DEFI_PAGE, page: 1, price_change_percentage: "7d" }, SCREEN_TTL.defi, reduceCategoryPage);
     return answerOnce(`defi|${sort}|${minCap}|${minTurnover}|${limit}`, [read], () => {
     const all = read.data.map(screenRow).sort((a, b) => b.cap - a.cap);
@@ -936,6 +954,12 @@ const reducePlatforms = {
 const CHAIN_SORTS = ["market_cap", "change_24h", "turnover", "chains"];
 const CHAINS_PER_ROW = 6;
 const CHAIN_METHOD = "A native asset is ranked when it is among the 250 largest coins by market cap. capRank: its place by market cap among those 250; capSharePct: its market cap over the whole crypto market cap; change24hVsMarketPct: its 24h move less the whole market cap's 24h move; change24hPercentile: the share of ranked native assets (0-100) whose 24h move is at or below its own; turnoverPct: 24h volume over market cap x 100; athDrawdownBand: the distance below the all-time high in bands (within 20%, 20-50%, 50-80%, more than 80% below). market.nativeAssetsCapSharePct: the ranked native assets' summed cap over the whole market cap; market.outpacingMarketSharePct: the share of ranked native assets whose 24h move beat the whole market's. Chains are ordered: the chain sharing the asset's id, then chains with an EVM chain id, then by name.";
+/** The input checks of chain-board, run before payment and before any source is read. */
+function readChainBoardInput(i) {
+  const sort = takeChoice(i.sort, "sort", CHAIN_SORTS, "market_cap");
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 20 });
+  return { sort, limit };
+}
 
 const chainBoard = {
   route: "GET /api/chain-board",
@@ -964,9 +988,9 @@ const chainBoard = {
       },
     },
   },
+  validateInput: readChainBoardInput,
   handler: async (i = {}) => {
-    const sort = takeChoice(i.sort, "sort", CHAIN_SORTS, "market_cap");
-    const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 20 });
+    const { sort, limit } = readChainBoardInput(i);
     const reads = await Promise.all([
       cgGet("/asset_platforms", {}, SCREEN_TTL.chainPlatforms, reducePlatforms),
       cgGet("/coins/markets", { vs_currency: "usd", order: "market_cap_desc", per_page: 250, page: 1 }, SCREEN_TTL.chainMarkets, reduceCategoryPage),
@@ -1043,6 +1067,16 @@ const reducePoolPage = {
 };
 
 const unknownNetwork = (network) => bad(`No pools are tracked for network "${network}" - check the network id`, 422);
+/** The input checks of dex-volume-board, run before payment and before any source is read. */
+function readDexVolumeBoardInput(i) {
+  const network = takeId(i.network, "network");
+  const want = takeInt(i.pools, "pools", { min: POOLS_PER_PAGE, max: 100, dflt: 60 });
+  if (want % POOLS_PER_PAGE !== 0) throw bad('"pools" must be 20, 40, 60, 80 or 100');
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 15 });
+  if (unknownNetworks.has(network)) throw unknownNetwork(network);
+  const readPage = (page) => cgGet(`/onchain/networks/${encodeURIComponent(network)}/pools`, { include: "dex", sort: "h24_volume_usd_desc", page }, SCREEN_TTL.dexBoard, reducePoolPage);
+  return { network, want, limit, readPage };
+}
 
 const dexVolumeBoard = {
   route: "GET /api/dex-volume-board",
@@ -1074,13 +1108,9 @@ const dexVolumeBoard = {
       },
     },
   },
+  validateInput: readDexVolumeBoardInput,
   handler: async (i = {}) => {
-    const network = takeId(i.network, "network");
-    const want = takeInt(i.pools, "pools", { min: POOLS_PER_PAGE, max: 100, dflt: 60 });
-    if (want % POOLS_PER_PAGE !== 0) throw bad('"pools" must be 20, 40, 60, 80 or 100');
-    const limit = takeInt(i.limit, "limit", { min: 1, max: 50, dflt: 15 });
-    if (unknownNetworks.has(network)) throw unknownNetwork(network);
-    const readPage = (page) => cgGet(`/onchain/networks/${encodeURIComponent(network)}/pools`, { include: "dex", sort: "h24_volume_usd_desc", page }, SCREEN_TTL.dexBoard, reducePoolPage);
+    const { network, want, limit, readPage } = readDexVolumeBoardInput(i);
     // The first page is read alone: an unknown network, or one with no pools,
     // ends there, whatever `pools` asks for.
     let first;
@@ -1159,6 +1189,17 @@ export function poolHealthScore({ liq, trades, buyTradeShare, recent, ageDays })
 }
 const POOL_METHOD = "healthScore.score is the weighted mean of the components measured (weights: depth 35, activity 20, balance 15, wallets 15, age 15; a component that cannot be measured reads null and the weights of the rest are used): depth = (log10(liquidity in USD) - 4) / 3, so $10K scores 0 and $10M or more 100; activity = log10(1 + the day's trades) / 3, so 999 trades or more score 100; balance = 1 - |buy share of the day's trades - 50%| / 50% (20 trades or more); wallets = 1 - the top wallet's share of the latest trades / 50% (30 trades or more read); age = pool age in days / 90; each clamped to 0-1 and shown x 100. liquidityTier bands the pool's liquidity (thin under $50K, shallow to $500K, moderate to $5M, deep to $50M, very-deep beyond); activity24h.tier bands the day's trade count (none, low under 100, moderate under 1,000, high under 10,000, very-high beyond); turnover24h is the day's volume over liquidity; buySellRatio is buys over sells; tradesPerTrader is the day's trades over the day's distinct trading wallets (null when the source names no trader count), so a high figure means few wallets making many trades. recentTrades: p90ToMedian and largestToMedian compare trade sizes with the median trade; largestShareOfLiquidityPct is the largest trade over liquidity; buyVolumeSharePct is buy volume over all recent volume; topWalletTradeSharePct and repeatWalletTradeSharePct are shares of the trades that name a wallet. priceImpactEstimate: d / (liquidity / 2 + d) for a trade of d, a constant-product approximation from total liquidity (a concentrated-liquidity pool trades tighter near the current price). Flags: thin-liquidity (under $50K), new-pool (under 7 days), high-churn (turnover above 5), one-sided-flow (over 80% of 20+ trades on one side), wallet-concentration (one wallet above 25% of 30+ trades), repeat-wallet-flow (wallets trading 3+ times above 60% of 30+ trades), no-recent-trades.";
 const unknownPool = (network, pool) => bad(`No pool "${pool}" is tracked on network "${network}" - check the network id and the pool address`, 422);
+/** The input checks of dex-pool-health, run before payment and before any source is read. */
+function readDexPoolHealthInput(i) {
+  const network = takeId(i.network, "network");
+  if (typeof i.pool !== "string" || !POOL_RE.test(i.pool.trim())) throw bad('"pool" must be a pool address (20-100 letters and digits)');
+  const raw = i.pool.trim();
+  const pool = /^0x/i.test(raw) ? raw.toLowerCase() : raw; // base58 addresses are case-sensitive
+  const base = `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(pool)}`;
+  const poolKey = `${network}/${pool}`;
+  if (unknownPools.has(poolKey)) throw unknownPool(network, pool);
+  return { network, pool, base, poolKey };
+}
 const dexPoolHealth = {
   route: "GET /api/dex-pool-health",
   name: "DEX pool health",
@@ -1196,14 +1237,9 @@ const dexPoolHealth = {
       },
     },
   },
+  validateInput: readDexPoolHealthInput,
   handler: async (i = {}) => {
-    const network = takeId(i.network, "network");
-    if (typeof i.pool !== "string" || !POOL_RE.test(i.pool.trim())) throw bad('"pool" must be a pool address (20-100 letters and digits)');
-    const raw = i.pool.trim();
-    const pool = /^0x/i.test(raw) ? raw.toLowerCase() : raw; // base58 addresses are case-sensitive
-    const base = `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(pool)}`;
-    const poolKey = `${network}/${pool}`;
-    if (unknownPools.has(poolKey)) throw unknownPool(network, pool);
+    const { network, pool, base, poolKey } = readDexPoolHealthInput(i);
     const reads = [];
     try { reads.push(await cgGet(base, {}, SCREEN_TTL.pool)); } catch (err) {
       if (!err?.unknownId) throw err;

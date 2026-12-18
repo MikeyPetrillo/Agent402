@@ -155,6 +155,16 @@ async function networkMarkets(network) {
 
 const NETWORKS = Object.keys(AAVE_POOL);
 const ASSET_RE = /^[A-Za-z0-9.]{2,10}$/;
+/** The input checks of lending-rates, run before payment and before any source is read. */
+function readLendingRatesInput(i) {
+  const network = pickNetwork(i.network == null || i.network === "" ? "ethereum" : i.network, "ethereum");
+  let asset = null;
+  if (i.asset != null && i.asset !== "") {
+    if (typeof i.asset !== "string" || !ASSET_RE.test(i.asset.trim())) throw bad('"asset" must be a token symbol such as USDC, WETH or WBTC');
+    asset = i.asset.trim().toLowerCase();
+  }
+  return { network, asset };
+}
 
 export const LENDING_TOOLS = [
   {
@@ -189,13 +199,9 @@ export const LENDING_TOOLS = [
         },
       },
     },
+    validateInput: readLendingRatesInput,
     handler: async (i = {}) => {
-      const network = pickNetwork(i.network == null || i.network === "" ? "ethereum" : i.network, "ethereum");
-      let asset = null;
-      if (i.asset != null && i.asset !== "") {
-        if (typeof i.asset !== "string" || !ASSET_RE.test(i.asset.trim())) throw bad('"asset" must be a token symbol such as USDC, WETH or WBTC');
-        asset = i.asset.trim().toLowerCase();
-      }
+      const { network, asset } = readLendingRatesInput(i);
       const read = await networkMarkets(network);
       const chosen = asset ? read.markets.filter((m) => m.asset.toLowerCase() === asset) : read.markets;
       if (asset && chosen.length === 0) {

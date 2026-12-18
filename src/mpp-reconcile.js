@@ -71,6 +71,7 @@
 //   * Leaf module: every source is injected (server.js wires the real ones),
 //     so the whole thing runs offline in scripts/test-mpp-reconcile.js.
 import { usdToBaseUnits } from "./base-units.js";
+import { readJsonCapped } from "./capped-body.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
 
@@ -359,7 +360,7 @@ export async function fetchTransfersFromFeed({ apiKey, recipients, fromMs, toMs,
       let res, body;
       try {
         res = await fetchImpl(cursor ? `${base}&cursor=${encodeURIComponent(cursor)}` : base, { headers: { "tempo-api-key": apiKey, accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-        body = await res.json();
+        body = await readJsonCapped(res);
       } catch (e) { return { complete: false, source: "feed", rows, error: `unreadable (${String(e?.name || "error")})` }; }
       if (!res.ok || !Array.isArray(body?.data)) return { complete: false, source: "feed", rows, error: `HTTP ${res.status}` };
       pages++;

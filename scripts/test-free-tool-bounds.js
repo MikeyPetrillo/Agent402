@@ -933,6 +933,42 @@ function rng(seed) {
   ok(bareCount >= 20, "caller input: control, " + bareCount + " of " + calls + " calls throw a bare TypeError or RangeError from the handler itself");
   ok(unmapped.length === 0, "caller input: wrapped, every one of those calls answers a 4xx (" + unmapped.length + " did not)");
   ok(mapped === bareCount && named === mapped, "caller input: " + named + " of the " + mapped + " answers the wrapper wrote name the field that was sent");
+  // Half of a surrogate pair: a URIError from the encoder is the caller's 400 too.
+  const enc = withCallerInputErrors((i) => encodeURIComponent(i.list[1].q));
+  const u1 = await enc({ list: ["a", { q: "x\ud83d" }] }).then(() => null, (e) => e);
+  ok(u1?.statusCode === 400 && u1.message.startsWith('"list[1].q" holds a broken character') && (await enc({ list: ["a", { q: "\ud83d\ude00" }] })) === "%F0%9F%98%80", "caller input: half of an emoji is a 400 naming the field, a whole one is read");
+  const u2 = new URIError("URI malformed");
+  ok(callerInputError(u2, { a: "fine" }) === u2, "caller input: a URIError on whole text passes through");
+  // Values a schema does not rule out: a time past what a date holds, an
+  // amount past what a number holds, a method that is not text, a name every
+  // object inherits. Each is the caller's 400 from the handler, and the ones
+  // a pure check can see are refused ahead of payment (preValidateInput).
+  const { preValidateInput } = await import("../src/handler-input.js");
+  const modules = await Promise.all(["kit", "x402-kit", "network-kit2", "solana-intel-kit", "util-kit", "onchain-identity-kit", "enrich-kit", "image-kit", "holidays-kit"].map((f) => import(`../src/tools/${f}.js`)));
+  const defs = new Map(modules.flatMap((m) => Object.values(m)).filter(Array.isArray).flat().filter((t) => t?.slug && typeof t.handler === "function").map((t) => [t.slug, t]));
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  // slug, what is changed in its published example, whether it is refused ahead of payment
+  const CASES = [
+    ["time-convert", { value: 1e308 }, true], ["time-convert", { value: "99999999999999999999999999" }, true], ["time-convert", { value: -1e308 }, true],
+    ["date-diff", { to: 1e308 }, true], ["date-diff", { from: 9007199254740993 }, true],
+    ["transfer-authorization", { amount: 1e308 }, true], ["transfer-authorization", { amount: 1e11 }, true],
+    ["http-headers", { method: true }, true], ["http-headers", { method: {} }, true], ["http-headers", { method: ["x"] }, true],
+    ["sol-token-search", { query: "JUP\ud83d" }, true], ["name-records", { name: "\udc00x" }, false],
+    ["case", { to: "__proto__" }, false], ["webhook-verify", { provider: "__proto__" }, false], ["eas-attestations", { network: "__proto__" }, false],
+    ["image-resize", { image: png, format: "__proto__" }, false], ["image-convert", { image: png, format: "constructor" }, false],
+  ];
+  const notRefused = [], notAhead = [];
+  for (const [slug, change, ahead] of CASES) {
+    const def = defs.get(slug);
+    if (!def) { notRefused.push(`${slug}: not found`); continue; }
+    const input = { ...def.discovery.input, ...change };
+    const e = await Promise.resolve().then(() => def.handler(input)).then(() => null, (x) => x);
+    if (e?.statusCode !== 400 || !e.message) notRefused.push(`${slug} ${JSON.stringify(change)}: ${e ? `${e.statusCode || "no status"} ${e.message}` : "answered"}`);
+    if (ahead && preValidateInput(def, { body: input, query: {} })?.status !== 400) notAhead.push(`${slug} ${JSON.stringify(change)}`);
+    if (preValidateInput(def, { body: { ...def.discovery.input }, query: {} })) notAhead.push(`${slug}: its own example is refused`);
+  }
+  ok(notRefused.length === 0, `caller input: times and amounts out of range, a method that is not text, broken characters and inherited names answer 400 (${CASES.length}; ${notRefused.join(" | ") || "all"})`);
+  ok(notAhead.length === 0, `caller input: the pure ones are refused ahead of payment, and each tool's own example is not (${notAhead.join(" | ") || "all"})`);
   // The same through the HTML worker, which hands errors back as plain data.
   const poolInput = { html: "<table><tr><td>1</td></tr></table>", selector: { toString: 1 } };
   let poolErr; try { await runHtml("tool", { slug: "html-table", input: poolInput }); } catch (e) { poolErr = e; }

@@ -2,6 +2,7 @@
 paths:
   - "src/payments.js"
   - "src/sponsored-listing.js"
+  - "src/seller-ads*.js"
   - "src/charge-waiver.js"
   - "src/mpp-*.js"
   - "src/x402-*.js"
@@ -138,6 +139,12 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   their limits: `src/credits-sales.js` clamps them to `CREDITS_BALANCE_CEILING_USD` ($1,000 a key) and
   `CREDITS_DAILY_CEILING_USD` ($5,000 a buyer a day) whatever the variables say
   (`scripts/test-credits-sales-gate.js`).
+- **Start choices:** `src/credits-start.js` (and `assets/js/credits-start.js`) draws "What do you want to get done?" on
+  `/credits/thanks` and, while a balance has few calls, `/credits/account`: six fixed examples, each dropped when its tool
+  is not listed, configured or credits-paid at a fixed price. A run (`POST /credits/account/start/run`, session and
+  same-origin) goes through the credits gate by key id over the loopback, at most at the price the button showed, once per
+  press id, booked `http`. `/start/pressed` counts the button per day and reads no session. The purchase email links the
+  six; a link runs nothing (`scripts/test-credits-start.js`).
 - **What a credits pack covers:** `src/credits-coverage.js` counts each pack's lines, the `/credits` picker's answer
   (a GET form answered in the page, the same answer `assets/js/credits.js` gives as boxes change) and a balance's
   calls left from the catalog's list prices. A job's representative is its first candidate that the catalog lists
@@ -379,7 +386,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `fetchOpenRouter` call after their own checks and free source reads; the unsettled runs of both
   lists count toward the wallet's settle-first count and the budget meter like a `/v1` run's),
   `settleFirstPlanFor` asks `gatewaySettleFirstPlan` (the settle
-  breaker) for a verified x402 payment (`settleFirstPaymentKindOf`: never Tempo, card, credits,
+  breaker) for a verified x402 payment or a Tempo pull (`settleFirstPaymentKindOf`: never card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled
   first). **Who, always:** `unsettled-runs`, a wallet (per network) holding
   `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX` (default 2) `/v1` runs that did not settle, with no settled
@@ -614,7 +621,22 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   transaction's own `validBefore` (mppx signs 25 s ahead) is held to the same rule with the broadcast's allowance
   (`TEMPO_BROADCAST_ALLOWANCE_SECONDS` 5, sponsored 16: the sponsor co-signs only with 15 s left) and presented as
   the run's window too; a transaction that does not decode is judged on the challenge alone
-  (`scripts/test-connector-run-limits.js`).
+  (`scripts/test-connector-run-limits.js`). A route with no run seconds cannot refuse a short life in advance
+  (the stock client's 25 s would be refused), and the settle breaker never sees a run its payment's life cut
+  (nothing was sent to settle), so `src/tempo-cut-runs.js` counts them per paying
+  account (a proven multisig pair; an unproven multisig by client address), by price, in 15 minutes: once they
+  come to `CUT_RUNS_MAX` (3) runs of the price asked for beyond what that account's runs settled after the work
+  paid, its Tempo pulls settle FIRST (`settleFirstPlanFor`, the routes with a settle point): the gate broadcasts
+  at the settle point and never again, the run is bound by no payment's life, and a run that then fails is booked
+  owed (`settle-first-failed`) and runs free when the same credential is sent again (the settle-first credit in
+  `src/idempotency.js`, keyed on the whole credential; the gate passes it on, `heldCredit`). The first 5xx after
+  such a payment clears the account's cut runs for the window, a later one clears one run's price, and no
+  account's failures change another's. A payment taken before its run is
+  on the late-watch record until the run ends (`recordTaken`), so a killed process's is booked by the sweep. A never-settled Tempo wallet
+  settles first in the budget mode like an x402 one, and a cut run's cost is on that meter. Nobody is refused or
+  made to wait for cut runs. `GATEWAY_SETTLE_FIRST=off` turns this off too. A
+  pull that reaches the broadcast and fails (funds moved, nonce spent, expired) is the breaker's, as a buyer
+  verdict (`scripts/test-challenge-life.js`).
 - **Answer headers:** a header a handler sets for its answer goes through `setAnswerHeader`
   (`src/answer-headers.js`); the guard, mounted before every payment gate, removes the recorded names
   from any response whose final status is 400 or above, so a gate that refuses after the handler
@@ -857,7 +879,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   verification, so nothing settles (`gas_sponsoring_malformed`: the facilitator coerces such a field); a copied route declaration
   asks for nothing. An eip2612GasSponsoring permit whose amount is not the payment's own
   (`permit2Authorization.permitted.amount`; agent402-mcp 0.23.2 signed the largest uint256) is refused before x402
-  verification, uncharged (`gas_sponsoring_permit_amount`, `sponsoredPermitAmountMismatch`): the payment contract
+  verification, uncharged (`gas_sponsoring_permit_amount`, `sponsoredPermitMismatch`): the payment contract
   would refuse it; an equal amount and a payment with no sponsoring are judged as before. A 412
   `permit2_allowance_required` answer (x402 core's status for a short allowance) is kept in the payment refusal
   record under that reason (`src/payment-refusals.js`). One that asks is refused before x402 verification, uncharged,
@@ -1023,7 +1045,9 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   facilitator (unparsed, a program it does not know, as a smart wallet's, a lookup table, an overpayment). Counts:
   `svmStructure` on `/__operator/perf.json`; `disagreed` (named here, verified there) must read 0 over real traffic
   before `refuse` is set. The public `alert` word reads `disagreed` while a disagreement sits inside the last
-  `SVM_DISAGREE_WINDOW_MS` (24 hours), then ok again; the operator counts keep the process totals. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
+  `SVM_DISAGREE_WINDOW_MS` (24 hours), then ok again, restarts included. The operator's `kept` is the total across
+  restarts, per UTC day for `SVM_STRUCTURE_KEEP_DAYS` (state document `svm-structure-counts`): decide `refuse` on `kept.read`
+  and `kept.disagreed`, never on the process totals beside it. A rule added to it needs a shape in `scripts/test-svm-structure-check.js` that the
   reference facilitator judges the same way.
 - **Solana funding refusals:** `src/svm-funding-refusal.js` words a Solana verify refused for no USDC
   account or too little USDC (`retry: fund-wallet`, Retry-After `SVM_FUNDING_RETRY_AFTER_S`, default 300)
@@ -1082,7 +1106,7 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   `scripts/test-returning-wallet.js`, `scripts/test-returning-wallet-paid.js`.
 - **Cheaper retry:** `src/cheaper-retry.js`, off unless `CHEAPER_RETRY=on` and `MPP_SECRET_KEY` is set (the token
   key is an HMAC derivation of it). On the fixed-price clip routes in `CHEAPER_RETRY_SLUGS` (`v1-videos-clip`,
-  `image-animate-clip`, `v1-images-fast`, `v1-images-pro`) an x402 `exact` EIP-3009 answer on an EVM chain carries a
+  `v1-videos-clip-lite`, `image-animate-clip`, `v1-images-fast`, `v1-images-pro`) an x402 `exact` EIP-3009 answer on an EVM chain carries a
   signed token (`X-Agent402-Retry-Token` answer header and `cheaperRetry` on a JSON answer; `attachRetryOffer`, set
   through the answer-header recorder): payer digest, sha256 of the canonical served input, chain step, window end
   (`CHEAPER_RETRY_WINDOW_MINUTES`, 15), random id. With the token in the request header, the route's EVM exact accept
@@ -1122,6 +1146,27 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   also with the switch off). Suites:
   `scripts/test-sponsored-listing.js`, `scripts/test-sponsored-credits-serve.js` (a booted paid credits call, both
   orders, the verify, the credits budget and the card's owed row).
+- **Seller ads (a one-off card sale):** `src/seller-ads.js` (store, money, placement), `src/seller-ads-rules.js` (what an
+  ad must pass), `src/seller-ads-copy.js` (every text), `src/seller-ads-routes.js`; off unless `SELLER_ADS=on` (`closing`
+  runs paid ads out and sells none). An outside seller buys one labeled ad for its own service, `SELLER_AD_CENTS` for
+  `SELLER_AD_DAYS` days, at most `SELLER_ADS_MAX` (5) at once and one per `operatorKey`. `checkout` runs every check
+  (`evaluate`: the site proof by TXT record or `adProof` in `/.well-known/agent402-owner`, the endpoint's unpaid 402, the
+  listing screen, the router's never-buy rules, sanctions names and payees), holds a place, then opens a Stripe session
+  that expires before the hold. `claim` decides a session once in one store update, from any webhook delivery or the
+  private page: started, or refunded in full (no place, another billing country, a second payment, sales off), or held
+  with a sanctions event for a blocking-program country. `end` refunds the unused days (the day in progress counts as
+  unused) unless the reason is a breach. A refund is written before it is sent, found again by its
+  `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,
+  evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
+  place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
+  without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
+  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
+  number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
+  private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
+  A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
+  organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
+  `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
+  Suites: `scripts/test-seller-ads.js`, `scripts/test-seller-ads-serve.js`.
 - **Sale source:** `src/sale-source.js`: a card checkout request carries the page's `utm_source`;
   only a name in `KNOWN_SALE_SOURCES` is kept, in the checkout session's metadata and in the sale's
   `source` column (file and database), and anything else is dropped at every step.

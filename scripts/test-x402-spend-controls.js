@@ -68,6 +68,7 @@ ok(DEFAULT_MAX_AMOUNT_PER_PAYMENT === "$1", `vendor default cap is "$1" (got ${D
 // ---- 2. every construction site says so ----
 // Files that only SHOW a client in documentation strings, never construct one at runtime.
 const DOC_SNIPPETS = {
+  "src/focus-page.js": "focused product pages: a code block a reader copies and runs with their own wallet",
   "src/guides.js": "guide pages: code blocks a reader copies",
   "src/pages.js": "tool pages: code blocks",
   "src/quickstart.js": "quickstart page: code blocks",

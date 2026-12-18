@@ -421,6 +421,41 @@ await new Promise((r) => setTimeout(r, 1500));
   reset(); caps._resetHardCaps();
 }
 
+// --- history older than a public node keeps ---------------------------------------
+// The public lane is null for it every time: learned from the first one the
+// keyed lane serves, then skipped without a request or a wait, and tried again later.
+{
+  reset();
+  process.env.SOLANA_HISTORY_PUBLIC_RPS = "1000";
+  const HOUR = 3600, t0 = Math.floor(Date.now() / 1000);
+  const old = (h) => t0 - h * HOUR;
+  const ages = { o1: 40, o2: 50, o3: 41, y1: 2, o4: 60 };
+  const hits = { pub: [], keyed: [] };
+  const answer = (keeps) => async (url, init) => {
+    const { params } = JSON.parse(init.body), keyedLane = String(url).includes("keyed");
+    hits[keyedLane ? "keyed" : "pub"].push(params[0]);
+    const result = !keyedLane && ages[params[0]] > keeps ? null : { blockTime: old(ages[params[0]]), meta: null };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }));
+  };
+  const lanes = [{ url: "http://pub.example/", keyed: false }, { url: "http://keyed.example/", keyed: true, cap: null }];
+  const read = (sig, keeps = 34) => H.solanaHistoryRead("getTransaction", [sig, { encoding: "jsonParsed" }], { lanes, fetchImpl: answer(keeps), caller: "board", blockTime: old(ages[sig]) });
+  await read("o1"); await read("o2"); await read("o3");
+  ok(hits.pub.join() === "o1" && hits.keyed.join() === "o1,o2,o3", `one null teaches the lane's limit; older reads go straight to the keyed lane (public asked ${hits.pub.join()})`);
+  await read("y1");
+  ok(hits.pub.join() === "o1,y1" && hits.keyed.length === 3, "a transaction inside the limit still goes to the public lane");
+  const why = H.solanaHistoryStatus({ full: true }).callers.board.keyedBecause;
+  ok(why.null === 1 && why.pruned === 2, `and the counts say why the keyed lane got each one (null ${why.null}, pruned ${why.pruned})`);
+  const realNow = Date.now;
+  Date.now = () => realNow() + H.PRUNED_RECHECK_MS + 1000;
+  try { await read("o4", 1000); } finally { Date.now = realNow; }
+  ok(hits.pub.at(-1) === "o4" && hits.keyed.length === 3, "the limit is forgotten after a while: a lane that keeps more again serves again");
+  // A null for a fresh transaction teaches nothing.
+  reset(); ages.f1 = 1; ages.f2 = 1; hits.pub.length = 0;
+  await read("f1", 0); await read("f2", 0);
+  ok(hits.pub.join() === "f1,f2", "control: a null for a transaction not indexed yet never sets a limit");
+  reset();
+}
+
 for (const l of [pub, keyed]) { l.server.closeAllConnections?.(); l.server.close(); }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

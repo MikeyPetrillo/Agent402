@@ -70,7 +70,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -126,6 +126,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       }
       if (path === "/tempo-rpc" && j.method === "eth_getCode") {
         st.codeReads++;
+        if (st.codeReadDelayMs > 0) await sleep(st.codeReadDelayMs);
         return reply(200, { jsonrpc: "2.0", id: j.id ?? 1, result: st.tempoCodes.get(String(j?.params?.[0] || "").toLowerCase()) ?? "0x" });
       }
       if (path === "/tempo-rpc" && j.method === "eth_call" && String(j?.params?.[0]?.to || "").toLowerCase() === viemTempo.Addresses.accountKeychain.toLowerCase()) {
@@ -167,6 +168,8 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       return reply(200, { id: m[1], balances: [{ balance: "5.0000000", asset_type: "native" }, { balance: `${s.slice(0, -7)}.${s.slice(-7)}`, asset_type: "credit_alphanum4", asset_code: "USDC", asset_issuer: USDC_ISSUER }] });
     }
     if (path.startsWith("/horizon")) return reply(404, {});
+    // The chain's current Algorand round: st.algodRound when a test sets one, else a 404.
+    if (path === "/algod/v2/status" && Number(st.algodRound) > 0) return reply(200, { "last-round": Number(st.algodRound) });
     // the Tempo relay
     if (path.startsWith("/relay")) {
       if (/validate$/.test(path)) { st.verifies++; return reply(200, { success: true }); }
@@ -219,7 +222,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
         // suite): a burst that reached the upstream together reads its size here.
         st.llmInFlight++;
         st.llmPeak = Math.max(st.llmPeak, st.llmInFlight);
-        try { await sleep(st.llmDelayMs); } finally { st.llmInFlight--; }
+        try { await sleep(st.llmDelayFor ? st.llmDelayFor(j) : st.llmDelayMs); } finally { st.llmInFlight--; }
         if (st.llmStatus >= 400) return reply(st.llmStatus, { error: { message: "stub upstream error", code: st.llmStatus } });
         // A streamed call: st.llmStreamFrames(j) gives the SSE frames (strings).
         if (j.stream === true && typeof st.llmStreamFrames === "function") {
@@ -352,7 +355,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   }
   /** The request headers of one new, distinct payment from `w` for `route`. */
   // tempoCurrency: pay the tempo challenge in that token (it must be one the 402 lists); default the rig's own.
-  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null } = {}) {
+  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null, txLifeMs = TEMPO_TX_LIFE_MS } = {}) {
     const o = await offerOf(route);
     const x402 = (accept, payload) => ({ "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, resource: o.offer.resource, accepted: accept, payload })).toString("base64") });
     // An upto (Permit2) payment from an EVM wallet, on the Base upto accept.
@@ -377,9 +380,9 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       if (!seen) throw new Error(`rig: the route offers no tempo challenge in ${cur}`);
       const ch = Challenge.from({ realm: seen.realm, method: "tempo", intent: "charge", expires: new Date(Date.now() + (ttlMs ?? 60_000) + (tempoSeq++ % 20_000)), request: { amount: seen.request.amount, currency: cur, decimals: 6, recipient: TREASURY, methodDetails: { chainId: 4217 } }, secretKey: secret });
       // As the stock client signs it: valid for TEMPO_TX_LIFE_MS from now, and the stub relay holds it to that.
-      const fields = { chainId: 4217, type: "tempo", calls: [{ to: cur, data: "0x" }], nonce: tempoNonce++, gas: 100000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n, validBefore: Math.floor((Date.now() + TEMPO_TX_LIFE_MS) / 1000) };
+      const fields = { chainId: 4217, type: "tempo", calls: [{ to: cur, data: "0x" }], nonce: tempoNonce++, gas: 100000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n, validBefore: Math.floor((Date.now() + txLifeMs) / 1000) };
       const tx = w.keychain ? await w.account.signTransaction(fields) : await w.account.signTransaction(fields, { serializer: viemTempo.Transaction.serialize });
-      payments.set(tx, { id: w.id, amount: BigInt(seen.request.amount), signedAt: Date.now(), lifeMs: TEMPO_TX_LIFE_MS });
+      payments.set(tx, { id: w.id, amount: BigInt(seen.request.amount), signedAt: Date.now(), lifeMs: txLifeMs });
       return { Authorization: Credential.serialize({ challenge: ch, payload: { signature: tx, type: "transaction" } }) };
     }
     if (w.wire === "svm") {
@@ -453,6 +456,6 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
       logs: [{ address: String(r.currency).toLowerCase(), topics: [TRANSFER_WITH_MEMO_TOPIC, pad(from), pad(r.recipient), memo], data: "0x" + BigInt(r.amount).toString(16).padStart(64, "0") }],
     });
   };
-  return { pushTransfer, Challenge, Credential, child: srv.child, url, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
+  return { pushTransfer, Challenge, Credential, child: srv.child, url, operatorToken, F, stop, log: srv.log, st, wallet, fund, priceOf, credentialFor, send, pay, burst, outcomesOf, peakOf, offerOf, operator, gatewayStatus, accounts, secret };
 }
 export const tallyOf = (rs) => rs.reduce((m, r) => (m[r.status] = (m[r.status] || 0) + 1, m), {});

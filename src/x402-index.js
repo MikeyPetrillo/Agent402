@@ -329,7 +329,7 @@ import { routeExcludedCategory } from "./route-category.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { servedSellerName } from "./mpp-seller-screen.js";
 import { keyMemo, keySet } from "./key-memo.js";
-import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
+import { networkIdOk, addSellerProvided, screenSellerUrlForServe, LISTING_NAME_MAX, LISTING_DESCRIPTION_MAX, cleanListingText, cleanListingIdent, cleanListingName, untrustedMarker, screenSellerNameForServe, listingFieldsFinding as listingFieldsFindingOnce, listingRowFields, rowInstructionTexts, rowInstructionFields, rowFieldsInstruct, servedFieldsReadAsInstruction, fieldInstructs, identifierText, sellerProvided, sellerProvidedScreened, EMPTY_SELLER_PROVIDED, warmListingScreens, neutralToolName as neutralToolNameOnce, neutralPath as neutralPathOnce, sellerHostLabel, verifiedOriginOf, servedListingVerdict, verdictKept, ROW_PLAIN, LISTING_SLUG_MAX, cleaningJoins } from "./listing-text.js";
 import { looksLikeListingInjection, matchesInjectionPhrase, listingInjectionFinding, descriptiveSentences } from "./listing-screen.js";
 import { setFullDescriptionResolver } from "./router-envelope.js";
 // THE LISTING SCREEN'S VERDICTS, KEPT BY TEXT. The screen (listingFieldsFinding,
@@ -4062,7 +4062,8 @@ function fallbackPassMeter() {
   const m = {
     ms,
     add(name, d) { ms[name] += d; },
-    slice: stretch,
+    /** One slice of the capped registry listing's passes: a stretch, named. */
+    slice(d) { stretch(d); noteTurn("crawl-fallback under-cap", Date.now() - d, d); },
     rows(n) { if (n > largest) largest = n; },
     get largestPass() { return largest; },
     get stretches() { return stretches; },
@@ -4263,7 +4264,7 @@ async function runCrawlLaneAsync(gen, sliceMs = CRAWL_SLICE_MS, onSlice = null) 
 function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CAP) {
   let order = null; // row indexes in the cap's order
   let at = 0;       // rows taken so far
-  let learned;      // learnedRowsOf(prev), read once
+  let learned;      // learnedRowsOfSteps(prev), read once
   function* fill(kept) {
     let t0 = performance.now();
     const lap = (name) => { const now = performance.now(); meter.add(name, now - t0); t0 = now; };
@@ -4272,24 +4273,30 @@ function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CA
       let n = 0;
       for (const want of [true, false]) {
         for (let i = 0; i < rows.length; i++) {
-          if (i && i % (FALLBACK_STEP_ROWS * 8) === 0) { lap("pick"); yield; t0 = performance.now(); }
+          if (i && i % (FALLBACK_STEP_ROWS * 2) === 0) { lap("pick"); yield; t0 = performance.now(); }
           if (isDescribedTool(rows[i]) === want) order[n++] = i;
         }
       }
-      learned = learnedRowsOf(prev);
       lap("pick");
+      learned = yield* learnedRowsOfSteps(prev);
+      t0 = performance.now();
     }
     while (at < order.length && kept.length < cap) {
       const take = Math.min(FALLBACK_STEP_ROWS, cap - kept.length, order.length - at);
+      // Each pass over the step is a place to end the slice: the four together
+      // were one stretch, several slices long on a slow host.
       const step = new Array(take);
       for (let i = 0; i < take; i++) step[i] = withoutRegistryContracts(rows[order[at + i]]);
       at += take;
       meter.rows(take);
       lap("copy");
+      yield; t0 = performance.now();
       runSteps(stampDeclaredSteps(step, []));
       lap("stamp");
+      yield; t0 = performance.now();
       if (learned) for (const t of step) carryLearnedOnto(t, learned);
       lap("carry");
+      yield; t0 = performance.now();
       dropGoneRoutes(step, originUrl);
       for (const t of step) kept.push(t);
       lap("pick");
@@ -4315,6 +4322,13 @@ function registryRowsUnderCap(rows, originUrl, prev, meter, cap = SELLER_TOOL_CA
     return n;
   }
   return { fill, countRest };
+}
+/** Test seam: the capped listing's passes as steps, `{ steps, kept }`. */
+export function _underCapStepsForTest(rows, originUrl, prev = null, cap = SELLER_TOOL_CAP) {
+  const gen = registryRowsUnderCap(rows, originUrl, prev, fallbackPassMeter(), cap).fill([]);
+  let steps = 1, r;
+  while (!(r = gen.next()).done) steps++;
+  return { steps, kept: r.value };
 }
 function* filterSteps(list, keep) {
   const out = [];
@@ -6592,7 +6606,7 @@ export function carryForwardLearnedQuotes(tools, prev) {
 // current row, so a turn between two steps (or a list carried in pieces)
 // gives every row what one pass over the whole list would.
 function* carryForwardLearnedQuotesSteps(tools, prev) {
-  const learned = learnedRowsOf(prev);
+  const learned = yield* learnedRowsOfSteps(prev);
   if (!learned) return tools;
   for (let i = 0; i < tools.length; i++) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
@@ -6601,8 +6615,9 @@ function* carryForwardLearnedQuotesSteps(tools, prev) {
   return tools;
 }
 const learnedQuote = (r) => r?.quoteSource === "live-402" || r?.quoteSource === "live-200";
-/** The remembered rows of `prev` a carry reads: { exact, byRoute }, or null when it holds none. */
-function learnedRowsOf(prev) {
+/** The remembered rows of `prev` a carry reads: { exact, byRoute }, or null when
+ *  it holds none. In steps, as the carry is: `prev` may hold thousands of rows. */
+function* learnedRowsOfSteps(prev) {
   // Keyed by METHOD + route, with a route-only fallback for the price and
   // networks. Until 2026-09-02 the map was keyed by route alone and the
   // remembered row's VERB was stamped onto every current row on that route,
@@ -6633,7 +6648,9 @@ function learnedRowsOf(prev) {
   const verifiedRead = (r) => stampIsOwn(r) && Array.isArray(r?.networks) && r.networks.length > 0;
   const learnedExact = new Map();
   const learnedByRoute = new Map();
+  let read = 0;
   for (const t of prev?.tools || []) {
+    if (++read % FALLBACK_STEP_ROWS === 0) yield;
     if (typeof t?.route !== "string" || !(learnedQuote(t) || verifiedRead(t))) continue;
     // A learned quote is never displaced by a verified read on the same key,
     // so admitting verified reads cannot change which row the older rules
@@ -6653,10 +6670,30 @@ function applyUnfillableExtension(row, observed) {
   if (observed && typeof observed === "object") row.unfillableExtension = { ...observed };
   else if (Object.hasOwn(row, "unfillableExtension")) delete row.unfillableExtension;
 }
-/** Carries what `learned` (learnedRowsOf) remembers onto one current row, in place. */
+/** A row its seller's documents mark free that carries a quote its own verb
+ *  never answered: another verb's price and chains, lent through the route
+ *  fallback below and then remembered as the row's own. */
+const borrowedOntoFree = (t) => t?.paid === false && t.quoteSource === "live-402" && !isPricedAboveZero(t.originDeclaredPrice) && !stampIsOwn(t);
+/** Takes that quote off again, back to the chains its documents named. */
+function dropBorrowedQuote(t) {
+  t.price = null;
+  if (Array.isArray(t.documentedNetworks) && t.documentedNetworks.length) t.networks = t.documentedNetworks; else delete t.networks;
+  for (const k of ["documentedNetworks", "quoteSource", "quoteObservedAt", "quoteCarriedForward"]) delete t[k];
+}
+/** Carries what `learned` (learnedRowsOfSteps) remembers onto one current row, in place. */
 function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
   {
-    const exact = learnedExact.get(`${String(t.method || "GET").toUpperCase()} ${t.route}`);
+    // A FREE METHOD NEVER TAKES ANOTHER METHOD'S PRICE. A seller's free GET
+    // beside its priced POST was listed at the POST's price: with no read of
+    // its own, the GET took the POST's live quote by route, was remembered
+    // with it, and, marked free, was never probed, so nothing ever took the
+    // price off again (reported 2026-12-08). A row marked free takes only what
+    // its own verb's 402 taught it; a row already holding a borrowed quote (a
+    // document answered unchanged is reused as it was kept) gives it back.
+    if (borrowedOntoFree(t)) dropBorrowedQuote(t);
+    const own = learnedExact.get(`${String(t.method || "GET").toUpperCase()} ${t.route}`);
+    const exact = own && t.paid === false && borrowedOntoFree({ ...own, paid: false }) ? undefined : own;
+    if (t.paid === false && !exact) return;
     const hit = exact || learnedByRoute.get(t.route);
     if (!hit) return;
     const fromQuote = learnedQuote(hit);
@@ -6702,6 +6739,12 @@ function carryLearnedOnto(t, { exact: learnedExact, byRoute: learnedByRoute }) {
         // An observed-free route carries its observation across the rebuild.
         t.paid = false;
         t.quoteSource = "live-200"; t.freeObservedAt = hit.freeObservedAt; t.quoteObservedAt = hit.quoteObservedAt;
+      } else if (exact && !isPricedAboveZero(t.originDeclaredPrice) && !isPricedAboveZero(t.price)) {
+        // Past its window the answer no longer says free, and the row is due a
+        // read; it is still the last this verb said, so it stays on the row
+        // until that read, and no other verb's price takes the gap meanwhile.
+        t.quoteSource = "live-200";
+        for (const k of ["quoteRetiredAt", "freeObservedAt", "quoteObservedAt"]) if (hit[k]) t[k] = hit[k];
       }
       return;
     }
@@ -10386,7 +10429,7 @@ export { LISTING_NAME_MAX, cleanListingText, cleanListingName, untrustedMarker, 
 /** A seller-written tool identifier (an OpenAPI operationId, a catalogue
  *  name used as the slug), cleaned and capped at ingest and again at serve. */
 export { LISTING_SLUG_MAX };
-export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingText(slug, LISTING_SLUG_MAX); }
+export function cleanListingSlug(slug) { return slug == null ? slug : cleanListingIdent(slug, LISTING_SLUG_MAX); }
 /** One outside listing as an agent-facing answer serves it: ENVELOPE ONLY.
  *  The visible fields carry only neutral values we build: `name` is the
  *  listing's method and path ("POST /v1/convert", neutralToolName), rebuilt

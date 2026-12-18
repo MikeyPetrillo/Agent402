@@ -6,6 +6,16 @@
 // for during an incident did not stop spending, and would have looked like it
 // had. Every signing path now asks this first.
 //
+// WHAT IT STOPS is listed once, in scripts/lib/signing-paths.js: every place
+// this deployment signs with a key of its own or sends money, outside-seller
+// purchases, our own settlement relayers, the Lightning refund send and the
+// referral facilitator's signed requests among them.
+// scripts/test-signing-halt.js fails on one the list does not name. Inbound
+// sales settled by an outside facilitator go on; a card refund (Stripe) is no
+// signature of ours and goes on too. The two services with a key of their own
+// (facilitator/, services/lightning-wallet/) are not called to sign while this
+// server is halted, and each reads the same variable from its own environment.
+//
 // FAILS CLOSED BY CONSTRUCTION. Only an explicit off-value ("", "0", "false",
 // "no", "off") permits signing; anything else halts. A typo therefore stops
 // spending rather than permitting it, because the cost of a wrong halt is a 503

@@ -41,7 +41,7 @@ import { judgeReadableListing, looksLikeListingInjection } from "../listing-scre
 import { stripHiddenCharacters } from "../hidden-chars.js";
 import { observeDelivery, unpaidNonAnswerReason } from "../response-observation.js";
 import { isIdentityBoundRoute } from "../payments.js";
-import { evmCredentialBudgetMs, evmCredentialSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS } from "../evm-validity.js";
+import { evmCredentialBudgetMs, sellerSettleableMs, evmSellerSignBy, EVM_SELLER_ALLOWANCE_MS, sellerWindowEndsAt } from "../evm-validity.js";
 import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { PAY_X402_TIMEOUT_MS, PAY_X402_MIN_LEG_MS } from "../buyer-timeouts.js";
 import { spendsBeforeSettlement } from "../composite-spend-guard.js";
@@ -55,11 +55,18 @@ import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
 
-// The external leg's default budget for a Solana payer: the short end of a
-// recent blockhash's life (about 60 s, the figure src/solana-buyer.js waits
-// out) less a settle margin, so the facilitator's broadcast after the handler
-// still lands inside it. SOR_SVM_BUDGET_MS overrides it.
+// The external leg's default budget for a Solana payer, less a settle margin
+// so the facilitator's broadcast after the handler still lands.
+// SOR_SVM_BUDGET_MS overrides it. The payment's own window ends it sooner: the
+// life its blockhash has left (src/rail-validity.js presents it), about 32 s
+// in all while slots take 0.21 s. A seller paid past it is paid for an answer
+// whose own payment can no longer settle.
 export const SVM_BUDGET_MS_DEFAULT = 40_000;
+export function svmLegBudgetMs(req, { nowMs = Date.now(), env = process.env } = {}) {
+  const own = Number(env.SOR_SVM_BUDGET_MS) || SVM_BUDGET_MS_DEFAULT;
+  const endsAt = sellerWindowEndsAt(req);
+  return endsAt == null ? own : Math.max(0, Math.min(own, endsAt - nowMs));
+}
 
 // The execution tiers, all from buildRouteExecuteTool, cheapest first. The
 // tier a buyer needs is quoted by /api/route (routeExecuteHint below), so
@@ -734,11 +741,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // external leg runs under a budget there too.
           const avmBudgetMs = tempoBudgetMs == null && String(payNet || "").startsWith("algorand:") ? (Number(process.env.SOR_AVM_BUDGET_MS) || 16000) : null;
           // An SVM payment is a transaction signed against a recent blockhash,
-          // which lives about a minute (the life the buyer path waits out in
-          // src/solana-buyer.js confirmSvmNotDebited), and the facilitator
-          // broadcasts it after the handler: the leg keeps a settle margin
-          // inside the short end of that life, the same rule as above.
-          const svmBudgetMs = tempoBudgetMs == null && String(payNet || "").startsWith("solana:") ? (Number(process.env.SOR_SVM_BUDGET_MS) || SVM_BUDGET_MS_DEFAULT) : null;
+          // and the facilitator broadcasts it after the handler: the leg ends
+          // a settle margin inside what that blockhash has left, as the chain
+          // reads it (svmLegBudgetMs), the same rule as above.
+          const svmBudgetMs = tempoBudgetMs == null && String(payNet || "").startsWith("solana:") ? svmLegBudgetMs(req) : null;
           const windowBudgetMs = tempoBudgetMs ?? avmBudgetMs ?? svmBudgetMs;
           const startedAt = Date.now();
           const remainingMs = () => (windowBudgetMs == null ? null : windowBudgetMs - (Date.now() - startedAt));
@@ -1060,7 +1066,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // a shorter cut prevents no payment, it only discards the answer. A
           // stock client (300 s) never meets this.
           if (tempoBudgetMs == null) {
-            const settleableMs = evmCredentialSettleableMs(req);
+            const settleableMs = sellerSettleableMs(req);
             if (settleableMs != null && settleableMs < EVM_SELLER_ALLOWANCE_MS) {
               throw bad(`Too little of your payment authorization's life is left for a seller to answer and this payment to settle (EVM credentials expire at their validBefore, and must still be valid 6 s after the answer). Nothing was spent.${notChargedOn(req)} Retry with a fresh authorization: a stock client signs 300 s ahead.`, 504);
             }
@@ -1436,7 +1442,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
         // only shares the task's common words ("ip geolocation" is not
         // ip-info's). The same uncharged 404 as the judged refusal below;
         // every other task goes on exactly as before.
-        if (results.length && found.capabilityGap && found.capabilityGapCovered === false) {
+        if (found.capabilityGap && found.capabilityGapCovered === false) {
           const hasExternal = externalEnabled() && !!resolveExternal;
           const handOffFamily = handOffGap(input.task);
           throw bad(`No tool in this catalog does that task: none of them offers ${capabilityGapLabel(found.capabilityGap)}. Nothing was run.${notChargedOn(req)} ${handOffFamily ? `The router does not buy it from an outside seller either: ${handOffFamily.handOff}.${handOffFamily.routeListed === false ? "" : " /api/route?q=<task>&include=external lists the sellers a buyer can pay directly."}` : hasExternal ? `With include:"external" an outside x402 seller is bought for it only when one is named for ${capabilityGapLabel(found.capabilityGap)}: /api/route?q=<task>&include=external lists them.` : "Try /api/find?q=<task>."}`, 404);

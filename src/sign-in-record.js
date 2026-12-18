@@ -7,6 +7,8 @@
 //   - the connector sign-in (src/mcp-oauth.js): a code asked for, a code
 //     sign-in, a grant issued, a grant revoked (and why);
 //   - a credits key revoked (src/credits.js, through server.js);
+//   - an account's access ended by the operator (its grants and sessions,
+//     src/server/operator-credits.js), with the operator credential's name;
 //   - wallet sign-in (src/wallet-sign-in.js): a sign-in, a sign-out.
 //
 // A process log is not a record: it rolls over with the host. This one is a
@@ -27,10 +29,12 @@
 //
 // BOUNDED. Rows are counted in memory and folded into the document on a timer
 // (FLUSH_MS) and at the drain; at most PENDING_MAX distinct rows wait at once
-// (any more fold into the day's overflow row for that kind and outcome), and
-// the document keeps at most MAX_ROWS rows: past it, the oldest refused rows
-// go first, so a guessing flood cannot push a sign-in or a revocation out of
-// the record. Every fold deletes rows older than KEEP_DAYS days, and so does
+// of one shedding class (any more fold into the day's overflow row for that
+// kind and outcome), and the document keeps at most MAX_ROWS rows: past it,
+// the oldest rows of the lowest class go first (shedClass): what anyone can
+// raise with no account (a refusal, a code asked for, a sign-out), then
+// wallet sign-ins (a new wallet costs nothing), then the rest, so a flood of
+// either cannot push an email sign-in, a grant or a revocation out of the record. Every fold deletes rows older than KEEP_DAYS days, and so does
 // the daily prune (pruneSignInRecord).
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -47,10 +51,13 @@ const FLUSH_MS = () => Math.max(1_000, Number(process.env.SIGN_IN_RECORD_FLUSH_M
 export const SIGN_IN_KINDS = Object.freeze([
   "balance-code", "balance-sign-in", "balance-sign-out",
   "connector-code", "connector-sign-in", "grant-issued", "grant-revoked",
-  "credits-key-revoked",
+  "credits-key-revoked", "account-access-ended",
   "wallet-sign-in", "wallet-sign-out",
 ]);
 export const SIGN_IN_OUTCOMES = Object.freeze(["ok", "fail", "limited"]);
+// The order rows go in past a bound: 0 first.
+const OPEN_KINDS = new Set(["balance-code", "connector-code", "balance-sign-out", "wallet-sign-out"]);
+const shedClass = (r) => (r.outcome !== "ok" || OPEN_KINDS.has(r.kind) ? 0 : r.kind === "wallet-sign-in" ? 1 : 2);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DIGEST_RE = /^[0-9a-f]{16}$|^overflow$|^-$/;
 const SUBJECT_RE = /^[0-9a-f]{16}$|^-$/;
@@ -96,6 +103,14 @@ let pending = new Map(); // key -> row
 let timer = null;
 let flushing = null;
 let failures = 0;
+// Whether the unwritten rows of this row's class are at their bound, so a
+// flood of one class never folds another's rows into an overflow row.
+function classFull(row) {
+  const c = shedClass(row);
+  let n = 0;
+  for (const r of pending.values()) if (shedClass(r) === c && ++n >= SIGN_IN_RECORD_PENDING_MAX) return true;
+  return false;
+}
 
 /**
  * Note one event. `kind` from SIGN_IN_KINDS, `outcome` from SIGN_IN_OUTCOMES,
@@ -109,7 +124,7 @@ export function noteSignInEvent(kind, { outcome = "ok", ip = null, subject = nul
     const why = typeof reason === "string" && REASON_RE.test(reason) ? reason : null;
     let row = { day: utcDay(now), kind, outcome, client: ip == null || ip === "" ? "-" : signInClientDigest(ip), subject: signInSubjectDigest(subject), ...(why ? { reason: why } : {}) };
     let k = keyOf(row);
-    if (!pending.has(k) && pending.size >= SIGN_IN_RECORD_PENDING_MAX) {
+    if (!pending.has(k) && pending.size >= SIGN_IN_RECORD_PENDING_MAX && classFull(row)) {
       row = { day: row.day, kind, outcome, client: "overflow", subject: "-" };
       k = keyOf(row);
     }
@@ -120,15 +135,14 @@ export function noteSignInEvent(kind, { outcome = "ok", ip = null, subject = nul
   } catch { failures++; return false; }
 }
 
-/** The rows kept: those KEEP_DAYS days old or newer, at most MAX_ROWS, refused rows shed first. */
+/** The rows kept: those KEEP_DAYS days old or newer, at most MAX_ROWS, the lowest shedding class first. */
 export function pruneSignInRows(rows, now = Date.now()) {
   const cutoff = utcDay(now - (SIGN_IN_RECORD_KEEP_DAYS - 1) * 86_400_000);
   const out = {};
   for (const [k, r] of Object.entries(rows || {})) if (validRow(r) && r.day >= cutoff && keyOf(r) === k) out[k] = r;
   const keys = Object.keys(out);
   if (keys.length > SIGN_IN_RECORD_MAX_ROWS) {
-    const refused = (r) => (r.outcome === "ok" ? 0 : 1);
-    keys.sort((a, b) => (refused(out[b]) - refused(out[a])) || (out[a].last - out[b].last));
+    keys.sort((a, b) => (shedClass(out[a]) - shedClass(out[b])) || (out[a].last - out[b].last));
     for (const k of keys.slice(0, keys.length - SIGN_IN_RECORD_MAX_ROWS)) delete out[k];
   }
   return out;

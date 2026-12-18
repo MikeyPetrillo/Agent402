@@ -115,16 +115,13 @@ async function gqlFetch(url, query, variables, label) {
 
 function pickEasNetwork(value) {
   const n = typeof value === "string" ? value.toLowerCase().trim() : "mainnet";
-  if (!EAS_INDEXERS[n]) {
+  if (!Object.hasOwn(EAS_INDEXERS, n)) {
     throw bad(`Unsupported network "${value}" for EAS - supported: ${Object.keys(EAS_INDEXERS).join(", ")}`);
   }
   return { name: n, url: EAS_INDEXERS[n] };
 }
-
-// ----------------------------------------------------------------------------
-// 1. ens-bulk-resolve — resolve N addresses to primary ENS names + avatars
-// ----------------------------------------------------------------------------
-async function ensBulkResolve({ addresses } = {}) {
+/** The input checks of ens-bulk-resolve, run before payment and before any source is read. */
+function readEnsBulkResolveInput({ addresses } = {}) {
   if (!Array.isArray(addresses) || !addresses.length) {
     throw bad('"addresses" must be a non-empty array of 0x-prefixed Ethereum addresses');
   }
@@ -134,6 +131,14 @@ async function ensBulkResolve({ addresses } = {}) {
   // Validate up-front so we never spawn fetches for malformed input — much
   // better failure mode than partial results with bad inputs intermixed.
   const normalized = addresses.map((a, i) => takeAddress(a, `addresses[${i}]`));
+  return { normalized };
+}
+
+// ----------------------------------------------------------------------------
+// 1. ens-bulk-resolve — resolve N addresses to primary ENS names + avatars
+// ----------------------------------------------------------------------------
+async function ensBulkResolve({ addresses } = {}) {
+  const { normalized } = readEnsBulkResolveInput({ addresses });
   // ensideas API is single-address; fan out sequentially with a small concurrency
   // cap so we don't hammer the upstream. The pool's per-IP rate limit is shared.
   const results = [];
@@ -192,17 +197,22 @@ async function ensBulkResolve({ addresses } = {}) {
     source: "ensideas",
   };
 }
-
-// ----------------------------------------------------------------------------
-// 2. eas-attestations — list EAS attestations (recipient or attester) on chain
-// ----------------------------------------------------------------------------
-async function easAttestations({ address, network, role, limit } = {}) {
+/** The input checks of eas-attestations, run before payment and before any source is read. */
+function readEasAttestationsInput({ address, network, role, limit } = {}) {
   const addr = takeAddress(address);
   const net = pickEasNetwork(network);
   const r = typeof role === "string" ? role.toLowerCase().trim() : "recipient";
   if (!["recipient", "attester", "either"].includes(r)) {
     throw bad('"role" must be one of: recipient, attester, either (default recipient)');
   }
+  return { addr, net, r };
+}
+
+// ----------------------------------------------------------------------------
+// 2. eas-attestations — list EAS attestations (recipient or attester) on chain
+// ----------------------------------------------------------------------------
+async function easAttestations({ address, network, role, limit } = {}) {
+  const { addr, net, r } = readEasAttestationsInput({ address, network, role, limit });
   const lim = Math.max(1, Math.min(100, Number.parseInt(limit, 10) || 20));
   // EAS schema includes both `recipient` and `attester` as filterable fields.
   // For "either" we run two filtered queries because the EAS GraphQL schema
@@ -296,6 +306,7 @@ export const ONCHAIN_IDENTITY_TOOLS = [
         },
       },
     },
+    validateInput: readEnsBulkResolveInput,
     handler: ensBulkResolve,
   },
   {
@@ -343,6 +354,7 @@ export const ONCHAIN_IDENTITY_TOOLS = [
         },
       },
     },
+    validateInput: readEasAttestationsInput,
     handler: easAttestations,
   },
 ];

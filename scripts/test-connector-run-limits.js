@@ -71,6 +71,9 @@ const { mcpLoopbackHeaders, isMcpLoopback, loopbackDeadlineOf, CONNECTOR_SETTLE_
   const asReq = (h, addr = "127.0.0.1") => ({ headers: Object.fromEntries(Object.entries(h).map(([k, v]) => [k.toLowerCase(), v])), socket: { remoteAddress: addr } });
   const genuine = asReq(mcpLoopbackHeaders({ deadlineAtMs: at }));
   ok(isMcpLoopback(genuine) === true && loopbackDeadlineOf(genuine) === at && runWindowEndsAt(genuine) === at - CONNECTOR_SETTLE_ALLOWANCE_MS && !(MCP_DEADLINE_HEADER in genuine.headers), "a genuine replay's deadline ends the run's window (less the settle allowance) and the header is removed");
+  const { markSettledFirstResend } = await import("../src/settle-first.js");
+  markSettledFirstResend(genuine, { tx: "0x1" });
+  ok(runWindowEndsAt(genuine) === at - CONNECTOR_SETTLE_ALLOWANCE_MS, "and it stands once the call's payment is settled: the connector still stops waiting then");
   const remote = asReq(mcpLoopbackHeaders({ deadlineAtMs: at }), "203.0.113.9");
   ok(isMcpLoopback(remote) === false && runWindowEndsAt(remote) == null && !(MCP_DEADLINE_HEADER in remote.headers), "the same headers from another address present nothing, and the header is removed");
   const forged = asReq({ [MCP_DEADLINE_HEADER]: String(at) });
@@ -241,6 +244,128 @@ const { mcpLoopbackHeaders, isMcpLoopback, loopbackDeadlineOf, CONNECTOR_SETTLE_
   ok(evmValidityMode({}) === "enforce", "unset, the EVM validity floor enforces");
   ok(evmValidityMode({ EVM_VALIDITY_FLOOR: "log" }) === "log" && evmValidityMode({ EVM_VALIDITY_FLOOR: "off" }) === "off", "log and off are still honored");
   ok(evmValidityMode({ FREE_MODE: "true" }) === "log", "a FREE_MODE server, which verifies no payment, logs");
+}
+
+// ---- 5. an expiry binds only while the money is still to be taken -----------------------------
+{
+  const sf = await import("../src/settle-first.js");
+  const ev = await import("../src/evm-validity.js");
+  const { reportDeadlineMs } = await import("../src/report-deadline.js");
+  const { createRailValidityGuard } = await import("../src/rail-validity.js");
+  const now = Date.now();
+  const payment = (payload) => ({ headers: { "payment-signature": Buffer.from(JSON.stringify(payload)).toString("base64") }, header(name) { return this.headers[String(name).toLowerCase()]; }, __a402ArrivedAt: now });
+  const expired = () => payment({ x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453", maxTimeoutSeconds: 300 }, payload: { authorization: { from: "0x" + "11".repeat(20), validBefore: String(Math.floor(now / 1000) - 60) }, signature: "0x" } });
+  const ownRunMs = (EVM_RUN_SECONDS.research - SETTLE_MARGIN_SECONDS) * 1000;
+  const floorOf = (req) => { const prev = process.env.EVM_VALIDITY_FLOOR; delete process.env.EVM_VALIDITY_FLOOR; const free = process.env.FREE_MODE; delete process.env.FREE_MODE; try { ev.assertEvmValidityCovers(req, "research"); return null; } catch (e) { return e.statusCode; } finally { if (prev !== undefined) process.env.EVM_VALIDITY_FLOOR = prev; if (free !== undefined) process.env.FREE_MODE = free; } };
+  /** What every reader of an expiry answers for a request whose payment window ended already. */
+  const readers = (req) => { presentRunWindow(req, now - 1_000); return {
+    floor: floorOf(req), settleable: ev.evmCredentialSettleableMs(req), budget: ev.evmCredentialBudgetMs(req), signBy: ev.evmSellerSignBy(req),
+    window: runWindowEndsAt(req), ceiling: runWindowCeilingMs(req), report: reportDeadlineMs(req, "research", { nowMs: now }),
+  }; };
+  const bound = (r) => r.floor === 422 && r.settleable < 0 && r.budget < 0 && r.signBy < now && r.window === now - 1_000 && r.ceiling === 1 && r.report < 0;
+  const free = (r) => r.floor === null && r.settleable === null && r.budget === null && r.signBy === null && r.window === null && r.ceiling === null && r.report === ownRunMs;
+
+  const unsettled = expired();
+  ok(sf.paymentExpiryBinds(unsettled) && bound(readers(unsettled)), "control: an expired payment still to be settled is bound by its expiry in every reader");
+  const resend = expired(); sf.markSettledFirstResend(resend, { tx: "0x1" });
+  ok(free(readers(resend)), "the resend of a payment settled first is bound by it in none; a report keeps its own run limit");
+  const final = expired(); sf.markFinalBeforeHandler({}, final);
+  ok(free(readers(final)), "nor is a payment that was final before its handler");
+  let settles = 0;
+  const armed = expired(); sf.armSettleFirst(armed, { run: async () => { settles++; sf.markSettledFirst(armed, { at: now }); } });
+  ok(free(readers(armed)), "nor is an armed run: its payment settles before its first paid upstream call");
+  await sf.settleBeforeUpstream(armed);
+  sf.disarmSettleFirst(armed);
+  ok(settles === 1 && free(readers(armed)), "nor a run that settled, its handler ended included");
+  const kept = expired(); sf.armSettleFirst(kept, { run: async () => {} });
+  await sf.settleBeforeUpstream(kept);
+  ok(bound(readers(kept)), "an armed run whose settle point settled nothing is settled after its handler, so its expiry binds again");
+  const refused = expired(); sf.armSettleFirst(refused, { run: async () => { throw sf.settleFirstRefusal(null); } });
+  await sf.settleBeforeUpstream(refused).catch(() => {});
+  ok(bound(readers(refused)), "and so does one whose settlement was refused");
+  ok(bound(readers(Object.create(resend, { headers: { value: resend.headers }, header: { value: resend.header } }))), "the mark is read as the request's own, never inherited");
+
+  // The chat tiers' attempt, and what it may say of the money.
+  const { paymentWindowTimeoutMs } = await import("../src/tools/llm-gateway-kit.js");
+  const { notChargedOn } = await import("../src/not-charged.js");
+  let chat = null; try { paymentWindowTimeoutMs(expired(), 60_000); } catch (e) { chat = e; }
+  ok(chat?.statusCode === 504 && /Nothing was charged\./.test(chat.message), "control: a chat attempt on an expired, unsettled payment is a 504 that says nothing was charged");
+  for (const [name, req] of [["resend", resend], ["settled", armed]]) ok(paymentWindowTimeoutMs(req, 60_000) === 60_000 && notChargedOn(req) === "", `a ${name} chat attempt keeps its whole timeout, and no text made for it says nothing was charged`);
+
+  // An older payment's echoed window is the buyer's own word: it lowers no floor.
+  const echo = (x402Version) => payment({ x402Version, accepted: { scheme: "exact", network: "eip155:8453", maxTimeoutSeconds: 60 }, payload: { authorization: { from: "0x" + "11".repeat(20), validBefore: String(Math.floor(now / 1000) + 20) }, signature: "0x" } });
+  ok(floorOf(echo(1)) === 422, "a v1 payment echoing a 60 s window meets the floor our own offer sets");
+  ok(floorOf(echo(2)) === null, "control: a v2 accept, matched against our offer before the run, is read as the window we offered");
+
+  // A caller's own deadline is not a payment's expiry: it stands after the money is taken.
+  const caller = expired(); sf.markSettledFirstResend(caller, { tx: "0x1" });
+  presentRunWindow(caller, now + 30_000, { caller: true }); presentRunWindow(caller, now + 5_000);
+  ok(runWindowEndsAt(caller) === now + 30_000, "a settled call still ends by its caller's own deadline, never by its payment's");
+  const both = {}; presentRunWindow(both, now + 30_000, { caller: true }); presentRunWindow(both, now + 5_000);
+  ok(runWindowEndsAt(both) === now + 5_000, "control: unsettled, the earlier of the two stands");
+
+  // The Solana and Algorand guard reads no life for money already taken.
+  let asked = 0;
+  const guard = createRailValidityGuard({ answer: async () => null, refusal: () => new Error("x"), lifeOf: async () => { asked++; return { rail: "svm", expiresAtMs: now - 1, remainingSeconds: 0, requiredSeconds: 10 }; }, log: () => {} });
+  await guard(resend, "research");
+  let refusal = null; try { await guard(expired(), "research"); } catch (e) { refusal = e; }
+  ok(asked === 1 && refusal?.statusCode === 422, "the rail guard passes a payment already taken and still refuses one that is not");
+
+  // An armed run is read as settled before its paid work, so no route that
+  // pays an outside seller by the buyer's expiry may settle first.
+  const { settleFirstSlugs, SETTLE_FIRST_GATEWAY_TOOLS } = await import("../src/settle-first-tools.js");
+  const sellers = ["route-execute", "route-execute-plus", "route-execute-mid", "route-execute-max", "route-execute-pro", "seller-payability", "flight-search", "flight-status", "decide-execute"];
+  const both2 = [...settleFirstSlugs(SETTLE_FIRST_GATEWAY_TOOLS)].filter((s) => sellers.includes(s));
+  ok(both2.length === 0, `no route that pays an outside seller settles first (${both2.join(", ") || "none"})`);
+  ok(!packSellers(sellers, (await import("../src/pack-step-guards.js"))).length, "and no skill pack runs one as a step");
+  function packSellers(list, { packRouteSlugs, packInherits }) { return packRouteSlugs().filter((p) => packInherits(p, (step) => list.includes(step))); }
+}
+
+// ---- 6. work that is no fetch ends by the run's ceiling too ------------------------------------
+{
+  const { withRunCeiling } = await import("../src/run-ceiling.js");
+  const caught = async (fn) => { const t0 = Date.now(); try { await fn(); return { took: Date.now() - t0 }; } catch (e) { return { status: e.statusCode, cut: e.ceilingCut === true, took: Date.now() - t0 }; } };
+  const alive = setInterval(() => {}, 1_000);
+  try {
+    // A PDF worker that never answers.
+    const { writeFileSync, mkdtempSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "a402-ceiling-"));
+    const pdf = await import("../src/tools/pdf-offthread.js");
+    try {
+      writeFileSync(join(dir, "hang.mjs"), "setInterval(() => {}, 1000);");
+      pdf.__setPdfWorkerForTest(join(dir, "hang.mjs"));
+      const op = await caught(() => withRunCeiling(400, () => pdf.runPdfOp("info", [Buffer.from("x")])));
+      ok(op.status === 504 && op.cut && op.took < 5_000, `a PDF transform ends at the run's ceiling, a 504 and not a refusal of the document (${JSON.stringify(op)})`);
+      const own = await caught(() => pdf.runPdfOp("info", [Buffer.from("x")], [], { timeoutMs: 400 }));
+      ok(own.status === 422 && !own.cut, `control: with no ceiling its own limit is the 422 it was (${JSON.stringify(own)})`);
+    } finally { pdf.__setPdfWorkerForTest(null); rmSync(dir, { recursive: true, force: true }); }
+    const text = await caught(() => withRunCeiling(3, () => pdf.runPdfText(Buffer.from("%PDF-1.4 not a document"))));
+    ok(text.status === 504 && text.cut, `PDF text extraction ends at it too (${JSON.stringify(text)})`);
+    // ffmpeg: the process gets what the ceiling has left, and is not started past it.
+    const media = await import("../src/tools/media-kit.js");
+    const given = [];
+    media.__setExecFileForTest((bin, args, opts, cb) => { given.push(opts.timeout); setTimeout(() => cb(Object.assign(new Error("killed"), { killed: true })), Math.min(opts.timeout, 500)); });
+    try {
+      const cut = await caught(() => withRunCeiling(300, () => media.transcodePcm(Buffer.alloc(64), "opus")));
+      ok(given[0] > 0 && given[0] <= 300 && cut.status === 504 && cut.cut, `a media run's process is given the ceiling's time left, and its end is a 504 (${given[0]} ms, ${JSON.stringify(cut)})`);
+      const free = await caught(() => media.transcodePcm(Buffer.alloc(64), "opus"));
+      ok(given[1] === 90_000 && free.status === 422, `control: with no ceiling it keeps its own limit and answer (${given[1]} ms, ${free.status})`);
+    } finally { media.__setExecFileForTest(null); }
+    // The browser worker: the wait for its answer.
+    const { createServer } = await import("node:http");
+    const hang = createServer(() => {});
+    await new Promise((r) => hang.listen(0, "127.0.0.1", r));
+    const prev = process.env.RENDER_WORKER_URL;
+    process.env.RENDER_WORKER_URL = `http://127.0.0.1:${hang.address().port}`;
+    try {
+      const { runOnWorker } = await import("../src/worker-client.js");
+      const w = await caught(() => withRunCeiling(400, () => runOnWorker("screenshot", {})));
+      ok(w.status === 503 && w.took >= 300 && w.took < 5_000, `the wait for the browser worker ends at it (${JSON.stringify(w)})`);
+    } finally { if (prev === undefined) delete process.env.RENDER_WORKER_URL; else process.env.RENDER_WORKER_URL = prev; hang.closeAllConnections(); hang.close(); }
+    ok(/capByCeiling\(EXEC_DEADLINE_MS\)/.test(src("src/tools/render.js")) && /timeout: capByCeiling\(RUN_TIMEOUT_MS\)/.test(src("src/tools/video-join-kit.js")), "an in-process render and the video join read the same ceiling");
+  } finally { clearInterval(alive); }
 }
 
 console.log(`test-connector-run-limits: ${n} assertions ok`);

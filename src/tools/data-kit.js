@@ -112,6 +112,35 @@ function serveStaleOrThrow(cache, key, slug, err) {
   console.warn(`[${slug}] upstream failed - serving cached copy from ${new Date(e.fetchedAt).toISOString()}`);
   return { ...e.response, stale: true };
 }
+/** The input checks of public-holidays, run before payment and before any source is read. */
+function readPublicHolidaysInput(i) {
+  const country = parseCountry(i.country);
+  const year = parseYear(i.year);
+  const subdivision = parseSubdivision(i.subdivision, country);
+  const types = parseTypes(i.types);
+  return { country, year, subdivision, types };
+}
+/** The input checks of weather-forecast, run before payment and before any source is read. */
+function readWeatherForecastInput(i) {
+  const lat = Number(i.lat), lon = Number(i.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw bad("lat and lon must be valid coordinates");
+  return { lat, lon };
+}
+/** The input checks of fx-rate, run before payment and before any source is read. */
+function readFxRateInput(i) {
+  const from = String(i.from ?? "").trim().toUpperCase();
+  const to = String(i.to ?? "").trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes (e.g. USD, EUR)");
+  const amount = Number(i.amount ?? 1);
+  if (!Number.isFinite(amount) || amount <= 0) throw bad('"amount" must be a positive number');
+  return { from, to, amount };
+}
+/** The input checks of barcode-lookup, run before payment and before any source is read. */
+function readBarcodeLookupInput(i) {
+  const code = String(i.code ?? "").trim();
+  if (!/^\d{8,14}$/.test(code)) throw bad("code must be 8-14 digits (a UPC/EAN barcode)");
+  return { code };
+}
 
 export const DATA_TOOLS = [
   {
@@ -132,9 +161,9 @@ export const DATA_TOOLS = [
         },
       },
     },
+    validateInput: readBarcodeLookupInput,
     handler: async (i, req) => {
-      const code = String(i.code ?? "").trim();
-      if (!/^\d{8,14}$/.test(code)) throw bad("code must be 8-14 digits (a UPC/EAN barcode)");
+      const { code } = readBarcodeLookupInput(i);
       const fresh = cacheFresh(BARCODE_CACHE, code);
       if (fresh) return { ...fresh.response };
       const url = `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,brands,categories,quantity,nutrition_grades,countries,image_url`;
@@ -192,12 +221,9 @@ export const DATA_TOOLS = [
       },
       output: { example: { from: "USD", to: "EUR", amount: 100, rate: 0.923, result: 92.3, date: "2026-06-13", source: "European Central Bank euro foreign exchange reference rates (via Frankfurter)", rateBasis: "inverse of the ECB euro reference rate, computed" } },
     },
+    validateInput: readFxRateInput,
     handler: async (i) => {
-      const from = String(i.from ?? "").trim().toUpperCase();
-      const to = String(i.to ?? "").trim().toUpperCase();
-      if (!/^[A-Z]{3}$/.test(from) || !/^[A-Z]{3}$/.test(to)) throw bad("from and to must be 3-letter currency codes (e.g. USD, EUR)");
-      const amount = Number(i.amount ?? 1);
-      if (!Number.isFinite(amount) || amount <= 0) throw bad('"amount" must be a positive number');
+      const { from, to, amount } = readFxRateInput(i);
       // Hit the upstream even on the identity branch so the `date` field is
       // always sourced from Frankfurter (the authoritative trading day),
       // never `new Date()`. Keeps the tool deterministic w.r.t. its inputs +
@@ -252,9 +278,9 @@ export const DATA_TOOLS = [
         },
       },
     },
+    validateInput: readWeatherForecastInput,
     handler: async (i) => {
-      const lat = Number(i.lat), lon = Number(i.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw bad("lat and lon must be valid coordinates");
+      const { lat, lon } = readWeatherForecastInput(i);
       let point;
       try {
         point = await getJson(`https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`);
@@ -305,11 +331,9 @@ export const DATA_TOOLS = [
         },
       },
     },
+    validateInput: readPublicHolidaysInput,
     handler: async (i) => {
-      const country = parseCountry(i.country);
-      const year = parseYear(i.year);
-      const subdivision = parseSubdivision(i.subdivision, country);
-      const types = parseTypes(i.types);
+      const { country, year, subdivision, types } = readPublicHolidaysInput(i);
       const { rows, stale } = await publicHolidaysCompat(country, year);
       // The v3 contract holds: `date` is the observed date (v3's own while it
       // answers, then the published observance rule), `calendarDate` the

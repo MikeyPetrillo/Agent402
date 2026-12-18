@@ -828,12 +828,12 @@ ok(SEC_STARTS_PER_SECOND_TOTAL <= 8 && SEC_HOSTS.join() === "sec.gov,www.sec.gov
 // whose settle point returned success, and the resend of a payment settled first.
 {
   const server = serverSource();
-  ok(/setPaidBeforeRunAmbient\(\(\) => scopePaidBeforeRun\(currentRequestScope\(\)\)\);/.test(server) && /markSettledFirstResend\(req,[^\n]+\n[^\n]*\n\s*\{ const scope = currentRequestScope\(\); if \(scope\) scope\.settledFirstResend = true; \}/.test(server),
+  ok(/setPaidBeforeRunAmbient\(\(\) => scopePaidBeforeRun\(currentRequestScope\(\)\)\);/.test(server) && /markSettledFirstResend\(req,[^\n]+\n(?:[^\n]*\n){1,4}\s*\{ const scope = currentRequestScope\(\); if \(scope\) scope\.settledFirstResend = true; \}/.test(server),
     "the server registers the paid-before-run reader over the armed request and the resend mark");
   // A Tempo push transfer is final before the handler: the scope is marked
   // where the claimed credential is let through to the route, after the claim.
   const claim = server.slice(server.indexOf("try { serve = await tempoPushDebts.claimForServe(req); }"), server.indexOf("req.tempoPushRefunded = true;"));
-  ok(/if \(!req\.tempoSettled \|\| !tempoPushHashOf\(req\)\) return next\(\);\s+let serve = true;\s+try \{ serve = await tempoPushDebts\.claimForServe/.test(server) && /if \(serve\) \{ markFinalBeforeHandler\(currentRequestScope\(\)\); return next\(\); \}/.test(claim),
+  ok(/if \(!req\.tempoSettled \|\| !tempoPushHashOf\(req\)\) return next\(\);\s+let serve = true;\s+try \{ serve = await tempoPushDebts\.claimForServe/.test(server) && /if \(serve\) \{ markFinalBeforeHandler\(currentRequestScope\(\), req\); return next\(\); \}/.test(claim),
     "the server marks a claimed Tempo push credential's run as paid before its handler");
 }
 

@@ -51,7 +51,7 @@
 // VALUES ARE TEXT. Nothing a visitor sends is run, rendered or fetched: the
 // read answers mark it untrustedContent, the CSV export prefixes a cell that
 // a spreadsheet would read as a formula, and the post answer is fixed text.
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, createPrivateKey, createPublicKey } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { join } from "node:path";
 import { readdirSync, unlinkSync } from "node:fs";
@@ -61,10 +61,10 @@ import { stateDbEnabled, stateDbSchema, stateQuery, records, leased, withStateTx
 import { limiterKey, wideNetworkKey } from "./rate-limit.js";
 import { contained } from "./contained-turn.js";
 import { formInboxKeyOf, formInboxEnabled, FORM_INBOX_SLUG } from "./form-inbox-switch.js";
-import { BIP39_ENGLISH_SET } from "./bip39-english.js";
+import { BIP39_ENGLISH, BIP39_ENGLISH_SET } from "./bip39-english.js";
 import { pushAll } from "./spread-safe.js";
 import { assertPublicUrl } from "./tools/fetch-guard.js";
-import { parseWebhookUrl, webhookShown, buildDelivery, sendDelivery, createInflight, RETRY_DELAYS_MS as HOOK_RETRY_DELAYS_MS, QUEUE_MAX as HOOK_QUEUE_MAX, ATTEMPT_LEASE_MS as HOOK_LEASE_MS, PER_PASS_MAX as HOOK_PER_PASS } from "./form-inbox-webhook.js";
+import { parseWebhookUrl, webhookShown, buildDelivery, sendDelivery, createInflight, RETRY_DELAYS_MS as HOOK_RETRY_DELAYS_MS, QUEUE_MAX as HOOK_QUEUE_MAX, ATTEMPT_LEASE_MS as HOOK_LEASE_MS, PER_PASS_MAX as HOOK_PER_PASS, SWEEP_OWNERS as HOOK_SWEEP_OWNERS } from "./form-inbox-webhook.js";
 
 export { FORM_INBOX_SLUG };
 /** Days an inbox takes posts: its price covers this period. */
@@ -154,15 +154,16 @@ export function credentialFieldRule(name) {
   return null;
 }
 
-const luhn = (digits) => {
+const luhnSum = (digits) => {
   let sum = 0;
   for (let i = 0; i < digits.length; i++) {
     let d = digits.charCodeAt(digits.length - 1 - i) - 48;
     if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
     sum += d;
   }
-  return sum % 10 === 0;
+  return sum;
 };
+const luhn = (digits) => luhnSum(digits) % 10 === 0;
 // A decimal digit of any script (Unicode Nd) as its ASCII digit. Every Nd
 // block is a run of ten from zero, and runs that touch (the mathematical
 // digits, which NFKC already folds) are tens from zero too, so a digit's value
@@ -195,14 +196,8 @@ function foldText(s) {
   return unconfuse(s.normalize("NFKC").replace(/[\p{Cf}\p{M}]/gu, "").replace(/[\p{Zs}\t]/gu, " ").replace(/[\p{Pd}−]/gu, "-")
     .replace(/(?![0-9])\p{Nd}/gu, asciiDigit));
 }
-// A separator between digit groups: a run of one to three characters that are
-// neither letters nor digits (spaces, dots, dashes, slashes, underscores ...).
-const SEP = String.raw`[^\p{L}\p{N}]{1,3}`;
 // Words in a value or a field name that say a bare nine-digit number is a social security number.
 const SSN_CONTEXT_RE = /(?<![a-z])s\.?s\.?n(?![a-z])|social\s?security/i;
-// The groups stand alone: no digit, dash or "digit space" before, no digit or separator-and-digit after.
-// The separator is any run of one to three non-letter, non-digit characters, the same one both times.
-const SSN_DASHED_RE = new RegExp(String.raw`(?<![\p{L}\p{N}]|[0-9]${SEP})(?!000|666|9[0-9]{2})[0-9]{3}(${SEP})(?!00)[0-9]{2}\1(?!0000)[0-9]{4}(?![\p{L}\p{N}]|${SEP}[0-9])`, "u");
 const SSN_BARE_RE = /(?<![0-9])(?!000|666|9[0-9]{2})[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}(?![0-9])/;
 // DIGIT GROUPS. A value's runs of digits, and the text between neighbors. A
 // gap is a separator when it is one to four characters with at most one
@@ -222,17 +217,6 @@ function digitGroups(v) {
     if (groups.length > 20_000) break;
   }
   return groups;
-}
-// Runs: [first, last] index pairs over groups joined by one identical separator.
-function sameSeparatorRuns(groups) {
-  const runs = [];
-  let a = 0;
-  for (let i = 1; i <= groups.length; i++) {
-    const g = groups[i];
-    const joins = g && g.gap !== null && (i - 1 === a || g.gap === groups[a + 1].gap);
-    if (!joins) { if (i - 1 > a) runs.push([a, i - 1]); a = i; }
-  }
-  return runs;
 }
 // The groups from `first` to `last` stand alone: no letter or digit touches
 // them on either side, so digits inside a word, a hash or an id are not read.
@@ -326,15 +310,18 @@ function cardSpans(v, groups = digitGroups(v)) {
 }
 const ssnDigits = (area, group, serial) => area.length === 3 && group.length === 2 && serial.length === 4 && !/^(?:000|666|9)/.test(area) && group !== "00" && serial !== "0000";
 /** SSNs in a value's digit groups: the separated 3-2-4 shape, one separator
- *  repeated (any separator of up to four characters, a letter at most),
- *  standing alone: no other group is joined to it by a separator. Beside a
- *  word that names an SSN (or in a field named for one), any chain of
- *  separated groups holding nine digits. Each one's span is pushed to `out`. */
+ *  both times (any of up to four characters, a letter at most), no letter or
+ *  digit touching it. A whole one is read whatever numbers stand beside it;
+ *  only a group joined by that same separator makes it part of a longer
+ *  number ("123-45-6789-12", a list), and not where a word names an SSN.
+ *  Beside such a word (or in a field named for one), any chain of separated
+ *  groups holding nine digits too. Each one's span is pushed to `out`. */
 function ssnGroupSpans(v, groups, cued, out) {
-  for (const [a, b] of sameSeparatorRuns(groups)) {
-    if (b - a !== 2 || !standsAlone(v, groups[a], groups[b]) || (hexLetterGap(groups[a + 1].gap) && !cued)) continue;
-    if (groups[a].gap !== null || (groups[b + 1] && groups[b + 1].gap !== null)) continue;
-    if (ssnDigits(groups[a].digits, groups[a + 1].digits, groups[b].digits)) out.push([groups[a].start, groups[b].end, "ssn", "a social security number"]);
+  for (let i = 0; i + 2 < groups.length; i++) {
+    const a = groups[i], b = groups[i + 2], sep = groups[i + 1].gap;
+    if (sep === null || b.gap !== sep || !ssnDigits(a.digits, groups[i + 1].digits, b.digits)) continue;
+    if (!standsAlone(v, a, b) || (!cued && (hexLetterGap(sep) || a.gap === sep || groups[i + 3]?.gap === sep))) continue;
+    out.push([a.start, b.end, "ssn", "a social security number"]);
   }
   if (!cued) return;
   let start = 0;
@@ -372,6 +359,125 @@ function base58Bytes(s) {
 }
 // The same key as a list of 64 byte values ("[12,34,...]", the keypair file form).
 const BYTE_ARRAY_KEY_G = /\[\s*(?:[0-9]{1,3}\s*,\s*){63}[0-9]{1,3}\s*\]/g;
+// A key's parts: the shortest long part, read whatever text or field stands between, and how many make one.
+const HEX_PART_MIN = 16, B58_PART_MIN = 20, KEY_PARTS_MAX = 4;
+const HEX_RUN_G = new RegExp(`[0-9a-f]{${HEX_PART_MIN},}`, "gi");
+const B58_RUN_G = new RegExp(`[1-9A-HJ-NP-Za-km-z]{${B58_PART_MIN},}`, "g");
+// The same 64 hex digits written in pieces (a line break, spaces, dashes,
+// colons, dots or underscores between): pieces of one size, the last one no longer, that make 64 in all;
+// or two to four pieces of eight or more digits. A UUID (8-4-4-4-12) is
+// neither, nor is a longer list of short hashes. At least one letter, so a
+// list of numbers is not a key.
+const HEX_PIECE_G = /(?<![0-9a-z])(?:0x)?([0-9a-f]{2,62})(?![0-9a-z])/gi;
+const PIECE_GAP_RE = /^[\s\-:._]{1,4}$/;
+/** Two to four neighboring hex runs of HEX_PART_MIN or more in one field that
+ *  make 64 digits together, whatever text stands between them (", ", "/",
+ *  "and"), as the same parts are read across fields. Each run is masked, the
+ *  text between is kept. */
+function hexRunSpans(v, out) {
+  let last = [];
+  for (const m of v.matchAll(HEX_RUN_G)) {
+    const p = { start: m.index, end: m.index + m[0].length, t: m[0] };
+    for (let i = last.length - 1, n = p.t.length; i >= 0 && (n += last[i].t.length) <= 64; i--) {
+      const key = [...last.slice(i), p];
+      if (n === 64 && key.some((x) => /[a-f]/i.test(x.t))) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+    }
+    last = [...last.slice(-(KEY_PARTS_MAX - 2)), p];
+  }
+}
+function hexPieceSpans(v, out) {
+  const found = (ps) => { if (ps.some((p) => /[a-f]/i.test(p.t))) out.push([ps[0].start, ps[ps.length - 1].end, "private_key", "a wallet secret key"]); };
+  let same = []; // pieces of one size in a row
+  let long = []; // the last pieces of eight or more, at most three
+  const endSame = () => { if (same.length > 1 && same.reduce((n, p) => n + p.t.length, 0) === 64) found(same); same = []; };
+  let prev = null;
+  for (const m of v.matchAll(HEX_PIECE_G)) {
+    const p = { start: m.index, end: m.index + m[0].length, t: m[1] }, size = p.t.length;
+    if (!prev || !PIECE_GAP_RE.test(v.slice(prev.end, p.start))) { endSame(); long = []; }
+    const first = same[0]?.t.length;
+    if (same.length && (size > first || same[same.length - 1].t.length !== first)) endSame();
+    same.push(p);
+    if (size < 8) long = []; else {
+      for (let i = long.length - 1, n = size; i >= 0 && (n += long[i].t.length) <= 64; i--) if (n === 64) found([...long.slice(i), p]);
+      long = [...long.slice(-2), p];
+    }
+    prev = p;
+  }
+  endSame();
+}
+// A base58 key in two to four pieces of B58_PART_MIN characters or more. Two
+// 32-byte addresses can decode to 64 bytes together as well: they are a key's
+// halves only when they make a real keypair (b58KeyParts), one rule for pieces
+// side by side, runs with text between and fields of their own.
+function b58PieceSpans(v, out) {
+  let pieces = [];
+  for (const m of v.matchAll(B58_RUN_G)) {
+    const p = { start: m.index, end: m.index + m[0].length, t: m[0] }, prev = pieces[pieces.length - 1];
+    pieces = prev && PIECE_GAP_RE.test(v.slice(prev.end, p.start)) ? [...pieces.slice(-3), p] : [p];
+    for (let i = pieces.length - 2, n = p.t.length; i >= 0 && (n += pieces[i].t.length) <= 90; i--) {
+      const key = pieces.slice(i);
+      if (n >= 80 && b58KeyParts(key.map((x) => x.t))) out.push([key[0].start, p.end, "private_key", "a wallet secret key"]);
+    }
+  }
+}
+/** Whether 64 bytes in base58 are a Solana keypair: its second half is the
+ *  public key of the first. */
+const ED25519_SEED_DER = Buffer.from("302e020100300506032b657004220420", "hex");
+function isKeypair(s) {
+  let n = 0n;
+  for (const c of s) n = n * 58n + BigInt(B58.indexOf(c));
+  const b = Buffer.from(n.toString(16).padStart(128, "0"), "hex");
+  if (b.length !== 64) return false;
+  try { return createPublicKey(createPrivateKey({ key: Buffer.concat([ED25519_SEED_DER, b.subarray(0, 32)]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32).equals(b.subarray(32)); } catch { return false; }
+}
+const B58_POW = Array.from({ length: 91 }, (_, i) => 58n ** BigInt(i));
+const isAddress = (t) => t.length >= 32 && t.length <= 44 && base58Bytes(t) === 32;
+/** Whether base58 pieces, in order, are the parts of a 64-byte key. */
+function b58KeyParts(parts) {
+  const whole = parts.join("");
+  return base58Bytes(whole) === 64 && (!(parts.length === 2 && parts.every(isAddress)) || isKeypair(whole));
+}
+/** The same key in two to four runs of B58_PART_MIN or more in one field,
+ *  whatever text stands between them (", ", " / ", "and"), as hexRunSpans reads
+ *  hex. Runs that make a real keypair are its parts. Two runs that make 64
+ *  bytes are masked too unless each is an address by itself (32 bytes), and so
+ *  with any other runs between them (a long word is one); three or four that
+ *  make no keypair are ids. Each run is masked, the text kept. Pairs are tried
+ *  nearest first; past KEYPAIR_CHECKS_MAX key derivations in one field, two
+ *  addresses further apart are not derived. */
+const KEYPAIR_CHECKS_MAX = 400;
+function b58RunSpans(v, out) {
+  let last = [];
+  const halves = [];
+  for (const m of v.matchAll(B58_RUN_G)) {
+    const p = { start: m.index, end: m.index + m[0].length, t: m[0] };
+    if (p.t.length <= 90 - B58_PART_MIN) halves.push(p);
+    const tryKey = (key) => {
+      const whole = key.map((x) => x.t).join("");
+      if (whole.length < 80 || whole.length > 90 || base58Bytes(whole) !== 64) return;
+      if (isKeypair(whole)) for (const x of key) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+    };
+    for (let i = last.length - 1; i >= 0; i--) {
+      const run = last.slice(i);
+      if (run.length > 1 && run.length < KEY_PARTS_MAX) tryKey([...run, p]);
+      for (let k = 1; run.length > 2 && k < run.length; k++) tryKey([...run.slice(0, k), ...run.slice(k + 1), p]); // one run passed over
+    }
+    last = [...last.slice(-(KEY_PARTS_MAX - 1)), p];
+  }
+  // Every pair. Each run's number is worked out once, so a pair costs one
+  // multiplication to tell whether it makes 64 bytes.
+  const num = halves.map((p) => { let n = 0n; for (const c of p.t) n = n * 58n + BigInt(B58.indexOf(c)); return n; });
+  const address = halves.map((p) => isAddress(p.t));
+  let checks = 0;
+  for (let gap = 1; gap < halves.length; gap++) for (let i = 0; i + gap < halves.length; i++) {
+    const a = halves[i], b = halves[i + gap], size = a.t.length + b.t.length;
+    if (size < 80 || size > 90) continue;
+    if (a.t[0] !== "1" && (num[i] * B58_POW[b.t.length] + num[i + gap]) >> 504n === 0n) continue;
+    if (a.t[0] !== "1" && (num[i] * B58_POW[b.t.length] + num[i + gap]) >> 512n !== 0n) continue;
+    if (address[i] && address[i + gap] && ++checks > KEYPAIR_CHECKS_MAX) continue;
+    if (b58KeyParts([a.t, b.t])) for (const x of [a, b]) out.push([x.start, x.end, "private_key", "a wallet secret key"]);
+  }
+}
 function walletKeySpans(v, out) {
   for (const m of v.matchAll(HEX_KEY_G)) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
   for (const m of v.matchAll(B58_TOKEN_RE)) if (base58Bytes(m[0]) === 64) out.push([m.index, m.index + m[0].length, "private_key", "a wallet secret key"]);
@@ -397,25 +503,69 @@ function armorSpans(v, out) {
   }
 }
 // A recovery phrase: twelve or more words in a row, each on the BIP-39
-// English list, whatever stands between them (spaces, commas, numbering).
-function phraseSpans(v, out) {
-  let run = 0, start = 0, last = 0;
-  for (const m of v.matchAll(/[A-Za-z]+/g)) {
-    if (BIP39_ENGLISH_SET.has(m[0].toLowerCase())) { if (run === 0) start = m.index; run++; last = m.index + m[0].length; continue; }
-    if (run >= 12) out.push([start, last, "recovery_phrase", "a wallet recovery phrase"]);
-    run = 0;
+// English list, whatever stands between them (spaces, commas, numbering); or
+// the same with one or two other words between every two, the same or new ones
+// each time ("legal foo winner bar ..."). When some of those other words are on the list as
+// well ("one legal two winner"), only where twelve in a row carry a phrase's
+// own checksum, or PHRASE_SURE or more: ordinary prose makes the shape by chance.
+const PHRASE_SURE = 20;
+// Two runs of PHRASE_RUN_MIN or more with at most this many other words
+// between them ("six words and then six words") are read as one.
+const PHRASE_BREAK_MAX = 2;
+const BIP39_INDEX = new Map(BIP39_ENGLISH.map((w, i) => [w, i]));
+function phraseChecksumOk(words) { // twelve words: 128 bits and their 4-bit checksum
+  let n = 0n;
+  for (const w of words) n = (n << 11n) | BigInt(BIP39_INDEX.get(w));
+  return createHash("sha256").update(Buffer.from((n >> 4n).toString(16).padStart(32, "0"), "hex")).digest()[0] >> 4 === Number(n & 15n);
+}
+/** `fields`: `v` is a post's fields joined. The words between two listed ones
+ *  can then be another field's own, so only one and the same word each time
+ *  ("part 1: legal", "part 2: winner") is read past. */
+function phraseSpans(v, out, { fields = false } = {}) {
+  const words = [];
+  for (const m of v.matchAll(/[A-Za-z]+/g)) { const w = m[0].toLowerCase(); words.push({ w, start: m.index, end: m.index + m[0].length, on: BIP39_ENGLISH_SET.has(w) }); }
+  const put = (a, b) => out.push([words[a].start, words[b].end, "recovery_phrase", "a wallet recovery phrase"]);
+  const runs = [];
+  words.forEach((x, i) => { if (x.on) { if (i && words[i - 1].on) runs[runs.length - 1][1] = i; else runs.push([i, i]); } });
+  const size = (r) => r[1] - r[0] + 1;
+  for (let k = 1; !fields && k < runs.length; k++) {
+    const a = runs[k - 1], b = runs[k];
+    if (b[0] - a[1] - 1 <= PHRASE_BREAK_MAX && Math.min(size(a), size(b)) >= PHRASE_RUN_MIN && size(a) + size(b) >= 12) { put(...a); put(...b); }
   }
-  if (run >= 12) out.push([start, last, "recovery_phrase", "a wallet recovery phrase"]);
+  // One run: nothing stands between any two.
+  for (let step = 1; step <= (runs.length === 1 ? 1 : fields ? 2 : 3); step++) for (let from = 0; from < step; from++) {
+    let first = -1; // the run's first word
+    let clear = 0; // the first word after the last pair with a listed word between
+    const end = (last) => {
+      const n = first < 0 ? 0 : (last - first) / step + 1;
+      if (n >= 12) {
+        if ((last - clear) / step + 1 >= 12) put(clear, last);
+        const at = (k) => words[first + k * step].w;
+        if (clear > first && (n >= PHRASE_SURE || Array.from({ length: n - 11 }, (_, k) => k).some((k) => phraseChecksumOk(Array.from({ length: 12 }, (_, x) => at(k + x)))))) put(first, last);
+      }
+      first = -1;
+    };
+    let i = from;
+    for (; i < words.length; i += step) {
+      if (!words[i].on) { end(i - step); continue; }
+      if (first < 0) { first = clear = i; continue; }
+      if (fields && step === 2 && i - first > 2 && words[i - 1].w !== words[i - 3].w) { end(i - 2); first = clear = i - 2; }
+      let listed = false;
+      for (let k = i - step + 1; k < i; k++) listed ||= words[k].on;
+      if (!listed) continue;
+      if ((i - step - clear) / step + 1 >= 12) put(clear, i - step);
+      clear = i;
+    }
+    end(i - step);
+  }
 }
 // A US social security number: 123-45-6789 or 123 45 6789 (one separator
 // throughout, any separator of up to four characters); a bare 123456789, or
 // nine digits in separated groups, only beside words that name it or in a
 // field named for it (`cued`), so an ordinary nine-digit order or account
 // number is kept.
-const SSN_DASHED_G = new RegExp(SSN_DASHED_RE.source, "gu");
 const SSN_BARE_G = new RegExp(SSN_BARE_RE.source, "g");
 function ssnSpans(v, groups, cued, out) {
-  for (const m of v.matchAll(SSN_DASHED_G)) out.push([m.index, m.index + m[0].length, "ssn", "a social security number"]);
   if (cued) for (const m of v.matchAll(SSN_BARE_G)) out.push([m.index, m.index + m[0].length, "ssn", "a social security number"]);
   ssnGroupSpans(v, groups, cued, out);
 }
@@ -428,6 +578,10 @@ function findInValue(v, { cued = false } = {}) {
   ssnSpans(v, groups, cued || SSN_CONTEXT_RE.test(v), out);
   armorSpans(v, out);
   walletKeySpans(v, out);
+  hexPieceSpans(v, out);
+  hexRunSpans(v, out);
+  b58PieceSpans(v, out);
+  b58RunSpans(v, out);
   phraseSpans(v, out);
   return out;
 }
@@ -444,35 +598,36 @@ export function credentialValueRule(value, { fieldName = "" } = {}) {
 // boundary for words and keys, and a separator the card and SSN rules read, so
 // a card in four fields of four digits reads as "4111 1111 1111 1111".
 export const POST_JOIN = " ";
-// THE WHOLE POST BY PART SHAPE. The inbox's owner lays out the fields and can
-// put an ordinary field (an email box, a hidden input) between the parts of a
-// split value, so the parts are read by their shape, not by standing side by
-// side:
-// - phrase: the words of every field whose every word is a BIP-39 word are
-//   counted together, wherever the fields stand; twelve or more is a phrase.
-//   A free-text field counts only when EVERY word in it is on the list, so a
-//   message of common words (nearly all hold a word that is not) adds nothing.
-// - digits: only the fields that are all digits (any separators, no letter),
-//   in field order. A window of two or more of those whose digits join to 13
-//   to 19 digits passing the card check is a card when it is laid out the way
-//   card boxes are (cardPartFields, which names the boxes to mask): its digit
-//   groups are a card's printed groups (fours, the last one to four digits,
-//   or 4-6-5 and 4-6-4); or its fields but the last each hold one size of one
-//   to four digits and the last one to four (sixteen boxes of one, eight of
-//   two, 3-3-3-3-4); or it is any number of boxes of any sizes side by side
-//   (8+8, 6+10, 2-6-4-4, 3-5-5-3), whatever the boxes' shapes, except a PAIR
-//   holding a contact's own field (a phone written as one, a date with
-//   separators, a zip of 5 or 9 digits, not 000xx) whose digits are no
-//   issuer's number (CARD_ISSUERS, ISSUER_RANGES): such a pair is read as
-//   what it is. Side by side counts only the all-digit fields (a filler
-//   field of "-", " ", "x", "v1" or "Plan 2" between boxes does not separate
-//   them). A box shaped like a money amount never excuses a run that passes
-//   the check. Groups of 3, 2 and 4 that pass the SSN checks are an SSN.
-// - keys: only the fields that are all hex (0x allowed) or all base58, in
-//   field order; two or more of those in a row that glue into 64 hex digits,
-//   or into a base58 token that decodes to 64 bytes, are a wallet key.
-// A window is whole fields (a visitor types one part per box). Bounded: at
-// most MAX_FIELDS fields, each window at most 19 digits or 90 characters.
+// THE WHOLE POST, ONE METHOD. The inbox's owner lays out the fields and the
+// visitor writes words beside the parts, so a split value is read the same way
+// for every kind: each field's text (already folded) gives its PARTS, the runs
+// of one material in it with their places (digits; hex; base58; listed words),
+// whatever text stands around them; acrossFields picks parts in field order,
+// one per field; the kind's own check reads the picked parts glued together;
+// and only the parts' own places are masked. A BOX (a field that is all of the
+// material) is never passed over between two picked parts; a part with text
+// beside it may be, so a decoy field does not hide the value.
+// - phrase: every word of a field that holds listed (BIP-39) words only, and
+//   the longest run of PHRASE_RUN_MIN or more listed words of any other
+//   field, counted together wherever the fields stand; twelve or more is a
+//   phrase. Prose often holds three or four listed words in a row and rarely
+//   five, so a shorter run beside other words is not counted.
+// - card: parts that join to 13 to 19 digits passing the card check, laid out
+//   the way card boxes are (cardWindow): a card's printed groups (fours, the
+//   last one to four digits, or 4-6-5 and 4-6-4); boxes of one size of one to
+//   four digits (3-3-3-3-4); or any sizes side by side (8+8, 2-6-4-4), except
+//   a PAIR holding a contact's own field (a phone written as one, a date, a
+//   zip) whose digits are no issuer's number (CARD_ISSUERS, ISSUER_RANGES).
+//   Parts apart from each other, or the last one first, are held to more
+//   (cardApart), so a street number and a phone are not read as a card.
+// - SSN: parts whose groups are 3, 2 and 4 and pass the SSN checks. A box
+//   may hold one letter, as a separator may; more text, a field
+//   between and any order only in a post that names an SSN, so "Apt 123" beside "45" and "1234 Main St" is kept.
+// - key: parts that glue into 64 hex digits, or into a base58 token that
+//   decodes to 64 bytes: whole boxes side by side, and parts of at least
+//   HEX_PART_MIN or B58_PART_MIN characters with any field between them.
+// Bounded: at most MAX_FIELDS fields, a few parts from each, and a pick holds
+// at most 19 digits, or four long key parts.
 const WORD_RE = /\p{L}+/gu;
 // All digits: no letter and at least one digit. Two linear scans (one
 // pattern with a digit between two open runs backtracks on a long field).
@@ -480,12 +635,29 @@ const LETTER_RE = /\p{L}/u;
 const digitField = (v) => !LETTER_RE.test(v) && /[0-9]/.test(v);
 const HEX_FIELD_RE = /^(?:0x)?[0-9a-f]+$/i;
 const B58_FIELD_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
-// From each part, the runs of two or more whole parts after it whose size stays at most `cap`.
-function* fieldWindows(parts, size, cap) {
-  for (let i = 0; i < parts.length; i++) {
-    let n = size(parts[i]);
-    for (let j = i + 1; j < parts.length; j++) { n += size(parts[j]); if (n > cap) break; yield parts.slice(i, j + 1); }
-  }
+const PHRASE_RUN_MIN = 5;
+/** Every pick of two or more parts in field order, at most one per field,
+ *  whose sizes add up to `min` to `cap`, the first one passing `first`, handed to `visit` (the array is
+ *  reused). `parts` are in field order, each { index, size, box, mid }: a pick
+ *  never passes over a `box`, and only a part with `mid` has parts on both sides. */
+function acrossFields(parts, { cap, min = 0, most = Infinity, first = () => true }, visit) {
+  const fields = [];
+  for (const p of parts) { if (fields.length && fields[fields.length - 1][0].index === p.index) fields[fields.length - 1].push(p); else fields.push([p]); }
+  const w = [];
+  const from = (f, size) => {
+    for (let g = f; g < fields.length; g++) {
+      for (const p of fields[g]) {
+        if (size + p.size > cap || (!w.length && !first(p))) continue;
+        w.push(p);
+        const total = size + p.size;
+        if (w.length > 1 && total >= min) visit(w);
+        if (w.length < most && total < cap && (w.length === 1 || p.mid)) from(g + 1, total);
+        w.pop();
+      }
+      if (w.length && fields[g][0].box) break;
+    }
+  };
+  from(0, 0);
 }
 // A card's printed groups: fours with a last group of one to four, or 4-6-5 and 4-6-4.
 const cardPrintGroups = (g) => g.slice(0, -1).every((x) => x.length === 4) && g[g.length - 1].length <= 4
@@ -544,144 +716,149 @@ function pairExcused(w, d) {
   if (w.length !== 2 || issuerNumber(d)) return false;
   return w.some((p) => p.contact !== null);
 }
-// Each all-digit field (any separators, no letter) is a box: its index in
-// `values`, its digit groups and count, its own shape. A field with a letter
-// and a digit adds its HEAD (the digits it starts with, no letter before or
-// among them) and its TAIL (the digits it ends with, likewise) when either
-// holds four digits or more, so "card 4111 1111" then "1111 1111 thanks" is
-// read as two parts of one card. A field with a letter whose ends hold fewer
-// digits ("v1", "Plan 2", "12 Elm St"), or with no digit (a filler such as
-// "-", " " or "x"), adds nothing, so it never separates two boxes.
+// The digit parts of a post. An all-digit field (any separators, no letter) is
+// a box. A field with letters and digits gives its chains, the digit groups no
+// letter and no long gap parts ("card 4111 1111 please"), of `min` to 19
+// digits: its first two and its last, so a long text adds a bounded few.
+// `head` and `tail`: no letter stands before, or after, the chain in its field.
+// "v1", "Plan 2" and "12 Elm St" hold fewer than END_DIGITS_MIN digits and add
+// no card part, so they never separate two boxes.
 const END_DIGITS_MIN = 4;
-function digitPartsOf(values) {
+function digitChains(v, index, min) {
+  const chains = [];
+  for (const g of digitGroups(v)) {
+    const last = chains[chains.length - 1];
+    if (last && g.gap !== null && !LETTER_RE.test(g.gap)) last.push(g); else chains.push([g]);
+  }
+  const firstLetter = v.search(LETTER_RE);
+  const parts = chains.map((gs, i) => {
+    const groups = gs.map((g) => g.digits), d = groups.join(""), span = [gs[0].start, gs[gs.length - 1].end];
+    return { index, groups, size: d.length, span, box: false, mid: chains.length === 1, head: i === 0 && firstLetter > span[0], tail: i === chains.length - 1 && !LETTER_RE.test(v.slice(span[1])) };
+  }).filter((p) => p.size >= min && p.size <= 19);
+  const few = parts.length > 3 ? [parts[0], parts[1], parts[parts.length - 1]] : parts;
+  for (const p of few) { p.contact = contactShaped(v.slice(p.span[0], p.span[1]), p.groups.join("")); p.phone = phoneLike(v, p); }
+  return few;
+}
+// A phone in a field that also holds text, or beside one: ten digits in one
+// run that are a US number, or a number written with its country code.
+const phoneLike = (v, p) => (p.groups.length === 1 && /^1?[2-9]\d{2}[2-9]\d{6}$/.test(p.groups[0])) || v[p.span[0] - 1] === "+";
+/** A post's digit parts in field order; `mixed(v)`: whether a field with a letter adds its chains. */
+function digitPartsOf(values, { min = END_DIGITS_MIN, mixed = () => true } = {}) {
   const parts = [];
   values.forEach((v, index) => {
-    if (!digitField(v)) return;
-    const groups = v.match(/[0-9]+/g), d = groups.join("");
-    parts.push({ index, groups, size: d.length, rank: parts.length, contact: contactShaped(v, d), span: digitExtent(v) });
+    if (!/[0-9]/.test(v)) return;
+    if (!digitField(v)) { if (mixed(v)) pushAll(parts, digitChains(v, index, min)); return; }
+    const groups = v.match(/[0-9]+/g), d = groups.join(""), p = { index, groups, size: d.length, contact: contactShaped(v, d), span: digitExtent(v), box: true, mid: true };
+    p.phone = phoneLike(v, p);
+    parts.push(p);
   });
   return parts;
-}
-function digitEnds(v, index) {
-  const groups = digitGroups(v), ends = [];
-  if (!groups.length) return ends;
-  const plain = (gap) => gap !== null && !LETTER_RE.test(gap);
-  const part = (gs) => {
-    const d = gs.map((g) => g.digits);
-    const size = d.join("").length;
-    const span = [gs[0].start, gs[gs.length - 1].end];
-    return size >= END_DIGITS_MIN && size <= 19 ? { index, groups: d, size, contact: contactShaped(v.slice(span[0], span[1]), d.join("")), span } : null;
-  };
-  if (!LETTER_RE.test(v.slice(0, groups[0].start))) {
-    let e = 0, n = groups[0].digits.length;
-    while (e + 1 < groups.length && plain(groups[e + 1].gap) && n <= 19) { e++; n += groups[e].digits.length; }
-    const head = part(groups.slice(0, e + 1));
-    if (head) ends.push({ ...head, type: "head" });
-  }
-  const last = groups.length - 1;
-  if (!LETTER_RE.test(v.slice(groups[last].end))) {
-    let s = last, n = groups[last].digits.length;
-    while (s > 0 && plain(groups[s].gap) && n <= 19) { s--; n += groups[s].digits.length; }
-    const tail = part(groups.slice(s, last + 1));
-    if (tail) ends.push({ ...tail, type: "tail" });
-  }
-  return ends;
 }
 // Whether a window of parts whose digits pass the card check is a card: its
 // groups are a card's printed groups, its boxes are of one size, or it is
 // not a pair a contact's field excuses (pairExcused). A box shaped like an
 // amount excuses nothing.
 function cardWindow(w) {
+  const g = w.flatMap((p) => p.groups), d = g.join(""), n = w.length - 1;
+  // Text stands only before the first part and after the last.
+  if (!w.every((p, i) => p.box || (i === 0 && p.tail) || (i === n && p.head)) || !cardDigits(d)) return false;
+  return cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size)) || !pairExcused(w, d);
+}
+// Parts that are not side by side: text where the card would go on ("4111
+// 1111 is my card", then "1111 1111"), a field with a number of its own
+// between, or the last part first. They are read as one card only when the
+// digits are an issuer's number and they are laid out as a card's groups or as two halves of eight.
+// A contact's own number (a phone, a date, a zip) is never such a part.
+// With no other number between them (`next`), two parts in order, one with
+// text beside it, may be of any sizes; the halves are read last one first
+// only then, so a form with several order numbers is not read in every pairing.
+function cardApart(w, inOrder) {
+  let sum = 0, after = 0; // the Luhn sum from the last part back, before any text is built
+  for (let i = w.length - 1; i >= 0; i--) { sum += w[i].luhn[after % 2]; after += w[i].size; }
+  if (sum % 10) return false;
   const g = w.flatMap((p) => p.groups), d = g.join("");
-  return cardDigits(d) && (cardPrintGroups(g) || sameSizeBoxes(w.map((p) => p.size)) || !pairExcused(w, d));
+  const next = w.length === 2 && Math.abs(w[0].field - w[1].field) === 1;
+  const halves = w.length === 2 && w[0].size === 8 && w[1].size === 8;
+  const laidOut = cardPrintGroups(g) || (inOrder ? halves || (next && w.some((p) => p.text)) : halves && next);
+  return laidOut && issuerNumber(d) && cardDigits(d);
 }
 /** The card parts of a post split across fields, as a map of field index to
- *  spans [start, end, "card_number"]: a window of whole boxes side by side
- *  (any number, any sizes), or a mixed field's tail, then boxes, then a
- *  mixed field's head (either end alone, or both with no box between), read
- *  by cardWindow. `values` are already read through the rules' fold, in the
- *  inbox's field order. Bounded: at most MAX_FIELDS fields, each window at
- *  most 19 digits. */
+ *  spans [start, end, "card_number"]. `values` are already read through the
+ *  rules' fold, in the inbox's field order. */
 function cardPartSpans(values) {
   const hits = new Map();
   const hit = (w) => { for (const p of w) { if (!hits.has(p.index)) hits.set(p.index, []); hits.get(p.index).push([p.span[0], p.span[1], "card_number"]); } };
-  const boxes = digitPartsOf(values);
-  for (const w of fieldWindows(boxes, (p) => p.size, 19)) if (cardWindow(w)) hit(w);
-  const ends = [];
-  values.forEach((v, i) => { if (!digitField(v) && /[0-9]/.test(v) && LETTER_RE.test(v)) pushAll(ends, digitEnds(v, i)); });
-  if (!ends.length) return hits;
-  const heads = ends.filter((p) => p.type === "head"), tails = ends.filter((p) => p.type === "tail");
-  // The heads after field `from` with no box between it and them.
-  const headsAfter = (from) => { const next = boxes.find((b) => b.index > from); return heads.filter((h) => h.index > from && (!next || h.index < next.index)); };
-  const tryWith = (w, size) => { for (const h of headsAfter(w[w.length - 1].index)) if (size + h.size <= 19 && cardWindow([...w, h])) hit([...w, h]); };
-  for (const t of tails) {
-    tryWith([t], t.size);
-    let size = t.size;
-    const w = [t];
-    for (const b of boxes) {
-      if (b.index <= t.index) continue;
-      size += b.size;
-      if (size > 19) break;
-      w.push(b);
-      if (cardWindow(w)) hit(w);
-      tryWith(w, size);
-    }
-  }
-  for (const h of heads) {
-    const before = boxes.filter((b) => b.index < h.index);
-    if (!before.length || headsAfter(before[before.length - 1].index).indexOf(h) < 0) continue;
-    let size = h.size;
-    const w = [h];
-    for (let k = before.length - 1; k >= 0; k--) {
-      size += before[k].size;
-      if (size > 19) break;
-      w.unshift(before[k]);
-      if (cardWindow(w)) hit(w);
-    }
-  }
+  const parts = digitPartsOf(values);
+  const card = { cap: 19, min: 13, first: (p) => cardLead({ digits: p.groups[0] }) };
+  acrossFields(parts, card, (w) => { if (cardWindow(w)) hit(w); });
+  const fields = [...new Set(parts.map((p) => p.index))]; // those that hold digits
+  const apart = parts.filter((p) => p.size >= END_DIGITS_MIN && p.contact === null && !p.phone).map((p) => ({ ...p, box: false, text: !p.box, field: fields.indexOf(p.index), luhn: [luhnSum(p.groups.join("")), luhnSum(p.groups.join("") + "0")] }));
+  acrossFields(apart, { ...card, most: 4 }, (w) => { if (cardApart(w, true)) hit(w); });
+  acrossFields(apart.toReversed(), { ...card, most: 4 }, (w) => { if (cardApart(w, false)) hit(w); });
   return hits;
 }
 /** The indexes of the fields that hold part of a card split across fields (cardPartSpans). */
 export const cardPartFields = (values) => new Set(cardPartSpans(values).keys());
 // The extent of a field's text without its surrounding spaces.
 const trimmedExtent = (v) => { const a = v.search(/\S/); if (a < 0) return null; let b = v.length; while (b > a && /\s/.test(v[b - 1])) b--; return [a, b]; };
-// The words of a field whose every word is a BIP-39 word, and their extent (0 when one is not).
-function bip39Field(v) {
-  let n = 0, a = -1, b = -1;
-  for (const m of v.toLowerCase().matchAll(WORD_RE)) { if (!BIP39_ENGLISH_SET.has(m[0])) return { n: 0 }; if (a < 0) a = m.index; b = m.index + m[0].length; n++; }
-  return { n, span: [a, b] };
+// The longest of a field's runs, as { n, spans }: every run of that length is
+// a place, since nothing tells two runs of one length apart.
+function longest(runs) {
+  const n = runs.reduce((m, r) => Math.max(m, r.n), 0);
+  return { n, spans: runs.filter((r) => r.n === n).map((r) => r.span) };
 }
-/** The other parts of a post read by shape, as [index, span] pairs:
- *  - phrase: the words of every field whose every word is a BIP-39 word,
- *    counted together wherever the fields stand; twelve or more is a phrase
- *    and every such field is masked;
- *  - SSN: boxes side by side holding the groups 3, 2 and 4 that pass the
- *    SSN checks;
- *  - keys: the fields that are all hex (0x allowed) or all base58, in field
- *    order (and again only those holding a digit); two or more of those in a
- *    row that glue into 64 hex digits, or into a base58 token that decodes
- *    to 64 bytes. */
-function otherPartSpans(values, put) {
-  const words = values.map(bip39Field);
-  if (words.reduce((n, w) => n + w.n, 0) >= 12) words.forEach((w, i) => { if (w.n) put(i, [w.span[0], w.span[1], "recovery_phrase", "a wallet recovery phrase"]); });
-  for (const w of fieldWindows(digitPartsOf(values), (p) => p.size, 19)) {
-    const g = w.flatMap((p) => p.groups);
-    if (g.length === 3 && ssnDigits(g[0], g[1], g[2])) for (const p of w) put(p.index, [p.span[0], p.span[1], "ssn", "a social security number"]);
+// A field's listed words: all of them when every word is on the BIP-39 list,
+// else its longest run of at least PHRASE_RUN_MIN.
+function phrasePart(v) {
+  const runs = [];
+  let all = true, run = null;
+  for (const m of v.toLowerCase().matchAll(WORD_RE)) {
+    if (!BIP39_ENGLISH_SET.has(m[0])) { all = false; run = null; continue; }
+    const end = m.index + m[0].length;
+    if (run) { run.n++; run.span[1] = end; } else runs.push(run = { n: 1, span: [m.index, end] });
   }
-  // Each key reading runs twice: over every field of the shape, and over
+  const best = longest(runs);
+  return all || best.n >= PHRASE_RUN_MIN ? best : { n: 0, spans: [] };
+}
+// The longest run of a key's alphabet in each field (`re`: at least so many
+// characters), whatever text stands around it.
+function longestRuns(values, re) {
+  const parts = [];
+  values.forEach((v, index) => {
+    const { n, spans } = longest([...v.matchAll(re)].map((m) => ({ n: m[0].length, span: [m.index, m.index + m[0].length] })));
+    if (n) parts.push({ index, t: v.slice(...spans[0]), size: n, spans, box: false, mid: true });
+  });
+  return parts;
+}
+/** The other parts of a post (see THE WHOLE POST), handed to `put` as (index, span). */
+function otherPartSpans(values, put) {
+  const words = values.map(phrasePart);
+  if (words.reduce((n, w) => n + w.n, 0) >= 12) words.forEach((w, i) => { for (const [a, b] of w.spans) put(i, [a, b, "recovery_phrase", "a wallet recovery phrase"]); });
+  const cued = values.some((v) => SSN_CONTEXT_RE.test(v));
+  const letters = (v) => (v.match(/\p{L}/gu) || []).length;
+  const digits = digitPartsOf(values, { min: 2, mixed: (v) => cued || letters(v) <= 1 }).map((p) => (cued ? { ...p, box: false } : p));
+  acrossFields(digits, { cap: 9, min: 9, most: 3 }, (w) => {
+    const g = w.flatMap((p) => p.groups);
+    // Last part first, when the four digits are no year; any order in a post that names an SSN.
+    const t = cued ? [3, 2, 4].map((n) => g.find((x) => x.length === n) || "") : g[0].length === 4 && !/^(?:19|20)/.test(g[0]) ? [...g].reverse() : g;
+    if (g.length === 3 && ssnDigits(t[0], t[1], t[2])) for (const p of w) put(p.index, [p.span[0], p.span[1], "ssn", "a social security number"]);
+  });
+  // Whole boxes side by side, read twice: every field of the alphabet, and
   // only those holding a digit, so a word of the alphabet the owner or the
   // visitor puts between the parts ("Jo", "Dee", "face") does not hide them.
-  const keyParts = (test, strip) => {
-    const all = values.map((v, index) => ({ index, t: v.trim(), span: trimmedExtent(v) })).filter((p) => test(p.t)).map((p) => ({ ...p, t: strip(p.t) }));
+  // Then the long parts of any field, with any field between them.
+  const boxes = (test, strip) => {
+    const all = values.map((v, index) => ({ index, t: v.trim(), spans: [trimmedExtent(v)], box: true, mid: true })).filter((p) => test(p.t)).map((p) => { const t = strip(p.t); return { ...p, t, size: t.length }; });
     return [all, all.filter((p) => /[0-9]/.test(p.t))];
   };
-  for (const parts of keyParts((t) => HEX_FIELD_RE.test(t), (t) => t.replace(/^0x/i, ""))) for (const w of fieldWindows(parts, (p) => p.t.length, 64)) {
-    if (w.map((p) => p.t).join("").length === 64) for (const p of w) put(p.index, [p.span[0], p.span[1], "private_key", "a wallet secret key"]);
-  }
-  for (const parts of keyParts((t) => B58_FIELD_RE.test(t), (t) => t)) for (const w of fieldWindows(parts, (p) => p.t.length, 90)) {
-    const t = w.map((p) => p.t).join("");
-    if (t.length >= 80 && base58Bytes(t) === 64) for (const p of w) put(p.index, [p.span[0], p.span[1], "private_key", "a wallet secret key"]);
-  }
+  const keyOf = (w) => { for (const p of w) if (!p.put) { p.put = true; for (const [a, b] of p.spans) put(p.index, [a, b, "private_key", "a wallet secret key"]); } };
+  const glued = (w) => w.map((p) => p.t).join("");
+  const sizeOf = (w) => w.reduce((n, p) => n + p.size, 0);
+  for (const parts of boxes((t) => HEX_FIELD_RE.test(t), (t) => t.replace(/^0x/i, ""))) acrossFields(parts, { cap: 64, min: 64 }, (w) => { if (sizeOf(w) === 64) keyOf(w); });
+  acrossFields(longestRuns(values, HEX_RUN_G), { cap: 64, min: 64, most: KEY_PARTS_MAX }, (w) => { if (sizeOf(w) === 64 && /[a-f]/i.test(glued(w))) keyOf(w); });
+  const b58Key = (w) => { if (sizeOf(w) >= 80 && !w.every((p) => p.put) && b58KeyParts(w.map((p) => p.t))) keyOf(w); };
+  for (const parts of boxes((t) => B58_FIELD_RE.test(t), (t) => t)) acrossFields(parts, { cap: 90, min: 80 }, b58Key);
+  acrossFields(longestRuns(values, B58_RUN_G), { cap: 90, min: 80, most: KEY_PARTS_MAX }, b58Key);
 }
 /** The parts of a post's fields that are masked when read together, as a
  *  map of field index to spans [start, end, kind, what]: every value in the
@@ -700,10 +877,15 @@ function postSpans(values) {
     let o = 0;
     for (const v of values) { offs.push(o); o += v.length + sep.length; }
     const joined = values.join(sep), found = [];
-    if (sep) { armorSpans(joined, found); phraseSpans(joined, found); }
+    if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true }); }
     walletKeySpans(joined, found);
     for (const [a, b, kind, what] of found) {
-      values.forEach((v, i) => { const s = Math.max(a, offs[i]), e = Math.min(b, offs[i] + v.length); if (s < e) put(i, [s - offs[i], e - offs[i], kind, what]); });
+      const cut = [];
+      values.forEach((v, i) => { const s = Math.max(a, offs[i]), e = Math.min(b, offs[i] + v.length); if (s < e) cut.push([i, s - offs[i], e - offs[i]]); });
+      // An address at the end of one field and one at the start of the next are no key.
+      const pieces = cut.map(([i, s, e]) => values[i].slice(s, e));
+      if (pieces.length === 2 && pieces.every(isAddress) && !b58KeyParts(pieces)) continue;
+      for (const [i, s, e] of cut) put(i, [s, e, kind, what]);
     }
   }
   for (const [i, spans] of cardPartSpans(values)) for (const s of spans) put(i, [...s, "a payment card number"]);
@@ -853,19 +1035,20 @@ const DIGIT_KINDS = new Set(["card_number", "ssn"]);
 function maskReach(f) {
   const text = f.text, groups = digitGroups(text), spans = [];
   if (!groups.length) return spans;
-  const joined = (a, b) => a === b || isSeparator(text.slice(a, b));
+  // A number set off from an SSN by a space is its own (", 2 dependents").
+  const joined = (a, b, kind) => a === b || (isSeparator(text.slice(a, b)) && !(kind === "ssn" && /\s/.test(text.slice(a, b))));
   let gi = 0;
   for (let m = 0; m < f.mk.length; m++) {
     if (!DIGIT_KINDS.has(f.mk[m])) continue;
     while (gi < groups.length && groups[gi].end <= m) gi++;
     const l = gi - 1;
-    if (l >= 0 && joined(groups[l].end, m)) {
+    if (l >= 0 && joined(groups[l].end, m, f.mk[m])) {
       let a = l;
       while (a > 0 && groups[a].gap !== null) a--;
       spans.push([groups[a].start, m + 1, f.mk[m]]);
     }
     const r = gi;
-    if (r < groups.length && joined(m + 1, groups[r].start)) {
+    if (r < groups.length && joined(m + 1, groups[r].start, f.mk[m])) {
       let b = r;
       while (b + 1 < groups.length && groups[b + 1].gap !== null) b++;
       spans.push([m, groups[b].end, f.mk[m]]);
@@ -908,6 +1091,13 @@ export const cardInValue = (value) => cardSpans(foldedWithPlaces(value).text).le
 export function maskPost(values, { names = [] } = {}) {
   const cuedName = values.map((_, i) => SSN_CONTEXT_RE.test(nameWords(names[i] || "").join(" ")));
   let fs = values.map((v) => foldedWithPlaces(v));
+  // A key's parts are read across fields before any field is read alone: the
+  // digits inside one hex half can pass the card check, and once they are
+  // masked the half is no part of a key and the other half would be kept.
+  for (const [i, spans] of postSpans(fs.map((f) => f.text))) {
+    const keys = spans.filter((s) => s[2] === "private_key");
+    if (keys.length) fs[i] = maskFolded(fs[i], keys);
+  }
   let dirty = fs.map(() => true);
   const bound = values.length + 2;
   for (let pass = 0; ; pass++) {
@@ -1601,7 +1791,7 @@ export function createFormInboxes({
     } catch { return { sent: 0 }; }
     const outcomes = [];
     for (const q of picked) {
-      if (!hookInflight.take()) { counts.hookDeferred++; outcomes.push({ sid: q.sid, deferred: true }); continue; }
+      if (!hookInflight.take(rec.owner)) { counts.hookDeferred++; outcomes.push({ sid: q.sid, deferred: true }); continue; }
       try {
         const sub = await store.getSub(id, q.sid);
         if (!sub) { outcomes.push({ sid: q.sid, gone: true }); continue; }
@@ -1610,9 +1800,10 @@ export function createFormInboxes({
         let status = 0;
         try { status = Number((await sendWebhook(rec.webhook.url, d))?.status) || 0; } catch { status = 0; }
         outcomes.push({ sid: q.sid, status });
-      } catch { outcomes.push({ sid: q.sid, status: 0 }); } finally { hookInflight.give(); }
+      } catch { outcomes.push({ sid: q.sid, status: 0 }); } finally { hookInflight.give(rec.owner); }
     }
     if (!outcomes.length) return { sent: 0 };
+    let more = false;
     await serial(id, async () => {
       const cur = await store.getInbox(id);
       if (!cur || !cur.webhook) return;
@@ -1632,7 +1823,11 @@ export function createFormInboxes({
       }
       if (q.length) cur.hookQueue = q; else delete cur.hookQueue;
       await store.putInbox(cur);
+      more = q.some((x) => x.next <= t);
     }).catch(() => {});
+    // What waited for a place goes out after a pass the receiver answered, not
+    // at the next sweep (a pass that delivered nothing starts no other).
+    if (more && outcomes.some((o) => o.status >= 200 && o.status < 300)) Promise.resolve().then(() => deliverHooks(id)).catch(() => {});
     return { sent: outcomes.filter((o) => !o.deferred && !o.gone).length };
   }
 
@@ -1696,7 +1891,7 @@ export function createFormInboxes({
   async function sweep({ deletionOnly = false } = {}) {
     const t = now();
     const out = { prunedSubmissions: 0, deletedInboxes: 0, droppedPending: 0, digests: 0, digestSkipped: 0, digestFailed: 0, hookDeliveries: 0 };
-    const hookDue = [];
+    const hookDue = new Map(); // owner -> its inboxes with a delivery due
     addrMinute.sweep(); addrDay.sweep(); inboxMinute.sweep(); readMinute.sweep();
     for (const rec of await store.listInboxes()) {
       await serial(rec.id, async () => {
@@ -1705,7 +1900,7 @@ export function createFormInboxes({
         if (cur.pending) { if (t - cur.pending >= PENDING_MS) { await store.delInbox(cur.id); out.droppedPending++; } return; }
         if (cur.hold) return; // a records hold suspends every deletion
         if (cur.deleteRequested || t >= endsAt(cur)) { await store.delInbox(cur.id); out.deletedInboxes++; return; }
-        if (!deletionOnly && hookLive(cur) && !cur.disabled && Array.isArray(cur.hookQueue) && cur.hookQueue.some((q) => q.next <= t)) hookDue.push(cur.id);
+        if (!deletionOnly && hookLive(cur) && !cur.disabled && Array.isArray(cur.hookQueue) && cur.hookQueue.some((q) => q.next <= t)) { if (!hookDue.has(cur.owner)) hookDue.set(cur.owner, []); hookDue.get(cur.owner).push(cur.id); }
         const gone = await store.pruneSubs(cur.id, t - cur.retentionDays * DAY_MS);
         if (gone.length) {
           out.prunedSubmissions += gone.length;
@@ -1739,8 +1934,13 @@ export function createFormInboxes({
         }
       });
     }
-    // Webhook retries, one inbox after another (each holds at most HOOK_PER_PASS attempts).
-    for (const id of hookDue) out.hookDeliveries += (await deliverHooks(id)).sent;
+    // Webhook retries: HOOK_SWEEP_OWNERS owners at once, each owner's inboxes
+    // one after another (at most HOOK_PER_PASS attempts an inbox), so one
+    // owner's slow receivers never hold back the rest.
+    const owners = [...hookDue.values()];
+    await Promise.all(Array.from({ length: Math.min(HOOK_SWEEP_OWNERS, owners.length) }, async () => {
+      for (let ids = owners.shift(); ids; ids = owners.shift()) for (const id of ids) { const { sent } = await deliverHooks(id); out.hookDeliveries += sent; }
+    }));
     try { await store.markSwept(t); } catch { /* the word reads the last mark that landed */ }
     return out;
   }

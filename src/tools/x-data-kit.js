@@ -458,6 +458,38 @@ const USER_EXAMPLE = {
 };
 
 const SHARED_TAGS = ["x", "twitter", "social", "x-api", "tweets"];
+/** The input checks of x-users-lookup, run before payment and before any source is read. */
+function readXUsersLookupInput(i) {
+  let raw = i.usernames;
+  if (typeof raw === "string") raw = raw.split(",");
+  if (!Array.isArray(raw) || raw.length === 0) throw bad('"usernames" is required - an array of 1-100 X usernames');
+  if (raw.length > X_MAX_USERS_PER_LOOKUP) throw bad(`Too many usernames (${raw.length}); the cap is ${X_MAX_USERS_PER_LOOKUP} per call`);
+  const usernames = [...new Set(raw.map((u, idx) => takeUsername(u, `usernames[${idx}]`)))];
+  return { usernames };
+}
+/** The input checks of x-tweet, run before payment and before any source is read. */
+function readXTweetInput(i) {
+  const id = takeId(i.id, "id");
+  return { id };
+}
+/** The input checks of x-user-tweets, run before payment and before any source is read. */
+function readXUserTweetsInput(i) {
+  const hasId = i.id !== undefined && i.id !== null && i.id !== "";
+  const hasUsername = typeof i.username === "string" && i.username.trim() !== "";
+  if (!hasId && !hasUsername) throw bad('Provide "id" (numeric X user id) or "username"');
+  const maxResults = takeMaxResults(i.max_results, { min: 5, max: X_MAX_POSTS_PER_CALL(), dflt: 10 });
+  const excludeRetweets = takeBool(i.exclude_retweets, "exclude_retweets");
+  const excludeReplies = takeBool(i.exclude_replies, "exclude_replies");
+  const sinceId = i.since_id === undefined || i.since_id === null || i.since_id === "" ? null : takeId(i.since_id, "since_id");
+  const paginationToken = takeToken(i.pagination_token, "pagination_token");
+  const who = hasId ? { id: takeId(i.id, "id") } : { username: takeUsername(i.username) };
+  return { who, maxResults, excludeRetweets, excludeReplies, sinceId, paginationToken };
+}
+/** The input checks of x-user, run before payment and before any source is read. */
+function readXUserInput(i) {
+  const username = takeUsername(i.username);
+  return { username };
+}
 
 export const X_DATA_TOOLS = [
   {
@@ -571,8 +603,9 @@ export const X_DATA_TOOLS = [
       },
       output: { example: { source: "x-api-v2", fetchedAt: "2026-08-20T14:10:00.000Z", user: USER_EXAMPLE } },
     },
+    validateInput: readXUserInput,
     handler: async (i) => {
-      const username = takeUsername(i.username);
+      const { username } = readXUserInput(i);
       const u = await resolveUserId(username);
       return { source: "x-api-v2", fetchedAt: nowIso(), user: shapeUser(u) };
     },
@@ -612,21 +645,15 @@ export const X_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readXUserTweetsInput,
     handler: async (i) => {
-      const hasId = i.id !== undefined && i.id !== null && i.id !== "";
-      const hasUsername = typeof i.username === "string" && i.username.trim() !== "";
-      if (!hasId && !hasUsername) throw bad('Provide "id" (numeric X user id) or "username"');
-      const maxResults = takeMaxResults(i.max_results, { min: 5, max: X_MAX_POSTS_PER_CALL(), dflt: 10 });
-      const excludeRetweets = takeBool(i.exclude_retweets, "exclude_retweets");
-      const excludeReplies = takeBool(i.exclude_replies, "exclude_replies");
-      const sinceId = i.since_id === undefined || i.since_id === null || i.since_id === "" ? null : takeId(i.since_id, "since_id");
-      const paginationToken = takeToken(i.pagination_token, "pagination_token");
+      const { who, maxResults, excludeRetweets, excludeReplies, sinceId, paginationToken } = readXUserTweetsInput(i);
 
       let user;
-      if (hasId) {
-        user = { id: takeId(i.id, "id"), username: null, name: null, verified: null };
+      if (who.id) {
+        user = { id: who.id, username: null, name: null, verified: null };
       } else {
-        const u = await resolveUserId(takeUsername(i.username));
+        const u = await resolveUserId(who.username);
         user = { id: u.id, username: u.username ?? null, name: u.name ?? null, verified: Boolean(u.verified) };
       }
 
@@ -641,7 +668,7 @@ export const X_DATA_TOOLS = [
         pagination_token: paginationToken,
         "tweet.fields": TWEET_FIELDS,
       });
-      const authors = hasId ? null : new Map([[user.id, user]]);
+      const authors = who.id ? null : new Map([[user.id, user]]);
       const tweets = (Array.isArray(data.data) ? data.data : []).map((t) => shapeTweet(t, authors)).filter(Boolean);
       return {
         source: "x-api-v2",
@@ -674,8 +701,9 @@ export const X_DATA_TOOLS = [
       },
       output: { example: { source: "x-api-v2", fetchedAt: "2026-08-20T14:10:00.000Z", tweet: TWEET_NO_AUTHOR_EXAMPLE } },
     },
+    validateInput: readXTweetInput,
     handler: async (i) => {
-      const id = takeId(i.id, "id");
+      const { id } = readXTweetInput(i);
       // No author expansion: X bills each expanded user, and the row carries authorId.
       const data = await xGet(`/tweets/${encodeURIComponent(id)}`, { "tweet.fields": TWEET_FIELDS });
       if (!data.data?.id) throw notFoundOnX("/tweets/:id", 200, data);
@@ -715,12 +743,9 @@ export const X_DATA_TOOLS = [
         },
       },
     },
+    validateInput: readXUsersLookupInput,
     handler: async (i) => {
-      let raw = i.usernames;
-      if (typeof raw === "string") raw = raw.split(",");
-      if (!Array.isArray(raw) || raw.length === 0) throw bad('"usernames" is required - an array of 1-100 X usernames');
-      if (raw.length > X_MAX_USERS_PER_LOOKUP) throw bad(`Too many usernames (${raw.length}); the cap is ${X_MAX_USERS_PER_LOOKUP} per call`);
-      const usernames = [...new Set(raw.map((u, idx) => takeUsername(u, `usernames[${idx}]`)))];
+      const { usernames } = readXUsersLookupInput(i);
 
       const data = await xGet("/users/by", { usernames: usernames.join(","), "user.fields": USER_FIELDS });
       // No `data` array is an upstream answer we cannot read, not an empty result: say so, never report the handles as missing.

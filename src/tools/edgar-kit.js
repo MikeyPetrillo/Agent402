@@ -24,7 +24,7 @@ import { readBytesCapped, declaredLength, discardBody, decodeUtf8 } from "../cap
 import { parse13fInformationTable } from "./edgar-xml.js";
 import { parse13fOffThread } from "./edgar-offthread.js";
 import { secPaced } from "./sec-rate.js";
-import { dataSetsIndex, dataSetHead } from "./edgar-13f-datasets.js";
+import { dataSetsIndex, dataSetHead, readDataSetsIndexInput, readDataSetHeadInput } from "./edgar-13f-datasets.js";
 import { markResaleCleared } from "../resale-terms.js";
 
 // Hard per-request socket bound for every EDGAR read (undici defaults to 300 s).
@@ -137,11 +137,17 @@ async function getTickerMap() {
 // Resolve { ticker? | cik? } → { cik, name? }. At least one of ticker / cik must
 // be supplied. If both are supplied, cik wins (it's authoritative) but we still
 // look up the ticker name if it resolves.
-async function resolveCompany({ ticker, cik }) {
+/** A company input's checks that read nothing: a ticker, or a numeric CIK. */
+function checkCompany({ ticker, cik }) {
   const padded = cik != null ? padCik(cik) : null;
   const t = typeof ticker === "string" ? ticker.trim().toUpperCase() : null;
   if (!padded && !t) throw bad("Provide either ticker or cik");
   if (cik != null && !padded) throw bad("cik must be a numeric CIK (e.g. 320193 or 0000320193)");
+  return { padded, t };
+}
+
+async function resolveCompany(input) {
+  const { padded, t } = checkCompany(input);
   if (padded) {
     // Best-effort name lookup via the ticker map; don't fail if missing.
     if (t) {
@@ -184,6 +190,46 @@ function clampInt(v, dflt, min, max) {
   if (!Number.isFinite(n)) return dflt;
   return Math.min(Math.max(n, min), max);
 }
+/** The input checks of edgar-xbrl-frame, run before payment and before any source is read. */
+function readEdgarXbrlFrameInput(i) {
+  const taxonomy = String(i.taxonomy ?? "us-gaap").trim();
+  const tag = String(i.tag ?? "").trim();
+  const unit = String(i.unit ?? "").trim();
+  const period = String(i.period ?? "").trim();
+  const limit = clampInt(i.limit, 200, 1, 2000);
+  if (!tag) throw bad('"tag" is required (e.g. "Revenues", "Assets")');
+  if (!unit) throw bad('"unit" is required (e.g. "USD", "shares")');
+  if (!period) throw bad('"period" is required, e.g. "CY2023Q1" or "CY2023Q4I"');
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}$/.test(taxonomy)) throw bad("taxonomy looks malformed");
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,120}$/.test(tag)) throw bad("tag looks malformed");
+  // EDGAR's "unit" goes in the URL path. Allow USD, shares, USD/shares,
+  // pure, EUR, etc. — basically alphanumeric plus / for compound units.
+  if (!/^[A-Za-z][A-Za-z0-9/_-]{0,40}$/.test(unit)) throw bad("unit looks malformed");
+  if (!/^CY\d{4}(Q[1-4]I?)?$/.test(period)) throw bad('"period" must be CY{YYYY}, CY{YYYY}Q{1-4}, or CY{YYYY}Q{1-4}I (instantaneous)');
+  return { taxonomy, tag, unit, period, limit };
+}
+/** The input checks of edgar-company-concept, run before payment and before any source is read. */
+function readEdgarCompanyConceptInput(i) {
+  // The concept is checked before the company is looked up, so a bad
+  // tag answers 400 without a round trip to SEC; a missing company still
+  // reads first, as it did before.
+  const hasTicker = typeof i.ticker === "string" && i.ticker.trim() !== "";
+  if (!hasTicker && i.cik == null) throw bad("Provide either ticker or cik");
+  if (i.cik != null && !padCik(i.cik)) throw bad("cik must be a numeric CIK (e.g. 320193 or 0000320193)");
+  const taxonomy = String(i.taxonomy ?? "us-gaap").trim();
+  const tag = String(i.tag ?? "").trim();
+  if (!tag) throw bad('"tag" is required (e.g. "Revenues", "Assets", "NetIncomeLoss")');
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}$/.test(taxonomy)) throw bad("taxonomy looks malformed");
+  if (!/^[A-Za-z][A-Za-z0-9_-]{0,120}$/.test(tag)) throw bad("tag looks malformed");
+  return { taxonomy, tag };
+}
+/** The input checks of edgar-company-lookup, run before payment and before any source is read. */
+function readEdgarCompanyLookupInput(i) {
+  const ticker = String(i.ticker ?? "").trim().toUpperCase();
+  if (!ticker) throw bad('"ticker" is required');
+  if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker)) throw bad("ticker must be a short alphanumeric symbol (letters, digits, dot, hyphen)");
+  return { ticker };
+}
 
 export const EDGAR_TOOLS = [
   {
@@ -203,10 +249,9 @@ export const EDGAR_TOOLS = [
       },
       output: { example: { ticker: "AAPL", cik: "0000320193", cikInt: 320193, name: "Apple Inc.", source: "SEC company_tickers.json" } },
     },
+    validateInput: readEdgarCompanyLookupInput,
     handler: async (i) => {
-      const ticker = String(i.ticker ?? "").trim().toUpperCase();
-      if (!ticker) throw bad('"ticker" is required');
-      if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker)) throw bad("ticker must be a short alphanumeric symbol (letters, digits, dot, hyphen)");
+      const { ticker } = readEdgarCompanyLookupInput(i);
       const map = await getTickerMap();
       const hit = map.get(ticker);
       if (!hit) {
@@ -253,6 +298,7 @@ export const EDGAR_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkCompany(i); },
     handler: async (i) => {
       const { cik, name } = await resolveCompany({ ticker: i.ticker, cik: i.cik });
       const form = typeof i.form === "string" ? i.form.trim().toUpperCase() : null;
@@ -330,18 +376,9 @@ export const EDGAR_TOOLS = [
         },
       },
     },
+    validateInput: readEdgarCompanyConceptInput,
     handler: async (i) => {
-      // The concept is checked before the company is looked up, so a bad
-      // tag answers 400 without a round trip to SEC; a missing company still
-      // reads first, as it did before.
-      const hasTicker = typeof i.ticker === "string" && i.ticker.trim() !== "";
-      if (!hasTicker && i.cik == null) throw bad("Provide either ticker or cik");
-      if (i.cik != null && !padCik(i.cik)) throw bad("cik must be a numeric CIK (e.g. 320193 or 0000320193)");
-      const taxonomy = String(i.taxonomy ?? "us-gaap").trim();
-      const tag = String(i.tag ?? "").trim();
-      if (!tag) throw bad('"tag" is required (e.g. "Revenues", "Assets", "NetIncomeLoss")');
-      if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}$/.test(taxonomy)) throw bad("taxonomy looks malformed");
-      if (!/^[A-Za-z][A-Za-z0-9_-]{0,120}$/.test(tag)) throw bad("tag looks malformed");
+      const { taxonomy, tag } = readEdgarCompanyConceptInput(i);
       const { cik } = await resolveCompany({ ticker: i.ticker, cik: i.cik });
       const j = await edgarGetJson(`https://data.sec.gov/api/xbrl/companyconcept/CIK${cik}/${taxonomy}/${tag}.json`);
       return {
@@ -390,6 +427,7 @@ export const EDGAR_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkCompany(i); },
     handler: async (i) => {
       const { cik } = await resolveCompany({ ticker: i.ticker, cik: i.cik });
       const taxonomyFilter = typeof i.taxonomy === "string" ? i.taxonomy.trim() : null;
@@ -485,21 +523,9 @@ export const EDGAR_TOOLS = [
         },
       },
     },
+    validateInput: readEdgarXbrlFrameInput,
     handler: async (i) => {
-      const taxonomy = String(i.taxonomy ?? "us-gaap").trim();
-      const tag = String(i.tag ?? "").trim();
-      const unit = String(i.unit ?? "").trim();
-      const period = String(i.period ?? "").trim();
-      const limit = clampInt(i.limit, 200, 1, 2000);
-      if (!tag) throw bad('"tag" is required (e.g. "Revenues", "Assets")');
-      if (!unit) throw bad('"unit" is required (e.g. "USD", "shares")');
-      if (!period) throw bad('"period" is required, e.g. "CY2023Q1" or "CY2023Q4I"');
-      if (!/^[A-Za-z][A-Za-z0-9_-]{0,80}$/.test(taxonomy)) throw bad("taxonomy looks malformed");
-      if (!/^[A-Za-z][A-Za-z0-9_-]{0,120}$/.test(tag)) throw bad("tag looks malformed");
-      // EDGAR's "unit" goes in the URL path. Allow USD, shares, USD/shares,
-      // pure, EUR, etc. — basically alphanumeric plus / for compound units.
-      if (!/^[A-Za-z][A-Za-z0-9/_-]{0,40}$/.test(unit)) throw bad("unit looks malformed");
-      if (!/^CY\d{4}(Q[1-4]I?)?$/.test(period)) throw bad('"period" must be CY{YYYY}, CY{YYYY}Q{1-4}, or CY{YYYY}Q{1-4}I (instantaneous)');
+      const { taxonomy, tag, unit, period, limit } = readEdgarXbrlFrameInput(i);
       // The URL form for compound units is "USD-per-shares"; the JSON wants
       // "USD/shares". data.sec.gov accepts the slash form directly.
       const j = await edgarGetJson(`https://data.sec.gov/api/xbrl/frames/${taxonomy}/${tag}/${encodeURIComponent(unit)}/${period}.json`);
@@ -890,6 +916,22 @@ export function financialMetrics(facts) {
   }
   return metrics;
 }
+/** The input checks of edgar-search, run before payment and before any source is read. */
+function readEdgarSearchInput(i) {
+  const q = String(i.q ?? "").trim();
+  if (!q) throw bad('"q" is required');
+  if (q.length > 200) throw bad("q is too long (max 200 chars)");
+  const forms = typeof i.forms === "string" && i.forms.trim() ? i.forms.trim().toUpperCase() : null;
+  const locationCode = typeof i.locationCode === "string" && i.locationCode.trim() ? i.locationCode.trim().toUpperCase() : null;
+  if (locationCode && !/^[A-Z]{2}$/.test(locationCode)) throw bad("locationCode must be a 2-letter US state code");
+  return { q, forms, locationCode };
+}
+/** The input checks of edgar-recent-ipos, run before payment and before any source is read. */
+function readEdgarRecentIposInput(i) {
+  const form = String(i.form ?? "S-1").trim().toUpperCase();
+  if (!/^[A-Z0-9./\-]{1,15}$/.test(form)) throw bad("form looks malformed");
+  return { form };
+}
 
 EDGAR_TOOLS.push(
   {
@@ -922,6 +964,7 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { checkCompany(i); },
     handler: async (i) => {
       const { cik, name } = await resolveCompany({ ticker: i.ticker, cik: i.cik });
       const j = await edgarGetJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`);
@@ -971,6 +1014,7 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { checkCompany(i); },
     handler: async (i) => {
       const { cik, name } = await resolveCompany({ ticker: i.ticker, cik: i.cik });
       const days = clampInt(i.days, 30, 1, 365);
@@ -1033,6 +1077,7 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { checkCompany(i); },
     handler: async (i) => {
       const limit = clampInt(i.limit, 50, 1, 500);
       const r = await get13fHoldings({ cik: i.cik, ticker: i.ticker, index: 0 });
@@ -1084,9 +1129,9 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: readEdgarRecentIposInput,
     handler: async (i) => {
-      const form = String(i.form ?? "S-1").trim().toUpperCase();
-      if (!/^[A-Z0-9./\-]{1,15}$/.test(form)) throw bad("form looks malformed");
+      const { form } = readEdgarRecentIposInput(i);
       const days = clampInt(i.days, 30, 1, 365);
       const limit = clampInt(i.limit, 25, 1, 200);
       const enddt = isoDate(Date.now());
@@ -1125,10 +1170,10 @@ EDGAR_TOOLS.push(
     category: "data",
     price: "$0.005",
     description:
-      'General-purpose full-text search across every SEC filing since 2001. Find any phrase in any filing: material-weakness language in 10-Ks, going-concern in 10-Qs, "Russia" exposure across all forms. Supports form-type, CIK, US-state, and date-window filters. Source: EDGAR full-text search (efts.sec.gov). ?q=going+concern&forms=10-Q&days=30',
+      'General-purpose full-text search across every SEC filing since 2001. Put a phrase in quotes to find it word for word: "material weakness" in 10-Ks, "going concern" in 10-Qs; without quotes the words may stand apart. Supports form-type, CIK, US-state, and date-window filters. Source: EDGAR full-text search (efts.sec.gov). ?q=%22going+concern%22&forms=10-Q&days=30',
     tags: ["edgar", "sec", "search", "full-text", "filings", "10-K", "10-Q", "8-K", "screen"],
     discovery: {
-      input: { q: "going concern", forms: "10-Q", days: 90, limit: 5 },
+      input: { q: '"going concern"', forms: "10-Q", days: 90, limit: 5 },
       inputSchema: {
         properties: {
           q: { type: "string", maxLength: 200, description: 'Search phrase (quote-wrap for exact match, e.g. "material weakness")' },
@@ -1143,7 +1188,7 @@ EDGAR_TOOLS.push(
       },
       output: {
         example: {
-          q: "going concern",
+          q: '"going concern"',
           forms: "10-Q",
           windowDays: 90,
           total: 1287,
@@ -1154,13 +1199,9 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { if (i.ticker || i.cik) checkCompany(i); readEdgarSearchInput(i); },
     handler: async (i) => {
-      const q = String(i.q ?? "").trim();
-      if (!q) throw bad('"q" is required');
-      if (q.length > 200) throw bad("q is too long (max 200 chars)");
-      const forms = typeof i.forms === "string" && i.forms.trim() ? i.forms.trim().toUpperCase() : null;
-      const locationCode = typeof i.locationCode === "string" && i.locationCode.trim() ? i.locationCode.trim().toUpperCase() : null;
-      if (locationCode && !/^[A-Z]{2}$/.test(locationCode)) throw bad("locationCode must be a 2-letter US state code");
+      const { q, forms, locationCode } = readEdgarSearchInput(i);
       const limit = clampInt(i.limit, 25, 1, 100);
       let ciks = null;
       if (i.ticker || i.cik) {
@@ -1389,6 +1430,7 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { readDataSetsIndexInput(i); },
     handler: (i) => dataSetsIndex(i || {}),
   },
   {
@@ -1428,6 +1470,7 @@ EDGAR_TOOLS.push(
         },
       },
     },
+    validateInput: (i) => { readDataSetHeadInput(i); },
     handler: (i) => dataSetHead(i || {}),
   },
 );

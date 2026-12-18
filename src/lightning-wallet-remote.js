@@ -18,6 +18,7 @@
 // so only the Lightning option leaves the 402 and no 402 waits on the wallet.
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
+import { signingHalted } from "./signing-halt.js";
 
 const sha256Hex = (b) => createHash("sha256").update(b ?? "").digest("hex");
 export function requestSignature(secret, { method, path, timestamp, nonce, body }) {
@@ -100,6 +101,8 @@ export function createRemoteLightningWallet({ url, secret, network, fetchImpl = 
     kind: "remote",
     network,
     async payInvoice({ invoice, maxFeeSats = 0, idempotencyKey, amountSats } = {}) {
+      // The emergency stop: the wallet service is not asked, so nothing was sent.
+      if (signingHalted()) return { status: "failed", reason: "signing halted" };
       const r = await call("POST", "/v1/payments", { invoice, maxFeeSats, idempotencyKey, ...(amountSats ? { amountSats } : {}) }, timeouts.pay);
       return { status: ["paid", "pending", "failed"].includes(r?.status) ? r.status : "pending", ...(r?.preimage ? { preimage: r.preimage } : {}), ...(r?.feeSats != null ? { feeSats: r.feeSats } : {}), ...(r?.id ? { id: r.id } : {}) };
     },

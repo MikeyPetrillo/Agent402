@@ -747,7 +747,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
             const inv = idOf(obj?.invoice);
             reversal.invoiceIds = [...new Set([...(inv ? [inv] : []), ...invoicesPaidBy(store.values(), pi)])];
           }
-          if (pi && typeof onChargeReversed === "function") { try { await onChargeReversed(pi, event.type, reversal); } catch { /* never fail the webhook on a hook */ } }
+          if (pi && typeof onChargeReversed === "function") { try { await onChargeReversed(pi, event.type, reversal); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           // A disputed subscription payment stops its fulfillment: the record
           // is marked (its status still follows Stripe) and listActive drops it.
           // Any month's payment matches (its payment, charge or invoice id).
@@ -834,7 +834,7 @@ export function createStripeSubscriptions({ stripe, baseUrl, storePath, validate
           const ids = { pi, charge: idOf(obj?.charge), invoiceId: idOf(obj?.invoice) };
           await reload().catch(() => 0);
           const invoiceIds = pi ? [...new Set([...(ids.invoiceId ? [ids.invoiceId] : []), ...invoicesPaidBy(store.values(), pi)])] : [];
-          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch { /* never fail the webhook on a hook */ } }
+          if (pi && typeof onDisputeClosed === "function") { try { await onDisputeClosed(pi, { won, status: outcome, amountCents, disputeId: typeof obj?.id === "string" ? obj.id : null, invoiceIds }); } catch (e) { if (e?.retryEvent) stored = false; /* any other failure never fails the webhook */ } }
           for (const [subId, rec] of [...store]) {
             if (!rec?.disputed || !paidWith(rec, ids)) continue;
             stored = stored && await upsert(subId, (cur) => (!cur?.disputed || !paidWith(cur, ids) ? null

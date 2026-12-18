@@ -77,6 +77,7 @@ import { cdnSyncLeftMs } from "../cdn-sync-window.js";
 import { wordsToSrt } from "./srt-cues.js";
 import { evmCredentialBudgetMs } from "../evm-validity.js";
 import { attributed, ATTRIBUTION, KIND, secondsOf, isDnsFailure, currentBudget, handlerBudgetMs, underBudgetAll, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
+import { relaysStrangersText } from "./provenance.js";
 
 const OPENROUTER_KEY = () => (process.env.OPENROUTER_API_KEY || "").trim();
 const OPENROUTER_STT_URL = "https://openrouter.ai/api/v1/audio/transcriptions";
@@ -1092,3 +1093,6 @@ export const STT_TOOLS = [...STT_TOOLS_BASE, ...(sttLongEnabled() ? [STT_LONG_TO
 // wait reads it (decodeDeadlineAt), so a queued decode still leaves the
 // upstream call its time.
 underBudgetAll([...STT_TOOLS_BASE, STT_LONG_TOOL], PAYMENT_WINDOW_BUDGET_MS);
+
+// What others wrote (the words in a recording) is marked as data (provenance.js).
+relaysStrangersText([...STT_TOOLS_BASE, STT_LONG_TOOL]);

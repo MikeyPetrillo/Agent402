@@ -134,6 +134,32 @@ function spotQuote({ amountIn, sqrtPriceX96, fee, zeroForOne, decimals0, decimal
   if (price01 === 0) return 0;
   return zeroForOne ? afterFee * price01 : afterFee / price01;
 }
+/** The input checks of dex-quote, run before payment and before any source is read. */
+function readDexQuoteInput(i) {
+  const network = pickNetwork(i.network);
+  const poolAddress = takeAddress(i.poolAddress, "poolAddress");
+  if (typeof i.amountIn !== "number" || !Number.isFinite(i.amountIn) || i.amountIn < 0) {
+    throw bad("amountIn must be a non-negative number (human units)");
+  }
+  if (typeof i.zeroForOne !== "boolean") {
+    throw bad("zeroForOne must be a boolean: true (token0→token1) or false (token1→token0)");
+  }
+  return { network, poolAddress };
+}
+/** The input checks of dex-pool, run before payment and before any source is read. */
+function readDexPoolInput(i) {
+  const network = pickNetwork(i.network);
+  const poolAddress = takeAddress(i.poolAddress, "poolAddress");
+  return { network, poolAddress };
+}
+/** The input checks of dex-pair, run before payment and before any source is read. */
+function readDexPairInput(i) {
+  const network = pickNetwork(i.network);
+  const tokenA = takeAddress(i.tokenA, "tokenA");
+  const tokenB = takeAddress(i.tokenB, "tokenB");
+  const fee = pickFee(i.fee);
+  return { network, tokenA, tokenB, fee };
+}
 
 // --- Tools ----------------------------------------------------------------
 export const DEX_TOOLS = [
@@ -176,11 +202,9 @@ export const DEX_TOOLS = [
         },
       },
     },
+    validateInput: readDexPairInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      const tokenA = takeAddress(i.tokenA, "tokenA");
-      const tokenB = takeAddress(i.tokenB, "tokenB");
-      const fee = pickFee(i.fee);
+      const { network, tokenA, tokenB, fee } = readDexPairInput(i);
       const data = SEL.getPool + encAddr(tokenA) + encAddr(tokenB) + encUint(fee);
       const raw = await ethCall(network, network.factory, data);
       const poolAddress = decodeAddr(slots(raw)[0] || "0".repeat(64));
@@ -234,9 +258,9 @@ export const DEX_TOOLS = [
         },
       },
     },
+    validateInput: readDexPoolInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      const poolAddress = takeAddress(i.poolAddress, "poolAddress");
+      const { network, poolAddress } = readDexPoolInput(i);
       const [slot0Raw, liqRaw, t0Raw, t1Raw, feeRaw] = await Promise.all([
         ethCall(network, poolAddress, SEL.slot0),
         ethCall(network, poolAddress, SEL.liquidity),
@@ -316,15 +340,9 @@ export const DEX_TOOLS = [
         },
       },
     },
+    validateInput: readDexQuoteInput,
     handler: async (i) => {
-      const network = pickNetwork(i.network);
-      const poolAddress = takeAddress(i.poolAddress, "poolAddress");
-      if (typeof i.amountIn !== "number" || !Number.isFinite(i.amountIn) || i.amountIn < 0) {
-        throw bad("amountIn must be a non-negative number (human units)");
-      }
-      if (typeof i.zeroForOne !== "boolean") {
-        throw bad("zeroForOne must be a boolean: true (token0→token1) or false (token1→token0)");
-      }
+      const { network, poolAddress } = readDexQuoteInput(i);
 
       const [slot0Raw, t0Raw, t1Raw, feeRaw] = await Promise.all([
         ethCall(network, poolAddress, SEL.slot0),

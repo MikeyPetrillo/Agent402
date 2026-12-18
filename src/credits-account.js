@@ -39,7 +39,7 @@
 //
 // No key is needed to manage a balance and no key is ever put in a URL: the
 // page acts on the key id, and a new key is answered once in a POST response.
-import { mailboxKey } from "./mailbox-key.js";
+import { mailboxKey, stripInvisible } from "./mailbox-key.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { readFileSync } from "node:fs";
@@ -54,6 +54,9 @@ import { shared, createMemoryLimits } from "./shared-limits.js";
 import { limiterKey, wideNetworkKey, retryAfterSecondsOf, retryAfterFromError } from "./rate-limit.js";
 import { createCodeAttempts, newEmailCode, typedCode, CODE_RE } from "./email-code.js";
 import { noteSignInEvent } from "./sign-in-record.js";
+import { noteCreditsOps, pressedEvent } from "./credits-ops-counts.js";
+import { noteDelivered } from "./mcp-loopback.js";
+import { responseOnce } from "./response-events.js";
 
 export const ACCOUNT_PATH = "/credits/account";
 export const ACCOUNT_COOKIE = "a402_acct";
@@ -85,7 +88,10 @@ const packOf = (v) => (typeof v === "string" && PACK_RE.test(v) ? v : null);
 const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[^\s@<>"]{2,}$/;
 const SID_RE = /^[A-Za-z0-9_-]{43}$/;
 const KEY_ID_RE = /^[0-9a-f]{12}$/;
-export const normEmail = (e) => String(e ?? "").trim().toLowerCase();
+// An invisible character (a soft hyphen, a zero-width space) is no part of an
+// address a person typed: it is taken out here, so the address on file, the
+// one mail goes to and every count read the same mailbox.
+export const normEmail = (e) => stripInvisible(String(e ?? "")).trim().toLowerCase();
 export const validEmail = (e) => e.length <= 254 && EMAIL_RE.test(e);
 const digest = (s) => createHash("sha256").update(String(s)).digest("hex");
 const b64 = (s) => Buffer.from(s).toString("base64url");
@@ -260,7 +266,8 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
   const noticeOffValid = (keyId, k) => Boolean(secret) && KEY_ID_RE.test(String(keyId || "")) && typeof k === "string" && sameBytes(k, noticeSig(keyId));
 
   // ---- the store: { sessions: { <sid digest>: { e, exp, idle, touched, at, pack?, source? } },
-  //   used: { <nonce>: exp }, codes: { <code id digest>: { e, h, x, p?, n } } }
+  //   used: { <nonce>: exp }, codes: { <code id digest>: { e, h, x, p?, n } },
+  //   linksEnded: { <email digest>: when the operator ended that account's access } }
   // An ended session (idle or past its maximum), the record of a used link
   // past its expiry and a code past its expiry are deleted: by every read and
   // write of the store below and by a sweep every ACCOUNT_SWEEP_MS, as /privacy says.
@@ -269,10 +276,11 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     b.sessions = Object.fromEntries(Object.entries(b.sessions || {}).filter(([, s]) => live(s, t)));
     b.used = Object.fromEntries(Object.entries(b.used || {}).filter(([, x]) => Number(x) > t));
     b.codes = Object.fromEntries(Object.entries(b.codes || {}).filter(([, c]) => Number(c?.x) > t));
+    b.linksEnded = Object.fromEntries(Object.entries(b.linksEnded || {}).filter(([, at]) => Number(at) + SIGN_IN_TTL_MS > t));
     return b;
   };
-  const stale = (b, t) => Object.values(b?.sessions || {}).some((s) => !live(s, t)) || Object.values(b?.used || {}).some((x) => !(Number(x) > t)) || Object.values(b?.codes || {}).some((c) => !(Number(c?.x) > t));
-  const rows = (b) => Object.keys(b.sessions || {}).length + Object.keys(b.used || {}).length + Object.keys(b.codes || {}).length;
+  const stale = (b, t) => Object.values(b?.sessions || {}).some((s) => !live(s, t)) || Object.values(b?.used || {}).some((x) => !(Number(x) > t)) || Object.values(b?.codes || {}).some((c) => !(Number(c?.x) > t)) || Object.values(b?.linksEnded || {}).some((at) => !(Number(at) + SIGN_IN_TTL_MS > t));
+  const rows = (b) => Object.keys(b.sessions || {}).length + Object.keys(b.used || {}).length + Object.keys(b.codes || {}).length + Object.keys(b.linksEnded || {}).length;
   /** Delete every ended session, expired link record and expired code now; answers how many went. */
   async function sweep() {
     const t = now();
@@ -415,6 +423,9 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     const r = await store.update((b) => {
       b = prune(b && typeof b === "object" ? b : {}, t);
       if (Object.hasOwn(b.used, c.n)) { fresh = false; return SKIP_UPDATE; }
+      // A link issued before the operator ended this account's access.
+      const cut = Number(b.linksEnded[digest(normEmail(c.e))]);
+      if (cut && c.x - SIGN_IN_TTL_MS <= cut) { fresh = false; return SKIP_UPDATE; }
       fresh = true;
       b.used[c.n] = c.x;
       b.sessions[digest(sid)] = { e: c.e, exp: t + SESSION_MAX_MS, idle: t + SESSION_IDLE_MS, touched: t, at: t, ...(packOf(c.p) ? { pack: c.p } : {}), ...(cleanSaleSource(c.s) ? { source: c.s } : {}) };
@@ -497,6 +508,27 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     }, { fallback: {} });
   }
 
+  /** End every session of one account, by the operator: its sessions, its
+   *  codes not yet typed, and the sign-in links already mailed to it (a link
+   *  issued before this moment opens nothing). Resolves the sessions ended;
+   *  throws when the store does not answer. */
+  async function endSessionsFor(rawEmail) {
+    const e = normEmail(rawEmail);
+    if (!e) return 0;
+    const t = now();
+    let ended = 0;
+    const r = await store.update((b) => {
+      b = prune(b && typeof b === "object" ? b : {}, t);
+      ended = 0;
+      for (const [id, s] of Object.entries(b.sessions)) if (s.e === e) { delete b.sessions[id]; ended++; }
+      for (const [id, c] of Object.entries(b.codes)) if (c.e === e) delete b.codes[id];
+      b.linksEnded[digest(e)] = t;
+      return b;
+    }, { fallback: {} });
+    if (!r?.ok) throw Object.assign(new Error("the credits account store did not answer"), { statusCode: 503 });
+    return ended;
+  }
+
   // ---- the notices credits.js raises (wired in server.js) -----------------
   function sendLowBalance({ keyId, email, balanceUsd }) {
     if (!email || !secret) return Promise.resolve(false);
@@ -521,7 +553,7 @@ export function createCreditsAccount({ credits, baseUrl, secret, sendEmail, stor
     return sendEmail({ to: email, subject: headerText(m.subject), html: m.html, text: m.text }).catch(() => false);
   }
 
-  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendNewKeyNotice, enabled: () => Boolean(secret) };
+  return { requestSignIn, verifyCode, redeem, sessionEmail, sessionPack, sessionSource, clearPack, signedInWithin, signOut, endSessionsFor, sweep, stopSweep: () => { if (sweepTimer) clearInterval(sweepTimer); sweepTimer = null; }, signInToken, readToken, signInLink, noticeOffLink, noticeOffValid, sendLowBalance, sendSpendLimit, sendReceipt, sendNewKeyNotice, enabled: () => Boolean(secret) };
 }
 
 // ---- HTTP ---------------------------------------------------------------------
@@ -555,7 +587,7 @@ export function historyCsv(h) {
  * A purchase (buy, top-up) also needs `buyOn()`: while the service winds
  * down the page keeps serving the balances it holds and sells nothing.
  */
-export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, log = console.log }) {
+export function mountCreditsAccount(app, { express, account, credits, baseUrl, salesOn, buyOn = salesOn, clientIp, page, writeLimiter, packs, capUsd, callsLeftOf = () => null, start = null, startLimiter = null, log = console.log }) {
   const siteOrigin = (() => { try { return new URL(baseUrl).origin; } catch { return ""; } })();
   const secure = /^https:/i.test(baseUrl);
   const cookie = (v, maxAgeS) => `${ACCOUNT_COOKIE}=${v}; Path=${ACCOUNT_PATH}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
@@ -585,6 +617,38 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     res.status(429).json({ error: "Too many requests, please slow down. Nothing moved." });
     return true;
   };
+
+  // "What do you want to get done?" (src/credits-start.js). The count reads no
+  // session: which button, and nothing about who pressed it.
+  app.post(`${ACCOUNT_PATH}/start/pressed`, (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const id = String(req.body?.choice || "");
+    if (!startLimiter?.check(`press:${limiterKey(clientIp(req))}`)?.limited && start.choices().some((c) => c.id === id)) noteCreditsOps(pressedEvent(id));
+    res.status(204).end();
+  });
+  app.post(`${ACCOUNT_PATH}/start/run`, async (req, res, next) => {
+    if (!salesOn() || !start) return next();
+    noStore(res);
+    if (refuseCross(req, res)) return;
+    const email = await who(req, res);
+    if (!email) return;
+    const rl = startLimiter?.check(`run:${limiterKey(clientIp(req))}`);
+    if (rl?.limited) { res.set("Retry-After", String(retryAfterSecondsOf(rl.retryAfterSeconds))); return res.status(429).json({ error: "Too many runs at once. Nothing was taken from your balance. Try again in a minute." }); }
+    const id = keyIdOf(req.body?.key);
+    const mine = id ? (await credits.balancesForEmail(email)).some((b) => b.keyId === id) : false;
+    if (!mine) return res.status(404).json({ error: "No balance with that id is on this account. Nothing was taken from your balance." });
+    const left = new AbortController();
+    responseOnce(res, "close", () => { if (res.headersSent) noteDelivered(left.signal); left.abort(); });
+    try {
+      const r = await start.run({ choice: String(req.body?.choice || ""), value: req.body?.value, keyId: id, shownUsd: req.body?.priceUsd, pressId: req.body?.press, ip: clientIp(req), signal: left.signal });
+      if (!res.writableEnded && !res.destroyed) res.status(r.status).json(r.body);
+    } catch (e) {
+      log(`[credits-account] start run failed: ${String(e?.message || e).slice(0, 160)}`);
+      if (!res.headersSent) res.status(500).json({ error: "It could not be run right now. If it was charged, the amount is owed back to you and reviewed within 7 days." });
+    }
+  });
 
   app.get(`${ACCOUNT_PATH}/app.js`, (req, res, next) => {
     if (!salesOn()) return next();

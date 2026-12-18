@@ -38,6 +38,7 @@ import { MANAGED_AGENTS_SLUG, managedAgentsListed, managedAgentsPage } from "../
 import { CODING_HARNESS_SLUGS, codingHarnessPage } from "../coding-harness-pages.js";
 import { GROK_BUILD_SLUG, GROK_BUILD_FORMER_PATH, grokBuildPage } from "../grok-build-page.js";
 import { marketsPage } from "../markets.js";
+import { AI_CHAT_PATH, IMAGES_VIDEO_PATH, aiChatPage, imagesVideoPage } from "../focus-products.js";
 import { MEMORY_PAGE_PATH, memoryPage } from "../memory-page.js";
 import { faqPage } from "../pages.js";
 import { pressPage } from "../press-page.js";
@@ -211,6 +212,9 @@ app.get("/api/reports/sample/:product", (req, res) => {
   res.set("Cache-Control", "public, max-age=300, stale-while-revalidate=900").json(withReportAiMark(res, j));
 });
 // /markets - one-call front door for the keyless market-data tools (prices read from CATALOG).
+// One product a page (src/focus-page.js); each one's OpenAPI document is served beside /openapi.json in server.js.
+app.get(AI_CHAT_PATH, (_req, res) => htmlCache(res, 300, 900).send(aiChatPage(BASE_URL, CATALOG)));
+app.get(IMAGES_VIDEO_PATH, (_req, res) => htmlCache(res, 300, 900).send(imagesVideoPage(BASE_URL, CATALOG)));
 app.get("/markets", (_req, res) => htmlCache(res, 300, 900).send(marketsPage(BASE_URL, CATALOG)));
 // /decide - the Agent402 Decide page, served only while the decide tools are
 // in the catalog (the chrome's nav item and homepage door follow the same flag).

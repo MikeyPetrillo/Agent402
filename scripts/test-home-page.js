@@ -340,17 +340,17 @@ const catalog = {
   ok(claimsLink.includes(`all ${countWord(WHY_POINTS.length)} claims`), `the /docs#why link counts WHY_POINTS (${claimsLink})`);
 }
 
-// --- the title and meta description: the lead, in fewer words -------------
-// The snippet a search result shows says what the lead says and offers
+// --- the title (the lead's) and the meta description -------------
+// The snippet a search result shows leads with what buyers pay for and offers
 // nothing by card, so no card switch can make a cached snippet untrue.
 {
   ok(cardPayClause({ credits: true, storefront: true }) === "or by card" && cardPayClause({ credits: false, storefront: true }) === "reports and monitors also by card" && cardPayClause({ credits: false, storefront: false }) === "", "the card clause reads the switches that sell card (the social card uses it)");
   for (const credits of [true, false]) for (const storefront of [true, false]) for (const receipts of [true, false]) {
     const d = homeDescription({ credits, storefront, receipts });
-    ok(!/card/i.test(d) && /^Let your AI act on the world: /.test(d) && /Paid per call over x402 and MPP\.$/.test(d) && !/'/.test(d), `the description says what the lead says and offers nothing by card (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
+    ok(!/card/i.test(d) && /^AI chat, images, video and blockchain data for AI agents, /.test(d) && /Paid per call over x402 and MPP\.$/.test(d) && !/'/.test(d), `the description leads with what buyers pay for and offers nothing by card (credits ${credits}, storefront ${storefront}, receipts ${receipts})`);
     ok(d.length >= 120 && d.length <= 155, `the description is 120 to 155 characters (${d.length} chars)`);
   }
-  ok(homeDescription({ receipts: true }) === "Let your AI act on the world: open a live page, pull current rates, decode a barcode, make an image or a voice clip. Paid per call over x402 and MPP." && homeDescription({ receipts: false }) === homeDescription({ receipts: true }), "the meta description, word for word");
+  ok(homeDescription({ receipts: true }) === "AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. No API key, and a price before you pay. Paid per call over x402 and MPP." && homeDescription({ receipts: false }) === homeDescription({ receipts: true }), "the meta description, word for word");
   // A boot that offers no MPP names x402 alone, in the snippet as in the lead.
   for (const receipts of [true, false]) {
     const d = homeDescription({ receipts, mpp: false });

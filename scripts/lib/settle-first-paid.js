@@ -630,7 +630,7 @@ export async function run({ ok, parts, setRig }) {
         rig.fund(t, 0n);
         const cFrom = rig.st.completions;
         const r = await rig.pay(t, CHAT);
-        await ok(r.status === 402 && rig.st.completions - cFrom === 1, "a Tempo pull credential is left as it was: its handler runs before its payment is taken (not covered by this change)");
+        await ok(r.status === 402 && rig.st.completions === cFrom, "a Tempo pull settles first too: an empty wallet's payment does not settle, and no model call is made");
         const w = await rig.wallet("evm");
         rig.fund(w, 0n);
         const from = mark();

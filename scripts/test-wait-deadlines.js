@@ -36,7 +36,7 @@ const ALLOW = [
   ["scripts/agent-e2e.js", "i < FUND_WAIT_MINUTES * 4", "waits for a human to fund a wallet; the count is the operator's stated minutes at one read per 15 s"],
   ["scripts/aws-listing-check.js", "attempt < 2", RETRY + "; one more read after a 429's Retry-After"],
   ["scripts/avm-canary-classify.js", "i < polls && v === \"pending\"", "a bounded number of chain reads is the classifier's contract (a still-pooled transaction after `polls` reads reads pending); its pause is injected"],
-  ["scripts/bazaar-rank-monitor.js", "i < FETCH_TRIES", RETRY],
+  ["scripts/bazaar-rank-monitor.js", "i < tries", RETRY],
   ["scripts/check-builder-attribution.js", "attempt < 2", RETRY],
   ["scripts/load-run.js", "a < attempts", RETRY + "; the shared Solana blockhash read, with backoff"],
   ["scripts/load-run.js", "i < count && !s.stopReason", "the paced load run: each turn is one new paid call at the operator's set rate, not a wait for an outcome; it stops on its cap, failures or health"],

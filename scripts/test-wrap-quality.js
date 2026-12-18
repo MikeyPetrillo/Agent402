@@ -45,6 +45,10 @@
 //          cards in one row take different numbers of lines
 //  span    (1000 px and up) a grid of cards stops more than 24 px short of the
 //          right edge of the column it sits in
+//  narrow  a block of 2+ lines (8+ words) whose box, or a box around it, takes
+//          under 90% of the width its container offers with nothing beside it
+//          (a page container offers at most the site's 1120 px content width;
+//          NARROW_OK names the boxes that are narrow on purpose)
 //  rag, and early where the browser fills lines itself, are warnings, not counted: what is left there is a
 //          piece that cannot break (a command, a code name) or a hold that would cost a line
 //  uneven  (warning, not counted) a card grid whose last row is short
@@ -173,6 +177,10 @@ const ELLIPSIS_OK = [
   [".t-c", "the seller terminal's cells: one row per seller in a fixed terminal grid; the row opens the seller's full detail panel"],
 ];
 
+// A prose box narrower than its container on purpose, with its reason. None
+// today: a box goes here only when filling its column would read worse.
+const NARROW_OK = [];
+
 // A rag: a last line under a quarter of the block's widest line, or one word
 // alone on it (DESIGN.md "Wrap"). text-wrap: pretty and the held last pair
 // (site-chrome.js) keep both off a block.
@@ -235,7 +243,7 @@ const stop = () => {
 process.on("exit", stop);
 
 // Runs in the page. Returns findings for one layout.
-function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
+function audit({ exclude, width, ragFrac, ragWords, ellipsisOk, narrowOk }) {
   const BLOCKISH = new Set(["block", "list-item", "flex", "grid", "table", "table-cell", "table-row", "table-caption", "flow-root", "inline-grid", "inline-flex", "inline-block", "inline-table"]);
   const ATOMIC = new Set(["inline-block", "inline-flex", "inline-grid", "inline-table"]);
   // forBreak: the code-token break rule, which "shape" exclusions do not cover.
@@ -429,6 +437,33 @@ function audit({ exclude, width, ragFrac, ragWords, ellipsisOk }) {
     if (few && (short || !massive) && ![768, 390, 360].includes(width) && !el.closest("table")) {
       seen.add(el);
       out.push({ rule: short ? (few ? "rag: last line short and one word" : "rag: last line under 25% of widest") : "rag: one word alone on the last line", warn: true, path: pathOf(el), text: snippet(el), lines: lines.map((l) => `${l.w}px/${l.words}w`).join(" ") });
+    }
+  }
+
+  // 1b. Prose narrower than its column. Each box from the text block up to the
+  // page is read against its parent's content box (at most the site's content
+  // width, --container less two gutters, which is all a page offers): under 90%
+  // of it, with no sibling beside the box, is empty space the prose should fill.
+  // A box that shares its row (a grid cell, a flex item, a float) is as wide as
+  // the row gives it; its row is read in its place. Nested blocks in one narrow
+  // box are one finding: the box is reported once.
+  const CONTENT_MAX = 1120;
+  const narrowSeen = new Set();
+  for (const el of textBlocks) {
+    if (!el.closest("main, footer") || el.closest("table, nav, summary, button")) continue;
+    const boxes = wordBoxes(el);
+    if (boxes.reduce((n, b) => n + b.words, 0) < 8 || linesOf(boxes).length < 2) continue;
+    for (let e = el; e.parentElement && e !== document.body; e = e.parentElement) {
+      const p = e.parentElement, ps = getComputedStyle(p), es = getComputedStyle(e);
+      if (/^(absolute|fixed)$/.test(es.position) || /^(inline|contents|table)/.test(ps.display)) break;
+      const a = e.getBoundingClientRect();
+      const beside = [...p.children].some((c) => { if (c === e) return false; const b = c.getBoundingClientRect(); return b.width > 2 && b.height > 2 && b.top < a.bottom - 2 && b.bottom > a.top + 2 && (b.left >= a.right - 2 || b.right <= a.left + 2); });
+      if (beside) continue;
+      const offered = Math.min(CONTENT_MAX, p.clientWidth - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight));
+      if (a.width >= 0.9 * offered) continue;
+      if (!narrowSeen.has(e) && !narrowOk.some(([sel]) => e.matches(sel))) out.push({ rule: "narrow: prose narrower than the space its container offers", path: pathOf(e), text: snippet(el), lines: `${Math.round(a.width)}px of ${Math.round(offered)}px` });
+      narrowSeen.add(e);
+      break;
     }
   }
 
@@ -817,7 +852,7 @@ try {
     {
       const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
       await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 monospace"><p style="width:300px">aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll qqqqqqqqqqqqq</p><p style="width:300px">one short line</p></body>`);
-      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 600, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 600, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK });
       await page.close();
       const caught = found.some((f) => /^rag/.test(f.rule) && f.text.includes("qqqq"));
       const clean = !found.some((f) => f.text.includes("one short line"));
@@ -830,7 +865,7 @@ try {
       const page = await browser.newPage({ viewport: { width: 600, height: 400 } });
       const row = (cls) => `<div class="${cls}" style="width:200px;display:flex;flex-wrap:wrap"><span>aaaaaaaaaaaa one</span><span>bbbbbbbbbbbb two</span></div>`;
       await page.setContent(`<!doctype html><style>span{white-space:nowrap}.bad>span+span::before{content:"·";padding:0 8px}.good{column-gap:24px;clip-path:inset(-6px)}.good>span{position:relative;margin-left:-24px;padding-left:24px}.good>span::before{content:"·";position:absolute;left:0;width:24px;text-align:center}</style><body style="margin:40px;font:16px/1.4 monospace"><main>${row("bad")}${row("good")}</main></body>`);
-      const found = (await page.evaluate(audit, { exclude: EXCLUDE, width: 600, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK })).filter((f) => /^sep/.test(f.rule));
+      const found = (await page.evaluate(audit, { exclude: EXCLUDE, width: 600, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK })).filter((f) => /^sep/.test(f.rule));
       await page.close();
       const caught = found.some((f) => /div\.bad/.test(f.path));
       const clean = !found.some((f) => /div\.good/.test(f.path));
@@ -852,10 +887,13 @@ try {
         ["lone", `<div id="flexlone-bad" style="display:flex;flex-wrap:wrap;width:300px">${"<div class=s style=\"flex:1 1 140px\">stat</div>".repeat(5)}</div>`, `<div id="flexlone-good" style="display:flex;flex-wrap:wrap;width:300px">${"<div class=s style=\"flex:1 1 140px\">stat</div>".repeat(4)}</div>`],
         ["placeholder", `<input id="ph-bad" style="width:80px" placeholder="describe a task: decode a token">`, `<input id="ph-good" style="width:200px" placeholder="search">`],
         ["item", `<div id="item-bad" class="ml-meta" style="display:block;width:220px"><span>one</span> <span>alpha beta gamma delta epsilon</span></div>`, `<div id="item-good" class="ml-meta" style="display:block;width:220px"><span style="white-space:nowrap">one</span> <span style="white-space:nowrap">alpha beta</span></div>`],
+        ["narrow", `<p id="narrow-bad" style="max-width:500px">a paragraph held to a cap of its own beside empty space reads as a thin column on a wide page</p>`, `<p id="narrow-good">a paragraph that fills the width its section offers it runs to the right edge of the section and only then takes a second line of its own, as here</p>`],
+        ["narrow", `<ul id="narrowlist-bad" style="max-width:500px"><li>an item in a capped list wraps at the cap of its list, not at the edge of the section around it</li></ul>`, `<p id="narrowok-good" style="max-width:500px">a paragraph named on the allowance list keeps its cap, with the reason for it written beside its name</p>`],
+        ["narrow", `<div id="narrowbox-bad" style="max-width:500px"><p>a paragraph inside a narrow wrapper fills the wrapper, and the wrapper leaves half of the page empty</p></div>`, `<div id="narrowbox-good" style="display:flex"><p style="width:450px">a paragraph in one column of two fills its column, and the other column beside it holds the rest</p><p style="width:450px">the rest</p></div>`],
         ["ellipsis", `<div id="ell-bad" style="width:60px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">short label text</div>`, `<div id="ell-good" style="width:300px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">short label text</div>`],
       ];
       await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 monospace"><main>${cases.map(([, bad, good]) => `<section style="margin:0 0 30px">${bad}</section><section style="margin:0 0 30px">${good}</section>`).join("")}</main></body>`);
-      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 900, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 900, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: [...NARROW_OK, ["#narrowok-good", "self-test"]] });
       await page.close();
       for (const [rule, bad, good] of cases) {
         const id = (h) => h.match(/id="([^"]+)"/)[1];
@@ -863,6 +901,46 @@ try {
         const caught = hit(bad), clean = !hit(good);
         console.log(`${caught && clean ? "ok" : "FAIL"} - self-test ${rule}: #${id(bad)} is flagged (${caught}) and #${id(good)} is not (${clean})`);
         if (!caught || !clean) failures++;
+      }
+    }
+    // Self-test, the last-word hold beside inline code (assets/js/site-chrome.js,
+    // the file as served): at some width the plain layout ends on one word or
+    // on the tail of a code name, and with the script no width does, with each
+    // code name whole where its last word was held. (Under 450 px the hold would
+    // leave the line above it under 60% full, so it is not kept there.)
+    {
+      const script = readFileSync(join(ROOT, "assets", "js", "site-chrome.js"), "utf8");
+      const texts = {
+        "a word after a code name": `Every claim links to the surface that proves it, and the page is made from one list kept in <code>src/why.js</code> today.`,
+        "a code name last": `Run the proxy alone on a machine of your own, then point any OpenAI client at it by setting <code>http://127.0.0.1:8412/v1</code>.`,
+      };
+      const lone = async (html, withScript) => {
+        const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+        const ps = Array.from({ length: 40 }, (_, i) => `<p style="width:${450 + i * 10}px">${html}</p>`).join("");
+        await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 sans-serif"><main>${ps}</main>${withScript ? "" : "<script>window.a402BindWidows=undefined</script>"}</body>`);
+        if (withScript) {
+          await page.addScriptTag({ content: script });
+          await page.evaluate(() => window.a402BindWidows(document));
+          await page.waitForFunction(() => document.documentElement.getAttribute("data-wrap-passes") === "done" && !window.a402Busy, null, { timeout: 30_000 });
+        }
+        // Lines that hold one word or less: a word is a run of text with no space in it, whatever boxes it crosses.
+        const n = await page.evaluate(() => [...document.querySelectorAll("p")].filter((p) => {
+          const r = document.createRange(), chars = [];
+          const tw = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+          for (let t = tw.nextNode(); t; t = tw.nextNode()) for (let i = 0; i < t.data.length; i++) { r.setStart(t, i); r.setEnd(t, i + 1); const b = r.getClientRects()[0]; chars.push([t.data[i], b && b.height ? (b.top + b.bottom) / 2 : null]); }
+          const last = chars.findLast((c) => c[1] !== null && /\S/.test(c[0]))[1];
+          const first = chars.find((c) => c[1] !== null)[1];
+          const tail = chars.filter((c) => c[1] !== null && Math.abs(c[1] - last) < 6).map((c) => c[0]).join("").trim();
+          return last - first > 6 && !/\s/.test(tail);
+        }).length);
+        await page.close();
+        return n;
+      };
+      for (const [name, html] of Object.entries(texts)) {
+        const bare = await lone(html, false), held = await lone(html, true);
+        const pass = bare > 0 && held === 0;
+        console.log(`${pass ? "ok" : "FAIL"} - self-test last word beside code (${name}): ${bare} of 40 widths end on a lone word laid out plain, ${held} with site-chrome.js`);
+        if (!pass) failures++;
       }
     }
     // Self-test, the card-row rules (read at 1000 px and up): each bad row is
@@ -877,7 +955,7 @@ try {
         ["span", grid("span-bad", [card("a"), card("b")], "width:600px"), grid("span-good", [card("a"), card("b")])],
       ];
       await page.setContent(`<!doctype html><body style="margin:0;font:16px/1.4 sans-serif"><main>${cases.map(([, bad, good]) => `<section style="margin:0 0 30px">${bad}</section><section style="margin:0 0 30px">${good}</section>`).join("")}</main></body>`);
-      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 1200, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+      const found = await page.evaluate(audit, { exclude: EXCLUDE, width: 1200, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK });
       await page.close();
       for (const [rule, bad, good] of cases) {
         const id = (h) => h.match(/id="([^"]+)"/)[1];
@@ -901,7 +979,7 @@ try {
         const page = await browser.newPage({ viewport: { width, height: 900 } });
         const grids = [3, 4, 5, 6, 7, 8, 9].map((n) => `<div class="${cls}" id="g${n}">${"<div class=\"ml-card\" style=\"border:1px solid;padding:18px\"><h3>Card</h3><p>A tool.</p></div>".repeat(n)}</div>`).join("");
         await page.setContent(`<!doctype html><style>${style}</style><body style="margin:0 30px"><main>${grids}</main></body>`);
-        const found = await page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK });
+        const found = await page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK });
         await page.close();
         return found.filter((f) => ruleOf(f) === "lone").map((f) => f.path.match(/#g(\d)/)?.[1]).filter(Boolean).sort().join(",");
       };
@@ -942,7 +1020,7 @@ try {
           if (!/html/i.test(res.headers()["content-type"] || "")) { log.push(`skip - ${key} is not HTML`); return log; }
           let found;
           try {
-            found = await withDeadline((async () => { if (!(await settle(page))) return null; return page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK }); })(), PAGE_DEADLINE_MS);
+            found = await withDeadline((async () => { if (!(await settle(page))) return null; return page.evaluate(audit, { exclude: EXCLUDE, width, ragFrac: RAG_MIN_FRACTION, ragWords: RAG_MIN_WORDS, ellipsisOk: ELLIPSIS_OK, narrowOk: NARROW_OK }); })(), PAGE_DEADLINE_MS);
           } catch (e) {
             if (!e.deadline) throw e;
             const phase = await withDeadline(page.evaluate(() => `${window.__wrapPhase || "not started"}; fonts ${document.fonts.status}; pending ${[...document.fonts].filter((f) => f.status === "loading").map((f) => `${f.family} ${f.weight}`).join(", ") || "none"}`), 5000).catch(() => "the page did not answer");
@@ -992,7 +1070,7 @@ try { mainBaseline = readJson(execFileSync("git", ["show", "origin/main:scripts/
 const mainWidths = new Set(Object.keys(mainBaseline?.counts || {}).map((k) => k.split(" @").pop()));
 const mainRules = new Set(Object.values(mainBaseline?.counts || {}).flatMap((r) => Object.keys(r)));
 // Named, so a rule main simply holds no count for is never mistaken for a new one.
-const NEW_WIDTHS = ["1024"], NEW_RULES = ["item", "caption", "cardhead", "span"];
+const NEW_WIDTHS = ["1024"], NEW_RULES = ["item", "caption", "cardhead", "span", "narrow"];
 const introduced = (key, rule) => !!mainBaseline && ((NEW_WIDTHS.includes(key.split(" @").pop()) && !mainWidths.has(key.split(" @").pop())) || (NEW_RULES.includes(rule) && !mainRules.has(rule)));
 const baseline = (existsSync(BASELINE_FILE) && readJson(readFileSync(BASELINE_FILE, "utf8"))) || { counts: {} };
 const allowed = (key, rule) => (baseline.counts[key] && baseline.counts[key][rule]) || 0;
@@ -1059,6 +1137,8 @@ console.log("\nexclusions:");
 for (const [sel, why, w] of EXCLUDE) console.log(`  ${sel}${w ? ` (at ${w}px)` : ""}: ${why}`);
 console.log("\nellipsis kept on purpose:");
 for (const [sel, why] of ELLIPSIS_OK) console.log(`  ${sel}: ${why}`);
+if (NARROW_OK.length) console.log("\nnarrow on purpose:");
+for (const [sel, why] of NARROW_OK) console.log(`  ${sel}: ${why}`);
 console.log("\ncarve-outs:");
 for (const c of CARVE_OUTS) console.log(`  ${c}`);
 console.log(`\n${PAGES.length} pages x ${WIDTHS.length} widths in ${Math.round((Date.now() - t0) / 1000)} s${WRAP_ALL ? " (WRAP_ALL)" : ` (generated families sampled at ${SAMPLE})`}`);

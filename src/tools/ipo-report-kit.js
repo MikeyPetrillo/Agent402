@@ -13,6 +13,7 @@ import { bad } from "./llm-gateway-kit.js";
 import { EDGAR_TOOLS, edgarGetJson } from "./edgar-kit.js";
 import { neutralizeQuoteMarkers } from "../report-grounding.js";
 import { noteSourceRead } from "../read-time.js";
+import { relaysStrangersText } from "./provenance.js";
 
 export const IPO_TIERS = { "ipo-report": { price: "$0.05", maxDays: 90, limit: 200 } };
 const MAX_KEYWORD = 60;
@@ -194,6 +195,10 @@ export const IPO_TOOLS = [
     description: "A deterministic digest of the IPO pipeline for a window: every 424B4 final prospectus and every S-1/F-1 registration from SEC EDGAR, each filer classified from its own submissions index as a first-time registrant (an IPO), an already-public issuer (follow-on or resale, not an IPO) or a SPAC, optionally filtered by a keyword on the filer's name, with tickers/exchanges where listed and a downloadable filings table. No LLM, no guessing: filing facts only. Default last 7 days.",
     tags: ["ipo", "sec", "edgar", "s-1", "424b4", "new-listings", "digest", "report", "agentic-finance", "x402", "mpp"],
     discovery: { bodyType: "json", input: { days: 7 }, inputSchema: SCHEMA, output: { example: OUT_EXAMPLE } },
+    validateInput: (i) => { normIpoKeyword(i); },
     handler: makeIpoHandler("ipo-report"),
   },
 ];
+
+// What others wrote (the words of the filings read) is marked as data (provenance.js).
+relaysStrangersText(IPO_TOOLS);

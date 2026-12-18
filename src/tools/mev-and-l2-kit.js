@@ -21,6 +21,7 @@
 // a per-IP rate limit (Flashbots relay) or our compute-unit quota (Alchemy).
 
 import { redactSecrets, upstreamErrorText } from "./redact.js";
+import { readJsonCapped, readTextCapped } from "../capped-body.js";
 import { sourceField } from "./source-field.js";
 import { partialFields } from "../partial-answer.js";
 import { upstreamFetch, bodyUnderDeadline, underBudgetAll, isUpstreamFailure, budgetSpent, PAYMENT_WINDOW_BUDGET_MS } from "../upstream-deadline.js";
@@ -85,10 +86,10 @@ async function fetchJson(url, label, init, step = "data", timeoutMs = RELAY_READ
   if (!res.ok) {
     // Redact the FULL body before slicing (the Alchemy key rides the request
     // URL and an upstream error body could reflect it); relay its reason only.
-    const body = upstreamErrorText(await res.text().catch(() => ""), 240);
+    const body = upstreamErrorText(await readTextCapped(res, 64_000).catch(() => ""), 240);
     throw bad(`${label} upstream returned HTTP ${res.status}${body ? ": " + body : ""}`, res.status >= 500 ? 502 : res.status);
   }
-  try { return await bodyUnderDeadline(res.json(), ctx); }
+  try { return await bodyUnderDeadline(readJsonCapped(res), ctx); }
   catch (err) { if (err?.statusCode) throw err; throw bad(`${label} upstream returned non-JSON`, 502); }
 }
 
@@ -299,16 +300,21 @@ async function mevBuilderShare({ window } = {}) {
     builders: rows,
   };
 }
-
-// ----------------------------------------------------------------------------
-// 3. mev-block-payment — look up MEV payment for a specific slot
-// ----------------------------------------------------------------------------
-async function mevBlockPayment({ slot, blockNumber } = {}) {
+/** The input checks of mev-block-payment, run before payment and before any source is read. */
+function readMevBlockPaymentInput({ slot, blockNumber } = {}) {
   const s = Number.parseInt(slot, 10);
   const b = Number.parseInt(blockNumber, 10);
   if (!Number.isFinite(s) && !Number.isFinite(b)) {
     throw bad('"slot" or "blockNumber" is required (one of them, integer)');
   }
+  return { s, b };
+}
+
+// ----------------------------------------------------------------------------
+// 3. mev-block-payment — look up MEV payment for a specific slot
+// ----------------------------------------------------------------------------
+async function mevBlockPayment({ slot, blockNumber } = {}) {
+  const { s, b } = readMevBlockPaymentInput({ slot, blockNumber });
   const params = new URLSearchParams();
   if (Number.isFinite(s)) params.set("slot", String(s));
   if (Number.isFinite(b)) params.set("block_number", String(b));
@@ -342,17 +348,22 @@ async function mevBlockPayment({ slot, blockNumber } = {}) {
     source,
   };
 }
-
-// ----------------------------------------------------------------------------
-// 4. l2-gas-comparison — current gas snapshot across L1 + supported L2s
-// ----------------------------------------------------------------------------
-async function l2GasComparison({ networks } = {}) {
+/** The input checks of l2-gas-comparison, run before payment and before any source is read. */
+function readL2GasComparisonInput({ networks } = {}) {
   const named = Array.isArray(networks) && networks.length ? networks.map((n) => String(n).toLowerCase().trim()) : null;
   // An unknown name used to be dropped silently, so ["base","narnia"] answered
   // with base alone and the caller never learned (corpus, 2026-09-06).
   const unknown = (named || []).filter((n) => !Object.hasOwn(NETWORKS, n));
   if (unknown.length) throw bad(`Unknown network(s): ${unknown.join(", ")}; supported: ${Object.keys(NETWORKS).join(", ")}`);
   const requested = named || Object.keys(NETWORKS);
+  return { requested };
+}
+
+// ----------------------------------------------------------------------------
+// 4. l2-gas-comparison — current gas snapshot across L1 + supported L2s
+// ----------------------------------------------------------------------------
+async function l2GasComparison({ networks } = {}) {
+  const { requested } = readL2GasComparisonInput({ networks });
   // Fail-fast on missing key so 503 surfaces cleanly instead of being
   // swallowed per-chain by Promise.allSettled below.
   requireAlchemyKey();
@@ -544,6 +555,7 @@ export const MEV_AND_L2_TOOLS = [
         },
       },
     },
+    validateInput: readMevBlockPaymentInput,
     handler: mevBlockPayment,
   },
   {
@@ -583,6 +595,7 @@ export const MEV_AND_L2_TOOLS = [
         },
       },
     },
+    validateInput: readL2GasComparisonInput,
     handler: l2GasComparison,
   },
 ];

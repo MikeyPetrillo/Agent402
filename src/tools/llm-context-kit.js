@@ -261,6 +261,11 @@ export function normalizeContext(data, { query, fetchedAt }) {
     fetchedAt,
   });
 }
+/** The input checks of llm-context, run before payment and before any source is read. */
+function readLlmContextInput(input) {
+  const params = validate(input);
+  return { params };
+}
 
 export const LLM_CONTEXT_TOOLS = [
   {
@@ -309,8 +314,9 @@ export const LLM_CONTEXT_TOOLS = [
         },
       },
     },
+    validateInput: readLlmContextInput,
     handler: async (input) => {
-      const params = validate(input);
+      const { params } = readLlmContextInput(input);
       const data = await fetchContext(params);
       return normalizeContext(data, { query: params.query, fetchedAt: new Date().toISOString() });
     },

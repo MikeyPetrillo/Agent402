@@ -39,9 +39,11 @@
 //     outside the free mail providers' own domains, all such domains
 //     together, and the day's last STARTER_RESERVED_GRANTS only to a mailbox
 //     at a free mail provider from a block with no grant that day; so a party
-//     with several domains takes a share of the day's total. One holding many
-//     free mail addresses on many networks can still take the rest of a day;
-//     the day's total is what bounds that;
+//     with domains of its own takes at most STARTER_OWN_DOMAIN_DAY_GRANTS of
+//     a day's grants, whatever their number. Mailboxes at free mail providers
+//     are not held to that share: one party holding a free mail address for
+//     each grant, each on a provider-sized block of its own, can take a whole
+//     day, and the day's total is what bounds it;
 //   - at most STARTER_DAY_MAX_CENTS given across the service per UTC day.
 // The caller adds the rest (src/mcp-oauth.js): an email that already holds a
 // credits key of any kind gets none, nor does a sign-in from a country under
@@ -54,7 +56,7 @@ import { creditsSalesEnabled, mcpOAuthSwitch, creditsPayPhrase, STARTER_NO_CASH_
 import { SKIP_UPDATE } from "./json-document.js";
 import { limiterKey, wideNetworkKey, providerBlockKey } from "./rate-limit.js";
 import { normalizeHost, registrableDomain } from "./operator-key.js";
-import { mailboxKey } from "./mailbox-key.js";
+import { mailboxKey, stripInvisible } from "./mailbox-key.js";
 
 /** The runtime switch's name (src/feature-flags.js RUNTIME_FLAGS). */
 export const STARTER_FLAG = "CREDITS_STARTER_BALANCE";
@@ -109,21 +111,62 @@ export function starterPrivacyText() {
 // Folding two people into one only withholds a gift, never a purchase.
 const PROTON = new Set(["proton.me", "protonmail.com", "protonmail.ch", "pm.me"]);
 // One list for the alias fold and the free mail domains below.
-const YAHOO = { names: ["yahoo.com", "ymail.com", "rocketmail.com"], has: (d) => YAHOO.names.includes(d) || /^yahoo\.[a-z]{2,3}(?:\.[a-z]{2})?$/.test(d) };
+//
+// WHY EACH FOLD IS ONE PERSON (a rule is added only with such evidence):
+//   - Proton: its domains are one account's, and it ignores ". _ -" in a name;
+//   - Yahoo: "name-keyword" is the form of the disposable addresses a Yahoo
+//     mailbox makes for itself (help.yahoo.com SLN28815). The same name at two
+//     Yahoo domains is two mailboxes and is never folded;
+//   - Apple: icloud.com, me.com and mac.com are one account's;
+//   - Fastmail: anything@name.domain is delivered to name@domain, at each of
+//     its domains (fastmail.com/help, "subdomain addressing"; each domain below
+//     answers mail for a made-up subdomain with Fastmail's own servers, read
+//     2026-12-17). The same name at two of its domains may be two people;
+//   - an internationalized domain and its punycode spelling are one domain.
+// Microsoft is not folded: an account's aliases are other names of the
+// holder's choosing, and the same name at outlook.com, hotmail.com and live.com
+// can be three people, so no spelling tells one inbox. Those grants are held
+// by the address, network, block and day bounds.
+//
+// Yahoo's own mail domains: those whose mail Yahoo's servers (or Yahoo Japan's)
+// receive, read 2026-12-17. A list, never a pattern: yahoo.<any suffix> can be
+// someone else's domain, which would then escape the per-domain bound.
+const YAHOO = { names: ["yahoo.com", "ymail.com", "rocketmail.com", "myyahoo.com"], regional: new Set(`
+  ca fr de it es at be bg cl cz dk ee fi gr hu ie in lt lv nl no pl pt ro se si sk
+  co.id co.il co.in co.jp co.kr co.nz co.th co.uk co.za
+  com.ar com.au com.br com.co com.hk com.hr com.mx com.my com.pe com.ph com.sg com.tr com.tw com.ua com.ve com.vn
+`.trim().split(/\s+/).map((x) => `yahoo.${x}`)), has: (d) => YAHOO.names.includes(d) || YAHOO.regional.has(d) };
 const APPLE = new Set(["icloud.com", "me.com", "mac.com"]);
+// The domains Fastmail offers addresses at (fastmail.com/help, "What domains can I use with Fastmail?").
+const FASTMAIL = new Set(`
+  123mail.org 150mail.com 150ml.com 16mail.com 2-mail.com 4email.net 50mail.com airpost.net aliencamel.com allmail.net bestmail.us cluemail.com
+  elitemail.org emailcorner.net emailengine.net emailengine.org emailgroups.net emailplus.org emailuser.net eml.cc f-m.fm fast-email.com fast-mail.org
+  fastem.com fastemail.us fastemailer.com fastest.cc fastimap.com fastmail.ca fastmail.cn fastmail.co.uk fastmail.com fastmail.com.au fastmail.de
+  fastmail.es fastmail.fm fastmail.fr fastmail.im fastmail.in fastmail.jp fastmail.mx fastmail.net fastmail.nl fastmail.org fastmail.se fastmail.to
+  fastmail.tw fastmail.uk fastmail.us fastmailbox.net fastmessaging.com fea.st fmail.co.uk fmailbox.com fmgirl.com fmguy.com foobox.com foobox.net
+  ftml.net h-mail.us hailmail.net imap-mail.com imap.cc imapmail.org immerbox.com immermail.com inoutbox.com internet-e-mail.com internet-mail.org
+  internetemails.net internetmailing.net jetemail.net justemail.net letterboxes.org lifetimeaddress.com mail-central.com mail-page.com mailas.com
+  mailbolt.com mailc.net mailcan.com mailforce.net mailhaven.com mailingaddress.org mailite.com mailmight.com mailnew.com mailsent.net mailservice.ms
+  mailup.net mailworks.org mailzone.com ml1.net mm.st myfastmail.com mymacmail.com nospammail.net onepost.net ownmail.net penguinmail.com
+  permanentmail.com petml.com pobox.com postinbox.com postpro.net proinbox.com promessage.com realemail.net reallyfast.biz reallyfast.info
+  rushpost.com sent.as sent.at sent.com siemprebox.com siempremail.com speedpost.net speedymail.org ssl-mail.com swift-mail.com the-fastest.net
+  the-quickest.com theinternetemail.com veribox.net veryfast.biz veryspeedy.net warpmail.net xsmail.com yepmail.net your-mail.com
+`.trim().split(/\s+/));
 /** The mailbox a starter grant is counted under ("" for no address). */
 export function starterMailboxKey(email) {
   let raw;
   try { raw = String(email ?? ""); } catch { return null; }
-  const base = mailboxKey(raw.normalize("NFKC"));
+  const base = mailboxKey(stripInvisible(raw.normalize("NFKC")));
   const at = base.lastIndexOf("@");
   if (at <= 0 || at === base.length - 1) return null;
-  let local = base.slice(0, at), domain = base.slice(at + 1).replace(/(?<!\.)\.+$/, "");
+  let local = base.slice(0, at), domain = normalizeHost(base.slice(at + 1).replace(/(?<!\.)\.+$/, ""));
   if (PROTON.has(domain)) { domain = "proton.me"; local = local.replace(/[._-]/g, ""); }
   else if (YAHOO.has(domain)) { const dash = local.indexOf("-"); if (dash > 0) local = local.slice(0, dash); }
   else if (APPLE.has(domain)) domain = "icloud.com";
-  // anything@user.fastmail.com is delivered to user@fastmail.com.
-  else if (domain.endsWith(".fastmail.com")) { local = domain.slice(0, -".fastmail.com".length).split(".").at(-1); domain = "fastmail.com"; }
+  else {
+    const host = registrableDomain(domain);
+    if (FASTMAIL.has(host) && host !== domain) { local = domain.slice(0, -host.length - 1).split(".").at(-1); domain = host; }
+  }
   if (!local || !domain) return null;
   return `${local}@${domain}`;
 }

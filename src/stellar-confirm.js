@@ -30,6 +30,7 @@
 // and is already the status quo, so it is the safe way to fail.
 
 import { base64BytesOf } from "./base64-bytes.js";
+import { readJsonCapped } from "./capped-body.js";
 import { shortPayer } from "./verify-failure-log.js";
 import { isComplianceSettleRefusal } from "./settle-compliance.js";
 
@@ -76,7 +77,7 @@ async function getJson(url, fetchImpl, timeoutMs) {
   try {
     const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) return null;
-    return await res.json();
+    return await readJsonCapped(res);
   } catch {
     return null;
   }

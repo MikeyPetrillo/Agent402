@@ -16,10 +16,12 @@
 // Nothing leaves this process: every upstream is a stand-in.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import tls from "node:tls";
+import { fileURLToPath } from "node:url";
 import { EventEmitter } from "node:events";
 import dnsPromises from "node:dns/promises";
 import { stubGuardResolver, offlineGuardAnswer } from "./lib/guard-resolver-stub.js";
 
+process.env.UPSTREAM_COSTS_FILE = fileURLToPath(new URL("../docs/example-upstream-costs.json", import.meta.url)); // example rates, never ours
 const { withRunCeiling, ceilingLeftMs } = await import("../src/run-ceiling.js");
 const kits = await Promise.all(["kit.js", "gov-kit.js", "data-kit.js", "weather-kit.js", "weather-probability-kit.js", "weather-plan-kit.js", "weather-energy-kit.js", "weather-hazard-kit.js", "weather-report-kit.js", "macro-kit.js", "network-kit.js", "bundle-kit.js"].map((f) => import(`../src/tools/${f}`)));
 const MARKED = kits.flatMap((m) => Object.values(m).filter(Array.isArray).flat()).filter((d) => d && d.endsAtCeiling === true && typeof d.handler === "function");
@@ -223,6 +225,79 @@ try {
       const asked = world.starts.filter((e) => e.kind === "fetch" && e.what === "data.iana.org").length;
       ok(staleCut.started.some((e) => e.what === "data.iana.org") && asked === 1, `the next run asks for the list again instead of backing off for ten minutes (${asked} request after the cut)`);
     } finally { Date.now = realNow; }
+  }
+
+  // 9. The handlers that wait on a timer of their own, and the worker pools: each ends at the
+  //    ceiling with its 504, starts nothing past it, and a run with no ceiling is untouched.
+  {
+    const env = { OPENAI_API_KEY: "sk-test-not-used", OPENROUTER_API_KEY: "or-test-not-used" };
+    const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    const bySlug = async (file) => Object.values(await import(`../src/tools/${file}`)).filter(Array.isArray).flat().filter((d) => d && typeof d.handler === "function");
+    const defs = [...await bySlug("llm-gateway-kit.js"), ...await bySlug("moderate-kit.js"), ...await bySlug("embed-kit.js"), ...await bySlug("llm-kit.js")];
+    const cases = [["v1-rerank", { query: "cats", documents: ["a", "b"], cache: false }], ["v1-embeddings", { input: "cats", cache: false }], ["moderate", { text: "hello" }], ["embed", { text: "hello" }], ["llm", { messages: [{ role: "user", content: "hi" }], prompt: "hi" }]];
+    const bad = [];
+    for (const [slug, input] of cases) {
+      const def = defs.find((d) => d.slug === slug) || defs.find((d) => d.slug?.startsWith(slug));
+      if (!def) { bad.push(`${slug}: no such tool`); continue; }
+      const r = await drive(def, input, { ceilingMs: CEILING, dnsMs: 0, upstream: "stall" });
+      const calls = r.started.filter((e) => e.kind === "fetch");
+      if (r.endedMs > CEILING + 250 || r.out.error?.statusCode !== 504 || !calls.length || calls.some((e) => e.endedAt === null || e.endedAt > CEILING + 150)) bad.push(`${slug}: ${describe(r)} ${r.out.error?.message || ""}`);
+    }
+    ok(bad.length === 0, `rerank, embeddings, moderation, embed and the LLM proxy end their upstream call at the ceiling, as a 504 (${bad.join(" | ") || `${cases.length} of ${cases.length}`})`);
+
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "run-ceiling-"));
+    const deaf = join(dir, "deaf-worker.mjs");
+    writeFileSync(deaf, 'import { parentPort } from "node:worker_threads"; parentPort.on("message", () => {});');
+    const [office, image, html] = await Promise.all(["office-pool.js", "image-pool.js", "html-pool.js"].map((f) => import(`../src/tools/${f}`)));
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const pools = [["office", office.__setOfficeWorkerForTest, () => office.runOfficeOp("xlsx", {}), office.officePoolState], ["image", image.__setImageWorkerForTest, () => image.runImageOffThread({ op: "resize", buffer: png }), image.imagePoolState], ["html", html.__setHtmlWorkerForTest, () => html.runHtml("x", {}), html.htmlPoolState]];
+    const wrong = [];
+    for (const [name, setWorker, start, state] of pools) {
+      setWorker(deaf);
+      const t0 = Date.now();
+      // Three at once over two workers: two run, one waits.
+      const ends = await withRunCeiling(250, () => Promise.all([0, 1, 2].map(() => start().then(() => "answered", (e) => `${e.statusCode}${e.ceilingCut ? "c" : ""}@${Date.now() - t0}`))));
+      const late = await withRunCeiling(20, async () => { await wait(60); return start().then(() => "answered", (e) => e.statusCode); });
+      const s = state();
+      setWorker(null);
+      if (!ends.every((e) => /^504c@/.test(e) && Number(e.split("@")[1]) < 700) || late !== 504 || s.busy !== 0 || (s.waiting ?? s.queued) !== 0) wrong.push(`${name}: ${ends.join(",")} late ${late} ${JSON.stringify(s)}`);
+    }
+    rmSync(dir, { recursive: true, force: true });
+    ok(wrong.length === 0, `a job in the office, image and HTML pools ends at the ceiling, running or waiting, and its place and thread are freed (${wrong.join(" | ") || "3 of 3"})`);
+    const { CRAWL_TOOLS } = await import("../src/tools/crawl-kit.js");
+    const crawl = CRAWL_TOOLS.find((d) => d.slug === "site-crawl");
+    const stalling = globalThis.fetch;
+    let pageStarts = [];
+    globalThis.fetch = async (u, o) => { pageStarts.push(Date.now() - world.t0); await new Promise((res, rej) => { const tm = setTimeout(res, 300); o?.signal?.addEventListener("abort", () => { clearTimeout(tm); rej(o.signal.reason); }); }); return new Response(/robots/.test(String(u)) ? "User-agent: *\nAllow: /" : `<html><title>p</title><body><p>hello page</p>${Array.from({ length: 15 }, (_, i) => `<a href="/p${i}">x</a>`).join("")}</body></html>`, { headers: { "content-type": "text/html" } }); };
+    world.dnsMs = 0; world.t0 = Date.now();
+    const got = await withRunCeiling(3000, () => crawl.handler({ url: "http://93.184.216.34/", limit: 20 })).then((r) => r, (e) => e);
+    const took = Date.now() - world.t0;
+    globalThis.fetch = stalling;
+    ok(took < 3000 && got.pages?.length >= 1 && got.truncated === true && pageStarts.every((at) => at < 3000), `site-crawl answers inside the ceiling with the pages read by then (${took} ms, ${got.pages?.length ?? got.message} pages)`);
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+
+  // 10. Every other fixed timer in the kits: an upstream call's AbortSignal.timeout is held to the ceiling.
+  {
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const dir = new URL("../src/tools/", import.meta.url);
+    // file -> how many are not capped there, and why none outlasts a window.
+    const KEPT = {
+      "llm-gateway-kit.js": [3, "the direct attempt and speech take the payment window's timeout; the balance read is not a paid route's"],
+      "openai-upstream.js": [2, "both take postOpenAi's timeout, capped there"],
+      "decide-kit.js": [1, "the planner's timeout is taken from the payment's budget"],
+      "stt-kit.js": [1, "its timeout is taken from the payment window"],
+    };
+    const open = [];
+    for (const f of readdirSync(dir).filter((x) => x.endsWith(".js"))) {
+      const n = readFileSync(new URL(f, dir), "utf8").split("\n").filter((l) => !/^\s*(?:\/\/|\*)/.test(l)).reduce((a, l) => a + (l.match(/AbortSignal\.timeout\((?!capByCeiling\()/g) || []).length, 0);
+      if (n !== (KEPT[f]?.[0] || 0)) open.push(`${f}: ${n}`);
+    }
+    ok(open.length === 0, `every other upstream timer in src/tools is capped by the run's ceiling: wrap it in capByCeiling, or add it to KEPT with the reason (${open.join(", ") || "none open"})`);
   }
 } finally {
   globalThis.fetch = realFetch;

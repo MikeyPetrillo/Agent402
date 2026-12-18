@@ -28,7 +28,7 @@ import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CMIP6_CREDIT, ECMWF_C
 import { partialFields } from "../partial-answer.js";
 import { notChargedHere } from "../not-charged.js";
 import { admissionCallerOf, ANONYMOUS_CALLER, IN_PROCESS_CALLER } from "../dispatch-caller.js";
-import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+import { bad, openMeteoJson, checkLocation, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 import { satelliteSourcesFor, sourcesWithRecord, barredSatelliteCovers, mergeSatelliteHours, CLEARED_SATELLITE_SOURCES } from "./satellite-sources.js";
 
 const DAY_MS = 86_400_000;
@@ -377,6 +377,73 @@ export function powerShare(v, { cutIn, rated, cutOut }) {
   return (v ** 3 - cutIn ** 3) / (rated ** 3 - cutIn ** 3);
 }
 const WIND_METHOD = "A generic power curve, not a named turbine's: no output below cutIn or above cutOut, full output from rated to cutOut, and output rising with the cube of wind speed between cutIn and rated. Hourly wind at hub height from the forecast; no wake, availability or loss factors.";
+/** The input checks of climate-projection, run before payment and before any source is read. */
+function readClimateProjectionInput(i) {
+  const { lat, lon } = requireCoords(i);
+  const variable = i.variable === undefined || i.variable === null || i.variable === "" ? "temperature_mean" : i.variable;
+  if (typeof variable !== "string" || !Object.hasOwn(CLIMATE_VARIABLES, variable)) throw bad(`"variable" must be one of: ${Object.keys(CLIMATE_VARIABLES).join(", ")}`);
+  const unit = tempUnitOf(i.units);
+  const endYear = intIn(i.endYear, "endYear", CLIMATE_LAST_YEAR, CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
+  const startYear = intIn(i.startYear, "startYear", Math.max(CLIMATE_FIRST_YEAR, endYear - CLIMATE_MAX_YEARS + 1), CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
+  if (endYear < startYear) throw bad('"endYear" must be on or after "startYear"');
+  if (endYear - startYear + 1 > CLIMATE_MAX_YEARS) throw bad(`The range must be ${CLIMATE_MAX_YEARS} years or fewer; call again for further years`);
+  return { lat, lon, variable, unit, endYear, startYear };
+}
+/** The input checks of wind-power-forecast, run before payment and before any source is read. */
+function readWindPowerForecastInput(i) {
+  const days = intIn(i.days, "days", 7, 1, 16);
+  const hubHeight = intIn(i.hubHeight, "hubHeight", 120, 80, 180);
+  if (!HUB_HEIGHTS.includes(hubHeight)) throw bad(`"hubHeight" must be one of: ${HUB_HEIGHTS.join(", ")}`);
+  const capacityKw = numberIn(i.capacityKw, "capacityKw", 1000, 0.001, 10_000_000);
+  const curve = { cutIn: numberIn(i.cutIn, "cutIn", 3, 0, 20), rated: numberIn(i.rated, "rated", 12, 1, 40), cutOut: numberIn(i.cutOut, "cutOut", 25, 1, 60) };
+  if (!(curve.cutIn < curve.rated && curve.rated <= curve.cutOut)) throw bad('The curve needs cutIn < rated <= cutOut');
+  return { days, hubHeight, capacityKw, curve };
+}
+/** The input checks of solar-history, run before payment and before any source is read. */
+function readSolarHistoryInput(i) {
+  const yesterday = utcDay(Date.now() - DAY_MS);
+  const { start, end } = rangeIn(i, { maxDays: 366, first: "1983-01-01", last: yesterday, defaultStart: addDays(yesterday, -364), defaultEnd: yesterday });
+  const sys = solarIn(i);
+  return { start, end, sys };
+}
+/** The input checks of solar-forecast, run before payment and before any source is read. */
+function readSolarForecastInput(i) {
+  const days = intIn(i.days, "days", 7, 1, 16);
+  const sys = solarIn(i);
+  return { days, sys };
+}
+/** The input checks of seasonal-outlook, run before payment and before any source is read. */
+function readSeasonalOutlookInput(i) {
+  const unit = tempUnitOf(i.units);
+  const period = String(i.period ?? "weekly").trim().toLowerCase() || "weekly";
+  if (period !== "weekly" && period !== "monthly") throw bad('"period" must be weekly or monthly');
+  return { unit, period };
+}
+/** The input checks of forecast-skill, run before payment and before any source is read. */
+function readForecastSkillInput(i) {
+  const unit = tempUnitOf(i.units);
+  const now = Date.now();
+  const date = dateIn(i.date, "date") ?? utcDay(now);
+  const last = utcDay(now + 16 * DAY_MS);
+  if (date < SKILL_FIRST || date > last) throw bad(`"date" must be between ${SKILL_FIRST} and ${last}`);
+  return { unit, date };
+}
+/** The input checks of weather-anomaly, run before payment and before any source is read. */
+function readWeatherAnomalyInput(i) {
+  const unit = tempUnitOf(i.units);
+  const yesterday = utcDay(Date.now() - DAY_MS);
+  const { start, end } = rangeIn(i, { maxDays: 31, first: "1940-01-01", last: yesterday, defaultStart: addDays(yesterday, -30), defaultEnd: yesterday });
+  return { unit, start, end };
+}
+/** The input checks of degree-days, run before payment and before any source is read. */
+function readDegreeDaysInput(i) {
+  const unit = tempUnitOf(i.units);
+  const now = Date.now(), today = utcDay(now), yesterday = utcDay(now - DAY_MS);
+  const { start, end } = rangeIn(i, { maxDays: 366, first: "1940-01-01", last: addDays(today, DEGREE_DAY_FORECAST_DAYS - 1), defaultStart: addDays(yesterday, -29), defaultEnd: yesterday });
+  const base = numberIn(i.base, "base", unit === "fahrenheit" ? 65 : 18, -100, 150);
+  const gddBase = numberIn(i.gddBase, "gddBase", unit === "fahrenheit" ? 50 : 10, -100, 150);
+  return { unit, today, yesterday, start, end, base, gddBase };
+}
 
 export const WEATHER_ENERGY_TOOLS = [
   {
@@ -414,12 +481,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readDegreeDaysInput(i); },
     handler: async (i) => {
-      const unit = tempUnitOf(i.units);
-      const now = Date.now(), today = utcDay(now), yesterday = utcDay(now - DAY_MS);
-      const { start, end } = rangeIn(i, { maxDays: 366, first: "1940-01-01", last: addDays(today, DEGREE_DAY_FORECAST_DAYS - 1), defaultStart: addDays(yesterday, -29), defaultEnd: yesterday });
-      const base = numberIn(i.base, "base", unit === "fahrenheit" ? 65 : 18, -100, 150);
-      const gddBase = numberIn(i.gddBase, "gddBase", unit === "fahrenheit" ? 50 : 10, -100, 150);
+      const { unit, today, yesterday, start, end, base, gddBase } = readDegreeDaysInput(i);
       const loc = await resolveLocation(i);
       const rows = [];
       if (start <= yesterday) pushAll(rows, (await dailyMeans("archive", "/v1/archive", loc, start, end < yesterday ? end : yesterday, unit)).map((r) => ({ ...r, kind: "past" })));
@@ -471,10 +535,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWeatherAnomalyInput(i); },
     handler: async (i) => {
-      const unit = tempUnitOf(i.units);
-      const yesterday = utcDay(Date.now() - DAY_MS);
-      const { start, end } = rangeIn(i, { maxDays: 31, first: "1940-01-01", last: yesterday, defaultStart: addDays(yesterday, -30), defaultEnd: yesterday });
+      const { unit, start, end } = readWeatherAnomalyInput(i);
       const loc = await resolveLocation(i);
       const cell = cellOf(loc.lat, loc.lon);
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, start_date: start, end_date: end, daily: "temperature_2m_mean,precipitation_sum", timezone: "GMT" });
@@ -544,12 +607,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readForecastSkillInput(i); },
     handler: async (i) => {
-      const unit = tempUnitOf(i.units);
-      const now = Date.now();
-      const date = dateIn(i.date, "date") ?? utcDay(now);
-      const last = utcDay(now + 16 * DAY_MS);
-      if (date < SKILL_FIRST || date > last) throw bad(`"date" must be between ${SKILL_FIRST} and ${last}`);
+      const { unit, date } = readForecastSkillInput(i);
       const loc = await resolveLocation(i);
       const leads = Array.from({ length: SKILL_LEADS + 1 }, (_, n) => n);
       const field = (base, n) => (n === 0 ? base : `${base}_previous_day${n}`);
@@ -612,10 +672,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readSeasonalOutlookInput(i); },
     handler: async (i) => {
-      const unit = tempUnitOf(i.units);
-      const period = String(i.period ?? "weekly").trim().toLowerCase() || "weekly";
-      if (period !== "weekly" && period !== "monthly") throw bad('"period" must be weekly or monthly');
+      const { unit, period } = readSeasonalOutlookInput(i);
       const loc = await resolveLocation(i);
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, [period]: "temperature_2m_mean,temperature_2m_anomaly,precipitation_mean,precipitation_anomaly" });
       const data = await openMeteoJson("seasonal", "/v1/seasonal", params);
@@ -667,9 +726,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readSolarForecastInput(i); },
     handler: async (i) => {
-      const days = intIn(i.days, "days", 7, 1, 16);
-      const sys = solarIn(i);
+      const { days, sys } = readSolarForecastInput(i);
       const loc = await resolveLocation(i);
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: "global_tilted_irradiance", tilt: sys.tilt, azimuth: sys.azimuth, forecast_days: days, timezone: "auto" });
       const data = await openMeteoJson("forecast", "/v1/forecast", params);
@@ -722,10 +781,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readSolarHistoryInput(i); },
     handler: async (i) => {
-      const yesterday = utcDay(Date.now() - DAY_MS);
-      const { start, end } = rangeIn(i, { maxDays: 366, first: "1983-01-01", last: yesterday, defaultStart: addDays(yesterday, -364), defaultEnd: yesterday });
-      const sys = solarIn(i);
+      const { start, end, sys } = readSolarHistoryInput(i);
       assertSolarReadAllowed();
       const loc = await resolveLocation(i);
       // Only cleared satellite sources are read, each named in `models`; a
@@ -802,13 +860,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWindPowerForecastInput(i); },
     handler: async (i) => {
-      const days = intIn(i.days, "days", 7, 1, 16);
-      const hubHeight = intIn(i.hubHeight, "hubHeight", 120, 80, 180);
-      if (!HUB_HEIGHTS.includes(hubHeight)) throw bad(`"hubHeight" must be one of: ${HUB_HEIGHTS.join(", ")}`);
-      const capacityKw = numberIn(i.capacityKw, "capacityKw", 1000, 0.001, 10_000_000);
-      const curve = { cutIn: numberIn(i.cutIn, "cutIn", 3, 0, 20), rated: numberIn(i.rated, "rated", 12, 1, 40), cutOut: numberIn(i.cutOut, "cutOut", 25, 1, 60) };
-      if (!(curve.cutIn < curve.rated && curve.rated <= curve.cutOut)) throw bad('The curve needs cutIn < rated <= cutOut');
+      const { days, hubHeight, capacityKw, curve } = readWindPowerForecastInput(i);
       const loc = await resolveLocation(i);
       const field = `wind_speed_${hubHeight}m`;
       const params = new URLSearchParams({ latitude: loc.lat, longitude: loc.lon, hourly: field, wind_speed_unit: "ms", forecast_days: days, timezone: "auto" });
@@ -876,15 +930,9 @@ export const WEATHER_ENERGY_TOOLS = [
         },
       },
     },
+    validateInput: readClimateProjectionInput,
     handler: async (i) => {
-      const { lat, lon } = requireCoords(i);
-      const variable = i.variable === undefined || i.variable === null || i.variable === "" ? "temperature_mean" : i.variable;
-      if (typeof variable !== "string" || !Object.hasOwn(CLIMATE_VARIABLES, variable)) throw bad(`"variable" must be one of: ${Object.keys(CLIMATE_VARIABLES).join(", ")}`);
-      const unit = tempUnitOf(i.units);
-      const endYear = intIn(i.endYear, "endYear", CLIMATE_LAST_YEAR, CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
-      const startYear = intIn(i.startYear, "startYear", Math.max(CLIMATE_FIRST_YEAR, endYear - CLIMATE_MAX_YEARS + 1), CLIMATE_FIRST_YEAR, CLIMATE_LAST_YEAR);
-      if (endYear < startYear) throw bad('"endYear" must be on or after "startYear"');
-      if (endYear - startYear + 1 > CLIMATE_MAX_YEARS) throw bad(`The range must be ${CLIMATE_MAX_YEARS} years or fewer; call again for further years`);
+      const { lat, lon, variable, unit, endYear, startYear } = readClimateProjectionInput(i);
       const cell = cellOf(lat, lon);
       const rows = await climateYears(cell, variable, startYear, endYear);
       const metrics = CLIMATE_VARIABLES[variable].metrics;

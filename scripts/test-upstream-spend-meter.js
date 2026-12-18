@@ -60,7 +60,7 @@ const T = {
   embeddings: { "text-embedding-3-small": 8, "text-embedding-3-large": 16 },
   openai: { "gpt-image-2.6-flare": { completion: 40, prompt: 5 }, "gpt-image-2.6-sunburst": { completion: 41, prompt: 6 }, "gpt-4o": { completion: 90, prompt: 10 } },
   sttPerMinute: { "gpt-transcribe": 0.6, "elevenlabs/scribe-v2": 1.2, "mistralai/voxtral-mini-transcribe-3-0": 2.4, "mistralai/voxtral-small-transcribe-3-0": 4.8, "microsoft/mai-transcribe-2": 9.6, "microsoft/mai-transcribe-2.5": 9.6, "cohere/transcribe-2": 9.6, "cohere/transcribe-2-nano": 9.6 },
-  media: { "fake/image-model": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-image-klein": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-1-image": { worstCaseUsd: 1, listedMaxUsd: 1 }, "microsoft/mai-image-2.7-flash": { worstCaseUsd: 1, listedMaxUsd: 1 }, "google/veo-3.1-lite:first-frame": { worstCaseUsd: 1, listedMaxUsd: 1 } },
+  media: { "x-ai/grok-imagine-video-1.5-lite:silent-second-480p": { perSecondUsd: 0.001 }, "fake/image-model": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-image-klein": { worstCaseUsd: 1, listedMaxUsd: 1 }, "black-forest-labs/flux-3-1-image": { worstCaseUsd: 1, listedMaxUsd: 1 }, "microsoft/mai-image-2.7-flash": { worstCaseUsd: 1, listedMaxUsd: 1 }, "google/veo-3.1-lite:first-frame": { worstCaseUsd: 1, listedMaxUsd: 1 } },
   fees: { webSearchPerUse: 0.25, groundedPerCall: 0.125, rerankPerUnit: 5, settlementPerCall: 0.5 },
   meter: { markup: 1.25 },
   vendor: { google: { gemini4CacheWriteFactor: 1.5 }, x: { postRead: 0.5, userRead: 0.25, countsRequest: 0.125, trendsRequest: 0.0625 }, decisions: { luna: 1, decisionOne: 1, decisionOneSuccessor: 1, gemini: 1, jev: 1, jevLongContext: 1, maxShare: 0.9 }, cdp: { sqlQuery: 0.5 }, search: { webRequest: 0.5, answersRequest: 0.25, answersPerMTokens: 0.125 }, direct: { minSaving: 0.5 } },
@@ -210,10 +210,10 @@ try {
     ok(out.model === DECISION_ONE && out.answers.yes.noul === 0.7, "judge answered on Decision-1");
     recorded(await take(), { source: "judge", usd: (tokens / 1e6) * T.vendor.decisions.decisionOne, tier: "judge", model: DECISION_ONE, priceUsd: JUDGE_PRICE_USD }, "judge on Decision-1");
     // Jev over OpenRouter (TypeSafe down) is metered at Jev's own rate.
-    const jevOr = async (url, init) => (hostOf(url) === "openrouter.ai" && JSON.parse(init.body).model === "typesafe/jev-1.14" ? json({ answers: { yes: { type: "noul", noul: 0.4 } }, usage: { input_tokens: tokens }, model: "typesafe/jev-1.14" }) : json({ error: "down" }, 500));
+    const jevOr = async (url, init) => (hostOf(url) === "openrouter.ai" && JSON.parse(init.body).model === "typesafe/jev-1.16" ? json({ answers: { yes: { type: "noul", noul: 0.4 } }, usage: { input_tokens: tokens }, model: "typesafe/jev-1.16" }) : json({ error: "down" }, 500));
     const viaOr = await judge({ state: "a short state", questions: q }, { fetchImpl: jevOr });
-    ok(viaOr.model === "jev-1.14.0" && viaOr.answers.yes.noul === 0.4, "judge answered on Jev over OpenRouter");
-    recorded(await take(), { source: "judge", usd: (tokens / 1e6) * T.vendor.decisions.jev, tier: "judge", model: "jev-1.14.0", priceUsd: JUDGE_PRICE_USD }, "judge on Jev over OpenRouter");
+    ok(viaOr.model === "jev-1.16.0" && viaOr.answers.yes.noul === 0.4, "judge answered on Jev over OpenRouter");
+    recorded(await take(), { source: "judge", usd: (tokens / 1e6) * T.vendor.decisions.jev, tier: "judge", model: "jev-1.16.0", priceUsd: JUDGE_PRICE_USD }, "judge on Jev over OpenRouter");
     const lunaTokens = 250;
     const luna = async (url) => (hostOf(url) === "api.openai.com" ? json({ answers: [{ type: "predicate", name: "fine", probability: 0.6 }], usage: { input_tokens: lunaTokens }, model: "gpt-6-luna" }) : json({ error: "wrong upstream" }, 500));
     const dec = await decisions({ input: "a short state", questions: [{ type: "predicate", name: "fine", instructions: "Is it fine?" }] }, { fetchImpl: luna });

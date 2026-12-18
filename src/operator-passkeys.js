@@ -10,7 +10,7 @@
 // ENROLLMENT needs OPERATOR_PASSKEY_ENROLL=on and a browser session that holds
 // the whole operator console, as a passkey session does: one opened by the
 // shared token, by the owner actor's token (src/operator-actors.js
-// actorHasFullOperatorScope) or by a passkey. A scoped person's session is
+// actorHasFullOperatorScope) or by a passkey; once one is registered, by a passkey only. A scoped person's session is
 // refused (403), so enrolling never opens more than the enroller held. REMOVAL needs a passkey session.
 // Neither is open to a header token. Each enrollment, removal, sign-in and
 // refused sign-in goes to the operator access record (90 days).
@@ -33,6 +33,7 @@ import { dataRoot } from "./data-root.js";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { shared as sharedLimits, sharedLimitsEnabled, sharedWrite as sharedLimitsWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { noteOperatorAccess } from "./operator-access-record.js";
+import { noteOperatorCredentialUse } from "./operator-sign-in-watch.js";
 import { COSE_EDDSA, COSE_ES256, b64u, challengeOf, verifyAssertion, verifyRegistration } from "./webauthn.js";
 import { actorHasFullOperatorScope, actorLabel, legacyOperatorTokenAccepted, operatorActors, sessionBindingOf } from "./operator-actors.js";
 import { operatorPasskeysPage } from "./operator.js";
@@ -134,12 +135,16 @@ export async function takeChallenge(c, purpose, bind = "", { now = Date.now() } 
 }
 
 // ---- operations on the store ---------------------------------------------------------
-/** Register a verified credential. Resolves { ok } or { ok: false, error }. */
-export async function addPasskey({ id, alg, jwk, signCount, label }, { now = Date.now() } = {}) {
+/** Register a verified credential. Resolves { ok } or { ok: false, error }.
+ *  `firstOnly` (an enrollment from a session a token opened): refused when a
+ *  passkey is already there, decided in the same write, so of two such
+ *  enrollments at once, on any containers, one is registered. */
+export async function addPasskey({ id, alg, jwk, signCount, label }, { now = Date.now(), firstOnly = false } = {}) {
   let error = null;
   const r = await docOf().update((b) => {
     const body = bodyOf(b);
     if (body.credentials[id]) { error = "already registered"; return SKIP_UPDATE; }
+    if (firstOnly && Object.keys(body.credentials).length) { error = "a passkey is registered: sign in with it to enroll another"; return SKIP_UPDATE; }
     if (Object.keys(body.credentials).length >= MAX_PASSKEYS) { error = `at most ${MAX_PASSKEYS} passkeys`; return SKIP_UPDATE; }
     body.credentials[id] = { id, alg, jwk, signCount: Number(signCount) || 0, label, createdAt: new Date(now).toISOString(), lastUsedAt: null };
     return body;
@@ -243,6 +248,7 @@ export function createPasskeyLogin(ctx) {
     const r = await assertPasskey(p, { challenge, origin, rpId });
     if (!r.ok) return fail(r.reason);
     noteOperatorAccess("passkey-sign-in", { ip, actor: "passkey" });
+    noteOperatorCredentialUse(req, { credential: `passkey:${r.digest}`, person: true, signIn: true, ip });
     operatorAttemptLimiter.reset(ip);
     const sid = await newOperatorSession({ kind: "passkey", credential: r.digest });
     setSessionCookie(req, res, sid);
@@ -271,6 +277,10 @@ export function registerOperatorPasskeys(app, ctx) {
     const b = s?.binding;
     if (!b) return false;
     if (b.kind === "passkey") return passkeySessionLive(b.credential);
+    // Once a passkey is registered only a passkey session holds anything, so
+    // a session a token opened earlier enrolls nothing, whatever other
+    // credential opened this request.
+    if (passkeysRequired()) return false;
     if (b.kind === "legacy") return legacyOperatorTokenAccepted();
     if (b.kind === "actor") return actorHasFullOperatorScope(operatorActors().get(b.actor));
     return false;
@@ -316,7 +326,7 @@ export function registerOperatorPasskeys(app, ctx) {
     const v = verifyRegistration(credential, { challenge, origin, rpId });
     if (!v.ok) return refused(v.reason);
     const label = LABEL_RE.test(String(req.body?.label || "")) ? String(req.body.label) : "passkey";
-    const r = await addPasskey({ id: v.id, alg: v.alg, jwk: v.jwk, signCount: v.signCount, label });
+    const r = await addPasskey({ id: v.id, alg: v.alg, jwk: v.jwk, signCount: v.signCount, label }, { firstOnly: s.binding.kind !== "passkey" });
     if (!r.ok) return res.status(409).json({ ok: false, error: r.error });
     noteOperatorAccess("passkey-enroll", { ip: ipOf(req), actor: actorLabel(s.binding) });
     res.json({ ok: true, id: credentialDigest(v.id) });

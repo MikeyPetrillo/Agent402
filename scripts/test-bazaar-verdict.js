@@ -126,12 +126,25 @@ const check = (name, cond) => {
   check("an up-front job waits the route's own maxSeconds plus a minute", stuck2.status === 504 && /290 s/.test(stuck2.note));
   const no202 = await buyOnce(async () => R(402, "{}"), "https://t.example/api/transcribe-long", { method: "POST", headers: { Prefer: "respond-async" }, body: "{}" });
   check("an up-front async call that is not answered 202 is returned as is, never sent again bare", no202.status === 402 && no202.res);
-  // The buy loops' retry decision: a plain 402 or 5xx is sent again inside
+  // The buy loops' retry decision: a 402 asking for a new payment, or a 5xx, is sent again inside
   // the three attempts, and a failure that came through a job (the job
   // already paid for the route) or that buyOnce explained in a note is not,
   // whatever its status: a retry would open a second paid job for the route.
   check("a plain 502 is retried on the first two attempts and not the third", retryable({ status: 502 }, 0) && retryable({ status: 502 }, 1) && !retryable({ status: 502 }, 2));
-  check("a plain 402 (a settlement timeout) is retried; a 400 and a 200 are not", retryable({ status: 402 }, 0) && !retryable({ status: 400 }, 0) && !retryable({ status: 200 }, 0));
+  // A 402 is paid again only when it refused the payment uncharged and asks
+  // for a new one; buyOnce reads its body and keeps its receipt header.
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64");
+  const ans = (body, headers = {}) => buyOnce(async () => R(402, body, headers), "https://t.example/api/hash", { method: "GET", headers: {} });
+  const fresh = { error: "Payment required", retry: "fresh-authorization" };
+  check("a 402 that asks for a new payment and names no charge is retried; a 400 and a 200 are not", retryable(await ans(fresh), 0) && !retryable(await ans(fresh), 2) && !retryable({ status: 400 }, 0) && !retryable({ status: 200 }, 0));
+  const named = [{ ...fresh, charged: true }, { ...fresh, refundOwed: true }, { ...fresh, refundStatusUrl: "/api/refunds/1" }, { ...fresh, transaction: "0xabc" }, { ...fresh, transactions: ["0xabc"] }, { ...fresh, reason: "settled-refund-owed" }];
+  check("a 402 that names a charge, a debt or a transfer is never paid a second time", (await Promise.all(named.map(async (b) => !retryable(await ans(b), 0)))).every(Boolean));
+  check("nor one that carries a settlement receipt, or one that does not decode", !retryable(await ans(fresh, { "payment-response": b64({ success: true, transaction: "0xabc" }) }), 0) && !retryable(await ans(fresh, { "payment-response": b64({ success: false, transaction: "0xabc" }) }), 0) && !retryable(await ans(fresh, { "payment-response": "%%%" }), 0));
+  check("a receipt that says nothing settled leaves the new payment allowed", retryable(await ans(fresh, { "payment-response": b64({ success: false, transaction: "" }) }), 0));
+  check("a 402 that says nothing of a new payment, or cannot be read, is not paid again", !retryable(await ans({ error: "Payment required" }), 0) && !retryable(await ans({ ...fresh, retry: "same-payment" }), 0) && !retryable(await ans("<html>"), 0) && !retryable({ status: 402 }, 0));
+  const listing = await import("./registry-listing-pass.js");
+  const { wantsFreshPayment } = await import("./lib/fresh-payment.js");
+  check("the listing pass reads the same rule", listing.wantsFreshPayment === wantsFreshPayment);
   check("the failed job's 502 is not retried: the route is bought once and its job is never re-opened", !retryable(bad, 0) && !retryable(bad, 1));
   check("a job that did not finish in its budget (504 with a note) is not retried either", !retryable(stuck, 0));
   check("a 502 that came through a job is not retried even without a note", !retryable({ status: 502, job: { state: "failed" } }, 0));

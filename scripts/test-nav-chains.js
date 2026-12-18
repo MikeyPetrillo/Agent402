@@ -62,7 +62,7 @@ setNavIndexProvider(null);
   const deskRows = [...desk.matchAll(/<a href="([^"]+)"[^>]*class="mlnav-row[^"]*"><span class="mlc-b">([\s\S]*?)<\/span><span class="mlnav-faint">/g)].map((m) => `${m[1]} ${strip(m[2])}`);
   const menuRows = [...mobile.matchAll(/<a href="([^"]+)"[^>]*class="ml-mm-link(?! ml-mm-top)[^"]*">([\s\S]*?)<\/a>/g)].map((m) => `${m[1]} ${strip(m[2])}`).filter((r) => !/^\/guides\/smart-order-router /.test(r));
   ok(deskRows.length > 20 && deskRows.join("|") === menuRows.join("|"), `the tap menu lists every panel row with the same label, in the same order (${deskRows.length} rows; first difference: ${deskRows.find((r, i) => r !== menuRows[i]) || "none"})`);
-  for (const [href, label] of [["/tools", "Agent402 tools"], ["/marketplace/tools", "Tool directory"], ["/marketplace", "Sellers by chain"], ["/mpp-marketplace", "MPP sellers"], ["/start", "Add to your agent"], ["/tools/category/llm", "LLM gateway"], ["/markets", "Market data"]]) {
+  for (const [href, label] of [["/tools", "Agent402 tools"], ["/marketplace/tools", "Tool directory"], ["/marketplace", "Sellers by chain"], ["/mpp-marketplace", "MPP sellers"], ["/start", "Add to your agent"], ["/tools/category/llm", "LLM gateway"], ["/markets", "Blockchain data"]]) {
     ok(deskRows.includes(`${href} ${label}`) && menuRows.includes(`${href} ${label}`), `${href} is named "${label}" in both menus`);
   }
   // Sentence case: every row label starts with a capital, a digit or a lowercase brand token.

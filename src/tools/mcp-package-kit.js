@@ -308,11 +308,16 @@ export function describePackage({ name, requestedVersion, versionDoc, packument 
     sources: ["registry.npmjs.org"],
   };
 }
+/** The input checks of mcp-package-check, run before payment and before any source is read. */
+function readMcpPackageCheckInput(input) {
+  const { name, version: requestedVersion } = parsePackageInput(input);
+  return { name, requestedVersion };
+}
 
 // --- tool -------------------------------------------------------------------
 
 async function check(input) {
-  const { name, version: requestedVersion } = parsePackageInput(input);
+  const { name, requestedVersion } = readMcpPackageCheckInput(input);
   const skippedReads = [];
   let packument = await readPackument(name);
   let versionDoc;
@@ -431,6 +436,7 @@ export const MCP_PACKAGE_TOOLS = [
         },
       },
     },
+    validateInput: readMcpPackageCheckInput,
     handler: check,
   },
 ];

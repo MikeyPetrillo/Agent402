@@ -24,6 +24,7 @@ import { notChargedHere } from "../not-charged.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
 import { pushAll } from "../spread-safe.js";
+import { relaysStrangersText } from "./provenance.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 const GROUND = REPORT_GROUND_MODEL; // grounded web search + read (src/report-synth-model.js); it reasons by default, so the search call passes reasoning:low - measured on gemini-3.6-flash: default spent 460 of 600 tokens thinking, low returned the full cited answer at the same cost.
@@ -312,3 +313,6 @@ export function makeFundHandler(tierSlug) {
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(FUND_TIERS[tierSlug]) }); } catch { /* never mask the real error */ } throw e; }
   };
 }
+
+// What others wrote (filed names and the pages read) is marked as data (provenance.js).
+relaysStrangersText(FUND_TOOLS);

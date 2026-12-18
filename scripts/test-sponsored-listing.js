@@ -482,7 +482,16 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   // The rails ask the waiver where they would charge.
   const tempoSrc = readFileSync(new URL("../src/mpp-tempo.js", import.meta.url), "utf8");
   const creditsSrc = readFileSync(new URL("../src/credits.js", import.meta.url), "utf8");
-  ok(/if \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/.test(tempoSrc), "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
+  const waivedAt = tempoSrc.search(/if \(!taken && \(req\.gatewayCacheHit === true \|\| chargeWaived\(req\)\)\) \{\s*restore\(\);\s*replay\(\);\s*releaseReplay\(\);\s*return;/);
+  ok(waivedAt > 0 && tempoSrc.indexOf("const out = taken || await settlePull();") > waivedAt, "the Tempo gate asks the waiver before it broadcasts, and on a waiver releases the credential unused");
+  // A Tempo run can also be paid at its settle point, before the run: the one
+  // caller of that settlement plans none for a call that holds a grant, and the
+  // dispatcher claims the grant before it asks for the plan. So the gate's
+  // `taken` is never set on a waived call.
+  const serverSrc = serverSource();
+  const planFn = serverSrc.slice(serverSrc.indexOf("async function settleFirstPlanFor("), serverSrc.indexOf("async function settleFirstPlanFor(") + 2500);
+  const grantAt = planFn.indexOf('if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;');
+  ok(grantAt > 0 && planFn.indexOf("req.mppTempoSettleFirst") > grantAt && (serverSrc.match(/req\.mppTempoSettleFirst/g) || []).length === 1, "a call holding a sponsored grant is never planned to settle before its run");
   // The waiver is one plain alternative of the return (more may follow it,
   // each on its own line), never negated or and-ed away.
   ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\)\s*(?:;|\/\/|\|\|)/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");

@@ -197,6 +197,11 @@ export const FRAMES_EXAMPLE_HTML =
   "x=c.getContext('2d');x.fillStyle='#4cc38a';" +
   "renderAt=t=>{x.clearRect(0,0,320,180);x.fillRect(20+t*100,70,40,40)}" +
   "</script>";
+/** The input checks of page-speed, run before payment and before any source is read. */
+function readPageSpeedInput(input) {
+  const { url, device } = pageSpeedInput(input);
+  return { url, device };
+}
 
 export const BROWSER_MEASURE_TOOLS = [
   {
@@ -397,8 +402,9 @@ export const BROWSER_MEASURE_TOOLS = [
         },
       },
     },
+    validateInput: readPageSpeedInput,
     handler: async (input, ctx) => {
-      const { url, device } = pageSpeedInput(input);
+      const { url, device } = readPageSpeedInput(input);
       await assertRobotsAllow(url);
       return measurePageSpeed(url, { device, signal: abortSignalOf(ctx) });
     },

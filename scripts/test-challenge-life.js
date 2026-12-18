@@ -25,7 +25,10 @@ import "./lib/file-mode.js";
 import { createHmac } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { waitUntil } from "./lib/wait-until.js";
 import { challengeLifeShortfall, CAPTURE_ALLOWANCE_SECONDS, routeRunSeconds } from "../src/challenge-life.js";
+import { createCutRuns, CUT_RUNS_MAX } from "../src/tempo-cut-runs.js";
+import { createMemoryLimits } from "../src/shared-limits.js";
 import { STRIPE_DEFAULT_RUN_SECONDS } from "../src/mpp-stripe.js";
 
 let pass = 0, rig = null;
@@ -42,6 +45,43 @@ const ok = async (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else a
   await ok(challengeLifeShortfall({ expiresAtMs: at(100), runSeconds: 180, defaultRunSeconds: 20, nowMs: now })?.requiredSeconds === 190 && challengeLifeShortfall({ expiresAtMs: at(190), runSeconds: 180, nowMs: now }) === null, "a route's own run bound replaces the default");
   await ok(challengeLifeShortfall({ expiresAtMs: NaN, nowMs: now }) === null, "an expiry that does not parse is left to the expiry check");
   await ok(routeRunSeconds("v1-videos") === 240 && routeRunSeconds("sql-guard") === 0 && routeRunSeconds("toString") === 0, "a route's run seconds are the measured table's, 0 for a route with none");
+}
+
+// ---- when an account's payments settle before the work, offline ----
+{
+  let t = Date.now();
+  const limits = createMemoryLimits(), runs = createCutRuns({ now: () => t, limits });
+  for (let k = 0; k < CUT_RUNS_MAX - 1; k++) await runs.cut("a", 10);
+  await ok(await runs.due("a", 10) === false, "under the limit a payment settles after the work");
+  await runs.cut("a", 10);
+  await ok(await runs.due("a", 10) === true && await runs.due("a", 100) === false && await runs.due("b", 10) === false, "at it, it settles first, for a run of that price; another account's does not");
+  for (let k = 0; k < 600; k++) await runs.paid("a", 1);
+  for (let k = 0; k < 63; k++) await runs.cut("a", 10);
+  await ok(await runs.due("a", 10) === true, "cheap settled runs count for what they paid, however many");
+  t += 15 * 60_000 + 1;
+  await ok(await runs.due("a", 10) === false, "the window passes");
+  const other = createCutRuns({ now: () => t, limits });
+  for (let k = 0; k < CUT_RUNS_MAX; k++) await other.cut("c", 10);
+  await ok(await runs.due("c", 10) === true, "one count for every replica");
+  // A failing model is not the buyer's doing.
+  const f = createCutRuns({ now: () => t, limits: createMemoryLimits() });
+  for (let k = 0; k < 12; k++) await f.cut("d", 10);
+  const before = await f.due("d", 10);
+  await f.failed("d", 10);
+  await ok(before === true && await f.due("d", 10) === false, "one failure after a payment clears an account's cut runs");
+  for (let k = 0; k < 12; k++) await f.cut("d", 10);
+  await f.failed("d", 10);
+  await ok(await f.due("d", 10) === true, "a second in the window clears one run only, so failures a buyer causes buy no second burst");
+  // Twenty that end together after forty cut runs: one clears them, each other one its own price at most.
+  {
+    const lim = createMemoryLimits(), slow = new Proxy(lim, { get: (o, k) => (typeof o[k] === "function" ? async (...args) => { await sleep(1); const r = await o[k](...args); await sleep(1); return r; } : o[k]) });
+    const g = createCutRuns({ now: () => t, limits: slow });
+    for (let k = 0; k < 40; k++) await g.cut("h", 10);
+    await Promise.all(Array.from({ length: 20 }, () => g.failed("h", 10)));
+    let more = 0; while (more < 900 && !await g.due("h", 10)) { await lim.windowAdd("tempo-cut", "h", { windowMs: 900_000, member: `x${more}`, weight: 10, now: t }); more++; }
+    await ok(more >= 3 && more <= 19 + 3, `twenty failures at once allow ${more} more unpaid runs, never a full clear each`);
+  }
+  await ok(await createCutRuns({ limits: { windowReadMany: async () => ({ ok: false }) } }).due("c", 10) === false, "a store that does not answer changes nothing");
 }
 
 // ---- the preload refuses, loudly, a connection that is not loopback ----
@@ -61,7 +101,7 @@ const SQL = { method: "POST", path: "/api/sql-guard", body: { sql: "select 1" } 
 const MAX = 3;
 rig = await bootPaidWires({ label: "challenge-life", env: {
   STRIPE_SECRET_KEY: SK, STRIPE_PROFILE_ID: PROFILE, STRIPE_WEBHOOK_SECRET: "", STRIPE_TOKEN_STUB: "on",
-  GATEWAY_SETTLE_BREAKER_MAX: String(MAX), GATEWAY_SETTLE_BREAKER_UNKNOWN_MAX: String(MAX), GATEWAY_SETTLE_BREAKER_WINDOW_MS: "600000", TRUST_PROXY_HOPS: "1",
+  GATEWAY_SETTLE_BREAKER_MAX: String(MAX), GATEWAY_SETTLE_BREAKER_UNKNOWN_MAX: String(MAX), GATEWAY_SETTLE_BREAKER_WINDOW_MS: "600000", TRUST_PROXY_HOPS: "1", GATEWAY_SETTLE_FIRST_BUDGET_USD: "1000",
 } });
 const { Challenge, Credential } = rig;
 try {
@@ -119,6 +159,9 @@ try {
     await ok(/expires in about \d+ s/.test(r.text) && /Nothing ran and nothing was charged/.test(r.text) && rig.st.verifies === v0, `Tempo pull: the refusal says why, and the relay was not asked (${r.text.slice(0, 120).replace(/\s+/g, " ")}...)`);
     const good = await rig.pay(w, CHAT);
     await ok(good.status === 200 && rig.outcomesOf(w).settled === 1, `Tempo pull: a challenge with its full life is served and settled (${good.status})`);
+    const older = await rig.wallet("tempo"), { Authorization: canon } = await rig.credentialFor(older, CHAT);
+    const padded = await rig.send(CHAT, { Authorization: `Payment ${Buffer.from(canon.slice(8), "base64url").toString("base64")}` });
+    await ok(padded.status === 200 && rig.outcomesOf(older).settled === 1, `Tempo pull: a credential an older client wrote in padded standard base64 is served too (${padded.status})`);
     const edge = await rig.pay(w, SQL, { ttlMs: (CAPTURE_ALLOWANCE_SECONDS + 3) * 1000 });
     await ok(edge.status === 200 && rig.outcomesOf(w).settled === 2, `Tempo pull: a challenge just past the allowance is served and settled on a fast run (${edge.status})`);
     const short = await rig.pay(w, SQL, { ttlMs: (CAPTURE_ALLOWANCE_SECONDS - 3) * 1000 });
@@ -134,6 +177,205 @@ try {
     const took = Date.now() - t0;
     rig.st.llmDelayMs = 0;
     await ok(r.status === 504 && rig.st.completions === c0 + 1 && took < 12_000 && rig.outcomesOf(w).attempts === 0, `Tempo pull: a model call still running when the broadcast must begin is cut off, unsettled (${r.status} after ${took} ms)`);
+  }
+  // Tempo pull: a wallet emptied while the run is under way is served work it
+  // cannot be charged for; after two, its next payment settles first.
+  {
+    const w = await rig.wallet("tempo");
+    const c0 = rig.st.completions, codes = [];
+    for (let i = 0; i <= MAX; i++) {
+      rig.fund(w, 100_000_000n);
+      rig.st.llmDelayMs = 400;
+      const run = rig.pay(w, CHAT);
+      await waitUntil(() => rig.st.completions > c0 + i, { deadlineMs: i < MAX ? 20_000 : 1500 });
+      rig.fund(w, 0n);
+      codes.push((await run).status);
+      await sleep(50);
+    }
+    rig.st.llmDelayMs = 0;
+await ok(codes.slice(0, 2).every((c) => c === 402) && codes[2] === 200 && rig.outcomesOf(w).settled === 1, `Tempo pull: funds moved mid-run fail at the broadcast; after two the next payment is taken before the model call, and emptying the wallet saves nothing (${codes.join(",")}, settled ${rig.outcomesOf(w).settled})`);
+  }
+  // Tempo pull: runs cut off by the payment's own life, with the stock client's credential throughout.
+  const tally = (rs) => rs.reduce((m, r) => (m[r.status] = (m[r.status] || 0) + 1, m), {});
+  const funded = async () => { const w = await rig.wallet("tempo"); rig.fund(w, 1_000_000_000n); return w; };
+  const atOnce = (w, n, opts) => Promise.all(Array.from({ length: n }, () => rig.pay(w, CHAT, opts)));
+  const honest = await funded();
+  const unpaidOf = (w, c0) => rig.st.completions - c0 - rig.outcomesOf(w).settled;
+  {
+    const w = await funded();
+    rig.st.llmDelayMs = 4000;
+    // Connects 15 ms apart (a listen backlog is 128); all are in flight together.
+    const rs = await Promise.all(Array.from({ length: 180 }, async (_, i) => { await sleep(i * 15); return rig.pay(w, CHAT); }));
+    await ok(tally(rs)[200] === 180, `honest: 180 at once from an account with no cut run: ${JSON.stringify(tally(rs))}`);
+  }
+  {
+    rig.st.llmDelayMs = 30_000;
+    const one = await rig.pay(honest, CHAT);
+    rig.st.llmDelayMs = 1500;
+    const rs = await atOnce(honest, 24);
+    await ok(one.status === 504 && tally(rs)[200] === 24, `honest: one long call cut, then 24 short calls at once: ${JSON.stringify(tally(rs))}`);
+  }
+  {
+    // The chain read that checks an account's own key is slow (our load, or the RPC's): still an ordinary buyer.
+    rig.st.codeReadDelayMs = 60_000; rig.st.llmDelayMs = 1500;
+    const rs = await atOnce(await funded(), 24);
+    rig.st.codeReadDelayMs = 0;
+    await ok(tally(rs)[200] === 24, `honest: 24 at once while the account's key read never answers: ${JSON.stringify(tally(rs))}`);
+  }
+  // Past a few cut runs the payment settles first, and the slow call, longer than any pull lives, is served.
+  {
+    const w = await funded(), c0 = rig.st.completions;
+    rig.st.llmDelayMs = 30_000;
+    const nine = await atOnce(w, 9);
+    const hung = atOnce(w, 4);
+    await sleep(1500);
+    const quick = await Promise.all(Array.from({ length: 24 }, () => rig.pay(w, SQL)));
+    await ok(tally(nine)[504] === 9 && tally(quick)[200] === 24, `honest: one hung model leaves the account's other routes alone: ${JSON.stringify(tally(quick))}`);
+    const slow = await hung;
+    await ok(tally(slow)[200] === 4 && slow.every((r) => r.headers.get("payment-receipt")), `honest: the next calls of the 30 s model are paid first and served: ${JSON.stringify(tally(slow))}`);
+    rig.st.llmDelayMs = 1500;
+    const rs = await atOnce(w, 10), o = rig.outcomesOf(w);
+    await ok(tally(rs)[200] === 10 && o.attempts === 38 && o.settled === 38 && unpaidOf(w, c0) === 9 - 24, `honest: then 10 short calls at once: ${JSON.stringify(tally(rs))}; every served call settled once (${JSON.stringify(o)})`);
+  }
+  // Paid first, then the model fails: owed once, and the same payment sent again runs it free, once.
+  {
+    const w = await funded(), statusOf = async (tx) => (await (await fetch(`${rig.url}/api/refunds/lookup?tx=${tx}`)).json().catch(() => ({})));
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
+    const cred = await rig.credentialFor(w, CHAT), r = await rig.send(CHAT, cred), tx = r.json?.transaction;
+    await ok(r.status >= 500 && r.json?.charged === true && r.json.refundOwed === true && r.json.retry === "same-payment" && !/not charged|nothing was charged/i.test(r.text), `a run that fails after its payment says it is owed, and free with the same payment (${r.status} ${r.text.slice(0, 160)})`);
+    await ok(/^0x[0-9a-f]{64}$/.test(tx) && !!await waitUntil(async () => /owed/.test(JSON.stringify(await statusOf(tx))), { deadlineMs: 10_000, stepMs: 50 }), "and the debt is on the books, under its own transaction");
+    const other = await rig.send({ ...CHAT, body: { ...CHAT.body, max_tokens: 17 } }, cred);
+    const bad = await rig.send(CHAT, cred);
+    rig.st.llmStatus = 0;
+    const c1 = rig.st.completions, [x, y] = await Promise.all([rig.send(CHAT, cred), rig.send(CHAT, cred)]), served = [x, y].find((q) => q.status === 200);
+    await ok(other.status === 402 && bad.status >= 500 && bad.json?.refundOwed === true, `the payment runs no other request, and a resend that fails again is still owed (${other.status}, ${bad.status})`);
+    await ok(!!served && [x, y].filter((q) => q.status === 200).length === 1 && !!served.headers.get("payment-receipt") && rig.st.completions - c1 === 1 && rig.outcomesOf(w).settled === 1, `sent twice at once it is served once, free: ${x.status}, ${y.status}, ${rig.outcomesOf(w).settled} payment taken`);
+    await ok(!!await waitUntil(async () => !/"owed"/.test(JSON.stringify(await statusOf(tx))), { deadlineMs: 10_000, stepMs: 50 }), `and nothing is owed any more (${JSON.stringify(await statusOf(tx)).slice(0, 160)})`);
+    const c2b = rig.st.completions, spent = await rig.send(CHAT, cred);
+    await ok(spent.status === 402 && spent.json?.charged !== false && rig.st.completions === c2b && rig.outcomesOf(w).settled === 1, `a served payment buys nothing more (${spent.status})`);
+    // A payment that does not settle there runs nothing.
+    const p = await funded(); rig.st.llmDelayMs = 30_000; await atOnce(p, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.fund(p, 10_000_000n);
+    const c2 = rig.st.completions, cr = await rig.credentialFor(p, CHAT); rig.fund(p, 0n, { shown: 10_000_000n });
+    const poor = await rig.send(CHAT, cr);
+    await ok(poor.status === 402 && rig.st.completions === c2 && /problems\//.test(poor.text) && /method="tempo"/.test(poor.headers.get("www-authenticate") || ""), `a payment that does not settle first runs nothing, and the 402 carries a fresh challenge (${poor.status})`);
+  }
+  // Hang-ups on runs paid first: owed each time, and held for review once they repeat.
+  {
+    const { isRepeatHangup } = await import("./refund-run.js");
+    const w = await funded(), rowsOf = async () => ((await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || []).filter((q) => String(q.payer).toLowerCase() === String(w.address).toLowerCase() && q.httpStatus === 499).reverse();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 2500;
+    for (let k = 0; k < 4; k++) { const ac = new AbortController(), t = setTimeout(() => ac.abort(), 1500); await rig.send(CHAT, await rig.credentialFor(w, CHAT), { signal: ac.signal }).catch(() => null); clearTimeout(t); await waitUntil(async () => (await rowsOf()).length > k, { deadlineMs: 10_000, stepMs: 100 }); }
+    const rows = await rowsOf();
+    await ok(rows.length === 4 && rows.filter(isRepeatHangup).length === 3, `four hang-ups on paid runs are four debts, the repeats held for review (${rows.map((q) => q.hangupReason).join(", ")})`);
+  }
+  // ONE CREDENTIAL, ONE IDENTITY: the gate, the capture and the replay keys read the same one, whatever else the header holds.
+  {
+    rig.st.llmDelayMs = 0; rig.st.stripeCapture = "ok";
+    const padded = (a) => `Payment ${Buffer.from(a.slice(8), "base64url").toString("base64")}, x=1`;
+    const t = await funded(), e = await rig.wallet("mpp-evm");
+    for (const [name, cred] of [["card", card(280, "198.51.100.31")], ["Tempo", await rig.credentialFor(t, CHAT)], ["evm", await rig.credentialFor(e, CHAT)]]) {
+      const k0 = rig.st.captures, c0 = rig.st.completions, taken = () => rig.st.captures - k0 + rig.outcomesOf(t).settled + rig.outcomesOf(e).settled, n0 = taken();
+      const r = await rig.send(CHAT, { ...cred, Authorization: `${cred.Authorization}, ${name === "card" ? "Basic abc" : "x=1"}` });
+      const n1 = taken(), c1 = rig.st.completions;
+      for (const again of [cred.Authorization, padded(cred.Authorization), `${cred.Authorization}, Basic abc`]) await rig.send(CHAT, { ...cred, Authorization: again });
+      await ok(r.status === 200 && n1 - n0 === 1 && c1 - c0 === 1 && taken() === n1 && rig.st.completions === c1, `${name}: a credential with an extra member in its header is served and paid once (${r.status}, ${n1 - n0} taken), and no other spelling of it runs or pays again`);
+    }
+    rig.st.stripeCapture = "decline";
+    const w = await funded();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
+    const cred = await rig.credentialFor(w, CHAT), first = await rig.send(CHAT, cred);
+    await waitUntil(async () => /owed/.test(await (await fetch(`${rig.url}/api/refunds/lookup?tx=${first.json?.transaction}`)).text()), { deadlineMs: 10_000, stepMs: 50 });
+    rig.st.llmStatus = 0;
+    const again = await rig.send(CHAT, { Authorization: padded(cred.Authorization) });
+    await ok(first.json?.refundOwed === true && again.status === 200 && rig.outcomesOf(w).settled === 1, `a paid run that failed is free again under any spelling of its credential (${first.status}, ${again.status}, ${rig.outcomesOf(w).settled} taken)`);
+  }
+  // A payment whose runs all failed: two resends, then no more; and none once its refund went out.
+  for (const refunded of [false, true]) {
+    const w = await funded();
+    rig.st.llmDelayMs = 30_000; await atOnce(w, CUT_RUNS_MAX);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 500;
+    const cred = await rig.credentialFor(w, CHAT), first = await rig.send(CHAT, cred), tx = first.json?.transaction;
+    const rowOf = async () => ((await rig.operator("/__operator/refunds.json?status=all&limit=500"))?.refunds || []).find((q) => q.evidence === tx);
+    await waitUntil(async () => (await rowOf())?.status === "owed", { deadlineMs: 10_000, stepMs: 50 });
+    const again = [];
+    if (refunded) {
+      const upd = await fetch(`${rig.url}/__operator/refunds/update`, { method: "POST", headers: { "X-Operator-Token": rig.operatorToken, "content-type": "application/json" }, body: JSON.stringify({ id: (await rowOf()).id, action: "paid", tx: `0x${"ab".repeat(32)}` }) });
+      await ok(upd.status === 200, `the refund is marked paid (${upd.status})`);
+    } else for (let k = 0; k < 2; k++) { again.push((await rig.send(CHAT, cred)).status); await waitUntil(async () => (await rowOf())?.status === "owed", { deadlineMs: 10_000, stepMs: 50 }); }
+    rig.st.llmStatus = 0;
+    const c = rig.st.completions, last = await rig.send(CHAT, cred), row = await rowOf();
+    await ok(last.status === 402 && rig.st.completions === c && rig.outcomesOf(w).settled === 1 && last.json?.error === (refunded ? "payment_refunded" : "resend_limit_reached") && row?.status === (refunded ? "paid" : "owed") && again.every((q) => q >= 500),
+      refunded ? `a resend after the refund went out runs nothing (${last.status} ${last.json?.error}, row ${row?.status})` : `two resends that fail, then no more, and the debt stands (${again.join(", ")}, ${last.status} ${last.json?.error}, row ${row?.status})`);
+  }
+  // An outage: the first failure after a payment puts the account back to paying after the work.
+  {
+    const w = await funded(), other = await funded();
+    rig.st.llmDelayMs = 30_000; await Promise.all([atOnce(w, 12), atOnce(other, 6)]);
+    rig.st.llmDelayMs = 0; rig.st.llmStatus = 503;
+    const desk = async (who, ms) => { const s0 = rig.outcomesOf(who).settled, seen = [], until = Date.now() + ms; await Promise.all(Array.from({ length: 12 }, async () => { while (Date.now() < until) seen.push(await rig.pay(who, CHAT)); })); return { calls: seen.length, taken: rig.outcomesOf(who).settled - s0, refused: seen.filter((q) => q.status === 429).length }; };
+    const a = await desk(w, 20_000), b = await desk(other, 3000);
+    rig.st.llmStatus = 0;
+    const s0 = rig.outcomesOf(w).settled, after = await atOnce(w, 12);
+    await ok(a.calls > 100 && a.taken <= 12 && b.taken <= 12 && a.refused === 0, `honest: twelve workers through 20 s of upstream 503: ${a.calls} calls, ${a.taken} payments taken (was one a call), then a second account: ${b.calls}, ${b.taken}`);
+    await ok(tally(after)[200] === 12 && rig.outcomesOf(w).settled - s0 === 12, `honest: after the outage the next calls are served, one payment each (${JSON.stringify(tally(after))})`);
+  }
+  // Two desks: eight workers on a slow and a fast model, and a wide one.
+  for (const [name, workers, slowShare, ms] of [["a desk of 12 on slow and fast models", 12, 2, 45_000], ["a wide desk of 60, one call in six slow", 60, 6, 30_000]]) {
+    const w = await funded(), seen = [];
+    rig.st.llmDelayFor = (b) => (/slow/.test(JSON.stringify(b)) ? 22_000 : 600);
+    const call = (text) => ({ ...CHAT, body: { ...CHAT.body, messages: [{ role: "user", content: text }] } });
+    const until = Date.now() + ms;
+    await Promise.all(Array.from({ length: workers }, async (_, i) => { while (Date.now() < until) seen.push((await rig.pay(w, call(i % slowShare ? "fast" : "slow think"))).status); }));
+    rig.st.llmDelayFor = null;
+    const t = seen.reduce((m, c) => (m[c] = (m[c] || 0) + 1, m), {});
+    await ok(Object.keys(t).every((k) => k === "200" || k === "504") && t[200] > 10 * (t[504] || 0.1), `honest: ${name}: ${JSON.stringify(t)}, none refused`);
+  }
+  // Bursts of short-life pulls with one paid call after each.
+  {
+    const w = await funded(), c0 = rig.st.completions, per = [];
+    for (let round = 0; round < 4; round++) {
+      const c = rig.st.completions, s0 = rig.outcomesOf(w).settled;
+      rig.st.llmDelayMs = 16_000;
+      await atOnce(w, 40, { ttlMs: 20_000, txLifeMs: 12_000 });
+      per.push(rig.st.completions - c - (rig.outcomesOf(w).settled - s0));
+      rig.st.llmDelayMs = 0;
+      await rig.pay(w, CHAT);
+    }
+    const settled = rig.outcomesOf(w).settled;
+    await ok(per[0] <= 40 && per.slice(1).every((n) => n === 0) && settled >= 100, `abuser: four bursts of forty, one paid call after each: ${per.join(", ")} unpaid, ${settled} settled (was 40 unpaid each)`);
+  }
+  // A multisig account is counted on the pair a settled payment proved.
+  {
+    const { TxEnvelopeTempo, SignatureEnvelope } = await import("ox/tempo");
+    const { AccountConfig } = await import("ox/tempo");
+    const { Secp256k1 } = await import("ox");
+    const { generatePrivateKey, privateKeyToAccount } = await import("viem/accounts");
+    const multisig = async () => {
+      const w = await rig.wallet("tempo"); rig.fund(w, 100_000_000n);
+      const owners = [generatePrivateKey(), generatePrivateKey()].map((k) => ({ k, a: privateKeyToAccount(k).address.toLowerCase() })).sort((x, y) => (x.a < y.a ? -1 : 1));
+      const account = String(w.address).toLowerCase();
+      w.keychain = true;
+      w.account = { address: account, async signTransaction(f) {
+        const base = TxEnvelopeTempo.from({ ...f, type: undefined, nonce: BigInt(f.nonce), nonceKey: 0n });
+        const config = { version: 0n, threshold: 2, owners: owners.map((o) => ({ owner: o.a, weight: 1 })) };
+        const d = AccountConfig.getSignPayload({ account, config, payload: TxEnvelopeTempo.getSignPayload(base) });
+        return TxEnvelopeTempo.serialize(base, { signature: SignatureEnvelope.from({ account, config, signatures: owners.map((o) => SignatureEnvelope.from(Secp256k1.sign({ payload: d, privateKey: o.k }))) }) });
+      } };
+      return w;
+    };
+    const A = { headers: { "X-Forwarded-For": "198.51.100.61" } };
+    const payFrom = async (w, opts = {}) => rig.send(CHAT, { ...(await rig.credentialFor(w, CHAT, opts)), ...A.headers });
+    const w = await multisig(), other = await multisig();
+    const first = [await payFrom(w), await payFrom(other)];
+    rig.st.llmDelayMs = 30_000;
+    const bursts = []; let c = 0;
+    for (let i = 0; i < 2; i++) { c = rig.st.completions; const s0 = rig.outcomesOf(w).settled; await Promise.all(Array.from({ length: 12 }, () => payFrom(w))); bursts.push(rig.st.completions - c - (rig.outcomesOf(w).settled - s0)); }
+    rig.st.llmDelayMs = 0;
+    await ok(first.every((r) => r.status === 200) && bursts[0] === 12 && bursts[1] === 0, `a proven multisig account's cut runs count too: ${bursts.join(" then ")} unpaid`);
   }
   // MPP evm: the challenge's expiry is not read at settlement.
   {

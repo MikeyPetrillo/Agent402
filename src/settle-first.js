@@ -40,6 +40,7 @@
 import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 
 const STATE = Symbol("a402.settleFirst");
+const FINAL = Symbol("a402.finalBeforeHandler");
 let ambient = null;
 /** The server: how a settle point finds the armed request of the call it runs in. */
 export function setSettleFirstAmbient(fn) { ambient = typeof fn === "function" ? fn : null; }
@@ -69,7 +70,10 @@ export function setPaidBeforeRunAmbient(fn) { paidAmbient = typeof fn === "funct
 /** Mark a request's scope: its payment was final before its handler ran (a
  *  Tempo push transfer, on chain before the request arrived), so a refusal
  *  of our own making inside the run would be a charged failure. */
-export function markFinalBeforeHandler(scope) { if (scope && typeof scope === "object") scope.finalBeforeHandler = true; }
+export function markFinalBeforeHandler(scope, req = null) {
+  if (scope && typeof scope === "object") scope.finalBeforeHandler = true;
+  if (req && typeof req === "object") { try { Object.defineProperty(req, FINAL, { value: true, enumerable: false, configurable: true }); } catch { /* the scope's mark stands */ } }
+}
 /** What the server's reader answers from a request's scope: paid before its
  *  run when the payment is FINAL: it was final before the handler, it is the
  *  resend of a payment settled first, or its settle point returned success.
@@ -152,6 +156,33 @@ export function markSettledFirst(req, info) {
  *  paymentPayload, at }`), or null. Own state only: a polluted prototype must
  *  never make a request read as paid. */
 export function settledFirstOf(req) { return stateOf(req)?.settled ?? null; }
+
+/** Was this request's money taken at a settle point: its own run's, or the
+ *  first run's when this is the resend? A refusal then is owed back, never
+ *  "not charged" (src/not-charged.js). */
+export function settledBeforeRun(req) { return Boolean(settledFirstOf(req) || settledFirstResendOf(req)); }
+
+/**
+ * Does the payment's own expiry still bound this request's run? The one
+ * answer every reader of an expiry asks (src/evm-validity.js: the header's
+ * validBefore, and a window presented from a payment's expiry; so the validity
+ * guards, the run's ceiling, the report deadline and every handler's budget).
+ * An expiry matters only while the settlement is still to come after the work:
+ *   - money already taken: this request settled at its settle point, is the
+ *     resend of a payment settled first, or carries a payment that was final
+ *     before its handler: false;
+ *   - an armed run whose settlement has not ended: false too, because its
+ *     payment is settled before its first paid upstream call, and one that
+ *     expired by then is refused there with no call made;
+ *   - every other request, an armed run that settled nothing at its settle
+ *     point included (it is settled after the handler): true.
+ */
+export function paymentExpiryBinds(req) {
+  if (!req || typeof req !== "object") return true;
+  if (Object.hasOwn(req, FINAL) || settledBeforeRun(req)) return false;
+  const s = stateOf(req);
+  return !(s && !s.succeeded && !s.failed && (s.armed || s.promise));
+}
 
 /**
  * THE SETTLE POINT. Awaited by an upstream helper before its paid call. For a

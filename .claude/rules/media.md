@@ -198,7 +198,9 @@ Loaded when a media, document or worker-pool tool file is read.
   (`durations`, `aspects`), priced from its own per-second rows (`videoRateKey`, `videoImageKey`; the default 4 s silent
   clip on the first model keeps its own rows). The next model is tried only after a submit 4xx other than 401, 402 or 403
   (never billed); a 5xx, a network error or a failed job ends the call. An animated picture keeps its shape where a model
-  makes it, else the nearest, named in `aspect_note`. Suite: `scripts/test-video-options.js`.
+  makes it, else the nearest, named in `aspect_note`. `v1-videos-clip-lite` (`VIDEOS_CLIP_LITE_LINK`) is a link of its own outside that list:
+  one model at 480p on its own per-second row (`VIDEOS_CLIP_LITE_COST_KEY`), no failover, so a failure is an error and never a dearer
+  model. Suites: `scripts/test-video-options.js`, `scripts/test-clip-lite.js`.
 - **Image codecs:** the image tools use the Jimp class in `src/tools/image-codecs.js` (`loadJimp`), never
   `import "jimp"`: it keeps our GIF reader and the jpeg-js codec, since jimp's own JPEG codec (2.2 on)
   halves color resolution below quality 90. `scripts/test-jimp-zod.js` pins the output bytes.

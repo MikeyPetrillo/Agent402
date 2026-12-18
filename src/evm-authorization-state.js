@@ -20,6 +20,7 @@
 // Fails CLOSED: any RPC failure or unreadable result THROWS, and the caller
 // keeps the post-commit stance. Only an explicit false is "not charged".
 import { evmBuyerRpc } from "./evm-buyer-chains.js";
+import { readJsonCapped } from "./capped-body.js";
 import { alchemyRpcFor } from "./rpc-terms.js";
 
 const SELECTOR = "0xe94a0102"; // authorizationState(address,bytes32) - pinned in the test via viem
@@ -100,7 +101,7 @@ export async function confirmEvmAuthorizationUnused({ token, authorizer, nonce, 
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    return res.json();
+    return readJsonCapped(res);
   };
   // authorizationState at a block tag: true / false, or THROWS (fail closed).
   const readUsed = async (tag) => {

@@ -168,6 +168,78 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
   ok((() => { try { bdef.validateInput(many); return false; } catch (e) { return e.statusCode === 400; } })() && (() => { try { bdef.validateInput({ slug: "checked-tool", inputs: [{ q: "a" }] }); return true; } catch { return false; } })(), "F1: the batch's own validateInput refuses it for the gates that check before payment (control: a good body passes)");
   const good = await hc({ slug: "checked-tool", inputs: [{ q: "a" }, { q: "b" }] }, {});
   ok(good.complete && runs === 2, "F1 control: valid inputs all run and are answered");
+  // F1c: every tool a batch can run, read from the kits as they ship. A tool
+  // whose handler checks its input declares that check (validateInput), so a
+  // bad input last is refused before any input runs; and the batch refuses
+  // nothing the direct call serves, in every form the tool's own words accept.
+  {
+    const { readdirSync } = await import("node:fs");
+    const dir = new URL("../src/tools/", import.meta.url);
+    const defs = new Map();
+    for (const f of readdirSync(dir).filter((x) => /(-kit2?|^kit|^search|^page-images)\.js$/.test(x))) {
+      const m = await import(new URL(f, dir));
+      for (const v of Object.values(m)) if (Array.isArray(v) && v[0]?.route) for (const d of v) if (!defs.has(d.slug)) defs.set(d.slug, d);
+    }
+    const { settleFirstSlugs } = await import("../src/settle-first-tools.js");
+    const { LLM_GATEWAY_TOOLS } = await import("../src/tools/llm-gateway-kit.js").then((m) => ({ LLM_GATEWAY_TOOLS: Object.values(m).filter((v) => Array.isArray(v) && v[0]?.route).flat() }));
+    kit.configureBatch({ catalog: Object.fromEntries([...defs.values()].map((d) => [d.route, d])), settleFirst: settleFirstSlugs(LLM_GATEWAY_TOOLS) });
+    const slugs = kit.eligibleBatchSlugs();
+    ok(slugs.length > 250, `the kits' batchable tools are read (${slugs.length})`);
+    // No input a handler would refuse (or none at all), or no source read behind it.
+    const NOTHING_TO_CHECK = new Set(["action-gate", "audit-report", "onchain-sql-schema", "crypto-trending", "global-defi", "perp-dexs", "treasury-yield-curve", "treasury-yield-history", "yield-curve-spread", "treasury-debt", "treasury-avg-rates", "fx-dashboard", "sahm-rule", "cpi-yoy", "unemployment-rate", "fed-funds", "mev-recent-blocks", "mev-builder-share", "xlsx-create", "docx-create", "pptx-create", "my-usage", "receipts", "x402-trending", "demand-radar"]);
+    const bare = slugs.filter((x) => typeof defs.get(x).validateInput !== "function" && !NOTHING_TO_CHECK.has(x) && !/^v1-chat-/.test(x));
+    ok(bare.length === 0, `every batchable tool that checks its input declares the check (${bare.join(", ") || "all"})`);
+    const accepts = (slug, input) => { try { kit.readBatch({ slug, inputs: [input] }); return true; } catch { return false; } };
+    const exampleRefused = slugs.filter((x) => defs.get(x).discovery?.input && !accepts(x, defs.get(x).discovery.input));
+    ok(exampleRefused.length === 0, `every tool's own example is accepted (${exampleRefused.join(", ") || "all"})`);
+    const ex = (slug) => defs.get(slug).discovery.input;
+    for (const [slug, change] of [
+      ["coin-price-by-contract", { contracts: ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"] }], ["settlement-calendar", { rail: "sepa" }], ["settlement-calendar", { rail: ["ach"] }],
+      ["dns-lookup", { type: ["MX"] }], ["us-macro-series", { seriesId: ["GDPC1"] }], ["bestsellers", { sort: "buyers" }], ["token-balances", { network: ["ethereum"] }],
+    ]) ok(accepts(slug, { ...ex(slug), ...change }), `${slug}: ${JSON.stringify(change)}, which a direct call serves, is accepted`);
+    // Any form the batch refuses is one the direct call refuses too (4xx), with no source read.
+    const realFetch = globalThis.fetch;
+    let reads = 0;
+    globalThis.fetch = async () => { reads++; throw Object.assign(new Error("offline"), { statusCode: 502 }); };
+    const wrong = [];
+    let refusedForms = 0;
+    try {
+      for (const slug of slugs) {
+        const d = defs.get(slug), base = d.discovery?.input;
+        if (!base || typeof d.validateInput !== "function") continue;
+        for (const [k, v] of Object.entries(base)) for (const form of [[v], String(v), `${v}s`, ` ${v} `, "!!", { a: 1 }, Array.isArray(v) ? v.join(",") : 7]) {
+          const input = { ...base, [k]: form };
+          try { d.validateInput(structuredClone(input)); continue; } catch (e) { if (!(e.statusCode >= 400 && e.statusCode < 500)) continue; }
+          refusedForms++;
+          reads = 0;
+          const e = await rejects((async () => d.handler(input, { headers: {}, query: {}, ip: "127.0.0.1" }))());
+          if (!(e?.statusCode >= 400 && e.statusCode < 500) || reads) wrong.push(`${slug}.${k}=${JSON.stringify(form).slice(0, 40)} (direct ${e ? e.statusCode : 200}, ${reads} reads)`);
+        }
+      }
+    } finally { globalThis.fetch = realFetch; }
+    ok(refusedForms > 400 && wrong.length === 0, `each of ${refusedForms} forms the check refuses is refused by the direct call before it reads anything (${wrong.slice(0, 6).join("; ") || "all"})`);
+    // A long list or name costs its length, never its square (110 to 230 ms each here).
+    const many = Array.from({ length: 9000 }, (_, i) => `a${i}`);
+    for (const [slug, change] of [["token-balances", { contracts: many }], ["asset-transfers", { category: many }], ["wallet-transfers-multichain", { networks: many }], ["official-site", { candidates: many }], ["ens-resolve", { name: "a.b.".repeat(22_000) }]]) {
+      const read = () => { const u = process.threadCpuUsage(); let e = null; try { defs.get(slug).validateInput({ ...ex(slug), ...change }); } catch (x) { e = x; } const x = process.threadCpuUsage(u); return { e, ms: (x.user + x.system) / 1000 }; };
+      read();
+      const { e, ms } = read();
+      ok(e?.statusCode === 400 && ms < 50, `${slug}: ${JSON.stringify(Object.keys(change))} of ${JSON.stringify(change).length} characters is refused in ${ms.toFixed(1)} ms of CPU`);
+    }
+    // The bad input last: nothing runs.
+    for (const [slug, badOne] of [["hunter-email-verify", { email: "not-an-email" }], ["crypto-history", { coin: "!!" }], ["lei-lookup", { lei: "!!" }], ["weather-history", { lat: 1, lon: 2, start: "x", end: "y" }], ["edgar-filings", { cik: "x" }], ["pdf-info", { url: "nope" }], ["vin-decode", { vin: "!!" }],
+      ["search", { q: "cats", count: { toString: 1 } }], ["earthquakes", { minMag: { toString: 1 } }], ["place-lookup", { q: "Paris", country: "USA" }], ["sol-token-search", { q: "WIF", limit: "x" }], ["b20-memos", { token: `0xb200${"0".repeat(36)}`, tx: "x" }],
+      ["block-info", { block: "x" }], ["calldata-decode", { data: "0xa9059cbb", signature: "!!" }], ["site-crawl", { url: "https://example.com", limit: "x" }], ["exchanges", { limit: -5 }], ["crypto-indicators", { coin: "!!" }], ["perp-klines", { coin: "!!" }], ["perp-orderbook", { coin: "!!" }],
+      ["country-business-days", { country: "US", date: "x" }], ["page-change", { url: "https://example.com", selector: 5 }], ["x-user-tweets", { id: "x" }], ["stock-history", { symbol: "AAPL", indicators: "x" }], ["weather-market-board", { cities: [{ place: "Paris", country: "FRA" }] }],
+      ["dns", { name: "!!" }], ["http-headers", { url: "nope" }], ["tech-stack", { url: "nope" }], ["x402-audit", { url: "nope" }], ["transfer-authorization", { from: "x", to: "y", amount: 1 }], ["rwa-issuer", { id: "" }], ["tls-cert", { host: "localname" }]]) {
+      runs = 0;
+      const t = { ...defs.get(slug), handler: async () => { runs++; return {}; } };
+      kit.configureBatch({ catalog: { t } });
+      const e = await rejects(hc({ slug, inputs: [...Array.from({ length: 19 }, () => t.discovery.input), badOne] }, {}));
+      ok(e?.statusCode === 400 && e.failedInputs?.join() === "19" && runs === 0, `${slug}: 19 good inputs and ${JSON.stringify(badOne)} last is refused before any input runs (${e?.statusCode}, ${runs} ran)`);
+    }
+  }
+  kit.configureBatch({ catalog: { checked, onramp, faucet, contracted, a: paid } });
   // F1b: a failure when an input runs stops further inputs, and the request is marked as having spent.
   runs = 0;
   const r2 = {};

@@ -110,7 +110,10 @@ const now = Date.parse("2026-12-15T12:00:00Z");
 {
   R._resetOperatorAccessForTests();
   for (let i = 0; i < R.OPERATOR_ACCESS_PENDING_MAX + 40; i++) R.noteOperatorAccess("fail-login", { ip: `10.${i >> 8}.${i & 255}.1`, now });
+  R.noteOperatorAccess("sign-in", { ip: "192.0.2.77", actor: "legacy", now });
+  R.noteOperatorAccess("write", { ip: "192.0.2.77", method: "POST", path: "/refunds/a", actor: "legacy", now });
   const v = await R.operatorAccessView({ now, limit: R.OPERATOR_ACCESS_MAX_ROWS });
+  ok(v.rows.some((r) => r.kind === "sign-in" && r.actor === "legacy") && v.rows.some((r) => r.kind === "write" && r.route === "POST /refunds/a"), "a flood of wrong sign-ins past the unwritten bound never folds a sign-in or a write into an overflow row");
   const overflow = v.rows.find((r) => r.client === "overflow");
   ok(v.unwritten <= R.OPERATOR_ACCESS_PENDING_MAX + 7 && overflow?.n === 40, `past ${R.OPERATOR_ACCESS_PENDING_MAX} unwritten rows, new clients fold into the overflow row (${v.unwritten} rows, overflow n=${overflow?.n})`);
   R._resetOperatorAccessForTests();

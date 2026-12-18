@@ -50,6 +50,32 @@ function stockIndicatorSet(raw) {
 // The spend bound a history read is held to (an adapter that prices its
 // queries refuses one wider than this).
 const MAX_QUERY_USD = 0.0035;
+/** The input checks of stock-history, run before payment and before any source is read. */
+function readStockHistoryInput(i) {
+  const symbol = assertSymbol(i.symbol);
+  // An explicit out-of-range `days` is refused rather than clamped: a
+  // caller who asked for 9999 sessions and silently got 365 would build
+  // on a window they never requested. Absent means the documented 30.
+  let days = 30;
+  if (i.days !== undefined && i.days !== null && i.days !== "") {
+    days = Number(i.days);
+    if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) {
+      throw bad(`"days" must be a whole number of sessions from 1 to ${MAX_DAYS} (got ${JSON.stringify(i.days)}).`);
+    }
+  }
+  const want = stockIndicatorSet(i.indicators);
+  let points = 5;
+  if (i.points !== undefined && i.points !== null && i.points !== "") {
+    points = Number(i.points);
+    if (!Number.isInteger(points) || points < 1 || points > 100) throw bad(`"points" must be a whole number from 1 to 100 (got ${JSON.stringify(i.points)}).`);
+  }
+  return { symbol, days, want, points };
+}
+/** The input checks of stock-quote, run before payment and before any source is read. */
+function readStockQuoteInput(i) {
+  const symbol = assertSymbol(i.symbol);
+  return { symbol };
+}
 
 export const FINANCE_TOOLS = [
   {
@@ -92,8 +118,9 @@ export const FINANCE_TOOLS = [
         },
       },
     },
+    validateInput: readStockQuoteInput,
     handler: async (i, ctx) => {
-      const symbol = assertSymbol(i.symbol);
+      const { symbol } = readStockQuoteInput(i);
       // The adapter serves the newest session it holds; a symbol already read
       // this session answers from its cache. `cached` and `fetchedAt` are the
       // bars' own read time, `rangeCheckedAt` when the session boundary was
@@ -170,24 +197,9 @@ export const FINANCE_TOOLS = [
         },
       },
     },
+    validateInput: readStockHistoryInput,
     handler: async (i, ctx) => {
-      const symbol = assertSymbol(i.symbol);
-      // An explicit out-of-range `days` is refused rather than clamped: a
-      // caller who asked for 9999 sessions and silently got 365 would build
-      // on a window they never requested. Absent means the documented 30.
-      let days = 30;
-      if (i.days !== undefined && i.days !== null && i.days !== "") {
-        days = Number(i.days);
-        if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) {
-          throw bad(`"days" must be a whole number of sessions from 1 to ${MAX_DAYS} (got ${JSON.stringify(i.days)}).`);
-        }
-      }
-      const want = stockIndicatorSet(i.indicators);
-      let points = 5;
-      if (i.points !== undefined && i.points !== null && i.points !== "") {
-        points = Number(i.points);
-        if (!Number.isInteger(points) || points < 1 || points > 100) throw bad(`"points" must be a whole number from 1 to 100 (got ${JSON.stringify(i.points)}).`);
-      }
+      const { symbol, days, want, points } = readStockHistoryInput(i);
       // Bounded by the standing margin rule on this tool's own price: query
       // cost scales with the calendar span, so the advertised maximum is one
       // a buyer can actually spend.

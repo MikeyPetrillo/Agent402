@@ -17,6 +17,7 @@ import { getSellerRegistrations } from "../stats.js";
 import { ledgerRetentionStatus } from "../ledger-retention.js";
 import { markSanctionsEventsFiled, recordSanctionsEvent, sanctionsEventsOperatorView, sanctionsReportStatus } from "../sanctions-events.js";
 import { redactSecrets } from "../tools/redact.js";
+import { signingHalted } from "../signing-halt.js";
 import { refundTotals } from "../refund-ledger.js";
 import { sanctionedRegionsView, sanctionsReportWord } from "../sanctioned-regions.js";
 
@@ -227,6 +228,9 @@ app.post("/__operator/refunds/update", express.json({ limit: "16kb" }), async (r
   // 409 is a state conflict and nothing else (the runner reads it as "another
   // run has this row"); a store that did not confirm the write is a 503.
   const { refundRowUpdate } = await import("../refund-ledger.js");
+  // Every repayment is claimed here before it is signed, so the emergency stop
+  // (src/signing-halt.js) holds the refund run too, wherever it runs.
+  if (action === "claim" && signingHalted()) return res.status(503).set("Cache-Control", "private, no-store").json({ error: "outbound signing is halted on this server; the row stays owed and nothing was sent" });
   const verdict = await refundRowUpdate({ id: rowId, action, tx, note, reference });
   res.set("Cache-Control", "private, no-store");
   if (verdict === "invalid") return res.status(400).json({ error: "evidence missing: paid needs the outbound tx, void, release and block need a note, remit needs a report reference and a note" });

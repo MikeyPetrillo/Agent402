@@ -7,7 +7,9 @@
 //   contract takes a bytes32; any other spelling (a space, a shorter or longer
 //   value, no 0x) is refused before verify, uncharged.
 //   Permit2 (`payload.permit2Authorization.nonce`, the upto scheme): a
-//   uint256 written in decimal, at most 78 digits.
+//   uint256 written in decimal, at most 78 digits. Leading zeros are taken
+//   (the signature covers the number, not its spelling), and every identity
+//   reads the number in one spelling (canonicalNonce, src/payment-header.js).
 //   Solana, Algorand and Stellar carry no separate nonce: their identity is
 //   the signed transaction the chain consumes, and nothing is read here.
 //

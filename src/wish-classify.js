@@ -32,10 +32,10 @@ import { logSafe } from "./log-safe.js";
 import { screenTexts } from "./listing-screen-offload.js";
 import { stripFormattingCarriers } from "./hidden-chars.js";
 import { askOpenRouterJudge, openRouterJudgeModels } from "./decision-one.js";
+import { internalJevModel } from "./jev-model.js";
 
 const ENDPOINT = (process.env.TYPESAFE_API_URL || "https://api.typesafe.ai/v1/systemone").trim();
-// Pinned to the tested Jev version (see JEV_PINNED in src/tools/judge-kit.js).
-const MODEL = (process.env.TYPESAFE_MODEL || process.env.JEV_MODEL || "jev-1.14.0").trim();
+const MODEL = internalJevModel(); // the tested Jev version (src/jev-model.js)
 const keyOf = () => (process.env.TYPESAFE_API_KEY || "").trim();
 
 /** Unset key = the whole feature is absent, exactly like every other metered
@@ -52,12 +52,15 @@ const CACHE_TTL_MS = Number(process.env.TYPESAFE_CACHE_TTL_MS || 12 * 3_600_000)
 const CACHE_MAX = 2_000;
 const TIMEOUT_MS = 8_000;
 // Below this the answer is not acted on by any caller; recorded, never asserted.
-// MEASURED on 16 hand-labelled live board rows, 2026-09-21: eight adverts
-// scored 0.84 to 0.95, eight plain wishes scored 0.03 to 0.53. 0.75 sits in the
-// empty band between them with room on both sides. Re-measure before moving it,
-// and note that instruction wording moved one row from 0.44 to 0.87, so a
-// reworded question invalidates this calibration.
-export const CONFIDENT = Number(process.env.TYPESAFE_MIN_PROBABILITY || 0.75);
+// MEASURED on jev-1.16.0, 2026-12-17, over 40 written adverts, 40 wishes that
+// cite a price, a URL or an address, and 250 plain searches. At 0.5 it caught
+// 37 of 40 adverts and called none of the 290 others one (highest 0.32); at
+// 0.75, the bar measured on the version before, it caught 35. Re-measure before
+// moving it or the model, and note that instruction wording moved one row from
+// 0.44 to 0.87, so a reworded question invalidates this calibration.
+export const CONFIDENT = Number(process.env.TYPESAFE_MIN_PROBABILITY || 0.5);
+// At or under this the row reads not-advertising; between the two, unclear.
+export const NOT_ADVERTISING_MAX = Math.min(0.25, 1 - CONFIDENT);
 
 const cache = new Map(); // text -> { at, verdict }
 
@@ -133,7 +136,7 @@ export function verdictOf({ advertises }) {
   if (advertises >= CONFIDENT) return { kind: "advertisement", p: advertises };
   // Deliberately NOT "request". Not-advertising is all this judgment supports,
   // and calling it a request would assert something never measured.
-  if (advertises <= 1 - CONFIDENT) return { kind: "not-advertising", p: 1 - advertises };
+  if (advertises <= NOT_ADVERTISING_MAX) return { kind: "not-advertising", p: 1 - advertises };
   return { kind: "unclear", p: advertises };
 }
 

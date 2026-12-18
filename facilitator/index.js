@@ -27,7 +27,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import tls from "node:tls";
 import https from "node:https";
 import { createHash, X509Certificate } from "node:crypto";
-import { openFacilitatorRefusal, tokenMatches, relayOnlyRefusal, relayOnlySwitch, addressList } from "./access-policy.js";
+import { openFacilitatorRefusal, tokenMatches, relayOnlyRefusal, relayOnlySwitch, addressList, signingHalted } from "./access-policy.js";
 
 // Distrusted intermediate CAs: refuse any TLS chain (Soroban RPC, Horizon,
 // anything this process connects to) that passes through one of these keys.
@@ -280,6 +280,7 @@ app.post("/verify", requireAuth, async (req, res) => {
   if (ALLOWED_PAYTO.length && !ALLOWED_PAYTO.includes(paymentRequirements.payTo)) {
     return res.status(200).json(invalidVerify("payto_not_allowed"));
   }
+  if (signingHalted()) return res.status(200).json(invalidVerify("signing_halted"));
   try {
     const result = await withTimeout(facilitator.verify(paymentPayload, paymentRequirements), VERIFY_TIMEOUT_MS, "verify");
     const relayRefused = RELAY_ONLY && result?.isValid ? relayRefusalOf(result.payer, paymentRequirements) : null;
@@ -300,6 +301,9 @@ app.post("/settle", requireAuth, async (req, res) => {
   if (ALLOWED_PAYTO.length && !ALLOWED_PAYTO.includes(paymentRequirements.payTo)) {
     return res.status(200).json(invalidSettle("payto_not_allowed", paymentRequirements.network));
   }
+  // The emergency stop, read from this service's own environment at call time
+  // (the main server does not ask while its own is set): nothing is signed.
+  if (signingHalted()) return res.status(200).json(invalidSettle("signing_halted", paymentRequirements.network));
   // Relay-only: verified first, so the relay rule reads the payer before
   // anything is submitted; a refused or invalid payment submits nothing.
   if (RELAY_ONLY) {

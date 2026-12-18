@@ -28,6 +28,7 @@ import { notChargedHere } from "../not-charged.js";
 import { lowerSameLength } from "../text-fold.js";
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
+import { relaysStrangersText } from "./provenance.js";
 // Read at boot, like every listing switch: the quote step runs only while a
 // provider serves the newest session (never today: src/tools/stock-provider.js).
 const QUOTE_ON = stockQuoteEnabled();
@@ -541,3 +542,6 @@ export function makeDossierHandler(tierSlug) {
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(DOSSIER_TIERS[tierSlug]) }); } catch { /* never mask the real error */ } throw e; }
   };
 }
+
+// What others wrote (the titles and passages of the pages read) is marked as data (provenance.js).
+relaysStrangersText(DOSSIER_TOOLS);

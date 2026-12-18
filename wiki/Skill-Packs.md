@@ -46,7 +46,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 | [**markdown-convert**](https://agent402.tools/skills/markdown-convert) | $0.003 | Markdown to HTML and back, with a diff of the round trip. |
 | [**text-analyze**](https://agent402.tools/skills/text-analyze) | $0.004 | Word and sentence stats, keyword extraction and an exact token count in one call. |
 | [**text-hygiene**](https://agent402.tools/skills/text-hygiene) | $0.009 | Turn dirty text (chat logs, scraped pages) into clean lines: stats, redaction, dedupe, sort, entities, keywords, readability. |
-| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.014 | Turn arbitrary URLs and PDFs into clean structured text: articles, page metadata, PDF pages, OCR. |
+| [**content-extraction**](https://agent402.tools/skills/content-extraction) | $0.014 | Turn a URL or PDF into clean structured text, one address a call: articles, page metadata, PDF pages, OCR. |
 | [**structured-scrape**](https://agent402.tools/skills/structured-scrape) | $0.009 | Pull structured data out of any page deterministically: articles, tables, elements by CSS selector. |
 | [**any-to-markdown**](https://agent402.tools/skills/any-to-markdown) | $0.012 | "I have a URL but it might be HTML, PDF, or an image: give me clean markdown either way." |
 | [**document-intel**](https://agent402.tools/skills/document-intel) | $0.018 | Turn any PDF or image URL into structured data: metadata, text, page ranges, OCR, barcodes. |
@@ -71,7 +71,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 
 | Pack | Price | What it solves |
 |---|---|---|
-| [**loan-comparison**](https://agent402.tools/skills/loan-comparison) | $0.006 | Compare loan offers with different rates and terms: payment, amortization, compound interest, NPV, IRR. |
+| [**loan-comparison**](https://agent402.tools/skills/loan-comparison) | $0.006 | Compare two loan offers with different rates and terms: payment, amortization, compound interest, NPV, IRR. |
 | [**financial-research**](https://agent402.tools/skills/financial-research) | $0.011 | SEC filings, XBRL company facts, insider filings and macro context for a single ticker. |
 | [**company-dossier**](https://agent402.tools/skills/company-dossier) | $0.028 | Raw company data in one call: financials, recent SEC filings, 90 days of insider trades and recent news results, each as its own answer (no written report). |
 | [**earnings-watch**](https://agent402.tools/skills/earnings-watch) | $0.011 | Has this company just reported? Newest SEC filings and recent coverage of analyst expectations. |
@@ -153,7 +153,7 @@ Every pack is **also a single paid endpoint**, `POST /api/skill/{slug}`, which r
 |---|---|---|
 | [**timezone-planner**](https://agent402.tools/skills/timezone-planner) | $0.003 | Time zone conversion, business-day arithmetic and the next cron fire time. |
 | [**location-intel**](https://agent402.tools/skills/location-intel) | $0.009 | Name a place and assemble the brief: coords, US county and state, weather, NWS alerts, seismic. |
-| [**trip-planner**](https://agent402.tools/skills/trip-planner) | $0.007 | Plan a multi-stop journey: resolve each stop, sum pairwise distances, add travel time, pull weather. |
+| [**trip-planner**](https://agent402.tools/skills/trip-planner) | $0.007 | Plan a journey of up to 6 stops: resolve each stop, sum pairwise distances, add travel time, pull weather at every stop. |
 | [**weather-brief**](https://agent402.tools/skills/weather-brief) | $0.006 | Full weather briefing for a location: current conditions, 7-day forecast, and air quality. |
 | [**energy-weather**](https://agent402.tools/skills/energy-weather) | $0.016 | Weather in energy terms for a location: degree days, the seasonal outlook and 7-day solar PV and wind power forecasts. |
 | [**marine-weather**](https://agent402.tools/skills/marine-weather) | $0.007 | Marine weather for a point at sea: sea state, sea temperature and sea windows, the land forecast and today's daylight. |

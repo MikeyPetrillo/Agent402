@@ -463,7 +463,7 @@ Loaded when an index, discovery, router or buyer file is read.
   `/api/route` and `/api/find` add `weakMatches: true`, `weak: true` on every row and a `hint`
   (`/api/find` gets there through `rarestTermCovered: false`, which its weak-match marking
   reads). Beside those, the families of tasks whose data or delivery this host does not sell
-  (`youtube-transcript`, `reddit`, `google-maps`, `sms`, `voice-call`, `physical-mail`,
+  (`youtube-transcript`, `reddit`, `google-maps`, `nearby-places`, `postal-address`, `sms`, `voice-call`, `physical-mail`,
   `email-finder`, `person-enrichment`): each needs the task's defining words together, so a
   near-named tool of ours (the video search, the speech tools, the email validators) is never the
   pick and the hand-off reaches a seller named for the job. Whether the router buys from it is
@@ -511,7 +511,7 @@ Loaded when an index, discovery, router or buyer file is read.
   corpus (`scripts/test-route-category-corpus.js`) reviews every verdict that differs from main. A listing the rule passes whose words touch people (`peopleAdjacent`) is asked of the
   people-data judge (`judgePeopleData`, `src/tool-judge.js`: the screened listing as one JSON object,
   a noul read back, cached per listing text, the shared daily token ceiling); at or over
-  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.8) it is not bought (`peopleDataRefused: "judge"` on the run);
+  `ROUTER_PEOPLE_JUDGE_PROBABILITY` (0.95) it is not bought (`peopleDataRefused: "judge"` on the run);
   the judgment waits at most `ROUTER_PEOPLE_JUDGE_TIMEOUT_MS` (3000).
   No judgment (FREE_MODE, `ROUTER_PEOPLE_JUDGE=off`, no backend, a timeout) leaves the rule's verdict:
   the judge only adds refusals (`scripts/test-router-people-judge.js`). After a purchase the answer
@@ -527,6 +527,13 @@ Loaded when an index, discovery, router or buyer file is read.
   the answer). A role inbox (info@, sales@ ...) passes. The operator lifts a bar with
   `POST /__operator/people-delivery/unbar` `{seller, note}`, recorded with who, when and the note
   (`scripts/test-router-people-delivery.js`).
+- **Search has two legs (`src/find.js`, `src/find-meaning.js`):** `/api/find`, `/.well-known/search`, `/search`,
+  `catalog.find` and `catalog.search` all read `findTools`: a row's word score joined with its closeness in meaning
+  (static word vectors, `src/data/find-word-vectors.bin`, no model run or network; tool texts plus `src/find-phrases.js`).
+  Words keep the first place unless another tool is closer by `MEANING_MARGIN`; a reviewed name (a phrase alias, a tag
+  written out, an added term, `DIRECTED_NAMES` for order-bound jobs) is never moved. On a miss meaning orders the weak rows
+  and one under `MEANING_RELATED` is not returned, so an unrelated tool reads as no match. The vector file missing leaves the
+  word ranking. Guards: `scripts/test-find-meaning.js`, `scripts/test-find-quality.js` (area `everyday` is never tuned against).
 - **Phrase aliases and arithmetic in words:** `src/phrase-aliases.js` is an opt-in table
   (`PHRASE_ALIASES`, slug to phrases) beside the curated `aliases`, read by `/api/find` and
   `/api/route` for this host's own rows only. A phrase scores each of its words like a covered name

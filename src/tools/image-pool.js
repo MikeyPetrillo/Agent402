@@ -34,6 +34,7 @@
 //    which on a busy host takes seconds of no caller's work, and that time is
 //    under its own ceiling (LOAD_TIMEOUT_MS). Nothing the caller sent is read
 //    before "started", so no input can spend the load allowance.
+import { atCeiling, ceilingCutError, ceilingPassed } from "../run-ceiling.js";
 import { Worker } from "node:worker_threads";
 import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { threadEnv } from "./child-env.js";
@@ -145,6 +146,18 @@ function armJob(slot, job, ms, what = `image transform timed out (>${job.timeout
   }, ms);
 }
 
+// The caller's run reached its ceiling (src/run-ceiling.js): the job ends with
+// it, waiting or running. A running one's thread is stopped, as at its own timeout.
+function cutJob(job) {
+  const i = queue.indexOf(job);
+  if (i >= 0) { queue.splice(i, 1); clearTimeout(job.queueTimer); job.reject(ceilingCutError()); return; }
+  const slot = slots.find((s) => s.job === job);
+  if (!slot) return;
+  settle(slot, job.reject, ceilingCutError());
+  retire(slot);
+  pump();
+}
+
 function assign(slot, job) {
   slot.job = job;
   clearTimeout(slot.idleTimer);
@@ -171,6 +184,7 @@ export function runImageOffThread({ op, buffer, params = {}, maxPixels = FREE_MA
   // and refusing an oversized image here means a hostile small-file/huge-canvas
   // request never occupies a worker or a queue position either.
   assertDeclaredWithinPixelCap(buffer, maxPixels, { mainThread: true });
+  if (ceilingPassed()) return Promise.reject(ceilingCutError());
   const who = poolCaller();
   const admitted = admission.admit(queue, who);
   if (admitted.refused) {
@@ -181,8 +195,11 @@ export function runImageOffThread({ op, buffer, params = {}, maxPixels = FREE_MA
   return new Promise((resolve, reject) => {
     // The caller's place is held until the job is answered, however it ends.
     let held = true;
-    const done = (fn) => (v) => { if (held) { held = false; admission.free(who); } fn(v); };
-    queue.push({ id: nextJobId++, op, buffer, params, maxPixels, timeoutMs, who, resolve: done(resolve), reject: done(reject), timer: null });
+    let uncut = () => {};
+    const done = (fn) => (v) => { uncut(); if (held) { held = false; admission.free(who); } fn(v); };
+    const job = { id: nextJobId++, op, buffer, params, maxPixels, timeoutMs, who, resolve: done(resolve), reject: done(reject), timer: null };
+    queue.push(job);
+    uncut = atCeiling(() => cutJob(job));
     pump();
   });
 }

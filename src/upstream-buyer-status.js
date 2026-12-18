@@ -11,6 +11,7 @@
 // Bucketed status only: the balance number never leaves the server. 5-min
 // cache; public-RPC read with graceful "unknown" (an RPC flake must never page).
 import { noteFundingReading } from "./funding-runway.js";
+import { readJsonCapped } from "./capped-body.js";
 const BASE_RPCS = ["https://mainnet.base.org", "https://base-rpc.publicnode.com"];
 const USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 // Sized against the LARGEST single spend this wallet can be asked to make, not
@@ -286,7 +287,7 @@ export async function baseUsdcBalanceOf(address) {
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: USDC_BASE, data }, "latest"] }),
           signal: AbortSignal.timeout(6000),
         });
-        const j = await res.json();
+        const j = await readJsonCapped(res);
         if (typeof j.result === "string" && j.result.startsWith("0x")) return Number(BigInt(j.result === "0x" ? "0x0" : j.result)) / 1e6;
       } catch { /* walk the list */ }
     }

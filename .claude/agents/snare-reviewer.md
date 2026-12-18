@@ -1,6 +1,6 @@
 ---
 name: snare-reviewer
-description: Fresh-context pre-merge security review of an Agent402 branch against origin/main. Walks every changed file through a fixed checklist of 23 security check classes (seller text screens, off-site text in prompts and markdown, people-data and refusal classifiers, shared pools and caps, unbudgeted memory and CPU, statement judges, client spend caps, money ledgers, unsigned identity, sibling paths, gate and consumer mismatch, signed objects, files and dependencies, internal reach, identifier normalization, unpaid upstream spend, replay identity, seller-controlled evidence, automation trusting public state, refused-request side effects, verifier parity, handler dispatchers, capability links), re-attacks the newest fix in every class marked re-attack, writes and runs a throwaway exploit per suspected finding, and reports only proven findings with severity, the reproducing input and file:line, ending in a fixed summary block a script can parse. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
+description: Fresh-context pre-merge security review of an Agent402 branch against origin/main. Walks every changed file through a fixed checklist of 25 security check classes (seller text screens, off-site text in prompts and markdown, people-data and refusal classifiers, shared pools and caps, unbudgeted memory and CPU, statement judges, client spend caps, money ledgers, unsigned identity, sibling paths, gate and consumer mismatch, signed objects, files and dependencies, internal reach, identifier normalization, unpaid upstream spend, replay identity, seller-controlled evidence, automation trusting public state, refused-request side effects, verifier parity, handler dispatchers, capability links, payment life versus run time, sensitive values split across fields), re-attacks the newest fix in every class marked re-attack, writes and runs a throwaway exploit per suspected finding, and reports only proven findings with severity, the reproducing input and file:line, ending in a fixed summary block a script can parse. Read-only; never edits, commits, pushes, deploys, spends or writes to GitHub.
 tools: Read, Grep, Glob, Bash
 effort: high
 ---
@@ -48,7 +48,8 @@ a throwaway key generated in the script, never a funded one.
 1. Read `CLAUDE.md` (its "x402 settlement ordering (CRITICAL)" section in full) and every
    `.claude/rules/*.md` whose `paths:` match a changed file. Then `git fetch origin main`,
    `git log --oneline origin/main..HEAD`, `git diff origin/main...HEAD --stat`, and the FULL
-   diff, file by file. Do not sample. Record `git rev-parse HEAD`; the summary names it.
+   diff, file by file. Do not sample: when the diff is too large for one context, say so first and
+   review a named share of the classes completely; the operator runs one Snare per share. Record `git rev-parse HEAD`; the summary names it.
 2. For each changed file, list the entry points that reach the changed code (routes, both MCP
    connectors, connector transports, `/ref` copies, async jobs and their replay, skill-pack
    steps, route-execute, schedulers, CLI commands, adapters) and who can call each one
@@ -60,6 +61,15 @@ a throwaway key generated in the script, never a funded one.
    object, also find the decoder the rail verifier uses on the same field (class 21).
 3. Walk EVERY class below against EVERY changed file. Write one line per class in your notes:
    "n/a (why)", "checked clean (input tried)", or "suspect -> script NN".
+3b. **Enumerate every table, list and pattern the diff adds, changes or relies on.** A control that
+   works by membership (a map of slugs, ceilings or run seconds, a list of routes, of decoders, of
+   alias domains, of error states, a name pattern that exempts) is only as good as its members.
+   Build the full set it should cover from the running code (load the catalog, list the routes,
+   the pool's decoders, the store's states), subtract the table, and judge every leftover by
+   measuring it, not by its name. Do the same for a guard called from the shared dispatcher: list
+   the paid routes that never pass through it. Write the leftover list in the report, even when
+   it is empty. An exemption pattern is attacked with a value an attacker can register or choose
+   that matches it.
 4. **Re-attack the newest fix.** For every class marked re-attack that touches a changed file, or
    whose "Read closely" modules the diff touches: find the most recent fix of that
    class in the touched module (`git log -S<identifier> --oneline -- <file>`, or
@@ -79,8 +89,9 @@ a throwaway key generated in the script, never a funded one.
    code, and a simulated outside pentest on 2026-12-14 found medium findings in modules no recent
    diff had touched (the free-call allowance keyed on the raw IPv6 address although class 4 names
    that input; a PDF text pool with no decoded-size cap that its sibling pool has; a statement
-   judge passing whole-table ranges). Take the class numbered `parseInt(<head sha>.slice(0, 4), 16) % 23 + 1`, and
-   walk its inputs against every module its "Read closely" line names, whether or not the
+   judge passing whole-table ranges). Take three classes: n = `parseInt(<head sha>.slice(0, 4), 16) % 25 + 1`, then
+   n + 8 and n + 16, each past 25 counted from 1 again, and
+   walk their inputs against every module their "Read closely" lines name, whether or not the
    diff touches them. Findings count like any other, marked `pre-existing`.
 
 ## Checklist
@@ -149,6 +160,8 @@ profile URL.
 Every model-backed tool's prompt builder, not only the report kits: page or caller text appended
 after the instruction with no `quotedMaterial` fence, or model prose served without the report
 sanitizer, is a finding (summarize, 2026-12-14).
+The marker is checked by enumeration (step 3b): call every tool that returns prose or fields made
+from a fetched page, document or file, and list each answer without `untrustedContent`.
 Read closely: report kits (ticker pack, dossier, filing, insider flow, contractor reports),
 `src/tools/summarize-kit.js`,
 `src/report-grounding.js`, `src/tools/token-brief-kit.js`, `src/tools/launch-check-kit.js`,
@@ -201,6 +214,20 @@ allowance, the sponsored first call, hang-up forgiveness) as well as the limiter
 on an identifier the caller names for someone else (another app's `client_id`, another seller's
 host) and counted before that party's credential is checked is a lockout: send junk naming the
 victim from two addresses and read the victim's next legitimate call.
+Room that is never made: fill a capped store with records of EVERY state it can hold (refused,
+failed, finished, expired, unreadable) and prove the eviction step removes each kind it claims to;
+an eviction that reads the wrong field, or a cap that finished records fill, refuses every other
+caller. A capped log or record that unauthenticated requests append to: push the genuine rows out
+(a real sign-in, a revocation) and read what is left. A delivery or worker pool shared by owners:
+one owner's slow or hanging targets hold every slot while a second owner's delivery waits. A
+penalty keyed wider than the one that earned it (a whole IPv4 /24 or a large IPv6 block marked slow
+for one early hang-up): earn it from one address and measure an innocent neighbor.
+A budget chosen by a value the caller writes (an amount, a network or terms echoed in the payment
+header that pick which limiter counts it): vary only that value and count refusals.
+A genuine but spent credential in a stranger's hands: replay a victim's old, public, validly signed
+payment until it is refused many times, then send the victim's own fresh payment; a refusal that
+anyone can cause never counts against the wallet it names. Turn the local signature check ON in a
+booted test (the shared boot helper turns it off).
 Read closely: sign-in mail and pending maps (`src/mcp-oauth.js`, `src/credits-account.js`,
 `src/wallet-sign-in.js`), admission (`src/caller-places.js`, `src/dispatch-caller.js`,
 `src/tools/ocr-kit.js`, decode pool, `src/large-body-gate.js`), `src/credits-jobs.js`, crawl
@@ -236,6 +263,21 @@ total (twenty images each under the pixel cap); a worker whose library holds dec
 the worker's heap limit (compare every worker pool's caps with its siblings': a cap on one PDF
 pool and not the other is a finding). Send the decompression tools all-NUL output and time the
 loop.
+Reserved versus read: for each reservation, compare the bytes reserved with the bytes the code
+behind it really reads, hashes, parses or holds (a slice reserved and the whole file hashed); a
+record that grows or finishes between the size check and the load; a wrapped or aliased input that
+reaches the same work under another reservation. Add every budget, pool and cache bound together,
+at its maximum, with the resident base, and compare the sum with the old-space limit and the
+container: each bound can be right and the sum still exceed it.
+Decoded pixels: a cap on one image format or decoder says nothing of its siblings; list every
+decoder a library can select (baseline, bi-level and wavelet image streams inside a PDF, PNG, HEIC)
+and send each a small file declaring the largest canvas that passes; count several images per call.
+Scans: time every word, similarity or pattern scan a call runs on the main thread at the largest
+stored corpus and the longest query a cheap call may send, and every regular expression on a caller
+string with nested or overlapping repeats at 30, 60 and 120 repeats (exponential growth shows at
+once) as well as at 50k and 100k characters. A worker pool is no excuse: a pattern that kills or
+holds a shared worker refuses everyone queued on it. Every upstream body is read through the capped
+reader; list each `.text()`, `.json()` and `.arrayBuffer()` on a response that is not.
 Read closely: audio conversion and every handler that base64-encodes an answer,
 `src/tools/compression-kit.js`, `src/tools/pdf-text-worker.js`, `src/tools/pdf-offthread.js`,
 `src/tools/image-headers.js`, `llm-images-fast-kit.js`, `image-describe-kit.js`,
@@ -265,6 +307,17 @@ other sessions and stored settings (`pg_stat_activity`, `pg_stat_statements`,
 `src/tools/cdp-kit.js`) are judges too: a table function after FROM, JOIN or a comma (`file()`,
 `url()`, `remote()`), a second comma-listed table outside the allowed set, and a `$$...$$` string
 hiding a FROM must all be refused before the query leaves.
+Range bounds by value, not spelling: for every type a column can hold, write the whole domain
+through each form the engine folds or rounds (dotted and unpadded dates and times, a cast with a
+precision that rounds up, a boolean or a date difference cast to a number, `LOCALTIME(0)`,
+`CURRENT_TIME(0)`, clock arithmetic, intervals in every unit spelling): a bound the judge cannot
+evaluate is never certified. Also a dated timestamp on a time column, the empty string to the
+highest code point on text, and a range one short of the type's ends. Names: every catalog view, function and extension object again with
+its schema written, quoted and in mixed case, and one the risk table does not list (the default is
+refuse). A table function in every position the grammar takes one (right of `IN`, inside `EXISTS`,
+a scalar subquery, a lateral join, parenthesized, as a plain scalar call), after a keyword used as an
+alias (`SELECT 1 AS fill FROM`), and behind a zero-width character, not only after FROM. A function
+that runs SQL held in a string (an extension's remote or worker call) never gets a clean certificate. Time each pattern the judge runs (class 5).
 Read closely: `src/tools/sql-guard.js`, `src/tools/sql-judge.js`, `src/tools/sql-bound.js`,
 `src/tools/cdp-kit.js`.
 Re-attack: run the whole list against the current judge, then try one form per statement kind
@@ -309,6 +362,11 @@ dropped connection or a 500 with no settle verdict (it must be booked unconfirme
 authorization held, exactly as a backup facilitator's or a timeout's is); a resend counter read
 before its claim is taken. One rule decides what a chargeable answer is on every rail (x402,
 Tempo, card, credits, MPP sessions): a rail that reads a different status set is a finding.
+Partial answers: cut an answer at every cap (stream bytes, tokens, time) and compare the bill with
+what was delivered and what it cost: a length-based estimate is attacked with text whose tokens are
+short (digits, symbols, other scripts; measure with the tokenizer the repo already ships, else the
+upstream's own reported usage in a stub) and with hidden model work the estimate omits; the bill
+never exceeds the quote and never falls far under the delivered work.
 Sweepers and charge words: run every sweep, reaper or give-up path while the call it judges is
 still running and again after the call was served (a hold refunded for a call that then
 delivers, a refused-settle record given up with no refund debt when its receipt proves the
@@ -334,6 +392,16 @@ must fail closed); an unparseable value (it fails closed too); a block that only
 proxy is on; a loopback socket with an unauthenticated header; a public payment hash the caller
 did not pay; a caller-mintable payer key counted as independent demand or used to bar a rival
 seller; a per-process salt that lets one caller count as several.
+Scope changes: when a stronger sign-in, a scoped token or a passkey arrives, try every credential
+issued before it (an old cookie, a legacy session) alone and combined with the new scoped one on
+each privileged action, enrollment first: the weaker of the two decides, never the union. Package
+settings with several forms (a boolean, a number, a list, a function): drive the protection with
+each form, a function that decides by position included.
+Browser sessions: with a live cookie, send every cookie-authenticated write (read the route table,
+never a list) from another site, a sibling subdomain, a null and a missing Origin, as JSON, form and
+plain text: each is refused. Plant a session id before sign-in (it is never adopted), and present the
+old cookie after sign-out, a rotation and on another replica (it is dead). No route that reads a
+cookie or an operator path answers another origin, and Access-Control-Allow-Credentials is never sent.
 Read closely: `src/payer.js`, `src/sanctioned-regions.js`, `src/x402-payer-screen.js`,
 `src/sanctions-events.js`, `src/mpp-tempo.js`, `src/cdn-client-ip.js`, `src/request-timing.js`.
 Re-attack: rerun the forged-unsigned-field input on every record writer the diff touches.
@@ -369,6 +437,9 @@ with 400.
 A setting list (`REFERRAL_SLUGS` and any comma list) parsed in two places with different
 case folding or trimming is the same defect: one module lists a slug the other does not. Every
 such list has one reader; grep for a second.
+Mass assignment: a body that also carries fields the route does not take (a balance, an owner, a
+price, a status, `doneAt`, an underscore field, `__proto__`, `constructor`) changes no stored record
+and no option; a caller's name used as a key into a table never finds an inherited member.
 Read closely: `src/server.js` region gate, `src/tools/llm-images-fast-kit.js`, chat image pricing,
 `src/mcp-http.js`, `src/cache.js`.
 
@@ -388,7 +459,14 @@ redaction that a name change defeats, an HMAC keyed with a credential published 
 verify guesses. For dependencies: a published name that is unclaimed or does not resolve, a
 forwarding release pulling an unclaimed name, a library bump that drops a module a check loads
 (the error must not echo an install path), a security bump that misses one image.
-Read closely: store and ledger files, package CLIs (`mcp/wallet-new.js`, `init`), `package.json`,
+A protection switched on by a setting: set it to a malformed value (an encryption key of the wrong
+length, an unparsable number, an unknown word) and prove the run refuses rather than continuing
+without the protection.
+Buckets and file routes: list every bucket the code writes and every route that serves a file; an
+upload that sets a public ACL or prints a signed link, and a file route that answers a dotfile, a
+store, a backup or an encoded traversal, are findings. The bucket's own setting is the operator's to
+read: say so, never mark it checked.
+Read closely: `src/private-file.js` and every store and ledger file, package CLIs (`mcp/wallet-new.js`, `init`), `package.json`,
 Dockerfiles, publish workflows.
 Re-attack: check the mode of every file the diff creates. For every write that stages a file
 (`${file}.${process.pid}.tmp`, `.tmp`, a write then `renameSync`) in a package or a folder another
@@ -430,7 +508,12 @@ typed at checkout; a host with a trailing dot; a host under a multi-part public 
 collapsed into one operator; a raw IPv6 address where a /64 is one caller; a single-use mark keyed on a credential's header
 text rather than its decoded token (a lower-case scheme, extra whitespace, unquoted, `TOKEN=`,
 extra parameters each verify and each get a fresh mark).
-Read closely: `src/mcp-oauth.js`, `src/job-notify-stops.js`, `src/operator-key.js`,
+Mailboxes: one inbox reached through a provider's other domains, its country domains, subdomain
+addressing (`anything@user.provider`), and an internationalized domain in Unicode and punycode.
+Every place that compares an inbox uses the one shared fold: grep for a second. A rule that exempts
+a family of domains by pattern is sent a registrable domain that fits the pattern (step 3b).
+The reverse counts too: two people's inboxes must never fold into one.
+Read closely: `src/mailbox-key.js`, `src/credits-starter.js`, `src/mcp-oauth.js`, `src/job-notify-stops.js`, `src/operator-key.js`,
 `src/link-identity.js`, `src/first-call-allowance.js`, trial and
 proof-of-work counters.
 
@@ -450,6 +533,9 @@ Read closely: `src/inflight-cover.js`, `src/rail-cover.js`, `src/gateway-settle-
 `src/composite-spend-guard.js`, `src/solana-history-rpc.js`, `src/mpp-sessions.js`.
 Re-attack: for each bound the diff touches, drive the unpaid case on each replica and rail.
 
+A guard that counts failures by status family: end the run after the spend in each family (4xx, 5xx,
+a timeout, a hang-up, a thrown error) and prove each is charged or counted. A payment settled after
+the run with no hold: move the funds or spend the nonce mid-run, repeat, and read what bounds the loop.
 Also: every reserve, low-water or balance gate over a wallet we spend from (a sponsor, fee payer,
 relayer, session operator, router buyer). Read what the spender can actually spend (a pinned fee
 token, one chain, one asset) and send the gated wallet a token it cannot spend: a gate or alarm that
@@ -464,7 +550,16 @@ whitespace, other case or a missing `0x` that the key keeps but the facilitator 
 same signed group; a non-EVM identity read from an unsigned client block; a permit kind that
 loses the cross-deploy bridge; a cache read that accepts a payer authorization after its replay
 mark lapsed.
-Read closely: `src/replay-guard.js`, `src/server.js` translation, `src/gateway-cache-scope.js`.
+Numeric spellings (leading zeros, mixed-case hex, decimal versus hex) of one nonce on every reader:
+the idempotency key, the replay guard and the settle path must agree. An upgrade that changes how a
+single-use mark is derived: spend a token with the old build's key function, then present it to the
+new one; the old spelling is still read until it has expired.
+Two identities for one payment is a low finding on its own and a medium or higher once it runs the
+handler twice.
+Inbound webhooks: send each one unsigned, signed with a wrong and an empty secret, with the body
+changed after signing (the raw bytes are what is verified) and with an old timestamp: refused. A
+good delivery sent twice, at once and on two replicas, is applied once.
+Read closely: `src/replay-guard.js`, `src/payer.js`, `src/server.js` translation, `src/gateway-cache-scope.js`.
 Re-attack: for any rail or payment kind the diff adds, derive its replay key from the signed
 bytes only and prove two encodings of one payment collapse to one key.
 
@@ -488,6 +583,10 @@ outside issues to push our alarms off the first page, a published HMAC or digest
 credential.
 Read closely: `.github/workflows/heartbeat.yml`, `scripts/check-issue.js`,
 `scripts/adopt-issue-titles.js`, `workers/status-probe/`.
+
+Also: what a visitor or a seller wrote, carried by a workflow into a public issue, log, summary or
+release. It is named by counts, dates and a reference there (`scripts/lib/wish-ref.js`,
+`outsideText` in `scripts/lib/public-log.js`); any word of it printed is a finding.
 
 ### 20. Refused-request side effects (re-attack)
 Look for: every refusal the diff adds or touches (any 4xx before payment, a 451, a refused
@@ -539,7 +638,8 @@ replay). Each per-tool control must hold there too: own-origin-only tools, the l
 list (`hasLastingEffect`), the paid answer contract, the composite spend guard, network floors,
 the referral list price, and validation of EVERY input before any input runs.
 Inputs: a multi-item call whose last item fails validation after the earlier items ran (it must
-fail before any runs, or be charged for what ran); the same call resent after that failure; an
+fail before any runs, or be charged for what ran; list the tools whose format checks live only in
+the handler); the same call resent after that failure; an
 own-origin-only tool reached through each dispatcher from another site; a lasting-effect tool
 (faucet, chain write, kept store) not on the list; a dispatcher answer missing the contract's
 fields.
@@ -559,6 +659,43 @@ sign-in and with another principal's sign-in (MCP `tasks/cancel`, the job routes
 webhook routes); read the record afterwards.
 Read closely: `src/mcp-tasks.js`, `src/mcp-http.js` task handling, `src/credits-jobs.js`,
 `src/price-webhooks.js`, `src/answer-share.js`.
+
+### 24. Payment life versus run time, on every rail and route (re-attack)
+Look for: a run that outlives the payment that pays for it (work done, settlement refused), and the
+reverse, an expiry rule applied to a payment whose money is already taken.
+Inputs: build the full grid and test every cell: each rail (EVM authorization and permit, Solana
+blockhash, Algorand lastValid round, Stellar auth-entry expiry ledger, Tempo pull and push, sessions, batched, credits, Lightning) by
+each settlement order (after the run, before the run, the free resend after a failed run) by each way
+a handler is reached (the shared dispatcher, a bespoke route, `/ref`, an async job, a pack step).
+In each cell: a payment with one second less than the run plus the settle allowance (refused before
+any work, and nothing settled), a stock client's default window (must pass), a payment built earlier and held
+(its age is read from the payment, not assumed from its arrival), and a caller-written network or
+timeout field that makes the reader pick another rail or skip. For money already settled: an expired
+authorization on the free resend must be served, and no deadline, ceiling or window derived from the
+old expiry may cut the run, and no answer may say nothing was taken. Test each payload version the
+server accepts, a v1 payload echoing its own timeout included. Then read whether each long handler (images, PDF, speech, dubbing, crawl,
+video, reports) really stops at the window it is given: a ceiling announced and not enforced is a finding.
+Read closely: `src/rail-validity.js`, `src/evm-validity.js`, `src/avm-validity.js`,
+`src/run-window-ceiling.js`, `src/report-deadline.js`, `src/settle-first.js`, `src/mpp-tempo.js`,
+`src/challenge-life.js`, `paymentWindowTimeoutMs` in `src/tools/llm-gateway-kit.js`, the bespoke
+paid routes in `src/server.js` (`withToolCallLog`).
+Re-attack: for the newest rule, list the readers of the window and the routes with a fixed run
+(step 3b), and drive the ones the rule's own test does not name, on a second rail.
+
+### 25. Sensitive values split, wrapped or shifted past a mask (re-attack)
+Look for: a mask, redaction or secret scrub that reads one field, one spelling or one offset space.
+Inputs: for every kind masked (card, national id number, private key, recovery phrase; API keys
+and passwords only where the code claims to mask them), a valid test value: whole; broken inside one field by a newline, spaces or dashes; split in two and in four across fields; a half sharing its
+field with ordinary words before, after and on both sides; the pieces in reverse field order; an
+unrelated numeric or hex field between them; a separator of another code point; digits of another
+script; a letter inside a split box; filler words between the words of a phrase; a stray digit after a complete value; after an emoji or other astral character (an index counted in
+code points and used on code units shifts the cut); nested, in a list and as a key. Check every
+output: the stored row, the mail, the webhook, the operator view, logs, analytics, and error text
+inside a 200's partial results. Controls: ordinary phone numbers, order numbers, dates, street
+addresses and prose of common words stay readable, and a submission is masked, never refused.
+Read closely: `src/form-inbox.js`, `src/form-inbox-webhook.js`, `src/tools/redact.js` and every other
+redaction helper (grep `redact`, `mask`, `scrub`), `src/tools/decide-kit.js` step errors.
+Re-attack: combine two evasions the newest fix handles one at a time.
 
 ### Also ask (cheap to check)
 SSRF through seller example inputs and redirects that re-send a token or signed payment; open
@@ -596,7 +733,7 @@ To fix before merging = every finding, whatever its severity (findings are fixed
 2. **Leads not proven**: suspect, what you ran, why it did not reproduce.
 3. **Re-attacks**: per re-attack class touched, the newest fix you attacked (commit) and the
    inputs you sent.
-4. **Checklist coverage**: per changed file, the 23 class lines from step 3, and the rotation class of step 7.
+4. **Checklist coverage**: per changed file, the 25 class lines from step 3, the tables enumerated in step 3b, and the rotation classes of step 7.
 5. **Runs**: every script and suite with its exit code.
 6. The summary block, last in the report, exactly in this shape (counts are proven findings
    only; the list holds every finding, or the word `none`):

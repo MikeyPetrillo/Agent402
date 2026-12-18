@@ -646,7 +646,7 @@ export function createPayAny(d) {
     if (paidRes.error === "no-cli") { d.caps.finish(hold, { spent: false }); dropRow(); return noCli(); }
     let reference = null, success = false;
     if (paidRes.receipt) {
-      try { const { Receipt } = await import("mppx"); const r = Receipt.deserialize(String(paidRes.receipt).trim()); success = r?.status === "success"; reference = success && typeof r.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null; } catch { /* unreadable */ }
+      try { const { Receipt } = await import("mppx"); const r = Receipt.fromResponse(new Response(null, { headers: { "Payment-Receipt": String(paidRes.receipt).trim() } })); success = r?.status === "success"; reference = success && typeof r.reference === "string" && /^[A-Za-z0-9_:.-]{1,200}$/.test(r.reference) ? r.reference : null; } catch { /* unreadable */ }
     }
     const ok2xx = paidRes.status >= 200 && paidRes.status < 300;
     const bodyBuf = Buffer.from(String(paidRes.body ?? ""), "utf8");

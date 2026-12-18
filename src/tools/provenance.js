@@ -14,14 +14,16 @@
 import { keepAnswerCharges } from "../answer-charges.js";
 
 /** Mark every answer of a kit that relays text strangers wrote (a token's name,
- *  an attestation, a contract's source). `except`: tools whose answers hold no
- *  such text; an unknown slug there throws. */
-export function relaysStrangersText(tools, { except = [] } = {}) {
-  for (const slug of except) if (!tools.some((t) => t?.slug === slug)) throw new Error(`relaysStrangersText: no tool ${slug}`);
+ *  an attestation, a contract's source, a page, a file or a recording).
+ *  `except`: tools whose answers hold no such text. `only`: the tools of a
+ *  mixed kit whose answers do. An unknown slug in either throws. */
+export function relaysStrangersText(tools, { except = [], only = null } = {}) {
+  for (const slug of [...except, ...(only || [])]) if (!tools.some((t) => t?.slug === slug)) throw new Error(`relaysStrangersText: no tool ${slug}`);
   for (const t of tools) {
-    if (except.includes(t.slug)) continue;
+    if (except.includes(t.slug) || (only && !only.includes(t.slug))) continue;
     const inner = t.handler;
-    t.handler = async (...args) => markUntrusted(await inner(...args));
+    // A handler's own marks (its time budget) stay readable on the wrapper.
+    t.handler = Object.assign(async (...args) => markUntrusted(await inner(...args)), inner);
   }
 }
 /** A link a page may show: http, https or a content address; anything else is null. */

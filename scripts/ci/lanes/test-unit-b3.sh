@@ -36,7 +36,7 @@ t node scripts/test-explainer-page-words.js
 # Every tool category is a CATEGORIES key (breadcrumb + category page), decide included (offline + booted)
 TARGET_URL=http://localhost:3000 t node scripts/test-tool-categories.js
 
-# @step 2: Offline suites (54 scripts, one process each)
+# @step 2: Offline suites (55 scripts, one process each)
 # Static page renders smoke (every HTML surface returns 200 with the right page-specific title)
 t node scripts/test-static-pages.js
 # Rendered prose and the wiki: no spaced hyphen as a dash, no bare ampersand, routes and setting names set as code (boots FREE_MODE)
@@ -88,6 +88,8 @@ t node scripts/test-repeated-signins.js
 t node scripts/test-refused-credential-throttle.js
 # The operator access record: wrong credentials, sign-ins, sign-outs and operator writes kept 90 days with the client as a keyed hash, no token or session material, a bounded row count that drops failures first, and a daily prune (offline)
 t node scripts/test-operator-access-record.js
+# An operator credential used for the first time, from a new country or signed in from a new network pages; the owner's known places, a passkey on a new network, automation and an expired cookie do not (offline)
+t node scripts/test-operator-sign-in-watch.js
 # The sign-in record: buyer sign-ins on the balance page, the connector and wallet sign-in, and the grants and credits keys revoked, kept 90 days under keyed digests of the client and the account, bounded with refused rows shed first, a daily prune, read on an operator route (offline; boots a FREE_MODE server)
 t node scripts/test-sign-in-record.js
 # Secret compares: every token, secret, signature and MAC compare in src/ goes through src/secret-equal.js (SHA-256 of both sides, then timingSafeEqual, so the time says nothing about either length); the scan fails timingSafeEqual elsewhere, a === with a secret-named operand, and a digest compared with === (offline)

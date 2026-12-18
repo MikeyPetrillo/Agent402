@@ -23,7 +23,7 @@ import { bootServer } from "./lib/boot-server.js";
 const PAGE_DEADLINE_MS = Number(process.env.AXE_PAGE_DEADLINE_MS || 60_000);
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const FIXED = ["/", "/tools", "/skills", "/playground", "/pricing", "/reports", "/monitors", "/marketplace", "/marketplace/tools", "/mpp-marketplace",
-  "/leaderboard", "/revenue", "/sell", "/tollbooth", "/docs", "/start", "/quickstart", "/company", "/status", "/privacy", "/terms", "/integrations", "/guides", "/blog", "/101", "/speech", "/weather", "/what-is-x402",
+  "/leaderboard", "/revenue", "/sell", "/tollbooth", "/docs", "/start", "/quickstart", "/company", "/status", "/privacy", "/terms", "/integrations", "/guides", "/blog", "/101", "/speech", "/weather", "/ai-chat", "/images-and-video", "/markets", "/what-is-x402",
   // A hub whose agent line scrolls sideways on a phone under a class that names no scroll.
   "/reports/fund",
   // A docs page whose table cells hold links inside their sentences.

@@ -6,7 +6,8 @@
 # past a prompt size, no ranked model expires inside the warning window, and,
 # while the DIRECT_UPSTREAM_URL and DIRECT_UPSTREAM_MODELS secrets are set,
 # every mapped direct-upstream model still passes the serving guard on its
-# public listing (unset: that check is skipped with a note; its lines carry
+# public listing (unset: the run's result, its page and a warning name it as
+# not checked; one of the two alone fails the guard; its lines carry
 # counts and reason codes, never a model id, since the ids are a secret)
 # (scripts/test-gateway-model-ids.js, public catalogs, no key).
 #
@@ -105,7 +106,7 @@ jobs:
         # Step scope only: no other step sees the cost table.
         env:
           UPSTREAM_COSTS_JSON: ${{ secrets.UPSTREAM_COSTS_JSON }}
-          # The direct upstream's public listing (no key is sent); unset skips its check.
+          # The direct upstream's public listing (no key is sent); unset, the result names it as not checked.
           DIRECT_UPSTREAM_URL: ${{ secrets.DIRECT_UPSTREAM_URL }}
           DIRECT_UPSTREAM_MODELS: ${{ secrets.DIRECT_UPSTREAM_MODELS }}
           MODEL_DRIFT_OWNED_HISTORY: .model-drift-owned.json
@@ -115,6 +116,12 @@ jobs:
           node scripts/test-gateway-model-ids.js 2>&1 | perl -pe "$REDACT_RATES" | tee guard.log
           code=${PIPESTATUS[0]}
           echo "exit=$code" >> "$GITHUB_OUTPUT"
+          # A provider the guard had no input for is said on the run's own page.
+          skipped=$(sed -n 's/^guard-skipped=\([a-z,-]*\)$/\1/p' guard.log | tail -n 1)
+          if [ -n "$skipped" ]; then
+            echo "::warning title=Provider not checked::$skipped: its secrets are not set, so this run checked nothing of it"
+            echo "**Not checked:** $skipped (its secrets are not set)" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit 0
       - name: Save this run's price history
         if: always()

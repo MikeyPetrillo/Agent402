@@ -352,5 +352,17 @@ if (process.env.ALCHEMY_LIVE_TEST === "1" && process.env.ALCHEMY_API_KEY) {
     ok(k === "0x11", "an HTTP 429 carrying a JSON-RPC error falls through to the next node");
   } finally { globalThis.fetch = realFetch; if (savedKey !== undefined) process.env.ALCHEMY_API_KEY = savedKey; }
 }
+// Polygon's native coin is POL, in the listing text and in the answer.
+{
+  const tool = CHAIN_TOOLS.find((t) => t.slug === "wallet-balance");
+  const was = process.env.ALCHEMY_API_KEY, real = globalThis.fetch;
+  process.env.ALCHEMY_API_KEY = "test-key";
+  globalThis.fetch = async (url, init) => new Response(JSON.stringify(/eth_getBalance/.test(String(init?.body)) ? { jsonrpc: "2.0", id: 1, result: "0xde0b6b3a7640000" } : { data: { tokens: [] } }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const out = await tool.handler({ address: "0x1111111111111111111111111111111111111111", network: "polygon" });
+    ok(out.native.symbol === "POL" && out.native.balance === "1" && !/MATIC/.test(tool.description), `wallet-balance names Polygon's coin POL (${out.native.symbol})`);
+  } finally { globalThis.fetch = real; if (was === undefined) delete process.env.ALCHEMY_API_KEY; else process.env.ALCHEMY_API_KEY = was; }
+}
+
 console.log(`\n${pass} passed, ${fail} failed, live: ${liveOk} ok / ${liveErr} err`);
 if (fail) process.exit(1);

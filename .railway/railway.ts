@@ -1,4 +1,4 @@
-// Railway Infrastructure as Code for the facilitator and worker services.
+// Railway Infrastructure as Code for the web, facilitator and worker services.
 // Their settings live on the services themselves (Railway stops reading
 // Config as Code files on 2027-01-01, and the repo no longer carries one);
 // this file declares the same settings so a plan can show any drift.
@@ -11,16 +11,36 @@
 // other service, database and variable in the environment is left alone
 // when it is missing from here. Variables are unmanaged, so no service
 // variable is declared, changed or deleted. Each service keeps the source it
-// has now: the facilitator builds from this repository's main branch (a
-// service declared without `source` would be disconnected from it), and the
-// worker, deployed by upload, declares none.
+// has now: the web service and the facilitator build from this repository's
+// main branch (a service declared without `source` would be disconnected from
+// it), and the worker, deployed by upload, declares none. Domains are not
+// declared: they stay on the service, and the plan must show none of them.
 import { defineRailway, github, project, service } from "railway/iac";
 import type { IntentServiceConfig } from "railway/iac";
 
 export const partial = "agent402";
 
-// Both services run one replica in this region.
+// Every service runs one replica in this region.
 export const REGION = "us-west2";
+
+// The web service, agent402.tools. `RAILPACK` is the label the service holds;
+// Railway builds with the root Dockerfile whenever there is one, so it does.
+// The new container answers /health/ready before the old one stops, and the
+// two overlap for a minute.
+export const webConfig = {
+  source: github("MikeyPetrillo/Agent402", { branch: "main" }),
+  build: {
+    builder: "RAILPACK",
+  },
+  deploy: {
+    healthcheckPath: "/health/ready",
+    healthcheckTimeout: 60,
+    restartPolicyType: "ON_FAILURE",
+    restartPolicyMaxRetries: 5,
+    multiRegionConfig: { [REGION]: { numReplicas: 1 } },
+    overlapSeconds: 60,
+  },
+} satisfies IntentServiceConfig;
 
 // Self-hosted Stellar facilitator. Redeploys only when its own tree or
 // Dockerfile changes (watch patterns).
@@ -36,7 +56,6 @@ export const facilitatorConfig = {
     healthcheckTimeout: 60,
     restartPolicyType: "ON_FAILURE",
     restartPolicyMaxRetries: 5,
-    numReplicas: 1,
     multiRegionConfig: { [REGION]: { numReplicas: 1 } },
   },
 } satisfies IntentServiceConfig;
@@ -53,16 +72,16 @@ export const workerConfig = {
     healthcheckTimeout: 90,
     restartPolicyType: "ON_FAILURE",
     restartPolicyMaxRetries: 5,
-    numReplicas: 1,
     multiRegionConfig: { [REGION]: { numReplicas: 1 } },
     sleepApplication: true,
   },
 } satisfies IntentServiceConfig;
 
 export default defineRailway(() => {
+  const web = service("agent402", webConfig);
   const facilitator = service("agent402-facilitator", facilitatorConfig);
   const worker = service("agent402-worker", workerConfig);
   // Variables stay owned by Railway: this file neither declares nor deletes
   // any service variable.
-  return project("agent402", { resources: [facilitator, worker], variables: { managed: false } });
+  return project("agent402", { resources: [web, facilitator, worker], variables: { managed: false } });
 });

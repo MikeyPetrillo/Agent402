@@ -8,6 +8,7 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { signInLifeWords, lowBalanceWords } from "./credits-figures.js";
+import { startTemplate, START_CSS } from "./credits-start.js";
 
 export const ACCOUNT_CSS = `
   .acct-bal{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sp-4h);margin-top:var(--sp-2)}
@@ -50,13 +51,13 @@ export function balanceName(b, all = []) {
 }
 
 const shell = ({ title, description, body, baseUrl }) => ledgerShell({
-  title, description, canonical: `${baseUrl}${ACCOUNT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS, body, robots: "noindex, nofollow",
+  title, description, canonical: `${baseUrl}${ACCOUNT_PATH}`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + ACCOUNT_CSS + START_CSS, body, robots: "noindex, nofollow",
 });
 
 /** The balance page. `packs` are the packs on sale now ({ id, usd }) and
  *  `payPhrase` how they are paid (creditsPayPhrase): a pack link's heading
  *  names a price only for a pack in that list. */
-export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } = {}) {
+export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card", start = [] } = {}) {
   const listed = JSON.stringify((Array.isArray(packs) ? packs : []).filter((p) => p && typeof p.id === "string" && Number.isFinite(p.usd)).map((p) => ({ id: p.id, usd: p.usd })));
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
@@ -66,6 +67,7 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } =
     <p class="lede">Buy credits, see what each balance holds and what it paid for, add to it, set its spending limits, download its history, ask for the unspent balance back, or issue a new key. Sign in by email; no key is needed.</p>
   </header>
   <div id="app" data-api="${ACCOUNT_PATH}" data-packs="${esc(listed)}" data-pay="${esc(String(payPhrase || "card"))}"><div class="status"><h2><span class="spin"></span>Loading your balance</h2><p>One moment.</p></div></div>
+  ${startTemplate(start)}
   <template id="acct-signin">
     <section class="acct-signin">
       <div class="pcard">
@@ -99,7 +101,7 @@ export function creditsAccountPage(baseUrl, { packs = [], payPhrase = "card" } =
   <noscript><div class="status"><h2>This page needs JavaScript</h2><p>Your key keeps working without it: <span style="font-family:var(--font-mono)">GET /api/credits/balance</span> with the key reads the balance.</p></div></noscript>
 </div>
 ${ledgerFooterCompact()}
-<script src="${ACCOUNT_PATH}/app.js"></script>`;
+${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="${ACCOUNT_PATH}/app.js"></script>`;
   return shell({ title: "Your Agent402 credits balance", description: "Sign in by email to buy prepaid credits, see each balance and its history, add to it, set spending limits, export a CSV, ask for the unspent balance back, or issue a new key.", body, baseUrl });
 }
 

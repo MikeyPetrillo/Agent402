@@ -161,6 +161,7 @@ export const ALLOWED = [
   { file: "src/settle-onchain-proof.js", calls: 0, values: 2, hosts: "the chains' RPC hosts", why: "injectable fetches for its suite; reads a settlement's proof from configured RPCs" },
   { file: "src/solana-buyer.js", calls: 0, values: 4, hosts: "the Solana RPC lanes", why: "injectable fetches for its suite; reads our own buyer wallet from constant or configured RPCs" },
   { file: "src/solana-history-rpc.js", calls: 1, values: 0, hosts: "the Solana RPC lanes", why: "the default fetch of the history reader; every lane is a constant or an operator setting" },
+  { file: "src/svm-blockhash-life.js", calls: 1, values: 0, hosts: "the public Solana RPC lane", why: "reads the recent-blockhashes account; the lane is a constant or an operator setting, redirects are refused" },
   { file: "src/speech-live-voices.js", calls: 0, values: 1, hosts: "openrouter.ai", why: "an injectable fetch for its suite; reads the speech model list" },
   { file: "src/stellar-confirm.js", calls: 0, values: 2, hosts: "horizon.stellar.org", why: "injectable fetches for its suite; confirms a Stellar transfer" },
   { file: "src/stellar-facilitator-status.js", calls: 0, values: 1, hosts: "the self-hosted Stellar facilitator", why: "an injectable fetch for its suite; reads the facilitator this deployment runs" },

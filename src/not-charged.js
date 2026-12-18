@@ -52,6 +52,7 @@
 // answer.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { keepAnswerCharges } from "./answer-charges.js";
+import { settledBeforeRun } from "./settle-first.js";
 
 export const NOT_CHARGED = "Nothing was charged.";
 
@@ -146,6 +147,10 @@ function stepError(err) {
 export function inStep() {
   return kindOf(scope.getStore()) === STEP;
 }
+/** True inside runAsRouteCall and outside any step: the answer goes straight to its caller. */
+export function inRouteCall() {
+  return kindOf(scope.getStore()) === ROUTE;
+}
 const said = () => { printed++; const store = scope.getStore(); if (kindOf(store) === ROUTE) store.claimed = true; return ` ${NOT_CHARGED}`; };
 
 /** True when the handler was called by the route binder (it passes `req`)
@@ -161,9 +166,12 @@ export function withoutChargeClaim(text) {
   return String(text ?? "").split(NOT_CHARGED).map((part) => part.trim()).filter(Boolean).join(" ");
 }
 
-/** " Nothing was charged." on a route call, "" otherwise: append to a sentence. */
+/** " Nothing was charged." on a route call, "" otherwise: append to a sentence.
+ *  Never for a payment settled before its run (src/settle-first.js): that
+ *  money is taken, a stream's error frame has no body to restate, and a JSON
+ *  body names the debt itself (src/settle-first-body.js). */
 export function notChargedOn(req) {
-  return isRouteCall(req) ? said() : "";
+  return isRouteCall(req) && !settledBeforeRun(req) ? said() : "";
 }
 
 /** Mark an error built outside its caller's async context (a worker event, a

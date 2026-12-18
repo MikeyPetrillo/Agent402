@@ -14,6 +14,9 @@
 //     worker, and the worker a deadline terminated is replaced by a fresh one;
 //   - text extraction has an admission budget of its own: a burst of 40
 //     ordinary documents is answered in full, none refused;
+//   - image decoders, whose buffers that cap cannot count, never run: a page
+//     content stream that is a huge JPEG, and a Type 3 glyph whose picture is
+//     huge, take no memory, and the text beside them is still read;
 //   - decoded streams are held to the transforms' cap (PDF_DECODE_CAP_BYTES,
 //     one module both workers wrap): a 256 KB PDF whose content stream
 //     inflates to 256 MiB is refused 422 before the buffer passes the cap
@@ -85,6 +88,41 @@ function spinPdf(runs) {
   return Buffer.concat(parts);
 }
 
+// One page showing "Read me" beside a page content stream that is a JPEG
+// declaring side x side pixels, and, with `glyph`, text in a Type 3 font
+// whose one glyph paints that JPEG (or, with `mask`, a one-bit mask that size).
+function jpegPdf(side, { glyph = false, mask = false } = {}) {
+  const u16 = (n) => [n >> 8, n & 255];
+  const seg = (m, body) => Buffer.from([0xff, m, ...u16(body.length + 2), ...body]);
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xdb, [0, ...new Array(64).fill(1)]),
+    seg(0xc0, [8, ...u16(side), ...u16(side), 1, 1, 0x11, 0]),
+    seg(0xc4, [0x00, 1, ...new Array(15).fill(0), 0]),
+    seg(0xc4, [0x10, 1, ...new Array(15).fill(0), 0]),
+    seg(0xda, [1, 1, 0, 0, 63, 0]), Buffer.alloc(256), Buffer.from([0xff, 0xd9]),
+  ]);
+  const parts = [], offs = [];
+  let len = 0;
+  const add = (x) => { const b = Buffer.isBuffer(x) ? x : Buffer.from(x); parts.push(b); len += b.length; };
+  const stream = (i, dict, data) => { offs[i] = len; add(`${i} 0 obj\n<< ${dict} /Length ${data.length} >>\nstream\n`); add(data); add("\nendstream\nendobj\n"); };
+  const obj = (i, body) => { offs[i] = len; add(`${i} 0 obj\n${body}\nendobj\n`); };
+  add("%PDF-1.7\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents ${glyph ? "4 0 R" : "[4 0 R 6 0 R]"} /Resources << /Font << /F1 5 0 R /F3 7 0 R >> >> >>`);
+  stream(4, "", Buffer.from(`BT /F1 12 Tf 10 200 Td (Read me) Tj ET${glyph ? " BT /F3 12 Tf 10 100 Td (A) Tj ET" : ""}\n`));
+  obj(5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  const image = mask ? `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /BitsPerComponent 1 /ImageMask true /Decode [1 0] /Filter /RunLengthDecode` : `/Type /XObject /Subtype /Image /Width ${side} /Height ${side} /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /DCTDecode`;
+  stream(6, image, jpeg);
+  obj(7, "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.1 0 0 0.1 0 0] /CharProcs << /A 8 0 R >> /Encoding << /Type /Encoding /Differences [65 /A] >> /FirstChar 65 /LastChar 65 /Widths [10] /Resources << /XObject << /I 6 0 R >> >> >>");
+  stream(8, "", Buffer.from("10 0 0 0 10 10 d1 10 0 0 10 0 0 cm /I Do\n"));
+  const xref = len;
+  add(`xref\n0 9\n0000000000 65535 f \n${[1, 2, 3, 4, 5, 6, 7, 8].map((i) => `${String(offs[i]).padStart(10, "0")} 00000 n \n`).join("")}`);
+  add(`trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.concat(parts);
+}
+
 const doc = await PDFDocument.create();
 doc.setTitle("Quarterly Notes");
 doc.setAuthor("Fixture Writer");
@@ -101,7 +139,8 @@ const BOMB = await inflatingPdf(256);
 const SHOW = "BT /F1 12 Tf 10 10 Td (word) Tj ET\n";
 const TALL = await inflatingPdf(16, Buffer.from(SHOW + " ".repeat(4096 - SHOW.length)));
 
-const FILES = { "/doc.pdf": NORMAL, "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf"), "/bomb.pdf": BOMB, "/tall.pdf": TALL };
+const FILES = { "/doc.pdf": NORMAL, "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf"), "/bomb.pdf": BOMB, "/tall.pdf": TALL,
+  "/jpeg-page.pdf": jpegPdf(16_000), "/jpeg-glyph.pdf": jpegPdf(16_000, { glyph: true }), "/mask-glyph.pdf": jpegPdf(60_000, { glyph: true, mask: true }), "/small-glyph.pdf": jpegPdf(16, { glyph: true }) };
 globalThis.fetch = async (url) => {
   const body = FILES[new URL(String(url)).pathname];
   if (!body) return new Response("not found", { status: 404, headers: { "content-type": "text/plain" } });
@@ -153,6 +192,12 @@ async function inProcess(buffer, url) {
   ok(viaText.untrustedContent === true, "pdf: the answer is marked untrustedContent");
   ok(viaMd.untrustedContent === true && viaMd.pages === 2 && /Hello from page one/.test(viaMd.markdown), `pdf-to-markdown: the answer is marked untrustedContent and keeps pages and markdown (${Object.keys(viaMd).join(",")})`);
   ok(p2m.discovery.output.example.untrustedContent === true && /untrustedContent/.test(p2m.description), "pdf-to-markdown: its example and description name the marker");
+  // pdf-summarize: the summary is written from the same third party's text.
+  const ps = await import("../src/tools/pdf-summarize-kit.js");
+  const sum = ps.PDF_SUMMARIZE_TOOLS.find((t) => t.slug === "pdf-summarize");
+  ps.__setPdfSummarizeStepsForTest({ text: async () => ({ text: "A report.", pages: 1, wordCount: 2, truncated: false }), chat: async () => ({ model: "test/model", choices: [{ message: { content: "A short report." } }] }) });
+  const out = await sum.handler({ url: "https://example.com/doc.pdf" }).finally(() => ps.__setPdfSummarizeStepsForTest());
+  ok(out.summary === "A short report." && out.untrustedContent === true, `pdf-summarize: the answer is marked untrustedContent (${Object.keys(out).join(",")})`);
 }
 
 // ---- decoded streams are held to the cap the transforms use ------------------
@@ -179,6 +224,32 @@ async function inProcess(buffer, url) {
   ok(tall.pages === 1 && shown === 4096, `control: a 16 MiB content stream of text is still read whole (${shown} of 4096 shown words)`);
   const after = await pdfToText("https://example.com/doc.pdf");
   ok(/Hello from page one/.test(after.text), "control: the worker that refused it reads the next ordinary document (the count starts again per job)");
+}
+
+// ---- image decoders never run in text extraction -----------------------------
+{
+  const rise = async (path) => {
+    globalThis.gc?.();
+    const base = process.memoryUsage().rss;
+    let peak = base;
+    const sampler = setInterval(() => { peak = Math.max(peak, process.memoryUsage().rss); }, 5);
+    const out = await pdfToText(`https://example.com${path}`).catch((e) => ({ text: `${e.statusCode} ${e.message}` }));
+    clearInterval(sampler);
+    return { text: out.text, mb: (Math.max(peak, process.memoryUsage().rss) - base) / 1048576 };
+  };
+  await pdfToText("https://example.com/doc.pdf"); // a warm worker, so its own start is not measured
+  for (const [path, what] of [["/jpeg-page.pdf", "a page content stream that is a 256 megapixel JPEG"], ["/jpeg-glyph.pdf", "a Type 3 glyph that paints a 256 megapixel JPEG"], ["/mask-glyph.pdf", "a Type 3 glyph that paints a 3.6 gigapixel mask"]]) {
+    const r = await rise(path);
+    ok(/Read me/.test(r.text) && r.mb < 150, `${what} (${FILES[path].length} bytes) took the process up ${r.mb.toFixed(0)} MB (bound 150), and the text beside it is read (${JSON.stringify(r.text.slice(0, 40))})`);
+  }
+  // Control: an ordinary pictured glyph reads as the in-process parse, its decoders on, reads it.
+  const small = FILES["/small-glyph.pdf"];
+  const now = await pdfToText("https://example.com/small-glyph.pdf"), was = await inProcess(small, now.url);
+  ok(now.text === was.text && /Read me/.test(now.text) && /A/.test(now.text), `control: text set in a font whose glyph is a small JPEG reads the same (${JSON.stringify(now.text)})`);
+  const shared = await import("../src/tools/pdf-decode-cap.js");
+  let missing = null;
+  try { shared.skipImageDecoders([undefined]); } catch (e) { missing = e; }
+  ok(/^PDF decode cap: /.test(missing?.message || ""), "a pdf.js without an image decoder class is refused, never left decoding uncounted");
 }
 
 // ---- a PDF that makes pdf.js spin never holds the event loop ------------------

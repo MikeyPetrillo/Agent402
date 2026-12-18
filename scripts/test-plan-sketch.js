@@ -87,7 +87,7 @@ ok(indep.steps.map((s) => s.tool?.slug).join(",") === "rsi,moving-average,correl
 const mid = buildPlanSketch("convert 5 miles to km, then format as json, finally hash it", { rank });
 ok(JSON.stringify(mid.steps.map((s) => s.dependsOn)) === "[[],[1],[2]]" && mid.steps[0].tool.required.length > 1, "a multi-input first step still feeds a single-input second step");
 const gap = buildPlanSketch("hash the text then order me a pizza", { rank });
-ok(gap.steps[1].tool && gap.steps[1].tool.required.length === 0 && gap.steps[1].dependsOn.length === 0, "a step whose tool takes no input carries no edge");
+ok(!gap.steps[1].tool && gap.steps[1].match !== "strong" && gap.steps[1].dependsOn.length === 0, `a step no tool does names none and carries no edge (${JSON.stringify(gap.steps[1]).slice(0, 160)})`);
 ok(p.estimatedCostUsd === 0 && p.estimatedCostIsFloor === false, "free (proof-of-work) steps add nothing to the total");
 ok(p.upgrade === upgrade, "the paid decide upgrade is passed through unchanged");
 ok(/no model/.test(p.builtBy), "the sketch says how it was built");
@@ -100,7 +100,7 @@ ok(px.execute && px.execute.route === "POST /api/decide/execute" && px.execute.b
 ok(px.execute.body.params && typeof px.execute.body.params[1] === "object" && Object.values(px.execute.body.params[1]).every((v) => /^<.+>$/.test(v)), "step 1's required fields are named as placeholders to fill in");
 ok(Number.isFinite(px.execute.priceUsd) && px.execute.priceUsd > 0 && /list price/.test(px.execute.note) && /execute\.body/.test(px.howToRun), "the execute price is the steps' list prices (free tier applies to direct calls only) and howToRun points at it");
 const pw = buildPlanSketch("hash the text then order me a pizza", { rank, executable: true });
-ok(pw.steps[1].tool && pw.execute === undefined, "a sketch with a weak step carries no execute body, even though the step names a tool");
+ok(pw.steps[1].match !== "strong" && pw.execute === undefined, "a sketch with a step no tool does carries no execute body");
 
 const paidRank = (task) => { const r = rank(task); r.results = r.results.map((t) => ({ ...t, computePayable: false, priceUsd: 0.002 })); return r; };
 const priced = buildPlanSketch("hash the text, then base64 encode it", { rank: paidRank });

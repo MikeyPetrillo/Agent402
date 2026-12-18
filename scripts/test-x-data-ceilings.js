@@ -107,5 +107,21 @@ try {
   _xSpendReset();
 }
 
+// A timeline is answered by id and by username, its author named when the lookup named them.
+{
+  const { X_DATA_TOOLS } = await import("../src/tools/x-data-kit.js");
+  const jsonRes = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const was = globalThis.fetch, keyWas = process.env.X_BEARER_TOKEN;
+  process.env.X_BEARER_TOKEN = "test-bearer-token-0123456789";
+  globalThis.fetch = async (u) => (/\/users\/by\//.test(String(u)) ? jsonRes(200, { data: { id: "42", username: "acme", name: "Acme" } }) : jsonRes(200, { data: [{ id: "7", text: "hi", author_id: "42", created_at: "2026-12-01T00:00:00Z" }], meta: { result_count: 1 } }));
+  process.env.X_DATA_DAILY_MAX_USD = process.env.X_DATA_DAILY_HARD_MAX_USD = "1000"; _xSpendReset();
+  for (const input of [{ id: "42" }, { username: "acme" }]) {
+    const r = await X_DATA_TOOLS.find((t) => t.slug === "x-user-tweets").handler(input).catch((e) => ({ error: e.message }));
+    ok(r.tweets?.length === 1 && r.user?.id === "42", `x-user-tweets: ${JSON.stringify(input)} answers its timeline (${r.error || "1 post"})`);
+  }
+  delete process.env.X_DATA_DAILY_MAX_USD; delete process.env.X_DATA_DAILY_HARD_MAX_USD; _xSpendReset();
+  globalThis.fetch = was; if (keyWas === undefined) delete process.env.X_BEARER_TOKEN; else process.env.X_BEARER_TOKEN = keyWas;
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

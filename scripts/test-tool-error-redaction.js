@@ -154,6 +154,26 @@ const OP_TOKEN = ["op", "Canary", "Token", RUN].join("");
     for (const [i, name] of hostile.entries()) delete process.env[`PROBE_H${i}${name}`];
     ok(ms < 1500, `20 redactions with five 100 KB variable names take ${ms.toFixed(0)} ms (under 1500)`);
   }
+  // A long secret with a space or a character that shows nothing inside it.
+  {
+    const K = ["AcmeQ7w9ZpLk3Vx", "8Rt2Yb6Nc4Md1Fg5Hj0S"];
+    process.env.PROBE_SPLIT_API_KEY = K.join("");
+    const gaps = ["\ufe0f", "\u034f", "\u180e", "\u202a", "\u2066", "\u0301", " ", "  ", "\u200b", "\u2060", "\u00ad", "\u00a0", "\t"];
+    const left = gaps.filter((g) => { const o = r(`bad key ${K.join(g)} given`); return o !== "bad key [redacted] given"; });
+    ok(left.length === 0, `a configured key split by a space or a zero-width character is redacted whole (${gaps.length} forms; left: ${left.map((g) => JSON.stringify(g)).join(" ") || "none"})`);
+    const K2 = K.join(""), hexKey = "4c0883a69102937d".repeat(4), b64 = Buffer.from(K2).toString("base64");
+    process.env.PROBE_SPLIT_PRIVATE_KEY = `0x${hexKey}`;
+    process.env.PROBE_SPLIT_RPC_URL = "https://rpc.example.test/v2/Zx9yWv8uTs7rQp6oNm5lKj4i";
+    const forms = { "cut short after a space": `${K2.slice(0, 12)} ${K2.slice(12, 28)}...`, "hex with no 0x": `${hexKey.slice(0, 28)} ${hexKey.slice(28)}`, "hex in capitals": `${hexKey.slice(0, 28)} ${hexKey.slice(28)}`.toUpperCase(), base64: `${b64.slice(0, 20)} ${b64.slice(20)}`, "an RPC path": "Zx9yWv8uTs7r Qp6oNm5lKj4i" };
+    const open = Object.entries(forms).filter(([, f]) => !/^bad key \[redacted\](?:\.\.\.|=*)? given$/.test(r(`bad key ${f} given`))).map(([n]) => n);
+    ok(open.length === 0, `a spaced secret is redacted in every form it is printed in (${Object.keys(forms).length}; left: ${open.join(", ") || "none"})`);
+    delete process.env.PROBE_SPLIT_PRIVATE_KEY; delete process.env.PROBE_SPLIT_RPC_URL;
+    ok(r("Ça e\u0301té vérifié \u{1F44D}\ufe0f, order 12345 of 2024-01-01") === "Ça e\u0301té vérifié \u{1F44D}\ufe0f, order 12345 of 2024-01-01", "control: marks and emoji in ordinary text are kept");
+    ok(r(`key ${K[0]} was not found, try another`) === `key ${K[0]} was not found, try another`, "control: ordinary words around a part of it are kept");
+    const t = oursMs(); r("a b ".repeat(50_000)); const ms = oursMs() - t;
+    ok(ms < 500, `200,000 characters of spaced text are read in ${ms.toFixed(0)} ms`);
+    delete process.env.PROBE_SPLIT_API_KEY;
+  }
   ok(!r(`post to https://hooks.example.test/services/${PATH_KEY}e failed`).includes(PATH_KEY), "a long key-like path segment of a *_URL is redacted");
   const basicKey = Buffer.from(`fk-${PATH_KEY}f:`).toString("base64");
   const basicPair = Buffer.from(`fk-${PATH_KEY}f:pw123`).toString("base64");

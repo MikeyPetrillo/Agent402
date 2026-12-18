@@ -1,7 +1,7 @@
 import { maxOf, minOf } from "./spread-safe.js";
 import { jobNotices, NOTIFY_META, NOTIFY_RESULT_META, NOTIFY_EMAIL_META, NOTIFY_EMAIL_FIELD } from "./job-notify.js";
 import { jobResultTicket, JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
-import { sponsoredListingsEnabled, sponsoredOptOut } from "./sponsored-switch.js";
+import { anyAdsShown, sponsoredOptOut } from "./sponsored-switch.js";
 import { sponsoredToolSentence } from "./sponsored-listing-copy.js";
 import { directoryEntries, directoryDescription, directoryInputSchema, directoryInstructions, searchDirectory, DIRECTORY_SEARCH_NAME, DIRECTORY_SERVER_NAME, DIRECTORY_SERVER_DESCRIPTION } from "./claude-directory.js";
 import { creditsDescription } from "./credits-description.js";
@@ -64,7 +64,7 @@ import {
   TASKS_EXTENSION, CLIENT_CAPABILITIES_META, TASK_INVALID_PARAMS, TASK_MISSING_CAPABILITY, TASK_INTERNAL_ERROR,
   mcpTasksEnabled, clientDeclaresTasks, createTaskStore, createTaskResult, detailedTask, taskAck, isTaskMethod, newRunKey, storedJsonResult,
 } from "./mcp-tasks.js";
-import { jobReadBudget, readHold, jsonBytesOf, sendJson, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
+import { jobReadBudget, readHold, resultBytesOf, sendJson, storeSizeOf, provisionalBytesOf, JOB_READ_BUSY_RETRY_SECONDS } from "./job-read-budget.js";
 import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSkillSet, handleSkillsRpc } from "./mcp-skills.js";
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
@@ -74,9 +74,7 @@ import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
-import { findTools, findRelatedSellers, applyFrontDoorTerms, FIND_STOPWORDS } from "./find.js";
-import { applySynonyms } from "./find-synonyms.js";
-import { phraseAliasHits } from "./phrase-aliases.js";
+import { findTools, findRelatedSellers } from "./find.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
@@ -91,7 +89,6 @@ import { capturePostHogDiscovery, capturePostHogToolGone, toolGoneSourceOf } fro
 import { retiredEntryForSlug } from "./retired-tools.js";
 import { rankBy as rankLeaderboard } from "./leaderboard.js";
 import { SKILL_PACKS, PACK_PRICE_RANGE, buildPromptMessages, rankSkillPacks, PROMPT_ARG_MAX_CHARS, PROMPT_ARG_REFUSE_CHARS } from "./skills.js";
-import { withoutAttributions } from "./data-attribution.js";
 import { TYPICAL_PRICE_RANGE } from "./typical-price-range.js";
 import { meteredFromPrice, meteredQuoteSentence, flatTiersLine } from "./metered-lead.js";
 import { leadSentence, SUPPORT_LINE } from "./positioning.js";
@@ -258,15 +255,6 @@ export const keyAsHeader = (v) => (typeof v === "string" || typeof v === "number
 // The global parser's limit: a free tool's input through the connector
 // stays under it unless the tool declares largeInput.
 const MCP_FREE_BODY_MAX_KB = 100;
-// catalog.search reads this much of its query, and this many distinct terms.
-export const SEARCH_QUERY_MAX = 500;
-export const SEARCH_TERMS_MAX = 64;
-/** The query catalog.search reads and its distinct terms, both bounded. */
-export function searchTermsOf(query) {
-  const q = withoutAttributions(String(query ?? "").slice(0, SEARCH_QUERY_MAX));
-  return { q, terms: [...new Set(q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))].slice(0, SEARCH_TERMS_MAX) };
-}
-
 // serverInfo reports the agent402-mcp package version in the deployed build
 // (mcp/package.json, which the image copies) with the server's build as
 // semver build metadata: "0.13.32+build.abc1234", "+build.dev" with no commit.
@@ -660,6 +648,8 @@ export function mcpServerCard({ baseUrl, path = "/mcp", serverName = "agent402",
  *  sits inside a fence under a lead line that says the seller text is data
  *  (src/listing-text.js fencedSellerData); structuredContent is the object. */
 export const sellerDataResult = (raw) => { const obj = withSellerProvidedNote(raw); return mcpJsonResult(obj, `${SELLER_DATA_LEAD}\n${fencedSellerData(obj)}`); };
+/** A search answer, fenced as above when its ad (src/seller-ads.js) quotes the seller who paid for it. */
+const withAdResult = (obj) => (obj.sponsored?.[0]?.sellerProvided ? sellerDataResult(obj) : mcpJsonResult(obj));
 // The connector's CORS set (credential-free; see the note in mountMcp). Also
 // set by the server's error handler on an answer for a connector path that
 // never reached the mount (a body the JSON parser refused, a body too large),
@@ -944,50 +934,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   // as the match count.
   const SEARCH_LIMIT_MAX = 25;
 
-  // Returns { rows, topScore, matched } — topScore feeds the "did this actually
-  // match anything useful" check for the request_tool hint (see search_tools
-  // below), and `matched` is how many tools scored at all, which is the number
-  // the answer was silently withholding.
+  // catalog.search is /api/find's ranking (src/find.js findTools, which bounds
+  // the query it reads) in this tool's own row shape, so every search surface
+  // puts the same tool first. `weak`: no row does the task; `matched` is how
+  // many tools matched at all, the number the rows alone would withhold.
   function searchTools(query, limit = 10, signedIn = false) {
-    // Read as /api/find reads a task (src/find.js): the first SEARCH_QUERY_MAX
-    // characters, each term once, at most SEARCH_TERMS_MAX terms, so the
-    // scoring pass (terms x tools) is bounded whatever the caller sends.
-    const { q, terms: written } = searchTermsOf(query);
-    // A function word or a single letter ("a", "is", "the") is found inside
-    // nearly every slug and description, so it is not scored: the same words
-    // /api/find sets aside (src/find.js FIND_STOPWORDS). A query of nothing
-    // else keeps its words, so it still lists what they match.
-    const content = written.filter((t) => t.length > 1 && !FIND_STOPWORDS.has(t));
-    const terms = content.length ? content : written;
-    applyFrontDoorTerms(terms, q);
-    // The buyer's words the catalog names another way, as /api/find reads
-    // them (src/find-synonyms.js): "readclean" reaches the article extractor.
-    applySynonyms(terms);
-    // The names a tool also answers to, as /api/find and /api/route read
-    // them: a curated alias's words score like a tag, and a phrase alias
-    // (src/phrase-aliases.js) only where the query writes the phrase whole.
-    const phrases = phraseAliasHits(q);
-    const scored = [];
-    for (const { def, free } of tools.values()) {
-      const slug = def.slug.toLowerCase();
-      const tagSet = new Set((def.tags || []).map((tg) => String(tg).toLowerCase()));
-      const aliases = Array.isArray(def.aliases) ? def.aliases.map((a) => String(a).toLowerCase()) : [];
-      for (const a of aliases) for (const w of a.split(/[-\s]+/)) if (w.length > 1 && !FIND_STOPWORDS.has(w)) tagSet.add(w);
-      const phraseWords = phrases?.get(def.slug);
-      if (phraseWords) for (const w of phraseWords) tagSet.add(w);
-      const hay = `${def.name} ${withoutAttributions(def.description)} ${def.category} ${(def.tags || []).join(" ")} ${aliases.join(" ")}`.toLowerCase();
-      let score = 0;
-      for (const term of terms) {
-        if (slug === term) score += 10;
-        if (slug.includes(term)) score += 4;
-        if (tagSet.has(term)) score += 3;
-        if (hay.includes(term)) score += 1;
-      }
-      if (score > 0) scored.push([score, def, free]);
-    }
-    scored.sort((a, b) => b[0] - a[0]);
-    // Clamped at both ends: a negative count would read as "all but the last n".
-    const rows = scored.slice(0, Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), SEARCH_LIMIT_MAX)).map(([, def, free]) => ({
+    const asked = Math.min(Math.max(Math.trunc(Number(limit)) || 10, 1), SEARCH_LIMIT_MAX);
+    const found = findTools(catalog, query, { k: asked, baseUrl, powSlugs: freeSlugs });
+    const weak = found.count === 0 || (found.results[0]?.score ?? 0) < FIND_WEAK_SCORE || found.rarestTermCovered === false;
+    const rows = found.results.map((t) => tools.get(t.slug)).filter(Boolean).map(({ def, free }) => ({
       slug: def.slug,
       price: def.price,
       ...quotedFields(def),
@@ -996,8 +951,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       access: signedIn ? signedInAccess(def, free) : free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
       description: clip200(describedFor(def.description, signedIn)),
       inputSchema: schemaOf(def),
+      ...(weak ? { weak: true } : {}),
     }));
-    return { rows, topScore: scored[0]?.[0] ?? 0, matched: scored.length };
+    return { rows, weak, matched: found.matched ?? rows.length };
   }
 
   // `x402`: the result this text rides on carries an x402 PaymentRequired;
@@ -1075,8 +1031,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   const CALL_PAID = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
   // Ads in catalog.search and catalog.find (src/sponsored-listing.js): only on a mount the
-  // server hands `sponsoredFor`, and only while SPONSORED_LISTINGS is on.
-  const adsOnNow = () => typeof sponsoredFor === "function" && sponsoredListingsEnabled();
+  // server hands `sponsoredFor`, and only while SPONSORED_LISTINGS or SELLER_ADS is on.
+  const adsOnNow = () => typeof sponsoredFor === "function" && anyAdsShown();
   // A flagship reaches the network and can charge: not read-only, open-world.
   const NET = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   // memory.write replaces the value a key held.
@@ -2211,18 +2167,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // surfaces emit in server.js; env-gated no-op without PostHog.
           capturePostHogDiscovery({ surface: "mcp:catalog.search" });
           const q = String(args.query ?? "").trim();
-          const { rows: results, topScore, matched } = searchTools(q, args.limit, Boolean(grant));
+          const { rows: results, weak, matched } = searchTools(q, args.limit, Boolean(grant));
           // Multi-tool workflows that match the same query — surface them so an
           // agent asking "audit a domain" sees the whole security-audit pack
           // (callable in ONE payment via skill-<slug>, or step-by-step via
           // prompts/get) alongside the tools.
           const workflows = rankSkillPacks(q, { k: 2, baseUrl, toolPriceUsd, toolFree: (slug) => freeSlugs.has(slug) });
           // Weak/empty match: nudge toward request_tool instead of a dead
-          // end. No wish recorded here — search_tools is a looser lexical
-          // search than find_tool, not a task-intent signal; the explicit
-          // request_tool call (or find_tool's find-miss capture) is the
-          // actual demand signal.
-          const weak = results.length === 0 || topScore < FIND_WEAK_SCORE;
+          // end. No wish recorded here: a browse of the catalog is not a
+          // task-intent signal; the explicit request_tool call (or find_tool's
+          // find-miss capture) is the actual demand signal.
           // A seller looking itself up (src/seller-lookup.js): a host or payTo
           // address on any answer, a name only on a weak match.
           let seller = null;
@@ -2241,7 +2195,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               ...(seller ? { seller } : {}),
             });
           }
-          return mcpJsonResult({
+          return withAdResult({
             results,
             // THE CEILING HAS TO ANNOUNCE ITSELF, and on this surface most of
             // all: the consumer is an agent, which reads fields and not prose.
@@ -2255,6 +2209,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...partialFields(matched, results.length),
             ...clampFields(args.limit, SEARCH_LIMIT_MAX, "limit"),
             ...(workflows.length ? { workflows, workflowsUsage: "One call: catalog.call { slug: 'skill-' + workflows[i].slug, params: { …promptArgs } } (or POST workflows[i].route) runs every step for the single price in workflows[i].price. To orchestrate the steps yourself instead: prompts/get { name: workflows[i].promptName, arguments: { …promptArgs } } - that bills each underlying tool separately." } : {}),
+            ...(weak ? { weakMatches: true } : {}),
             ...(seller ? { seller, ...(weak ? { hint: sellerHint(seller) } : {}) } : weak ? { hint: WISH_HINT_TEXT } : {}),
             usage: 'catalog.call {"slug": …, "params": …}',
             ...(adFields(q, results.map((r) => r.slug), weak || Boolean(seller), (row, def) => ({
@@ -2307,7 +2262,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...paidAnswerContractField(tools.get(t.slug)?.def, { baseUrl }),
           }));
           // Weak/empty match: this IS a task-intent signal (unlike
-          // search_tools' looser lexical search), so capture it as a
+          // search_tools' browsing), so capture it as a
           // find-miss wish — fire-and-forget, rate-limit exempt, never
           // blocks the response.
           const topScore = r.results[0]?.score ?? 0;
@@ -2343,7 +2298,9 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             try { if (await externalServes(taskStr)) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { routeAcross = null; }
           }
           const routeFields = routeAcross ? { weakMatches: true, hint: ROUTE_ACROSS_HINT, routeAcross } : null;
-          if (routeAcross) for (const row of results) row.weak = true;
+          // A miss marks its rows as /api/find does, so a caller that reads only
+          // the rows does not pay for one.
+          if (weak && !plan) for (const row of results) row.weak = true;
           if (plan) {
             for (const st of plan.steps) {
               if (st.match === "strong") continue;
@@ -2364,7 +2321,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               ...(routeFields || sellerFields || (weak && !relatedSellers ? { hint: WISH_HINT_TEXT } : {})),
             });
           }
-          return mcpJsonResult({
+          return withAdResult({
             task: r.query,
             results,
             // findTools already computes and publishes these on /api/find; this
@@ -2385,6 +2342,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...(plan ? { plan } : {}),
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
+            ...(weak && !plan ? { weakMatches: true } : {}),
             ...(routeFields || sellerFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
             usage: grant ? "Run catalog.call with the chosen {slug, params}. Paid tools are paid from credits." : `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
             ...(adFields(taskStr, results.map((x) => x.slug), weak || Boolean(plan || relatedSellers || seller || routeAcross), (row, def) => ({
@@ -2965,26 +2923,32 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const busy = () => { hold.busy = true; return err(-32000, TASK_READ_BUSY_MESSAGE); };
     // Held before the record is read: its size when a store knows it or reads
     // it without the result, else a provisional hold of the largest record.
-    if (reading) {
+    const sizeOf = async () => {
       const sizes = [await storeSizeOf(tasks, taskId), creditsJobs ? await storeSizeOf(creditsJobs, taskId) : 0];
-      const size = sizes.includes(null) ? null : maxOf(sizes);
-      if (!hold.reserve(size, provisionalBytesOf(tasks, creditsJobs))) return busy();
-    }
+      return sizes.includes(null) ? null : maxOf(sizes);
+    };
     let rec;
     let credits = false;
     try {
-      const loader = async () => {
-        const own = await (metaOnly ? tasks.getMeta(taskId) : tasks.get(taskId));
+      const loader = async (stateOnly) => {
+        const own = await (stateOnly ? tasks.getMeta(taskId) : tasks.get(taskId));
         // A long call paid from credits is a job (src/credits-jobs.js) and a task by the same id.
-        if (!own && creditsJobs) return { rec: await (metaOnly ? creditsJobs.metaOf(taskId) : creditsJobs.taskOf(taskId, creditsJobResult)), credits: true };
+        if (!own && creditsJobs) return { rec: await (stateOnly ? creditsJobs.metaOf(taskId) : creditsJobs.taskOf(taskId, creditsJobResult)), credits: true };
         return { rec: own, credits: false };
       };
-      // Every counted read of this task shares one hold and one read.
-      ({ rec, credits } = await (reading ? hold.load(loader) : loader()));
+      let read = null;
+      if (reading) {
+        const states = typeof tasks.getMeta === "function" && (!creditsJobs || typeof creditsJobs.metaOf === "function");
+        // Every counted read of this task shares one hold and one read.
+        const held = await hold.read({ sizeOf, provisionalBytes: provisionalBytesOf(tasks, creditsJobs), load: () => loader(false), loadState: states ? () => loader(true) : null, recOf: (v) => v.rec });
+        if (held.busy) return busy();
+        read = held.value;
+      } else read = await loader(metaOnly);
+      ({ rec, credits } = read);
     } catch (e) { return e?.loadTimedOut && reading ? busy() : err(TASK_INTERNAL_ERROR, "Internal error reading task state"); }
     if (rec === "expired") return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task has expired");
     if (!rec) return err(TASK_INVALID_PARAMS, "Failed to retrieve task: Task not found");
-    if (reading && !hold.fit(rec.status === "completed" ? jsonBytesOf(rec.result) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
+    if (reading && !hold.fit(rec.status === "completed" ? resultBytesOf(rec) : 0, rec.status === "completed" ? { rec, credits } : undefined)) return busy();
 
     if (body.method === "tasks/get") return okResult(withTaskProgress(detailedTask(rec), rec));
     if (body.method === "tasks/cancel") {

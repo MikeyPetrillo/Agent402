@@ -179,7 +179,7 @@ console.log(out.model, out.voice, out.chars);`)}
   ${dubDef ? `${h3("Translate and speak in one call")}
   ${p(`${routeLink(dubDef)} takes ${code("text")} and a ${code("targetLanguage")} (a BCP-47 tag or an English name), translates the text on the chat gateway and speaks the translation on the speech tier its ${code("tier")} names; the price is the translate tier's price plus the speech tier's price for ${fmtInt(DUB_MAX_CHARS)} characters, read from the catalog. The answer is the audio as raw bytes with the translation, the detected source language and the models that served in the ${code("X-Dub-Translation")} header, or JSON with the audio base64 when the call says ${code("json: 1")}. The ${fmtInt(DUB_MAX_CHARS)}-character cap applies to the source text and to the translation, and the source text is checked against it before any model runs.`)}
   ${dubRows}` : ""}
-`, true)}
+`)}
 
 ${section("voices", `
   ${eyebrow("02 / VOICES AND FORMATS")}
@@ -214,7 +214,7 @@ ${section("fallback", `
   }).join(""))}
   ${p(`<strong style="color:var(--ink);font-weight:700;">One paid call is at most one generation.</strong> A link is skipped only after a failure that could not have been billed: a throttle, a server error, or a connection that never opened. A timeout or an empty answer may already have been generated, so it ends the call with an error instead of a second attempt (not charged on x402). ${SETTLE_FIRST_SENTENCE} The whole walk, backups included, runs inside ${Math.round(TTS_DEADLINE_MS / 1000)} seconds.`)}
   ${p(`A backup can have fewer voices and languages than the primary, so the name you asked for maps to its nearest voice; the price does not change with the link that served you. Read ${code("model")} if your pipeline depends on a particular voice.`)}
-`, true)}
+`)}
 
 ${section("stt", `
   ${eyebrow("04 / AUDIO TO TEXT")}
@@ -235,11 +235,11 @@ curl -X POST ${baseUrl}${sttDef ? sttDef.route.split(" ")[1] : "/api/transcribe"
   -d '${sttInput ? sttInput.replace(/\}$/, ',"diarize":true}') : '{"url":"https://example.com/call.mp3","diarize":true}'}'`)}
   ${pre("the answer", sttExample || "{ model, provider, text, language, duration }")}
   ${p(`On the hosted MCP connector the same tool is ${code("audio.transcribe")}, one of the flagship tools listed on connect; the long tail (${code("transcribe-pro")}, the tts tiers) is reached through ${code("catalog.find")} and ${code("catalog.call")}.`)}
-`, true)}
+`)}
 
 ${section("wire", `
   ${eyebrow("05 / THE OPENAI-SHAPED WIRES")}
-  ${h2("Point an existing SDK at the gateway.")}
+  ${h2("Use your existing SDK.")}
   ${speechWire ? `
   ${p(`${code(`POST ${SPEECH_PATH}`)} speaks the request format of the OpenAI speech endpoint, so an SDK's ${code("audio.speech.create()")} works by changing ${code("base_url")} to ${code(`${baseUrl}/v1`)}. It answers raw audio bytes (${esc(listAnd(Object.keys(SPEECH_FORMATS)))}), not JSON, at ${esc(speechWire.price)} per call for up to ${fmtInt(SPEECH_MAX_CHARS)} characters. The ${OPENAI_SPEECH_VOICES.length} standard voice names map per model, and any model's native voice id is accepted too.`)}
   ${p(`It runs its own chain of ${SPEECH_MODELS.length} speech models, walked on any upstream failure, so the answer may come from any of them: ${esc(listAnd(SPEECH_MODELS.map((m) => m.id.split("/").pop())))}. Pin one with ${code("model")} and the rest stay as fallbacks.`)}

@@ -25,9 +25,11 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { bootServer } from "./lib/boot-server.js";
 import { cbor, createSoftAuthenticator } from "./lib/soft-authenticator.js";
 import { b64u, decodeCbor, verifyAssertion, verifyRegistration } from "../src/webauthn.js";
-import { CHALLENGE_TTL_MS, OPTIONS_PER_MIN, issueChallenge, takeChallenge, _resetOperatorPasskeysForTests } from "../src/operator-passkeys.js";
+import { CHALLENGE_TTL_MS, OPTIONS_PER_MIN, addPasskey, listPasskeys, issueChallenge, takeChallenge, _resetOperatorPasskeysForTests } from "../src/operator-passkeys.js";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 let passed = 0, failed = 0;
 const ok = (c, m) => { if (c) { passed++; console.log(`ok - ${m}`); } else { failed++; console.error(`FAIL - ${m}`); } };
@@ -102,6 +104,23 @@ for (const alg of ["ES256", "EdDSA"]) {
   ok(race.filter(Boolean).length === 1, `of two concurrent uses of one challenge exactly one is taken (${race})`);
 }
 
+// ---- in process: one first passkey ----------------------------------------------------
+// Two token sessions enrolling at once (each container's cache still reads no
+// passkey): the write itself lets one in; a passkey session's enrollment is
+// not held to it.
+{
+  const dir = mkdtempSync(join(tmpdir(), "op-passkeys-first-"));
+  process.env.OPERATOR_PASSKEYS_FILE = join(dir, "passkeys.json");
+  _resetOperatorPasskeysForTests();
+  const cred = (id) => ({ id, alg: -7, jwk: {}, signCount: 0, label: id });
+  const two = await Promise.all([addPasskey(cred("one"), { firstOnly: true }), addPasskey(cred("two"), { firstOnly: true })]);
+  ok(two.filter((r) => r.ok).length === 1 && (await listPasskeys()).length === 1, "of two first enrollments at once exactly one is registered");
+  ok((await addPasskey(cred("three"))).ok && (await listPasskeys()).length === 2, "control: an enrollment from a passkey session adds a second");
+  delete process.env.OPERATOR_PASSKEYS_FILE;
+  _resetOperatorPasskeysForTests();
+  rmSync(dir, { recursive: true, force: true });
+}
+
 // ---- booted ----------------------------------------------------------------------------
 const TOKEN = "operator-passkeys-shared-token-0123456789";
 const env = { FREE_MODE: "true", BASE_URL: ORIGIN, AGENT402_OPERATOR_TOKEN: TOKEN, REDIS_URL: "", TRUST_PROXY_HOPS: "1", LATE_SETTLE_RECONCILE: "off", X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", X402_SYNC_ON_START: "false", MONITOR_SCHEDULER: "off" };
@@ -160,9 +179,21 @@ async function run(srv) {
     ok((await call("POST", "/__operator/login", { body: { token: TOKEN } })).status === 200, "the shared token still signs in at the form: nothing locked it out");
     ok((await call("GET", "/__operator/passkeys.json", { headers: { cookie: alice } })).status === 200 && (await call("GET", "/__operator/stats", { headers: { cookie: alice } })).status === 404, "the scoped person's routes are unchanged after the refusal");
     ok((await call("GET", "/__operator/passkeys.json", { headers: { cookie: owner } })).json?.enrollOpen === true, "the owner actor's session has enrollment open (control)");
+    const stale = (await call("POST", "/__operator/login", { body: { token: TOKEN } })).cookie;
+    const staleOpts = await ownerOpts(stale);
+    ok(Boolean(staleOpts), "the shared token's session has enrollment open while no passkey is registered (control)");
     const oo = await ownerOpts(owner);
     const regOwner = await call("POST", "/__operator/passkeys/register", { headers: { cookie: owner }, body: { label: "owner", credential: X.create(oo, { origin: ORIGIN }) } });
     ok(regOwner.status === 200, `the owner actor enrolls a passkey (control, ${regOwner.status})`);
+    // A token session left from before the passkey, sent with the scoped
+    // person's header token (which opens the enrollment routes): it enrolls nothing.
+    const mixed = { cookie: stale, "x-operator-token": ALICE };
+    ok((await call("GET", "/__operator/passkeys.json", { headers: mixed })).json?.enrollOpen === false, "a stale token session beside a scoped header token reads enrollment as closed");
+    const so = await call("POST", "/__operator/passkeys/options", { headers: mixed, body: {} });
+    ok(so.status === 403 && !so.json?.publicKey, `a stale token session beside a scoped header token is given no enrollment options (${so.status})`);
+    const Z = createSoftAuthenticator({ alg: "ES256" });
+    const sr = await call("POST", "/__operator/passkeys/register", { headers: mixed, body: { label: "stale", credential: Z.create(staleOpts, { origin: ORIGIN }) } });
+    ok(sr.status === 403 && (await call("GET", "/__operator/passkeys.json", { headers: { "x-operator-token": TOKEN } })).json?.passkeys?.length === 1, `options it was given before the passkey register nothing after it (${sr.status})`);
   } finally { await srvS.stop(); }
 }
 

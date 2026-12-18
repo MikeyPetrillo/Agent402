@@ -37,6 +37,7 @@
 //
 // Inside a worker (or any non-main thread) runHtml calls the operation
 // directly, so code shared with the worker never re-enters the pool.
+import { atCeiling, ceilingCutError, assertBeforeCeiling } from "../run-ceiling.js";
 import { Worker, isMainThread } from "node:worker_threads";
 import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { threadEnv } from "./child-env.js";
@@ -134,6 +135,18 @@ function armJob(slot, job, ms, message) {
   }, ms);
 }
 
+// The caller's run reached its ceiling (src/run-ceiling.js): the job ends with
+// it, waiting or running. A running one's thread is stopped, as at its own timeout.
+function cutJob(job) {
+  const i = queue.indexOf(job);
+  if (i >= 0) { queue.splice(i, 1); clearTimeout(job.queueTimer); job.reject(ceilingCutError()); return; }
+  const slot = slots.find((s) => s.job === job);
+  if (!slot) return;
+  settle(slot, job.reject, ceilingCutError());
+  retire(slot);
+  pump();
+}
+
 function assign(slot, job) {
   slot.job = job;
   if (job.large) largeInFlight++;
@@ -165,6 +178,7 @@ export async function runHtml(op, payload, bytes = 0) {
     directOps ||= (await import("./html-worker-ops.js")).runOp;
     return directOps(op, payload);
   }
+  assertBeforeCeiling();
   const who = poolCaller();
   const admitted = admission.admit(queue, who);
   if (admitted.refused) throw unavailable(admitted.refused === "own" ? "HTML workers are busy, with this caller's earlier pages already waiting; send this one once one of them is answered" : "HTML workers are busy, retry shortly");
@@ -173,8 +187,11 @@ export async function runHtml(op, payload, bytes = 0) {
   return new Promise((resolve, reject) => {
     // The caller's place is held until the job is answered, however it ends.
     let held = true;
-    const done = (fn) => (v) => { if (held) { held = false; admission.free(who); } fn(v); };
-    queue.push({ id: nextJobId++, op, payload, large: bytes > LARGE_BYTES, who, resolve: done(resolve), reject: done(reject), timer: null });
+    let uncut = () => {};
+    const done = (fn) => (v) => { uncut(); if (held) { held = false; admission.free(who); } fn(v); };
+    const job = { id: nextJobId++, op, payload, large: bytes > LARGE_BYTES, who, resolve: done(resolve), reject: done(reject), timer: null };
+    queue.push(job);
+    uncut = atCeiling(() => cutJob(job));
     pump();
   });
 }

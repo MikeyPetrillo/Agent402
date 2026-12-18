@@ -29,6 +29,7 @@ import { densifyCitations } from "../report-citations.js";
 function safeUser(req) { try { return req ? upstreamUserId(req) : undefined; } catch { return undefined; } }
 
 import { reportSynthModel, REPORT_SYNTH_MODELS, REPORT_GROUND_MODEL } from "../report-synth-model.js";
+import { relaysStrangersText } from "./provenance.js";
 
 const RERANK_URL = "https://openrouter.ai/api/v1/rerank";
 
@@ -523,3 +524,6 @@ export function makeResearchHandler(tierSlug) {
     catch (e) { try { recordCompositeUsage({ slug: tierSlug, upstreamUsd: 0, ok: false, priceUsd: priceUsdOf(RESEARCH_TIERS[tierSlug]) }); } catch { /* never mask the real error */ } throw e; }
   };
 }
+
+// What others wrote (the titles and passages of the pages read) is marked as data (provenance.js).
+relaysStrangersText(RESEARCH_DEEP_TOOLS);

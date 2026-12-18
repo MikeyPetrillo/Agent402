@@ -33,7 +33,7 @@ t node scripts/test-ci-apt-sources.js
 # Gateway settle-failure breaker (per-payer + global refusal before any upstream call, finish-listener outcomes, source pins - offline)
 t node scripts/test-gateway-settle-breaker.js
 
-# @step 2: Offline suites (13 scripts, one process each)
+# @step 2: Offline suites (14 scripts, one process each)
 # Economy history unit tests (daily upsert idempotency + week-over-week math — offline)
 t node scripts/test-x402-economy.js
 # The live CDP check excuses a kit failure only when the runner's direct read of CDP fails too (offline, stub reads)
@@ -52,6 +52,8 @@ t node scripts/test-page-dates.js
 t node scripts/test-catalog-changes.js
 # Every route's 402 listing keeps its description and sample output against the merge base with main (two offline paid boots; needs the full-depth checkout above)
 t node scripts/test-bazaar-listing-parity.js
+# Protected tools (a private list, PROTECTED_TOOLS_JSON; not checked without it): nothing on it changed in place against the merge base with main (same checkout and install as above)
+t node scripts/test-protected-tools.js
 # A published package whose shipped files changed since the merge base with main has a new version (git diff only, no registry; needs the full-depth checkout above)
 t node scripts/test-package-version-bump.js
 # A large replay answer's reference never reaches the base build as a body: the base build's own middleware reads a store this tree wrote (needs the full-depth checkout above)

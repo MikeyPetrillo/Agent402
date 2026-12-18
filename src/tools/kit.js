@@ -29,11 +29,12 @@ import { load as yamlLoad, dump as yamlDump, JSON_SCHEMA as YAML_JSON_SCHEMA } f
 import { renderMarkdown, MARKDOWN_INLINE_MAX_CHARS } from "./markdown-render.js";
 import { runMarkdown } from "./markdown-pool.js";
 import QRCode from "qrcode";
-import { assertPublicUrl, safeFetch, ssrfDispatcher, isSsrfBlock, UNRESOLVED_OR_PRIVATE, isTransientLookupError, lookupUnavailable, resolveHostAddress } from "./fetch-guard.js";
+import { assertPublicUrl, safeFetch, ssrfDispatcher, isSsrfBlock, UNRESOLVED_OR_PRIVATE, isTransientLookupError, lookupUnavailable, resolveHostAddress, httpUrlOf } from "./fetch-guard.js";
 import { assertRobotsAllow } from "./robots-gate.js";
 import { jsonLeafBytes, jsonStringBytes } from "../json-bytes.js";
 import { markResaleCleared } from "../resale-terms.js";
 import { sitemapBlocks, sitemapTexts, sitemapsDeclared } from "./sitemap-scan.js";
+import { relaysStrangersText } from "./provenance.js";
 
 const REGEX_WORKER_DEFAULT = fileURLToPath(new URL("./regex-worker.js", import.meta.url));
 let REGEX_WORKER = REGEX_WORKER_DEFAULT;
@@ -612,7 +613,8 @@ export function csvAnswerTooLarge(estimate, hint) {
 export function csvDelimiterOf(raw) {
   if (raw === undefined || raw === null || raw === "") return { delimiter: "," };
   if (typeof raw === "string") {
-    const named = CSV_DELIMITER_NAMES[raw.trim().toLowerCase()];
+    const key = raw.trim().toLowerCase();
+    const named = Object.hasOwn(CSV_DELIMITER_NAMES, key) ? CSV_DELIMITER_NAMES[key] : null;
     if (named) return { delimiter: named };
     if (raw.length === 1 && raw !== '"' && raw !== "\n" && raw !== "\r") return { delimiter: raw };
   }
@@ -1139,7 +1141,7 @@ const textTools = [
         lower: () => text.toLowerCase(),
         upper: () => text.toUpperCase(),
       };
-      if (!map[to]) throw bad(`"to" must be one of: ${Object.keys(map).join(", ")}`);
+      if (!Object.hasOwn(map, to)) throw bad(`"to" must be one of: ${Object.keys(map).join(", ")}`);
       return { result: map[to]() };
     },
   },
@@ -1388,7 +1390,9 @@ function parseWhen(value) {
   if (value === undefined || value === null || value === "now") return new Date();
   if (typeof value === "number" || /^\d+$/.test(String(value))) {
     const n = Number(value);
-    return new Date(n < 1e12 ? n * 1000 : n); // seconds vs ms
+    const at = new Date(n < 1e12 ? n * 1000 : n); // seconds vs ms
+    if (Number.isNaN(at.getTime())) throw bad(`Cannot read ${String(value).slice(0, 40)} as an epoch time: send seconds or milliseconds between the years -271821 and 275760`);
+    return at;
   }
   const d = new Date(String(value));
   if (Number.isNaN(d.getTime())) throw bad(`Cannot parse date/time: ${value}`);
@@ -1469,6 +1473,7 @@ const timeTools = [
       },
       output: { example: { utc: "2026-06-11T10:00:00.000Z", epochSeconds: 1781172000, epochMillis: 1781172000000, timezone: "Asia/Tokyo", local: "2026-06-11, 19:00:00 GMT+9", localIso: "2026-06-11T19:00:00+09:00", utcOffset: "+09:00" } },
     },
+    validateInput: (input) => { parseWhen(input.value); },
     handler: (input) => {
       const d = parseWhen(input.value);
       const out = { utc: d.toISOString(), epochSeconds: Math.floor(d.getTime() / 1000), epochMillis: d.getTime() };
@@ -1611,6 +1616,7 @@ const timeTools = [
       },
       output: { example: { millis: 13948800000, days: 161.4, human: "161d 10h" } },
     },
+    validateInput: (input) => { parseWhen(input.from); parseWhen(input.to); },
     handler: (input) => {
       const from = parseWhen(need(input, "from", "any"));
       const to = parseWhen(input.to);
@@ -1710,6 +1716,18 @@ function compareSemver(a, b) {
 let mxLookup = resolveMx;
 /** Test seam: `fn(domain)` answers the MX rows; no argument restores DNS. */
 export function _setMxLookupForTest(fn) { mxLookup = typeof fn === "function" ? fn : resolveMx; }
+/** The input checks of ip-info, run before payment and before any source is read. */
+function readIpInfoInput(input) {
+  const ip = need(input, "ip").trim();
+  const version = isIP(ip);
+  if (!version) throw bad("Not a valid IP address");
+  return { ip, version };
+}
+/** The input checks of email-validate, run before payment and before any source is read. */
+function readEmailValidateInput(input) {
+  const email = need(input, "email").trim();
+  return { email };
+}
 
 const validationTools = [
   {
@@ -1732,8 +1750,9 @@ const validationTools = [
       // documented example must show a domain that does receive mail.
       output: { example: { email: "someone@gmail.com", syntaxValid: true, domain: "gmail.com", mxRecords: ["gmail-smtp-in.l.google.com", "alt1.gmail-smtp-in.l.google.com"], deliverableDomain: true, mailboxProvider: { id: "google", name: "Google Workspace / Gmail", type: "hosted" } } },
     },
+    validateInput: readEmailValidateInput,
     handler: async (input) => {
-      const email = need(input, "email").trim();
+      const { email } = readEmailValidateInput(input);
       const syntaxValid = email.length <= 254 && /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]{2,}$/.test(email);
       const domain = syntaxValid ? email.split("@")[1].toLowerCase() : null;
       let mxRecords = [];
@@ -1812,10 +1831,9 @@ const validationTools = [
       },
       output: { example: { ip: "8.8.8.8", version: 4, scope: "public", ptr: ["dns.google"] } },
     },
+    validateInput: readIpInfoInput,
     handler: async (input) => {
-      const ip = need(input, "ip").trim();
-      const version = isIP(ip);
-      if (!version) throw bad("Not a valid IP address");
+      const { ip, version } = readIpInfoInput(input);
       let scope = "public";
       if (version === 4) {
         const [a, b] = ip.split(".").map(Number);
@@ -2273,6 +2291,36 @@ async function rdapAuthoritativeBase(tld) {
   }
   return rdapBootstrap.map?.get(tld) ?? null;
 }
+/** The input checks of whois, run before payment and before any source is read. */
+function readWhoisInput(input) {
+  // Be permissive about what callers send. Agents routinely pass `url`,
+  // `hostname`, `host`, or even a full URL string in `domain`. Accept all
+  // of those and extract the registrable hostname rather than 400'ing.
+  let raw = input.domain ?? input.url ?? input.hostname ?? input.host ?? "";
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw bad('Missing "domain". Send {"domain":"example.com"} or pass a URL - alternate fields url/hostname/host are also accepted.');
+  }
+  raw = raw.trim();
+  // Strip a URL down to its hostname so http://example.com/foo works.
+  if (/^[a-z]+:\/\//i.test(raw)) {
+    try { raw = new URL(raw).hostname; } catch { /* fall through */ }
+  }
+  const domain = raw.toLowerCase().replace(/\.$/, "");
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw bad(`Invalid domain "${raw}". Expected a hostname like example.com`);
+  return { domain };
+}
+/** The input checks of tls-cert, run before payment and before any source is read. */
+function readTlsCertInput(input) {
+  const host = need(input, "host").trim().toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(host)) throw bad("Invalid hostname");
+  if (!isIP(host)) assertQueryableName(host);
+  return { host };
+}
+/** The input checks of fetch-json, run before payment and before any source is read. */
+function readFetchJsonInput(input) {
+  const url = String(need(input, "url"));
+  return { url };
+}
 
 const networkTools = [
   {
@@ -2298,6 +2346,7 @@ const networkTools = [
       },
       output: { example: { up: true, status: 200, latencyMs: 87, finalUrl: "https://agent402.tools/", headers: { "content-type": "text/html; charset=utf-8" } } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (input) => {
       const url = await assertPublicUrl(need(input, "url"));
       const method = String(input.method || "GET").toUpperCase() === "HEAD" ? "HEAD" : "GET";
@@ -2351,8 +2400,9 @@ const networkTools = [
       },
       output: { example: { url: "https://agent402.tools/health", finalUrl: "https://agent402.tools/health", contentType: "application/json; charset=utf-8", bytes: 54, json: { ok: true, meta: { build: "9c963ab" } }, untrustedContent: true } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); readFetchJsonInput(i); },
     handler: async (input) => {
-      const url = String(need(input, "url"));
+      const { url } = readFetchJsonInput(input);
       await assertRobotsAllow(url);
       const r = await safeFetch(url, { maxBytes: 2 * 1024 * 1024, headers: { Accept: "application/json, */*;q=0.5" } });
       const text = r.html || "";
@@ -2380,9 +2430,9 @@ const networkTools = [
       },
       output: { example: { host: "example.com", issuer: "DigiCert", validTo: "2027-01-01T00:00:00.000Z", daysRemaining: 204, altNames: ["example.com"] } },
     },
+    validateInput: readTlsCertInput,
     handler: async (input) => {
-      const host = need(input, "host").trim().toLowerCase();
-      if (!/^[a-z0-9.-]+$/.test(host)) throw bad("Invalid hostname");
+      const { host } = readTlsCertInput(input);
       // Resolve once, validate the IP is public, then connect to THAT pinned IP
       // with SNI = host. Connecting by IP (not hostname) means DNS rebinding
       // cannot point the socket at an internal address after the check passes.
@@ -2465,21 +2515,9 @@ const networkTools = [
       },
       output: { example: { domain: "example.com", registered: true, ageDays: 11424, daysToExpiry: 263, dnssec: true, transferLocked: true, registrar: null, created: null, updated: null, expires: null, status: null, nameservers: null, source: "RDAP", checkedAt: "2026-11-23T12:00:00.000Z", note: WHOIS_NOTE } },
     },
+    validateInput: readWhoisInput,
     handler: async (input) => {
-      // Be permissive about what callers send. Agents routinely pass `url`,
-      // `hostname`, `host`, or even a full URL string in `domain`. Accept all
-      // of those and extract the registrable hostname rather than 400'ing.
-      let raw = input.domain ?? input.url ?? input.hostname ?? input.host ?? "";
-      if (typeof raw !== "string" || !raw.trim()) {
-        throw bad('Missing "domain". Send {"domain":"example.com"} or pass a URL - alternate fields url/hostname/host are also accepted.');
-      }
-      raw = raw.trim();
-      // Strip a URL down to its hostname so http://example.com/foo works.
-      if (/^[a-z]+:\/\//i.test(raw)) {
-        try { raw = new URL(raw).hostname; } catch { /* fall through */ }
-      }
-      const domain = raw.toLowerCase().replace(/\.$/, "");
-      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw bad(`Invalid domain "${raw}". Expected a hostname like example.com`);
+      const { domain } = readWhoisInput(input);
       // Ask the TLD's authoritative registry RDAP first (IANA bootstrap), then
       // fall back to the rdap.org redirector — two genuinely different paths.
       // A same-endpoint immediate retry (the old behavior) is useless against
@@ -2577,6 +2615,7 @@ const networkTools = [
       },
       output: { example: { allowed: true, matchedRule: "Allow: /", userAgent: "MyAgent", path: "/api/pricing", sitemaps: ["https://agent402.tools/sitemap.xml", "https://agent402.tools/sitemapindex.xml"] } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (input) => {
       const target = await assertPublicUrl(need(input, "url"));
       const ua = typeof input.userAgent === "string" && input.userAgent ? input.userAgent : "*";
@@ -2613,6 +2652,7 @@ const networkTools = [
       },
       output: { example: { type: "urlset", count: 42, urls: [{ loc: "https://agent402.tools/", lastmod: "2026-06-01" }] } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (input) => {
       const { html: xml } = await safeFetch(need(input, "url"), { maxBytes: 5 * 1024 * 1024 });
       const isIndex = /<sitemapindex/i.test(xml);
@@ -2676,3 +2716,6 @@ export const KIT = [...encodingTools, ...dataTools, ...textTools, ...timeTools, 
 
 // Resale clearance (src/resale-terms.js): cleared for resale through a third party.
 markResaleCleared(KIT, ["ip-info", "tls-cert"], "DNS and TLS protocol answers");
+
+// What others wrote (header values, robots rules and sitemap entries) is marked as data (provenance.js).
+relaysStrangersText(KIT, { only: ["http-check", "robots-check", "sitemap"] });

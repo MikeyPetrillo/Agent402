@@ -5,9 +5,11 @@
 // Two other rails carry much shorter lives that nothing read before the run:
 //
 //   - SOLANA: a transaction lands only while its recent blockhash is valid,
-//     about 60 to 90 s after the block that issued it, and the blockhash a
-//     client reads is already older than its request. Counted from the
-//     request's arrival, SVM_BLOCKHASH_LIFE_SECONDS is what is left.
+//     150 blocks after the one that issued it. What is left is read from the
+//     chain (src/svm-blockhash-life.js: the blockhash's place in the cluster's
+//     own list and the slot time of the day, about 32 s in all in 2026-12);
+//     when that reading is not in hand, SVM_BLOCKHASH_LIFE_SECONDS is counted
+//     from the request's arrival.
 //   - ALGORAND: a transaction is valid up to its lastValid round (algokit's
 //     default window is about 28 s), read against the chain's current round
 //     (src/avm-validity.js currentRoundEstimate).
@@ -29,34 +31,60 @@
 //   2. A route whose run is FIXED cannot shorten itself to the window: on
 //      Solana its measured run (railRunSecondsFor, EVM_RUN_SECONDS: the
 //      reports, media, the large crawl, the premium image tier), on Algorand
-//      the figure its guard always used (requiredSecondsFor, src/avm-validity.js;
-//      20 s for a route it does not name, under algokit's default window). When the payment's
-//      remaining life is shorter than that run plus the settle allowance, the
+//      the figure requiredSecondsFor names (src/avm-validity.js). When the
+//      payment's remaining life is shorter than that run plus the settle
+//      allowance, the
 //      call is answered the route's own 402 (every accept it offers, exact
 //      first, error PAYMENT_EXPIRES_BEFORE_RUN, and a body naming both
 //      figures), before any work: nothing runs, nothing is charged, and no
 //      breaker or guard counts it against the buyer (it is marked as a request
 //      answered with a request for another payment, the mark the settle
-//      breaker and the verify hint already skip).
+//      breaker and the verify hint already skip). One figure is taken without
+//      the allowance: Algorand's default, 20 s for a route requiredSecondsFor
+//      does not name. Such a run ends by the window, and 26 s would leave
+//      algokit's default window (about 28 s) two seconds to spare.
 //
 // A NARROW RULE. It reads only a Solana or Algorand x402 payment. Every other
 // request (an EVM payment, a Tempo, card or credits call, a free call, an
-// unreadable payload) is answered exactly as before; an Algorand payment is
-// held to the thresholds its guard always used (requiredSecondsFor), and only
-// its refusal's shape changes, from a 422 to the route's own 402. Fail-open: a
+// unreadable payload) is answered exactly as before. An Algorand payment is
+// held to requiredSecondsFor's figure, plus the settle allowance on a route
+// whose figure is over the 20 s default; a short one is answered the route's
+// own 402, not the 422 its first guard gave. Fail-open: a
 // payload this cannot read, or an Algorand round it cannot learn, passes to
 // the facilitator as before.
+//
+// ONLY WHILE THE MONEY IS STILL TO BE TAKEN. A payment already settled, or one
+// its run settles before its first paid upstream call, is bounded by neither
+// rule: the refusal is skipped for a settled one, and the presented window is
+// read as absent for both (paymentExpiryBinds, src/settle-first.js).
+//
+// ROUTES WITH A BUDGET BUT NO FIXED RUN (tts 45 s, dub 60 s, site-crawl 40 s:
+// SLOW_TOOL_SECONDS) are not held to that budget on Solana: it is a ceiling,
+// their ordinary run is a few seconds, and a 45 s life could never cover it,
+// so the rule would refuse every Solana buyer of them. They end by the window:
+// each reads the run's ceiling (src/run-window-ceiling.js) for its own budget and
+// its upstream calls, and a site crawl answers with the pages read by then.
 import { paymentHeaderOf } from "./payer.js";
 import { decodePaymentHeader } from "./payment-header.js";
-import { presentRunWindow, evmRunSecondsFor } from "./evm-validity.js";
+import { presentRunWindow, presentPaymentEnd, evmRunSecondsFor } from "./evm-validity.js";
+import { paymentExpiryBinds } from "./settle-first.js";
+import { svmPaymentExpiresAt } from "./svm-blockhash-life.js";
 import { lastValidFromPayload, currentRoundEstimate, requiredSecondsFor as avmRequiredSecondsFor, DEFAULT_REQUIRED_SECONDS as AVM_DEFAULT_REQUIRED_SECONDS, AVG_ROUND_SECONDS } from "./avm-validity.js";
 
-/** Seconds a Solana payment's transaction can still land, counted from the
- *  request's arrival: a blockhash lasts 150 blocks (about 60 s), and the one a
- *  client signs with is already some seconds old when it reads it. */
+/** Seconds a Solana payment's transaction is taken to have left at the
+ *  request's arrival when the chain was not read: 150 blocks of 0.4 s less the
+ *  age of the blockhash a client signs with. Longer than the chain allows
+ *  while slots are faster than that, so it only stands in for a reading. */
 export const SVM_BLOCKHASH_LIFE_SECONDS = 45;
 /** Seconds kept after a run for the settlement to reach the chain. */
 export const RAIL_SETTLE_ALLOWANCE_SECONDS = 6;
+/** The same where the chain said what a Solana payment has left: the figure is
+ *  the payment's own, so it needs no room for a guess, only the settlement (the
+ *  run's ceiling keeps SETTLE_MARGIN_SECONDS on top, src/run-window-ceiling.js). */
+export const SVM_READ_SETTLE_ALLOWANCE_SECONDS = 2;
+/** A read life never leaves a run less than this: a quick call on a payment
+ *  with a few seconds left may still land, so it runs as it did. */
+export const SVM_READ_MIN_WINDOW_SECONDS = 9;
 /** The error code of the route's own 402 this rule answers. */
 export const PAYMENT_EXPIRES_BEFORE_RUN = "payment_expires_before_run";
 
@@ -79,9 +107,9 @@ function railOf(payload) {
 /**
  * The payment's own expiry and what the route needs, or null when the request
  * carries no Solana or Algorand payment this can read.
- * { rail, expiresAtMs, remainingSeconds, requiredSeconds }
+ * { rail, expiresAtMs, remainingSeconds, requiredSeconds } (Solana: `read`, whether the chain gave it)
  */
-export async function railPaymentLife(req, slug, { nowMs = Date.now(), roundNow = currentRoundEstimate } = {}) {
+export async function railPaymentLife(req, slug, { nowMs = Date.now(), roundNow = currentRoundEstimate, svmExpiresAt = svmPaymentExpiresAt } = {}) {
   const header = paymentHeaderOf(req);
   if (!header) return null;
   let payload;
@@ -91,9 +119,11 @@ export async function railPaymentLife(req, slug, { nowMs = Date.now(), roundNow 
   if (rail === "svm") {
     const arrived = Number(req?.__a402ArrivedAt);
     const from = Number.isFinite(arrived) && arrived > 0 && arrived <= nowMs ? arrived : nowMs;
-    const expiresAtMs = from + SVM_BLOCKHASH_LIFE_SECONDS * 1000;
+    let read = null;
+    try { read = svmExpiresAt(payload); } catch { read = null; }
+    const expiresAtMs = Number.isFinite(read) ? read : from + SVM_BLOCKHASH_LIFE_SECONDS * 1000;
     const run = railRunSecondsFor(slug);
-    return { rail, expiresAtMs, remainingSeconds: (expiresAtMs - nowMs) / 1000, requiredSeconds: run > 0 ? run + RAIL_SETTLE_ALLOWANCE_SECONDS : 0 };
+    return { rail, read: Number.isFinite(read), expiresAtMs, remainingSeconds: (expiresAtMs - nowMs) / 1000, requiredSeconds: run > 0 ? run + RAIL_SETTLE_ALLOWANCE_SECONDS : 0 };
   }
   const lastValid = lastValidFromPayload(payload);
   if (lastValid == null) return null;
@@ -136,12 +166,19 @@ export function railValidityBody(slug, life) {
  * Presents the payment's window, then throws the refusal when the route's
  * fixed run cannot fit; a 422 with the same words when no 402 can be built.
  */
-export function createRailValidityGuard({ answer, refusal, mark, lifeOf = railPaymentLife, log = console.warn } = {}) {
+export function createRailValidityGuard({ answer, refusal, mark, lifeOf = railPaymentLife, log = console.warn, now = Date.now } = {}) {
   return async function assertRailValidityCovers(req, slug) {
+    // Money already taken (the free retry of a payment settled before a run
+    // that failed): its expiry says nothing about this run.
+    if (!paymentExpiryBinds(req)) return;
     let life = null;
     try { life = await lifeOf(req, slug); } catch { life = null; }
     if (!life) return;
-    presentRunWindow(req, life.expiresAtMs - RAIL_SETTLE_ALLOWANCE_SECONDS * 1000);
+    // The minimum is for the run alone: what may be paid a seller ends with the payment.
+    if (life.read) presentPaymentEnd(req, life.expiresAtMs - SVM_READ_SETTLE_ALLOWANCE_SECONDS * 1000);
+    presentRunWindow(req, life.read
+      ? Math.max(life.expiresAtMs - SVM_READ_SETTLE_ALLOWANCE_SECONDS * 1000, now() + SVM_READ_MIN_WINDOW_SECONDS * 1000)
+      : life.expiresAtMs - RAIL_SETTLE_ALLOWANCE_SECONDS * 1000);
     if (!(life.requiredSeconds > 0) || life.remainingSeconds >= life.requiredSeconds) return;
     const body = railValidityBody(slug, life);
     log(`[rail-validity] ${life.rail} payment for ${slug} answered 402 before the run: ${body.paymentRemainingSeconds} s of validity left, ${life.requiredSeconds} s needed`);

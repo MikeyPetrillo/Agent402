@@ -67,6 +67,11 @@ Loaded when a sign-in, signed-agent, payer or PostHog file is read.
   a new field goes in the allowlist and the privacy page in the same change. Bounded: one 256-entry
   queue, `POSTHOG_AI_SAMPLE` / `POSTHOG_EXCEPTION_SAMPLE` (default 1), `POSTHOG_AI_HOURLY_MAX` (3000),
   `POSTHOG_EXCEPTION_HOURLY_MAX` (120), one exception per fingerprint per 10 minutes.
+- **Quotes to declared checkers:** `paywall_402` carries `checker` (true or false), read from the User-Agent by
+  `isCheckerUa` (`src/traffic-classifier.js`): an uptime, liveness or trust checker that names itself. The header is
+  never passed on or kept, and the label changes no answer, limit or price. Checkers flush in buckets of their own (ten
+  named slugs and one `_other` per attempt), so they take no named row from other callers' slugs
+  (`scripts/test-posthog-funnel.js`, `scripts/test-traffic-classifier.js`).
 - **PostHog release id:** every event carries `$release_id`, the build's short commit (the one `/health`
   reports), set as `POSTHOG_RELEASE_ID` before the client is built (`posthogReleaseId`, `src/posthog.js`;
   a value set on the host wins). posthog-node stamps it; it names a public build, no person or payer.

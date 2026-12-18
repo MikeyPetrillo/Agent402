@@ -24,6 +24,7 @@ ok(d.def === B && d.selection.method === "judged" && d.selection.overrode === "p
 d = decide([A, B], { choice: "html-to-json", confidence: 0.7 });
 ok(d.def === A && d.selection.method === "lexical" && d.selection.judged.choice === "html-to-json", "a low-confidence pick is recorded, not acted on");
 ok(decide([A, B], { choice: NONE, confidence: 0.95 }).action === "refuse", "a confident none-of-these refuses");
+ok(decide([A, B], { choice: NONE, confidence: 0.94 }).action === "run", "0.94 is under the refuse band measured on the pinned Jev version");
 ok(decide([A, B], { choice: NONE, confidence: 0.86 }).action === "run", "a none-of-these under the refuse band still runs find's top");
 ok(decide([A, B], { choice: "pdf-extract-pages", confidence: 0.9 }).selection.overrode === undefined, "confirming find's top records no override");
 ok(criteriaFor([A])[NONE], "the no-match option is always offered");

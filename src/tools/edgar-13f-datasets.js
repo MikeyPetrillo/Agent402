@@ -287,9 +287,15 @@ function takeDataSetId(raw) {
   return s;
 }
 
-export async function dataSetsIndex({ limit } = {}) {
+/** The input checks of edgar-13f-datasets: the rows to answer. */
+export function readDataSetsIndexInput({ limit } = {}) {
   const lim = limit == null || limit === "" ? 60 : Number(limit);
   if (!Number.isInteger(lim) || lim < 1 || lim > 200) throw bad('"limit" must be an integer from 1 to 200');
+  return lim;
+}
+
+export async function dataSetsIndex(input = {}) {
+  const lim = readDataSetsIndexInput(input);
   const rows = await listDataSets();
   // The listing's read time, kept or fresh, is the answer's (src/read-time.js).
   noteSourceRead(indexCache.at);
@@ -305,10 +311,13 @@ export async function dataSetsIndex({ limit } = {}) {
   };
 }
 
-export async function dataSetHead({ dataSet, table, rows } = {}, { fetchImpl = fetch } = {}) {
-  const id = takeDataSetId(dataSet);
-  const tableName = takeTable(table);
-  const maxRows = takeRows(rows);
+/** The input checks of edgar-13f-dataset-head. */
+export function readDataSetHeadInput({ dataSet, table, rows } = {}) {
+  return { id: takeDataSetId(dataSet), tableName: takeTable(table), maxRows: takeRows(rows) };
+}
+
+export async function dataSetHead(input = {}, { fetchImpl = fetch } = {}) {
+  const { id, tableName, maxRows } = readDataSetHeadInput(input);
   const index = await listDataSets();
   const set = id === "latest" ? index[0] : index.find((r) => r.id === id);
   if (!set) throw bad(`No Form 13F data set "${id}" on the SEC's listing - ids run ${index[index.length - 1]?.id} to ${index[0]?.id} (see edgar-13f-datasets)`, 404);

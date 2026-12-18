@@ -34,6 +34,7 @@
 // the HTML worker (src/tools/html-parse-ops.js pageContentFromHtml); robots.txt
 // parsing is kit.js's parseRobots/robotsAllowsForToken. Covered by scripts/test-crawl-kit.js.
 
+import { ceilingLeftMs } from "../run-ceiling.js";
 import { gunzipSync, constants as zlib } from "node:zlib";
 import { isIP } from "node:net";
 import { runHtml } from "./html-pool.js";
@@ -214,9 +215,12 @@ function isPrivateLiteral(hostname) {
 // ---------------------------------------------------------------------------
 // Budgeted fetch (manual redirects, every hop re-guarded)
 // ---------------------------------------------------------------------------
+const CEILING_WRAP_UP_MS = 1_000;
 class Budget {
   constructor({ totalMs, fetchMs, totalBytes, maxFetches = Infinity }) {
-    this.deadline = Date.now() + totalMs;
+    // Inside the run's ceiling, when it has one (src/run-ceiling.js), with time
+    // left to read the last page and answer with what was read.
+    this.deadline = Date.now() + Math.min(totalMs, Math.max(0, ceilingLeftMs() - CEILING_WRAP_UP_MS));
     this.fetchMs = fetchMs;
     this.bytesLeft = totalBytes;
     this.fetchesLeft = maxFetches;
@@ -434,11 +438,8 @@ export function extractLinks(html, baseUrl, cap = 2000) {
 export async function pageContent(html, url, format) {
   return runHtml("pageContent", { html, url, format }, Buffer.byteLength(String(html ?? "")));
 }
-
-// ---------------------------------------------------------------------------
-// site-map
-// ---------------------------------------------------------------------------
-async function siteMapHandler(input) {
+/** The input checks of site-map, run before payment and before any source is read. */
+function readSiteMapInput(input) {
   const startUrl = takeStartUrl(input.url);
   const limit = takeInt(input, "limit", { min: 1, max: MAP_MAX_LIMIT, def: MAP_DEFAULT_LIMIT });
   const includeSubdomains = takeBool(input, "includeSubdomains", false);
@@ -451,6 +452,14 @@ async function siteMapHandler(input) {
   const start = new URL(startUrl);
   if (isPrivateLiteral(start.hostname)) throw bad("URL resolves to a private address");
   const hostPolicy = (h) => hostAllowed(h, start.hostname, includeSubdomains);
+  return { startUrl, limit, includeSubdomains, search, hostPolicy };
+}
+
+// ---------------------------------------------------------------------------
+// site-map
+// ---------------------------------------------------------------------------
+async function siteMapHandler(input) {
+  const { startUrl, limit, includeSubdomains, search, hostPolicy } = readSiteMapInput(input);
   // The start page is read with this kit's own string, so its token decides.
   await assertRobotsAllow(startUrl, { token: ROBOTS_UA_PRODUCT });
   const budget = new Budget({ totalMs: CONFIG.MAP_TOTAL_MS, fetchMs: CONFIG.MAP_FETCH_MS, totalBytes: CONFIG.MAP_TOTAL_BYTES, maxFetches: CONFIG.MAP_MAX_FETCHES });
@@ -610,7 +619,8 @@ async function* sitemapPages({ origin, robotsText, budget, hostPolicy, allowed, 
 const CURSOR_SETTINGS = ["limit", "maxDepth", "sameHost", "sitemapFirst", "includePatterns", "excludePatterns", "format", "maxCharsPerPage"];
 const isSent = (v) => v !== undefined && v !== null && v !== "";
 
-async function siteCrawlRun(sent) {
+/** The input checks of site-crawl: the settings of the crawl it starts or resumes. */
+function readSiteCrawlInput(sent) {
   const startUrl = takeStartUrl(sent.url);
   let resumed = null;
   if (isSent(sent.cursor)) {
@@ -630,6 +640,10 @@ async function siteCrawlRun(sent) {
   const maxChars = takeInt(input, "maxCharsPerPage", { min: 200, max: CRAWL_MAX_CHARS, def: CRAWL_DEFAULT_CHARS });
   const start = new URL(startUrl);
   if (isPrivateLiteral(start.hostname)) throw bad("URL resolves to a private address");
+  return { startUrl, resumed, input, limit, maxDepth, sameHost, sitemapFirst, includePatterns, excludePatterns, format, maxChars, start };
+}
+async function siteCrawlRun(sent) {
+  const { startUrl, resumed, input, limit, maxDepth, sameHost, sitemapFirst, includePatterns, excludePatterns, format, maxChars, start } = readSiteCrawlInput(sent);
   // sameHost:false widens to SUBDOMAINS of the start site only, never the open web.
   const hostPolicy = (h) => hostAllowed(h, start.hostname, !sameHost);
   const budget = new Budget({ totalMs: CONFIG.CRAWL_TOTAL_MS, fetchMs: CONFIG.CRAWL_FETCH_MS, totalBytes: CONFIG.CRAWL_TOTAL_BYTES });
@@ -854,6 +868,7 @@ export const CRAWL_TOOLS = [
         },
       },
     },
+    validateInput: readSiteMapInput,
     handler: siteMapHandler,
   },
   {
@@ -917,6 +932,7 @@ export const CRAWL_TOOLS = [
         },
       },
     },
+    validateInput: readSiteCrawlInput,
     handler: siteCrawlHandler,
   },
 ];

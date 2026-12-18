@@ -18,7 +18,10 @@
 //  - a listing of a RETIRED route (src/retired-tools.js: the route answers
 //    410) or of a tool route we published once and no longer list (a switch
 //    turned off: scripts/published-slugs.json names it, /api/pricing does not)
-//    is removed (the index's soft delete, POST /services/bulk-delete). A path
+//    is removed (the index's soft delete, POST /services/bulk-delete: its
+//    server reads the listings' own ids as `service_ids` and refuses a body
+//    without it, while its documentation names the same list `ids`, so both
+//    are sent). A path
 //    outside the tool routes (/mcp, a /v1 route that is not retired, any page)
 //    is never removed, only named. A listing of a live route that outside
 //    directories do not list (scripts/outside-listings.json, generated from
@@ -419,7 +422,8 @@ async function main() {
           const out = await getJson(`${api}/services/bulk-delete`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ids, domain, verification_token: token }),
+            // `service_ids` is the name the live server reads (2026-12-17), `ids` the documented one.
+            body: JSON.stringify({ service_ids: ids, ids, domain, verification_token: token }),
           });
           const skipped = new Set(Array.isArray(out?.skipped) ? out.skipped : []);
           for (const id of ids) { if (skipped.has(id)) { failed++; console.error(`  SKIPPED ${plain(id)}: the index did not remove it (${plain(JSON.stringify(out?.reasons?.[id] ?? out?.reasons ?? ""))})`); } else asked.push(id); }

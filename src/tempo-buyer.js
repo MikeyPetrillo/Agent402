@@ -39,7 +39,7 @@ import { withDistrust } from "./tls-distrust.js";
 // Used only while a suite has turned the address guard off
 // (__setBuyerAddressGuardForTest in x402-buyer.js); still refuses a distrusted chain.
 const unguardedDispatcher = fetchAgent({ connect: withDistrust() });
-import { readBytesCapped, readTextCapped, decodeUtf8 } from "./capped-body.js";
+import { readBytesCapped, readTextCapped, decodeUtf8, readJsonCapped, rpcAnswerCap } from "./capped-body.js";
 import { markNotSellerBody } from "./response-observation.js";
 import { noteHostRequest } from "./seller-load.js"; // the request log /crawler describes
 import { noteFundingReading } from "./funding-runway.js";
@@ -166,7 +166,7 @@ async function rpc(method, params, { timeoutMs = 15000 } = {}) {
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  const j = await res.json();
+  const j = await readJsonCapped(res, rpcAnswerCap(method));
   if (j.error) throw new Error(`tempo rpc ${method}: ${j.error.message || JSON.stringify(j.error)}`);
   return j.result;
 }
@@ -639,7 +639,7 @@ export async function payTempo(url, {
     if (paid.status >= 400) throw bad(receiptHdr ? `Seller failed after payment (HTTP ${paid.status})` : `Seller failed after the payment was sent (HTTP ${paid.status}); it may have been charged`, 502);
     let reference = null;
     if (receiptHdr) {
-      try { const { Receipt } = await import("mppx"); reference = Receipt.deserialize(receiptHdr)?.reference || null; } catch { /* best-effort */ }
+      try { const { readReceipt } = await import("./mpp-credential.js"); reference = readReceipt(receiptHdr)?.reference || null; } catch { /* best-effort */ }
     }
     // A settled delivery (a receipt with a reference) clears the memo, the
     // payX402 rule: a bare 200 proves the route answers, not that it takes

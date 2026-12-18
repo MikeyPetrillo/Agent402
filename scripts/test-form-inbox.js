@@ -29,7 +29,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { serverSource } from "./lib/server-source.js";
 import { mkdtempSync, readdirSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, createPrivateKey, createPublicKey } from "node:crypto";
 import { join } from "node:path";
 import { oursMs } from "./lib/ours-clock.js";
 
@@ -272,12 +272,15 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
       ["12 seed words in four fields, a name and a message between", { a: words.slice(0, 3).join(" "), name: "Jane Roe", b: words.slice(3, 6).join(" "), note: "hello there, see you", c: words.slice(6, 9).join(" "), d: words.slice(9).join(" ") }],
       ["a hex key in two halves, a name between", { k1: k.slice(0, 32), holder: "Jane", k2: k.slice(32) }],
       ["a hex key in four quarters with 0x, a message between", { k1: "0x" + k.slice(0, 16), note: "thanks!", k2: k.slice(16, 32), k3: k.slice(32, 48), k4: k.slice(48) }],
+      // Fixed keys whose digits hold a number that passes the card check (one key in some 600).
+      ["a hex key whose first half holds a card-shaped run, a name between", { k1: "b51188706371185a9d50db66e37899b1", holder: "Jane", k2: "000afeb58f6524e508e676acc60eda45" }],
+      ["a hex key in quarters, one of them mostly a card-shaped run", { k1: "0x233049f81ef929e1", note: "thanks!", k2: "2965429555511e7a", k3: "d0542a7e99d8a989", k4: "48a9397581f3779f" }],
       ["a base58 key in two halves, a message between", { left: s58.slice(0, 40), note: "see attached please", right: s58.slice(40) }],
       ["an SSN 3-2-4 in three fields, a name between", { a: "123", holder: "Jane", b: "45", c: "6789" }],
     ];
     const betweenParts = [
       ["recovery_phrase", words.map((_, i) => `word${i + 1}`)], ["recovery_phrase", ["part1", "part2"]], ["recovery_phrase", ["a", "b", "c", "d"]],
-      ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["left", "right"]], ["ssn", ["a", "b", "c"]],
+      ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["k1", "k2"]], ["private_key", ["k1", "k2", "k3", "k4"]], ["private_key", ["left", "right"]], ["ssn", ["a", "b", "c"]],
     ];
     const hidden = between.filter(([, body], i) => post(body) !== null || !partsMasked(body, ...betweenParts[i]));
     ok(hidden.length === 0, `parts with an ordinary field between them are masked and the post delivered with that field as sent (${between.length}; not masked: ${hidden.map(([n]) => n).join(" | ") || "none"})`);
@@ -582,9 +585,9 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   ok(fi.maskCardValue(`I read ${fi.CARD_MASK} on your page`) === `I read ${fi.CARD_MASK} on your page` && !fi.maskCardPost([`I read ${fi.CARD_MASK}`]).masked, "the mask's own words typed by a visitor are kept and mark nothing masked");
   ok(fi.maskCardValue("4111 1111 1111 1111 and 5555 5555 5555 4444") === `${fi.CARD_MASK} and ${fi.CARD_MASK}`, "every card in a value is masked, each in its place");
   // Across fields the read repeats on what the masks leave: a card in two
-  // boxes around a decoy card in two boxes is masked too, once the decoy is.
+  // boxes around a decoy card in two boxes is masked with it.
   const decoy = fi.maskCardPost(["41111111", "55555555", "55554444", "11111111"]);
-  ok([...fi.cardPartFields(["41111111", "55555555", "55554444", "11111111"])].join() === "1,2" && decoy.masked && decoy.values.every((v) => v === fi.CARD_MASK), "a card in boxes around a decoy card in boxes is masked once the decoy is (the first read names only the decoy)");
+  ok([...fi.cardPartFields(["41111111", "55555555", "55554444", "11111111"])].sort().join() === "0,1,2,3" && decoy.masked && decoy.values.every((v) => v === fi.CARD_MASK), "a card in boxes around a decoy card in boxes is masked with it");
   // A card starting 8 is read when an issuer publishes its range (RuPay 81, 82).
   ok(fi.cardInValue("8212 3456 7890 1238") && fi.maskCardValue("ref 8212345678901238") === `ref ${fi.CARD_MASK}` && !fi.cardInValue("8312 3456 7890 1237"), "a RuPay card starting 82 is masked (control: a Luhn-valid 83xx number is no card)");
   // Linear on long hostile values: 20 fields of 5000 characters each.
@@ -623,8 +626,8 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
     ["ssn bare beside the word", { message: "my ssn: 123456789" }, "ssn", "123456789"],
     ["ssn three boxes", { a: "123", b: "45", c: "6789" }, "ssn", "123456789"],
     ["ssn three boxes, a name between", { a: "123", name: "Jane", b: "45", c: "6789" }, "ssn", "123456789"],
-    // Digits joined to a card by a separator go with the card's mask.
-    ["ssn beside a decoy card", { message: "123-45-6789 / 4111 1111 1111 1111" }, "card_number", "123456789"],
+    // A whole SSN is read beside any number; joined to a card, one mask takes both and names the SSN.
+    ["ssn beside a decoy card", { message: "123-45-6789 / 4111 1111 1111 1111" }, "ssn", "123456789"],
     ["ssn and a card, words between", { message: "ssn 123-45-6789 and card 4111 1111 1111 1111" }, "ssn", "123456789"],
     ["hex key", { message: `key ${key}` }, "private_key", key],
     ["hex key, Cyrillic look-alikes", { message: cyr(key) }, "private_key", key],
@@ -729,6 +732,175 @@ const { BIP39_ENGLISH } = await import("../src/bip39-english.js");
   for (const h of hostile) fi.maskPost(Array(20).fill(h.slice(0, L / 4)));
   const quarter = oursMs() - t1;
   ok(full < 3000 && full < 8 * quarter + 100, `every reader stays linear on long hostile values, twenty fields of each (${hostile.length} shapes: ${Math.round(full)} ms at ${L} characters, ${Math.round(quarter)} ms at a quarter)`);
+}
+
+// ---- 2c. split values with text beside the parts ----
+// One method reads every kind (src/form-inbox.js, THE WHOLE POST): a part is
+// found whatever words stand around it in its field, only the part is masked,
+// and the words are delivered. The corpus after it is what people do write in
+// a form: phones, orders, tracking numbers and postal addresses beside words.
+{
+  const spec = (names) => fi.parseInboxSpec({ fields: names.map((name) => ({ name, maxLength: 5000 })), allowedOrigins: ["https://shop.test"] });
+  const screen = (body) => fi.screenPost(spec(Object.keys(body)), body);
+  const key = createHash("sha256").update("split key").digest("hex");
+  const w = BIP39_ENGLISH.slice(700, 712), half = (a, b) => w.slice(a, b).join(" ");
+  const B58A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const b58 = (buf) => { let n = BigInt("0x" + buf.toString("hex")), out = ""; while (n > 0n) { out = B58A[Number(n % 58n)] + out; n /= 58n; } return out; };
+  const sk = b58(createHash("sha512").update("split b58").digest());
+  const real = "legal winner thank year wave sausage worth useful legal winner thank yellow".split(" "); // BIP-39's own test vector
+  const M = fi.MASKS, C = M.card_number, S = M.ssn, K = M.private_key, P = M.recovery_phrase;
+  // [label, post, what is stored]
+  const cases = [
+    ...[", ", "/", "|", "+", " and ", "; then ", "\n"].map((sep) => [`wallet key, two halves in one field joined by ${JSON.stringify(sep)}`, { a: `key ${key.slice(0, 32)}${sep}${key.slice(32)} ok` }, sep === "\n" ? { a: `key ${K} ok` } : { a: `key ${K}${sep}${K} ok` }]),
+    ["wallet key, four quarters in one field", { a: [0, 16, 32, 48].map((i) => key.slice(i, i + 16)).join(", ") }, { a: [K, K, K, K].join(", ") }],
+    ["phrase, a word beside each half", { a: `my words: ${half(0, 6)} ok`, b: `the rest: ${half(6, 12)}, thanks` }, { a: `my words: ${P} ok`, b: `the rest: ${P}, thanks` }],
+    ["phrase, a word beside one half, a field between", { a: `${half(0, 6)} zzz`, email: "j@x.co", b: half(6, 12) }, { a: `${P} zzz`, email: "j@x.co", b: P }],
+    ["phrase, six and five with text around, one word in a field of its own", { a: `1st: ${half(0, 6)} ok`, b: half(6, 7), c: `2nd: ${half(7, 12)} ok` }, { a: `1st: ${P} ok`, b: P, c: `2nd: ${P} ok` }],
+    ["ssn, a letter in the last box", { a: "123", b: "45", c: "6789x" }, { a: S, b: S, c: `${S}x` }],
+    ["ssn, a letter in the first and middle boxes", { a: "a 123", b: "45 b", c: "6789" }, { a: `a ${S}`, b: `${S} b`, c: S }],
+    ["ssn, words beside every part in a post that names it", { a: "my ssn starts 123", b: "then 45 in the middle", c: "and 6789 last" }, { a: `my ssn starts ${S}`, b: `then ${S} in the middle`, c: `and ${S} last` }],
+    ["card, text on both sides of each half", { a: "card 4111 1111 first", b: "and 1111 1111 last" }, { a: `card ${C} first`, b: `and ${C} last` }],
+    ["card, a head then a box", { a: "4111 1111 is the start", b: "1111 1111" }, { a: `${C} is the start`, b: C }],
+    ["card, a head then boxes of four", { a: "4111 is the start", b: "1111", c: "1111", d: "1111" }, { a: `${C} is the start`, b: C, c: C, d: C }],
+    ["card, a box then text on both sides", { a: "41111111", b: "then 11111111 ok" }, { a: C, b: `then ${C} ok` }],
+    ["card, an expiry after the first half", { a: "4111 1111 exp 12/27", b: "1111 1111 cvv 123" }, { a: `${C} exp 12/27`, b: `${C} cvv 123` }],
+    ["card, a text field with digits of its own between", { a: "card 4111 1111 x", note: "room 1204 please", b: "y 1111 1111 z" }, { a: `card ${C} x`, note: "room 1204 please", b: `y ${C} z` }],
+    ["hex key, text beside both halves", { a: `first ${key.slice(0, 32)} next`, b: `last ${key.slice(32)} done` }, { a: `first ${K} next`, b: `last ${K} done` }],
+    ["hex key, a digit-bearing hex field between the halves", { a: key.slice(0, 32), room: "42", b: key.slice(32) }, { a: K, room: "42", b: K }],
+    ["hex key, text and a hex field between", { a: `k1=${key.slice(0, 40)};`, ref: "2b", b: `k2=${key.slice(40)};` }, { a: `k1=${K};`, ref: "2b", b: `k2=${K};` }],
+    ["base58 key, text beside both halves", { a: `first: ${sk.slice(0, 44)}.`, b: `last: ${sk.slice(44)}.` }, { a: `first: ${K}.`, b: `last: ${K}.` }],
+    ["base58 key, a base58 field between the halves", { a: sk.slice(0, 44), room: "42", b: sk.slice(44) }, { a: K, room: "42", b: K }],
+    ["card halves, the last one first", { a: "0000 0002", b: "4000 0000" }, { a: C, b: C }],
+    ["card quarters, the last one first", { a: "0002", b: "0000", c: "0000", d: "4000" }, { a: C, b: C, c: C, d: C }],
+    ["card quarters, a zip between", { a: "4111", b: "1111", zip: "90210", c: "1111", d: "1111" }, { a: C, b: C, zip: "90210", c: C, d: C }],
+    ["card halves, a small number between", { a: "41111111", qty: "Order 7", b: "11111111" }, { a: C, qty: "Order 7", b: C }],
+    ["ssn, a stray digit after", { a: "219-09-9999 5" }, { a: `${S} 5` }],
+    ["ssn in a sentence, a number after it", { a: "My SSN is 123-45-6789, 2 dependents" }, { a: `My SSN is ${S}, 2 dependents` }],
+    ["ssn, a number before it", { a: "5 123-45-6789" }, { a: `5 ${S}` }],
+    ["ssn, a phone on the line before or after", { a: "555-123-4567\n123-45-6789", b: "123-45-6789\n555-123-4567" }, { a: `555-123-4567\n${S}`, b: `${S}\n555-123-4567` }],
+    ["ssn, a date, a slash or brackets beside it", { a: "01/02/1980 123-45-6789", b: "123-45-6789 / 2", c: "123-45-6789 (2)" }, { a: `01/02/1980 ${S}`, b: `${S} / 2`, c: `${S} (2)` }],
+    ["ssn in spaces after a number, where a word names it", { a: "ssn: 5 123 45 6789" }, { a: `ssn: 5 ${S}` }],
+    ["base58 key on two lines", { a: `${sk.slice(0, 44)}\n${sk.slice(44)}` }, { a: K }],
+    ["base58 key in four pieces with spaces", { a: `key: ${sk.match(/.{1,22}/g).join(" ")} end` }, { a: `key: ${K} end` }],
+    ["hex key in pairs with colons", { a: key.match(/../g).join(":") }, { a: K }],
+    ["hex key in sixteens with dots or underscores", { a: key.match(/.{16}/g).join("."), b: `x ${key.match(/.{16}/g).join("_")} y` }, { a: K, b: `x ${K} y` }],
+    ["phrase, a new other word between every two", { a: w.map((x, i) => `${x} zz${"abcdefghijkl"[i]}`).join(" ") }, { a: `${P} zzl` }],
+    ["phrase, two other words between every two", { a: w.join(" the of ") }, { a: P }],
+    ["phrase with its checksum, number words between (some on the list)", { a: ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"].map((x, i) => `${x} ${real[i]}`).join(" ") }, { a: `one ${P}` }],
+    ["phrase, one labeled word per field", Object.fromEntries(w.map((x, i) => [`w${i}`, `zzpart ${i + 1}: ${x}`])), Object.fromEntries(w.map((_, i) => [`w${i}`, i ? P : `zzpart 1: ${P}`]))],
+    ["phrase, six words and then six", { a: `${half(0, 6)} and then ${half(6, 12)}` }, { a: `${P} and ${P}` }],
+    ["ssn boxes, the last one first", { a: "9999", b: "09", c: "219" }, { a: S, b: S, c: S }],
+    ["ssn pieces in any order in a post that names it", { a: "social security: 09", b: "219", c: "9999" }, { a: `social security: ${S}`, b: S, c: S }],
+    ["hex key on two lines", { a: `${key.slice(0, 32)}\n${key.slice(32)}` }, { a: K }],
+    ["hex key in eights", { a: `key ${key.match(/.{8}/g).join(" ")} end` }, { a: `key ${K} end` }],
+    ["hex key in fours with dashes", { a: key.match(/.{4}/g).join("-") }, { a: K }],
+    ["hex key in two uneven pieces", { a: `0x${key.slice(0, 40)} ${key.slice(40)}` }, { a: K }],
+    ["phrase, one other word between every two", { a: `so ${w.join(" the ")} ok` }, { a: `so ${P} ok` }],
+    ["characters past U+FFFF before the parts", { a: "\u{1F600}\u{1F600} card 4111 1111 \u{1F600}", b: "\u{1D4D0} 1111 1111 \u{1F600}" }, { a: `\u{1F600}\u{1F600} card ${C} \u{1F600}`, b: `\u{1D4D0} ${C} \u{1F600}` }],
+  ];
+  // A real keypair (the seed, then its public key) and 64 bytes that are none,
+  // in two halves and in pieces, with separators and words between.
+  const pairSeed = createHash("sha256").update("split keypair").digest();
+  const pub = createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), pairSeed]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32);
+  const pair = b58(Buffer.concat([pairSeed, pub]));
+  for (const sep of [", ", " / ", " and then ", "; the rest is ", " + "]) {
+    for (const cut of [30, 43, 44, 45, 60]) cases.push([`base58 keypair cut at ${cut}, joined by ${JSON.stringify(sep)}`, { a: `my key ${pair.slice(0, cut)}${sep}${pair.slice(cut)} ok` }, { a: `my key ${K}${sep}${K} ok` }]);
+    cases.push([`base58 key, two uneven halves joined by ${JSON.stringify(sep)}`, { a: `${sk.slice(0, 40)}${sep}${sk.slice(40)}` }, { a: `${K}${sep}${K}` }]);
+  }
+  cases.push(["base58 keypair in four pieces with commas", { a: pair.match(/.{1,22}/g).join(", ") }, { a: pair.match(/.{1,22}/g).map(() => K).join(", ") }]);
+  // What people write that looks like a part of one: addresses, ids, orders, long words.
+  const addr = (n) => { const h = createHash("sha256").update(`address ${n}`).digest(); return "1".repeat(h.findIndex((x) => x !== 0)) + b58(h); };
+  const id = (n, len) => b58(createHash("sha512").update(`id ${n}`).digest()).slice(0, len);
+  const keptOnes = [
+    ...Array.from({ length: 12 }, (_, i) => `Sent from ${addr(i)} to ${addr(i + 20)} yesterday.`),
+    `My wallet is ${addr(50)}, please refund there.`, `Wallets: ${addr(51)}, ${addr(52)} and ${addr(53)}`, `Old address ${addr(54)} / new address ${addr(55)}`,
+    `Orders ${id(1, 22)}, ${id(2, 22)}, ${id(3, 22)}, ${id(4, 22)} have not arrived.`, `Tracking ${id(5, 24)} and ${id(6, 24)}`, `Refs: ${id(7, 28)}, ${id(8, 28)}, ${id(9, 28)}`,
+    "Order 1Z999AA10123456784, then 1Z999AA10123456795 and 9400111899223197428490.", "We need a counterrevolutionaries poster and an uncharacteristicness essay, then characteristicness.",
+    "Donaudampfschifffahrtsgesellschaft und Rechtsschutzversicherungsgesellschaften", "Invoice INV-2026-000123456789, PO 4500012345, SKU ABCDEFGHJKMNPQRSTUVW", `Contract ${addr(60)} on Solana, token ${id(10, 20)}`,
+  ];
+  const masked = keptOnes.filter((t) => screen({ a: t }).fields.a !== t);
+  ok(masked.length === 0, `control: addresses, order and tracking numbers, ids and long words in one field are kept (${keptOnes.length}; masked: ${masked.slice(0, 3).join(" | ") || "none"})`);
+  // Two addresses in fields of their own stay; a keypair's halves there do not,
+  // whatever they decode to alone, nor with a long word between them.
+  const pairs = Array.from({ length: 400 }, (_, i) => ({ from: addr(1000 + i), to: addr(3000 + i) }));
+  const hidden = [(p) => p, (p) => ({ from: `from ${p.from}`, to: p.to }), (p) => ({ a: p.from, note: "thanks a lot", b: p.to }), (p) => ({ a: `${p.from} ${p.to}` })]
+    .map((shape) => pairs.filter((p) => JSON.stringify(screen(shape(p)).fields) !== JSON.stringify(shape(p))).length);
+  ok(hidden.every((n) => n === 0), `control: two addresses in separate fields, or side by side, are kept (masked in ${hidden.join(", ")} of 400 posts each)`);
+  const keypairs = Array.from({ length: 60 }, (_, i) => {
+    const sd = createHash("sha256").update(`pair ${i}`).digest();
+    return b58(Buffer.concat([sd, createPublicKey(createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), sd]), format: "der", type: "pkcs8" })).export({ format: "der", type: "spki" }).subarray(-32)]));
+  });
+  const LONG = "counterrevoLutionaries".replace(/L/g, "R"); // a 22-letter run of the base58 alphabet
+  const readable = [];
+  for (const k of keypairs) for (const cut of [40, 43, 44, 45]) for (const post of [{ a: k.slice(0, cut), b: k.slice(cut) }, { a: `first ${k.slice(0, cut)}`, b: `then ${k.slice(cut)} ok` }, { a: `${k.slice(0, cut)} ${LONG} ${k.slice(cut)}` }, { a: `${k.slice(0, cut)}, then ${LONG}, ${k.slice(cut)}` }, { a: `${k.slice(0, cut)} ${LONG} ${LONG}s ${k.slice(cut)}` }, { a: `${k.slice(0, cut)} ${Array(6).fill(LONG).join(", ")} ${addr(7000)} ${k.slice(cut)}` }]) {
+    const out = JSON.stringify(screen(post).fields);
+    if (out.includes(k.slice(0, cut)) || out.includes(k.slice(cut))) readable.push(post);
+  }
+  ok(readable.length === 0, `a keypair's halves in two fields, or around a long word, are masked (${readable.length} of ${60 * 24} readable)`);
+  const crowd = Array.from({ length: 110 }, (_, i) => addr(8000 + i)).join(" "), t2 = oursMs();
+  const same = screen({ a: crowd }).fields.a === crowd, took = oursMs() - t2;
+  ok(same && took < 1500, `a field of 110 addresses is kept and read in bounded time (${Math.round(took)} ms)`);
+  const got = cases.map(([label, body, want]) => { let r = null; try { r = screen(body).fields; } catch { /* a refusal is a miss */ } return [label, JSON.stringify(r) === JSON.stringify(want), r]; });
+  ok(got.every((g) => g[1]), `a split value is masked whatever text stands beside its parts, and only the parts are (${cases.length}; wrong: ${got.filter((g) => !g[1]).map((g) => `${g[0]} ${JSON.stringify(g[2])}`).join(" | ") || "none"})`);
+
+  const honest = [
+    { name: "Dana Reyes", phone: "415-555-0134", message: "My order 412345 has not arrived, can you check?" },
+    { phone: "4155550134", message: "order 412345 is late, call me after 5" },
+    { phone: "+44 20 7946 0958", message: "Order 4821 arrived with a broken lid" },
+    { mobile: "+447911123456", message: "ref 4821 please" },
+    { street: "4321 Elm St", city: "Denver CO", zip: "80202", phone: "303 555 0147" },
+    { address: "5100 Main Street, Apt 1204, Springfield 62704", phone: "(217) 555-0101", date: "2026-12-11" },
+    { unit: "Apt 123", qty: "45", street: "1234 Main St" }, { room: "Suite 310", guests: "12", street: "4400 Oak Avenue" },
+    { street: "221B Baker Street", postcode: "NW1 6XE", message: "Ring bell 12, then 3456#" },
+    { order: "#4100223", tracking: "1Z999AA10123456784", message: "The tracking says delivered 12/09/2026 at 14:35" },
+    { message: "FedEx 449044304137821 says delivered", order: "SO-20261" },
+    { invoice: "INV-2026-0042", amount: "$1,234.56", po: "PO 450012", message: "Paid on 2026-12-01, 30 days net" },
+    { from: "10:30", to: "12:45", date: "12/24/2026", guests: "party of 6", phone: "704.555.0182" },
+    { commit: "fixed in 3f2a9c1 and 88be1d04", build: "build 20261217", message: "still broken on 2.28.6" },
+    { id: "ticket 550e8400-e29b-41d4-a716-446655440000", other: "see 9e956a58-e19a-4626-8597-27388d0df35a" },
+    { sha: `at ${createHash("sha1").update("c").digest("hex")} on main`, file: `md5 ${createHash("md5").update("d").digest("hex")} ok` },
+    { wallet: "send to 0x" + createHash("sha1").update("w").digest("hex"), amount: "20 USDC", message: "thanks" },
+    { subject: "I need help with the order", message: "We had a great time, you can call me when the new table will arrive. I will have more time next week.", other: "please also check that both lamps are there" },
+    { message: "Do you have this jacket in medium? I can come and try it on any day this week after work.", referral: "a friend told me about your shop" },
+    { vin: "1HGCM82633A004352", plate: "7ABC123", miles: "41200 miles", year: "2019" },
+    { ids: "550e8400-e29b-41d4-a716-446655440000 9e956a58-e19a-4626-8597-27388d0df35a" },
+    { log: "3f2a9c1b 88be1d04 0c11d2aa 91ffe012 7c7c01ab 5d5e9a10" },
+    { list: "2024 2025 2026 2027 1001 1002 1003 1004 1005 1006 1007 1008 1009 1010 1011 1012" },
+    { year: "2026", month: "12", budget: "250" }, { part: "part 100-2000-3000 5 pieces", sku: "AB-1234" },
+    { message: "the red one, the blue one and the green one, the small size in each, the same as the last time" },
+    { order: "40012345", qty: "2", invoice: "87654321" },
+    { part: "ref 4400-123-45-6789-12", list: "1 123 45 6789 9", ip: "192.168.10.1 255.255.255.0", phones: "555-123-4567, 555-123-4568" },
+    { mac: "3c:22:fb:0a:91:7e", v6: "2001:0db8:85a3:0000:0000:8a2e:0370:7334", version: "2.28.6_3f2a9c1b" },
+    { address: `pay ${b58(createHash("sha256").update("one pub").digest())} please` },
+    { message: "one way to test this is to pick any two that match, then ask your team to use both and note which one will work best for them" },
+    { isbn: "978-0-306-40615-7", qty: "2 copies", message: "Is 978-3-16-148410-0 in stock too?" },
+  ];
+  const changed = honest.filter((b) => { const r = screen(b); return r.masked || JSON.stringify(r.fields) !== JSON.stringify(b); });
+  ok(changed.length === 0, `control: phones, orders, tracking numbers, postal addresses, hashes and prose with text beside them are delivered as sent (${honest.length}; changed: ${changed.map((b) => JSON.stringify(b)).join(" | ") || "none"})`);
+
+  // 20,000 generated posts (fixed seed) whose numbers sit in sentences: a
+  // street, a phone, an order, a tracking number, a date, shuffled.
+  let seed = 777;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+  const dig = (n) => `${1 + rnd(9)}${Array.from({ length: n - 1 }, () => rnd(10)).join("")}`;
+  const pick = (a) => a[rnd(a.length)];
+  const phone = () => { const a = `${2 + rnd(8)}${dig(2)}`, e = `${2 + rnd(8)}${dig(2)}`, l = dig(4); return pick([`(${a}) ${e}-${l}`, `${a}-${e}-${l}`, `${a}${e}${l}`, `+1 ${a} ${e} ${l}`, `${a}.${e}.${l}`, `+44 20 ${dig(4)} ${dig(4)}`]); };
+  const N = 20000;
+  let hit = 0, refused = 0;
+  for (let i = 0; i < N; i++) {
+    const f = [`${dig(1 + rnd(5))} ${pick(["Elm St", "Oak Avenue", "Main Street, Apt " + dig(3)])}`, pick([phone(), `call me on ${phone()} please`]),
+      pick([`my order ${dig(5 + rnd(5))} has not arrived`, `order #${dig(6)} is wrong, I paid $${dig(2)}.${dig(2)}`]), pick([`tracking ${dig(12)} shows nothing`, `it was due ${2026}-12-${10 + rnd(19)} at 10:30`, "please write back soon"]), pick(["Denver", `Springfield ${dig(5)}`])];
+    for (let k = f.length - 1; k > 0; k--) { const j = rnd(k + 1); [f[k], f[j]] = [f[j], f[k]]; }
+    try { if (fi.maskPost(["Dana Reyes", ...f]).masked) hit++; } catch { refused++; }
+  }
+  ok(refused === 0 && hit / N < 0.01, `control: ${N} generated posts with their numbers in sentences are never refused and under 1% are masked (${hit}, ${(100 * hit / N).toFixed(2)}%)`);
+
+  // Linear in the text, bounded in the fields: twenty fields full of parts.
+  const L = 5000;
+  const hostile = ["ab ", "a1b2c3d4 ", `${"a1".repeat(11)} `, "able the ", "123-45-6789 5 ", "x 4111 y ", "x 4111 ", "4111 x ", "411 x 1 ", `${"a1".repeat(8)} z `, `${"a1".repeat(10)} `, `${"2z".repeat(11)} `, "ssn 123 x 45 y 6789 ", "able about above absent zzz "];
+  const time = (n) => { const t = oursMs(); for (const h of hostile) fi.maskPost(Array(20).fill(h.repeat(Math.ceil(n / h.length)).slice(0, n))); for (const h of ["x4111y", "4z", `x ${"a1".repeat(8)}`, `x ${"2z".repeat(11)}`]) fi.maskPost(Array(20).fill(h)); return oursMs() - t; };
+  const quarter = time(L / 4), full = time(L);
+  ok(full < 3000 && full < 8 * quarter + 100, `the split reading stays linear on twenty fields full of parts (${Math.round(full)} ms at ${L} characters, ${Math.round(quarter)} ms at a quarter)`);
 }
 
 // ---- 3. the spec ----

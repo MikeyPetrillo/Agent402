@@ -227,11 +227,16 @@ async function readNo(q, limit) {
   const total = Number.isInteger(data?.page?.totalElements) ? data.page.totalElements : rows.length;
   return { rows, total };
 }
-
-export async function companyRegistry(input) {
+/** The input checks of company-registry, run before payment and before any source is read. */
+function readCompanyRegistryInput(input) {
   const country = takeCountry(input?.country);
   const q = takeQuery(input?.q);
   const limit = takeLimit(input?.limit);
+  return { country, q, limit };
+}
+
+export async function companyRegistry(input) {
+  const { country, q, limit } = readCompanyRegistryInput(input);
   const read = country === "FR" ? await readFr(q, limit) : await readNo(q, limit);
   const rows = read.rows.filter((r) => r && typeof r === "object");
   const people = rows.filter((r) => (country === "FR" ? isFrSoleProprietor(r) : r?.organisasjonsform?.kode === NO_SOLE));
@@ -295,6 +300,7 @@ export const COMPANY_REGISTRY_TOOLS = [
         },
       },
     },
+    validateInput: readCompanyRegistryInput,
     handler: companyRegistry,
   },
 ];

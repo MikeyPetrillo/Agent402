@@ -28,6 +28,8 @@
 # start when its estimate is over the cap, and with every selected route due
 # at once a batch at this ceiling comes to a little over $1.
 name: Bazaar keep-alive
+# Which pass a run was, so scheduled-checks.yml can tell the two schedules apart.
+run-name: "Bazaar keep-alive (${{ (github.event.schedule == '37 5 * * *' || inputs.upstream_free_only == '1') && 'daily' || (github.event.schedule == '17 4 * * 2' || inputs.skip_upstream_free == '1') && 'weekly' || 'by hand' }})"
 
 on:
   schedule:

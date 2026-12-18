@@ -6,11 +6,15 @@
 // Built entirely on node:zlib (stdlib, no new deps). All pure CPU, no
 // network, no LLM → automatically proof-of-work eligible (free tier).
 // Covered by scripts/test-compression-kit.js.
-import {
-  gzipSync, gunzipSync,
-  brotliCompressSync, brotliDecompressSync,
-  deflateRawSync,
-} from "node:zlib";
+import { gzip, gunzip, brotliCompress, brotliDecompress, deflateRaw } from "node:zlib";
+import { promisify } from "node:util";
+
+// Run on zlib's own threads: brotli at its top quality took 150 ms of the event
+// loop for 90 KB and seconds for a few MB. One job at a time, so a run of large
+// ones leaves the other threads to the rest of the server.
+let last = Promise.resolve();
+const offLoop = (fn) => { const run = promisify(fn); return (buf, opts) => { const job = last.then(() => run(buf, opts)); last = job.catch(() => {}); return job; }; };
+const gzipOff = offLoop(gzip), gunzipOff = offLoop(gunzip), brotliOff = offLoop(brotliCompress), unbrotliOff = offLoop(brotliDecompress), deflateRawOff = offLoop(deflateRaw);
 
 function bad(message) {
   const err = new Error(message);
@@ -111,14 +115,14 @@ export const COMPRESSION_TOOLS = [
       },
       output: { example: { algorithm: "gzip", inputBytes: 41, outputBytes: 21, ratio: 0.4878, output: "H4sIAA…" } },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const input = need(i, "input");
       const inputFormat = i.inputFormat || "utf8";
       const buf = toBuffer(input, inputFormat, "input");
       if (buf.length > MAX_BYTES) throw bad(`input exceeds ${MAX_BYTES} byte limit`);
       const level = i.level === undefined ? 9 : Number(i.level);
       if (!Number.isInteger(level) || level < 1 || level > 9) throw bad(`"level" must be an integer 1-9`);
-      const out = gzipSync(buf, { level });
+      const out = await gzipOff(buf, { level });
       return {
         algorithm: "gzip",
         inputBytes: buf.length,
@@ -148,7 +152,7 @@ export const COMPRESSION_TOOLS = [
       },
       output: { example: { algorithm: "gzip", inputBytes: 32, outputBytes: 12, output: "hello world!" } },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const input = need(i, "input");
       const inputFormat = i.inputFormat || "base64";
       const outputFormat = i.outputFormat || "utf8";
@@ -156,7 +160,7 @@ export const COMPRESSION_TOOLS = [
       if (buf.length > MAX_BYTES) throw bad(`input exceeds ${MAX_BYTES} byte limit`);
       let out;
       try {
-        out = gunzipSync(buf, { maxOutputLength: MAX_BYTES });
+        out = await gunzipOff(buf, { maxOutputLength: MAX_BYTES });
       } catch (e) {
         throw bad(`gzip decode failed: ${e.message}`);
       }
@@ -188,14 +192,14 @@ export const COMPRESSION_TOOLS = [
       },
       output: { example: { algorithm: "brotli", inputBytes: 41, outputBytes: 15, ratio: 0.6341, output: "GygAAAB…" } },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const input = need(i, "input");
       const inputFormat = i.inputFormat || "utf8";
       const buf = toBuffer(input, inputFormat, "input");
       if (buf.length > MAX_BYTES) throw bad(`input exceeds ${MAX_BYTES} byte limit`);
       const quality = i.quality === undefined ? 11 : Number(i.quality);
       if (!Number.isInteger(quality) || quality < 0 || quality > 11) throw bad(`"quality" must be an integer 0-11`);
-      const out = brotliCompressSync(buf, { params: { 1: quality } }); // 1 = BROTLI_PARAM_QUALITY
+      const out = await brotliOff(buf, { params: { 1: quality } }); // 1 = BROTLI_PARAM_QUALITY
       return {
         algorithm: "brotli",
         inputBytes: buf.length,
@@ -225,7 +229,7 @@ export const COMPRESSION_TOOLS = [
       },
       output: { example: { algorithm: "brotli", inputBytes: 16, outputBytes: 12, output: "hello world!" } },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const input = need(i, "input");
       const inputFormat = i.inputFormat || "base64";
       const outputFormat = i.outputFormat || "utf8";
@@ -233,7 +237,7 @@ export const COMPRESSION_TOOLS = [
       if (buf.length > MAX_BYTES) throw bad(`input exceeds ${MAX_BYTES} byte limit`);
       let out;
       try {
-        out = brotliDecompressSync(buf, { maxOutputLength: MAX_BYTES });
+        out = await unbrotliOff(buf, { maxOutputLength: MAX_BYTES });
       } catch (e) {
         throw bad(`brotli decode failed: ${e.message}`);
       }
@@ -274,15 +278,15 @@ export const COMPRESSION_TOOLS = [
         },
       },
     },
-    handler: (i) => {
+    handler: async (i) => {
       const input = need(i, "input");
       const inputFormat = i.inputFormat || "utf8";
       const buf = toBuffer(input, inputFormat, "input");
       if (buf.length > MAX_BYTES) throw bad(`input exceeds ${MAX_BYTES} byte limit`);
 
-      const gz = gzipSync(buf, { level: 9 });
-      const br = brotliCompressSync(buf, { params: { 1: 11 } });
-      const df = deflateRawSync(buf, { level: 9 });
+      const gz = await gzipOff(buf, { level: 9 });
+      const br = await brotliOff(buf, { params: { 1: 11 } });
+      const df = await deflateRawOff(buf, { level: 9 });
 
       const results = [
         { algorithm: "gzip",    outputBytes: gz.length, ratio: ratio(buf.length, gz.length) },

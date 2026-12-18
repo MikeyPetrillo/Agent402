@@ -354,28 +354,31 @@ var a402FixRags=function(root){var els=null,i=0;
     L.sort(function(a,b){return a.t-b.t;});return L;};
   var tokens=function(el){var tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ns=[];for(var n=tw.nextNode();n;n=tw.nextNode()){if(!n.parentElement.closest(SKIP)||n.parentElement.closest('code,kbd,samp'))ns.push(n);}
     var out=[];for(var k=ns.length-1;k>=0&&out.length<12;k--){var d=ns[k].data,re=/[^\s]+/g,m,arr=[];while((m=re.exec(d)))arr.push(m);
-      for(var z=arr.length-1;z>=0&&out.length<12;z--){if(!/[\p{L}\p{N}]/u.test(arr[z][0]))continue;out.push({n:ns[k],a:arr[z].index,e:arr[z].index+arr[z][0].length});}}return out;};
-  var top=function(t){var r=a402Range();r.setStart(t.n,t.a);r.setEnd(t.n,t.e);var rs=r.getClientRects();for(var k=0;k<rs.length;k++)if(rs[k].height)return (rs[k].top+rs[k].bottom)/2;return 0;};
+      for(var z=arr.length-1;z>=0&&out.length<12;z--){if(!/[\p{L}\p{N}]/u.test(arr[z][0]))continue;var at=arr[z].index,en=at+arr[z][0].length,p=out[out.length-1],cd=ns[k].parentElement.closest('code,kbd,samp');
+        /* The pieces of one code name (parted by its seams) are one word. */
+        if(p&&cd&&en===d.length&&p.a===0&&p.n===ns[k+1]&&cd.contains(p.n)){p.n=ns[k];p.a=at;}else out.push({n:ns[k],a:at,m:ns[k],e:en});}}return out;};
+  /* The middle of the line a word ends on (a code name may part at its seams over two). */
+  var foot=function(t){var r=a402Range();r.setStart(t.n,t.a);r.setEnd(t.m,t.e);var rs=r.getClientRects();for(var k=rs.length-1;k>=0;k--)if(rs[k].height)return (rs[k].top+rs[k].bottom)/2;return 0;};
   /* A cell keeps its box: a hold that moves a column's edge would reflow every other cell of the table. */
   var sameBox=function(el,r0){var r=el.getBoundingClientRect();return Math.abs(r.left-r0.left)<0.5&&Math.abs(r.width-r0.width)<0.5;};
   /* The held words sit on one line: a tail too wide for a line would be split inside a word instead. */
-  var whole=function(a,b){var r=a402Range();r.setStart(a.n,a.a);r.setEnd(b.n,b.e);var rs=r.getClientRects(),t=null,one=true;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2){one=false;break;}t=m;}if(one)return true;
+  var whole=function(a,b){var r=a402Range();r.setStart(a.n,a.a);r.setEnd(b.m,b.e);var rs=r.getClientRects(),t=null,one=true;for(var k=0;k<rs.length;k++){if(!rs[k].height)continue;var m=(rs[k].top+rs[k].bottom)/2;if(t!==null&&Math.abs(m-t)>rs[k].height/2){one=false;break;}t=m;}if(one)return true;
     /* Across lines, every line may only end after a hyphen of a long name (a word of more than 24 characters may break
        there): any other break would be inside a word. */
     var el0=r.commonAncestorContainer;if(el0.nodeType===3)el0=el0.parentNode;var tw=document.createTreeWalker(el0,NodeFilter.SHOW_TEXT),on=false,prev=null,pc='';for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===a.n)on=true;if(!on)continue;
-      var s0i=n===a.n?a.a:0,e0i=n===b.n?b.e:n.data.length;for(var i=s0i;i<e0i;i++){var c=n.data.charAt(i);if(/\s/.test(c)&&c!=='\u00A0'){pc=c;continue;}var q=a402Range();q.setStart(n,i);q.setEnd(n,i+1);var x=q.getClientRects()[0];if(!x||!x.height){pc=c;continue;}var y=(x.top+x.bottom)/2;if(prev!==null&&Math.abs(y-prev)>x.height/2&&pc!=='-'&&pc!=='\u2013')return false;prev=y;pc=c;}
-      if(n===b.n)break;}return true;};
+      var s0i=n===a.n?a.a:0,e0i=n===b.m?b.e:n.data.length;for(var i=s0i;i<e0i;i++){var c=n.data.charAt(i);if(/\s/.test(c)&&c!=='\u00A0'){pc=c;continue;}var q=a402Range();q.setStart(n,i);q.setEnd(n,i+1);var x=q.getClientRects()[0];if(!x||!x.height){pc=c;continue;}var y=(x.top+x.bottom)/2;if(prev!==null&&Math.abs(y-prev)>x.height/2&&pc!=='-'&&pc!=='\u2013')return false;prev=y;pc=c;}
+      if(n===b.m)break;}return true;};
   /* The last word is alone when its middle and the word before it are more than half an em apart: a superscript citation rides on its line.
      A sliver is read against 27% of the widest line, a margin over DESIGN.md's quarter: these line boxes hold a word's trailing space.
      A fix that leaves the first line under two fifths of the widest in a block of four words or more (a heading opening on one
      word) is not kept. */
   var shape=function(el){var L=lines(el);if(L.length<2)return null;var w=0;for(var k=0;k<L.length;k++)w=Math.max(w,L[k].r-L[k].l);
     var short=0;for(var k=0;k<L.length-1;k++)if(L[k].r-L[k].l<0.6*w)short++;var last=L[L.length-1],tk=tokens(el);
-    var one=tk.length>=3&&tk[0].n&&Math.abs(top(tk[0])-top(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);var nw=(el.textContent.match(/[\p{L}\p{N}]\S*/gu)||[]).length;return {rag:one,short:short,n:L.length,first:nw>=4?(L[0].r-L[0].l)/(w||1):1};};
+    var one=tk.length>=3&&tk[0].n&&Math.abs(foot(tk[0])-foot(tk[1]))>0.5*parseFloat(getComputedStyle(el).fontSize);var nw=(el.textContent.match(/[\p{L}\p{N}]\S*/gu)||[]).length;return {rag:one,short:short,n:L.length,first:nw>=4?(L[0].r-L[0].l)/(w||1):1};};
   /* The edits that make the gap between token b (earlier) and token a (later) a no-break: every space in the text
      between them, when that text holds no letter or digit (spaces, a bracket, an arrow) and at least one space. */
   var gap=function(el,b,a){var segs=[],tw=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),on=false;
-    for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===b.n){on=true;segs.push([n,b.e,n===a.n?a.a:n.data.length]);if(n===a.n)break;continue;}if(!on)continue;if(n===a.n){segs.push([n,0,a.a]);break;}segs.push([n,0,n.data.length]);}
+    for(var n=tw.nextNode();n;n=tw.nextNode()){if(n===b.m){on=true;segs.push([n,b.e,n===a.n?a.a:n.data.length]);if(n===a.n)break;continue;}if(!on)continue;if(n===a.n){segs.push([n,0,a.a]);break;}segs.push([n,0,n.data.length]);}
     /* A gap with no breaking space (one an earlier pass held, or a code seam) needs no edit, and the words before it can still be held. */
     var txt='';for(var k=0;k<segs.length;k++)txt+=segs[k][0].data.slice(segs[k][1],segs[k][2]);if(/[\p{L}\p{N}]/u.test(txt))return null;if(!/[ \t\n\r]/.test(txt))return [];
     var ed=[];for(var k=0;k<segs.length;k++){var x=segs[k],mid=x[0].data.slice(x[1],x[2]);if(!/[ \t\n\r]/.test(mid))continue;ed.push({n:x[0],s:x[1],e:x[2],t:mid.replace(/[ \t\n\r]+/g,'\u00A0')});}return ed;};
@@ -413,12 +416,17 @@ var a402FixRags=function(root){var els=null,i=0;
       /* A balanced block (a cell, a label) evens its lines on purpose: a hold there is also kept when it ends the rag without a
          line more than its words need laid one after another. */
       var bal=/balance/.test(cs.textWrapStyle||cs.textWrap||'');
+      /* A held word that is a code name is held whole: its tail alone on the last line is the lone word. Its seams (<wbr>)
+         break under nowrap too, so they are put away with it. */
+      var codes=[],seams=function(c,ws,d){c.style.whiteSpace=ws;var w=c.querySelectorAll('wbr');for(var k=0;k<w.length;k++)w[k].style.display=d;};
+      var holdCode=function(t){var c=t.n!==t.m?t.n.parentElement.closest('code,kbd,samp'):null;if(c){codes.push([c,c.style.whiteSpace]);seams(c,'nowrap','none');}};holdCode(tk[0]);
       for(var j=1;s0.rag&&j<tk.length&&j<=3;j++){var ed=gap(el,tk[j],tk[j-1]);if(!ed)break;
         for(var y=ed.length-1;y>=0;y--){var g=ed[y],was=g.n.data,now=was.slice(0,g.s)+g.t+was.slice(g.e);g.n.data=now;undo.push([g.n,was,now]);
-          var dl=now.length-was.length;for(var q=j-1;q>=0;q--)if(tk[q].n===g.n&&tk[q].a>=g.e){tk[q].a+=dl;tk[q].e+=dl;}}
+          var dl=now.length-was.length;for(var q=j-1;q>=0;q--){if(tk[q].n===g.n&&tk[q].a>=g.e)tk[q].a+=dl;if(tk[q].m===g.n&&tk[q].e>g.e)tk[q].e+=dl;}}
+        holdCode(tk[j]);
         var s1=shape(el);if(s1&&!s1.rag&&!(s1.first<0.4&&s1.first<s0.first-0.01)&&(s1.short<=s0.short&&s1.n<=s0.n+1&&(bal||e0||!early(el,cs))||bal&&s1.n<=s0.n&&greedy(el,cs)>=s1.n)&&whole(tk[j],tk[0])&&(!tb||tb.getBoundingClientRect().width<=tw0+0.5&&sameBox(el,er0))&&el.getBoundingClientRect().right<=er0.right+0.5){ok=true;break;}}
-      if(ok){for(var u=0;u<undo.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(undo[u]);}
-      else{for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];
+      if(ok){codes.forEach(function(c){a402Undo.push(function(){seams(c[0],c[1],'');});});for(var u=0;u<undo.length;u++)(function(x){a402Undo.push(function(){if(x[0].data===x[2])x[0].data=x[1];});})(undo[u]);}
+      else{codes.forEach(function(c){seams(c[0],c[1],'');});for(var u=undo.length-1;u>=0;u--)if(undo[u][0].data===undo[u][2])undo[u][0].data=undo[u][1];
       }}
     return false;}catch(e){return false;}};};
 /* Card names in one row break alike. A name's closing parenthetical (its tier or wire, .ml-name-q) is one unit; where it takes a

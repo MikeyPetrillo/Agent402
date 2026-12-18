@@ -87,6 +87,23 @@ try {
     const after = await base.get(key);
     ok(r.status === 200 && runs === r0 + 1 && after?.spent === true, `control: a credit with no resend used runs once and is spent (${r.status}, ran ${runs - r0})`);
   }
+  // Two replicas, one store: the same Tempo credential sent to both at once runs once.
+  {
+    const cred = `Payment ${Buffer.from(JSON.stringify({ challenge: { id: "c1", method: "tempo", intent: "charge" }, payload: { type: "transaction", signature: "0x76aa" } })).toString("base64url")}`;
+    const r0 = { ...fakeReq(null), headers: { authorization: cred }, header: () => undefined };
+    let ran = 0;
+    const replica = async () => {
+      const a = express(); a.use(express.json());
+      a.use(createIdempotency({ isCatalogRoute: () => true, store: base, settledFirstCredit: () => null, onSettledFirstResend: async () => ({ serve: true }), settledFirstResendSpent: async () => null }));
+      a.post("/api/thing", async (_q, res) => { ran++; await new Promise((r) => setTimeout(r, 300)); res.json({ ok: true }); });
+      const s = a.listen(0, "127.0.0.1"); await new Promise((r) => s.once("listening", r)); return s;
+    };
+    await base.set(settledFirstCreditKeyOf(r0, cred), { [CREDIT]: 1, sig: unconfirmedSignatureOf(r0, cred), body: settledFirstCreditBodyOf(r0), tx: `0x${"ef".repeat(32)}`, network: "tempo", wire: "mpp-tempo", at: Date.now(), resends: 0 }, 500, { ttlMs: 60_000 });
+    const two = [await replica(), await replica()];
+    const rs = await Promise.all(two.map((s) => fetch(`http://127.0.0.1:${s.address().port}/api/thing`, { method: "POST", headers: { "content-type": "application/json", authorization: cred }, body: JSON.stringify(body) })));
+    for (const s of two) s.close();
+    ok(ran === 1 && rs.map((r) => r.status).sort().join() === "200,409", `two replicas sent the same Tempo payment at once run it once (${rs.map((r) => r.status).join(", ")}, ran ${ran})`);
+  }
 } finally {
   server.close();
   base.stop?.();

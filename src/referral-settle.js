@@ -30,6 +30,7 @@
 // redactSecrets first.
 import { keccak256, concat, stringToHex, numberToHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { signingHalted } from "./signing-halt.js";
 import { redactSecrets } from "./tools/redact.js";
 import { facilitatorHostKeyHeaders } from "./facilitator-host-keys.js";
 
@@ -56,7 +57,7 @@ export function referralRequestDigest(body, timestampSeconds) {
 const RETRYABLE = new Set(["lookup_unavailable", "merchant_unavailable", "retryable"]);
 // Definite refusals that are about this server's side, never the buyer's
 // payment (the buyer is answered 503 and nothing is counted against it).
-const OURS = new Set([...RETRYABLE, "merchant_signature", "signing_failed", "facilitator_http_401"]);
+const OURS = new Set([...RETRYABLE, "merchant_signature", "signing_failed", "signing_halted", "facilitator_http_401"]);
 const sideOf = (reason) => (OURS.has(reason) ? "ours" : "buyer");
 // The ONLY refusals that count toward the gate's own-fault hold: the
 // facilitator refusing this server's signature (a 401, or the documented
@@ -184,6 +185,9 @@ export function createReferralSettler({ facilitatorUrl, signerKey, verifyTimeout
 
   /** Ask the facilitator whether the payment would settle. Never moves money. */
   async function verify(paymentPayload, paymentRequirements) {
+    // The emergency stop (src/signing-halt.js): nothing is signed or sent, and
+    // the buyer reads the retryable 503 before its run. Not a fault of the signer.
+    if (signingHalted()) return answer({ reason: "signing_halted", side: "ours", retryable: true });
     const r = await post("/verify", paymentPayload, paymentRequirements, { timeoutMs: verifyTimeoutMs, signed: signVerify });
     if (r.failure) return answer({ status: r.status, reason: r.failure, retryable: r.sent, inDoubt: true });
     const d = r.data;
@@ -204,6 +208,7 @@ export function createReferralSettler({ facilitatorUrl, signerKey, verifyTimeout
 
   /** Settle the payment. `ok` only with a transaction hash. */
   async function settle(paymentPayload, paymentRequirements, { timeoutMs = settleTimeoutMs } = {}) {
+    if (signingHalted()) return answer({ reason: "signing_halted", side: "ours", retryable: true });
     const r = await post("/settle", paymentPayload, paymentRequirements, { timeoutMs: Math.max(1_000, Math.min(settleTimeoutMs, Number(timeoutMs) || settleTimeoutMs)), signed: true });
     // Not sent at all: nothing can have moved.
     if (r.failure && !r.sent) return answer({ reason: r.failure, side: "ours", ownFault: true });

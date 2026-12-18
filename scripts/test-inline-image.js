@@ -254,9 +254,6 @@ await throwsWith(() => readInlineImage("!!!!" + png.toString("base64"), OPTS), 4
       const rt = rj?.result?.content?.[0]?.text || "";
       ok(rr.status === 200 && rj?.result?.isError === true && /larger than 100 KB/.test(rt) && /Nothing was run or charged/.test(rt) && rt.length < 400, `${tname} in a ${Math.round(words.length / 1024)} KB message is refused before it runs (${Date.now() - t0} ms: ${rt.slice(0, 100)})`);
     }
-    const { searchTermsOf, SEARCH_QUERY_MAX, SEARCH_TERMS_MAX } = await import("../src/mcp-http.js");
-    const st = searchTermsOf(words);
-    ok(st.q.length <= SEARCH_QUERY_MAX && st.terms.length <= SEARCH_TERMS_MAX && new Set(st.terms).size === st.terms.length && searchTermsOf("convert miles to kilometers").terms.join(" ") === "convert miles to kilometers", `catalog.search reads a bounded query (${st.q.length} characters, ${st.terms.length} distinct terms) and a normal one whole`);
     const near = words.slice(0, 95 * 1024);
     const ts = Date.now();
     const sr = await rpc({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "catalog.search", arguments: { query: near } } });

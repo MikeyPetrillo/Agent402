@@ -23,6 +23,7 @@
 // database and the SQLite file is a local read mirror of them (see "The
 // ledger in the state database" below); without it nothing here changes.
 import { dataRoot } from "./data-root.js";
+import { readJsonCapped } from "./capped-body.js";
 import Database from "better-sqlite3";
 import { openPrivateDatabase } from "./private-file.js";
 import { leased, stateDbEnabled, stateQuery, stateDbSchema, withStateTx, importOnce, trackStoreReady, withSchemaLock } from "./state-db.js";
@@ -773,7 +774,7 @@ export async function syncStellar(wallet, { maxPages = 5 } = {}) {
     if (cursor) url.searchParams.set("cursor", cursor);
     const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Horizon HTTP ${res.status}`);
-    const records = (await res.json())?._embedded?.records || [];
+    const records = (await readJsonCapped(res))?._embedded?.records || [];
     if (!records.length) { sawEnd = true; await markCaughtUp(chain, wallet); break; }
     for (const r of records) {
       cursor = r.paging_token;

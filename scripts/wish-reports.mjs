@@ -24,7 +24,14 @@
 // Deliberately keyword-based. A model could read these better, but this has to
 // run unattended, cost nothing, and never spend upstream to decide whether to
 // page - and at one signal a month the recall of a regex is sufficient.
+//
+// WHAT IT PRINTS IS PUBLIC. The workflow's log and the issue it files are on a
+// public repository and the report was written by a visitor, so this prints how
+// many reports there are, when each was last seen, how often it was sent and a
+// reference (scripts/lib/wish-ref.js), never a word of it. A person reads
+// the text on the operator board.
 import { pathToFileURL } from "node:url";
+import { WISH_BOARD_URL, wishCount, wishDate, wishRef, wishSources } from "./lib/wish-ref.js";
 
 const TARGET = (process.env.TARGET_URL || "https://agent402.tools").replace(/\/+$/, "");
 const TOKEN = process.env.AGENT402_OPERATOR_TOKEN || "";
@@ -40,7 +47,7 @@ const FAILURE = /\b(50\d|4\d\d)\b|\b(error|errors|fail(s|ed|ing)?|broken|bug|tim
 // failed to be recognised as ours until the test caught it.
 const OURS = /(route-execute|\bapi\/|\bagent402|\/v1\/|\bmcp\b|x402 gateway|your (api|router|tool|server|endpoint)|after payment|paid (each|for)|\bsettle(d|ment)?\b)/i;
 
-/** Reported as a hint on the alert, never as a filter: a message can be both a
+/** Printed as a fixed hint, never used as a filter: a message can be both a
  *  pitch and a real report, and dropping it on this would be the wrong error. */
 const ADVERT = /\b(buy|for sale|free sample|get https?:|price[d]? at)\b/i;
 
@@ -51,21 +58,31 @@ export function isFaultReport(text) {
 
 /** A report a person has already judged is not re-filed. The workflow hands
  *  in the bodies of every earlier "Buyer reported a fault" issue, open or
- *  closed; a report whose exact text (or exact lastSeen) appears there was
- *  read and decided on, and the same pitch sitting inside the 7-day window
- *  must not open a fresh issue every morning (#1370 then #1373, the same
- *  2026-09-14 line, one day apart). Matching is on the WHOLE text line, so a
- *  new report that merely shares words with an old one still files. */
+ *  closed; a report whose reference or exact lastSeen appears there was read
+ *  and decided on, and the same pitch sitting inside the 7-day window must not
+ *  open a fresh issue every morning (#1370 then #1373, the same 2026-09-14
+ *  line, one day apart). Issues filed before the text left them hold the whole
+ *  line, so that still counts too. A new report that merely shares words with
+ *  an old one still files. */
 export function unjudgedReports(reports, judgedText) {
   const judged = String(judgedText || "");
   if (!judged) return { fresh: reports, judged: [] };
   const fresh = [], seen = [];
   for (const r of reports) {
     const text = String(r.text || "").trim();
-    const hit = (text && judged.includes(text)) || (r.lastSeen && judged.includes(String(r.lastSeen)));
+    const ref = wishRef(r.firstSeen);
+    const hit = (ref !== "?" && judged.includes(`ref ${ref}`)) || (text && judged.includes(text)) || (r.lastSeen && judged.includes(String(r.lastSeen)));
     (hit ? seen : fresh).push(r);
   }
   return { fresh, judged: seen };
+}
+
+/** The public lines for the reports to file: counts, dates, references and the board's address. */
+export function reportLines(reports) {
+  const out = [];
+  for (const r of reports) out.push(`  last seen ${wishDate(r.lastSeen)}, first seen ${wishDate(r.firstSeen)}, sent ${wishCount(r.count)} time(s) (${wishSources(r.sources)}), ref ${wishRef(r.firstSeen)}${ADVERT.test(String(r.text || "")) ? " (also reads like a pitch - judge it yourself)" : ""}`);
+  if (reports.length) out.push("", `Read the text on the operator board: ${WISH_BOARD_URL}`);
+  return out;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -97,12 +114,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const { fresh: reports, judged } = unjudgedReports(all, judgedText);
 
-  console.log(`board: ${board.liveClusters ?? board.distinctClusters} live clusters, ${clusters.length} touched in ${DAYS}d`);
+  console.log(`board: ${wishCount(board.liveClusters ?? board.distinctClusters)} live clusters, ${clusters.length} touched in ${DAYS}d`);
   console.log(`fault reports: ${reports.length}${judged.length ? ` (${judged.length} already judged in an earlier issue, not re-filed)` : ""}`);
-  for (const r of reports) {
-    console.log(`\n  ${r.lastSeen}${ADVERT.test(r.text) ? "  (also reads like a pitch - judge it yourself)" : ""}`);
-    console.log(`  ${r.text}`);
-  }
+  for (const l of reportLines(reports)) console.log(l);
   if (reports.length) {
     // The exit code is the signal the workflow keys on.
     process.exit(2);

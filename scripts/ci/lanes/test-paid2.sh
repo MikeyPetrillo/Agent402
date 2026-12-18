@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (61 scripts, one process each)
+# @step 1: Offline suites (63 scripts, one process each)
 # Native MPP on /mcp (stock MCP SDK client + mppx McpClient pays a wallet-only tool via the real gates; stub facilitator; -32042 wire; RFC 9457 problem on tamper - offline)
 t node scripts/test-mcp-mpp.js
 # A binary tool answer through a real MCP tools/call on both result paths
@@ -59,6 +59,8 @@ t node scripts/test-tempo-push-pace.js
 t node scripts/test-answer-headers.js
 # Weekly buyer journey: the snippets, install lines and search tasks read off the served pages, each failure class fails its step, the stock clients pay the docs' example at the list price with a verified receipt, a plan over the cap signs nothing, and the paging rule and workflow (paid-wires rig)
 t node scripts/test-buyer-journey.js
+# The one-product pages: catalog prices, the printed first call answers its 402 and the printed paid call is served, each page's own OpenAPI document matches the whole one (paid boot, local stubs - offline)
+t node scripts/test-focus-pages.js
 # OUSD on the Tempo MPP rail: the name resolves in every reader, USDC.e stays the first challenge, an OUSD pull credential verifies and settles, and it is refused where TEMPO_CURRENCY does not list it (boots a paid server - offline)
 t node scripts/test-tempo-ousd.js
 # Price webhooks on a paid server: a registration whose settlement is refused leaves nothing stored, the registrant is the payer on Base, Tempo and Solana, its own excess is the 409, the same URL again renews in place (boots a paid server - offline)
@@ -102,6 +104,8 @@ t node scripts/test-stream-cap-cut.js
 t node scripts/test-challenge-life.js
 # A paid run ends inside its caller's wait and its payment's life: the connector's deadline, short-lived Solana, Algorand and Tempo payments, the loopback dispatcher's waits and the EVM floor's default (offline)
 t node scripts/test-connector-run-limits.js
+# What a Solana payment has left is read from the cluster's recent blockhashes: the run and the router's outside purchase end inside it, no read is waited for, and no reading falls back to the fixed figure (offline)
+t node scripts/test-svm-blockhash-life.js
 # Golden trajectories: 56 fixed route-execute tasks through the real paid server, resolver and payer against a stub seller ecosystem, each graded step by step (candidates, order
 t node scripts/test-golden-trajectories.js
 # The returning-wallet price end to end: discounted quote and settle for the hinted wallet, another wallet refused at list with the facilitator never asked (boots paid servers, stub facilitator)

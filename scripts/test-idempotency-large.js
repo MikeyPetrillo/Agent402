@@ -160,6 +160,25 @@ const tmp = (label) => mkdtempSync(join(tmpdir(), `test-idem-large-${label}-`));
   st.stop();
 }
 
+// One failed read while a replay's file is checked (a disk error) costs that
+// replay alone: the next one reads the file again and is served.
+{
+  const { open } = await import("node:fs/promises");
+  const st = withLargeAnswers(createLocalIdempotencyStore(), { dir: join(tmp("blip"), "b") });
+  const a = answerOf(2, "blip");
+  await st.set("k-blip", a, sizeOf(a));
+  const replay = async () => { const closes = []; const v = await st.get("k-blip", { onOpen: (c) => closes.push(c) }); for (const c of closes) c(); return v; };
+  const fh = await open(new URL(import.meta.url)); const proto = Object.getPrototypeOf(fh); await fh.close();
+  const read = proto.read;
+  let failed = 0;
+  proto.read = async function () { failed++; throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" }); };
+  let first;
+  try { first = await replay(); } finally { proto.read = read; }
+  const second = await replay();
+  ok(failed === 1 && first === null && second !== null, `a replay whose file read failed is a miss, and the next one is served (${failed} failed read, ${first === null ? "miss" : "served"}, then ${second === null ? "miss" : "served"})`);
+  st.stop();
+}
+
 // The memory bound's default: one answer at the replay bound (the heap
 // arithmetic is in src/job-result-ceiling.js).
 {

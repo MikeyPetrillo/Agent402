@@ -57,7 +57,7 @@ for (const p of COPIES) {
     const src = readFileSync(join(ROOT, "src", f), "utf8");
     ok(readFileSync(join(ROOT, "mcp", f), "utf8") === src, `mcp/${f} is byte-identical to src/${f}`);
     const deps = [...src.matchAll(/(?:from\s+|import\(\s*)["']([^"']+)["']/g)].map((m) => m[1]);
-    ok(deps.every((d) => LEAVES.includes(d.replace(/^\.\//, "")) && d.startsWith("./")), `src/${f} imports only the other shipped leaves (${deps.join(", ") || "none"})`);
+    ok(deps.every((d) => d.startsWith("node:") || (LEAVES.includes(d.replace(/^\.\//, "")) && d.startsWith("./"))), `src/${f} imports only the other shipped leaves and Node built-ins (${deps.join(", ") || "none"})`);
     ok((pkg.files || []).includes(f), `agent402-mcp ships ${f} in its "files"`);
   }
 }

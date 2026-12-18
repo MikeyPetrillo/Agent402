@@ -293,7 +293,7 @@ JSON.parse(JSON.stringify(findTools(CATALOG, "extract", { baseUrl: "https://agen
   // A task the catalog cannot serve: "mother" appears nowhere, so the high
   // score on "call" (which does hit eth-call) must not read as an answer.
   const impossible = f("call my mother");
-  ok(impossible.results.length > 0, "an unservable query still RETURNS results (ranking is untouched)");
+  ok(impossible.results.length === 0 && impossible.count === 0 && impossible.matched === 0, `an unservable query is not handed an unrelated tool (${impossible.results.map((r) => r.slug).join(",") || "no rows"})`);
   ok(impossible.rarestTerm === "mother", `the defining term is identified (got ${impossible.rarestTerm})`);
   ok(impossible.rarestTermCovered === false,
     "...and is reported as NOT covered, which is what makes the gap observable");

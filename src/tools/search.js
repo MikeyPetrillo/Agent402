@@ -268,14 +268,15 @@ function domainList(raw, field) {
     } else list = t.split(",");
   }
   if (!Array.isArray(list)) throw bad(`"${field}" must be a list of hostnames`);
-  const out = [];
+  const seen = new Set();
   for (const v of list) {
     if (typeof v !== "string") throw bad(`"${field}" must be a list of hostnames`);
     const h = v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^\*\./, "").replace(/(?<!\/)\/+$/, "");
     if (!h) continue;
     if (!HOST_RE.test(h)) throw bad(`"${field}" entry ${JSON.stringify(v.slice(0, 80))} is not a hostname (send e.g. "example.com"; paths are not supported)`);
-    if (!out.includes(h)) out.push(h);
+    seen.add(h);
   }
+  const out = [...seen];
   if (out.length > MAX_DOMAINS) throw bad(`"${field}" takes at most ${MAX_DOMAINS} hostnames`);
   return out;
 }
@@ -384,7 +385,7 @@ async function braveAnswerPost(query, opts = {}) {
         const delta = chunk?.choices?.[0]?.delta?.content;
         if (typeof delta === "string") {
           // A delta that would take the count past the cut is not kept.
-          const t = countTokens(delta);
+          const t = countTokens(delta, { disallowedSpecial: new Set() });
           if (counted + t > cutAt) { cut = true; break; }
           content += delta;
           counted += t;
@@ -532,6 +533,78 @@ export function siteSearchResultsOf(data, count) {
     .filter((r) => typeof r?.url === "string")
     .map((r) => ({ url: r.url, title: cleanSnippet(r.title) }));
 }
+/** The input checks of multi-search, run before payment and before any source is read. */
+function readMultiSearchInput(i) {
+  const queries = i.queries;
+  if (!Array.isArray(queries) || queries.length < 2 || queries.length > 5) {
+    throw bad('"queries" must be an array of 2-5 search query strings');
+  }
+  const count = Math.min(Math.max(parseInt(i.count, 10) || 5, 1), 10);
+  const freshness = FRESHNESS.has(i.freshness) ? i.freshness : undefined;
+  // Fan out over UNIQUE queries only.
+  //
+  // The price is flat for 2-5 queries but every query was a separate billed
+  // upstream request, so ["x","x","x","x","x"] cost five of them for one
+  // sale - a leak on honest duplicates and a free multiplier for anyone
+  // who noticed.
+  //
+  // The response shape is unchanged: the caller still gets one entry per
+  // query they sent, in the order they sent it. Only the number of times we
+  // PAY for the same answer changes.
+  const normalized = queries.map((raw) => (typeof raw === "string" ? raw.trim().slice(0, 400) : ""));
+  normalized.forEach((q, n) => { if (q) assertWordLimit(q, `queries[${n}]`); });
+  const unique = [...new Set(normalized.filter(Boolean))];
+  // Nothing left to search is the request's fault, and never a charged 200.
+  if (!unique.length) throw bad('every entry in "queries" is empty; send 2-5 non-empty strings');
+  return { count, freshness, normalized, unique };
+}
+/** The input checks of search-suggest, run before payment and before any source is read. */
+function readSearchSuggestInput(i) {
+  const q = takeQuery(i.q, { wordLimit: false });
+  return { q };
+}
+/** The input checks of search-videos, run before payment and before any source is read. */
+function readSearchVideosInput(i) {
+  const q = takeQuery(i.q);
+  return { q };
+}
+/** The input checks of search-images, run before payment and before any source is read. */
+function readSearchImagesInput(i) {
+  const q = takeQuery(i.q);
+  return { q };
+}
+/** The input checks of search-news, run before payment and before any source is read. */
+function readSearchNewsInput(i) {
+  const q = takeQuery(i.q);
+  const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 50);
+  const country = typeof i.country === "string" && /^[A-Za-z]{2}$/.test(i.country) ? i.country.toUpperCase() : undefined;
+  const filtered = withDomainFilter(q, i);
+  return { q, count, country, filtered };
+}
+/** The input checks of search-lite, run before payment and before any source is read. */
+function readSearchLiteInput(i) {
+  const q = takeQuery(i.q);
+  // Out of range is refused, not clamped: a caller asking for 10 learns to
+  // use search instead of paying for 5 it did not ask for (a >= 400 is
+  // never charged). Absent or empty means the default.
+  let count = 5;
+  if (i.count !== undefined && i.count !== null && i.count !== "") {
+    const n = Number(i.count);
+    if (!Number.isInteger(n) || n < 1 || n > 5) {
+      throw bad('"count" must be a whole number from 1 to 5 (use search for up to 20 results)');
+    }
+    count = n;
+  }
+  const filtered = withDomainFilter(q, i);
+  return { q, count, filtered };
+}
+/** The input checks of search, run before payment and before any source is read. */
+function readSearchInput(i) {
+  const q = takeQuery(i.q);
+  const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 20);
+  const filtered = withDomainFilter(q, i);
+  return { q, count, filtered };
+}
 
 export const SEARCH_TOOLS = [
   {
@@ -579,10 +652,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchInput,
     handler: async (i) => {
-      const q = takeQuery(i.q);
-      const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 20);
-      const filtered = withDomainFilter(q, i);
+      const { q, count, filtered } = readSearchInput(i);
       const data = await braveGet("/web/search", {
         q: filtered.q, count,
         freshness: FRESHNESS.has(i.freshness) ? i.freshness : undefined,
@@ -632,20 +704,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchLiteInput,
     handler: async (i) => {
-      const q = takeQuery(i.q);
-      // Out of range is refused, not clamped: a caller asking for 10 learns to
-      // use search instead of paying for 5 it did not ask for (a >= 400 is
-      // never charged). Absent or empty means the default.
-      let count = 5;
-      if (i.count !== undefined && i.count !== null && i.count !== "") {
-        const n = Number(i.count);
-        if (!Number.isInteger(n) || n < 1 || n > 5) {
-          throw bad('"count" must be a whole number from 1 to 5 (use search for up to 20 results)');
-        }
-        count = n;
-      }
-      const filtered = withDomainFilter(q, i);
+      const { q, count, filtered } = readSearchLiteInput(i);
       const data = await braveGet("/web/search", { q: filtered.q, count }, undefined, "search-lite");
       const results = (Array.isArray(data?.web?.results) ? data.web.results : []).slice(0, count).map((r) => ({
         title: cleanSnippet(r?.title),
@@ -691,11 +752,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchNewsInput,
     handler: async (i) => {
-      const q = takeQuery(i.q);
-      const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 50);
-      const country = typeof i.country === "string" && /^[A-Za-z]{2}$/.test(i.country) ? i.country.toUpperCase() : undefined;
-      const filtered = withDomainFilter(q, i);
+      const { q, count, country, filtered } = readSearchNewsInput(i);
       const data = await braveGet("/news/search", {
         q: filtered.q, count, country,
         freshness: FRESHNESS.has(i.freshness) ? i.freshness : undefined,
@@ -743,8 +802,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchImagesInput,
     handler: async (i) => {
-      const q = takeQuery(i.q);
+      const { q } = readSearchImagesInput(i);
       const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 50);
       const safesearch = i.safesearch === "off" ? "off" : "strict";
       const country = typeof i.country === "string" && /^[A-Za-z]{2}$/.test(i.country) ? i.country.toUpperCase() : undefined;
@@ -792,8 +852,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchVideosInput,
     handler: async (i) => {
-      const q = takeQuery(i.q);
+      const { q } = readSearchVideosInput(i);
       const count = Math.min(Math.max(parseInt(i.count, 10) || 10, 1), 50);
       const safesearch = i.safesearch === "off" ? "off" : "strict";
       const country = typeof i.country === "string" && /^[A-Za-z]{2}$/.test(i.country) ? i.country.toUpperCase() : undefined;
@@ -846,8 +907,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readSearchSuggestInput,
     handler: async (i) => {
-      const q = takeQuery(i.q, { wordLimit: false });
+      const { q } = readSearchSuggestInput(i);
       const count = Math.min(Math.max(parseInt(i.count, 10) || 5, 1), 20);
       const suggestions = await wikipediaSuggestions(q, count);
       return markUntrusted({ query: q, count: suggestions.length, suggestions });
@@ -978,28 +1040,9 @@ export const SEARCH_TOOLS = [
         },
       },
     },
+    validateInput: readMultiSearchInput,
     handler: async (i) => {
-      const queries = i.queries;
-      if (!Array.isArray(queries) || queries.length < 2 || queries.length > 5) {
-        throw bad('"queries" must be an array of 2-5 search query strings');
-      }
-      const count = Math.min(Math.max(parseInt(i.count, 10) || 5, 1), 10);
-      const freshness = FRESHNESS.has(i.freshness) ? i.freshness : undefined;
-      // Fan out over UNIQUE queries only.
-      //
-      // The price is flat for 2-5 queries but every query was a separate billed
-      // upstream request, so ["x","x","x","x","x"] cost five of them for one
-      // sale - a leak on honest duplicates and a free multiplier for anyone
-      // who noticed.
-      //
-      // The response shape is unchanged: the caller still gets one entry per
-      // query they sent, in the order they sent it. Only the number of times we
-      // PAY for the same answer changes.
-      const normalized = queries.map((raw) => (typeof raw === "string" ? raw.trim().slice(0, 400) : ""));
-      normalized.forEach((q, n) => { if (q) assertWordLimit(q, `queries[${n}]`); });
-      const unique = [...new Set(normalized.filter(Boolean))];
-      // Nothing left to search is the request's fault, and never a charged 200.
-      if (!unique.length) throw bad('every entry in "queries" is empty; send 2-5 non-empty strings');
+      const { count, freshness, normalized, unique } = readMultiSearchInput(i);
       const fetched = new Map();
       const failed = new Map();
       // Each query settles on its own: one upstream failure does not discard

@@ -8,7 +8,9 @@
 // A sale whose request names a listed host in its Referer or Origin (the host
 // itself or a subdomain of it), or whose User-Agent holds a listed substring
 // (case ignored), takes that source's label; the first source in the list that
-// matches wins; any other sale is "direct". Plain host and substring matches
+// matches wins; a sale no source matches whose User-Agent says its sender
+// checks services (isCheckerUa, src/traffic-classifier.js) is "checker"; any
+// other sale is "direct". Plain host and substring matches
 // only, never a pattern. Unset or refused, nothing is read and the column stays
 // NULL (the view counts those as "unrecorded"), so "direct" always means the
 // sources were loaded and none matched.
@@ -16,7 +18,12 @@
 // Only the label is stored: never the User-Agent, the Referer, the Origin or
 // an address. Each header is cut to a fixed length before it is read.
 
+import { isCheckerUa } from "./traffic-classifier.js";
+
 export const BUYER_ORIGIN_DIRECT = "direct";
+// A client whose User-Agent says it checks services.
+// Not a reserved word: a configured source of the same name means the same.
+export const CHECKER_ORIGIN = "checker";
 export const BUYER_ORIGIN_UNRECORDED = "unrecorded";
 export const MAX_SOURCES = 20;
 export const MAX_PATTERNS = 20;
@@ -105,7 +112,8 @@ export function headerHostOf(value) {
 }
 const hostMatches = (host, h) => host !== "" && (host === h || (host.length > h.length && host.endsWith(h) && host[host.length - h.length - 1] === "."));
 
-/** The label for a request against `sources`: the first source that matches, else "direct". */
+/** The label for a request against `sources`: the first source that matches,
+ *  else "checker" for a User-Agent that says so, else "direct". */
 export function buyerOriginFor(req, sources) {
   if (!Array.isArray(sources) || !sources.length) return null;
   const hosts = [headerHostOf(oneHeader(req, "referer")), headerHostOf(oneHeader(req, "origin"))];
@@ -114,7 +122,7 @@ export function buyerOriginFor(req, sources) {
     if (s.hosts.some((h) => hosts.some((host) => hostMatches(host, h)))) return s.label;
     if (ua && s.userAgents.some((u) => ua.includes(u))) return s.label;
   }
-  return BUYER_ORIGIN_DIRECT;
+  return isCheckerUa(ua) ? CHECKER_ORIGIN : BUYER_ORIGIN_DIRECT;
 }
 
 /** The label the sales ledger stores for a sale made on `req`: null while no sources are loaded. Never throws. */

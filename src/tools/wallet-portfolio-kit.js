@@ -57,6 +57,19 @@ const NETWORK_LIST = WALLET_CHAIN_NAMES.join(", ");
 // captured reads of these addresses).
 export const AAVE_COLLECTOR_BASE = "0xBA9424d650A4F5c80a0dA641254d1AcCE2A37057";
 export const AAVE_COLLECTOR_ETHEREUM = "0x464C71f6c2F760DdA6093dCB91C24c39e5d6e18c";
+/** The input checks of wallet-pnl, run before payment and before any source is read. */
+function readWalletPnlInput(i) {
+  const address = takeAddress(i?.address);
+  const network = i?.network === undefined || i?.network === null || i?.network === "" ? "base" : takeNetwork(i.network);
+  const days = takeDays(i?.days);
+  return { address, network, days };
+}
+/** The input checks of wallet-positions, run before payment and before any source is read. */
+function readWalletPositionsInput(i) {
+  const address = takeAddress(i?.address);
+  const networks = takeNetworks(i?.networks);
+  return { address, networks };
+}
 
 export const WALLET_PORTFOLIO_TOOLS = [
   {
@@ -121,9 +134,9 @@ export const WALLET_PORTFOLIO_TOOLS = [
         },
       },
     },
+    validateInput: readWalletPositionsInput,
     handler: async (i) => {
-      const address = takeAddress(i?.address);
-      const networks = takeNetworks(i?.networks);
+      const { address, networks } = readWalletPositionsInput(i);
       return walletPositions(address, networks);
     },
   },
@@ -188,10 +201,9 @@ export const WALLET_PORTFOLIO_TOOLS = [
         },
       },
     },
+    validateInput: readWalletPnlInput,
     handler: async (i) => {
-      const address = takeAddress(i?.address);
-      const network = i?.network === undefined || i?.network === null || i?.network === "" ? "base" : takeNetwork(i.network);
-      const days = takeDays(i?.days);
+      const { address, network, days } = readWalletPnlInput(i);
       return walletPnl(address, network, days);
     },
   },

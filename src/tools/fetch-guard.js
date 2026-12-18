@@ -633,11 +633,9 @@ export async function assertPublicUrl(rawUrl, { ownUpstream = false, sink = null
 function asOwnUpstreamRefusal(err) {
   return err?.statusCode === 400 && err.message === UNRESOLVED_OR_PRIVATE ? ownUpstreamUnresolved(err) : err;
 }
-/** `sink`: when given, `sink.addresses` is set to the addresses the check
- *  read for the host ([{ address, family }]; a literal IP as itself). */
-async function assertCallerUrl(rawUrl, sink = null, via = "fetch") {
-  // Inside a run whose ceiling has passed (src/run-ceiling.js) no lookup starts.
-  assertBeforeCeiling();
+/** A caller's URL parsed, its form alone checked (nothing is looked up): a
+ *  tool that fetches the URL as sent runs it before payment too. */
+export function httpUrlOf(rawUrl) {
   let url;
   try {
     url = new URL(rawUrl);
@@ -647,6 +645,14 @@ async function assertCallerUrl(rawUrl, sink = null, via = "fetch") {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw badRequest("Only http(s) URLs are supported");
   }
+  return url;
+}
+/** `sink`: when given, `sink.addresses` is set to the addresses the check
+ *  read for the host ([{ address, family }]; a literal IP as itself). */
+async function assertCallerUrl(rawUrl, sink = null, via = "fetch") {
+  // Inside a run whose ceiling has passed (src/run-ceiling.js) no lookup starts.
+  assertBeforeCeiling();
+  const url = httpUrlOf(rawUrl);
   // Strip any userinfo (user:pass@host): we won't forward caller-smuggled
   // credentials to an upstream host from our egress IP, and userinfo can
   // confuse host parsing.

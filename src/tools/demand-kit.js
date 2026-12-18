@@ -2,7 +2,7 @@
 //   pdf-to-markdown   ("pdf to markdown" / "convert pdf")
 // All deterministic, no AI, inputs SSRF-guarded via safeFetch.
 import { pdfToText, PDF_FETCH_MAX_BYTES } from "./pdf.js";
-import { safeFetch } from "./fetch-guard.js";
+import { safeFetch, httpUrlOf } from "./fetch-guard.js";
 import { capText } from "./answer-cap.js";
 
 function bad(message, statusCode = 400) {
@@ -58,6 +58,7 @@ export const DEMAND_TOOLS = [
       inputSchema: { properties: { url: { type: "string", description: `Public URL of the PDF (max ${capText(PDF_FETCH_MAX_BYTES)})` } }, required: ["url"] },
       output: { example: { pages: 1, wordCount: 13, markdown: "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.\n\n## -- 1 of 1 --", untrustedContent: true } },
     },
+    validateInput: (i) => { httpUrlOf(need(i, "url")); },
     handler: async (i) => {
       const r = await pdfToText(need(i, "url"));
       return { url: r.url, pages: r.pages, title: r.info?.title ?? null, wordCount: r.wordCount, markdown: textToMarkdown(r.text), untrustedContent: true };

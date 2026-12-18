@@ -8,7 +8,7 @@
 // credits; a leg the source rate-limited ends the run.
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { ATTRIBUTIONS, OPEN_METEO_ATTRIBUTION, C3S_CREDIT, CEMS_CREDIT, CMIP6_CREDIT, GEONAMES_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
-import { bad, openMeteoJson, resolveLocation, locationFields, LOCATION_PROPERTIES } from "./weather-kit.js";
+import { bad, openMeteoJson, checkLocation, resolveLocation, locationFields, LOCATION_PROPERTIES } from "./weather-kit.js";
 import { WEATHER_ENERGY_TOOLS, normalsFor, cellOf, doyOf } from "./weather-energy-kit.js";
 import { WEATHER_HAZARD_TOOLS } from "./weather-hazard-kit.js";
 
@@ -205,6 +205,7 @@ export const WEATHER_REPORT_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); },
     handler: climateRiskReport,
   },
 ];

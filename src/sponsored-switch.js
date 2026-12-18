@@ -21,3 +21,45 @@ export function sponsoredOptOut(v) {
   if (v === false || v === 0) return true;
   return typeof v === "string" && ["off", "false", "0", "no"].includes(v.trim().toLowerCase());
 }
+
+// Seller ads (src/seller-ads.js): an outside seller buys one labeled ad for its
+// own service. SELLER_ADS is "on" (sold and shown), "closing" (ads already paid
+// for run to their end, none is sold) or anything else (off: nothing is sold or
+// shown, and an ad still running is held, then ended with its unused days
+// refunded).
+export const SELLER_ADS_PATH = "/sell/ads";
+export const SELLER_AD_MANAGE_PATH = "/sell/manage";
+export const SELLER_AD_LINK_PATH = "/sponsored/go";
+export const SELLER_AD_CENTS = 1000;
+export const SELLER_AD_DAYS = 7;
+export const SELLER_AD_PRICE = `$${SELLER_AD_CENTS / 100}`;
+/** An ad we paused is ended, its unused days refunded, after this many days. */
+export const SELLER_AD_PAUSE_MAX_DAYS = 7;
+/** An unpaid draft is deleted after this many days. */
+export const SELLER_AD_DRAFT_KEEP_DAYS = 7;
+/** An advertiser's email is deleted this many days after its ad ends. */
+export const SELLER_AD_EMAIL_KEEP_DAYS = 90;
+export const sellerAdsMode = (env = process.env) => { const v = String(env?.SELLER_ADS ?? "").trim(); return v === "on" || v === "closing" ? v : "off"; };
+/** Paid seller ads are shown, and their copy is served. */
+export const sellerAdsShown = (env = process.env) => sellerAdsMode(env) !== "off";
+let recordsHeld = false;
+/** The store (src/seller-ads.js) says whether it holds any order or ad, each time it is read or written. */
+export const noteSellerAdRecords = (held) => { recordsHeld = held === true; };
+/** The /privacy item, the advertising terms and the private page are served: while ads may run, and after that while any record is held. */
+export const sellerAdTextsServed = (env = process.env) => sellerAdsShown(env) || recordsHeld;
+/** A seller ad can be bought: the switch, the card checkout with its signed
+ *  webhook, and the mail that carries the receipt. Copy that offers one reads this. */
+export function sellerAdsForSale(env = process.env) {
+  const set = (k) => Boolean(String(env?.[k] ?? "").trim());
+  return sellerAdsMode(env) === "on" && set("STRIPE_SECRET_KEY") && (set("STRIPE_WEBHOOK_SECRET") || set("STRIPE_WEBHOOK_SECRET_NEXT"))
+    && set("EMAIL_FROM") && (set("ZEPTOMAIL_TOKEN") || set("RESEND_API_KEY"));
+}
+/** Any ad (a sponsored tool or a seller ad) may be shown. */
+export const anyAdsShown = (env = process.env) => sponsoredListingsEnabled(env) || sellerAdsShown(env);
+/** Seller ads that may run at once: SELLER_ADS_MAX (a whole number of at least 1), default 5. */
+export const SELLER_ADS_MAX_DEFAULT = 5;
+export function sellerAdsMax(env = process.env) {
+  const raw = String(env?.SELLER_ADS_MAX ?? "").trim();
+  const n = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  return n >= 1 ? n : SELLER_ADS_MAX_DEFAULT;
+}

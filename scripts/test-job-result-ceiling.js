@@ -51,7 +51,7 @@ ok(C.JOB_RESULT_DEFAULT_BYTES === TASK_MAX_RESULT_DEFAULT_BYTES, "the ceiling mo
 
 // ---- 1. every job route fits its largest answer -----------------------------------
 const documented = [];
-const MEDIA_IN_JSON = /b64_json|"encoding":"base64"|data:(image|video|audio)\//;
+const MEDIA_IN_JSON = /b64_json|"b64":|"encoding":"base64"|data:(image|video|audio)\//;
 let srv = null;
 try {
   srv = await bootServer({ stores: "job-ceiling", env: { FREE_MODE: "true", OPENROUTER_API_KEY: "test-not-called", OPENROUTER_TTS_ENABLED: "true" } });
@@ -100,6 +100,20 @@ ok(C.JOB_ANSWER_MAX_BYTES["v1-videos"] >= C.base64Bytes(C.VIDEO_CLIP_MAX_BYTES),
 ok(C.JOB_ANSWER_MAX_BYTES["v1-images-pro"] >= C.base64Bytes(C.JOB_IMAGE_MAX_SIDE ** 2 * 4), "an image job's ceiling covers an uncompressed RGBA bitmap at the largest side");
 const pub = taskRetentionPublic();
 ok(pub.maxSize === "8 MB" && pub.mediaMaxBytes >= C.jobResultCeilingBytes("v1-videos") && /MB$/.test(pub.mediaMaxSize), `/privacy states both sizes the store keeps (${pub.maxSize}, ${pub.mediaMaxSize})`);
+
+// The article answers five JPEGs in its JSON: the ceiling holds each at the
+// kit's own bound, and such an answer is kept as a job (it was over 8 MiB,
+// charged and dropped).
+{
+  const { LINKEDIN_SIZES, LINKEDIN_LIMITS } = await import("../src/tools/linkedin-article-kit.js");
+  const files = LINKEDIN_SIZES.cover.length + LINKEDIN_SIZES.inline.length;
+  ok(C.JOB_ARTICLE_IMAGES === files && C.JOB_ARTICLE_IMAGE_MAX_BYTES === LINKEDIN_LIMITS.imageMaxBytes, `the article's ceiling counts the kit's own pictures and bound (${files} of ${LINKEDIN_LIMITS.imageMaxBytes} bytes)`);
+  const st = createTaskStore({ dir: join(dir, "article"), log: () => {} });
+  const a = await st.create({ slug: "linkedin-article" });
+  const b64 = "A".repeat(4 * Math.ceil(LINKEDIN_LIMITS.imageMaxBytes / 3));
+  await st.complete(a.taskId, { httpStatus: 200, headers: {}, body: { report: "r".repeat(60_000), images: [{ files: Array.from({ length: files }, () => ({ b64 })) }] } });
+  ok((await st.get(a.taskId)).status === "completed", "an article with every picture at its bound is kept");
+}
 
 // ---- 2 and 3. the store, on the production case and past the ceiling ---------------
 const TX = "0x3a3d7640a5b6a40138e77aea914943ba6b7d3b7b69466ab67c3a790247039907";
@@ -206,9 +220,13 @@ for (const [slug, input] of [["v1-videos", {}], ["v1-images-fast", {}], ["v1-ima
   const OLD_SPACE_MB = 6144, STEADY_MB = 3.36 * 1024, PEAK_COPIES = 4, REPLAY_COPIES = 3;
   const largestRun = Math.max(...["v1-videos", "v1-images-fast", "image-gen-premium"].map((s) => C.jobResultHeapBytes(s, { upscale: 4 }))) / 1048576;
   const jobsMb = Math.max(C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB, largestRun) * PEAK_COPIES / C.JOB_RESULT_HEAP_MULTIPLE;
-  const total = STEADY_MB + jobsMb + IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES;
+  // Reads of finished results: one copy each up to the read budget's hard
+  // bound, and the text of the one record being parsed.
+  const { createReadBudget: budgetOf, provisionalBytesOf } = await import("../src/job-read-budget.js");
+  const readsMb = (budgetOf({ maxBytes: 512 * 1048576 }).view().hardBytes + provisionalBytesOf()) / 1048576;
+  const total = STEADY_MB + jobsMb + IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES + readsMb;
   ok(IDEM_LARGE_MEMORY_DEFAULT_MB === 96, `the replay store's large bytes in flight default to ${IDEM_LARGE_MEMORY_DEFAULT_MB} MB`);
-  ok(total < OLD_SPACE_MB, `steady ${STEADY_MB.toFixed(0)} + job results ${jobsMb.toFixed(0)} + replay ${IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES} = ${total.toFixed(0)} MB, under the ${OLD_SPACE_MB} MB old space`);
+  ok(total < OLD_SPACE_MB, `steady ${STEADY_MB.toFixed(0)} + job results ${jobsMb.toFixed(0)} + replay ${IDEM_LARGE_MEMORY_DEFAULT_MB * REPLAY_COPIES} + result reads ${readsMb.toFixed(0)} = ${total.toFixed(0)} MB, under the ${OLD_SPACE_MB} MB old space`);
   const before = STEADY_MB + C.JOB_LARGE_RESULT_BUDGET_DEFAULT_MB * PEAK_COPIES + 256 * REPLAY_COPIES;
   ok(before > OLD_SPACE_MB, `control: the earlier bounds (one copy reserved, 256 MB replay) allowed ${before.toFixed(0)} MB, past it`);
 }
@@ -241,7 +259,7 @@ for (const r of ups) r();
   const { UPSCALE_MAX_FACTOR, MAX_DIM, runImageOp } = await import("../src/tools/image-ops.js");
   const { Jimp } = await import("jimp");
   const videos = documented.filter((d) => d.kind === "video"), images = documented.filter((d) => d.kind === "image");
-  ok(videos.length === 4 && images.length >= 2, `every media job route is read with its documented maximum (videos: ${videos.map((d) => `${d.slug}:${d.seconds ?? "fixed"}`).join(", ")}; images: ${images.map((d) => `${d.slug}:${d.upscale ? `x${d.upscale}` : "none"}`).join(", ")})`);
+  ok(videos.length === 5 && images.length >= 2, `every media job route is read with its documented maximum (videos: ${videos.map((d) => `${d.slug}:${d.seconds ?? "fixed"}`).join(", ")}; images: ${images.map((d) => `${d.slug}:${d.upscale ? `x${d.upscale}` : "none"}`).join(", ")})`);
   ok(videos.every((d) => d.seconds === null || d.seconds <= VIDEOS_MAX_SECONDS), `no video route documents a clip longer than ${VIDEOS_MAX_SECONDS} s, the length the clip bound is sized for`);
   // A 10 s clip with sound measured about 24.7 MB (scaled from the 4 s
   // production clip of 7.4 MB); the bound leaves room for a busier scene.
@@ -424,7 +442,7 @@ for (const r of ups) r();
 // ---- 7b. one caller's share of the read budget ----------------------------------
 // One caller's reads of its own results never spend the whole budget: past a
 // quarter of it, its next result is refused (its own excess) while another
-// caller is still admitted, past the budget up to twice it; reads of one job
+// caller is still admitted, past the budget up to half as much again; reads of one job
 // share one hold; a lone caller still reads a result larger than its share,
 // or than the budget. The share is counted under an address's networks too
 // (an IPv6 /64's /56 and /48, an IPv4 address's /24), and every request that
@@ -439,7 +457,7 @@ for (const r of ups) r();
   const MB = 1024 * 1024;
   const b = createReadBudget({ maxBytes: 64 * MB });
   const v = () => b.view();
-  ok(v().shareBytes === 16 * MB && v().hardBytes === 128 * MB, "the share is a quarter of the budget, the hard bound twice it");
+  ok(v().shareBytes === 16 * MB && v().hardBytes === 96 * MB, "the share is a quarter of the budget, the hard bound half as much again as it");
   const lone = readHold(b, { id: "job:huge", who: ["ip:10.0.0.9"] });
   ok(lone.grow(100 * MB), "control: a lone caller reads a result larger than the whole budget");
   lone.release();
@@ -457,9 +475,9 @@ for (const r of ups) r();
   const past = readHold(b, { id: "job:o0b", who: ["ip:10.1.0.1"] });
   ok(!past.grow(1 * MB), "past the budget a caller already holding a result is refused");
   const fresh = readHold(b, { id: "job:n1", who: ["ip:10.2.0.1"] });
-  ok(fresh.grow(40 * MB) && v().heldBytes <= 128 * MB, "a newcomer is admitted up to the hard bound");
+  ok(fresh.grow(20 * MB) && v().heldBytes <= 96 * MB, "a newcomer is admitted up to the hard bound");
   const over = readHold(b, { id: "job:n2", who: ["ip:10.3.0.1"] });
-  ok(!over.grow(40 * MB) && v().heldBytes <= 128 * MB, "and refused past it");
+  ok(!over.grow(40 * MB) && v().heldBytes <= 96 * MB, "and refused past it");
   for (const h of [a1, a1again, a2, a3, ...others, past, fresh, over]) h.release();
   ok(v().heldBytes === 0 && v().jobs === 0, "every hold gives back its bytes once released");
 
@@ -538,8 +556,8 @@ for (const r of ups) r();
 // that polled, stalled and polled again every 30 s held its place for good,
 // and from 24 /48s (one stalled result each past the budget) held the hard
 // bound: a newcomer's poll answered 503 at 35, 65 and 95 s. Now a reader cut
-// for its pace, or a poll closed before its answer, marks its keys (its own
-// and its networks) slow for 10 minutes: no grace, its holds count double
+// for its pace marks its keys (its own and its networks), and a poll closed
+// before its answer its own keys, slow for 10 minutes: no grace, its holds count double
 // toward its share, and it is not admitted past the budget. Controls: a
 // client cut once still reads its answer whole at the pace; a media range a
 // player closes marks nothing; a mark ends after 10 minutes.
@@ -610,7 +628,8 @@ for (const r of ups) r();
   await closeOne({ markOnClose: false });
   ok(nb.view().slowKeys === 0, "control: a media range closed by its player marks nothing");
   await closeOne();
-  ok(nb.view().slowKeys === 2 && nb.isSlow(["net:10.20.30.0/24"]), "a poll closed before its answer marks its address and /24");
+  ok(nb.view().slowKeys === 1 && nb.isSlow(["ip:10.20.30.40"]) && !nb.isSlow(["net:10.20.30.0/24"]), "a poll closed before its answer marks its own address, never its neighbors' /24");
+  ok(readHold(nb, { id: "job:neighbor", who: ["ip:10.20.30.41"] }).pace(base).graceMs === 300, "a neighbor in that /24 keeps its grace");
   clock += JOB_READ_SLOW_MARK_MS + 1;
   ok(!nb.isSlow(["ip:10.20.30.40"]) && readHold(nb, { id: "job:later", who: ["ip:10.20.30.40"] }).pace(base).graceMs === 300, "the mark ends after 10 minutes and the grace comes back");
 }
@@ -758,8 +777,28 @@ for (const r of ups) r();
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${t.taskId}`);
     const j = await r.json();
     ok(r.status === 200 && j.result?.video?.base64?.length === 3 * MB && seenAtLoad === size, `a poll after the restart held the result's size before it read the record (${seenAtLoad} bytes)`);
+    seenAtLoad = -1;
     const u = await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${"e".repeat(48)}`);
-    ok(u.status === 404 && seenAtLoad === 0, `a poll of an id the store has no record of holds nothing (its size read finds none: ${seenAtLoad} bytes), and is a 404`);
+    ok(u.status === 404 && seenAtLoad === -1, "a poll of an id the store has no record of reads no whole record, and is a 404");
+    // Text past ASCII is held at what it takes on the wire, not its character count.
+    const cjk = s2.create({ slug: "research" });
+    s2.complete(cjk.taskId, { body: { text: "\u6f22".repeat(2 * MB) } });
+    const openWas = jb.open; let opened = 0;
+    jb.open = (hid, who, n) => { opened = n; return openWas(hid, who, n); };
+    wrapped.resultBytesHint = () => null; wrapped.resultSizeOf = () => null;
+    const fitWas = jb.fit; jb.fit = (e, n) => { opened = n; return fitWas(e, n); };
+    await (await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${cjk.taskId}`)).arrayBuffer();
+    jb.open = openWas; jb.fit = fitWas;
+    ok(opened >= 6 * MB, `a result of 2 M three-byte characters is held at its wire size (${opened} bytes)`);
+    // A job that finished between its size read (working: 0) and its record's
+    // read holds its result's size before that read.
+    wrapped.resultBytesHint = () => 0;
+    const raced = await (await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${t.taskId}`)).json();
+    ok(raced.status === "completed" && raced.result?.video?.base64?.length === 3 * MB && seenAtLoad === size, `a poll of a job that finished after its size was read holds the result's size before it reads the record (${seenAtLoad} bytes)`);
+    const w = await s2.create({ slug: "v1-videos" });
+    seenAtLoad = -1;
+    const working = await (await fetch(`http://127.0.0.1:${server.address().port}/api/jobs/${w.taskId}`)).json();
+    ok(working.status === "working" && seenAtLoad === -1, "control: a working job is answered from its state, its record never read whole");
     await waitUntil(() => jb.view().heldBytes === 0, { deadlineMs: 3_000, stepMs: 20 });
     ok(jb.view().heldBytes === 0, "and both give their holds back");
   } finally { server.close(); }

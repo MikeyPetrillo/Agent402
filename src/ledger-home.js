@@ -132,13 +132,14 @@ export function socialCardText(toolCount, opts) {
 }
 
 /** The home meta description: the snippet a search result shows. It says
- *  what the lead says (src/positioning.js) in fewer words and offers nothing by
- *  card, so no card switch can make a cached snippet untrue; the wallet wording
- *  names MPP only when `mpp` is on (the page's own switch). `receipts` is
- *  accepted for callers that pass it and changes nothing. */
+ *  what buyers pay for (each has a page: /ai-chat, /images-and-video,
+ *  /markets) and offers nothing by card, so no card switch can make a cached
+ *  snippet untrue; the wallet wording names MPP only when `mpp` is on (the
+ *  page's own switch). `receipts` is accepted for callers that pass it and
+ *  changes nothing. */
 export function homeDescription(opts) {
   const mpp = opts && "mpp" in opts ? Boolean(opts.mpp) : true;
-  return `Let your AI act on the world: open a live page, pull current rates, decode a barcode, make an image or a voice clip. Paid per call over ${mpp ? "x402 and MPP" : "x402"}.`;
+  return `AI chat, images, video and blockchain data for AI agents, plus 500+ more tools. No API key, and a price before you pay. Paid per call over ${mpp ? "x402 and MPP" : "x402"}.`;
 }
 
 /** The lead's actions, each phrase linked to its tool page when this catalog
@@ -187,7 +188,7 @@ export function ledgerHomePage(baseUrl, catalog, stats, _leaderboardSnapshot, sk
   // The hero's links are the lead's three examples, the pay doors' actions
   // (two per door; the card door only while credits are on sale) and "New
   // here?": the pay line's words stay, unlinked; the doors, the nav and the
-  // footer reach /credits and /what-is-x402.
+  // footer reach /credits and /101.
   const payHtml = esc(lead.pay);
   const leadHtml = `${leadActionsHtml(tools)} ${esc(LEAD_FRESH)}`;
   const doorLink = 'class="hm-paydoor-link ml-tap" style="font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1px solid var(--dash);white-space:nowrap;"';

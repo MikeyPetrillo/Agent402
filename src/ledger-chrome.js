@@ -539,6 +539,8 @@ h1 { text-wrap: balance; }
 h1, h2, h3, h4 { line-height: 1.25; }
 body { text-wrap-style: auto; }
 h1, th, button, .btn, [class*="kicker"], [class*="eyebrow"], [class*="chip"], [class*="badge"] { text-wrap-style: balance; }
+/* On a phone a section heading balances too, so its last word is not left alone. */
+@media (max-width: 600px) { h2, h3 { text-wrap-style: balance; } }
 /* Wrap rules (DESIGN.md "Wrap"). Prose takes its section's width up to a
    reading measure instead of a narrow pixel cap beside empty space; a short
    label, chip or link never breaks inside itself; a row of links or tags wraps
@@ -589,7 +591,7 @@ details > p, .ml-faq-row > p { max-width: var(--measure); }
 /* The register-your-API field (chain pages, /sell, /mpp-marketplace): the field keeps room for its example origin
    and the submit button moves under it when the row is too narrow for both. */
 :has(> #reg-origin) { flex-wrap: wrap; }
-#reg-origin { flex: 1 1 220px !important; min-width: 0; }
+#reg-origin { flex: 1 1 250px !important; min-width: 0; }
 .ml-linkrow > * { display: inline-block; white-space: nowrap; margin-right: var(--sp-4); }
 .ml-linkrow > :last-child { margin-right: 0; }
 .ml-meta { display: flex; flex-wrap: wrap; row-gap: var(--sp-1); margin: var(--sp-2) 0 0; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--faint); }
@@ -970,6 +972,8 @@ main:focus, main:focus-visible { outline: none !important; }
 .ml-code-head > span { white-space: nowrap; }
 .ml-code-head > .ml-code-copy { position: static; }
 .ml-code-copy { position: absolute; top: 7px; right: 8px; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 36px; padding: var(--sp-1) var(--sp-2); background: var(--panel); color: var(--on-panel); border: 1px solid var(--on-panel-faint); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1; cursor: pointer; }
+/* On a phone a long line runs the full width, under the button: the code starts below it instead. */
+@media (max-width: 560px) { .ml-code[data-copy]:not(:has(> .ml-code-head)) > pre { padding-top: calc(var(--tap-min) + var(--sp-3)); } }
 .ml-code-copy:hover { border-color: var(--on-panel); }
 .ml-code-copy.is-done { color: var(--accent-lit); border-color: var(--accent-lit); }
 /* Touch targets (DESIGN.md "Controls and focus"): on a coarse pointer the header's brand link, theme
@@ -997,6 +1001,7 @@ main:focus, main:focus-visible { outline: none !important; }
   /* A link that stands on its own (marked by site-chrome.js), and a disclosure row. */
   .ml-tap44 { display: inline-flex !important; align-items: center; justify-content: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
   .ml-tap44b { display: flex !important; align-items: center; min-height: var(--tap-min) !important; min-width: var(--tap-min); }
+  .ml-card.ml-tap44b { align-items: stretch; }
   summary { min-height: var(--tap-min); }
   button { min-width: var(--tap-min); }
 }
@@ -1277,12 +1282,14 @@ function navPanels() {
     tools: { width: "mlc-w280", cols: [[{ label: "OUR 500+ TOOLS", rows: [
       ["/tools", "Agent402 tools", "browse by category"],
       ["/skills", "Skill packs", "one payment, several tools"],
-      ["/tools/category/llm", "LLM gateway", "chat · messages · metered · images"],
+      ["/ai-chat", "AI chat", "OpenAI and Anthropic formats"],
+      ["/images-and-video", "Images and video", "from a prompt"],
+      ["/markets", "Blockchain data", "SQL · funding · pegs"],
+      ["/tools/category/llm", "LLM gateway", "every model route"],
       ["/weather", "Weather", "forecasts · history · site risk"],
       ["/speech", "Speech and transcription", "text-to-speech · audio to text"],
       ["/alerts", "Alerts", "a signed POST when it changes"],
       ["/memory", "Memory", "state kept between runs"],
-      ["/markets", "Market data", "quotes · funding · on-chain"],
       ["/tools/category/crypto", "Crypto, DeFi and Solana", "perps · yields · token risk"],
       ["/playground", "Playground", "try free · PoW"],
     ] }]] },
@@ -1314,8 +1321,6 @@ function navPanels() {
       ] }],
       [{ label: "LEARN", rows: [
         ["/101", "x402 & MPP 101", "walkthrough"],
-        ["/what-is-x402", "x402 and MPP", "on Agent402"],
-        ["/what-is-mpp", "MPP", "on Agent402"],
         ["/agentic-finance", "Agentic finance", "the category"],
         ["/glossary", "Glossary", "the terms"],
         ["/guides", "Guides", "hosts, router, selling"],
@@ -1354,7 +1359,7 @@ const PANEL_HTML = { marketplace: () => panelHtml("marketplace"), sell: () => pa
 // breadcrumb read the same map. A path outside every section is top level
 // (/pricing, /company, the legal pages): it lights its own link, if any.
 const SECTION_RULES = [
-  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/alerts", "/memory", "/markets", "/free-tools"]],
+  ["tools", /^\/(tools|skills)(\/|$)/, ["/playground", "/sdk-playground", "/weather", "/speech", "/alerts", "/memory", "/markets", "/ai-chat", "/images-and-video", "/free-tools"]],
   ["reports", /^\/(reports|monitors)(\/|$)/, []],
   ["marketplace", /^\/marketplace(\/|$)/, ["/mpp-marketplace", "/leaderboard", "/revenue"]],
   ["sell", /^\/(sell|tollbooth|contribute)(\/|$)/, []],
@@ -1577,9 +1582,10 @@ export function ledgerFooterCompact({ credits = true } = {}) {
   // nothing gets clicked.
   //
   // What was dropped is still reachable - playground, skills, leaderboard,
-  // integrations, transactions, glossary, agentic finance and what-is-x402 are
-  // all in the sitemap and in the nav, so this costs discoverability nowhere
-  // that matters. `transparency` is the exception and stays: it is NOT in the
+  // integrations, transactions, glossary and agentic finance are all in the
+  // sitemap and in the nav (what-is-x402 is in the sitemap and linked from the
+  // glossary and learn pages), so this costs discoverability nowhere that
+  // matters. `transparency` is the exception and stays: it is NOT in the
   // sitemap, so removing its only link would orphan the page outright.
   //
   // While the site names the AWS Marketplace listing (the Docs menu row on

@@ -462,6 +462,12 @@ const overJ = await over.json();
 ok(over.status === 400 && overJ.roomUsd === 81.5 && /\$81\.50/.test(overJ.error), `an over-cap top-up is refused before payment with the room left (${overJ.error})`);
 const topR = await (await req("/credits/account/top-up", { method: "POST", body: { key: K.keyId, pack: "credits-20" }, headers: { ...C, ...SAME } })).json();
 ok(/^https:\/\/checkout\.stripe\.com\//.test(topR.url), "a top-up that fits opens checkout");
+{
+  // Signed in as one person, naming a balance another person holds: no checkout is made, for a pack the same request may buy for its own balance.
+  const before = creates.length;
+  const foreign = await req("/credits/account/top-up", { method: "POST", body: { key: L.keyId, pack: "credits-20", email: "l@x.com" }, headers: { ...C, ...SAME } });
+  ok(L.keyId !== K.keyId && foreign.status === 404 && creates.length === before, `a top-up of another account's balance is refused and opens no checkout (${foreign.status})`);
+}
 // A new key needs a fresh sign-in: a session whose link was used more than
 // NEW_KEY_FRESH_SIGN_IN_MS ago is refused (and the old key keeps working).
 const clockAtSignIn = clock;

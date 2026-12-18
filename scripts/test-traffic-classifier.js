@@ -7,7 +7,7 @@ import { mkdtempSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bootServer } from "./lib/boot-server.js";
-import { classify, templatePath, createTrafficStore, indexerFor, CLASSES, DEFAULTS } from "../src/traffic-classifier.js";
+import { classify, templatePath, createTrafficStore, indexerFor, isCheckerUa, CLASSES, DEFAULTS } from "../src/traffic-classifier.js";
 
 let pass = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { console.error(`FAIL: ${m}`); process.exit(1); } };
@@ -24,6 +24,16 @@ ok(classify({ ...base, status: 402, ipDistinctPaths: 99 }) === "crawler", "...ev
 ok(classify({ ...base, ua: "Mozilla/5.0 (compatible; x402scan/1.0)" , ipDistinctPaths: 99 }) === "known-indexer", "a named indexer UA is known-indexer whatever it does");
 ok(classify({ ...base, path: "/docs", ua: "Mozilla/5.0 (Macintosh) Chrome/120", accept: "text/html,*/*" }) === "human", "a browser on an HTML page is human");
 ok(classify({ ...base, path: "/api/hash", ua: "Mozilla/5.0 (Macintosh) Chrome/120", accept: "text/html" }) === "other", "a browser on /api is not human");
+// Who says it checks services (uptime, liveness, trust), read from the User-Agent alone.
+{
+  const checkers = ["x402-uptime/1.2", "Mozilla/5.0 (compatible; UptimeBot/2.0; +https://example.com)", "LivenessProbe/1.0", "x402-liveness-checker (+https://example.com)", "example-trust-index/0.3", "TrustScore-Bot/1", "agent-reliability-scanner/2", "x402 observatory", "endpoint-monitor/1.0", "SiteMonitor/4", "kube-probe/1.31", "health-check", "seller_probe/1", "api-checker/2", "reputation-crawler"];
+  const missed = checkers.filter((u) => !isCheckerUa(u));
+  ok(missed.length === 0, `a User-Agent that declares a checker reads as one${missed.length ? `: missed ${missed.join(" | ")}` : ` (${checkers.length})`}`);
+  const others = ["", undefined, null, 7, "node", "axios/1.7.2", "python-requests/2.32", "curl/8.7.1", "x402-fetch/0.6.1", "mppx/0.9.2", "agent402-client/0.9.0", "agent402-mcp/0.23.5", "Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/130 Safari/537.36", "Mozilla/5.0 (compatible; GPTBot/1.0)", "Claude-User/1.0", "x402scan/1.0", "price-monitor/1.0", "fact-checker/2", "TrustWallet/8.1", "wallet-monitor/1", "x402-checkout/1.0", "shop-api-checkout", "brand-monitoring-agent", "Entrust-client/3", "problem-solver/1"];
+  const wrong = others.filter((u) => isCheckerUa(u));
+  ok(wrong.length === 0, `buyers, libraries, browsers, AI agents and indexers do not${wrong.length ? `: ${wrong.join(" | ")}` : ` (${others.length})`}`);
+  ok(!isCheckerUa(`${"a".repeat(600)} uptime`), "only the header's first 512 characters are read");
+}
 ok(classify({ ...base, ua: "Mozilla/5.0 (compatible; GPTBot/1.0)" }) === "ai-crawler" && indexerFor("Mozilla/5.0 (compatible; GPTBot/1.0)").name === "ai-crawler", "AI crawlers are their own class and still a named indexer (scripts/test-ai-traffic.js)");
 ok(classify({ ...base, status: 402, ua: "agent402-ci-sweep/1.0 (+https://agent402.tools/crawler)", ipDistinctPaths: 600 }) === "ours", "our own CI sweep is ours, not a crawler and not demand");
 ok(CLASSES.length === 12, "twelve classes");

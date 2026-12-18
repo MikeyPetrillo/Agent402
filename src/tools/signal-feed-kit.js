@@ -21,10 +21,12 @@
 // Deterministic code over the legs' answers: no model writes any part of it.
 // Market facts, not investment advice.
 import { DERIVATIVES_TOOLS } from "./derivatives-kit.js";
+import { CRYPTO_SCREENS_TOOLS } from "./crypto-screens-kit.js";
+import { namesNextCall } from "../next-call.js";
 import { HYPERLIQUID_ATTRIBUTION, creditAnswers } from "../data-attribution.js";
 import { withBudgetCeiling } from "../upstream-deadline.js";
 import { ceilingLeftMs, CEILING_TIMER_SLACK_MS } from "../run-ceiling.js";
-import { bundlePriceUsd, usdText } from "../bundle-pricing.js";
+import { BUNDLE_DISCOUNT, BUNDLE_FLOOR_USD, unitPartsUsd, usdText } from "../bundle-pricing.js";
 import { notChargedHere, runAsStep, withoutChargeClaim } from "../not-charged.js";
 
 const bad = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
@@ -37,6 +39,11 @@ export const PERP_SIGNAL_LEGS = Object.freeze(["perp-funding", "perp-open-intere
 const legBySlug = new Map(DERIVATIVES_TOOLS.map((t) => [t.slug, t]));
 for (const s of PERP_SIGNAL_LEGS) if (!legBySlug.has(s)) throw new Error(`signal-feed-kit: leg tool '${s}' is not in the derivatives kit`);
 const legPrice = (slug) => legBySlug.get(slug).price;
+
+/** The price: the legs' sum less the bundle discount, rounded DOWN to $0.001.
+ *  The bundle rule rounds up, which at this size gave the whole discount back:
+ *  one read cost exactly what its five tools cost apart. */
+export const perpSignalPriceUsd = (priceOf = legPrice) => Math.max(BUNDLE_FLOOR_USD, Math.floor(unitPartsUsd(PERP_SIGNAL_LEGS, priceOf) * (1 - BUNDLE_DISCOUNT) * 1000 + 1e-9) / 1000);
 
 // The whole read ends inside this; a leg cut off by it fails the call, uncharged.
 export const SIGNAL_CEILING_MS = 20_000;
@@ -198,13 +205,18 @@ function takeCoin(raw) {
   if (!COIN_RE.test(s)) throw bad('"coin" must be a perp ticker such as "BTC" or "kPEPE"');
   return s;
 }
-
-async function perpSignal(input = {}, ctx) {
+/** The input checks of perp-signal, run before payment and before any source is read. */
+function readPerpSignalInput(input) {
   const i = isPlainObject(input) ? input : {};
   const coinIn = takeCoin(i.coin);
   const hasCursor = i.cursor !== undefined && i.cursor !== null && i.cursor !== "";
   const prev = hasCursor ? decodeCursor(i.cursor) : null;
   if (prev && prev.coin.toLowerCase() !== coinIn.toLowerCase()) throw bad(`"cursor" was issued for ${prev.coin}, not ${coinIn}: send the cursor of an answer for the same coin.${notChargedHere()}`);
+  return { coinIn, prev };
+}
+
+async function perpSignal(input = {}, ctx) {
+  const { coinIn, prev } = readPerpSignalInput(input);
 
   const legs = await withBudgetCeiling(SIGNAL_CEILING_MS, async () => {
     const funding = await runLeg("perp-funding", { coin: coinIn, limit: 24 }, ctx);
@@ -253,13 +265,18 @@ export const SIGNAL_FEED_TOOLS = [
     name: "Perp signal for market bots",
     slug: "perp-signal",
     category: "crypto",
-    price: usdText(bundlePriceUsd(1, PERP_SIGNAL_LEGS, legPrice)),
+    price: usdText(perpSignalPriceUsd()),
     upstreamHosts: ["api.hyperliquid.xyz"],
     description:
-      `One decision-ready read of a perpetual for a bot's polling cycle: funding regime and its 24h trend, the venue's next funding, crowding (funding, positive-print share and mark premium together), leverage (open interest over volume), onchain order-book pressure, the recent volume trend and the 24h price trend, each a named state with the figures it came from. Every answer carries a cursor: send it back and only the signals whose state changed are returned, at the same price. Computed from the five perpetuals tools it runs (${PERP_SIGNAL_LEGS.join(", ")}) at their summed price less the bundle discount. Deterministic code over Hyperliquid public data, no model; market facts, not investment advice.`,
+      `One read of a perpetual for a bot's polling cycle: eight named states your rule acts on, each with its figures and a fixed rule (method). Funding regime (extreme at ${SIGNAL_RULES.fundingExtremeAprPct}% a year) and trend, next funding, crowding (funding, positive prints and mark premium together), leverage (open interest over volume), onchain order-book pressure, volume trend and 24h price trend. Send the answer's cursor back and only the states that changed return, at the same price; none is a buy or sell call. Computed from the five perpetuals tools it runs (${PERP_SIGNAL_LEGS.join(", ")}) for less than the five cost apart. Deterministic code over Hyperliquid public data, no model; market facts, not investment advice.`,
     tags: ["crypto", "derivatives", "perpetuals", "funding", "open-interest", "signals", "trading-bot", "polling", "hyperliquid"],
     discovery: {
       bodyType: "json",
+      // What the 402's sample leaves to /openapi.json, which every full answer
+      // carries: whole, the sample was over its room and listed as a pointer,
+      // so a buyer saw no answer before paying. Three of the eight signals
+      // stay, as a full answer states them.
+      listingOmitsOutputFields: ["product", "generatedAt", "method", "source", "cursor", "signals.fundingTrend", "signals.nextFunding", "signals.leverage", "signals.volumeTrend", "signals.priceTrend24h"],
       input: { coin: "BTC" },
       inputSchema: {
         properties: {
@@ -278,9 +295,22 @@ export const SIGNAL_FEED_TOOLS = [
         },
       },
     },
+    validateInput: readPerpSignalInput,
     handler: perpSignal,
   },
 ];
 // The answer is built from Hyperliquid's public info API alone, credited by
 // name and link on every answer (src/data-attribution.js).
 for (const t of SIGNAL_FEED_TOOLS) creditAnswers(t, HYPERLIQUID_ATTRIBUTION);
+
+// The raw reads name this one as their next call. The coin goes
+// with it where the answer is from the venue this tool reads; funding-screener
+// covers every venue, so its coin goes along only when that venue is in it.
+const coinNamed = (a) => a.coin ?? a.market?.coin ?? a.markets?.[0]?.coin ?? a.highest?.[0]?.coin ?? null;
+const coinOnVenue = (a) => (typeof a.coin === "string" && [...(a.highest || []), ...(a.lowest || [])].some((r) => /^hyperliquid\b/i.test(String(r?.venue || ""))) ? a.coin : null);
+export const NEXT_CALL_FROM = Object.freeze(["perp-funding", "perp-basis", "perp-funding-screener", "perp-open-interest", "perp-klines", "funding-screener"]);
+for (const slug of NEXT_CALL_FROM) {
+  const raw = legBySlug.get(slug) || CRYPTO_SCREENS_TOOLS.find((t) => t.slug === slug);
+  if (!raw) throw new Error(`signal-feed-kit: '${slug}' is in no kit`);
+  namesNextCall(raw, SIGNAL_FEED_TOOLS[0], slug === "funding-screener" ? coinOnVenue : coinNamed);
+}

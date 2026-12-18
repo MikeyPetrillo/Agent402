@@ -7,6 +7,7 @@ import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CRE
 import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from "./ledger-chrome.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
+import { startTemplate, START_CSS } from "./credits-start.js";
 
 // The how-it-works example is one real catalog route: its method, path, body
 // and the balance after one call are read from the catalog entry, so the
@@ -176,18 +177,28 @@ export function dollarRange(ps) {
   return d.length > 1 ? `${d[0]} to ${d[d.length - 1]}` : d[0] || "";
 }
 
-export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn() } = {}) {
+// The card's text takes the card's width, from its left edge (the shared card
+// centers a short notice at 460px).
+const THANKS_CSS = `
+  .status.status-left{text-align:left}
+  .status.status-left p,.status p{max-width:none}
+  .status .ml-code{margin:var(--sp-4) 0}
+  @media (min-width:600px){.status .report-actions>*{flex:0 1 auto}}
+`;
+export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn(), start = [] } = {}) {
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your key", "/credits/thanks"]])}
   <header class="page-head"><h1>Your credits key</h1></header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h2><span class="spin"></span>Minting your key…</h2><p>One moment.</p></div></div>
+  <div id="start-here"></div>
+  ${startTemplate(start, { connector, primary: false })}
 </div>
 ${ledgerFooterCompact()}
-<script src="/js/credits-thanks.js"></script>`;
+${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="/js/credits-thanks.js"></script>`;
   return ledgerShell({
     title: "Your credits key - Agent402",
     description: "Your Agent402 prepaid credits key.",
-    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS, body, robots: "noindex, nofollow",
+    canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS, body, robots: "noindex, nofollow",
   });
 }

@@ -16,6 +16,9 @@
 //   2. a connector grant revoked by its app (POST /oauth/revoke, RFC 7009)
 //      with the ACCESS token: the refresh token ends with it; revoked from
 //      the balance page: both tokens end;
+//   2b. the operator ends one buyer's access (POST
+//      /__operator/credits/end-access): every grant on every key of the
+//      account and every balance page session, with a record;
 //   3. an operator browser session signed out (POST /__operator/logout) ends
 //      that session and leaves another one live; a restart with a rotated
 //      operator token ends every session opened under the old one, and the
@@ -206,6 +209,42 @@ try {
     const live = states.filter((s) => !s.access);
     ok(ended.length === 1 && ended[0].refresh === 400, `after: exactly that grant's access token is refused and its refresh token mints nothing (${JSON.stringify(states.map((s) => [s.access, s.refresh]))})`);
     ok(live.length === 1 && live[0].refresh === 200, "control: the other grant on the same balance still refreshes");
+  }
+
+  // ---- 2b. the operator ends one buyer's access: every grant and session of the account ----
+  {
+    const K1 = await mint("erin@example.com"), K2 = await mint("erin@example.com");
+    const mailLink = async (email) => {
+      const n = mails.filter((m) => m.to === email && isLink(m)).length;
+      await fetch(`${B}/credits/account/sign-in`, { method: "POST", headers: { "content-type": "application/json", ...same }, body: JSON.stringify({ email }) });
+      return new URL((/(https:\/\/\S+\/credits\/account\/verify\?t=\S+)/.exec((await waitMail(email, n + 1, isLink))?.text || "") || [])[1]).searchParams.get("t");
+    };
+    const open = async (t) => { const v = await fetch(`${B}/credits/account/verify`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", ...same }, body: new URLSearchParams({ t }).toString() }); return (v.headers.get("set-cookie") || "").split(";")[0]; };
+    const seesApps = async (cookie) => (await fetch(`${B}/credits/account/connected.json`, { headers: { cookie } })).status;
+    const G1 = await grantFor("erin@example.com", K1.keyId), G2 = await grantFor("erin@example.com", K2.keyId);
+    const GB = await grantFor("bob@example.com", KB.keyId);
+    const S1 = await open(await mailLink("erin@example.com"));
+    const unopened = await mailLink("erin@example.com");
+    const SB = await open(await mailLink("bob@example.com"));
+    ok(K1.keyId !== K2.keyId && pays(await paidCall(G1.access_token)) && pays(await paidCall(G2.access_token)) && await seesApps(S1) === 200 && await seesApps(SB) === 200, "before: two keys of one account each have a paying grant, and its page session is open");
+    const end = (body, headers = { "x-operator-token": OPERATOR }) => fetch(`${B}/__operator/credits/end-access`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    ok((await end({ keyId: K1.keyId }, {})).status === 404 && pays(await paidCall(G1.access_token)), "without the operator credential the route is a 404 and ends nothing");
+    ok((await end({})).status === 400 && (await end({ keyId: K1.keyId, email: "erin@example.com" })).status === 400 && (await end({ keyId: "0".repeat(12) })).status === 404, "it takes one of keyId or email, and an unknown key id is a 404");
+    const r = await end({ keyId: K1.keyId });
+    const rb = await r.json();
+    ok(r.status === 200 && rb.ok === true && rb.grantsEnded === 2 && rb.sessionsEnded === 1 && rb.recorded === true && !JSON.stringify(rb).includes("erin"), `one call with one of its keys ends both grants and the session (${JSON.stringify(rb)})`);
+    ok(refused401(await paidCall(G1.access_token)) && refused401(await paidCall(G2.access_token, "/mcp")), "after: both connector sessions are answered 401 invalid_token");
+    ok((await refresh(G1.refresh_token)).status === 400 && (await refresh(G2.refresh_token)).status === 400, "after: neither refresh token mints anything");
+    ok(await seesApps(S1) !== 200, "after: the balance page session is closed");
+    ok(!(await open(unopened)).includes("=") || await seesApps(await open(unopened)) !== 200, "after: a sign-in link mailed before opens no session");
+    ok((await direct(K1.key)).status === 200 && (await direct(K2.key)).status === 200, "control: the account's keys still pay and its balance is untouched");
+    ok(pays(await paidCall(GB.access_token)) && await seesApps(SB) === 200, "control: another account's grant and session are untouched");
+    const G4 = await grantFor("erin@example.com", K1.keyId);
+    ok(pays(await paidCall(G4.access_token)) && (await (await end({ email: "Erin@Example.com" })).json()).grantsEnded === 1 && refused401(await paidCall(G4.access_token)), "control: the buyer signs in again at once, and the route takes an email too");
+    const rec = await (await fetch(`${B}/__operator/sign-in-record.json?kind=account-access-ended`, { headers: { "x-operator-token": OPERATOR } })).json();
+    const grants = await (await fetch(`${B}/__operator/sign-in-record.json?kind=grant-revoked`, { headers: { "x-operator-token": OPERATOR } })).json();
+    ok(rec.rows?.length === 1 && rec.rows[0].n === 2 && rec.rows[0].reason === "legacy" && !JSON.stringify(rec).includes("erin"), `the record keeps it under a digest, with the operator credential's name (${JSON.stringify(rec.rows)})`);
+    ok(grants.rows?.filter((x) => x.reason === "operator").reduce((n, x) => n + x.n, 0) === 3, "and each grant ended has its own row");
   }
 
   // ---- 3. operator browser sessions: sign-out and token rotation ----

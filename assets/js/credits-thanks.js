@@ -15,11 +15,14 @@
         '<p>Copy it now and keep it secret; we also emailed it to you. Use it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
         '<pre id="key-box" class="key-box">' + esc(s.key) + '</pre>' +
         '<div class="report-actions"><button class="btn btn-primary" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools">Browse tools</a><a class="btn btn-secondary" href="/credits">Buy more</a></div>' +
-        '<p class="note">Balance: <span class="mono">curl -H "Authorization: Bearer &lt;key&gt;" ' + esc(location.origin) + '/api/credits/balance</span></p>' +
+        '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
         (connector ? '<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>: it asks for this purchase email, then pays from this balance under a daily cap you set, with no key to paste.</p>' : '') +
         '</div>';
       var b = document.getElementById("copy-key");
       if (b) b.addEventListener("click", function () { try { navigator.clipboard.writeText(s.key); b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); } catch (e) {} });
+      try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}
+      // What to do with it (src/credits-start.js): runs name the key id, never the key.
+      if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });
       return;
     }
     if (s.status === "claimed") {

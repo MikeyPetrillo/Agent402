@@ -285,6 +285,91 @@ const fundingView = (hourly) => ({
   per8h: hourly == null ? null : round(hourly * 8, 8),
   aprPct: hourly == null ? null : round(hourly * HOURS_PER_YEAR * 100, 4),
 });
+/** The input checks of perp-dex-limits, run before payment and before any source is read. */
+function readPerpDexLimitsInput(i) {
+  const dex = takeDex(i.dex);
+  const limit = takeLimit(i.limit, 50);
+  return { dex, limit };
+}
+/** The input checks of perp-dex-markets, run before payment and before any source is read. */
+function readPerpDexMarketsInput(i) {
+  const dex = takeDex(i.dex);
+  const limit = takeLimit(i.limit, 50);
+  const sort = i.sort == null || i.sort === "" ? "volume" : String(i.sort);
+  const sorters = {
+    volume: (a, b) => (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0),
+    openInterest: (a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0),
+    funding: (a, b) => (b.fundingHourly ?? 0) - (a.fundingHourly ?? 0),
+    change: (a, b) => (b.change24hPct ?? 0) - (a.change24hPct ?? 0),
+    coin: (a, b) => a.coin.localeCompare(b.coin),
+  };
+  if (!Object.hasOwn(sorters, sort)) throw bad(`"sort" must be one of ${Object.keys(sorters).join(", ")}`);
+  return { dex, limit, sort, sorters };
+}
+/** The input checks of perp-basis, run before payment and before any source is read. */
+function readPerpBasisInput(i) {
+  takeCoinInput(i.coin);
+}
+/** The input checks of perp-orderbook, run before payment and before any source is read. */
+function readPerpOrderbookInput(i) {
+  takeCoinInput(i.coin);
+  const depth = takeLimit(i.depth, 10, 20);
+  return { depth };
+}
+/** The input checks of perp-klines, run before payment and before any source is read. */
+function readPerpKlinesInput(i) {
+  takeCoinInput(i.coin);
+  const limit = takeLimit(i.limit, 100);
+  const interval = i.interval == null || i.interval === "" ? "1h" : String(i.interval);
+  if (!Object.hasOwn(INTERVALS, interval)) throw bad(`"interval" must be one of ${Object.keys(INTERVALS).join(" ")}`);
+  return { limit, interval };
+}
+/** The input checks of perp-open-interest, run before payment and before any source is read. */
+function readPerpOpenInterestInput(i) {
+  const limit = takeLimit(i.limit, 20);
+  const wantCoin = i.coin != null && i.coin !== "";
+  if (wantCoin) takeCoinInput(i.coin);
+  return { limit, wantCoin };
+}
+/** The input checks of perp-funding-screener, run before payment and before any source is read. */
+function readPerpFundingScreenerInput(i) {
+  const limit = takeLimit(i.limit, 10, 100);
+  let minVol = 1_000_000;
+  if (i.minVolumeUsd != null && i.minVolumeUsd !== "") {
+    const n = Number(i.minVolumeUsd);
+    if (!Number.isFinite(n) || n < 0) throw bad('"minVolumeUsd" must be a non-negative number');
+    minVol = n;
+  }
+  return { limit, minVol };
+}
+/** The input checks of perp-funding, run before payment and before any source is read. */
+function readPerpFundingInput(i) {
+  const limit = takeLimit(i.limit, 24);
+  takeCoinInput(i.coin);
+  return { limit };
+}
+/** The input checks of perp-markets, run before payment and before any source is read. */
+function readPerpMarketsInput(i) {
+  const limit = takeLimit(i.limit, 50);
+  const sort = i.sort == null || i.sort === "" ? "volume" : String(i.sort);
+  const sorters = {
+    volume: (a, b) => (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0),
+    openInterest: (a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0),
+    funding: (a, b) => (b.fundingHourly ?? 0) - (a.fundingHourly ?? 0),
+    change: (a, b) => (b.change24hPct ?? 0) - (a.change24hPct ?? 0),
+    coin: (a, b) => a.coin.localeCompare(b.coin),
+  };
+  if (!Object.hasOwn(sorters, sort)) throw bad(`"sort" must be one of ${Object.keys(sorters).join(", ")}`);
+  let filter = null;
+  if (i.coins != null && i.coins !== "") {
+    if (typeof i.coins !== "string") throw bad('"coins" must be a comma-separated string');
+    const items = i.coins.split(",").map((s) => s.trim()).filter(Boolean);
+    if (items.length === 0 || items.length > 100) throw bad('"coins" must list between 1 and 100 entries');
+    for (const c of items) takeCoinInput(c);
+    filter = new Set(items.map((s) => s.toLowerCase()));
+  }
+  return { limit, sort, sorters, filter };
+}
 
 // --- Tools ----------------------------------------------------------------
 const DERIVATIVES_TOOLS_RAW = [
@@ -324,25 +409,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpMarketsInput,
     handler: async (i = {}) => {
-      const limit = takeLimit(i.limit, 50);
-      const sort = i.sort == null || i.sort === "" ? "volume" : String(i.sort);
-      const sorters = {
-        volume: (a, b) => (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0),
-        openInterest: (a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0),
-        funding: (a, b) => (b.fundingHourly ?? 0) - (a.fundingHourly ?? 0),
-        change: (a, b) => (b.change24hPct ?? 0) - (a.change24hPct ?? 0),
-        coin: (a, b) => a.coin.localeCompare(b.coin),
-      };
-      if (!sorters[sort]) throw bad(`"sort" must be one of ${Object.keys(sorters).join(", ")}`);
-      let filter = null;
-      if (i.coins != null && i.coins !== "") {
-        if (typeof i.coins !== "string") throw bad('"coins" must be a comma-separated string');
-        const items = i.coins.split(",").map((s) => s.trim()).filter(Boolean);
-        if (items.length === 0 || items.length > 100) throw bad('"coins" must list between 1 and 100 entries');
-        for (const c of items) takeCoinInput(c);
-        filter = new Set(items.map((s) => s.toLowerCase()));
-      }
+      const { limit, sort, sorters, filter } = readPerpMarketsInput(i);
       let rows = await perpMarkets();
       const totalMarkets = rows.length;
       if (filter) rows = rows.filter((r) => filter.has(r.coin.toLowerCase()));
@@ -392,9 +461,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpFundingInput,
     handler: async (i = {}) => {
-      const limit = takeLimit(i.limit, 24);
-      takeCoinInput(i.coin);
+      const { limit } = readPerpFundingInput(i);
       const rows = await perpMarkets();
       const coin = await resolveCoin(i.coin, rows);
       const row = pickRow(rows, coin);
@@ -463,14 +532,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpFundingScreenerInput,
     handler: async (i = {}) => {
-      const limit = takeLimit(i.limit, 10, 100);
-      let minVol = 1_000_000;
-      if (i.minVolumeUsd != null && i.minVolumeUsd !== "") {
-        const n = Number(i.minVolumeUsd);
-        if (!Number.isFinite(n) || n < 0) throw bad('"minVolumeUsd" must be a non-negative number');
-        minVol = n;
-      }
+      const { limit, minVol } = readPerpFundingScreenerInput(i);
       const rows = (await perpMarkets()).filter((r) => r.fundingHourly != null && (r.volume24hUsd ?? 0) >= minVol);
       const slim = (r) => ({
         coin: r.coin,
@@ -524,10 +588,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpOpenInterestInput,
     handler: async (i = {}) => {
-      const limit = takeLimit(i.limit, 20);
-      const wantCoin = i.coin != null && i.coin !== "";
-      if (wantCoin) takeCoinInput(i.coin);
+      const { limit, wantCoin } = readPerpOpenInterestInput(i);
       const rows = await perpMarkets();
       const total = rows.reduce((a, r) => a + (r.openInterestUsd ?? 0), 0);
       const view = (r) => ({
@@ -582,10 +645,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpKlinesInput,
     handler: async (i = {}) => {
-      const limit = takeLimit(i.limit, 100);
-      const interval = i.interval == null || i.interval === "" ? "1h" : String(i.interval);
-      if (!INTERVALS[interval]) throw bad(`"interval" must be one of ${Object.keys(INTERVALS).join(" ")}`);
+      const { limit, interval } = readPerpKlinesInput(i);
       const coin = await resolveCoin(i.coin);
       const endTime = Date.now();
       const startTime = endTime - limit * INTERVALS[interval];
@@ -648,8 +710,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpOrderbookInput,
     handler: async (i = {}) => {
-      const depth = takeLimit(i.depth, 10, 20);
+      const { depth } = readPerpOrderbookInput(i);
       const coin = await resolveCoin(i.coin);
       const book = await hlInfo({ type: "l2Book", coin });
       const levels = book?.levels;
@@ -714,8 +777,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpBasisInput,
     handler: async (i = {}) => {
-      takeCoinInput(i.coin);
+      readPerpBasisInput(i);
       const rows = await perpMarkets();
       const coin = await resolveCoin(i.coin, rows);
       const row = pickRow(rows, coin);
@@ -832,18 +896,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpDexMarketsInput,
     handler: async (i = {}) => {
-      const dex = takeDex(i.dex);
-      const limit = takeLimit(i.limit, 50);
-      const sort = i.sort == null || i.sort === "" ? "volume" : String(i.sort);
-      const sorters = {
-        volume: (a, b) => (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0),
-        openInterest: (a, b) => (b.openInterestUsd ?? 0) - (a.openInterestUsd ?? 0),
-        funding: (a, b) => (b.fundingHourly ?? 0) - (a.fundingHourly ?? 0),
-        change: (a, b) => (b.change24hPct ?? 0) - (a.change24hPct ?? 0),
-        coin: (a, b) => a.coin.localeCompare(b.coin),
-      };
-      if (!sorters[sort]) throw bad(`"sort" must be one of ${Object.keys(sorters).join(", ")}`);
+      const { dex, limit, sort, sorters } = readPerpDexMarketsInput(i);
       const { rows, delisted, collateralToken } = await perpMarketsDoc(dex);
       rows.sort(sorters[sort]);
       return {
@@ -899,9 +954,9 @@ const DERIVATIVES_TOOLS_RAW = [
         },
       },
     },
+    validateInput: readPerpDexLimitsInput,
     handler: async (i = {}) => {
-      const dex = takeDex(i.dex);
-      const limit = takeLimit(i.limit, 50);
+      const { dex, limit } = readPerpDexLimitsInput(i);
       const [limits, status, atCap] = await Promise.all([
         dexInfo(dex, { type: "perpDexLimits" }),
         dexInfo(dex, { type: "perpDexStatus" }).catch(() => null),

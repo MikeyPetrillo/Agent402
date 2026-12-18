@@ -140,7 +140,9 @@ try {
     await (await fetch(S, { method: "QUERY", headers: { "content-type": "text/plain" }, body: MISS.query })).text();
     const o = await fetch(`${S}?q=${encodeURIComponent(MISS.op)}`, { headers: { "X-Operator-Token": TOKEN } });
     await o.text();
-    ok(Boolean(f.hint) && s.hint === f.hint, `a search miss carries /api/find's hint ("${s.hint}")`);
+    // With a near tool the hint opens by saying no row does the task; with none it is the wish line alone.
+    const wish = "POST /api/wish with what you needed";
+    ok(f.hint?.endsWith(wish) && s.hint?.endsWith(wish) && [f, s].every((x) => x.results.every((r) => r.weak === true)), `a search miss carries /api/find's hint ("${s.hint}")`);
     ok(/private/.test(o.headers.get("cache-control") || "") && /no-store/.test(o.headers.get("cache-control") || ""), "the operator's search answer is private, no-store");
     await (await fetch(`${base}/api/find`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ q: MISS.post }) })).text();
     const seen = await clusters();

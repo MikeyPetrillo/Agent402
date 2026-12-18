@@ -383,7 +383,7 @@ export const neutralIssueComment = (now) => `${NEUTRAL_ISSUE_TEXT} Observed agai
 const ISSUES_REPO = "MikeyPetrillo/Agent402";
 const CONFIRM_DELAY_MS = 30000;
 // Issue opens and closes per run (one subrequest each); the rest wait a run.
-export const MAX_ISSUE_WRITES = 16;
+export const MAX_ISSUE_WRITES = 15;
 
 async function gh(path, token, init = {}) {
   return grab(`https://api.github.com${path}`, {
@@ -440,6 +440,33 @@ export function paywallUnobservedVerdict(c) {
   const age = paywallNewestAgeMs(c);
   if (!Number.isFinite(age)) return "quiet";
   return age >= (PAYWALL_UNOBSERVED_PAGE_AFTER_RUNS - 0.5) * PROBE_CADENCE_MS ? "bad" : "quiet";
+}
+
+// SCHEDULED CHECKS. GitHub starts the repository's schedules late or not at
+// all; scheduled-checks.yml starts the ones that were dropped, riding the
+// completion of the others. This Worker keeps the only clock that does not
+// depend on GitHub's, so it reads when that workflow last succeeded and pages
+// when that is too long ago. One read a run, of a public repository.
+// The longest quiet stretch of every schedule together was 5.5 h (2026-12-17).
+export const CATCH_UP_TITLE = "Scheduled check needs review: scheduled-runs-clock";
+export const CATCH_UP_MAX_AGE_MS = 12 * 3_600_000;
+const CATCH_UP_RUNS = "/actions/workflows/scheduled-checks.yml/runs?branch=main&status=success&per_page=1";
+/** { ageMs } since the last successful catch-up run (Infinity: none yet), or { error } when it could not be read. */
+export async function readCatchUp(token, now = Date.now()) {
+  try {
+    const r = await gh(`/repos/${ISSUES_REPO}${CATCH_UP_RUNS}`, token);
+    if (!r.ok) return { error: `runs read ${r.status}` };
+    const j = await r.json();
+    if (!Array.isArray(j?.workflow_runs)) return { error: "runs read had no list" };
+    if (!j.workflow_runs.length) return { ageMs: Infinity };
+    const t = Date.parse(j.workflow_runs[0]?.created_at || "");
+    return Number.isFinite(t) ? { ageMs: Math.max(0, now - t) } : { error: "run had no time" };
+  } catch (e) { return { error: String(e?.message || e).slice(0, 80) }; }
+}
+export function catchUpVerdict(c) {
+  const age = c?.probe?.catchUp?.ageMs;
+  if (typeof age !== "number" || Number.isNaN(age)) return "quiet";
+  return age > CATCH_UP_MAX_AGE_MS ? "bad" : "good";
 }
 
 const failureWordBody = (field, word) =>
@@ -1210,7 +1237,7 @@ Read /__operator/backup.json (lastError, lastHeld, lastHeldState) and the [backu
     title: "Scheduled check needs review: shared-limits-store",
     verdict: ({ gateway: b }) => sustainedVerdict(b.sharedLimits, ["on", "memory"]),
     body: () =>
-      "/api/gateway-status reports sharedLimits.alert=sustained: commands to the Redis behind the shared admission and money controls have failed or timed out for ten minutes or more without a break, or the client has not connected since boot. Every control keeps deciding on its own process's counters, so nothing is refused for it, but the limits are not shared across containers and start again on a restart. Check the Redis service and REDIS_URL on Railway and the server log for [shared-limits] lines; the operator view of /api/gateway-status carries the counts and the last error. Auto-closes when sharedLimits.status reads on or memory.",
+      "/api/gateway-status reports sharedLimits.alert=sustained: commands to the Redis behind the shared admission and money controls have failed or timed out for ten minutes or more without a break, or in repeated spells within the hour, or the client has not connected since boot. Every control keeps deciding on its own process's counters, so nothing is refused for it, but the limits are not shared across containers and start again on a restart. Check the Redis service and REDIS_URL on Railway and the server log for [shared-limits] lines; the operator view of /api/gateway-status carries the counts and the last error. Auto-closes when sharedLimits.status reads on or memory and the alert is ok.",
   },
   {
     // Consumed marks the shared store missed (src/replay-guard.js). status
@@ -1511,6 +1538,14 @@ This observer cannot dispatch the canary itself (it holds an issues-only credent
       return w === "ok" || w === "off" ? "good" : "quiet";
     },
     body: () => `/api/gateway-status reports cdnOrigin.status=unauthenticated: requests from the CDN's address ranges reached the origin without a valid X-Origin-Auth inside the last hour. While that lasts each such request is keyed on the edge address, not its client, so the per-address limiters, budgets and attribution fold onto a few addresses. Check CDN_ORIGIN_SECRET on Railway against the header rule on the proxy (a rotation on one side only reads exactly like this); the operator view of /api/gateway-status carries the count and whether a secret is configured. Auto-closes when the word is ok.`,
+  },
+  {
+    title: CATCH_UP_TITLE,
+    verdict: catchUpVerdict,
+    body: (c) => {
+      const age = c?.probe?.catchUp?.ageMs;
+      return `scheduled-checks.yml, which starts the scheduled checks GitHub drops, ${Number.isFinite(age) ? `last succeeded about ${Math.round(age / 3_600_000)} hours ago` : "has no successful run"}. Until it runs, a check GitHub does not start does not run. Start it: gh workflow run scheduled-checks.yml --ref main, and read its log. Auto-closes on its next successful run.`;
+    },
   },
   {
     title: PAYWALL_UNOBSERVED_TITLE,
@@ -2041,7 +2076,8 @@ export async function run(env, timing = {}) {
     .catch((e) => ({ action: "none", error: String(e?.message || e).slice(0, 100) }));
   // Independent of the probe result: the balance and reachability alarms are
   // healthy-path work too, and their only other observer runs every few hours.
-  const alarms = await syncAlarms(env, { openList, probe: { paywallObserved: paywall?.observed === true }, ...(timing.sleep ? { sleep: timing.sleep, confirmDelayMs: 0 } : {}) })
+  const catchUp = env.GITHUB_ISSUES_TOKEN ? await readCatchUp(env.GITHUB_ISSUES_TOKEN) : null;
+  const alarms = await syncAlarms(env, { openList, probe: { paywallObserved: paywall?.observed === true, catchUp }, ...(timing.sleep ? { sleep: timing.sleep, confirmDelayMs: 0 } : {}) })
     .catch((e) => ({ opened: [], closed: [], bad: [], error: String(e?.message || e).slice(0, 100) }));
   const alarmLine = alarms.error
     ? `alarms skipped (${alarms.error})`
@@ -2051,8 +2087,10 @@ export async function run(env, timing = {}) {
   const paidLine = paidCall?.observed ? "paid-call observed" : `paid-call NOT observed (${paidCall?.reason || "check off"})`;
   const outageLine = outage.error ? `outage skipped (${outage.error})` : `outage ${outage.action}`;
   const paywallLine = paywall?.observed === false ? ` | paywall NOT observed (${paywall.reason})` : "";
-  console.log(`status-probe: ${fails.length ? `FAILS ${fails.join(" ")}` : "all healthy"} | ${paidLine}${paywallLine} | recorded=${recorded} | ${alarmLine} | ${outageLine}`);
-  return { ok: true, recorded, fails, components, paidCall, paywall, alarms, outage };
+  // An unreadable run list neither pages nor closes, so it is logged every time.
+  const catchUpLine = catchUp?.error ? ` | scheduled-runs NOT read (${catchUp.error})` : "";
+  console.log(`status-probe: ${fails.length ? `FAILS ${fails.join(" ")}` : "all healthy"} | ${paidLine}${paywallLine}${catchUpLine} | recorded=${recorded} | ${alarmLine} | ${outageLine}`);
+  return { ok: true, recorded, fails, components, paidCall, paywall, catchUp, alarms, outage };
 }
 
 export default {

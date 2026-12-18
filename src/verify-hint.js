@@ -23,6 +23,7 @@
 // 2026-08-28). Only the exact retried header sees its own hint; telemetry
 // gets a BUCKET, never an address.
 import { exactRequiredOf } from "./settle-first.js";
+import { readJsonCapped } from "./capped-body.js";
 import { createHash } from "node:crypto";
 import { encodeFunctionData, decodeFunctionResult } from "viem";
 import { classifyPaymentRejection, classifySettlementRefusal, complianceSettleRefusal, settledRefundOwedRefusal, unclassifiedPaymentShape, unclassifiedPaymentHint, notCheckedRefusal, RETRY_SAME_PAYMENT } from "./payment-reject.js";
@@ -139,7 +140,7 @@ async function runBatch(entries, ctx) {
     if (left <= 50) break;
     try {
       const res = await ctx.fetchImpl(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(left) });
-      const j = await res.json();
+      const j = await readJsonCapped(res);
       if (typeof j?.result !== "string") continue; // a JSON-RPC error (rate limit) -> next RPC
       const vals = decodeBalanceMulticall(j.result, addrs.length);
       const at = ctx.now();
@@ -254,7 +255,7 @@ export function svmStaleBlockhashHint() {
   return {
     reason: "blockhash-expired",
     retry: "fresh-authorization",
-    hint: "The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for about 60 to 90 seconds after its blockhash). Nothing was charged. Ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.",
+    hint: "The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for 150 blocks after its blockhash, about 30 seconds at the current block time). Nothing was charged. Ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.",
   };
 }
 

@@ -154,9 +154,21 @@ try {
     await send({ id: "evt_d2", type: "charge.dispute.closed", data: { object: { id: "dp_1", charge: "ch_2", payment_intent: "pi_inv2", status: "won" } } });
     ok(closed.length === 1 && closed[0].o.invoiceIds?.includes("in_web2") && card().allTimeCount === c0.allTimeCount + 1, "a won dispute names the invoice and counts it again");
     {
+      // An ad store that does not answer: the event is refused (503), and the next delivery of it is applied, not dropped as a repeat.
+      let down = true, calls = 0;
+      const ads = createStripeSubscriptions({ stripe, baseUrl: "https://agent402.tools", storePath: join(dir, "subs-ads.json"), ...createCardReversalHooks({ markCardChargeReversed: () => 0, markCardDisputeClosed: () => 0, credits: () => null, sellerAds: () => ({ paymentReversed: async () => { calls++; if (down) throw new Error("away"); return true; }, disputeClosed: async () => { calls++; if (down) throw new Error("away"); return true; } }) }) });
+      for (const type of ["charge.dispute.created", "charge.dispute.closed"]) {
+        down = true; calls = 0;
+        const body = Buffer.from(JSON.stringify({ id: `evt_ad_${type}`, type, data: { object: { id: "dp_ad", payment_intent: "pi_ad1", status: "won" } } }));
+        let code = 200; try { await ads.handleWebhook(body, "goodsig"); } catch (e) { code = e.statusCode; }
+        down = false; const again = await ads.handleWebhook(body, "goodsig");
+        ok(code === 503 && again.received && !again.duplicate && calls === 2, `${type}: not acknowledged while the ad store is away, applied when sent again (${code}, ${calls} calls)`);
+      }
+    }
+    {
       const { serverSource } = await import("./lib/server-source.js");
       const srvSrc = serverSource();
-      ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits \}\)/.test(srvSrc) && !/onChargeReversed:\s*async/.test(srvSrc) && !/onDisputeClosed:\s*async/.test(srvSrc), "server.js wires these same hooks into the Stripe webhook, with the ledger's own calls");
+      ok(/\.\.\.createCardReversalHooks\(\{ markCardChargeReversed, markCardDisputeClosed, credits: \(\) => _credits, sellerAds: \(\) => sellerAds \}\)/.test(srvSrc) && !/onChargeReversed:\s*async/.test(srvSrc) && !/onDisputeClosed:\s*async/.test(srvSrc), "server.js wires these same hooks into the Stripe webhook, with the ledger's own calls");
     }
     ok(creditsCalls.some((c) => c[0] === "reversed" && c[2] === "refunded") && creditsCalls.some((c) => c[0] === "reversed" && c[2] === "disputed") && creditsCalls.some((c) => c[0] === "closed"), `every reversal reaches the credits store after the ledger (${creditsCalls.map((c) => `${c[0]}:${c[2] ?? ""}`).join(", ")})`);
     // A pack payment is matched by its PaymentIntent directly.

@@ -295,6 +295,32 @@ const asksReddit = (n) => REDDIT_RE.test(n);
 const GOOGLE_MAPS_RE = / google (?:maps?|places|place|my business|business profiles?|reviews?|local) /;
 const asksGoogleMaps = (n) => GOOGLE_MAPS_RE.test(n);
 
+// Businesses and sights around a place ("restaurants near me", "places near an
+// address"). place-lookup turns a place's NAME into coordinates; no tool here
+// lists what stands around one. Both halves are needed: a kind of place and a
+// word of nearness. "points of interest" is the whole ask on its own.
+const NEARBY_KIND = "(?:places?|points? of interest|pois?|business(?:es)?|restaurants?|cafes?|coffee shops?|bars?|pubs?|shops?|stores?|supermarkets?|grocery stores?|pharmac(?:y|ies)|hospitals?|clinics?|dentists?|doctors?|gyms?|parks?|hotels?|atms?|gas stations?|petrol stations?|charging stations?|ev chargers?|parking|attractions?|museums?|schools?|plumbers?|salons?|bakeries)";
+const NEARNESS = "(?:near|nearby|nearest|closest|around|close to|within walking distance)";
+const NEARBY_RES = [
+  new RegExp(` ${NEARBY_KIND} (?:[a-z0-9]+ ){0,3}?${NEARNESS} `),
+  // "near my hotel" names where the caller is, so here only the words that rank.
+  new RegExp(` (?:nearby|nearest|closest) (?:[a-z0-9]+ ){0,2}?${NEARBY_KIND} `),
+  / (?:points? of interest|pois?) /,
+  / (?:search|find|list) (?:for )?local business(?:es)? /,
+];
+const asksNearbyPlaces = (n) => NEARBY_RES.some((re) => re.test(n));
+const namedForNearbyPlaces = (n) => / (?:nearby|places? search|search places?|places? api|points? of interest|pois?|local business(?:es)?) /.test(n);
+
+// A street address checked or completed: the address checks here read an email
+// address, a wallet address or an IP address, never a postal one.
+const POSTAL = "(?:postal|mailing|street|shipping|delivery|billing|home|residential|physical)";
+const ADDRESS_CHECK = "(?:validate|validates|validating|validation|validator|verify|verifies|verifying|verification|check|checks|checking|checker|standardize|standardization|normalize|autocomplete|exists?|real|deliverable)";
+const POSTAL_RES = [
+  new RegExp(` ${ADDRESS_CHECK} (?:[a-z0-9]+ ){0,3}?${POSTAL} address(?:es)? `),
+  new RegExp(` ${POSTAL} address(?:es)? (?:[a-z0-9]+ ){0,2}?${ADDRESS_CHECK} `),
+];
+const asksPostalAddress = (n) => POSTAL_RES.some((re) => re.test(n));
+
 // Sending, not reading: a text message's sentiment or an SMS's length is a
 // text job this catalog serves.
 const SEND = "(?:send|sends|sending|sent|deliver|delivers|delivering|blast|blasts|broadcast|broadcasts|dispatch|text)";
@@ -533,6 +559,20 @@ export const CAPABILITY_GAPS = Object.freeze([
     terms: Object.freeze(["google", "maps", "places"]),
     asks: asksGoogleMaps,
     covers: asksGoogleMaps,
+  }),
+  Object.freeze({
+    id: "nearby-places",
+    label: "places near a location",
+    terms: Object.freeze(["nearby", "places"]),
+    asks: asksNearbyPlaces,
+    covers: namedForNearbyPlaces,
+  }),
+  Object.freeze({
+    id: "postal-address",
+    label: "checking a postal address",
+    terms: Object.freeze(["postal", "address"]),
+    asks: asksPostalAddress,
+    covers: (n) => / (?:postal|mailing|street) address(?:es)? /.test(n) || / address (?:validation|verification|standardization|autocomplete) /.test(n) && !/ (?:email|wallet|ip|mail) /.test(n),
   }),
   Object.freeze({
     id: "sms",

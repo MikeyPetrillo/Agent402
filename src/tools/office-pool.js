@@ -20,6 +20,7 @@
 //    build, so a call never waits past one deadline and then builds for a
 //    client that may have left.
 //  - Idle workers end after IDLE_MS, so their heaps are not held for good.
+import { atCeiling, ceilingCutError, ceilingPassed } from "../run-ceiling.js";
 import { Worker } from "node:worker_threads";
 import { trackWorker } from "../memory-stores.js"; // the memory read asks each pool worker for its heap
 import { threadEnv } from "./child-env.js";
@@ -85,6 +86,18 @@ function spawnSlot() {
   slots.push(slot);
   return slot;
 }
+// The caller's run reached its ceiling (src/run-ceiling.js): the job ends with
+// it, waiting or running. A running one's thread is stopped, as at its own timeout.
+function cutJob(job) {
+  const i = queue.indexOf(job);
+  if (i >= 0) { queue.splice(i, 1); clearTimeout(job.queueTimer); job.reject(ceilingCutError()); return; }
+  const slot = slots.find((s) => s.job === job);
+  if (!slot) return;
+  settle(slot, job.reject, ceilingCutError());
+  retire(slot);
+  pump();
+}
+
 function assign(slot, job) {
   clearTimeout(job.queueTimer);
   slot.job = job;
@@ -114,6 +127,7 @@ export function __setOfficeWorkerForTest(path) { workerPath = path || OFFICE_WOR
 /** Build one file off the main thread. Resolves { base64, bytes, stats? };
  *  rejects with the builder's statusCode and message. */
 export function runOfficeOp(op, spec, { timeoutMs = OFFICE_JOB_TIMEOUT_MS } = {}) {
+  if (ceilingPassed()) return Promise.reject(ceilingCutError());
   const who = poolCaller();
   const admitted = admission.admit(queue, who);
   if (admitted.refused) return Promise.reject(admitted.refused === "own" ? busyOwn() : busy());
@@ -122,10 +136,12 @@ export function runOfficeOp(op, spec, { timeoutMs = OFFICE_JOB_TIMEOUT_MS } = {}
   return new Promise((resolve0, reject0) => {
     // The caller's place is held until the job is answered, however it ends.
     let held = true;
-    const done = (fn) => (v) => { if (held) { held = false; admission.free(who); } fn(v); };
+    let uncut = () => {};
+    const done = (fn) => (v) => { uncut(); if (held) { held = false; admission.free(who); } fn(v); };
     const job = { id: nextJobId++, op, spec, timeoutMs, who, resolve: done(resolve0), reject: done(reject0), timer: null, queueTimer: null };
     const reject = job.reject;
     queue.push(job);
+    uncut = atCeiling(() => cutJob(job));
     pump();
     if (queue.includes(job)) {
       job.queueTimer = setTimeout(() => {

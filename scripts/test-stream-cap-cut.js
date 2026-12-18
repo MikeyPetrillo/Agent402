@@ -52,7 +52,7 @@ const K = await import("../src/tools/llm-gateway-kit.js");
 const { streamOpenRouterTo, STREAM_DROPPED_FRAME, STREAM_TIME_LIMIT_FRAME } = K;
 const { createCredits } = await import("../src/credits.js");
 const { meteredUsd, METER_MIN_SETTLE_USD } = await import("../src/gateway-meter.js");
-const { streamCapCutOf, streamCapCutOwedUsd, STREAM_CAP_CUT_NOTE, deliveredTextChars } = await import("../src/stream-cap-cut.js");
+const { streamCapCutOf, streamCapCutOwedUsd, STREAM_CAP_CUT_NOTE, deliveredTextChars, collectDelivered } = await import("../src/stream-cap-cut.js");
 const { deliveredUsageEstimateUsd } = K;
 // A model the example cost table prices (docs/example-upstream-costs.json).
 const ROW_MODEL = "openai/gpt-6.1-terra";
@@ -119,7 +119,7 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   const est = await run(upstreamOf({ head: [content("The answer")] }), { model: ROW_MODEL });
   const estCut = streamCapCutOf(est.req);
   const estChars = deliveredTextChars(est.res.out);
-  const estWant = meteredUsd({ upstreamUsd: deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, estChars), ceilingUsd: PRICE });
+  const estWant = meteredUsd({ upstreamUsd: deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, collectDelivered(est.res.out)), ceilingUsd: PRICE });
   ok(estChars > 20 && estCut?.mode === "charge-less" && estCut?.basis === "estimated" && est.charged > 0 && est.charged === estWant && est.held === 0, `credits: no usage reported, the delivered estimate is debited, never zero (charged ${est.charged}, expected ${estWant}, ${estChars} chars delivered)`);
 
   const COST = 0.004;
@@ -155,9 +155,68 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   ok(msgParts === plain, `a message's content parts count too (${msgParts})`);
   ok(deliveredTextChars(choice({ role: "assistant" })) === 0 && deliveredTextChars(choice({ content: [{ type: "image_url", image_url: { url: "data:x" } }] })) === 0 && deliveredTextChars(choice({ reasoning_details: [{ type: "reasoning.encrypted" }] })) === 0,
     "control: a frame with no answer text, or a part or item with none, counts nothing");
+  const twice = deliveredTextChars(choice({ reasoning: T, reasoning_content: T, reasoning_details: [{ type: "reasoning.text", text: T }] }));
+  ok(twice === plain && deliveredTextChars(choice({ reasoning: T, reasoning_content: T })) === plain && deliveredTextChars(choice({ reasoning: T, reasoning_details: [{ type: "reasoning.encrypted", data: "Z".repeat(400) }] })) === plain + 300,
+    `one reasoning text sent under several names counts once, beside its sealed part (${twice})`);
+  ok(deliveredTextChars(frame({ type: "content_block_start", index: 0, content_block: { type: "redacted_thinking", data: "Z".repeat(400) } })) === 300 && deliveredTextChars(frame({ type: "response.output_item.done", item: { type: "reasoning", encrypted_content: "Z".repeat(400) } })) === 300
+    && deliveredTextChars(frame({ type: "response.output_item.added", item: { type: "reasoning", encrypted_content: "Z".repeat(400) } })) === 0,
+    "sealed reasoning counts on the Messages and Responses wires too, a finished item once");
   const body = { model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true };
-  ok(deliveredUsageEstimateUsd(body, parts) === deliveredUsageEstimateUsd(body, plain) && deliveredUsageEstimateUsd(body, details) > deliveredUsageEstimateUsd(body, plain),
+  const usdOf = (delta) => deliveredUsageEstimateUsd(body, collectDelivered(choice(delta)));
+  ok(usdOf({ content: [{ type: "text", text: T.slice(0, 200) }, { type: "text", text: T.slice(200) }] }) === usdOf({ content: T }) && usdOf({ reasoning_details: [{ type: "reasoning.text", text: T }, { type: "reasoning.summary", summary: T }] }) > usdOf({ content: T }),
     "the delivered estimate prices parts and reasoning_details like the content string");
+  // Tokens, never a fixed number of characters: an answer in another script is
+  // several times the tokens of as many characters of English, and neither
+  // figure passes what a tokenizer reads in the text.
+  const { deliveredTokens } = K;
+  const { countTokens } = await import("gpt-tokenizer/model/gpt-4o");
+  const en = "The meeting moved to Thursday because the room was already booked. ".repeat(600);
+  const zh = "\u4eca\u5929\u7684\u4f1a\u8bae\u6539\u5230\u661f\u671f\u56db\uff0c\u56e0\u4e3a\u623f\u95f4\u5df2\u7ecf\u88ab\u9884\u8ba2\u4e86\u3002".repeat(3000);
+  for (const [name, text] of [["English", en], ["Chinese", zh], ["digits", "7 ".repeat(6000)]]) {
+    const exact = countTokens(text), got = deliveredTokens({ texts: [text] });
+    ok(got <= exact && got >= exact * 0.97, `${name}: the delivered tokens are the tokenizer's count (${got}, exact ${exact}, ${Math.ceil(text.length / 4)} at four characters each)`);
+  }
+  const pieces = []; for (let i = 0; i < en.length; i += 3) pieces.push(en.slice(i, i + 3));
+  ok(deliveredTokens({ texts: pieces }) === deliveredTokens({ texts: [en] }), "an answer sent in many small deltas counts as the text it spells");
+  ok(deliveredTokens({ texts: ["a <|endoftext|> b"] }) > 0 && deliveredTokens() === 0 && deliveredTokens({ sealed: 400 }) === 100, "a control token spelled in an answer is ordinary text; sealed reasoning counts by its bytes");
+}
+
+// ---- 1c. pictures, control tokens and reasoning the buyer asked not to be sent ------------
+{
+  const pic = { type: "image_url", image_url: { url: "https://x.example/a.png", detail: "high" } };
+  const bodyOf = (n) => ({ model: ROW_MODEL, stream: true, messages: [{ role: "user", content: [{ type: "text", text: "describe" }, ...Array(n).fill(pic)] }] });
+  const said = collectDelivered(content("A cat."));
+  const usd = (b) => deliveredUsageEstimateUsd(b, said);
+  const row = K.costFor(ROW_MODEL, 10);
+  const perPicture = (K.imageTokensOfBody(bodyOf(10), 10) / 1e6) * row.prompt * K.tokenizerFactor(ROW_MODEL);
+  ok(perPicture > 0 && usd(bodyOf(10)) - usd(bodyOf(0)) >= perPicture * 0.99, `ten pictures in the prompt are in the delivered estimate (${usd(bodyOf(0))} -> ${usd(bodyOf(10))})`);
+  ok(K.imagesInBody({ messages: [{ content: [{ type: "tool_result", content: [{ type: "image" }, { type: "image" }] }, { type: "image" }] }] }) === 3 && K.imagesInBody({ input: [{ content: [{ type: "input_image" }] }, { output: [{ type: "input_image" }] }] }) === 2 && K.imagesInBody({ messages: [{ content: "x" }] }) === 0, "counted on every wire, a tool result's too");
+  const raw = { model: ROW_MODEL, messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", data: "QUJD".repeat(50_000) } }] }] };
+  const probed = { ...raw, [K.LINK_PROBE]: { model: ROW_MODEL, messages: [{ role: "user", content: [{ type: "image" }] }] } };
+  ok(usd(probed) < usd(raw), `a picture carried in the request is priced as a picture, never as its base64 text (${usd(probed)} < ${usd(raw)})`);
+
+  const spelled = "a <|endoftext|> b";
+  let threw = null;
+  try { K.validateRerankRequest({ query: spelled, documents: [spelled] }); K.validateEmbeddingsRequest({ input: spelled }); } catch (e) { threw = e; }
+  ok(threw === null && K.embeddingsUpstreamCost({ model: "text-embedding-3-small", input: [spelled] }).tokens > 3, `a control token spelled in a rerank or embeddings input is ordinary text (${threw?.message || "taken"})`);
+
+  // reasoning.exclude: asked of the upstream, taken out of the buyer's stream, counted when our limit cuts it.
+  const think = (t, more = {}) => frame({ id: "g", model: "m", choices: [{ index: 0, delta: { role: "assistant", content: "", reasoning: t, reasoning_details: [{ type: "reasoning.text", text: t }], ...more } }] });
+  const thought = "Let me weigh each of the options in turn before answering. ".repeat(200);
+  const run = async (reasoning) => {
+    const req = { headers: {}, header: () => undefined };
+    const res = Object.assign(new EventEmitter(), { req, headersSent: false, out: "", setHeader() {}, getHeader() {}, writeHead() { return res; }, flushHeaders() {}, write(c) { res.out += String(c); return true; }, end() { return res; } });
+    let asked = null;
+    const up = upstreamOf({ head: [think(thought), think(" last", { content: "The answer" })] });
+    await streamOpenRouterTo({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true, ...(reasoning ? { reasoning } : {}) }, res, { fetchUpstream: (b, o) => { asked = b; return up(b, o); }, timeoutMs: 300, streamTimeoutMs: 400, holdUntilAnswer: true, req });
+    return { asked, out: res.out, usd: streamCapCutOf(req)?.upstreamUsd };
+  };
+  const hid = await run({ effort: "high", exclude: true }), shown = await run({ effort: "high" });
+  ok(hid.asked.reasoning.exclude === false && hid.asked.reasoning.effort === "high" && !/weigh|reasoning/.test(hid.out) && /The answer/.test(hid.out), "reasoning the buyer excludes never reaches its stream");
+  ok(/weigh/.test(shown.out) && hid.usd > 0 && Math.abs(hid.usd - shown.usd) <= shown.usd * 0.15, `and a cut stream is billed for it as for reasoning it was shown (${hid.usd}, ${shown.usd})`);
+  const { hideReasoning, newDelivered } = await import("../src/stream-cap-cut.js");
+  const keep = `: ping\n\n${content('say "reasoning" aloud')}${usage(0.01)}${DONE}`;
+  ok(hideReasoning(keep, newDelivered()) === keep, "control: text that only says the word, the usage frame and comments pass unchanged");
 }
 
 // ---- 2. an x402 upto payment: the settlement override --------------------------------
@@ -170,7 +229,7 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   const none = await go("upto", [content("The answer")]);
   ok(!none.res.headers[OVERRIDE] && streamCapCutOf(none.req)?.mode === "full", `upto: no usage reported and no cost row to estimate it, no override: the quote settles as signed, never the smallest settle (${none.res.headers[OVERRIDE]})`);
   const est = await go("upto", [content("The answer")], ROW_MODEL);
-  const estUsd = deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, deliveredTextChars(est.res.out));
+  const estUsd = deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, collectDelivered(est.res.out));
   const estWant = Math.min(0.2, Math.max(meteredUsd({ upstreamUsd: estUsd, ceilingUsd: 0.2, settles: true }), METER_MIN_SETTLE_USD));
   ok(estUsd > 0 && JSON.parse(est.res.headers[OVERRIDE] || "{}").amount === `$${estWant.toFixed(6)}` && streamCapCutOf(est.req)?.basis === "estimated", `upto: no usage reported, the override names the delivered estimate (${est.res.headers[OVERRIDE]}, expected $${estWant.toFixed(6)})`);
   const used = await go("upto", [content("The answer"), usage(0.01)]);
@@ -179,7 +238,7 @@ const upstreamOf = ({ head = [], endless = true, tail = [], gapMs = 20 } = {}) =
   const exact = await go("exact", [content("The answer")]);
   ok(!exact.res.headers[OVERRIDE] && streamCapCutOf(exact.req)?.mode === "full" && streamCapCutOwedUsd(exact.req, 0.05) === 0, "exact: no usage reported and no cost row, charged as signed: nothing is owed, never the whole charge");
   const exactEst = await go("exact", [content("The answer")], ROW_MODEL);
-  const exactEstUsd = deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, deliveredTextChars(exactEst.res.out));
+  const exactEstUsd = deliveredUsageEstimateUsd({ model: ROW_MODEL, messages: [{ role: "user", content: "hi" }], stream: true }, collectDelivered(exactEst.res.out));
   const exactDelivered = meteredUsd({ upstreamUsd: exactEstUsd, ceilingUsd: 0.05, settles: true });
   const exactOwed = streamCapCutOwedUsd(exactEst.req, 0.05);
   ok(streamCapCutOf(exactEst.req)?.mode === "book" && exactDelivered > 0 && exactOwed > 0 && exactOwed < 0.05 && Math.abs(exactOwed - (0.05 - exactDelivered)) < 1e-6, `exact: no usage reported, only the undelivered part (the charge less the delivered estimate) is owed (${exactOwed})`);

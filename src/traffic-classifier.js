@@ -27,7 +27,7 @@ import { railOf } from "./payment-rail.js";
 import { importOnce, records, stateDbEnabled, stateDbSchema, stateQuery, trackStoreReady, withStateTx } from "./state-db.js";
 import { retryingLoad } from "./store-retry.js";
 import { responseOn } from "./response-events.js";
-import { AI_AGENTS, AI_CLASS_OF_KIND, aiAgentFor } from "./ai-agents.js";
+import { AI_AGENTS, AI_CLASS_OF_KIND, UA_SCAN_CHARS, aiAgentFor } from "./ai-agents.js";
 export { aiAgentFor };
 
 // Counts in a rollup that are a size or a high-water mark, not a sum: two
@@ -111,6 +111,18 @@ export const DEFAULTS = Object.freeze({
 const h12 = (s, salt) => createHash("sha256").update(`${salt}|${s}`).digest("hex").slice(0, 12);
 export const uaToken = (ua) => String(ua || "").trim().split(/\s+/)[0].slice(0, 60) || "-";
 export const indexerFor = (ua) => KNOWN_INDEXERS.find((k) => k.re.test(String(ua || ""))) || null;
+// A User-Agent that says its sender checks services (uptime, liveness, health,
+// trust or reliability scores) rather than uses them: the two index rows above
+// that name such checkers, or the words such tools call themselves by. A word
+// that buyers use too ("monitor", "checker", "trust") counts only beside what
+// it checks, so a price monitor, a fact checker or a wallet app is not one.
+// Self-declared, so it is a label for our own counts and decides nothing.
+const CHECKER_INDEXERS = new Set(["uptime-trust", "kkj-trust-index"]);
+const CHECKER_UA_RE = /uptime|liveness|payability|observatory|pinger|prober|watchdog|heartbeat|health[-_ ]?(?:check(?!out)|probe|monitor)|(?:^|[^a-z])(?:probe|livecheck)(?![a-z])|(?:x402|mpp|402|api|endpoint|service|server|site|status|seller)[-_ ]?(?:monitor|check(?!out)|probe|verifier)|(?:trust|reliability|reputation)[-_ ]?(?:monitor|index|scor|check(?!out)|scan|rank|rating|probe|crawler|bot|oracle)/i;
+export const isCheckerUa = (ua) => {
+  const s = typeof ua === "string" ? ua.slice(0, UA_SCAN_CHARS) : "";
+  return s !== "" && (CHECKER_INDEXERS.has(indexerFor(s)?.name) || CHECKER_UA_RE.test(s));
+};
 export const isBrowserUa = (ua) => /Mozilla\/5\.0/.test(String(ua || "")) && !/bot|crawl|spider|slurp|curl|python|node|go-http|java|okhttp|httpx|axios|fetch/i.test(String(ua || ""));
 
 /** Path with its query dropped and long tails bounded; /api/<slug> keeps the slug

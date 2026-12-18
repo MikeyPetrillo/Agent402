@@ -16,7 +16,7 @@
 import { guardCappedSigning } from "./lib/buyer-guard.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
 import { writeFileSync } from "node:fs";
-import { installPublicLog, forPublicFile } from "./lib/public-log.js";
+import { installPublicLog, forPublicFile, outsideText } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
@@ -26,6 +26,9 @@ const arg = (name, dflt = null) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : dflt;
 };
+// An outside seller's answer is its own text: printed to a public log as its length only.
+const ours = TARGET === "https://agent402.tools";
+const shown = (text) => (ours ? text : outsideText(text));
 const PATH = arg("--path");
 const METHOD = (arg("--method", "GET") || "GET").toUpperCase();
 const BODY = arg("--body");
@@ -170,12 +173,12 @@ if (receiptHdr) {
   try { receipt = JSON.parse(Buffer.from(receiptHdr, "base64").toString("utf8")); } catch { /* best-effort */ }
 }
 if (paid.status !== 200) {
-  console.error(`paid-demo: buy did NOT settle — HTTP ${paid.status} error=${JSON.stringify(result?.error ?? null)} body=${JSON.stringify(result).slice(0, 500)}`);
+  console.error(`paid-demo: buy did NOT settle — HTTP ${paid.status} error=${shown(JSON.stringify(result?.error ?? null))} body=${shown(JSON.stringify(result).slice(0, 500))}`);
   process.exit(2);
 }
 console.log(`→ HTTP 200 · settled${receipt?.transaction ? ` · tx ${receipt.transaction}` : ""}${receipt?.network ? ` · network ${receipt.network}` : ""}`);
 console.log("\n--- result JSON ---");
-console.log(JSON.stringify(result, null, 2));
+console.log(shown(JSON.stringify(result, null, 2)));
 if (OUT) {
   writeFileSync(OUT, JSON.stringify(forPublicFile({ tool: PATH, method: METHOD, chain: CHAIN, quote, receipt, result }), null, 2));
   console.log(`\nwrote ${OUT}`);

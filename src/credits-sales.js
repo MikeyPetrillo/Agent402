@@ -1,4 +1,6 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
+import { legalSwitchDate } from "./legal-switch-days.js";
+import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
 import { sanctionedCountries } from "./sanctioned-regions.js";
@@ -215,7 +217,7 @@ export function withCreditsSalesDate(html) {
   return String(html).replace(LEGAL_DATE_LINE, (m, own) => `last updated ${creditsLegalDate(own)}.`);
 }
 /** The terms version a credits checkout records: the date /terms prints now. */
-export const creditsTermsVersion = () => creditsLegalDate(TERMS_VERSION);
+export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(creditsLegalDate(TERMS_VERSION), "FORM_INBOX", { on: formInboxDataServed(), textDate: FORM_INBOX_TERMS_DATE }), "SELLER_ADS", { on: false });
 
 // How every page describes a credits balance: a prepayment for Agent402's own
 // services, spent per call, not a deposit or money held for withdrawal.

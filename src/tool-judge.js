@@ -13,16 +13,21 @@ import { askDecisionOne, openRouterJudgeModels, decisionsRequestBytes } from "./
 import { raceDeadline } from "./inflight-gauge.js";
 import { createSharedDailySpend } from "./shared-limits.js";
 import { createSharedCeilingView } from "./daily-ceilings.js";
+import { internalJevModel } from "./jev-model.js";
 
 const ENDPOINT = (process.env.TYPESAFE_API_URL || "https://api.typesafe.ai/v1/systemone").trim();
-// Pinned to the tested Jev version (see JEV_PINNED in src/tools/judge-kit.js).
-const MODEL = (process.env.TYPESAFE_MODEL || process.env.JEV_MODEL || "jev-1.14.0").trim();
+const MODEL = internalJevModel(); // the tested Jev version (src/jev-model.js)
 const keyOf = () => (process.env.TYPESAFE_API_KEY || "").trim();
 
 export const NONE = "none_of_these";
-// Starting points, not a calibration (the discovery rerank uses the same bands).
+// Measured on jev-1.16.0, 2026-12-17, over this repository's 788 labeled search
+// phrasings with find's first six rows as the options. At 0.85 a pick was the
+// labeled tool 656 times in 657. A "none of these" is wrong when the job's tool
+// is among the options: at 0.9 that refused 7 and 5 buyers in two runs, at 0.95
+// 3 and 4, while 400 tasks offered another area's tools were refused 373 and
+// 372 times (374 and 375 at 0.9).
 export const PICK_CONFIDENCE = () => Number(process.env.ROUTE_JUDGE_CONFIDENCE || 0.85);
-export const REFUSE_CONFIDENCE = () => Number(process.env.ROUTE_JUDGE_REFUSE_CONFIDENCE || 0.9);
+export const REFUSE_CONFIDENCE = () => Number(process.env.ROUTE_JUDGE_REFUSE_CONFIDENCE || 0.95);
 const TIMEOUT_MS = () => Number(process.env.ROUTE_JUDGE_TIMEOUT_MS || 4000);
 // Description window the judge reads, plus the curated tags.
 const DESC_MAX = 300;
@@ -398,10 +403,15 @@ const PEOPLE_QUESTION = `Does this tool return personal data about a specific pr
 export const peopleJudgeEnabled = () => toolJudgeEnabled()
   && String(process.env.ROUTER_PEOPLE_JUDGE || "").trim().toLowerCase() !== "off"
   && String(process.env.FREE_MODE || "").trim().toLowerCase() !== "true";
-/** The probability at or above which the judged listing is refused. */
+/** The probability at or above which the judged listing is refused.
+ *  Measured on jev-1.16.0, 2026-12-17: 27 hand-written person lookups scored
+ *  0.99 or more; 30 look-alikes (population counts, sanctions screens, parsers)
+ *  scored 0.74 or less; and of the 159 real listings the rule passes that reach
+ *  this judge, the highest was 0.93, with sanctions screens near 0.9. At 0.8
+ *  the same listings lost 8 honest sellers' tools, at 0.95 none. */
 export const PEOPLE_REFUSE_PROBABILITY = () => {
   const n = Number(process.env.ROUTER_PEOPLE_JUDGE_PROBABILITY);
-  return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.8;
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.95;
 };
 const PEOPLE_TIMEOUT_MS = () => {
   const n = Number(process.env.ROUTER_PEOPLE_JUDGE_TIMEOUT_MS);

@@ -9,6 +9,7 @@
 // "unavailable" for that rail instead of breaking the page. Balances and
 // transfers are public on-chain data — this page just saves the tab-cycling.
 import { minOf, pushAll } from "./spread-safe.js";
+import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { dataRoot } from "./data-root.js";
 import { tempoSelfRecipient, tempoDiscoveryInfo } from "./mpp-tempo.js";
 import { tempoTokenLabel } from "./tempo-currencies.js";
@@ -18,6 +19,7 @@ import { createJsonDocument } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
 import { blocksForSeconds, blockTimeChanges, refreshBlockMs } from "./chain-block-time.js";
 import { rpcHeaderReader } from "./block-clock.js";
+import { OWN_EVM_WALLETS, OWN_SOLANA_WALLETS } from "./own-wallet-list.js";
 import { standingBand } from "./standing.js";
 import { join } from "node:path";
 import { ONFINALITY_RPCS, PUBLICNODE_RPCS } from "./rpc-terms.js";
@@ -82,7 +84,8 @@ export const OUR_EVM_WALLETS = new Set(
   // 0x80665a36… is the operator's Circle Gateway TEST buyer: it pays our own
   // gateway-batched route from a Gateway deposit, so its buys are internal.
   // 0x606fe24f… is the paid canary's MPP session wallet.
-  (process.env.OUR_WALLETS || "0xfeda7403aabe9a492ed70e810b396d8548a4a022,0x902dcf34e53695bdea2ffb354b1a2e58bd598256,0x77065d81e18ad403bcd6e9a0616b288e16744121,0x24e6a249111ae0cc8ea09f487a114f7e7ef15e12,0xabf4fabd7c416fb67202e5f9002389fc75e2a9d0,0xaf13aa07e7360cc56b3dabf649ffef087c0cd5a6,0x130ce484c8046988ae8e2804289eaf4c7c67f30d,0x80665a362793b4b67b2ec58f5dd8f0006e5560c7,0x606fe24fd9c26d0859b565ed5922eeb8afc513bb")
+  // The addresses live in src/own-wallet-list.js, shared with the scans.
+  (process.env.OUR_WALLETS || OWN_EVM_WALLETS.join(","))
     .toLowerCase().split(",").map((s) => s.trim()).filter(Boolean)
 );
 // Default = the canary's Solana burner (public address; the key lives only
@@ -90,7 +93,7 @@ export const OUR_EVM_WALLETS = new Set(
 export const OUR_SOLANA_WALLETS = new Set(
   // The third entry is the Solana spending wallet (route-execute's upstream
   // payer; its public address, derived from SOLANA_UPSTREAM_BUYER_KEY).
-  (process.env.OUR_SOLANA_WALLETS || "9EMAayAfBR32J5d3ApEAG3NdKArRBtAqN7LA8c2WRM5o,J7aN3PLJnTCF5qpEnvJHJsnCjcGuqC2rYtEM8Gv3xwg,8KqQG8MefNvQEQmp9gBjov39DXcWsUpSeqjL9pPCGKKE")
+  (process.env.OUR_SOLANA_WALLETS || OWN_SOLANA_WALLETS.join(","))
     .split(",").map((s) => s.trim()).filter(Boolean)
 );
 // Same convention for Stellar: the canary burner's public address is committed;
@@ -398,7 +401,7 @@ export async function getJsonAcross(bases, path, { timeoutMs = 10000, okStatuses
       const res = await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) });
       if (res.ok || okStatuses.includes(res.status)) {
         let json = null;
-        try { json = await res.json(); } catch { /* an ok-status body may be empty (404) */ }
+        try { json = await readJsonCapped(res); } catch { /* an ok-status body may be empty (404) */ }
         return { ok: true, status: res.status, json, base };
       }
       last = { ok: false, status: res.status, json: null, base, error: `HTTP ${res.status}` };
@@ -440,7 +443,7 @@ export async function rpcCall(urls, method, params, timeoutMs = 5000, { deadline
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         signal: AbortSignal.timeout(Math.min(timeoutMs, left)),
       });
-      const j = await r.json();
+      const j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES, { background: true });
       if (j.result !== undefined) return j.result;
       lastErr = new Error(JSON.stringify(j.error ?? j).slice(0, 120));
     } catch (e) {
@@ -1229,7 +1232,7 @@ export async function stellarActivity(wallet, { days = 30, maxPages = SCAN_MAX_P
     for (let page = 0; page < maxPages && url; page++) {
       const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!res.ok) { out.error = `Horizon HTTP ${res.status}`; return out; }
-      const data = await res.json();
+      const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES, { background: true });
       const records = data?._embedded?.records || [];
       // Cleared every iteration so that ANY exit path is honest: `more` means
       // "we stopped with a cursor still pending", and only the line that sets it
@@ -1872,14 +1875,14 @@ export async function solanaActivity(wallet, { days = 30, maxPages = SCAN_MAX_PA
       const args = [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0 }];
       if (fastLeft > 0) {
         fastLeft--;
-        try { txn = await readTx("getTransaction", args, { ...laneOpts, maxWaitMs: 0 }); }
+        try { txn = await readTx("getTransaction", args, { ...laneOpts, blockTime: s.blockTime, maxWaitMs: 0 }); }
         catch (e) {
           // The share is spent: this read and the rest of the scan queue for the public lane.
           if (!e?.backgroundBudgetSpent) throw e;
           fastLeft = 0;
-          txn = await readTx("getTransaction", args, laneOpts);
+          txn = await readTx("getTransaction", args, { ...laneOpts, blockTime: s.blockTime });
         }
-      } else txn = await readTx("getTransaction", args, laneOpts);
+      } else txn = await readTx("getTransaction", args, { ...laneOpts, blockTime: s.blockTime });
     } catch (e) {
       // The background share is spent: nothing is wrong with this transaction.
       if (e?.backgroundBudgetSpent) { solanaActivityCounters.heldForBudget++; hold("budget"); return false; }
@@ -2052,7 +2055,7 @@ export async function robinhoodActivity(wallet, { days = 30 } = {}) {
   const fetchOnce = async () => {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Blockscout HTTP ${res.status}`);
-    const data = await res.json();
+    const data = await readJsonCapped(res, RPC_SCAN_MAX_BYTES, { background: true });
     if (!Array.isArray(data?.result)) throw new Error(String(data?.message || "unexpected response shape").slice(0, 80));
     return data.result;
   };

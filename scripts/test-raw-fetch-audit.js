@@ -130,6 +130,7 @@ const CALLS = {
     I("seller paid leg, pinned"),
     I("seller paid retry, pinned"),
   ],
+  "src/svm-blockhash-life.js": [F("the first public Solana lane (solanaHistoryLanes: a constant or the operator's setting); both reads carry fixed parameters, nothing of a caller's; redirect refused, byte cap, AbortSignal timeout")],
 };
 
 // Default implementations (`fetchImpl = fetch`) and wrappers, per file: count

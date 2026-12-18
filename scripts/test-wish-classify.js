@@ -81,12 +81,12 @@ ok(wishClassifyEnabled() === true, "control: with a key the feature is on");
 ok(verdictOf({ advertises: 0.97 }).kind === "advertisement", "confident advert");
 ok(verdictOf({ advertises: 0.04 }).kind === "not-advertising",
   "the other side is not-advertising, NEVER request: that was never measured");
-ok(verdictOf({ advertises: 0.55 }).kind === "unclear", "the middle band says unclear rather than rounding to a side");
+ok(verdictOf({ advertises: 0.4 }).kind === "unclear", "the middle band says unclear rather than rounding to a side");
 ok(verdictOf({ advertises: null }) === null, "an unreadable probability yields no verdict at all");
-// Live separation measured 2026-09-21: adverts 0.84-0.95, plain wishes 0.03-0.53.
-for (const p of [0.84, 0.87, 0.91, 0.95]) ok(verdictOf({ advertises: p }).kind === "advertisement", `measured advert p=${p} is caught`);
-for (const p of [0.03, 0.35, 0.52, 0.53]) ok(verdictOf({ advertises: p }).kind !== "advertisement", `measured plain wish p=${p} is not called an advert`);
-ok(CONFIDENT > 0.5 && CONFIDENT <= 1, `the confidence bar is above a coin flip (${CONFIDENT})`);
+// Measured on jev-1.16.0, 2026-12-17: adverts caught from 0.53 up, the highest other text 0.32.
+for (const p of [0.53, 0.66, 0.83, 0.99]) ok(verdictOf({ advertises: p }).kind === "advertisement", `measured advert p=${p} is caught`);
+for (const p of [0.01, 0.08, 0.15, 0.32]) ok(verdictOf({ advertises: p }).kind !== "advertisement", `measured plain wish p=${p} is not called an advert`);
+ok(CONFIDENT >= 0.5 && CONFIDENT <= 1, `the bar is never under even odds (${CONFIDENT})`);
 
 // --- failure changes nothing ------------------------------------------------
 for (const [label, opts] of [["a refused key (401)", { status: 401 }], ["a 500", { status: 500 }], ["a thrown socket error", { throws: true }]]) {

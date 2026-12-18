@@ -1234,6 +1234,78 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
     replanCalls.length = 0;
     const other = await exG({ decisionId: "rp1", replan: true }, mkReq("0xother"));
     ok(other.replanned?.ran === true && replanCalls.length === 1, "another payer's re-plan is unaffected");
+    // A run the caller ends (it hangs up: a 503) cost the same planner run and
+    // settles nothing either. A 502 whose failed steps were the tool's own
+    // failure is not the buyer's, and never counts.
+    const failing = { ...catalog };
+    for (const [route, def] of Object.entries(failing)) failing[route] = { ...def, handler: async () => { throw Object.assign(new Error("upstream failed"), { statusCode: 502 }); } };
+    const endsOf = async (ex, who, n = 3) => { replanCalls.length = 0; const ends = []; for (let i = 0; i < n; i++) { try { await ex({ decisionId: "rp1", replan: true }, mkReq(who)); ends.push(200); } catch (e) { ends.push(e.statusCode); } } return ends.join(","); };
+    const gone = makeExecuteHandler({ ledger, getCatalog: () => catalog, now, replan, replanGuard: createLocalReplanGuard({ limit: 2 }), runStopSignal: () => AbortSignal.abort(new Error("the caller left")) });
+    const goneEnds = await endsOf(gone, "0xleaves");
+    ok(goneEnds === "503,503,429" && replanCalls.length === 2, `re-plans whose caller ends the run count too (${goneEnds}, ${replanCalls.length} planner calls)`);
+    const ex5 = makeExecuteHandler({ ledger, getCatalog: () => failing, now, replan, replanGuard: createLocalReplanGuard({ limit: 2 }) });
+    const toolEnds = await endsOf(ex5, "0xfails", 4);
+    ok(toolEnds === "502,502,502,502" && replanCalls.length === 4, `control: runs whose tools failed on their own side never count against the buyer (${toolEnds})`);
+    // The same failure of a tool sent to a host the caller's own params name is the caller's choice: counted.
+    {
+      const { namesHost } = await import("../src/tools/decide-kit.js");
+      const ex6 = makeExecuteHandler({ ledger, getCatalog: () => failing, now, replan, replanGuard: createLocalReplanGuard({ limit: 2 }) });
+      const own = []; replanCalls.length = 0;
+      for (let i = 0; i < 3; i++) { try { await ex6({ decisionId: "rp1", replan: true, params: { 1: { q: "https://callers-own-host.example/x" } } }, mkReq("0xownhost")); own.push(200); } catch (e) { own.push(e.statusCode); } }
+      ok(own.join(",") === "502,502,429" && replanCalls.length === 2, `re-plans whose steps fail on a host the caller named count (${own.join(",")}, ${replanCalls.length} planner calls)`);
+      ok([" ".repeat(4200) + "https://a.example/x", "\n\t\x00".repeat(1500) + "https://a.example", "h" + "\n".repeat(4200) + "ttps://x.example/a", "ht\ttp\r\ns:/\n/a.example/x y", "a.exa\n\nmple", "https://a.example/x", "a.example", "x@a.example", "203.0.113.7:80", "[2001:db8::1]"].every((h) => namesHost({ q: [h] })) && ["bitcoin price", "BRK.B", "3.14", "12:30", "12:30:00", "", null, 7].every((h) => !namesHost({ q: h })), "a URL, a domain, a mailbox's domain or an address names a host; a word, a ticker or a number does not");
+    }
+    // Shared places: each is given back in the window it was taken in, and only when one was taken.
+    {
+      const sl = await import("../src/shared-limit.js");
+      const { createReplanGuard } = await import("../src/decide/replan-guard.js");
+      const m = new Map(); let down = false;
+      const up = (f) => async (...a) => { if (down) throw new Error("down"); return f(...a); };
+      sl.__setTestClient({ incr: up((k) => { m.set(k, (m.get(k) || 0) + 1); return m.get(k); }), decr: up((k) => { m.set(k, (m.get(k) || 0) - 1); return m.get(k); }), get: up((k) => (m.has(k) ? String(m.get(k)) : null)), set: up((k, v) => { m.set(k, Number(v)); return "OK"; }), del: up((k) => { m.delete(k); return 1; }), expire: up(() => 1) });
+      const realNow = Date.now; let at = 3600_000 * 500_000 - 1000; Date.now = () => at;
+      try {
+        const [a, b, c, d] = Array.from({ length: 4 }, () => createReplanGuard({ limit: 3 }));
+        const three = async (g) => [await g.reserve("0xw"), await g.reserve("0xw"), await g.reserve("0xw")];
+        const before = await three(a); at += 2000;
+        const after = await three(b);
+        for (const p of before) { await p.release(); await p.release(); }
+        const late = await three(c);
+        ok([...before, ...after].every((p) => p.place === "ok") && late.every((p) => p.place === "busy"), `places taken before the hour do not free the next hour's (${late.map((p) => p.place).join(",")})`);
+        for (const p of after) await p.release();
+        down = true; const blind = await d.reserve("0xw"); down = false;
+        const full = await three(c);
+        await blind.release();
+        ok(blind.place === "ok" && full.every((p) => p.place === "ok") && (await b.reserve("0xw")).place === "busy", "a place taken while the shared count could not be read gives none back to it");
+      } finally { Date.now = realNow; sl.__setTestClient(null); }
+    }
+    // Our own ledger failing under the run is not the buyer's: never counted.
+    const gl = createLocalReplanGuard({ limit: 1 });
+    const brokenLedger = Object.create(ledger, { bookRun: { value: async () => { throw new Error("ledger down"); } }, async: { value: ledger.async } });
+    const exL = makeExecuteHandler({ ledger: brokenLedger, getCatalog: () => catalog, now, replan, replanGuard: gl, ledgerRetryMs: [] });
+    replanCalls.length = 0;
+    const lends = [];
+    for (let i = 0; i < 2; i++) { try { await exL({ decisionId: "rp1", replan: true }, mkReq("0xunlucky")); lends.push(200); } catch (e) { lends.push(e.statusCode); } }
+    ok(lends.join(",") === "503,503" && replanCalls.length === 2, `control: runs our ledger refused are not counted (${lends.join(",")}, ${replanCalls.length} planner calls)`);
+    // Twenty-five at once whose runs all fail: a place is taken before the
+    // planner, so no more than the limit reach it; the rest run the saved plan.
+    {
+      const gb = createLocalReplanGuard({ limit: 3 });
+      let planning = 0, most = 0, planned = 0;
+      const slowReplan = async (b) => { planned++; most = Math.max(most, ++planning); await new Promise((r) => setTimeout(r, 40)); planning--; return replan(b); };
+      const exB = makeExecuteHandler({ ledger, getCatalog: () => failing, now, replan: slowReplan, replanGuard: gb });
+      const burst = await Promise.all(Array.from({ length: 25 }, (_, i) => exB({ decisionId: "rp1", replan: true, runKey: `burst${i}` }, mkReq("0xburst")).then(() => 200, (e) => e.statusCode)));
+      ok(planned === 3 && most === 3 && !burst.includes(200), `twenty-five re-plans at once reach the planner three times (${planned}, ${most} at once)`);
+      const after = await exB({ decisionId: "rp1", replan: true }, mkReq("0xburst")).then(() => 200, (e) => e.statusCode);
+      ok(after === 502 && planned === 4, `and their places are free once they end (${after}, ${planned})`);
+      // A buyer whose runs are paid: past the places it gets the saved plan and the re-plan's price back, and its places return.
+      const gp = createLocalReplanGuard({ limit: 1 });
+      const exP = makeExecuteHandler({ ledger, getCatalog: () => catalog, now, replan: slowReplan, replanGuard: gp });
+      const two = await Promise.all([0, 1].map((i) => exP({ decisionId: "rp1", replan: true, runKey: `pair${i}` }, mkReq("0xpair"))));
+      const held = two.find((r) => r.replanned.ran === false);
+      ok(two.filter((r) => r.replanned.ran).length === 1 && /still running/.test(held?.replanned.reason || "") && held.replanned.returnedWithUnspent === true && held.steps[0].status === "ok", "a paying buyer's second re-plan at once runs the saved plan, never a refusal");
+      const next = await exP({ decisionId: "rp1", replan: true, runKey: "pair2" }, mkReq("0xpair"));
+      ok(next.replanned.ran === true, "and its place is free again when the first ends");
+    }
     const g1 = createLocalReplanGuard({ limit: 1 });
     const exPaid = makeExecuteHandler({ ledger, getCatalog: () => catalog, now, replan, replanGuard: g1 });
     replanCalls.length = 0;

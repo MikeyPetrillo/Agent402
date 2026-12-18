@@ -22,7 +22,7 @@
 //   node scripts/test-private-file-writes.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import {
-  mkdtempSync, writeFileSync, readFileSync, statSync, lstatSync, symlinkSync, chmodSync,
+  mkdtempSync, writeFileSync, readFileSync, statSync, lstatSync, linkSync, symlinkSync, chmodSync,
   existsSync, rmSync, readdirSync, mkdirSync,
 } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -212,6 +212,17 @@ try {
     errors.length = 0;
     ok(throwsRefusal(() => privateAppend(link, "forged\n")), "an append to a link is refused (EPRIVATEFILE)");
     ok(readFileSync(target, "utf8") === "untouched\n" && mode(target) === 0o644, "the link's target keeps its content and mode");
+    {
+      // The same file under another name (a hard link).
+      const other = join(dir, "hard-victim.txt"), name = join(dir, "hard.ndjson");
+      writeFileSync(other, "untouched\n"); chmodSync(other, 0o644); linkSync(other, name);
+      const { openPrivateDatabase } = await import("../src/private-file.js");
+      ok(throwsRefusal(() => openPrivateDatabase(class { constructor() { throw new Error("opened"); } }, name)) && (statSync(other).mode & 0o777) === 0o644, "a database at a file with another name is refused before the driver opens it, its mode untouched");
+      ok(throwsRefusal(() => privateAppend(name, "forged\n")) && await rejectsRefusal(() => privateAppendAsync(name, "forged\n")), "an append to a file with another name (a hard link) is refused, sync and async");
+      ok(readFileSync(other, "utf8") === "untouched\n" && mode(other) === 0o644, "the other name's content and mode are untouched");
+      privateWriteAtomic(name, "mine\n"); privateAppend(name, "more\n");
+      ok(readFileSync(name, "utf8") === "mine\nmore\n" && readFileSync(other, "utf8") === "untouched\n", "control: a whole-file write takes the name over, and appends to it work again");
+    }
     ok(errors.some((e) => e.includes("[private-file]") && e.includes("linked.ndjson") && e.includes("a link")), "the refusal is logged with the path");
     ok(await rejectsRefusal(() => privateAppendAsync(link, "forged\n")), "the async append refuses the link too");
     ok(readFileSync(target, "utf8") === "untouched\n", "the target is still untouched");

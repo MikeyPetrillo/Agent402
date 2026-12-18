@@ -32,7 +32,8 @@
 // optional rails). mppx is the reference MPP implementation; we use only its
 // codec primitives here — its request-guard/settlement path is deliberately
 // NOT mounted (double-settle risk vs @x402/express).
-import { Challenge, Credential, PaymentRequest, Receipt, x402, evm } from "mppx";
+import { Challenge, PaymentRequest, Receipt, x402, evm } from "mppx";
+import { readCredential } from "./mpp-credential.js";
 import { mppProblem, markMppProblem } from "./mpp-problem.js";
 import { RAILS } from "./rails.js";
 import { railDecimals } from "./rail-decimals.js";
@@ -392,7 +393,7 @@ export function translateCredentialDetailed(authorizationHeader, { secretKey }) 
   const reject = (kind, detail) => ({ reject: { kind, detail } });
   let credential;
   try {
-    credential = Credential.deserialize(authorizationHeader);
+    credential = readCredential(authorizationHeader);
   } catch {
     return reject("malformed-credential", "Credential is malformed: the Authorization: Payment value does not decode.");
   }

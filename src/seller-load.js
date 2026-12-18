@@ -229,8 +229,13 @@ export function revisitHintWaitMs(hintMs, capMs = REVISIT_CAP_MS) {
 /** How long a cycle's prefetch of the shared state waits before deciding on
  *  this process's own view (src/x402-index.js runCrawl). */
 export const PREFETCH_WAIT_MS = 2_000;
-/** How many origins' reads the prefetch starts in one turn of the event loop. */
-const PREFETCH_CHUNK = 100;
+/** How many origins the prefetch reads at once. Every read of a cycle used to
+ *  be sent together (four commands for each of thousands of origins) over the
+ *  one connection every control shares: the commands at the tail of that queue
+ *  waited past their own deadline (src/bounded-redis.js OP_MS) and were booked
+ *  as a store that did not answer, about 5,000 a cycle, and a limit or a money
+ *  guard read behind them waited too. */
+export const PREFETCH_CONCURRENCY = 50;
 /** The request log keeps counts per host, component and minute this long. */
 export const REQUEST_LOG_KEEP_MS = 2 * DAY_MS;
 const REQUEST_LOG_FLUSH_MS = 5_000;
@@ -502,19 +507,18 @@ export function createSellerLoad({
       if (!shares || !list.length) return { origins: 0, timedOut: false };
       counts.prefetch.cycles++;
       let timer, stop = false;
-      // Started PREFETCH_CHUNK origins at a time with a turn of the event loop
-      // between: every read is still in flight together, but the work of
-      // resolving them (each merges into this process's memory) never runs as
-      // one long turn for thousands of origins.
-      const all = (async () => {
-        const runs = [];
-        for (let i = 0; i < list.length && !stop; i += PREFETCH_CHUNK) {
-          if (i) await new Promise((r) => setImmediate(r));
-          for (const o of list.slice(i, i + PREFETCH_CHUNK)) runs.push(hydrate(o).catch(() => {}));
+      // PREFETCH_CONCURRENCY origins at a time, each worker giving the event
+      // loop a turn between two, so neither the store's queue nor one turn of
+      // this process ever holds the work of thousands of origins.
+      let next = 0;
+      const worker = async () => {
+        while (next < list.length && !stop) {
+          const o = list[next++];
+          await hydrate(o).catch(() => {});
+          await new Promise((r) => setImmediate(r));
         }
-        await Promise.allSettled(runs);
-        return false;
-      })();
+      };
+      const all = Promise.all(Array.from({ length: Math.min(PREFETCH_CONCURRENCY, list.length) }, worker)).then(() => false);
       const wait = new Promise((r) => { timer = setTimeout(() => r(true), Math.max(0, waitMs)); timer.unref?.(); });
       const timedOut = await Promise.race([all, wait]);
       stop = true;

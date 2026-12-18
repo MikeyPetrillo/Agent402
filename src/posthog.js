@@ -318,7 +318,9 @@ export function capturePostHogPackStep({ pack, slug, ok, ms }) {
 //   2. "paywall_402"     — a catalog route answered HTTP 402 (a real quote
 //                          was issued). Rolled up (see below); property
 //                          `count` carries the true total. `attempt` splits
-//                          the bounce: none / usdc_failed / pow_failed.
+//                          the bounce: none / usdc_failed / pow_failed, and
+//                          `checker` says whether the User-Agent declares an
+//                          uptime, liveness or trust checker (isCheckerUa).
 //   2b. "pow_challenge"  — a free-tier PoW challenge was issued. Paired with
 //                          payment_settled{rail=pow} it measures free-tier
 //                          take rate (issued → solved). Rolled up like (2).
@@ -392,7 +394,10 @@ function flushDiscoveryCallRollup() {
 // is the exact total — nothing is sampled away.
 const PAYWALL_FLUSH_MS = Math.max(1_000, Number(process.env.POSTHOG_PAYWALL_FLUSH_MS) || 900_000);
 const PAYWALL_TOP_SLUGS = 50;
-let paywallCounts = new Map(); // "slug|synthetic|attempt" -> { slug, priceUsd, powEligible, synthetic, attempt, count }
+// Declared checkers walk the whole catalog, so which slugs they read says
+// little: a short head and one remainder row per attempt bucket.
+const PAYWALL_TOP_CHECKER_SLUGS = 10;
+let paywallCounts = new Map(); // "slug|synthetic|checker|attempt|..." -> { slug, priceUsd, powEligible, synthetic, checker, attempt, count }
 let paywallTimer = null;
 
 // One timer drives the whole rolled-up funnel (paywall_402 + pow_challenge).
@@ -416,7 +421,11 @@ function ensureFunnelTimer() {
 //                   buyer that tried to pay and couldn't — the fixable leak.
 //   "pow_failed"  — an X-Pow-Solution was present but rejected (bad/expired
 //                   work). Tried the free tier and missed.
-export function capturePostHogPaywall({ slug, priceUsd, powEligible, synthetic, attempt, reason, shape }) {
+//
+// `checker` is one boolean read from the User-Agent (src/traffic-classifier.js
+// isCheckerUa): the header itself is never passed here, kept or sent. It
+// separates the quotes of self-declared checkers from everyone else's. It changes no answer.
+export function capturePostHogPaywall({ slug, priceUsd, powEligible, synthetic, checker, attempt, reason, shape }) {
   if (!active()) return;
   try {
     const att = attempt === "usdc_failed" || attempt === "pow_failed" ? attempt : "none";
@@ -431,7 +440,7 @@ export function capturePostHogPaywall({ slug, priceUsd, powEligible, synthetic, 
     // of a refusal we could not classify, and WHICH field a mismatched payment
     // got wrong. Key names only in both cases, never a value.
     const shp = (rsn === "unclassified" || rsn === "requirements-mismatch") && typeof shape === "string" && shape ? shape.slice(0, 110) : null;
-    const key = `${slug}|${synthetic ? 1 : 0}|${att}|${rsn || "-"}|${shp || "-"}`;
+    const key = `${slug}|${synthetic ? 1 : 0}|${checker === true ? 1 : 0}|${att}|${rsn || "-"}|${shp || "-"}`;
     const cur = paywallCounts.get(key) || {
       slug: String(slug || "unknown"),
       // The price the CALLER was quoted, which is no longer one number per
@@ -444,6 +453,7 @@ export function capturePostHogPaywall({ slug, priceUsd, powEligible, synthetic, 
       priceUsd: Number(priceUsd) || 0,
       powEligible: !!powEligible,
       synthetic: !!synthetic,
+      checker: checker === true,
       attempt: att,
       ...(rsn ? { reason: rsn } : {}),
       ...(shp ? { shape: shp } : {}),
@@ -465,26 +475,31 @@ function flushPaywallRollup() {
       // routes) outnumber every failed-payment row and took all fifty
       // named slots. The one bucket that diagnoses a fault of ours was the
       // one whose slug was thrown away. Now each attempt bucket keeps its
-      // own top PAYWALL_TOP_SLUGS (at most 3 x 50 named rows + 3 "_other"
-      // rows per flush); sum(count) is still the exact total.
+      // own top PAYWALL_TOP_SLUGS, and declared checkers a bucket of their
+      // own beside it with PAYWALL_TOP_CHECKER_SLUGS, so their walks take no
+      // slot from anyone else's slugs (at most 3 x (50 + 10) named rows + 6
+      // "_other" rows per flush); sum(count) is still the exact total.
       const byAttempt = new Map();
       for (const e of paywallCounts.values()) {
-        const list = byAttempt.get(e.attempt) || [];
+        const bucket = `${e.attempt}|${e.checker ? 1 : 0}`;
+        const list = byAttempt.get(bucket) || [];
         list.push(e);
-        byAttempt.set(e.attempt, list);
+        byAttempt.set(bucket, list);
       }
       paywallCounts = new Map();
-      for (const [attempt, list] of byAttempt) {
+      for (const list of byAttempt.values()) {
+        const { attempt, checker } = list[0];
+        const top = checker ? PAYWALL_TOP_CHECKER_SLUGS : PAYWALL_TOP_SLUGS;
         list.sort((a, b) => b.count - a.count);
-        for (const e of list.slice(0, PAYWALL_TOP_SLUGS)) {
-          capture("paywall_402", { slug: e.slug, count: e.count, priceUsd: e.priceUsd, powEligible: e.powEligible, synthetic: e.synthetic, attempt: e.attempt, ...(e.reason ? { reason: e.reason } : {}), ...(e.shape ? { shape: e.shape } : {}) });
+        for (const e of list.slice(0, top)) {
+          capture("paywall_402", { slug: e.slug, count: e.count, priceUsd: e.priceUsd, powEligible: e.powEligible, synthetic: e.synthetic, checker: e.checker, attempt: e.attempt, ...(e.reason ? { reason: e.reason } : {}), ...(e.shape ? { shape: e.shape } : {}) });
         }
         // Fold this bucket's long tail into one "_other" row so the
         // couldn't-pay vs wouldn't-pay split survives for tail slugs too.
-        const rest = list.slice(PAYWALL_TOP_SLUGS);
+        const rest = list.slice(top);
         if (rest.length) {
           const count = rest.reduce((s, e) => s + e.count, 0);
-          capture("paywall_402", { slug: "_other", count, priceUsd: 0, powEligible: false, synthetic: false, attempt });
+          capture("paywall_402", { slug: "_other", count, priceUsd: 0, powEligible: false, synthetic: false, checker, attempt });
         }
       }
     }
@@ -684,6 +699,8 @@ export function settleFailedProps({ slug, status, network, priceUsd, synthetic, 
 // to answer ("does anyone still cite these?") is answered: scanners, not
 // buyers. The 410 response itself is never affected.
 const TOOL_GONE_TOP_ROUTES = 50;
+const TOOL_GONE_WALK_ROUTES = 25;    // a source that hit more routes than this in one window is walking the list
+const TOOL_GONE_TAIL_NAMED = 20;     // a folded row still names this many of its routes, the most asked for first
 const TOOL_GONE_TAIL_SOURCES = 10;   // the routes past the top rows keep their source, this many rows at most
 const TOOL_GONE_MAX_KEYS = 5_000;   // attacker-chosen paths cannot grow the map past this (review 2026-08-28)
 const TOOL_GONE_MAX_ROUTE_CHARS = 120;
@@ -754,7 +771,13 @@ export function capturePostHogToolGone({ route, replacement, source = null }) {
 
 function flushToolGoneRollup() {
   if (!toolGoneCounts.size) return;
-  const entries = [...toolGoneCounts.values()].sort((a, b) => b.count - a.count);
+  // Which rows keep their route name: one that
+  // carried a payment comes first, then every source that is not walking the
+  // list, then the walkers; by count within each.
+  const routesBySource = new Map();
+  for (const e of toolGoneCounts.values()) { const k = sourceKeyOf(e.source); routesBySource.set(k, (routesBySource.get(k) || 0) + 1); }
+  const rankOf = (e) => (e.source.payment !== "none" ? 0 : routesBySource.get(sourceKeyOf(e.source)) > TOOL_GONE_WALK_ROUTES ? 2 : 1);
+  const entries = [...toolGoneCounts.values()].map((e) => ({ ...e, rank: rankOf(e) })).sort((a, b) => a.rank - b.rank || b.count - a.count);
   toolGoneCounts = new Map();
   const sourceProps = (s) => ({ uaFamily: s.uaFamily, client: s.client, payment: s.payment, refererHost: s.refererHost, surface: s.surface });
   for (const e of entries.slice(0, TOOL_GONE_TOP_ROUTES)) capture("tool_gone", { route: e.route, replacement: e.replacement, count: e.count, ...sourceProps(e.source) });
@@ -762,19 +785,25 @@ function flushToolGoneRollup() {
   if (!rest.length) return;
   // The tail folds by source, so a client walking many routes stays visible as
   // one row with its route count; past TOOL_GONE_TAIL_SOURCES sources the
-  // remainder is one unattributed row. Counts stay exact.
+  // remainder is one unattributed row. Counts stay exact, and each folded row
+  // names the routes it was asked for most (`topRoutes`, TOOL_GONE_TAIL_NAMED
+  // at most, the same bounded paths a named row carries).
+  const topRoutesOf = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, TOOL_GONE_TAIL_NAMED).map(([route]) => route);
   const bySource = new Map();
   for (const e of rest) {
     const k = sourceKeyOf(e.source);
-    const cur = bySource.get(k) || { source: e.source, replacement: e.replacement, count: 0, routes: 0 };
+    const cur = bySource.get(k) || { source: e.source, replacement: e.replacement, count: 0, routes: 0, byRoute: new Map() };
     cur.count += e.count; cur.routes++;
+    cur.byRoute.set(e.route, (cur.byRoute.get(e.route) || 0) + e.count);
     bySource.set(k, cur);
   }
   const tail = [...bySource.values()].sort((a, b) => b.count - a.count);
-  for (const t of tail.slice(0, TOOL_GONE_TAIL_SOURCES)) capture("tool_gone", { route: "_other", replacement: t.replacement, count: t.count, routes: t.routes, ...sourceProps(t.source) });
+  for (const t of tail.slice(0, TOOL_GONE_TAIL_SOURCES)) capture("tool_gone", { route: "_other", replacement: t.replacement, count: t.count, routes: t.routes, topRoutes: topRoutesOf(t.byRoute), ...sourceProps(t.source) });
   const left = tail.slice(TOOL_GONE_TAIL_SOURCES);
   if (left.length) {
-    capture("tool_gone", { route: "_other", replacement: left[0].replacement, count: left.reduce((s, t) => s + t.count, 0), routes: left.reduce((s, t) => s + t.routes, 0), ...sourceProps({ ...UNATTRIBUTED_SOURCE, uaFamily: "_other", client: "_other", payment: "_other" }) });
+    const byRoute = new Map();
+    for (const t of left) for (const [r, n] of t.byRoute) byRoute.set(r, (byRoute.get(r) || 0) + n);
+    capture("tool_gone", { route: "_other", replacement: left[0].replacement, count: left.reduce((s, t) => s + t.count, 0), routes: left.reduce((s, t) => s + t.routes, 0), topRoutes: topRoutesOf(byRoute), ...sourceProps({ ...UNATTRIBUTED_SOURCE, uaFamily: "_other", client: "_other", payment: "_other" }) });
   }
 }
 

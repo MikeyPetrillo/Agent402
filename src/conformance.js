@@ -39,7 +39,7 @@ import { refundClauses, REPAYMENT_FAMILIES } from "./refund-terms.js";
 import { sanctionsScreenStatus } from "./sanctions-screen.js";
 import { PAYER_SCREEN_RAILS, x402ScreenKey } from "./payer-screen-rails.js";
 import { receiptsServed, SIGNED_RAILS, RECEIPT_HEADER, RECEIPT_KEYS_PATH, RECEIPT_SSE_COMMENT, RECEIPT_VERIFY_PATH, RECEIPT_URL_HEADER, RECEIPT_FETCH_PATH } from "./receipt-signing.js";
-import { SETTLE_FIRST_SENTENCE } from "./settle-first-copy.js";
+import { SETTLE_FIRST_SENTENCE, settleFirstClause } from "./settle-first-copy.js";
 import { SUCCESS_ANSWER } from "./chargeable-answer.js";
 
 export { CONFORMANCE_PATH };
@@ -228,7 +228,7 @@ function tempoRow(L, push) {
     features: {
       settleAfterAnswer: push
         ? cell(false, "A push credential names a transfer already final before the route runs; if the route then fails, the amount is recorded as owed; refundOnChargedFailure says how it is repaid.", "src/mpp-tempo.js")
-        : cell(true, "The signed transaction is broadcast only after the route answered below 400.", "src/mpp-tempo.js"),
+        : cell(true, `The signed transaction is broadcast only after the route answered below 400.${settleFirstClause({ settlesFirst: true })}`, "src/mpp-tempo.js"),
       idempotencyKey: idempotencyCell(L, "mpp-tempo"),
       paymentIdentifier: NA("An x402 extension; an MPP credential carries none."),
       replayGuard: L.tempo

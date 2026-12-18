@@ -203,12 +203,6 @@ export function sponsoredPermitMismatch(paymentPayload, { now = Date.now(), paye
   }
   return null;
 }
-/** Whether a sponsored EIP-2612 permit's amount differs from its payment's
- *  permitted amount (or does not read). Kept for its readers; the full check
- *  is sponsoredPermitMismatch. */
-export function sponsoredPermitAmountMismatch(paymentPayload) {
-  return sponsoredPermitMismatch(paymentPayload) === "amount";
-}
 
 // The signed fields each sponsoring key's info carries when a payment really
 // asks (the x402 gas sponsoring extensions); the route's own declaration

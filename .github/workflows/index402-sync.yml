@@ -28,6 +28,10 @@ on:
         description: "Also remove our submitted listings of retired, no-longer-listed and withdrawn routes (read a dry run's plan first)"
         type: boolean
         default: false
+      scheduled:
+        description: "Run as the schedule does. scheduled-checks.yml sets it when GitHub did not start the scheduled run."
+        type: boolean
+        default: false
   schedule:
     - cron: "41 8 * * *"
   # After a deploy, which is when a price change goes live.
@@ -66,7 +70,7 @@ jobs:
           # so on the daily run an imported fixed-price listing that is off the
           # catalog price was most likely written back by the index's importer:
           # name it and exit 3.
-          INDEX402_FLAG_REWRITTEN: ${{ github.event_name == 'schedule' && '1' || '0' }}
+          INDEX402_FLAG_REWRITTEN: ${{ (github.event_name == 'schedule' || inputs.scheduled) && '1' || '0' }}
         # Exit 0: nothing left wrong. Exit 3: every read and write worked, and
         # the daily run named a listing written back. Anything else: the sync
         # itself failed.
@@ -93,7 +97,7 @@ jobs:
       # Two issues, one per cause, so a failed sync is never hidden behind a
       # listing that is waiting for its source to be refreshed.
       - name: Page on failure / recover on success
-        if: always() && github.event_name == 'schedule'
+        if: always() && (github.event_name == 'schedule' || inputs.scheduled)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CODE: ${{ steps.sync.outputs.code }}

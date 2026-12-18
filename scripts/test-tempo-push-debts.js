@@ -782,7 +782,7 @@ for (const [label, i, firstBody, fail] of [["an unanswered finalize", 76, { text
   const rows = rowsFor(h);
   const servedSales = sales.filter((x) => x === h).length;
   ok(!(servedSales > 0 && rows.some((row) => row.status === "owed")), `${label}: a copy sent while the debt is being booked is never both served and owed (copy ${r2.status}, first ${r1.status}, sales ${servedSales}, rows ${JSON.stringify(rows.map((row) => row.status))})`);
-  ok(r2.status === 402 && r2.body?.details?.reason === "replay" && r2.body?.details?.charged === false, `${label}: ...the copy is told the credential is in flight, not charged (${r2.status} ${JSON.stringify(r2.body?.details)})`);
+  ok(r2.status === 402 && r2.body?.details?.reason === "replay" && r2.body?.details?.charged === undefined, `${label}: ...the copy is told the credential was used or is in flight, and not that nothing was charged (${r2.status} ${JSON.stringify(r2.body?.details)})`);
   const r3 = await post(cred, { text: "x" });
   ok(r3.status === 200 && rowsFor(h).length === 1 && rowsFor(h)[0].status === "void" && sales.filter((x) => x === h).length === 1, `${label}: ...and a retry after the answer is served once, its debt void (${r3.status} ${JSON.stringify(rowsFor(h).map((row) => row.status))})`);
 }

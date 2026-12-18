@@ -13,6 +13,11 @@
 // bare error stays what it is, a 500 that the failure monitor counts, so a
 // defect in a tool is never dressed as bad input.
 //
+// Text that holds half of a surrogate pair (a string cut inside an emoji) is
+// the other such value: encodeURIComponent throws a bare URIError on it. The
+// same wrapper answers that 400, and a tool outside it reads its text through
+// wellFormedText first.
+//
 // Pure module: no imports.
 
 const MAX_NODES = 10_000;
@@ -45,6 +50,25 @@ export function holdsUncoercible(value, max = MAX_NODES) {
   return uncoercibleAt(value, max) !== null;
 }
 
+/** Where `value` holds a string with an unpaired surrogate: its path, or null. */
+export function illFormedAt(value, max = MAX_NODES) {
+  const stack = [{ v: value, path: "" }];
+  let seen = 0;
+  while (stack.length && seen++ < max) {
+    const { v, path } = stack.pop();
+    if (typeof v === "string") { if (!v.isWellFormed()) return path; continue; }
+    if (v === null || typeof v !== "object") continue;
+    for (const k of Object.keys(v)) stack.push({ v: v[k], path: keyPath(path, Array.isArray(v) ? Number(k) : k) });
+  }
+  return null;
+}
+const illFormedError = (field) => Object.assign(new Error(`${field ? `"${field}"` : "The input"} holds a broken character (half of an emoji or other paired character); send it as whole text`), { statusCode: 400, field });
+/** `text`, or the 400 that names `field` when it holds half of a pair. */
+export function wellFormedText(text, field) {
+  if (typeof text === "string" && !text.isWellFormed()) throw illFormedError(field);
+  return text;
+}
+
 const isBare = (err) => !!err && (err.statusCode
   // A worker pool hands an error back as a plain Error with a 500 and the
   // name it was thrown under (`threw`), set only when it carried no status.
@@ -53,9 +77,14 @@ const isBare = (err) => !!err && (err.statusCode
 
 /**
  * The 400 a caller reads when `err` is a bare TypeError or RangeError AND
- * `input` holds a value that cannot be coerced; otherwise `err` itself.
+ * `input` holds a value that cannot be coerced, or a URIError and `input`
+ * holds a broken character; otherwise `err` itself.
  */
 export function callerInputError(err, input) {
+  if (err instanceof URIError && !err.statusCode) {
+    const path = illFormedAt(input);
+    return path === null ? err : Object.assign(illFormedError(path), { cause: err });
+  }
   if (!isBare(err)) return err;
   const at = uncoercibleAt(input);
   if (!at) return err;

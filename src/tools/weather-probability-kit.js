@@ -18,7 +18,7 @@
 import { noteSourceRead } from "../read-time.js";
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { OPEN_METEO_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
-import { bad, openMeteoJson, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+import { bad, openMeteoJson, checkLocation, resolveLocation, requireCoords, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 import { markResaleCleared } from "../resale-terms.js";
 
 export const ENSEMBLE_SOURCE = "computed from Open-Meteo ensemble data, ensemble-api.open-meteo.com (CC BY 4.0)";
@@ -308,6 +308,35 @@ const VARIABLE_PROPERTY = { type: "string", description: `Daily value: ${VARIABL
 const DATE_PROPERTY = { type: "string", description: `Local date at the place, YYYY-MM-DD, up to ${FORECAST_DAYS_AHEAD} days ahead (default tomorrow, UTC); all 82 members reach about 13 days, the 31 NOAA members the rest` };
 const UNITS_PROPERTY = { type: "string", description: "celsius (default; wind in km/h) or fahrenheit (wind in mph); precipitation is always mm" };
 const ROUNDING_PROPERTY = { type: "string", description: "none (default) or integer: round each member's value to a whole unit before counting, for brackets stated in whole degrees" };
+/** The input checks of weather-market-board, run before payment and before any source is read. */
+function readWeatherMarketBoardInput(i) {
+  const variable = variableOf(i.variable);
+  const kind = VARIABLES[variable].kind;
+  const tempUnit = tempUnitOf(i.units ?? "fahrenheit");
+  const rounding = roundingOf(i.rounding ?? "integer");
+  const width = widthOf(i.width, kind);
+  const date = targetDate(i.date);
+  const asked = readBoardCities(i.cities);
+  return { variable, kind, tempUnit, rounding, width, date, asked };
+}
+/** The input checks of weather-market-brackets, run before payment and before any source is read. */
+function readWeatherMarketBracketsInput(i) {
+  const variable = variableOf(i.variable);
+  const tempUnit = tempUnitOf(i.units);
+  const rounding = roundingOf(i.rounding);
+  const brackets = bracketsOf(i.brackets, { required: true });
+  const date = targetDate(i.date);
+  return { variable, tempUnit, rounding, brackets, date };
+}
+/** The input checks of weather-probability, run before payment and before any source is read. */
+function readWeatherProbabilityInput(i) {
+  const variable = variableOf(i.variable);
+  const tempUnit = tempUnitOf(i.units);
+  const rounding = roundingOf(i.rounding);
+  const cond = conditionOf(i);
+  const date = targetDate(i.date);
+  return { variable, tempUnit, rounding, cond, date };
+}
 
 export const WEATHER_PROBABILITY_TOOLS = [
   {
@@ -355,12 +384,9 @@ export const WEATHER_PROBABILITY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWeatherProbabilityInput(i); },
     handler: async (i) => {
-      const variable = variableOf(i.variable);
-      const tempUnit = tempUnitOf(i.units);
-      const rounding = roundingOf(i.rounding);
-      const cond = conditionOf(i);
-      const date = targetDate(i.date);
+      const { variable, tempUnit, rounding, cond, date } = readWeatherProbabilityInput(i);
       const loc = await resolveLocation(i);
       const [ens] = await readEnsembles([loc], { date, variable, tempUnit });
       const test = (v) => cond.test(applyRounding(v, rounding));
@@ -443,12 +469,9 @@ export const WEATHER_PROBABILITY_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWeatherMarketBracketsInput(i); },
     handler: async (i) => {
-      const variable = variableOf(i.variable);
-      const tempUnit = tempUnitOf(i.units);
-      const rounding = roundingOf(i.rounding);
-      const brackets = bracketsOf(i.brackets, { required: true });
-      const date = targetDate(i.date);
+      const { variable, tempUnit, rounding, brackets, date } = readWeatherMarketBracketsInput(i);
       const loc = await resolveLocation(i);
       const [ens] = await readEnsembles([loc], { date, variable, tempUnit });
       const { rows, outside } = bracketRows(brackets, ens.models, rounding, true);
@@ -533,14 +556,10 @@ export const WEATHER_PROBABILITY_TOOLS = [
         },
       },
     },
+    validateInput: readWeatherMarketBoardInput,
     handler: async (i) => {
-      const variable = variableOf(i.variable);
-      const kind = VARIABLES[variable].kind;
-      const tempUnit = tempUnitOf(i.units ?? "fahrenheit");
-      const rounding = roundingOf(i.rounding ?? "integer");
-      const width = widthOf(i.width, kind);
-      const date = targetDate(i.date);
-      const cities = await boardCities(i.cities);
+      const { variable, kind, tempUnit, rounding, width, date, asked } = readWeatherMarketBoardInput(i);
+      const cities = await boardCities(asked);
       const ens = await readEnsembles(cities, { date, variable, tempUnit });
       const rows = cities.map((c, idx) => {
         const e = ens[idx];
@@ -587,14 +606,15 @@ export const DEFAULT_BOARD_CITIES = Object.freeze([
   { label: "Atlanta", lat: 33.749, lon: -84.388 },
 ]);
 
-async function boardCities(raw) {
-  if (raw === undefined || raw === null || raw === "") return DEFAULT_BOARD_CITIES.map((c) => ({ ...c, brackets: null }));
+/** The board's cities as sent, each checked with nothing read (null: the default list). */
+function readBoardCities(raw) {
+  if (raw === undefined || raw === null || raw === "") return null;
   let list = raw;
   if (typeof list === "string") { try { list = JSON.parse(list); } catch { throw bad('"cities" must be a JSON array of { label, place } or { label, lat, lon }'); } }
   if (!Array.isArray(list) || !list.length) throw bad('"cities" must be a non-empty array of { label, place } or { label, lat, lon }');
   if (list.length > MAX_BOARD_CITIES) throw bad(`"cities" takes at most ${MAX_BOARD_CITIES} entries`);
   // Validate every entry before any upstream read, so a bad entry costs nothing.
-  const parsed = list.map((c, idx) => {
+  return list.map((c, idx) => {
     const entry = typeof c === "string" ? { place: c } : c;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw bad(`cities[${idx}] must be { label, place } or { label, lat, lon }`);
     const hasCoords = !(entry.lat === undefined || entry.lat === null || entry.lat === "") || !(entry.lon === undefined || entry.lon === null || entry.lon === "");
@@ -602,12 +622,16 @@ async function boardCities(raw) {
     try {
       if (hasCoords) coords = requireCoords(entry);
       else if (typeof entry.place !== "string" || !entry.place.trim()) throw bad('needs "place" or "lat" and "lon"');
+      else checkLocation({ place: entry.place, country: entry.country });
     } catch (e) { throw bad(`cities[${idx}]: ${e.message}`); }
     if (entry.label !== undefined && entry.label !== null && typeof entry.label !== "string" && typeof entry.label !== "number") throw bad(`cities[${idx}].label must be text`);
     let brackets = null;
     try { brackets = bracketsOf(entry.brackets, { required: false }); } catch (e) { throw bad(`cities[${idx}]: ${e.message}`); }
     return { entry, coords, brackets };
   });
+}
+async function boardCities(parsed) {
+  if (!parsed) return DEFAULT_BOARD_CITIES.map((c) => ({ ...c, brackets: null }));
   // Names are resolved one after another and the first that matches nothing
   // ends the run, so a list with an unknown name never reads the names after
   // it; each name read is kept briefly (weather-kit.js), hit or miss.

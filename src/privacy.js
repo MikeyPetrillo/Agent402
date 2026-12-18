@@ -184,7 +184,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-16.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-17.</p>
 <!--lg-top-->
 </section>
 
@@ -317,7 +317,8 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     and version, the first word of the User-Agent it sends), from a client whose User-Agent names the
     Bazaar discovery service, or as any other HTTP request${buyerOriginOn() ? `; and, for a call paid from a wallet or with
     credits, a short name of our own for the site or client it came from when its Referer or Origin host
-    or its User-Agent matches one we list, else "direct" (never the header itself), a recurring
+    or its User-Agent matches one we list, else "checker" when its User-Agent says it checks services,
+    else "direct" (never the header itself), a recurring
     subscription's every payment keeping the name its first payment got` : ""}. Beside it we count, per day and per those
     same arrival paths, the requests to paid tools that carried no payment, the payment requests we
     answered, the payments tried and settled and the refusal reason of each one refused, together
@@ -401,12 +402,17 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   completed a call later the same day (with the User-Agent's product name; each day is deleted after ${DISCOVERY_REFUSALS_KEEP_DAYS} days), in the record that limits how often a dropped
   connection is excused from payment (24 hours), in the record that an address paid recently, which
   raises its limit on unpaid price quotes (one hour at most), on the demand board (combined with the day), and in the
-  record of sign-ins to and sign-outs from our own operator console, wrong operator credentials sent to this server and changes made
-  through that console (the day, the kind of event, a count, the first and last time it happened and, for a change, the console page it was made on; never
-  the credential itself; each row is deleted after ${OPERATOR_ACCESS_KEEP_DAYS} days), and in the <span id="sign-in-record">record of
+  record of the use of our own operator console and operator credentials: a sign-in, a sign-out, a read or a change made
+  with an operator credential, a passkey added or removed, and a wrong or refused operator credential or passkey (the day,
+  the kind of event, a count, the first and last time it happened, where known which credential it was (the name we gave
+  it, or that it was the shared one or a passkey) and, for a change, the method and path of the request; and, to spot
+  an operator credential used from somewhere new, the countries and a keyed hash of the networks each accepted credential
+  was used from; never the
+  credential itself; each row is deleted after at most ${OPERATOR_ACCESS_KEEP_DAYS} days), and in the <span id="sign-in-record">record of
   buyer sign-ins</span>: a sign-in code asked for, a sign-in made or refused and a sign-out, on the credits balance page, through
-  the connector sign-in and with a wallet, where each is offered, and an app connected or disconnected and a credits key
-  revoked (the day, the kind of event, whether it succeeded, a count, the first and last time it happened, a keyed hash
+  the connector sign-in and with a wallet, where each is offered, an app connected or disconnected, a credits key
+  revoked and an account's sign-ins ended by us
+  (the day, the kind of event, whether it succeeded, a count, the first and last time it happened, a keyed hash
   of the account it names (an email, a key's id, a wallet or a connected app; never the account itself) and, where one
   applies, a short reason such as why an app was disconnected; never a code, a token or a session id; each row is
   deleted after ${SIGN_IN_RECORD_KEEP_DAYS} days).
@@ -500,11 +506,13 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   errors) with metadata: tool name, HTTP status, price, settlement chain, a keyed hash of the paying wallet
   in place of its address (events sent before the version of this policy dated 2026-11-25 named the address, and we delete those on request) and, on a settled payment, the first word of the caller's
   User-Agent; a call to a retired route carries the first word of the User-Agent, the host name of the
-  Referer (no path or query) and which kind of payment header was present (not its value). These events are kept in a
+  Referer (no path or query) and which kind of payment header was present (not its value); a count of the
+  price quotes we answered, including those that refused a payment, says whether the User-Agent looks like an uptime, health
+  or trust checker's (yes or no, never the header). These events are kept in a
   server-side analytics tool (PostHog). This is used to run
   the service: reliability, abuse prevention, and knowing what sells. A card credits purchase adds one event per step
   (checkout started or refused, where it started, paid, a balance's first paid call) with the pack and its price
-  only: no email, key or address. It does not include tool inputs,
+  only: no email, key or address.${creditsSalesEnabled() ? " On the credits pages we count, per day, in our own database, for 400 days, which of the example buttons was pressed; the count names no account, key, address or time of day." : ""} These events do not include tool inputs,
   prompts, outputs, cookies, or browser fingerprints, with these exceptions: a tool call can carry a keyed
   hash of one declared input field (for example the ticker), so repeat use is countable without the value;
   a refused payment carries the resource URL the payment names and a coarse balance bucket for the paying
@@ -641,7 +649,9 @@ ${walletSignInOn ? `  <li id="wallet-sign-in"><b>Wallet sign-in.</b> You can sig
   build the plan. That task text, and the text of a search or request recorded on the demand board
   (a search that found nothing, or a <code>demand.request</code>), which we review to tell missing tools
   from misranked ones and requests from advertisements, can also go to judgment models via OpenRouter,
-  sent without retention where the model's provider offers it. When route-and-execute or a decision's execution buys from an outside seller to resell
+  sent without retention where the model's provider offers it. TypeSafe also receives what you send to
+  <code>loop-gate</code> and, when we review the demand board, its text. TypeSafe may process any of this outside the
+  United States. When route-and-execute or a decision's execution buys from an outside seller to resell
   the result to you, that seller receives the request it needs to answer, sent and paid for by us.
   A candidate seller may receive a request's inputs unpaid before we pay it, sometimes more than once:
   to check that it can serve the request and to read its price.</li>

@@ -77,7 +77,7 @@ upstream = createServer((req, res) => {
     upstreamCalls.push({ longContext: req.headers[LONG_CONTEXT_HEADER.toLowerCase()] ?? null, stateChars: String(j.state || "").length });
     const answers = Object.fromEntries(Object.keys(j.questions || {}).map((id) => [id, { type: "noul", noul: 0.7 }]));
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ model: "jev-1.14.0", answers, usage: { input_tokens: 1000, output_tokens: 2 } }));
+    res.end(JSON.stringify({ model: "jev-1.16.0", answers, usage: { input_tokens: 1000, output_tokens: 2 } }));
   });
 });
 await new Promise((r) => upstream.listen(0, "127.0.0.1", r));

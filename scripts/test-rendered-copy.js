@@ -40,7 +40,7 @@ const NAMED_AMPERSANDS = [/\bDodge & Cox\b/g, /\bMissing & Exploited\b/g, /\bAT&
 const PAGES = [
   "/101", "/accessibility", "/blog", "/company", "/contribute", "/crawler", "/docs", "/docs/adapters", "/docs/webhooks",
   "/faq", "/glossary", "/how-to-pay", "/integrations", "/learn", "/learn/x402", "/learn/mpp", "/leaderboard",
-  "/markets", "/monitors", "/playground", "/pricing", "/proof", "/quickstart", "/refunds", "/security", "/sell",
+  "/markets", "/ai-chat", "/images-and-video", "/monitors", "/playground", "/pricing", "/proof", "/quickstart", "/refunds", "/security", "/sell",
   "/skills", "/speech", "/start", "/status", "/tollbooth", "/tools", "/transparency", "/trust", "/weather",
   "/what-is-mpp", "/what-is-x402", "/workflows", "/changelog", "/changelog/archive",
 ];

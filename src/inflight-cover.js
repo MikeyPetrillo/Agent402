@@ -120,6 +120,8 @@
 //     judged as not read.
 //   - A balance record younger than the read gap is judged on as it is (a
 //     wallet sending call after call past its balance costs no read per refusal),
+//     unless no admission asked for it (the background read after a settlement:
+//     it can refuse nobody before a read is made for the call),
 //     and a read whose turn in the lane comes after every admission that
 //     asked for it has gone is not made.
 //   - A read is judged with what has left the ledger since it began taken
@@ -728,6 +730,20 @@ export async function readTokenBalance({ network, asset, payer }, { rpcCallImpl 
   return allowance < balance ? allowance : balance;
 }
 
+/** Whether the token has consumed an EIP-3009 authorization
+ *  (authorizationState(payer, nonce)): true, false, or null when not read. */
+export async function readAuthorizationUsed({ network, asset, payer, nonce }, { rpcCallImpl = null } = {}) {
+  const chain = CHAIN_BY_CAIP2[network];
+  if (!chain || !HEX_ADDR.test(String(asset)) || !HEX_ADDR.test(String(payer)) || !/^0x[0-9a-fA-F]{64}$/.test(String(nonce))) return null;
+  const live = await import("./revenue-live.js");
+  const cfg = live.EVM[chain];
+  if (!cfg) return null;
+  const base = String(process.env.AGENT402_BASE_RPC || "").trim();
+  const data = "0xe94a0102" + payer.slice(2).toLowerCase().padStart(64, "0") + nonce.slice(2).toLowerCase();
+  const hex = await (rpcCallImpl || live.rpcCall)(chain === "base" && base ? [base] : cfg.rpcs, "eth_call", [{ to: asset, data }, "latest"], READ_TIMEOUT_MS);
+  return typeof hex === "string" && /^0x[0-9a-fA-F]{64}$/.test(hex) ? BigInt(hex) !== 0n : null;
+}
+
 /** The payer's balance of the paying token, by rail. */
 const readBalance = (terms) => (terms?.rail && terms.rail !== "evm" ? readRailBalance(terms) : readTokenBalance(terms));
 let reader = readBalance;
@@ -1112,7 +1128,7 @@ export async function admitCoveredRun(req, { now = Date.now(), expensive = false
         }
         const settledSince = w.settledAt > arrived;
         if (!settledSince) break;
-        stats.judgedAfterSettlement++;
+        if (!me.counted) { me.counted = true; stats.judgedAfterSettlement++; } // once a call, however often it is judged
       }
       const foreignLeftBefore = me.foreignLeft;
       const seqAtStart = eventSeq;
@@ -1218,7 +1234,10 @@ export async function admitCoveredRun(req, { now = Date.now(), expensive = false
         // begun now settles it, whichever way.
         // A record younger than the read gap is taken as it is: a wallet that
         // sends call after call past its balance costs no read per refusal.
-        if (!kept && rec.seq <= seqAtStart && Date.now() - rec.at >= readGapMs()) { stats.freshReads++; freshAfter = eventSeq; continue; }
+        // Not so a read no admission has asked for (the background read after a
+        // settlement): the wallet may have been funded since, and nobody has
+        // been judged on a read of it. One read is begun, which the burst shares.
+        if (!kept && rec.seq <= seqAtStart && (!rec.asked || Date.now() - rec.at >= readGapMs())) { stats.freshReads++; freshAfter = eventSeq; continue; }
         // A fresh read left it undecided with nothing settling: a settlement
         // landed while it was under way. Read once more, and let that read
         // finish (bounded by the read timeout) before deciding.

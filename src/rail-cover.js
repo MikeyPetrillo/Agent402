@@ -60,6 +60,7 @@
 // delegate's allowance and selling liabilities), so it can only err toward
 // admitting a run.
 import { paymentHeaderOf } from "./payer.js";
+import { readJsonCapped } from "./capped-body.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { nonEvmPayerFromRequest } from "./non-evm-payer.js";
 import { svmTransferAccounts, svmTransferAuthority, isSvmNetwork } from "./svm-payer.js";
@@ -209,12 +210,12 @@ export async function nonEvmCoverTermsOf(req) {
 const getJson = async (url, { headers, timeoutMs }) => {
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) return null;
-  return res.json();
+  return readJsonCapped(res);
 };
 const postRpc = async (url, method, params, { headers = {}, timeoutMs }) => {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) return undefined;
-  const j = await res.json();
+  const j = await readJsonCapped(res);
   return j && !j.error ? j.result : undefined;
 };
 const entryOf = (e) => (typeof e === "string" ? { url: e, headers: undefined } : { url: e?.url, headers: e?.headers });

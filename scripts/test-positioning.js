@@ -69,8 +69,8 @@ ok(/\bx402 and MPP\b/.test(CATEGORY_LINE) && categoryLine({ mpp: false }) === "P
   const noMpp = ledgerHomePage("https://agent402.tools", {}, {}, {}, [], { mpp: false, credits: false });
   const noMppSupport = pageText(stripInlineTags((noMpp.match(/<p class="hm-support"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "")).trim();
   // The pay line's words stay unlinked (the hero holds few links); the page
-  // still reaches /what-is-x402 from its nav and footer.
-  ok(!/MPP/.test(noMppSupport) && noMppSupport.replace(/\s+/g, " ") === `${payLine({ cards: false, mpp: false })} ${SUPPORT_LINE}` && /href="\/what-is-x402"/.test(noMpp), `with MPP off the pay sentence offers x402 alone, and the page links /what-is-x402 ("${noMppSupport}")`);
+  // still reaches the x402 walkthrough (/101) from its menus.
+  ok(!/MPP/.test(noMppSupport) && noMppSupport.replace(/\s+/g, " ") === `${payLine({ cards: false, mpp: false })} ${SUPPORT_LINE}` && /href="\/101"/.test(noMpp), `with MPP off the pay sentence offers x402 alone, and the page links /101 ("${noMppSupport}")`);
   ok(!/\d+\+? (ready )?tools/.test(pageText(h1)) && !/\d+\+? (ready )?tools/.test((html.match(/<title>([^<]*)<\/title>/) || [])[1] || ""), "neither the h1 nor the title leads with a tool count");
   ok(((html.match(/<title>([^<]*)<\/title>/) || [])[1] || "") === LEAD_TITLE, "the home title is the lead's");
   ok((html.match(/<h1\b/g) || []).length === 1, "the home page has one h1");

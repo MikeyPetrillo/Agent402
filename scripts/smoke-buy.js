@@ -28,13 +28,15 @@ import { createHmac, createHash } from "node:crypto";
 import { decodeSettlementHeader, receiptOutputPath, signedOfferReceiptFromSettlement, writeSignedOfferReceipt } from "./lib/smoke-receipt.js";
 import { assertOwnPaidTarget, guardCappedSigning } from "./lib/buyer-guard.js";
 import { smokeNetwork, SMOKE_NETWORK_NAMES } from "./lib/smoke-network.js";
-import { installPublicLog } from "./lib/public-log.js";
+import { installPublicLog, outsideText, outsideValue } from "./lib/public-log.js";
 // Under PUBLIC_LOG=1 (set by the workflow: its log is public) dollar figures print as words.
 installPublicLog();
 
 const EXTERNAL_TARGET = (process.env.SMOKE_TARGET || "").trim().replace(/\/+$/, "");
 // SMOKE_TARGET is the explicit outside-seller mode (capped below); TARGET_URL
 // pays only our own service.
+// An outside seller's words are not printed to a public log (the answer's digest still names it).
+const shown = (t) => (EXTERNAL_TARGET ? outsideText(t) : t);
 const TARGET = EXTERNAL_TARGET || assertOwnPaidTarget(process.env.TARGET_URL || "https://agent402.tools", "smoke-buy");
 const KEY_FILE = process.env.KEY_FILE || "/tmp/agent-key";
 const ROUTE = (process.env.SMOKE_ROUTE || "").trim();
@@ -106,7 +108,7 @@ const stripFetch = !STRIP_EXT.length ? synthFetch : async (input, init) => {
   if (!doc?.extensions) return res;
   const before = Object.keys(doc.extensions);
   for (const k of STRIP_EXT) delete doc.extensions[k];
-  console.log(`stripped extensions: ${STRIP_EXT.join(",")} (challenge had ${before.join(",")})`);
+  console.log(`stripped extensions: ${STRIP_EXT.join(",")} (challenge had ${shown(before.join(","))})`);
   const headers = new Headers(res.headers);
   if (headers.get("payment-required")) headers.set("payment-required", Buffer.from(JSON.stringify(doc)).toString("base64"));
   return new Response(JSON.stringify(doc), { status: 402, headers });
@@ -118,14 +120,16 @@ const init = { method: METHOD, headers: { Accept: "application/json" } };
 if (METHOD !== "GET" && METHOD !== "HEAD") { init.headers["Content-Type"] = "application/json"; init.body = BODY || "{}"; }
 console.log(`buying ${METHOD} ${url} …`);
 
-const res = await payFetch(url, init);
+// A failed signing quotes the seller's own terms in its message.
+const res = await payFetch(url, init).catch((e) => { if (!EXTERNAL_TARGET) throw e; console.error(`SMOKE FAIL: the payment was not made: ${shown(String(e?.message || e))}`); process.exit(1); });
 const text = await res.text();
 let body = null; try { body = JSON.parse(text); } catch {}
 console.log(`status: ${res.status}`);
 // Full response (bounded) — receipts carry fields a partner may need to
 // verify a routed buy (callRef, settleTx, result payload for hashing); a
 // 220-char preview silently dropped them.
-console.log(`  response: ${text.slice(0, 8000).replace(/\s+/g, " ")}`);
+const field = (kind, v) => (v == null || v === "" ? "?" : EXTERNAL_TARGET ? outsideValue(kind, v) : v);
+console.log(`  response: ${shown(text.slice(0, 8000).replace(/\s+/g, " "))}`);
 // Verification fields for compatibility checks against a counterparty:
 // the settle receipt (X-PAYMENT-RESPONSE, base64 JSON with the on-chain tx),
 // their request id if they send one, and a sha256 over the exact body bytes.
@@ -136,8 +140,8 @@ const settleHdr = res.headers.get("payment-response") || res.headers.get("x-paym
 const settlement = decodeSettlementHeader(settleHdr);
 const signedReceipt = signedOfferReceiptFromSettlement(settlement);
 if (settleHdr) {
-  if (settlement) console.log(`  settle: network=${settlement.network || "?"} tx=${settlement.transaction || "?"} payer=${settlement.payer || "?"}`);
-  else console.log(`  settle (raw header): ${settleHdr.slice(0, 300)}`);
+  if (settlement) console.log(`  settle: network=${field("network", settlement.network)} tx=${field("tx", settlement.transaction)} payer=${field("address", settlement.payer)}`);
+  else console.log(`  settle (raw header): ${shown(settleHdr.slice(0, 300))}`);
 }
 if (RECEIPT_OUT) {
   if (signedReceipt) {
@@ -148,7 +152,7 @@ if (RECEIPT_OUT) {
   }
 }
 const reqId = res.headers.get("x-request-id");
-if (reqId) console.log(`  x-request-id: ${reqId}`);
+if (reqId) console.log(`  x-request-id: ${shown(reqId)}`);
 console.log(`  bodySha256: sha256:${createHash("sha256").update(text).digest("hex")}`);
 
 const ok200 = res.status === 200 && body && typeof body === "object";

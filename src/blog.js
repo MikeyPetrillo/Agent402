@@ -542,6 +542,8 @@ export function blogPost(baseUrl, slug) {
 .post-body p{margin:0 0 var(--sp-4);}
 .post-body ul,.post-body ol{margin:0 0 var(--sp-4);padding-left:var(--sp-5);}
 .post-body li{margin-bottom:var(--sp-1);}
+.post-body blockquote{margin:0 0 var(--sp-4);padding-left:var(--sp-4);border-left:3px solid var(--accent);}
+.post-body blockquote p{margin:0;}
 .post-body strong{color:var(--ink);}
 .post-body code{font-family:var(--font-mono);font-size:var(--fs-sm);background:var(--card);border:1px solid var(--hairline);padding:var(--sp-0h) var(--sp-1);border-radius:var(--radius);}
 .post-body a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px;}

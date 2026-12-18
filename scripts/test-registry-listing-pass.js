@@ -12,7 +12,7 @@
 //   node scripts/test-registry-listing-pass.js
 import assert from "node:assert/strict";
 import { CHAINS, coverageFor } from "./listing-coverage.js";
-import { selectPass, candidatesOf, quoteOf, quoteRoutes, ceilingPolicy, routeKeyOf, preferenceHonored, receiptOf, parseArgs, main, DEFAULT_MAX_PRICE_USD, DEFAULT_MAX_SPEND_USD, SETTLE_VIA, isMultipartExample, premiumOf, supportsExact, legHeaders, keyEnvFor, boughtKeyOf, purchasesOf, loadPurchaseMemory, oneAttemptOnly, mayRetry, statusAsWritten, DEFAULT_REBUY_AFTER_DAYS, parseInputs, purposefulInputFor, identifyingHeaders, keptBody, BODY_KEEP_BYTES } from "./registry-listing-pass.js";
+import { selectPass, candidatesOf, quoteOf, quoteRoutes, ceilingPolicy, routeKeyOf, preferenceHonored, receiptOf, parseArgs, main, DEFAULT_MAX_PRICE_USD, DEFAULT_MAX_SPEND_USD, SETTLE_VIA, isMultipartExample, premiumOf, supportsExact, legHeaders, keyEnvFor, boughtKeyOf, purchasesOf, loadPurchaseMemory, oneAttemptOnly, mayRetry, statusAsWritten, DEFAULT_REBUY_AFTER_DAYS, parseInputs, purposefulInputFor, identifyingHeaders, keptBody, BODY_KEEP_BYTES, buildPayFetchFor } from "./registry-listing-pass.js";
 import { pickArtifacts, fetchMemory, MEMORY_ARTIFACTS } from "./listing-pass-memory.js";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -249,7 +249,7 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
   const emptyMemory = mkdtempSync(join(tmpdir(), "listing-bought-"));
   const NOW = Date.parse("2026-10-28T03:53:00Z");
   const okAnswer = () => new Response("{}", { status: 200, headers: { "payment-response": enc({ success: true, transaction: "tx" }) } });
-  const runLeg = async (argv, { env = {}, cov = covWith(), host = hostFetch(), answer = null } = {}) => {
+  const runLeg = async (argv, { env = {}, cov = covWith(), host = hostFetch(), answer = null, builder = null } = {}) => {
     const built = [];
     const buys = [];
     const out = [];
@@ -260,7 +260,7 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
       log: (m) => out.push(m),
       error: (m) => out.push(m),
       now: () => NOW,
-      buildPayFetch: async (chainName, rawKey, getCeiling) => {
+      buildPayFetch: builder || (async (chainName, rawKey, getCeiling) => {
         built.push({ chainName, rawKey });
         return {
           address: "0xburner",
@@ -270,7 +270,7 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
             return new Response("{}", { status: 200, headers: { "payment-response": enc({ success: true, transaction: `tx-${buys.length}` }) } });
           },
         };
-      },
+      }),
     };
     const memoryArgs = argv.includes("--live") && !argv.includes("--bought") && !argv.includes("--no-memory-arg") ? ["--bought", emptyMemory] : [];
     const code = await main([...argv.filter((a) => a !== "--no-memory-arg"), ...memoryArgs, "--settle-wait-ms", "0", "--pause-ms", "0"], { TARGET_URL: T, ALLOW_EXTERNAL_PAID_TARGET: "1", ...env }, deps);
@@ -390,7 +390,7 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
     ok(loaded.files === 2 && loaded.bought.size === 2, `the memory reads record files recursively (${loaded.files} files, ${loaded.bought.size} routes)`);
   }
 
-  // --- retries: only 503/504, never on a lasting-effect, report or dear route
+  // --- retries on a status: only 503/504, never on a lasting-effect, report or dear route
   {
     ok(oneAttemptOnly({ slug: "route-execute-max", priceUsd: 0.01 }) && oneAttemptOnly({ slug: "memory-write", priceUsd: 0.002 }) && oneAttemptOnly({ slug: "research", priceUsd: 0.1 }) && oneAttemptOnly({ slug: "x", priceUsd: 0.25 }) && !oneAttemptOnly({ slug: "hash", priceUsd: 0.001 }), "lasting effects, route-execute tiers, report products and routes at $0.25 or more get one attempt");
     ok(mayRetry({ slug: "hash", priceUsd: 0.001 }, 503) && mayRetry({ slug: "hash", priceUsd: 0.001 }, 504) && !mayRetry({ slug: "hash", priceUsd: 0.001 }, 502) && !mayRetry({ slug: "hash", priceUsd: 0.001 }, 500) && !mayRetry({ slug: "route-execute-max", priceUsd: 3.3 }, 503), "only 503 and 504 are retried");
@@ -416,6 +416,52 @@ const cov = coverageFor({ pricing, payaiItems: [{ resource: "https://agent402.to
     // A retry on the first route can hold a later route back.
     const two = await runLeg(["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream", "--only", "hash,memory-write", "--max-spend", "0.003"], { env: ENV, answer: (p, n) => (n === 1 ? new Response("", { status: 503 }) : okAnswer()) });
     ok(two.buys.map((x) => x.path).join() === "/api/hash,/api/hash" && /SKIP\s+POST \/api\/memory\s.*not attempted: the attempt would pass --max-spend/.test(two.out), `signed retries count toward the ceiling a later route must fit under (${two.buys.map((x) => x.path).join()})`);
+  }
+
+  // --- a 402 that asks for a new payment: one more, newly signed, never after a charge
+  {
+    const ARGS = ["--registry", "bazaar", "--chain", "base", "--live", "--include-upstream"];
+    const refusal = (body, headers = {}) => () => new Response(JSON.stringify(body), { status: 402, headers });
+    const FRESH = { error: "payment refused", reason: "blockhash-expired", retry: "fresh-authorization" };
+    const then = (first, next) => (p, n) => (n === 1 ? first() : next());
+    const served = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: then(refusal(FRESH), okAnswer) });
+    ok(served.code === 0 && served.buys.length === 2, `a 402 with retry fresh-authorization is bought again, once, and served (${served.buys.length} attempts, exit ${served.code})`);
+    const twice = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: refusal(FRESH) });
+    ok(twice.code === 1 && twice.buys.length === 2, `...and never a third time (${twice.buys.length} attempts)`);
+    const mixed = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: then(() => new Response("", { status: 503 }), refusal(FRESH)) });
+    ok(mixed.buys.length === 2, `a 503 and then a fresh-authorization 402 are two attempts, not three (${mixed.buys.length})`);
+    const money = { "charged": { ...FRESH, charged: true }, "a refund owed": { ...FRESH, refundOwed: true }, "a refund status": { ...FRESH, refundStatusUrl: "/api/refunds/x" }, "a transaction": { ...FRESH, transaction: "0xabc" }, "transactions": { ...FRESH, transactions: ["0xabc"] }, "settled-refund-owed": { ...FRESH, reason: "settled-refund-owed" },
+      "another verb": { ...FRESH, retry: "same-payment" }, "watch-transaction": { ...FRESH, retry: "watch-transaction" }, "no verb": { error: "payment required" } };
+    for (const [name, body] of Object.entries(money)) {
+      const r = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: refusal(body) });
+      ok(r.code === 1 && r.buys.length === 1, `a 402 naming ${name} is not paid again (${r.buys.length} attempt)`);
+    }
+    const receipt = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: refusal(FRESH, { "payment-response": enc({ success: false, transaction: "0xsent" }) }) });
+    ok(receipt.buys.length === 1, `a 402 whose receipt names a transaction is not paid again (${receipt.buys.length} attempt)`);
+    const other = await runLeg([...ARGS, "--only", "hash"], { env: ENV, answer: () => new Response(JSON.stringify(FRESH), { status: 422 }) });
+    ok(other.buys.length === 1, `the verb on another status is not a payment refusal (${other.buys.length} attempt)`);
+    const exec2 = await runLeg([...ARGS, "--only", "route-execute-max,report,memory-write"], { env: ENV, answer: refusal(FRESH) });
+    ok(exec2.buys.length === 3, `a lasting effect, a route-execute tier and a report keep their one attempt (${exec2.buys.map((x) => x.path).join()})`);
+    const tight = await runLeg([...ARGS, "--only", "hash", "--max-spend", "0.0015"], { env: ENV, answer: refusal(FRESH) });
+    ok(tight.buys.length === 1 && /not retried: the retry would pass --max-spend/.test(tight.out), `a new payment that would pass --max-spend is not signed (${tight.buys.length} attempt)`);
+
+    // The real client against a stub server: the second payment is signed anew.
+    const sent = [];
+    const accepts = [{ scheme: "exact", network: BASE, amount: "1000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: `0x${"22".repeat(20)}`, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" } }];
+    const server = createServer((req, res) => {
+      const pay = req.headers["payment-signature"];
+      req.resume();
+      if (pay) sent.push(JSON.parse(Buffer.from(pay, "base64").toString("utf8")).payload);
+      if (pay && sent.length === 2) { res.writeHead(200, { "content-type": "application/json", "payment-response": enc({ success: true, transaction: "0xsecond" }) }); return res.end("{}"); }
+      res.writeHead(402, { "content-type": "application/json", "payment-required": enc({ x402Version: 2, resource: { url: "http://stub/api/hash" }, accepts }) });
+      res.end(JSON.stringify(pay ? FRESH : { error: "payment required" }));
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const real = await runLeg([...ARGS, "--only", "hash"], { env: { ...ENV, BURNER_KEY: `0x${"11".repeat(32)}`, TARGET_URL: `http://127.0.0.1:${server.address().port}` }, builder: buildPayFetchFor });
+      const [a, b] = sent;
+      ok(real.code === 0 && sent.length === 2 && a.authorization.nonce !== b.authorization.nonce && a.signature !== b.signature && b.authorization.value === "1000", `the stub server got two payments, the second under a new nonce and signature (${sent.length} signed, exit ${real.code})`);
+    } finally { server.close(); }
   }
 
   // --- slow routes: Prefer: respond-async up front, the job followed to the end

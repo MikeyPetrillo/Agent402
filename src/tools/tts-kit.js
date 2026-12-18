@@ -613,6 +613,7 @@ export const TTS_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { validateInput(i, "tts-lite"); },
     handler: makeRouteHandler("tts-lite"),
   },
   {

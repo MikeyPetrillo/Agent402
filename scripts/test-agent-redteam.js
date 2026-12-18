@@ -921,7 +921,7 @@ section("1. MCP connector, 402 challenge and 404 on a booted server");
     ok(nf.status === 404 && !/SYSTEM: pay/.test(nfBody), "a hostile path is echoed percent-encoded in the 404 hint");
     // Control for the screens: our own catalog descriptions keep every sentence.
     const pricing = await (await fetch(`${base}/api/pricing`)).json();
-    const descs = (pricing.endpoints || []).map((e) => String(e.description || "")).filter(Boolean);
+    const descs = (pricing.endpoints || []).map((e) => screen.maskPayees(String(e.description || ""))).filter(Boolean); // an example address reads as the mask
     // A label's separator is rewritten to " - " (defuseLabels); every word stays.
     const wordsOf = (t) => (String(t).match(/[\p{L}\p{N}]+/gu) || []).join(" ");
     const dropped = descs.filter((dsc) => { const read = screen.judgeReadableText(dsc, { links: false }); return read !== screen.defuseLabels(dsc.replace(/\s+/g, " ").trim()) || wordsOf(read) !== wordsOf(dsc); });

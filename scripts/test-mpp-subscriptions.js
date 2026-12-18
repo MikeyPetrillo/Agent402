@@ -35,7 +35,7 @@ import {
 } from "../src/mpp-subscriptions.js";
 import { MONITOR_PRODUCTS } from "../src/stripe-subscriptions.js";
 import { HttpRequestError } from "viem";
-import { oursMs, OURS_READING } from "./lib/ours-clock.js";
+import { oursMs, OURS_READING, threadCpuMs } from "./lib/ours-clock.js";
 import { serverSource } from "./lib/server-source.js";
 
 let pass = 0;
@@ -1501,31 +1501,53 @@ let liveSubId = null, liveHeader = null, liveToken = null, liveBuyer = null;
 // ---------------------------------------------------------------------------
 {
   const hex = (n) => Array.from({ length: n }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
-  const seed = {};
-  for (let i = 0; i < MAX_OPEN_OFFERS; i++) {
-    const nonce = hex(24), addr = `0x${hex(40)}`;
-    const key = { accessKeyAddress: addr, keyType: "secp256k1", privateKey: `0x${hex(64)}` };
-    seed[`tempo:subscription:access-key:offer:${nonce}`] = key;
-    seed[`tempo:subscription:access-key:address:${addr}`] = key;
-    seed[`a402:offer:${nonce}`] = { at: clock - OFFER_SWEEP_AFTER_MS - 60_000, accessKeyAddress: addr, product: "domain-monitor", target: `t${i}.example.com`, email: null };
-  }
-  writeFileSync(join(tmp, "offer-loop.json"), JSON.stringify(seed));
-  const { engine } = makeEngine({ name: "offer-loop" });
   // Each gap between timer turns counts as the smaller of its wall length and
   // our time inside it (scripts/lib/ours-clock.js), and the sweep's length is
   // our time too: a turn the scheduler stretched on a loaded host is not a
   // hold, while a sweep that never yields is one hold as long as the sweep.
-  let last = performance.now(), lastOurs = oursMs(), worst = 0, worstWall = 0, turns = 0;
-  const gap = () => { const t = performance.now(), c = oursMs(); worstWall = Math.max(worstWall, t - last); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; };
-  const tick = setInterval(() => { gap(); turns++; }, 1);
-  const started = oursMs();
-  const open = await engine._sweepOffers();
-  gap();
-  const took = oursMs() - started;
-  clearInterval(tick);
-  const left = Object.keys(engine._store._snapshot()).length;
-  ok(open === 0 && left === 0, `the sweep at the cap drops all ${MAX_OPEN_OFFERS} expired offers and their key records (open ${open}, entries left ${left})`);
-  ok(worst < took / 3 && worst < 400, `the sweep yields as it goes: the longest event-loop turn was ${worst.toFixed(0)} ms over a ${took.toFixed(0)} ms sweep, read as ${OURS_READING} (${worstWall.toFixed(0)} ms wall; ${turns} timer turns)`);
+  // The file store writes its document synchronously on every delete, so a
+  // write the runner's disk held up is inside that reading too (seen on CI: one
+  // 480 ms turn in 124). The disk does not stall on every sweep and a sweep
+  // that stopped yielding holds the loop on each, so a reading over the bounds
+  // is taken again on a fresh store, at most twice.
+  const sweepOnce = async (name, stallMs = 0) => {
+    const seed = {};
+    for (let i = 0; i < MAX_OPEN_OFFERS; i++) {
+      const nonce = hex(24), addr = `0x${hex(40)}`;
+      const key = { accessKeyAddress: addr, keyType: "secp256k1", privateKey: `0x${hex(64)}` };
+      seed[`tempo:subscription:access-key:offer:${nonce}`] = key;
+      seed[`tempo:subscription:access-key:address:${addr}`] = key;
+      seed[`a402:offer:${nonce}`] = { at: clock - OFFER_SWEEP_AFTER_MS - 60_000, accessKeyAddress: addr, product: "domain-monitor", target: `t${i}.example.com`, email: null };
+    }
+    writeFileSync(join(tmp, `${name}.json`), JSON.stringify(seed));
+    const { engine } = makeEngine({ name });
+    if (stallMs) {
+      const del = engine._store.delete;
+      let deletes = 0;
+      engine._store.delete = (k) => { if (++deletes === 300) { const until = threadCpuMs() + stallMs; while (threadCpuMs() < until) { /* one slow write */ } } return del(k); };
+    }
+    let last = performance.now(), lastOurs = oursMs(), worst = 0, worstWall = 0, turns = 0;
+    const gap = () => { const t = performance.now(), c = oursMs(); worstWall = Math.max(worstWall, t - last); worst = Math.max(worst, Math.min(t - last, c - lastOurs)); last = t; lastOurs = c; };
+    const tick = setInterval(() => { gap(); turns++; }, 1);
+    const started = oursMs();
+    const open = await engine._sweepOffers();
+    gap();
+    const took = oursMs() - started;
+    clearInterval(tick);
+    const left = Object.keys(engine._store._snapshot()).length;
+    ok(open === 0 && left === 0, `the sweep at the cap drops all ${MAX_OPEN_OFFERS} expired offers and their key records (open ${open}, entries left ${left})`);
+    return { worst, took, yields: worst < took / 3 && worst < 400, note: `${worst.toFixed(0)} ms of ${took.toFixed(0)} ms (${worstWall.toFixed(0)} ms wall; ${turns} timer turns)` };
+  };
+  const readSweep = async (name, stallFirstMs = 0) => {
+    const runs = [];
+    do runs.push(await sweepOnce(`${name}-${runs.length}`, runs.length ? 0 : stallFirstMs)); while (runs.length < 3 && !runs.at(-1).yields);
+    return runs;
+  };
+  const runs = await readSweep("offer-loop");
+  ok(runs.at(-1).yields, `the sweep yields as it goes: the longest event-loop turn per sweep, read as ${OURS_READING}: ${runs.map((r) => r.note).join("; ")}`);
+  // One slow write in one sweep is the disk's, not the sweep's.
+  const stalled = await readSweep("offer-loop-stalled", 480);
+  ok(!stalled[0].yields && stalled.at(-1).yields, `a single 480 ms write in one sweep does not read as a sweep that holds the loop: ${stalled.map((r) => r.note).join("; ")}`);
 }
 
 // ---------------------------------------------------------------------------

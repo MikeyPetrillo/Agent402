@@ -2,6 +2,8 @@
 // most: exact token counting, RAG-style chunking, JSON-Schema validation, and
 // JSONL <-> array conversion. All pure-CPU (proof-of-work eligible), no network,
 // no LLM in the serving path. Covered by scripts/test-agent-kit.js.
+import { jsonWork } from "../json-work.js";
+import { tokenWork } from "../token-work.js";
 import { compileUserRegex, testUserRegex } from "./safe-regex.js";
 import { validateAgentCard, SAMPLE_AGENT_CARD } from "./a2a-card.js";
 
@@ -54,14 +56,14 @@ const clampInt = (v, dflt, min, max) => {
 // o200k_base covers gpt-4o / o-series. These are the de-facto token counts
 // agents budget context against.
 let encCl100k, encO200k;
-async function getEncoder(model = "gpt-4o") {
-  const m = String(model).toLowerCase();
-  if (/4o|o1\b|o3|o4|gpt-5|omni|o200k/.test(m)) {
-    encO200k ??= await import("gpt-tokenizer/model/gpt-4o");
-    return { enc: encO200k, encoding: "o200k_base" };
-  }
-  encCl100k ??= await import("gpt-tokenizer");
-  return { enc: encCl100k, encoding: "cl100k_base" };
+/** Text over this many characters is tokenized in a worker (src/json-work.js). */
+const TOKENS_INLINE_CHARS = 8_000;
+async function tokensOf(text, model, split = null) {
+  const o200k = /4o|o1\b|o3|o4|gpt-5|omni|o200k/.test(String(model).toLowerCase());
+  const encoding = o200k ? "o200k_base" : "cl100k_base";
+  if (text.length > TOKENS_INLINE_CHARS) return { ...(await jsonWork("tokens", { text, o200k, split })), encoding };
+  const enc = o200k ? (encO200k ??= await import("gpt-tokenizer/model/gpt-4o")) : (encCl100k ??= await import("gpt-tokenizer"));
+  return { ...tokenWork(enc, text, split), encoding };
 }
 
 // ---------------------------------------------------------------------------
@@ -159,8 +161,8 @@ export const AGENT_TOOLS = [
     },
     handler: async (i) => {
       const text = cap(need(i, "text"));
-      const { enc, encoding } = await getEncoder(i.model || "gpt-4o");
-      return { tokens: enc.encode(text).length, characters: [...text].length, model: i.model || "gpt-4o", encoding };
+      const { tokens, encoding } = await tokensOf(text, i.model || "gpt-4o");
+      return { tokens, characters: [...text].length, model: i.model || "gpt-4o", encoding };
     },
   },
   {
@@ -192,13 +194,9 @@ export const AGENT_TOOLS = [
       const step = size - overlap;
       const chunks = [];
       if (unit === "tokens") {
-        const { enc, encoding } = await getEncoder(i.model || "gpt-4o");
-        const toks = enc.encode(text);
-        assertChunkPlan(toks.length, size, step, "tokens");
-        for (let s = 0; s < toks.length; s += step) {
-          chunks.push(enc.decode(toks.slice(s, s + size)));
-          if (s + size >= toks.length) break; // reached the end; skip redundant tail chunks
-        }
+        const { tokens, chunks: split, encoding } = await tokensOf(text, i.model || "gpt-4o", { size, step, maxCount: CHUNK_MAX_COUNT, maxTotal: CHUNK_MAX_OUTPUT_UNITS });
+        assertChunkPlan(tokens, size, step, "tokens");
+        for (const c of split) chunks.push(c);
         return { unit, size, overlap, model: i.model || "gpt-4o", encoding, count: chunks.length, chunks };
       }
       // Chunk by code points (not UTF-16 units) so emoji/surrogate pairs aren't

@@ -18,7 +18,7 @@ import { OFFICE_LIMITS } from "./tools/office-ops.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "./mcp-flagship.js";
 import { carriesPaymentAttempt, registerOfferedNetworks } from "./payment-attempt.js";
 import { retiredEntryFor, retiredEntryForSlug, assertRetiredRegistryConsistent, retirementHeaders, RETIRED_CONVERTERS_AT, goneSuggestions } from "./retired-tools.js";
-import { createTrafficStore, trafficMiddleware, indexerFor } from "./traffic-classifier.js";
+import { createTrafficStore, trafficMiddleware, indexerFor, isCheckerUa } from "./traffic-classifier.js";
 import { createFunnel, funnelEventOf, emptyFunnelRow, hadCredential as hadPaymentCredential, ARRIVALS as FUNNEL_ARRIVALS } from "./funnel.js";
 import { recordPaymentRefusal, refusalOfResponse, refusalReasonOf, refusalRailOf, watchRefusalBody, flushPaymentRefusals, paymentRefusalsView, paymentRefusalsStatus, refusalFiltersOf, REFUSALS_READ_MAX } from "./payment-refusals.js";
 import { createDiscoveryTrail, discoveryDocOf, noPaymentReasonsOf, conversionBySource } from "./funnel-sources.js";
@@ -104,7 +104,7 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
@@ -125,7 +125,7 @@ import { avmSubcentOfferStatus } from "./avm-sponsorship.js";
 import { translateV1Accepts, v1AcceptsTranslationEnabled } from "./x402-v1-accepts.js";
 import { mountShortlinks } from "./shortlinks.js";
 import { withHouseStyle } from "./house-style.js";
-import { withNextCall, nextCallFor } from "./next-call.js";
+import { withNextCall, nextCallFor, nextCallOfferMiddleware } from "./next-call.js";
 import { lightningProofOf } from "./lightning-hold.js";
 import { createHumanCheckout, humanCheckoutEnabled, HUMAN_PRODUCTS, reportHeadline, readPublicReportFresh } from "./human-checkout.js";
 import { humanReportsPage, reportDeliveryPage, PAGE_HEAD_CSS } from "./human-reports-page.js";
@@ -583,13 +583,14 @@ function hangupForgivenessKeys(req) {
   const who = payer || (req.mppTempoSender ? `tempo:${req.mppTempoSender}` : req.creditsKeyId ? `credits:${req.creditsKeyId}` : null);
   return [who, hangupAddressKey(clientIp(req))];
 }
-import { mppProblem, sendMppProblem } from "./mpp-problem.js";
+import { mppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
 import { settleReceiptHeaderGuard } from "./facilitator-diagnostics.js";
 import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks, CREDIT_PACKS } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment } from "./credits.js";
+import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
 import { creditsPage, creditsThanksPage } from "./credits-page.js";
@@ -599,6 +600,7 @@ import { refuseCreditsKeyInUrl } from "./credits-key-url.js";
 import { createJsonDocument as createCreditsAccountStore } from "./json-document.js";
 import { creditsAccountPage, creditsVerifyPage, creditsNoticePage, creditsNoticeOffPage } from "./credits-account-page.js";
 import { mountCreditsSpend } from "./credits-spend.js";
+import { createCreditsStart, startLinks } from "./credits-start.js";
 import { sendMonitorEmail, emailSendStatus, emailEnabled, subscriptionPriceText } from "./email.js";
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
@@ -614,6 +616,7 @@ import { activeStockAdapter, stockDataEnabled, stockToolServed, selectedStockPro
 import { phaseArrivalMiddleware, markPaidHandlerStart, markCoverRefusalLine, paidPhaseSummary, hangupWaitOf } from "./paid-phase-timing.js";
 import { slowPaidMsFromEnv, slowPaidVerdict, recentSlowPaidCalls } from "./slow-paid-calls.js";
 import { createRailValidityGuard, PAYMENT_EXPIRES_BEFORE_RUN } from "./rail-validity.js";
+import { noteSvmPayment } from "./svm-blockhash-life.js";
 import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote } from "./evm-validity.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
@@ -629,7 +632,7 @@ import { progressMiddleware, reportHandlerStarted, admitJobRunStart } from "./jo
 import { JOB_RESULT_BUSY_RETRY_SECONDS } from "./job-result-ceiling.js";
 import { jobNotifyStops, STOP_PATH as JOB_NOTIFY_STOP_PATH } from "./job-notify-stops.js";
 import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
-import { admitCoveredRun, readTokenBalance, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
+import { admitCoveredRun, readTokenBalance, readAuthorizationUsed, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
 import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
@@ -700,7 +703,8 @@ import { refundLookup, lookupKeys } from "./refund-lookup.js";
 import { refundAnswerStatus, REMITTED_ANSWER } from "./refund-status-word.js";
 import { createFollowups } from "./followups.js";
 import { createTweetQueue, tweetQueueOptionsFromEnv } from "./tweet-queue.js";
-import { createXReplyWatch } from "./x-reply-watch.js";
+import { createXReplyWatch, xReplyWatchOn } from "./x-reply-watch.js";
+import { startLegalSwitchDays } from "./legal-switch-days.js";
 import { monitorForKind as fuMonitorForKind } from "./report-upgrade.js";
 import { SAMPLES as fuSamples } from "./sample-reports.js";
 import { probeInsiderFilings as faProbeInsider } from "./tools/insider-flow-kit.js";
@@ -711,6 +715,8 @@ import { probeRecalls as faProbeRecalls } from "./tools/recall-report-kit.js";
 import { makeFreeAlertProbes } from "./free-alert-probes.js";
 import { sendEmail as faSendEmail } from "./email.js";
 import { marketsPage } from "./markets.js";
+import { FOCUS_PRODUCTS } from "./focus-products.js";
+import { focusDocPath, focusSpec } from "./focus-page.js";
 import { decidePage } from "./decide-page.js";
 import { decideConfig } from "./decide/config.js";
 import { proofPage } from "./proof.js";
@@ -734,12 +740,16 @@ import { meteredSkip } from "./metered-slugs.js";
 import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
-import { findTools, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
+import { findTools, warmFind, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
-import { sponsoredPolicyPage, advertisingTermsPage } from "./sponsored-listing-copy.js";
+import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
+import { anyAdsShown, sellerAdsMode, sellerAdTextsServed } from "./sponsored-switch.js";
+import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
+import { mountSellerAds } from "./seller-ads-routes.js";
+import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
 import { ownWalletMatch } from "./own-wallets.js";
 import { isRouterCallSlug, recordRouterCall, routerCallStore, routerCallsReport, windowOf as routerCallsWindow, MAX_DAYS as ROUTER_CALLS_MAX_DAYS } from "./router-calls.js";
@@ -1004,7 +1014,7 @@ const SOLANA_INTEL_TOOLS = solanaIntelToolsEnabled();
 // The token brief's safety and holder facts are RugCheck reads, so it is
 // listed under the same switch.
 const TOKEN_BRIEF_TOOLS = rugcheckEnabled() ? TOKEN_BRIEF_TOOLS_ALL : [];
-import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed } from "./tools/sanctions-kit.js";
+import { SANCTIONS_TOOLS, startSanctionsRefresh, startSanctionsPayoutStore, sanctionsStatus, sanctionsHealth, sanctionsAddressListed, loadSanctions } from "./tools/sanctions-kit.js";
 import { IMAGES_FAST_TOOLS, clipRouteWorstUsd } from "./tools/llm-images-fast-kit.js";
 import { configureCheaperRetry, attachRetryOffer } from "./cheaper-retry.js";
 import { settleFirstSlugs, settleFirstCountedSlugs, REPORT_DEADLINE_SLUGS } from "./settle-first-tools.js";
@@ -1034,6 +1044,7 @@ import { noteRouteAnswer, noteRoutePurchase } from "./route-conversion.js";
 import { upstreamBudgetStatus, startUpstreamBudgetSync } from "./upstream-budgets.js";
 import { flushUpstreamCallDays, upstreamCallDaysReport } from "./upstream-call-days.js";
 import { flushAnswerUsage } from "./answer-usage.js";
+import { flushOperatorSignInWatch, operatorSignInEvents, operatorSignInStatus, refreshOperatorSignInWatch } from "./operator-sign-in-watch.js";
 import { flushOperatorAccess, noteOperatorAccess, operatorAccessView, pruneOperatorAccess, KINDS as OPERATOR_ACCESS_KINDS } from "./operator-access-record.js";
 import { flushSignInRecord, noteSignInEvent, pruneSignInRecord, signInRecordView, SIGN_IN_KINDS, SIGN_IN_OUTCOMES } from "./sign-in-record.js";
 import { BLOCKING_DOMAINS_PATH, blockingDomainsCounts, blockingDomainsEnabled, blockingDomainsMiddleware, createBlockingDomainsRoute, flushBlockingDomains, pageUrlOf, requestCallerKey, setBlockingDomainsCallerCheck, startBlockingDomainsPrune } from "./blocking-domains.js";
@@ -1048,7 +1059,7 @@ import { USAGE_TOOLS } from "./tools/usage-kit.js";
 import { AUDIT_TOOLS, setAuditReportContext } from "./tools/audit-report-kit.js";
 import { keepReceiptOnFinalOk, startReceiptStoreSweep, receiptStoreCounts, keepStreamedReceiptOnFinalOk, streamedReceiptRow, secondSignatureOf, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { postQuantumKeys, postQuantumVerdict, postQuantumStatus } from "./receipt-post-quantum.js";
-import { svmStructureWord } from "./svm-structure-check.js";
+import { svmStructureWord, flushSvmStructureCounts } from "./svm-structure-check.js";
 import { FEEDBACK_TOOLS } from "./tools/feedback-kit.js";
 import { PRICE_WEBHOOK_TOOLS, setPriceWebhookCatalog } from "./tools/price-webhook-kit.js";
 // Listed only while the market data key is set (src/coin-alert-switch.js).
@@ -1159,7 +1170,7 @@ import { spend as sharedSpend, refund as sharedRefund, sharedLimitEnabled } from
 import { x402SalesWindow, operatorSalesByToolAsync, operatorSalesByWalletAsync } from "./sales-ledger.js";
 import { createCardReversalHooks } from "./card-reversal-hooks.js";
 import { isOwnCreditsKey } from "./own-sales.js";
-import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
+import { topExternalPayersAsync, payerPaidDays, externalReturnRateAsync, steadyExternalPayersAsync, protectedSlugsAsync, answerDigestWindow, recordSale, relabelCreditsTax, externalSalesForSlugs, salesSummary, salesSummaryAsync, salesBySourceAsync, externalByNetwork, externalByNetworkAsync, salesLedgerReady, externalTempoPayments, lightningSales, lightningDailyRevenue, mppSales, cardSales, markCardChargeReversed, markCardDisputeClosed, decideSales, SWEEP_DISTINCT_TOOLS_PER_DAY, mppTxHashes, txFromPaymentResponse, tempoDailyRevenue, tempoDailyRecordingSince, proofFeed, externalDailyRevenue, feedbackByTool, badFeedback, mppLedgerRows, mppAgentsWeekly, mppAgentsThisWeek as mppAgentsThisWeekCount, salesLedgerFlush, salesCohorts, returningBuyersAsync, funnelLedgerAsync, FUNNEL_MAX_DAYS, payerHasPaidSale, salesLedgerLoaded, firstPaidSaleAfterAsync, scoreboardLedgerAsync, buyerScorecardAsync, firstRecordedTs, amendPrivateRailSaleNet, privateRailSaleCount, payerHasPrivateRailSale, privateRailSlugWindow, saleRepeatStats, salesLedgerFilePath, markAwsSalesInternal, awsMarkRequestOf, awsSalesPage, payerSalesOfTool } from "./sales-ledger.js";
 import { correctServerLedger, summaryOf as saleRepeatsSummary } from "./sale-repeats-correction.js";
 import { createScorecard, scorecardBody, scorecardPage, sampleOk as scorecardSampleOk, scorecardNetworkKey, SCORECARD_MONTHS, SCORECARD_MIN_GROUP, SCORECARD_SAMPLES, scorecardPublishesTx } from "./scorecard.js";
 import { reconcileSettlements } from "./settlement-reconcile.js";
@@ -1171,7 +1182,7 @@ import { ledgerIntegrationsPage } from "./ledger-integrations.js";
 import { routerBenchmarks, ROUTER_BENCHMARKS_PATH } from "./router-benchmarks.js";
 import { agentcorePage, AGENTCORE_SLUG } from "./agentcore-page.js";
 import { managedAgentsPage, MANAGED_AGENTS_SLUG, managedAgentsListed } from "./managed-agents-page.js";
-import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn } from "./credits-sales.js";
+import { creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
 
 // The /v1 settle breaker reads whether a wallet has ever paid from the sales
 // ledger, handed in here so the breaker never imports it (see the module).
@@ -1289,6 +1300,7 @@ import { JUDGE_TOOLS, judgeEnabled, judgeLongOffered, JUDGE_LONG_SLUG, LONG_CONT
 import { judgeTimingReport } from "./judge-timing.js";
 import { returningWalletEnabled, returningWalletOfferMiddleware, returningWalletStatus, configureReturningWallet } from "./returning-wallet.js";
 import { linkAttestationIntake } from "./link-identity.js";
+import { mppCredentialIntake } from "./mpp-credential.js";
 import { creditsKeyIntake, creditsKeyFromText } from "./credits-key-intake.js";
 import { upstreamKeyIntake, upstreamKeyTransport, upstreamKeyBound, upstreamKeyGate, upstreamKeyOtherRailRefusal, upstreamKeyListed, upstreamKeyStatus, upstreamKeyApplies, upstreamKeyPriceUsd, configureUpstreamKeys } from "./upstream-key.js";
 import { LOOP_GATE_TOOLS } from "./tools/loop-gate-kit.js";
@@ -1733,7 +1745,7 @@ const CATALOG = {
       inputSchema: {
         properties: {
           text: { type: "string", description: "Text to remember (max 8KB)" },
-          meta: { description: "Optional JSON metadata stored alongside" },
+          meta: { description: "Optional JSON metadata stored alongside (max 8KB of JSON)" },
           owner: { type: "string", description: "Optional 0x namespace (requires a readwrite grant)" },
         },
         required: ["text"],
@@ -3471,6 +3483,10 @@ app.use(linkAttestationIntake());
 // to its one canonical header next, so every reader below judges the same
 // key (src/credits-key-intake.js); any other Authorization is left as sent.
 app.use(creditsKeyIntake());
+// An MPP credential is rewritten to the canonical form of what the gates read
+// in it, so the capture and every replay key judge that and nothing else in
+// the header (src/mpp-credential.js).
+app.use(mppCredentialIntake());
 // The connector's internal x402 twins (src/mcp-x402-routes.js): a marked
 // loopback request to /__mcp-x402/<slug> is rewritten to the tool's own path
 // here, before every gate, so it runs the HTTP route's chain; any other
@@ -3766,7 +3782,7 @@ const DISCOVERY_SNAPSHOTS = createDiscoverySnapshots();
 app.use((req, res, next) => {
   // When the request arrived, before any gate looked at its payment (the
   // coverage admission compares it with the wallet's last settlement).
-  if (!req.__a402ArrivedAt) req.__a402ArrivedAt = Date.now();
+  if (!req.__a402ArrivedAt) { req.__a402ArrivedAt = Date.now(); noteSvmPayment(req); }
   const path = String(req.path || "/");
   if (path === "/health" || path === "/health/ready" || path.startsWith("/__operator") || path === "/api/stripe/webhook") return next();
   const why = shouldShedFree({ inFlight: inFlightCount() });
@@ -4158,7 +4174,9 @@ app.get("/__operator/access-record.json", async (req, res) => {
   const kind = typeof req.query.kind === "string" && OPERATOR_ACCESS_KINDS.includes(req.query.kind) ? req.query.kind : null;
   const since = typeof req.query.since === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.since) ? req.query.since : null;
   const actor = typeof req.query.actor === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(req.query.actor) ? req.query.actor : null;
-  res.set("Cache-Control", "private, no-store").json(await operatorAccessView({ kind, since, actor, limit: req.query.limit }));
+  await refreshOperatorSignInWatch();
+  // `unexpected`: what the sign-in watch raised (src/operator-sign-in-watch.js).
+  res.set("Cache-Control", "private, no-store").json({ ...(await operatorAccessView({ kind, since, actor, limit: req.query.limit })), unexpected: operatorSignInEvents() });
 });
 setTimeout(contained("operator-access-prune-start", () => {
   pruneOperatorAccess().catch(() => {});
@@ -4217,6 +4235,9 @@ _tweetQueue.start();
 // operator only. Off unless X_REPLY_WATCH=on; never posts.
 const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
+// The switches whose text the legal pages print: the day one moves is the day
+// those pages were last updated (src/legal-switch-days.js).
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off" });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4428,17 +4449,18 @@ try {
     // then shows "claimed"); card reports start their generation (fulfill is
     // claim-guarded, so a later /r/ visit polls the same job). _credits and
     // _humanCheckout are wired below.
-    onPaymentSession: (session) => (session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
+    onPaymentSession: (session) => (session?.metadata?.seller_ad ? sellerAds.claim(session.id) : session?.metadata?.credits_pack && _credits ? _credits.claim(session.id)
       : session?.metadata?.product && _humanCheckout ? _humanCheckout.fulfill(session.id, { fresh: true }) : null),
     // A refunded or disputed payment marks its card sale in the ledger (the
     // /revenue card payments line counts only what was kept), then a pack's
     // balance follows it; a closed dispute counts a won sale again
     // (src/card-reversal-hooks.js).
-    ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits }),
+    ...createCardReversalHooks({ markCardChargeReversed, markCardDisputeClosed, credits: () => _credits, sellerAds: () => sellerAds }),
     // A refund sent on request settles by its own status (src/credits.js settleRefund).
-    onRefundUpdated: (refund) => (_credits ? _credits.settleRefund(refund) : null),
+    onRefundUpdated: (refund) => (refund?.metadata?.seller_ad_refund ? sellerAds.refundUpdated(refund) : _credits ? _credits.settleRefund(refund) : null),
     // An early fraud warning freezes the key that payment loaded and refunds its unspent balance.
-    onFraudWarning: (paymentIntent, o) => (_credits ? _credits.fraudWarning(paymentIntent, o) : null),
+    // On a seller ad's payment it ends the ad and returns the whole price.
+    onFraudWarning: async (paymentIntent, o) => (await sellerAds.fraudWarning(paymentIntent) ? null : _credits ? _credits.fraudWarning(paymentIntent, o) : null),
     // A credits payment that did not go through counts against its purchase checks.
     onPaymentFailed: (f) => (_credits ? _credits.notePaymentFailed(f) : null),
     // A VAT number's check finished: a credits key sold as a consumer sale is relabeled once it is verified.
@@ -4499,6 +4521,38 @@ if (_mppSubs) {
 // (before x402mw); the routes/pages mount with the other storefront routes.
 let _credits = null;
 let _creditsAccount = null;
+// Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
+// one labeled ad for its own service by card. Made without reading its store.
+let _sellerAdsStripe = null;
+const sellerAds = createSellerAds({
+  baseUrl: BASE_URL,
+  stripe: () => (_sellerAdsStripe ||= newStripeClient(process.env.STRIPE_SECRET_KEY)),
+  probe: async (url, o) => (await import("./tools/fetch-guard.js")).probePublicUrl(url, o),
+  readMarker: (origin, path) => readOriginMarker(origin, path, { timeoutMs: MARKER_READ_TIMEOUT_MS }),
+  dnsPublishes: domainPublishesRecord,
+  // Never waits on the list's download: while it is not held, the check says so.
+  sanctionNames: async () => { if (!sanctionsStatus().loaded) { void loadSanctions().catch(() => {}); throw new Error("not loaded"); } return (await loadSanctions()).names; },
+  addressListed: sanctionsAddressListed,
+  walletBlocked: blockedWalletAmong,
+  removed: isRemovedOrigin,
+  selfCheck: (origin) => validateOriginInput(origin, { selfOrigin: BASE_URL }).error || null,
+  regionTreatment: (cc) => (sanctionedCountry(cc) ? sanctionedRegionTreatment(cc) : null),
+  recordSanctions: recordSanctionsEvent,
+  termsDate: () => adTextsDate(),
+  recordSale: ({ priceUsd, tx, billing, email }) => recordSale({ slug: SELLER_AD_SLUG, priceUsd, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-checkout", ...billingLocationOf(billing), buyerEmail: email }),
+  recordOwed: recordRefundOwedVerdict,
+  mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: BASE_URL, ...extra }); return m ? faSendEmail(m) : false; },
+});
+// The minute job while ads may run. Switched off, an hourly pass holds and then
+// refunds an ad still running, and deletes records past their keep. The store
+// is read at boot in either state: while it holds a record, /privacy, the
+// advertising terms and the private page stay.
+{
+  sellerAds.refresh().catch((e) => console.warn(`[seller-ads] store read failed (${String(e?.message || e).slice(0, 80)})`));
+  const pass = contained("seller-ads", () => { sellerAds.tick().catch((e) => console.warn(`[seller-ads] pass failed (${String(e?.message || e).slice(0, 120)})`)); });
+  setTimeout(pass, sellerAdsMode() === "off" ? 5 * 60_000 : 1_000).unref();
+  setInterval(pass, sellerAdsMode() === "off" ? 3_600_000 : 60_000).unref();
+}
 // A debit split across tax parts reaches onDebit once per part: the first
 // paid call of a key is counted once (a bounded set of key ids, this process).
 const _firstCallSeen = new Set();
@@ -4528,6 +4582,8 @@ try {
     // (src/mcp-oauth.js), and the sign-in record keeps the revocation.
     onRevoked: ({ keyId }) => { noteSignInEvent("credits-key-revoked", { subject: `key:${keyId}` }); return _mcpOAuth?.revokeForKey(keyId); },
     onSpendLimit: (n) => { void _creditsAccount?.sendSpendLimit(n); },
+    // The purchase email's six links, read when it is sent.
+    startLinks: () => (FREE_MODE ? [] : startLinks(CATALOG, BASE_URL)),
     // Stripe-facing tags are keyed digests (never an email or an address).
     tagSecret: accountSecretFrom(process.env.STRIPE_SECRET_KEY),
   }) : null;
@@ -4862,10 +4918,11 @@ if (UNPAID_BUDGET) app.use(UNPAID_BUDGET.middleware);
 // ahead) is removed before any gate reads it (the paywall answers its 402,
 // no facilitator is asked) and counted against the client address, which
 // past its budget reads 429 for such headers only; one that passes every
-// local check is refused for its address only when that address sent many
-// refused ones and the wallet's balance does not cover it, and a verify refusal
-// the buyer caused is counted against its payer wallet and that count (never a
-// settle failure, an outage or a reason the buyer did not cause); one whose
+// local check is refused only when its address or its wallet had many refused
+// and the wallet's balance does not cover it, and a verify refusal the buyer
+// caused is counted against that address, and against the wallet when the
+// payment was live, unused and new here (never a settle failure, an outage or
+// a reason the buyer did not cause); one whose
 // signature does not recover to the wallet it names (a contract wallet's, or
 // junk) goes to verify, and a verify refusal the buyer caused is counted
 // against the client address, never that wallet; a wallet named in `from`
@@ -4882,16 +4939,21 @@ const refusedPaymentPayerLimiter = createRateLimiter("refused-payment-payer", { 
 // payer settled here within the hour.
 const refusedSignedAddressLimiter = createRateLimiter("refused-payment-signed-address", { perMin: 2 * METERED_UNPAID_QUOTES_PER_MIN, perHour: 2 * METERED_UNPAID_QUOTES_PER_HOUR });
 const settledPaymentPayers = createSettledPayers();
-const signedPaymentCovered = async ({ network, asset, amount, payer }) => {
+const signedPaymentCovered = async ({ network, asset, amount, payer, nonce }) => {
   // A payment of nothing is covered by an empty wallet, so it proves nothing.
   if (/^0*$/.test(String(amount ?? ""))) return false;
-  const balance = await readTokenBalance({ network, asset, payer });
+  // Nor does one whose authorization the token has already consumed: it can be
+  // copied from its settlement by anyone, and settles nothing.
+  const [balance, used] = await Promise.all([readTokenBalance({ network, asset, payer }), readAuthorizationUsed({ network, asset, payer, nonce }).catch(() => null)]);
+  if (used === true) return "used";
   return balance === null || !/^\d{1,78}$/.test(String(amount)) ? null : balance >= BigInt(amount);
 };
 const REFUSED_CREDENTIALS = createRefusedCredentialGate({
   signedAddressLimiter: refusedSignedAddressLimiter,
   coversPayment: signedPaymentCovered,
   settledPayers: settledPaymentPayers,
+  // A payment already taken is never refused here: read by its whole path (a mount shortens req.path).
+  takenOf: (req) => settledFirstHeld(Object.create(req, { path: { value: fullPathOf(req) } })),
   // The metered tier's count (meteredUnverifiedLimiter, below): one per-address budget for every priced route.
   addressLimiter: { peek: (ip) => meteredUnverifiedLimiter.peek(ip), check: (ip) => meteredUnverifiedLimiter.check(ip) },
   payerLimiter: refusedPaymentPayerLimiter,
@@ -5663,6 +5725,7 @@ app.get("/api/gateway-status", async (req, res) => {
   // of the two (one bounded read each, reused for a few seconds; never
   // rejects). jevSpend reads unknown until its shared day has been read once.
   await Promise.all([refreshOperatorAuthShared(), refreshCdnOriginShared(), refreshXDataSpendShared(), refreshJevSpendShared(), refreshSpendWindowShared(), refreshDirectSpendShared()]);
+  if (full || probeRead) await refreshOperatorSignInWatch();
   const spend = { xDataSpend: xDataSpendStatus(), jevSpend: jevSpendStatus() };
   const budgets = upstreamBudgetStatus();
   // Operator view only: which module made the day's calls to the on-chain
@@ -5726,6 +5789,11 @@ app.get("/api/gateway-status", async (req, res) => {
     // public answer, so nobody outside learns that such an event exists. The
     // status Worker and the heartbeat read it with their tokens.
     ...(full || probeRead ? { childSafetyReport: { status: (() => { try { return childSafetyReportStatus(); } catch { return "unknown"; } })() } } : {}),
+    // An operator credential used as it was not before, in the last 24 hours
+    // (src/operator-sign-in-watch.js), and a burst of wrong ones from one
+    // address inside the hour (src/server/operator-auth.js). OPERATOR-ONLY,
+    // like the two above, so a caller who was noticed cannot read that it was.
+    ...(full || probeRead ? { operatorSignIn: statusWord(operatorSignInStatus), operatorGuessing: statusWord(operatorAuth.operatorGuessingStatus) } : {}),
     // Our EU and UK data protection representatives (src/privacy-representatives.js):
     // operator view only; attention while either setting is unset.
     ...(full ? { privacyRepresentatives: privacyRepresentativesStatus() } : {}),
@@ -6381,7 +6449,9 @@ app.get("/__operator/steady-buyers.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "private, no-store");
   try {
-    res.json(await steadyExternalPayersAsync({ weeks: req.query.weeks, minDays: req.query.minDays }));
+    // protectedSlugs: read by scripts/refresh-protected-tools.js (slugs only).
+    const steady = await steadyExternalPayersAsync({ weeks: req.query.weeks, minDays: req.query.minDays });
+    res.json({ ...steady, protectedSlugs: await protectedSlugsAsync() });
   } catch { res.status(500).json({ error: "steady buyers unavailable" }); }
 });
 app.get("/__operator/revenue-by-source", async (req, res) => {
@@ -6684,12 +6754,16 @@ registerEntityPages(app, { BASE_URL, _mppSubs, clientIp });
 setCoverageReadiness((slug) => {
   if (slug === "image-gen") return openAiRoutes(IMAGE_GEN_TIERS["image-gen"]?.model).length > 0;
   if (slug === "transcribe") return Boolean(String(process.env.OPENROUTER_API_KEY || "").trim());
+  if (slug === "answer") return Boolean(String(process.env.BRAVE_ANSWERS_API_KEY || process.env.BRAVE_API_KEY || "").trim());
   return true;
 });
 // A picker answer (?jobs=&pace=) is drawn on the page, so a browser with no
 // script gets it too (src/credits-coverage.js); only its known ids are read.
 app.get("/credits", (req, res) => res.set("Cache-Control", "public, max-age=120").type("html").send(creditsPage(BASE_URL, creditsSalesEnabled(), CATALOG, { query: req.query })));
-app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL)));
+// The six ready examples after a purchase (src/credits-start.js). FREE_MODE has
+// no credits gate, so nothing to run from a balance.
+const creditsStart = !FREE_MODE && _credits && _creditsAccount ? createCreditsStart({ catalog: () => CATALOG, baseUrl: BASE_URL, loopback: createMcpMppLoopback({ port: () => loopbackPort }), balanceOf: async (keyId) => (await _credits.grantAccount(keyId, "balance-page"))?.balanceUsd ?? null }) : null;
+app.get("/credits/thanks", (req, res) => res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex, nofollow").type("html").send(creditsThanksPage(String(req.query.session || ""), BASE_URL, { start: creditsStart && creditsSalesEnabled() ? creditsStart.choices() : [] })));
 if (_credits) {
   app.post("/api/credits/checkout", async (req, res) => {
     // Sales off: refuse before Stripe is touched, so no session is created and
@@ -6763,14 +6837,15 @@ if (_credits) {
   const creditsAccountPacks = () => (creditsSalesEnabled() ? Object.entries(sellablePacks()).map(([id, p]) => ({ id, usd: p.cents / 100 })) : []);
   if (_creditsAccount) mountCreditsAccount(app, {
     express, account: _creditsAccount, credits: _credits, baseUrl: BASE_URL, salesOn: creditsHoldersServed, buyOn: creditsSalesEnabled, clientIp,
-    page: { account: () => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase() }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
+    page: { account: () => creditsAccountPage(BASE_URL, { packs: creditsAccountPacks(), payPhrase: creditsPayPhrase(), start: creditsStart ? creditsStart.choices() : [] }), verify: (t) => creditsVerifyPage(BASE_URL, t), notice: (title, html) => creditsNoticePage(BASE_URL, title, html), noticeOff: (id, k) => creditsNoticeOffPage(BASE_URL, id, k) },
     writeLimiter: creditsRefundLimiter,
     packs: creditsAccountPacks,
     capUsd: () => creditsBalanceMaxCents() / 100,
     callsLeftOf: (usd, used) => creditsCallsLeft(CATALOG, usd, used),
+    start: creditsStart, startLimiter: createRateLimiter("credits-start", { perMin: 20, perHour: 200 }),
   });
   // @inline src/server/operator-credits.js
-registerOperatorCredits(app, { _credits, operatorAuthed, operatorNotFound });
+registerOperatorCredits(app, { _credits, operatorAuthed, operatorNotFound, operatorActorOf: (req) => operatorActorOf(req), creditsAccountOf: () => _creditsAccount, mcpOAuthOf: () => _mcpOAuth });
 } else {
   app.post("/api/credits/checkout", (_req, res) => res.status(503).json({
     error: _credits
@@ -7314,7 +7389,8 @@ function statusProbeChallengeAuthed(req) {
 // X-Operator-Token: true only for that exact token (timing-safe), never
 // counted as a wrong operator credential, and refused while the client's
 // operator budget is spent. It opens the operator-only status words there
-// (unclaimedReport, childSafetyReport) and nothing else.
+// (unclaimedReport, childSafetyReport, operatorSignIn, operatorGuessing) and
+// nothing else.
 function gatewayProbeRead(req) {
   const presented = req.headers["x-operator-token"];
   if (typeof presented !== "string" || !presented || !STATUS_PROBE_TOKEN) return false;
@@ -7547,6 +7623,7 @@ app.post("/__operator/sponsored/end", express.json({ limit: "2kb" }), async (req
     res.json({ ok: true, id, status: c.status, budgetClose: close || { state: "waiting for calls in flight or a dispute being decided" } });
   } catch (e) { res.status(e?.statusCode || 503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
 });
+mountSellerAds(app, { ads: sellerAds, baseUrl: BASE_URL, clientIp, htmlCache, operatorAuthed, operatorNotFound, ownTraffic: (req) => isSyntheticRequest(req) || operatorAuthed(req), redact: redactSecrets });
 async function closeSponsoredBudget(c) {
   const close = await closeCampaignBudget(c, { credits: _credits, recordOwed: recordRefundOwedVerdict });
   if (!close) return null;
@@ -7762,7 +7839,7 @@ registerRailReports(app, { BASE_URL, CATALOG, NETWORK, POW_SLUGS, TOOL_PRICES, W
 // One-call tool resolver (free): an agent sends a task description and gets the
 // best-matching tools with route, price, input schema, and a ready example — so
 // it can call directly instead of burning tokens "exploring" to find a tool.
-// Deterministic lexical ranking; not in CATALOG, so it stays free + unpaywalled.
+// Deterministic ranking (words and meaning, no model call); not in CATALOG, so it stays free + unpaywalled.
 //
 // /api/find and /api/route share a cache wrapper (CACHEABLE_ROUTES policy in
 // cache.js, 60s TTL) and write through to analytics under the synthetic slug
@@ -8413,22 +8490,32 @@ function sponsorDefsBySlug() {
 // FIND_TOP_MAX for the query, kept a minute (bounded), read only while a
 // campaign could be shown.
 const sponsoredRankingMemo = new Map();
-function sponsoredRanking(q) {
+const sponsoredRanking = (q) => sponsoredReading(q).rows;
+function sponsoredReading(q) {
   const key = String(q).slice(0, 500);
   const hit = sponsoredRankingMemo.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+  if (hit && Date.now() - hit.at < 60_000) return hit;
   const r = findTools(CATALOG, key, { k: FIND_TOP_MAX, baseUrl: BASE_URL, powSlugs: POW_SLUGS });
   const top = r.results?.[0]?.score ?? 0;
   const rows = r.usageQuestion || r.rarestTermCovered === false || top < FIND_WEAK_SCORE ? [] : r.results.map((row) => ({ slug: row.slug, score: row.score, row }));
   if (sponsoredRankingMemo.size >= 2_000) sponsoredRankingMemo.delete(sponsoredRankingMemo.keys().next().value);
-  sponsoredRankingMemo.set(key, { at: Date.now(), rows });
-  return rows;
+  const read = { at: Date.now(), rows, rarestTerm: r.rarestTerm || null };
+  sponsoredRankingMemo.set(key, read);
+  return read;
 }
 const sponsoredSettleFirst = () => SETTLE_FIRST_SLUGS;
 /** Why a catalog tool cannot be sponsored on this server, or null. */
 const sponsorRefusal = (def) => sponsorableRefusal(def, { settleFirst: sponsoredSettleFirst(), compute: POW_SLUGS.has(def?.slug) });
 /** The ad fields for one answer (or null): `surface` http, mcp or html. */
-function sponsoredFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
+function sponsoredFor(args) {
+  if (!sellerAds.any()) return sponsoredToolFor(args);
+  // One ad per answer: a sponsored tool and a seller ad take the first turn in turn.
+  const sellerAd = () => sellerAds.envelope({ ...args, ranking: sponsoredReading });
+  sellerAdTurn = !sellerAdTurn;
+  return sellerAdTurn ? sellerAd() || sponsoredToolFor(args) : sponsoredToolFor(args) || sellerAd();
+}
+let sellerAdTurn = false;
+function sponsoredToolFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
   if (!sponsoredListingsEnabled()) return null;
   return sponsoredEnvelope({ store: sponsorStoreOf(), query, organicSlugs, weak, ranking: sponsoredRanking, rowFields, weakScore: FIND_WEAK_SCORE, surface, baseUrl: BASE_URL, catalogBySlug: (slug) => { const d = bySlug(slug); return d && !sponsorRefusal(d) ? d : null; }, count });
 }
@@ -8437,7 +8524,7 @@ function sponsoredFor({ query, organicSlugs, weak, rowFields, surface = "http", 
 const findAnswerWeak = (b) => !Array.isArray(b?.results) || !b.results.length || (b.results[0]?.score ?? 0) < FIND_WEAK_SCORE || b.rarestTermCovered === false || b.weakMatches === true || Boolean(b.plan || b.usageQuestion || b.seller || b.relatedSellers) || b.capabilityGapCovered === false || b.results.some((r) => r?.weak);
 const findRowFields = (row) => ({ slug: row.slug, name: row.name, price: row.price, priceUsd: row.priceUsd, route: row.route, callExample: row.callExample, ...(row.docs ? { docs: row.docs } : {}) });
 function withSponsoredAnswer(req, res, q, { quiet = false } = {}) {
-  if (!sponsoredListingsEnabled()) return;
+  if (!anyAdsShown()) return;
   const optOut = sponsoredOptOut(req.query?.sponsored) || (req.body && typeof req.body === "object" && !Array.isArray(req.body) && sponsoredOptOut(req.body.sponsored));
   if (optOut) return;
   const orig = res.json.bind(res);
@@ -8491,7 +8578,7 @@ app.get(SEARCH_PATH, (req, res) => {
   if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
-  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(sponsoredListingsEnabled() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(anyAdsShown() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
   const ms = Date.now() - started;
   discoveryCpuBudget.record(ms);
   clientBudget?.record(ms);
@@ -9862,7 +9949,8 @@ app.post("/api/index/register", async (req, res) => {
   // about one known origin must not use up the hour for new sellers. (The
   // per-IP count stands - that is the caller's own limit.)
   if (!replaces && result?.reverify && !result.reverify.documentsReread && !result.reverify.routesRechecked) regLimiter.giveBackGlobal(slot);
-  res.json(result);
+  const notice = result?.listed ? sellerAdRegisteredLine(BASE_URL) : null;
+  res.json(notice ? { ...result, notice } : result);
 });
 // MPP self-serve listing: same shape/limits as /api/index/register above -
 // validate + rate-limit here, all probing happens inside the crawler behind
@@ -10227,7 +10315,7 @@ app.get("/fixtures/:file", (req, res) => {
 const JS_FILE_RE = /^[a-z][a-z0-9-]{2,60}\.js$/;
 app.get("/js/:file", (req, res) => {
   const file = String(req.params.file || "");
-  if (!JS_FILE_RE.test(file)) return res.status(404).end();
+  if (!JS_FILE_RE.test(file) || (file === "seller-ads.js" && !sellerAdTextsServed())) return res.status(404).end();
   let buf;
   try { buf = readFileSync(new URL(`../assets/js/${file}`, import.meta.url)); }
   catch { return res.status(404).end(); }
@@ -10435,11 +10523,14 @@ const OPENAPI_SUBSETS_MAX = 400;
 function openapiSubset(kind, value) {
   const key = `${kind}:${value}`;
   if (OPENAPI_SUBSETS.has(key)) return OPENAPI_SUBSETS.get(key);
-  const keep = Object.entries(CATALOG).filter(([, d]) => d && (kind === "tool" ? d.slug === value : kind === "category"
+  // "product" is no query parameter: it is a one-product page's own document (below).
+  const product = kind === "product" ? FOCUS_PRODUCTS.find((p) => p.path === value) : null;
+  const productSlugs = product ? new Set(product.tools(CATALOG).map((t) => t.slug)) : null;
+  const keep = Object.entries(CATALOG).filter(([, d]) => d && (productSlugs ? productSlugs.has(d.slug) : kind === "tool" ? d.slug === value : kind === "category"
     ? d.category === value
     : d.category === value || (Array.isArray(d.tags) && d.tags.some((t) => String(t).toLowerCase() === value))));
   if (!keep.length) return null;
-  const spec = openapiSpec(BASE_URL, Object.fromEntries(keep), { jsonBodyLimitOf });
+  let spec = openapiSpec(BASE_URL, Object.fromEntries(keep), { jsonBodyLimitOf });
   spec.info = { ...spec.info, "x-subset": { [kind]: value, operations: keep.length, full: `${BASE_URL}/openapi.json` } };
   if (kind === "tool") {
     const own = new Set(keep.map(([route]) => route.split(" ")[1]));
@@ -10448,12 +10539,27 @@ function openapiSubset(kind, value) {
     delete spec["x-mpp-flagship"];
     spec.tags = spec.tags.filter((t) => keep.some(([, d]) => d.category === t.name));
   }
+  if (product) {
+    const { title, lede } = product.copy(CATALOG);
+    spec = focusSpec(spec, { baseUrl: BASE_URL, path: product.path, title: title.replace(/ \| Agent402$/, " - Agent402"), description: lede, routes: keep.map(([route]) => route) });
+  }
   const json = JSON.stringify(spec);
   const out = { json, etag: `"${createHash("sha256").update(json).digest("hex").slice(0, 32)}"` };
   if (kind !== "tool" && OPENAPI_SUBSETS.size < OPENAPI_SUBSETS_MAX) OPENAPI_SUBSETS.set(key, out);
   return out;
 }
 onRailRestored(() => OPENAPI_SUBSETS.clear());
+// One document per one-product page (src/focus-products.js), at <page>/openapi.json:
+// those tools' operations alone, for an agent or a directory that wants one product.
+for (const p of FOCUS_PRODUCTS) {
+  app.get(focusDocPath(p.path), (req, res) => {
+    const sub = openapiSubset("product", p.path);
+    if (!sub) return res.status(404).json({ error: "this server lists none of these tools", full: `${BASE_URL}/openapi.json` });
+    res.set("Cache-Control", "public, max-age=3600").set("ETag", sub.etag);
+    if (String(req.headers["if-none-match"] || "").includes(sub.etag)) return res.status(304).end();
+    res.type("application/json").send(sub.json);
+  });
+}
 app.get("/openapi.json", (req, res) => {
   const category = typeof req.query.category === "string" ? req.query.category.trim().slice(0, 60) : "";
   const tag = typeof req.query.tag === "string" ? req.query.tag.trim().toLowerCase().slice(0, 60) : "";
@@ -11589,18 +11695,17 @@ if (REFERRAL_ROUTES) {
       // The chat tiers end an attempt PAYMENT_WINDOW_TAIL_MS before the window
       // ends: the window is presented that much past the gate's deadline, less
       // a second, so the upstream call is cut off just before the gate stops waiting.
-      presentWindow: (req, deadlineAtMs) => presentRunWindow(req, deadlineAtMs + PAYMENT_WINDOW_TAIL_MS - 1000),
+      presentWindow: (req, deadlineAtMs) => presentRunWindow(req, deadlineAtMs + PAYMENT_WINDOW_TAIL_MS - 1000, { caller: true }),
       withCeiling: withBudgetCeiling,
       // The refused-credential limiter of the direct metered route, for every
       // /ref route. A metered copy is already watched by the path-mounted one.
       credentialLimiter: {
         limited: (req) => meteredUnverifiedLimiter.peek(clientIp(req)).limited,
         note: (req) => { if (req.__a402RefusedCredentialWatched !== true) meteredUnverifiedLimiter.check(clientIp(req)); },
-        // A payment whose signature checked and the facilitator refused: its payer's count, as on the direct routes.
-        payerLimited: (payer) => refusedPaymentPayerLimiter.peek(String(payer || "").toLowerCase()).limited,
-        // Its address's count too, by the direct routes' rule (a place at verify, then the wallet's balance).
+        // A payment whose signature checked: its payer's and its address's counts, by the direct
+        // routes' rule (a place at verify, then the wallet's balance).
         admitSigned: (req, res, payer, terms) => REFUSED_CREDENTIALS.admitSigned(req, res, clientIp(req), payer, terms),
-        notePayer: (payer, req) => { refusedPaymentPayerLimiter.check(String(payer || "").toLowerCase()); refusedSignedAddressLimiter.check(clientIp(req)); },
+        notePayer: (payer, req, refused) => REFUSED_CREDENTIALS.noteRefused(clientIp(req), { ...refused, payer: String(payer || "").toLowerCase() }),
         noteSettled: (payer) => { settledPaymentPayers.add(payer); },
       },
       // The client address, an IPv6 /64 as one (as every per-address guard reads it).
@@ -12022,6 +12127,8 @@ if (!FREE_MODE) {
   // header, `async` block in the JSON body). Mounted after the mirror so its
   // send wrapper runs first and the mirror's protocol keys still win.
   app.use(asyncAdviceMiddleware((req) => CATALOG[`${req.method} ${req.path}`] || null));
+  // The raw perpetuals tools' 402 names the one read over them (src/next-call.js).
+  app.use(nextCallOfferMiddleware((req) => CATALOG[`${req.method} ${req.path}`] || null));
   // The returning-wallet price (src/returning-wallet.js; off unless its
   // switch is on): an eligible route's JSON 402 names the hint header and
   // the terms, and says whether this request's quote carries the discount.
@@ -12098,6 +12205,9 @@ if (!FREE_MODE) {
     // that reports failure for a settled payment must not turn into a
     // buyer-facing 402 + double-charge loop. See tempo-confirm.js.
     confirmSettlement: confirmTempoSettlement,
+    // A run its payment's life cut off: its upstream cost is on the settle-first budget meter.
+    onCutRun: (req) => noteUnpaidRun(req),
+    heldCredit: (req) => settledFirstHeld(req, { live: true }),
     // Off unless TEMPO_EARLY_CONFIRM=on. Measured 2026-10-08: a receipt is
     // readable about 0.7 s after its block's timestamp and the relay answers
     // at that same moment, so reading the chain alongside it gains nothing.
@@ -12165,7 +12275,7 @@ if (!FREE_MODE) {
       let serve = true;
       try { serve = await tempoPushDebts.claimForServe(req); } catch { serve = true; }
       // Final before the handler: a helper that reads no request sees it here.
-      if (serve) { markFinalBeforeHandler(currentRequestScope()); return next(); }
+      if (serve) { markFinalBeforeHandler(currentRequestScope(), req); return next(); }
       req.tempoPushRefunded = true;
       console.warn(`[mpp-tempo] push transfer ${tempoPushHashOf(req)} is refunded or being refunded; not served (${req.method} ${req.path})`);
       return sendMppProblem(res, mppProblem("invalid-challenge", "The transfer this credential names has been refunded (or is being refunded), so it no longer pays for a request.", { status: 402, hint: "Request the resource again and pay the fresh challenge.", details: { reason: "refunded", transferClaimed: true } }));
@@ -12249,7 +12359,7 @@ if (!FREE_MODE) {
     if (l402Enabled()) app.use(createL402Gate({ rail: LIGHTNING_RAIL }));
     app.use((req, res, next) => {
       // Final before the handler: a helper that reads no request sees it here.
-      if (lightningPaymentOf(req)) markFinalBeforeHandler(currentRequestScope());
+      if (lightningPaymentOf(req)) markFinalBeforeHandler(currentRequestScope(), req);
       next();
     });
     app.use(LIGHTNING_RAIL.minter());
@@ -12409,6 +12519,9 @@ app.use(createIdempotency({
   onSettledFirstResend: (req, credit) => settledFirstResend(req, credit),
   settledFirstResendSpent: (req, credit) => settledFirstResendSpentAnswer(credit),
 }));
+// A payment refused for its wallet's or address's count that may have been
+// taken already: refused only now, when nothing was kept for it above.
+if (!FREE_MODE) app.use(REFUSED_CREDENTIALS.refuseDeferred);
 markGateMounted("idempotency");
 
 /** The credit a failed settle-first run leaves for the same payment sent
@@ -12416,11 +12529,15 @@ markGateMounted("idempotency");
  *  credit it ran under. */
 function settledFirstCreditFor(req, status) {
   const again = settledFirstResendOf(req);
-  if (again) return { tx: again.tx, network: again.network, wire: again.wire, note: again.note, receipt: again.receipt };
+  if (again) return { tx: again.tx, network: again.network, wire: again.wire, note: again.note, receipt: again.receipt, payer: again.payer };
   const sf = settledFirstOf(req);
   const tx = typeof sf?.result?.transaction === "string" ? sf.result.transaction : null;
   if (!tx) return null;
   let receipt = null;
+  if (req.tempoSettled === true) {
+    try { receipt = String(req.res.getHeader("Payment-Receipt") || "") || null; } catch { receipt = null; }
+    return { tx, network: "tempo", wire: "mpp-tempo", note: settleFirstFailedNote(status), receipt, payer: tempoLedgerPayer(req) };
+  }
   try { const h = req.res?.getHeader?.("PAYMENT-RESPONSE"); receipt = typeof h === "string" ? h : null; } catch { receipt = null; }
   return { tx, network: sf.requirements?.network || sf.result?.network || null, wire: x402WireOf(req), note: settleFirstFailedNote(status), receipt };
 }
@@ -12474,7 +12591,9 @@ async function settledFirstResend(req, credit) {
     } };
   }
   const note = isSettleFirstFailedRefund({ note: priorNote }) ? priorNote : typeof credit.note === "string" && isSettleFirstFailedRefund({ note: credit.note }) ? credit.note : settleFirstFailedNote(502);
-  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null });
+  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
+  const onTempo = credit.wire === "mpp-tempo";
+  if (onTempo) req.mppTempoSender = req.mppTempoLedgerPayer = credit.payer ?? null;
   // A resend is paid for already: a helper that reads no request sees it here.
   { const scope = currentRequestScope(); if (scope) scope.settledFirstResend = true; }
   noteSettleFirst("resent");
@@ -12484,7 +12603,11 @@ async function settledFirstResend(req, credit) {
   if (typeof credit.receipt === "string" && credit.receipt) {
     const writeHead = res.writeHead;
     res.writeHead = function resendWriteHead(statusCode, ...rest) {
-      try { if (Number(statusCode) < 400 && !res.getHeader("PAYMENT-RESPONSE")) res.setHeader("PAYMENT-RESPONSE", credit.receipt); } catch { /* the answer goes out without it */ }
+      try {
+        if (Number(statusCode) >= 400) { /* owed back: no receipt */ }
+        else if (onTempo) { res.setHeader("Payment-Receipt", credit.receipt); req.tempoSettled = true; }
+        else if (!res.getHeader("PAYMENT-RESPONSE")) res.setHeader("PAYMENT-RESPONSE", credit.receipt);
+      } catch { /* the answer goes out without it */ }
       return writeHead.call(this, statusCode, ...rest);
     };
   }
@@ -12784,6 +12907,7 @@ if (FREE_MODE) {
             priceUsd: quotedPriceUsd(def, req),
             powEligible: POW_SLUGS.has(def.slug),
             synthetic: isSyntheticRequest(req),
+            checker: isCheckerUa(req.get("user-agent")),
             attempt,
             // A refused payment's reason is the refusal record's own reading
             // (refusalReasonOf: the gate's mark, the classifier's word, else
@@ -13535,6 +13659,7 @@ app.use((req, res, next) => {
             wire: req.tempoSettled ? "mpp-tempo" : "mpp-stripe",
             // The request it was charged on: the debt key when the receipt names no tx (a card payment names no payer either).
             requestId: req.debtKey,
+            ...(settledFirstOf(req) ? { note: settleFirstFailedNote(res.statusCode) } : {}),
           }), (created) => {
             if (!created && req.tempoSettled && tempoPushDebts && typeof tx === "string") void tempoPushDebts.handlerFailed(tx, res.statusCode);
           });
@@ -13678,10 +13803,13 @@ if (!FREE_MODE) {
     // (recordHangupDebt, hungUpBatchCall), outside the refund ledger and its
     // caps, so the run is recorded as abandoned and the budget bounds the
     // credit as it bounds every withheld charge.
+    // A run paid before it started (src/settle-first.js) counts too, so repeated
+    // hang-ups on such runs are held for review like any others; not one that
+    // ended in a 5xx, which is our failure and not the buyer's leaving.
     // An MPP session call (src/mpp-sessions.js) never marks a settlement as
     // sent (its hold is on a channel), so it reads abandoned here whenever its
     // buyer left before the first byte, and the budget bounds its credit too.
-    const settle = () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) && (!settleSentWhileConnected(req) || isBatchSettlementRequest(req)) });
+    const settle = () => settleHangupTicket(req, { abandoned: clientGoneBeforeFirstByte(req) && (!settleSentWhileConnected(req) || isBatchSettlementRequest(req) || (!!settledFirstOf(req) && res.statusCode < 500)) });
     // The ticket is settled once the response's outcome is known (the gate
     // ended it, or it finished), not at the close: a close that lands while
     // the settle path still waits (the authorization claim's store wait,
@@ -13930,11 +14058,19 @@ function withToolCallLog(slugOf, handler) {
     // the memory family) take the same admission the kit dispatcher takes
     // (admitPaidRun): coverage of the payer's runs in flight, then the settle
     // breaker's consult.
+    // And first the same payment-life rules: a short-lived payment presents
+    // its window, and one too short for the route is refused before the run.
     let coverRelease = null;
     try {
-      coverRelease = await admitPaidRun(req, res, CATALOG[`${req.method} ${req.path}`]);
+      const def = CATALOG[`${req.method} ${req.path}`];
+      if (def) {
+        await assertRailValidityCovers(req, def.slug);
+        assertEvmValidityCovers(req, def.slug);
+      }
+      coverRelease = await admitPaidRun(req, res, def);
     } catch (err) {
       latencyMs = Date.now() - startedAt;
+      if (isSettleFirstRefusal(err) && !res.headersSent) { try { return sendSettleFirstRefusal(res, err); } catch { return undefined; } }
       const status = Number(err?.statusCode) >= 400 ? Number(err.statusCode) : 500;
       toolErrorRetryAfter(res, err, status);
       const def = CATALOG[`${req.method} ${req.path}`];
@@ -13945,7 +14081,7 @@ function withToolCallLog(slugOf, handler) {
       // (A buyer who left while the call waited to start: the 499 goes to a closed socket.)
       try { return res.status(status).json({ error: redactSecrets(err?.message), tool: def?.slug, ...(status === 499 ? { charged: false } : {}), ...toolErrorFields(err), ...errorCodeField(status) }); } catch { return undefined; }
     }
-    try { return await handler(req, res, ...rest); }
+    try { return await withRunWindowCeiling(req, () => handler(req, res, ...rest)); }
     finally { latencyMs = Date.now() - startedAt; coverRelease?.settling?.(); }
   };
 }
@@ -14013,7 +14149,7 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
  * settles after the handler, as every run does in normal operation). Armed
  * only when all hold: the route is one of SETTLE_FIRST_SLUGS; the payment is
  * an x402 `exact` payment this server verified on this request
- * (settleFirstPaymentKindOf "exact": never a Tempo, card or credits call,
+ * (settleFirstPaymentKindOf "exact") or a Tempo pull (never a card or credits call,
  * proof-of-work or a trial); it holds no first-call allowance grant (that
  * call is not settled at all, under its own caps); it is not the resend of a
  * payment already settled first (that one is paid); and the settle breaker
@@ -14038,11 +14174,16 @@ async function settleFirstPlanFor(req, res, def) {
   if (FREE_MODE || !def || !SETTLE_FIRST_SLUGS.has(def.slug) || !ownTrue(req, "__a402Dispatched")) return null;
   if (settledFirstResendOf(req)) return null;
   if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;
-  const kind = settleFirstPaymentKindOf(req);
+  // A Tempo pull carries its gate's own settlement (src/mpp-tempo.js): the same
+  // plan, and due too once its account's runs were cut off by their payments'
+  // lives (src/tempo-cut-runs.js).
+  const tempo = settleFirstEnabled() && Object.hasOwn(req, "mppTempoSettleFirst") ? req.mppTempoSettleFirst : null;
+  const kind = tempo ? "tempo" : settleFirstPaymentKindOf(req);
   if (!kind) return null;
   let plan = null;
   try { plan = await gatewaySettleFirstPlan(req); } catch { plan = null; }
   let due = plan?.due || null;
+  if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   if (!due && plan?.neverSettled) {
     // Decided again with the figures as they stand now, and reserved in the
     // same step, so runs admitted together each see the ones before them.
@@ -14053,7 +14194,7 @@ async function settleFirstPlanFor(req, res, def) {
     else { if (!onResponseEnd(req, res, a.release)) a.release(); return null; }
   }
   if (!due) return null;
-  if (kind !== "exact") {
+  if (kind !== "exact" && !tempo) {
     const answer = await exactPaymentRequiredAnswer(req, { body: exactPaymentRequiredBody(def, kind) });
     if (answer) {
       markExactRequired(req, kind);
@@ -14063,7 +14204,11 @@ async function settleFirstPlanFor(req, res, def) {
     return null;
   }
   noteSettleFirst("armed", { reason: due.reason });
-  const state = armSettleFirst(req, { reason: due.reason, run: () => settlePaymentBeforeRun(req, res, def, due.reason) });
+  const state = armSettleFirst(req, { reason: due.reason, run: async () => {
+    const gone = clientGoneBeforeFirstByte(req);
+    if (gone) throw clientGoneError("The connection closed before the call started; nothing ran and nothing was charged.");
+    return tempo ? settleTempoBeforeRun(req, res, def, due.reason, tempo) : settlePaymentBeforeRun(req, res, def, due.reason);
+  } });
   // The upstream helpers that take no request read it from the request's
   // own scope (src/request-timing.js), set here for an armed run only.
   if (state) { const scope = currentRequestScope(); if (scope) scope.settleFirstRequest = req; }
@@ -14105,7 +14250,8 @@ setPaidBeforeRunAmbient(() => scopePaidBeforeRun(currentRequestScope()));
 // ran nothing unpaid. The resend of a payment settled first that was not
 // served (src/settle-first.js THE RESEND BOUND) ran with no new payment and is
 // metered like any unsettled run.
-setUnsettledRunListener((req) => {
+setUnsettledRunListener(noteUnpaidRun);
+function noteUnpaidRun(req) {
   if (settleFirstRefusalOf(req) || settledFirstOf(req)) return;
   let usd = runUpstreamUsdOf(req);
   if (!(usd > 0)) {
@@ -14113,7 +14259,7 @@ setUnsettledRunListener((req) => {
     try { usd = def ? quotedPriceUsd(def, req) : 0; } catch { usd = 0; }
   }
   noteUnsettledRunCost(usd);
-});
+}
 /**
  * The settle point's work for an armed run. Resolves once the payment
  * settled: its receipt (PAYMENT-RESPONSE, success: true) is on the response
@@ -14125,8 +14271,6 @@ setUnsettledRunListener((req) => {
  * call), and a client-gone 499 for a buyer who already left (nothing charged).
  */
 async function settlePaymentBeforeRun(req, res, def, reason) {
-  const gone = clientGoneBeforeFirstByte(req);
-  if (gone) throw clientGoneError("The connection closed before the call started; nothing ran and nothing was charged.");
   const t0 = Date.now();
   const out = await settleVerifiedPaymentFirst(req);
   // Nothing to settle with (the verified payment was not kept): the run
@@ -14141,6 +14285,20 @@ async function settlePaymentBeforeRun(req, res, def, reason) {
   markSettledFirst(req, { result: out.result, requirements: out.requirements, paymentPayload: out.paymentPayload, at: Date.now() });
   for (const [k, v] of Object.entries(out.headers)) res.setHeader(k, v);
   installSettledFirstBody(req, res, { transaction: typeof out.result?.transaction === "string" ? out.result.transaction : null, origin: BASE_URL });
+  noteSettleFirst("settled", { req, reason, slug: def.slug, ms: Date.now() - t0 });
+}
+/** The same for a Tempo pull: its gate broadcasts it once, marks the request
+ *  settled and puts the receipt on the response. A run that then fails is booked
+ *  owed on that transaction, and the same credential sent again runs it free. */
+async function settleTempoBeforeRun(req, res, def, reason, tempo) {
+  const t0 = Date.now();
+  const out = await tempo.settle();
+  if (!out.ok) {
+    noteSettleFirst("refused", { req, reason, slug: def.slug, ms: Date.now() - t0 });
+    throw settleFirstRefusal({ status: 402, headers: { "Content-Type": PROBLEM_CONTENT_TYPE, "Cache-Control": "no-store" }, body: out.problem });
+  }
+  markSettledFirst(req, { result: { transaction: out.transaction }, requirements: null, paymentPayload: null, at: Date.now() });
+  installSettledFirstBody(req, res, { transaction: out.transaction, origin: BASE_URL });
   noteSettleFirst("settled", { req, reason, slug: def.slug, ms: Date.now() - t0 });
 }
 // A short-lived x402 payment (Solana, Algorand) that would expire before the
@@ -15130,6 +15288,9 @@ const httpServer = app.listen(PORT, () => {
   const boundPort = httpServer.address()?.port ?? PORT;
   loopbackPort = boundPort;
   console.log(`Agent402 listening on :${boundPort} with ${Object.keys(CATALOG).length} paid tools`);
+  // The search's word vectors and the catalog's texts are read now, in slices,
+  // so no caller's first search waits for them (src/find-meaning.js).
+  warmFind(CATALOG);
   // The catalog is fixed now: its dated changes are built before any read.
   buildCatalogChangesAhead();
   // One keyed weather read a short while from now, so the openMeteo word
@@ -15537,7 +15698,7 @@ let drainDeadlineMs = DRAIN_DEADLINE_MS;
 // reads held; the flush round below waits on that write with the others.
 let boardSaveAtDrain = false;
 function flushStateQueues({ timeoutMs = 10_000 } = {}) {
-  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushSignInRecord(), flushBlockingDomains(), flushCreditsOps()]).then(() => flushJsonDocuments({ timeoutMs }))]
+  const flushes = [() => TRAFFIC.flush(), salesLedgerFlush, refundLedgerFlush, flushSanctionsEvents, flushPaymentRefusals, flushJournals, statsFlush, statusStoreFlush, economyHistoryFlush, powReplayFlush, () => boardSaveAtDrain, () => Promise.all([flushSqlQueryStats(), flushXSearchStats(), flushDiscoveryRefusals(), flushSolanaActivityStore({ max: 100 }), flushEvmActivityStore({ max: 100 }), flushUpstreamCallDays(), flushAnswerUsage(), flushOperatorAccess(), flushOperatorSignInWatch(), flushSignInRecord(), flushBlockingDomains(), flushCreditsOps(), flushSvmStructureCounts()]).then(() => flushJsonDocuments({ timeoutMs }))]
     .map((fn) => { try { return Promise.resolve(fn()); } catch (e) { return Promise.reject(e); } });
   let timer;
   const deadline = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); timer.unref?.(); });

@@ -1,3 +1,4 @@
+import { capByCeiling } from "./run-ceiling.js";
 // Client for the secretless browser/media worker (audit F02/F04/F06).
 //
 // When RENDER_WORKER_URL is set, the render/screenshot/media handlers run in a
@@ -150,6 +151,7 @@ export async function runOnWorker(slug, input, opts = {}) {
 async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, minAttemptMs = WORKER_MIN_ATTEMPT_MS } = {}, outcome) {
   const base = workerUrl();
   const started = Date.now();
+  timeoutMs = capByCeiling(timeoutMs); // the run's own ceiling ends the wait too (src/run-ceiling.js)
   const ac = new AbortController();
   // The timer's abort carries a TimeoutError, so the failure monitor counts
   // it as the worker timing out rather than the caller canceling.

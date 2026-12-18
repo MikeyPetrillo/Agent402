@@ -28,7 +28,10 @@
 // the inbox, read with the key). A 410 turns the inbox's webhook off. Each
 // inbox queues at most QUEUE_MAX deliveries (past it the oldest is dropped and
 // counted); a process has at most INFLIGHT_MAX attempts in flight, and one
-// past it waits for the sweep.
+// past it waits for its inbox's next delivered pass or the sweep. The pool is
+// shared by owner (createInflight): one owner (a credits key) holds at most
+// INFLIGHT_PER_OWNER of it, and only the first half of the pool takes an
+// owner's second attempt, so slow receivers of one owner never hold it all.
 import { createHmac } from "node:crypto";
 import { signatureFor, SIGNATURE_HEADER, SIGNATURE_SCHEME, EVENT_HEADER, DELIVERY_HEADER, isDocumentationHost } from "./price-webhooks.js";
 import { probePublicUrl } from "./tools/fetch-guard.js";
@@ -40,6 +43,10 @@ export const DELIVERY_TIMEOUT_MS = 4_000;
 export const RETRY_DELAYS_MS = Object.freeze([10 * 60_000, 60 * 60_000, 6 * 60 * 60_000]);
 export const QUEUE_MAX = 50;
 export const INFLIGHT_MAX = 16;
+/** Attempts in flight one owner holds at most, whatever its inboxes. */
+export const INFLIGHT_PER_OWNER = 4;
+/** Owners the sweep sends for at once (one attempt each at a time). */
+export const SWEEP_OWNERS = 8;
 /** An attempt in flight holds its queue place this long, so a second sender does not start it again. */
 export const ATTEMPT_LEASE_MS = 3 * DELIVERY_TIMEOUT_MS;
 /** Deliveries one inbox sends in one pass. */
@@ -114,8 +121,25 @@ export async function sendDelivery(url, { body, headers }) {
   return { status: res.status };
 }
 
-/** A process-wide count of attempts in flight (INFLIGHT_MAX). */
-export function createInflight(max = INFLIGHT_MAX) {
+/** A process-wide count of attempts in flight, shared out by owner: an
+ *  owner with none in flight takes any free place; one with some takes
+ *  another only below its own cap and while half the pool is free. */
+export function createInflight(max = INFLIGHT_MAX, perOwner = INFLIGHT_PER_OWNER) {
   let n = 0;
-  return { take() { if (n >= max) return false; n++; return true; }, give() { n = Math.max(0, n - 1); }, get count() { return n; } };
+  const held = new Map(); // owner -> attempts in flight (a key only while it holds one)
+  return {
+    take(owner = "") {
+      const mine = held.get(owner) || 0;
+      if (n >= max || (mine > 0 && (mine >= perOwner || n >= max / 2))) return false;
+      n++; held.set(owner, mine + 1);
+      return true;
+    },
+    give(owner = "") {
+      const mine = held.get(owner) || 0;
+      if (!mine) return;
+      n--;
+      if (mine > 1) held.set(owner, mine - 1); else held.delete(owner);
+    },
+    get count() { return n; },
+  };
 }

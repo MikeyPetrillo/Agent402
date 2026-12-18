@@ -88,6 +88,21 @@ async function feedLoad(url, host, { timeout = FEED_READ_MS, step = "data" } = {
   catch (err) { if (err?.statusCode) throw err; throw bad("Price feed upstream returned malformed JSON", 502); }
   return { text, data };
 }
+/** The input checks of price-coingecko, run before payment and before any source is read. */
+function readPriceCoingeckoInput(i) {
+  // One id or a comma list as a plain string is the obvious other shape (the
+  // sibling sol-price and crypto-price both take it); refusing it was a 400
+  // on a correct request.
+  const rawIds = typeof i.ids === "string" ? i.ids.split(",").map((x) => x.trim()).filter(Boolean) : i.ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0) throw bad(`"ids" must be a non-empty array (or a comma-separated string)`);
+  if (rawIds.length > 25) throw bad(`"ids" cannot exceed 25 entries`);
+  const ids = rawIds.map((x) => {
+    if (typeof x !== "string" || !x.trim()) throw bad(`Each id must be a non-empty string`);
+    if (!/^[a-z0-9-]+$/i.test(x.trim())) throw bad(`"${x}" is not a valid CoinGecko id (alphanumerics + hyphens only)`);
+    return x.trim().toLowerCase();
+  });
+  return { ids };
+}
 
 // price-pyth was RETIRED 2026-08-26: Pyth put Hermes behind a Bearer key at
 // 16:00 UTC that day (keyless = 401), and the tool had zero external use in
@@ -125,18 +140,9 @@ export const PRICE_FEED_TOOLS = [
         },
       },
     },
+    validateInput: readPriceCoingeckoInput,
     handler: async (i) => {
-      // One id or a comma list as a plain string is the obvious other shape (the
-      // sibling sol-price and crypto-price both take it); refusing it was a 400
-      // on a correct request.
-      const rawIds = typeof i.ids === "string" ? i.ids.split(",").map((x) => x.trim()).filter(Boolean) : i.ids;
-      if (!Array.isArray(rawIds) || rawIds.length === 0) throw bad(`"ids" must be a non-empty array (or a comma-separated string)`);
-      if (rawIds.length > 25) throw bad(`"ids" cannot exceed 25 entries`);
-      const ids = rawIds.map((x) => {
-        if (typeof x !== "string" || !x.trim()) throw bad(`Each id must be a non-empty string`);
-        if (!/^[a-z0-9-]+$/i.test(x.trim())) throw bad(`"${x}" is not a valid CoinGecko id (alphanumerics + hyphens only)`);
-        return x.trim().toLowerCase();
-      });
+      const { ids } = readPriceCoingeckoInput(i);
       const vs = typeof i.vsCurrency === "string" && /^[a-z]{2,10}$/i.test(i.vsCurrency.trim())
         ? i.vsCurrency.trim().toLowerCase()
         : "usd";

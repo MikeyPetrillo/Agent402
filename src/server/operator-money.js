@@ -20,7 +20,7 @@ import { getLeaderboardSnapshot } from "../leaderboard.js";
 import { KEY_MATCH_WINDOW_MS, NC_TAXABLE_SLUGS, keyCreditsRowsFromHistory, monthBounds, ncTaxReport } from "../nc-sales-tax.js";
 import { createOperatorResolver, payToOperatorOf } from "../payer-operators.js";
 import { refundTotals } from "../refund-ledger.js";
-import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByOriginAsync, operatorSalesByToolAsync, operatorSalesByWalletAsync, operatorSalesRangeAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
+import { FUNNEL_MAX_DAYS, badFeedback, externalDailyRevenue, externalSalesForSlugs, salesForBuyerCountries, feedbackByTool, firstPaidSaleAfterAsync, funnelLedgerAsync, mppAgentsThisWeek as mppAgentsThisWeekCount, mppAgentsWeekly, operatorSalesByOriginAsync, operatorSalesByToolAsync, operatorSalesByWalletAsync, operatorSalesRangeAsync, returningBuyersAsync, saleRepeatStats, salesCohorts, salesSummaryAsync, walletsByWeekAsync, scoreboardLedgerAsync } from "../sales-ledger.js";
 import { composeScoreboard, summarizeOperators } from "../scoreboard.js";
 import { recordSellerVerification, sellerVerificationStatus } from "../seller-verification.js";
 import { reconcileSettlements } from "../settlement-reconcile.js";
@@ -277,8 +277,9 @@ async function buildScoreboard() {
   if (!scoreboardPayTo.map || now - scoreboardPayTo.at > SCOREBOARD_PAYTO_MS) {
     try { scoreboardPayTo = { at: now, map: await allPayToOriginsAsync("eip155:8453") }; } catch { /* the registry source is optional */ }
   }
-  const [ledger, funnel, fca] = await Promise.all([
+  const [ledger, buyersByWeek, funnel, fca] = await Promise.all([
     scoreboardLedgerAsync({ days: 30, weekDays: 7, now }).catch(() => null),
+    walletsByWeekAsync({ weeks: 8, now }).catch(() => null),
     funnelView(7).catch(() => null),
     firstCallAllowanceStatus({ returned: firstPaidSaleAfterAsync }).catch(() => null),
   ]);
@@ -291,7 +292,7 @@ async function buildScoreboard() {
   }
   let refunds = null;
   try { refunds = refundTotals(); } catch { /* optional */ }
-  return composeScoreboard({ now, ledger, funnelWeek: funnel?.week || null, operators, conversion: funnel?.conversion || null, firstCallAllowance: fca, refunds, catalogRoutes: Object.keys(CATALOG).length });
+  return composeScoreboard({ now, ledger, buyersByWeek, funnelWeek: funnel?.week || null, operators, conversion: funnel?.conversion || null, firstCallAllowance: fca, refunds, catalogRoutes: Object.keys(CATALOG).length });
 }
 app.get("/__operator/scoreboard.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);

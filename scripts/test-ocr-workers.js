@@ -88,7 +88,8 @@ ok(worstPorts <= OCR_WORKER_MAX, `evicted workers are terminated: worker handles
   ok(a.text === want.text, `its text is the published example's (${JSON.stringify(a.text)})`);
   ok(JSON.stringify(a.lines) === JSON.stringify(want.lines), `its lines (text, two-place confidence, box) are the published example's: ${JSON.stringify(a.lines)}`);
   ok(a.confidence === want.confidence, `its page confidence is the published example's (${a.confidence})`);
-  ok(JSON.stringify(Object.keys(a)) === JSON.stringify(Object.keys(want)), `the answer's fields are the published example's (${Object.keys(a).join(", ")})`);
+  // Plus the mark every answer holding others' words carries (src/tools/provenance.js).
+  ok(a.untrustedContent === true && JSON.stringify(Object.keys(a)) === JSON.stringify([...Object.keys(want), "untrustedContent"]), `the answer's fields are the published example's and the untrusted mark (${Object.keys(a).join(", ")})`);
 }
 {
   // ocrLines: a line with no word clipped at 0 gets its words' mean; one with

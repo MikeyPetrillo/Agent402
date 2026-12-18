@@ -31,12 +31,20 @@ export const HERO_LEADS = Object.freeze({
   "pdf-to-markdown": { lead: "PDF to markdown.", use: "an agent has a link to a PDF and needs its text in its context" },
   "crypto-price": { lead: "Crypto price for BTC, ETH, SOL and any tracked coin.", use: "an agent needs a coin's current price, checked against a second source where one lists it" },
   "token-price": { lead: "Token price by contract address.", use: "an agent holds an ERC-20 contract address and needs its USD price" },
-  "v1-chat-metered": { lead: "LLM chat completion API, OpenAI-compatible (model-backed).", use: "an agent needs a language model it holds no key for, from any OpenAI-compatible client" },
+  "v1-chat-metered": { lead: "AI chat, OpenAI-compatible (model-backed).", use: "an agent needs a language model it holds no key for, from any OpenAI-compatible client" },
   "wallet-positions": { lead: "Wallet portfolio for an EVM address.", use: "an agent needs a wallet's balances and lending positions valued in USD, plus liquidity positions" },
   dns: { lead: "DNS records for a domain.", use: "an agent needs one A, AAAA, MX, TXT, NS or CNAME answer" },
   "perp-funding": { lead: "Perp funding rate.", use: "an agent tracks a perpetual's funding, now and over recent hours" },
   "onchain-sql": { lead: "Onchain SQL for Base and Solana.", use: "an agent queries decoded blockchain events or transactions" },
   "fx-rate": { lead: "Currency exchange rate and conversion.", use: "an agent needs to convert an amount between two currencies" },
+  // The 402 text of these is written in src/payments.js (BAZAAR_DESCRIPTIONS),
+  // so a lead here takes no room from it.
+  "v1-videos": { lead: "Text to video (model-backed).", use: "an agent needs a short clip made from a written prompt" },
+  "image-animate": { lead: "Image to video (model-backed).", use: "an agent has a still picture and needs it in motion" },
+  "v1-images": { lead: "Text to image (model-backed).", use: "an agent needs a picture made from a written prompt" },
+  "v1-chat": { lead: "AI chat completions (model-backed).", use: "an agent needs a model's answer without holding a key" },
+  "wallet-balance": { lead: "Wallet balance for an EVM address.", use: "an agent needs the coins and ERC-20 tokens one address holds" },
+  "stablecoin-peg": { lead: "Stablecoin peg check.", use: "an agent needs to know whether a dollar coin is holding $1" },
   "edgar-filings": { lead: "SEC filings by ticker.", use: "an agent needs a company's latest 10-K, 10-Q, 8-K or other filings" },
 });
 

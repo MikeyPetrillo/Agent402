@@ -59,7 +59,8 @@ import { retryingLoad } from "./store-retry.js";
 import { registerMemoryStore, registerSqliteStore } from "./memory-stores.js";
 import { cleanSalePath, salePathGroup } from "./sale-path.js";
 import { cleanSaleSource } from "./sale-source.js";
-import { cleanBuyerOrigin, BUYER_ORIGIN_UNRECORDED } from "./buyer-origin.js";
+import { cleanBuyerOrigin, buyerOriginOn, BUYER_ORIGIN_UNRECORDED, CHECKER_ORIGIN } from "./buyer-origin.js";
+import { labelWallets, walletLabelRules } from "./wallet-labels.js";
 import { cleanBuyerCountry, cleanBuyerRegion } from "./buyer-location.js";
 import { ARRIVALS, arrivalOfSale } from "./funnel.js";
 import { enableWal } from "./sqlite-wal.js";
@@ -1648,6 +1649,30 @@ function* steadyExternalPayersSteps({ weeks = 2, minDays = 2, now = Date.now() }
   const byRoute = [...routes.values()].sort((x, y) => y.steadyPayers - x.steadyPayers || y.calls - x.calls || (x.slug < y.slug ? -1 : x.slug > y.slug ? 1 : 0));
   return { weeks: w, minDaysPerWeek: need, windowEnd: new Date(now).toISOString(), steadyPayers: steady, byRail: Object.fromEntries(Object.entries(byRail).sort(([a], [b]) => (a < b ? -1 : 1))), byRoute, payersSeen: seen.size };
 }
+// The slugs scripts/refresh-protected-tools.js lists, by the private setting's
+// `stable` rule (src/wallet-labels.js; unset: none). Operator only, names only.
+const qProtectedPage = db.prepare(`
+  SELECT DISTINCT payer, slug, CAST(ts / 86400000 AS INTEGER) AS day
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${PAYING_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?`);
+function* protectedSlugsSteps({ now = Date.now(), settings = walletLabelRules() } = {}) {
+  if (!settings.stable) return [];
+  const since = now - settings.stable.days * 86_400_000;
+  const days = new Map(); // payer|slug -> Set(day)
+  yield* windowPages(since, (a, b) => {
+    for (const r of qProtectedPage.all(a, b, since, now)) {
+      if (BURNERS.has(r.payer) || BURNERS.has(String(r.payer).toLowerCase())) continue;
+      const k = `${r.payer}|${r.slug}`;
+      const s = days.get(k);
+      if (s) s.add(r.day); else days.set(k, new Set([r.day]));
+    }
+  });
+  const slugs = new Set();
+  for (const [k, s] of days) if (s.size >= settings.stable.minDays) slugs.add(k.slice(k.indexOf("|") + 1));
+  return [...slugs].sort();
+}
+/** The slugs above, spread over event-loop turns. */
+export function protectedSlugsAsync(opts = {}) { return runStepsAsync(protectedSlugsSteps(opts)); }
+
 /** Outside wallets that paid on `minDays`+ distinct days in each of the last
  *  `weeks` weeks, in all and by rail (operator only), spread over turns. */
 export function steadyExternalPayersAsync(opts = {}) { return runStepsAsync(steadyExternalPayersSteps(opts)); }
@@ -3568,6 +3593,73 @@ export function scoreboardLedger(opts = {}) { return runSteps(scoreboardLedgerSt
 /** scoreboardLedger across event-loop turns (same answer). */
 export function scoreboardLedgerAsync(opts = {}) { return runStepsAsync(scoreboardLedgerSteps(opts)); }
 
+
+// ---------------------------------------------------------------------------
+// Wallets by week (operator only, counts only, computed on read): the paying
+// wallets of each UTC week (Monday), in all and per label (src/wallet-labels.js;
+// the rules are a private setting, none by default). Our own wallets are out by
+// the internal mark and by address. One paged pass over the weeks plus the
+// setting's lookback, and one index read per wallet for an earlier sale.
+export const WALLET_WEEKS_MAX = 12;
+const qBuyerDayPage = db.prepare(`
+  SELECT (ts / 86400000) AS d, payer, slug, COALESCE(network, rail) AS network, COUNT(*) AS n, MAX(CASE WHEN buyer_origin = '${CHECKER_ORIGIN}' THEN 1 ELSE 0 END) AS checker
+  ${WINDOW_PAGE} AND internal = 0 AND rail IN ${COUNTED_RAILS_SQL} AND payer IS NOT NULL AND ts <= ?
+  GROUP BY d, payer, slug, network`);
+function* walletsByWeekSteps({ weeks = 8, now = Date.now(), settings = walletLabelRules() } = {}) {
+  const n = Math.max(1, Math.min(WALLET_WEEKS_MAX, Math.floor(Number(weeks)) || 8));
+  const today = Math.floor(now / 86_400_000);
+  const monday = today - ((new Date(today * 86_400_000).getUTCDay() + 6) % 7);
+  const firstWeek = monday - 7 * (n - 1);
+  const since = Math.min(firstWeek, firstWeek + 7 - settings.lookbackDays) * 86_400_000;
+  const wallets = new Map(); // payer -> { firstDay, days: Map<day, { calls, tools, networks, checker }> }
+  yield* windowPages(since, (a, b) => {
+    for (const r of qBuyerDayPage.all(a, b, since, now)) {
+      const payer = String(r.payer);
+      if (BURNERS.has(payer) || BURNERS.has(payer.toLowerCase())) continue;
+      const d = Number(r.d);
+      let w = wallets.get(payer);
+      if (!w) wallets.set(payer, (w = { firstDay: d, days: new Map() }));
+      if (d < w.firstDay) w.firstDay = d;
+      let e = w.days.get(d);
+      if (!e) w.days.set(d, (e = { calls: 0, tools: new Set(), networks: new Set(), checker: false }));
+      e.calls += Number(r.n) || 0;
+      e.tools.add(r.slug); e.networks.add(canonRail(r.network));
+      if (Number(r.checker)) e.checker = true;
+    }
+  });
+  let i = 0;
+  for (const [payer, w] of wallets) {
+    if (qPaidBefore.get(payer, since)) w.firstDay = -Infinity;
+    if (++i % FUNNEL_RETURNING_STEP === 0) yield;
+  }
+  const rows = [];
+  for (let start = monday; start >= firstWeek; start -= 7) {
+    const end = Math.min(start + 6, today);
+    const labels = labelWallets(wallets, { endDay: end, settings });
+    const count = () => ({ wallets: 0, repeatWallets: 0 });
+    const row = {
+      week: dayKey(start), partial: start === monday, ...count(),
+      unlabeled: count(), checkers: count(),
+      labels: Object.fromEntries(settings.rules.map((r) => [r.label, count()])),
+    };
+    for (const [payer, w] of wallets) {
+      let paidDays = 0;
+      for (let d = start; d <= end; d++) if (w.days.has(d)) paidDays++;
+      if (!paidDays) continue;
+      let checker = false;
+      for (const [d, e] of w.days) if (e.checker && d <= end) { checker = true; break; }
+      const label = labels.get(payer);
+      for (const c of [row, checker ? row.checkers : label ? row.labels[label] : row.unlabeled]) { c.wallets++; if (paidDays >= 2) c.repeatWallets++; }
+    }
+    rows.push(row);
+    yield;
+  }
+  return { weeks: rows, checkersRecorded: buyerOriginOn(), notes: Object.fromEntries(settings.rules.map((r) => [r.label, r.note])) };
+}
+/** Wallets by week (see above), synchronously. */
+export function walletsByWeek(opts = {}) { return runSteps(walletsByWeekSteps(opts)); }
+/** walletsByWeek across event-loop turns (same answer). */
+export function walletsByWeekAsync(opts = {}) { return runStepsAsync(walletsByWeekSteps(opts)); }
 
 /**
  * Retention (src/ledger-retention.js): the sales older than `cutoffMs`, and

@@ -73,6 +73,10 @@ subrequests per invocation):
   login, then the workflow bot), page by page, at most four reads a run; every
   read past the first comes out of the write budget, and a list longer than
   four pages skips the alarms for that run rather than act on a partial view.
+- One read a run asks when `scheduled-checks.yml` last succeeded. That workflow
+  starts the scheduled checks GitHub drops; more than 12 hours without a
+  success opens `Scheduled check needs review: scheduled-runs-clock`. A read
+  that fails is logged and neither opens nor closes it.
 
 ## Deploy
 

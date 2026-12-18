@@ -5,7 +5,7 @@
 // Both take lat/lon or a place name (src/tools/weather-kit.js).
 import { markEndsAtCeiling } from "../run-ceiling.js";
 import { OPEN_METEO_ATTRIBUTION, openMeteoLicensed } from "../data-attribution.js";
-import { bad, openMeteoJson, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
+import { bad, openMeteoJson, checkLocation, resolveLocation, locationFields, tempUnitOf, LOCATION_PROPERTIES, cacheNote } from "./weather-kit.js";
 import { markResaleCleared } from "../resale-terms.js";
 
 export const PLAN_SOURCE = "computed from Open-Meteo forecast data, api.open-meteo.com (CC BY 4.0)";
@@ -183,6 +183,21 @@ function describeWindow(h, w) {
     maxWind: stat("wind_speed_10m", Math.max), maxGusts: stat("wind_gusts_10m", Math.max),
   };
 }
+/** The input checks of weather-thresholds, run before payment and before any source is read. */
+function readWeatherThresholdsInput(i) {
+  const rules = rulesOf(i.rules);
+  const hours = intOf(i.hours, "hours", 72, 1, 168);
+  const tempUnit = tempUnitOf(i.units);
+  return { rules, hours, tempUnit };
+}
+/** The input checks of weather-window, run before payment and before any source is read. */
+function readWeatherWindowInput(i) {
+  const days = intOf(i.days, "days", 7, 1, 16);
+  const minHours = intOf(i.minHours, "minHours", 3, 1, 24);
+  const limits = limitsOf(i);
+  const tempUnit = tempUnitOf(i.units);
+  return { days, minHours, limits, tempUnit };
+}
 
 export const WEATHER_PLAN_TOOLS = [
   {
@@ -228,11 +243,9 @@ export const WEATHER_PLAN_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWeatherWindowInput(i); },
     handler: async (i) => {
-      const days = intOf(i.days, "days", 7, 1, 16);
-      const minHours = intOf(i.minHours, "minHours", 3, 1, 24);
-      const limits = limitsOf(i);
-      const tempUnit = tempUnitOf(i.units);
+      const { days, minHours, limits, tempUnit } = readWeatherWindowInput(i);
       const loc = await resolveLocation(i);
       const { hourly, timezone, utcOffsetSeconds } = await hourlyForecast(loc, WINDOW_VARS, tempUnit, { forecast_days: days });
       // The forecast starts at local midnight; hours already past are not searched.
@@ -306,10 +319,9 @@ export const WEATHER_PLAN_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { checkLocation(i); readWeatherThresholdsInput(i); },
     handler: async (i) => {
-      const rules = rulesOf(i.rules);
-      const hours = intOf(i.hours, "hours", 72, 1, 168);
-      const tempUnit = tempUnitOf(i.units);
+      const { rules, hours, tempUnit } = readWeatherThresholdsInput(i);
       const loc = await resolveLocation(i);
       const vars = [...new Set(rules.map((r) => RULE_VARIABLES[r.variable].field))];
       const { hourly, timezone } = await hourlyForecast(loc, vars, tempUnit, { forecast_hours: hours });

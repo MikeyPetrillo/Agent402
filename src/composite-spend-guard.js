@@ -184,7 +184,7 @@ export const EXPENSIVE_COMPOSITE_SLUGS = new Set([
   // settlement, so an unsettled repeat is free to the caller and real to us.
   // Being in this set also marks them longRunning (EVM exact only) - a 40-240 s
   // run outlives an SVM blockhash, the AVM default window and a Tempo credential.
-  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip",
+  "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-images-edit-pro", "v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "v1-videos-clip-lite",
 ]);
 
 /** Slugs that are long-running for a reason OTHER than composite spend.
@@ -202,7 +202,7 @@ export const EXPENSIVE_COMPOSITE_SLUGS = new Set([
  *  `transcribe-long` (2026-11-18, listed only with TRANSCRIBE_LONG=on) runs
  *  up to 230 s on a thirty-minute file. `site-crawl-large` (2026-12-05) crawls
  *  for up to 150 s before it answers. */
-export const LONG_RUNNING_SLUGS = new Set(["v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "seller-payability", "image-gen-premium", "decide-execute", "flight-search", "flight-status", "transcribe-long", "site-crawl-large"]);
+export const LONG_RUNNING_SLUGS = new Set(["v1-videos", "image-animate", "v1-videos-clip", "image-animate-clip", "v1-videos-clip-lite", "seller-payability", "image-gen-premium", "decide-execute", "flight-search", "flight-status", "transcribe-long", "site-crawl-large"]);
 
 /** True when a route runs long enough that only EVM `exact` can settle it.
  *

@@ -167,6 +167,7 @@ const WRAPPERS = {
   "src/tools/gov-kit.js": 1,         // geo-lookup's census credit: withCredit, keeps
   "src/tools/provenance.js": 1, "src/tools/solana-intel-kit.js": 1, "src/tools/x-data-kit.js": 1, "src/tools/crawl-kit.js": 1, // markUntrusted, keeps
   "src/tools/coingecko-rate.js": 1,  // cgScoped: returns the inner answer
+  "src/next-call.js": 1,             // namesNextCall: answers through withNextCall, keeps (above)
   "src/upstream-deadline.js": 1,     // underBudget: returns the inner answer
   "src/server.js": 9,                // the media and browser worker binders (return the inner answer), house style, next call (keep, above), caller-input errors and cap count (return the inner answer), read time on the catalog and on the bespoke route handlers (keep, above), answer contract (returns the inner answer, above)
   "src/tools/html-kit.js": 1,        // the HTML worker binder: a worker's answer, no charge figures
@@ -228,7 +229,7 @@ const COMPOSERS = {
   "src/tools/weather-report-kit.js": { n: 1, dataLegs: ["src/tools/weather-energy-kit.js", "src/tools/weather-hazard-kit.js"] },
   "src/tools/token-brief-kit.js": { n: 1, dataLegs: ["src/tools/solana-intel-kit.js"] },
   "src/tools/token-risk-kit.js": { n: 1, dataLegs: ["src/tools/contract-kit.js"] },
-  "src/tools/signal-feed-kit.js": { n: 1, dataLegs: ["src/tools/derivatives-kit.js"] }, // perp-signal: the five perpetuals legs
+  "src/tools/signal-feed-kit.js": { n: 1, dataLegs: ["src/tools/derivatives-kit.js", "src/tools/crypto-screens-kit.js"] }, // perp-signal: the five perpetuals legs (the screens kit is read only to name the next call)
   "src/tools/decide-kit.js": { n: 2, ownsCharge: /return setActualCharge\(answer, chargedUsd, req\)/ },   // settles the run's own spend
   "src/tools/route-execute.js": { n: 1, ownsCharge: /delete result\.__meterUpstreamUsd/ },                 // resale price over the underlying list price
   "src/tools/redact-chat-kit.js": { n: 2, fixedSum: "/api/redact plus the v1-chat tier" },

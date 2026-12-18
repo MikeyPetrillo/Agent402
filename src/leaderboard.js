@@ -25,6 +25,7 @@
 // twice a day; the endpoint reads from cache so each request is sub-millisecond.
 
 import { isRetiredNetwork } from "./rails.js";
+import { readJsonCapped, RPC_SCAN_MAX_BYTES } from "./capped-body.js";
 import { existsSync } from "node:fs";
 import { createDocumentCache } from "./json-document.js";
 import { trackStoreReady, leased } from "./state-db.js";
@@ -954,9 +955,7 @@ async function fetchJson(url, { timeoutMs = 30000, maxBytes = 64 * 1024 * 1024 }
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const text = await r.text();
-  if (text.length > maxBytes) throw new Error(`response too large: ${text.length} bytes`);
-  return JSON.parse(text);
+  return readJsonCapped(r, maxBytes, { background: true });
 }
 
 // Fetch every page of the Bazaar discovery endpoint. The pagination loop lives
@@ -979,9 +978,8 @@ export async function rpcCall(rpcs, method, params, { passes = 2, onHost = null 
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
           signal: AbortSignal.timeout(25000),
         });
-        const text = await r.text();
         let j;
-        try { j = JSON.parse(text); }
+        try { j = await readJsonCapped(r, RPC_SCAN_MAX_BYTES, { background: true }); }
         // Name the RPC by HOST only, never the URL: the Alchemy entry above
         // carries ALCHEMY_API_KEY in its path, and this message flows into
         // cached.lastError -> getLeaderboardSnapshot() -> the PUBLIC
@@ -989,7 +987,10 @@ export async function rpcCall(rpcs, method, params, { passes = 2, onHost = null 
         // revenue-live.js's laneName() and b20-kit/x402-kit's redactSecrets()
         // already apply — this file was the instance the fix never reached
         // (leak audit 2026-08-18).
-        catch { lastErr = new Error(`${rpcHost(url)}: non-JSON (${r.status})`); continue; }
+        catch (e) {
+          if (!(e instanceof SyntaxError)) throw e;
+          lastErr = new Error(`${rpcHost(url)}: non-JSON (${r.status})`); continue;
+        }
         if (j.result !== undefined) { if (onHost) onHost(rpcHost(url)); return j.result; }
         lastErr = new Error(`${rpcHost(url)}: ${redactSecrets(JSON.stringify(j.error ?? j)).slice(0, 160)}`);
       } catch (e) {

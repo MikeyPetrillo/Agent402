@@ -6,7 +6,7 @@
 // the first place proves nothing either.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import "./lib/file-mode.js"; // file backends: never the caller's database or Redis
-import { readFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -52,28 +52,37 @@ process.env.SIGNING_HALTED = "";
 try { assertSigningAllowed("x"); ok(true, "permitted state does not throw"); }
 catch { ok(false, "permitted state does not throw"); }
 
-// EVERY signing path consults it, pinned from source: a new signing path added
-// without the check fails here rather than shipping unguarded.
-const MUST_GUARD = [
-  "src/x402-buyer.js", "src/solana-buyer.js", "src/tempo-buyer.js",
-  "src/tools/attest-kit.js", "src/mpp-subscriptions.js",
-];
-for (const f of MUST_GUARD) {
-  const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-  ok(/assertSigningAllowed\(/.test(src), `${f} consults the halt`);
-}
-// Each signing ENTRY POINT consults it in its own body, not merely somewhere
-// in its file: one guarded path must not stand in for an unguarded sibling.
-const ENTRY_POINTS = {
-  "src/x402-buyer.js": ["payX402"],
-  "src/tempo-buyer.js": ["payTempo"],
-  "src/solana-buyer.js": ["createSvmPaymentPayload"],
-  "src/tools/attest-kit.js": ["ensureSchema", "attest"],
-  "src/mpp-subscriptions.js": ["defaultActivate", "activateFromCredential", "defaultChargePeriod"],
+// EVERY signing path is on one list (scripts/lib/signing-paths.js) and reads the
+// halt in its own body: a key loaded or a signature made anywhere else in the
+// served code, or once more in a listed file, fails here rather than shipping
+// unguarded. Sample code a page prints is text, not a call (codeOnly).
+const { SIGNING_PATHS, SIGNING_CALL_RE } = await import("./lib/signing-paths.js");
+const { codeOnly } = await import("./lib/wall-clock-timing.js");
+const ROOT = new URL("../", import.meta.url);
+const callsIn = (code) => { const n = {}; for (const m of codeOnly(code).matchAll(SIGNING_CALL_RE)) if (!m[1]) n[m[2]] = (n[m[2]] || 0) + 1; return n; };
+const served = [];
+const walk = (d) => {
+  for (const e of readdirSync(new URL(d, ROOT), { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+    if (e.isDirectory()) walk(`${d}${e.name}/`);
+    else if (/\.(?:m?js|cjs)$/.test(e.name) && !/^test/.test(e.name)) served.push(`${d}${e.name}`);
+  }
 };
+for (const d of ["src/", "facilitator/", "services/", "worker/", "workers/"]) walk(d);
+const sorted = (o) => JSON.stringify(Object.entries(o || {}).sort());
+const offList = [];
+for (const f of served) {
+  const found = callsIn(readFileSync(new URL(f, ROOT), "utf8"));
+  if (sorted(found) !== sorted(SIGNING_PATHS[f]?.calls)) offList.push(`${f} ${sorted(found)}`);
+}
+ok(served.length > 400 && offList.length === 0, `every key loaded and signature made in ${served.length} served files is on the list${offList.length ? `; add its check, then its row in scripts/lib/signing-paths.js: ${offList.join(" | ")}` : ""}`);
+ok(Object.keys(SIGNING_PATHS).every((f) => served.includes(f)), "and the list names no file that is gone");
+ok(sorted(callsIn("import { privateKeyToAccount } from 'viem/accounts';\nconst a = privateKeyToAccount(k); await a.signTransaction(t);")) === sorted({ privateKeyToAccount: 1, signTransaction: 1 })
+  && sorted(callsIn("const page = `const a = privateKeyToAccount(process.env.KEY)`; // a.signMessage(x)")) === "[]", "control: the reader finds a new signer, and not sample code or a comment");
+const READS_HALT = /\b(?:assertSigningAllowed|signingHalted)\(/;
 /** The body of the first function or method named `name`: braces matched from its opening brace. */
 function bodyOf(src, name) {
-  const m = new RegExp(`(?:function\\s+${name}|\\b${name})\\s*\\(`).exec(src);
+  const m = new RegExp(`(?:function\\s+${name}|(?<![\\w$.])${name})\\s*\\(`).exec(src);
   if (!m) return null;
   // The parameter list may hold default objects: skip to the brace after its closing parenthesis.
   let i = m.index + m[0].length, depth = 1;
@@ -87,12 +96,63 @@ function bodyOf(src, name) {
   }
   return null;
 }
-for (const [f, names] of Object.entries(ENTRY_POINTS)) {
-  const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
-  for (const n of names) {
+for (const [f, row] of Object.entries(SIGNING_PATHS)) {
+  const src = readFileSync(new URL(f, ROOT), "utf8");
+  ok(Boolean(row.none) !== Array.isArray(row.guards), `${f} either reads the halt or says why it need not`);
+  for (const n of row.guards || []) {
     const body = bodyOf(src, n);
-    ok(body && /assertSigningAllowed\(/.test(body), `${f} ${n}() consults the halt in its own body`);
+    ok(body && READS_HALT.test(body), `${f} ${n}() consults the halt in its own body`);
   }
+}
+// The Stellar facilitator's stop is in its two routes.
+{
+  const src = readFileSync(new URL("facilitator/index.js", ROOT), "utf8");
+  for (const r of ["/verify", "/settle"]) {
+    const at = src.indexOf(`app.post("${r}"`);
+    const route = src.slice(at, src.indexOf("\napp.", at + 10));
+    ok(at > 0 && READS_HALT.test(route) && route.indexOf("signingHalted(") < route.indexOf("withTimeout(") , `facilitator ${r} reads the halt before it asks the signer`);
+  }
+  // Each service holds its own copy of the rule (they install alone): same answers.
+  const copies = [(await import("../facilitator/access-policy.js")).signingHalted, (await import("../services/lightning-wallet/app.js")).signingHalted];
+  for (const v of ["", "off", "0", "false", "no", " OFF ", "1", "true", "disabled"]) ok(copies.every((h) => h({ SIGNING_HALTED: v }) === halted(v)), `both services read SIGNING_HALTED=${JSON.stringify(v)} as this server does`);
+  delete process.env.SIGNING_HALTED;
+}
+
+// Driven: what each of the payers this stop did not reach before does now.
+{
+  const KEY = `0x${"11".repeat(32)}`;
+  const relayer = (await import("../src/robinhood-relayer.js")).createOwnRelayerClient({ key: KEY, network: "eip155:4663", asset: `0x${"aa".repeat(20)}`, payTo: `0x${"bb".repeat(20)}`, rpcUrl: "http://127.0.0.1:9", screen: () => "clear", log: () => {} });
+  const ink = (await import("../src/robinhood-relayer.js")).createOwnRelayerClient({ key: KEY, network: "eip155:57073", asset: `0x${"aa".repeat(20)}`, payTo: `0x${"bb".repeat(20)}`, rpcUrl: "http://127.0.0.1:9", screen: () => "clear", log: () => {} });
+  process.env.SIGNING_HALTED = "1";
+  for (const [n, r] of [["Robinhood Chain", relayer], ["Ink", ink]]) {
+    const v = await r.verify({}, {}), s = await r.settle({}, {});
+    ok(v.isValid === false && v.invalidReason === "own_relayer_halted" && s.success === false && s.errorReason === "own_relayer_halted" && s.nothingSent === true && s.transaction === "", `halted: the ${n} relayer refuses before the run and at settle, saying nothing was sent`);
+  }
+  let asked = 0;
+  const settler = (await import("../src/referral-settle.js")).createReferralSettler({ facilitatorUrl: "https://fac.example", signerKey: KEY, signVerify: false, fetchImpl: async () => { asked++; return Response.json({ isValid: true, success: true, transaction: `0x${"cd".repeat(32)}` }); } });
+  const rv = await settler.verify({}, {}), rs = await settler.settle({}, {});
+  ok(asked === 0 && [rv, rs].every((r) => r.ok === false && r.side === "ours" && r.reason === "signing_halted" && r.ownFault === false && r.inDoubt === false && r.retryable === true), "halted: no referral request is signed or sent, and it reads as our own pause, not the buyer's fault");
+  const remote = (await import("../src/lightning-wallet-remote.js")).createRemoteLightningWallet({ url: "http://127.0.0.1:9", secret: "s".repeat(40), network: "regtest", fetchImpl: async () => { asked++; throw new Error("asked"); } });
+  ok((await remote.send.payInvoice({ invoice: "lnbcrt1" })).status === "failed" && asked === 0, "halted: the wallet service is not asked to pay, and the answer is the one that says nothing was sent");
+  let claimed = 0;
+  const { sendLightningRefund } = await import("../src/lightning-refunds.js");
+  const { encodeBolt11 } = await import("../src/bolt11.js");
+  const inv = { paymentHash: "ab".repeat(32), sats: 30, refundInvoice: encodeBolt11({ network: "regtest", amountMsat: 30_000n, paymentHash: "cd".repeat(32), description: "r", expirySeconds: 172_800, privateKey: Buffer.alloc(32, 7) }) };
+  const send = () => sendLightningRefund({ id: 1 }, { store: { get: async () => inv }, wallet: { payInvoice: async () => ({ status: "paid", id: "x" }) }, listRefunds: () => [{ id: 1, network: "lightning", evidence: inv.paymentHash }], claimRefundForSend: async () => { claimed++; return true; }, markRefundPaid: async () => true, releaseStuckSend: async () => true });
+  const held = await send();
+  ok(held.status === 503 && held.body.nothingSent === true && claimed === 0, `halted: a Lightning refund is not claimed or sent (${held.status})`);
+  // Controls: the same calls with the stop off.
+  process.env.SIGNING_HALTED = "off";
+  ok((await relayer.settle({}, {})).errorReason === "own_relayer_refused" && (await settler.verify({}, {})).ok === true && asked === 1 && (await send()).status === 200 && claimed === 1, "control: with the stop off each of them acts as before");
+  delete process.env.SIGNING_HALTED;
+  // Our own Stellar facilitator is not asked; an outside one still is.
+  const { isOwnStellarFacilitator } = await import("../src/payments.js");
+  ok(isOwnStellarFacilitator("https://fac.own.example/x402") && !isOwnStellarFacilitator("https://channels.openzeppelin.com/x402"), "a Stellar facilitator at any address but the public one is ours");
+  const pay = readFileSync(new URL("src/payments.js", ROOT), "utf8");
+  ok(/const stellarHalted = \(\) => signingHalted\(\) && isOwnStellarFacilitator\(stellarFacilitatorUrl\);/.test(pay) && /async verify\(paymentPayload, paymentRequirements\) \{\s*if \(!stellarHalted\(\)\) return super\.verify/.test(pay) && /primary: async \(\) => \(stellarHalted\(\)/.test(pay), "and the Stellar client reads the halt at verify and at settle");
+  const ops = readFileSync(new URL("src/server/operator-index.js", ROOT), "utf8");
+  const route = ops.slice(ops.indexOf('app.post("/__operator/refunds/update"'), ops.indexOf('app.get("/__operator/refunds/dormant.json"'));
+  ok(/if \(action === "claim" && signingHalted\(\)\) return res\.status\(503\)/.test(route) && route.indexOf("signingHalted()") < route.indexOf("await refundRowUpdate("), "a repayment is not claimed while halted, so the refund run signs none");
 }
 
 // ── H-03: the ceiling survives a restart ────────────────────────────────────

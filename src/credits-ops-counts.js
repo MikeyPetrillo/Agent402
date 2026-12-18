@@ -1,7 +1,8 @@
 // How credits are used, in counts per UTC day, for the operator view only:
 // checkouts started and completed (src/credits.js createCheckout and the
 // key's first load), connector sign-ins granted and revoked (src/mcp-oauth.js)
-// and calls refused at a connection's daily cap (the credits gate).
+// and calls refused at a connection's daily cap (the credits gate), and which
+// of the "What do you want to get done?" buttons was pressed (src/credits-start.js).
 //
 // Counts only: never a key, a key id, an email, a client, an amount or an
 // address. Stored as one state document (src/json-document.js): the state
@@ -19,8 +20,10 @@ export const CREDITS_OPS_DOC = "credits-ops-counts";
 export const CREDITS_OPS_KEEP_DAYS = 400;
 const FLUSH_MS = 60_000;
 /** The events counted, by the name each is served under. */
-export const CREDITS_OPS_EVENTS = Object.freeze(["checkoutsStarted", "checkoutsCompleted", "signInsGranted", "signInsRevoked", "dailyCapRefusals", "starterGranted", "starterCalls"]);
+export const CREDITS_OPS_EVENTS = Object.freeze(["checkoutsStarted", "checkoutsCompleted", "signInsGranted", "signInsRevoked", "dailyCapRefusals", "starterGranted", "starterCalls", "pressedSpeech", "pressedPdfs", "pressedWeather", "pressedPages", "pressedImages", "pressedResearch"]);
 const KNOWN = new Set(CREDITS_OPS_EVENTS);
+/** The event a start choice is counted under. */
+export const pressedEvent = (id) => `pressed${String(id).charAt(0).toUpperCase()}${String(id).slice(1)}`;
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);

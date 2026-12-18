@@ -22,6 +22,7 @@
 //
 //   node scripts/test-blocked-route-logged.js
 import "./lib/offline-stores.js";
+import { readFileSync } from "node:fs";
 import { bootServer } from "./lib/boot-server.js";
 import { waitUntil } from "./lib/wait-until.js";
 
@@ -192,6 +193,9 @@ try {
   for (let i = 0; i < LINES_PER_CLASS_PER_MINUTE + 7; i++) noteEgressRefusal("link-local", "fetch", { now: t0 + i, log });
   ok(out.length === LINES_PER_CLASS_PER_MINUTE, `at most ${LINES_PER_CLASS_PER_MINUTE} lines per class in a minute (${out.length})`);
   ok(egressRefusalCounts()["link-local"] - before === LINES_PER_CLASS_PER_MINUTE + 7, "every refusal is counted, logged or not");
+  const ops = readFileSync(new URL("../src/server/operator-ops.js", import.meta.url), "utf8");
+  const route = ops.slice(ops.indexOf('app.get("/__operator/egress.json"'), ops.indexOf('app.get("/__operator/egress.json"') + 700);
+  ok(/operatorAuthed\(req\)/.test(route) && /refusals: egressRefusalCounts\(\)/.test(route), "the operator reads the counts on /__operator/egress.json");
   noteEgressRefusal("link-local", "fetch", { now: t0 + 60_001, log });
   ok(out.at(-1) === `${EGRESS_REFUSAL_TAG} class=link-local via=fetch suppressedLastWindow=7`, `the next window's first line says how many were not written (${out.at(-1)})`);
   noteEgressRefusal("link-local", "fetch", { now: t0 + 60_002, log });

@@ -44,7 +44,7 @@ export function trustSubprocessors() {
     { category: "Web search and data", name: "Brave Search API, the X API", providers: ["Brave Search API", "X API"], gets: "The query, URL, handle or post id a search tool is given" },
     // Not a tool of its own: the search behind report products and /v1 web searches (the web plugin's engine).
     { category: "Report and model web search", name: "Exa, through OpenRouter", providers: ["Exa", "OpenRouter"], gets: "The search queries a report product or a /v1 call that searches the web makes" },
-    { category: "Tool routing", name: "TypeSafe", providers: ["TypeSafe"], gets: "The task text given to route and decide" },
+    { category: "Tool routing", name: "TypeSafe", providers: ["TypeSafe"], gets: "The task text given to route and decide, what you send to judge, /v1/decisions and loop-gate, and demand board text" },
     { category: "Payment verification", name: "Coinbase CDP and per-chain facilitators, Tempo's relay", providers: ["Coinbase CDP", "Tempo's relay"], gets: "The signed payment, to verify and settle it" },
     { category: "Sanctions screening", name: "Tempo's transfer data feed", providers: ["Tempo's transfer data feed"], gets: "A paying wallet address, to read its recent inbound transfers" },
     { category: "Site analytics", name: "Google Analytics (advertising features off), PostHog", providers: ["Google Analytics", "PostHog"], gets: "Page visits and browser details, relayed to PostHog by our server without your IP address. PostHog also receives the server's service events: tool name, HTTP status, price, settlement chain, a keyed hash of the paying wallet (never the address), the first word of the caller's User-Agent, a keyed hash of one declared input field and our error message" },

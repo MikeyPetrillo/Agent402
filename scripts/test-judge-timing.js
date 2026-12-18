@@ -48,7 +48,7 @@ T.noteJudgeBackend("nonsense", 5, "ok", 1); T.noteJudgeBackend("jev", -1, "ok", 
 const json = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const JUDGE_IN = { state: "The export button crashes the settings page.", questions: { team: { type: "choice", instructions: "Which team?", criteria: { frontend: "UI", backend: "APIs" } } } };
-const JEV_OK = { model: "jev-1.14.0", answers: { team: { type: "choice", choice: "frontend", confidence: 1, probabilities: { frontend: 1, backend: 0 } } }, usage: { input_tokens: 10, output_tokens: 1 } };
+const JEV_OK = { model: "jev-1.16.0", answers: { team: { type: "choice", choice: "frontend", confidence: 1, probabilities: { frontend: 1, backend: 0 } } }, usage: { input_tokens: 10, output_tokens: 1 } };
 const LUNA_OK = { answers: [{ type: "choice", name: "q0", choice: "frontend", probabilities: [{ value: "frontend", probability: 0.98 }, { value: "backend", probability: 0.02 }], confidence: 0.97 }], usage: { input_tokens: 10, output_tokens: 0 } };
 const stub = (routes) => async (url) => { const r = routes[new URL(url).host]; return typeof r === "function" ? r() : r; };
 const quiet = console.warn; console.warn = () => {};

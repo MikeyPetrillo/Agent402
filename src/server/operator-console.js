@@ -22,6 +22,7 @@ import { operatorLoginPage, operatorPage } from "../operator.js";
 import { operatorWishesPage } from "../operator-wishes.js";
 import { redactSecrets } from "../tools/redact.js";
 import { noteOperatorAccess } from "../operator-access-record.js";
+import { noteOperatorCredentialUse } from "../operator-sign-in-watch.js";
 import { rerankEnabled, rerankMisses } from "../discovery-rerank.js";
 import { unattributedMerchants } from "../settlement-proof.js";
 import { x402EconomySnapshot } from "../x402-economy.js";
@@ -79,6 +80,7 @@ app.post("/__operator/login", async (req, res) => {
   if (passkeysRequired()) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login", opened?.label || null); return res.status(403).json({ ok: false, error: "sign in with a passkey", passkey: true }); }
   if (!opened) { operatorLoginLimiter.check(ip); noteOperatorAuthFailure(req, "fail-login"); return res.status(401).json({ ok: false, error: "invalid token" }); }
   noteOperatorAccess("sign-in", { ip, actor: opened.label });
+  noteOperatorCredentialUse(req, { credential: opened.label, person: true, signIn: true, ip });
   // A correct root token supersedes whatever failures this IP has accumulated.
   // Without this the operator can lock themselves out with no way back: an
   // EXPIRED session cookie is indistinguishable from a guessed one, so a browser

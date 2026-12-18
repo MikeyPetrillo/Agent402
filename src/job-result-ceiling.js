@@ -40,8 +40,11 @@
 // per record; at the measured 4x peak that is 1024 * 4 / 3 = 1365 MB. The
 // replay store's large reads and writes add at most IDEM_LARGE_MEMORY_MAX_MB
 // (96 MB, src/idempotency-large.js) at three copies (the file's text, the
-// parsed answer, the response string): 288 MB. 3441 + 1365 + 288 = 5094 MB,
-// under 6144. Before (one copy reserved, a 256 MB replay bound): 3441 +
+// parsed answer, the response string): 288 MB. Reads of finished results hold
+// at most the read budget's hard bound (512 MB and half as much again, 768 MB:
+// src/job-read-budget.js) at one copy each, plus the text of the one record
+// being parsed (a parse is one turn; the largest record is 88 MB).
+// 3441 + 1365 + 288 + 768 + 88 = 5950 MB, under 6144. Before (one copy reserved, a 256 MB replay bound): 3441 +
 // 4 * 1024 + 3 * 256 = 8305 MB, past it (scripts/test-job-result-ceiling.js).
 
 import { IMAGE_UPSCALE_MAX_SIDE } from "./tools/image-output-options.js";
@@ -64,10 +67,18 @@ export const ANSWER_FIELDS_BYTES = 64 * 1024;
 /** What a stored record adds around the answer (status, kept headers, receipt). */
 export const JOB_RECORD_ENVELOPE_BYTES = 256 * 1024;
 
+/** The pictures of one `linkedin-article` answer (its cover in four sizes and
+ *  one in-article size) and the most one is (LINKEDIN_SIZES and
+ *  LINKEDIN_LIMITS.imageMaxBytes in src/tools/linkedin-article-kit.js: a
+ *  picture past it is written again at a lower quality, which even pure noise
+ *  at the largest size keeps under it). */
+export const JOB_ARTICLE_IMAGES = 5;
+export const JOB_ARTICLE_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+
 /** Base64 length of n bytes. */
 export const base64Bytes = (n) => 4 * Math.ceil(Number(n) / 3);
 
-const VIDEO_SLUGS = Object.freeze(["v1-videos", "v1-videos-clip", "image-animate", "image-animate-clip"]);
+const VIDEO_SLUGS = Object.freeze(["v1-videos", "v1-videos-clip", "v1-videos-clip-lite", "image-animate", "image-animate-clip"]);
 // Image tiers that take `upscale` (src/tools/image-output-options.js), and one
 // that draws at its model's size only (image-gen-premium: 1536 px at most).
 // (The two edit tiers run as connector tasks only: src/mcp-http.js.)
@@ -76,11 +87,13 @@ const IMAGE_SLUGS = Object.freeze([...UPSCALING_IMAGE_SLUGS, "image-gen-premium"
 const answerOf = (mediaBytes) => base64Bytes(mediaBytes) + ANSWER_FIELDS_BYTES;
 
 /** The worst-case JSON answer, in bytes, of each job route that answers
- *  media inline: one clip or one image, base64, plus the answer's fields. */
+ *  media inline: one clip or one image, base64 (an article's five), plus the answer's fields. */
 export const JOB_ANSWER_MAX_BYTES = Object.freeze({
   ...Object.fromEntries(VIDEO_SLUGS.map((s) => [s, answerOf(VIDEO_CLIP_MAX_BYTES)])),
   ...Object.fromEntries(UPSCALING_IMAGE_SLUGS.map((s) => [s, answerOf(JOB_UPSCALED_IMAGE_MAX_BYTES)])),
   "image-gen-premium": answerOf(JOB_IMAGE_MAX_BYTES),
+  // The article's own text and sources: a megabyte beside its pictures.
+  "linkedin-article": JOB_ARTICLE_IMAGES * base64Bytes(JOB_ARTICLE_IMAGE_MAX_BYTES) + 1024 * 1024,
 });
 
 /** What a record for this slug may hold: the default, or the route's

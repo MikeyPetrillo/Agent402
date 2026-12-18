@@ -17,7 +17,8 @@
 #              or by tool name (pdf.markdown); an empty one buys nothing.
 #              The retired listings (web.search, web.news, web.answer; a
 #              flagship change) name no listing and refuse the list.
-#   schedule   twice a day, only while the repo variable
+#   schedule   twice a day (or the `scheduled` input, set by
+#              scheduled-checks.yml when GitHub did not start it), only while the repo variable
 #              BAZAAR_MCP_KEEPALIVE is "on"; the list is the plan's
 #              (scripts/keepalive-plan.js mcp: every MCP tool listing live in
 #              the catalog, exempt kinds left out).
@@ -26,6 +27,7 @@
 # pending place of a keep-alive pass. Only a run on main buys.
 # The logs carry tool names and counts, never a total or a cap.
 name: Bazaar MCP tool listings
+run-name: "Bazaar MCP tool listings (${{ (github.event_name == 'schedule' || inputs.scheduled) && 'full pass' || 'by hand' }})"
 
 on:
   schedule:
@@ -46,6 +48,10 @@ on:
       max_spend_usd:
         description: "Hard cap for the whole pass (USD). The pass refuses to start above it."
         default: "1"
+      scheduled:
+        description: "Run as the schedule does. scheduled-checks.yml sets it when GitHub did not start the scheduled run."
+        type: boolean
+        default: false
 
 # Only the job that files the issue holds issues: write; the jobs that
 # install packages and run their code hold no GitHub token.
@@ -70,7 +76,7 @@ jobs:
         env:
           TARGET_URL: https://agent402.tools
           MAX_SPEND_USD: ${{ inputs.max_spend_usd || '1' }}
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ inputs.scheduled && 'schedule' || github.event_name }}
           ASKED: ${{ inputs.slugs }}
           ENABLED: ${{ vars.BAZAAR_MCP_KEEPALIVE }}
         run: |

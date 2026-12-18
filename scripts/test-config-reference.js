@@ -170,6 +170,8 @@ ok(defaultOf("PLANTED_A", ["process.env.PLANTED_A || \"x\""]) === "x" && default
     CREDITS_DAILY_MAX_USD: async () => unset(["CREDITS_DAILY_MAX_USD"], async () => String((await import("../src/credits-sales.js")).creditsDailyMaxCents() / 100)),
     FUNNEL_FOUND_CAP: async () => unset(["FUNNEL_FOUND_CAP"], async () => String((await import("../src/funnel-sources.js?cap")).FOUND_CAP)),
     FUNNEL_FOUND_WINDOW_MS: async () => unset(["FUNNEL_FOUND_WINDOW_MS"], async () => String((await import("../src/funnel-sources.js?window")).FOUND_WINDOW_MS)),
+    // Seller ads at once with the variable unset.
+    SELLER_ADS_MAX: async () => unset(["SELLER_ADS_MAX"], async () => String((await import("../src/sponsored-switch.js")).sellerAdsMax())),
     // The sponsored first call's per-address count with the variable unset.
     SPONSORED_ADDRESS_DAILY_MAX: async () => unset(["SPONSORED_ADDRESS_DAILY_MAX"], async () => String((await import("../src/sponsored-listing.js")).addressDailyMax())),
     // The EVM validity floor's mode on a paid server with the variable unset.

@@ -16,6 +16,7 @@
 // is served by transfer-authorization only). Marked wallet-only so they
 // stay OFF the free hosted connector - the payments surface is the paid
 // HTTP/npm path.
+import { assertBeforeCeiling, capByCeiling, ceilingCutError, ceilingPassed } from "../run-ceiling.js";
 import { randomBytes } from "node:crypto";
 
 // FR4-08: read a response body with a hard byte cap. `AbortSignal.timeout`
@@ -40,7 +41,7 @@ async function boundedText(res, maxBytes = X402_MAX_BODY_BYTES) {
   }
   return Buffer.concat(chunks).toString("utf8");
 }
-import { assertPublicUrl, ssrfDispatcher } from "./fetch-guard.js";
+import { assertPublicUrl, ssrfDispatcher, httpUrlOf } from "./fetch-guard.js";
 import { FETCH_UA } from "../user-agents.js";
 import { noteHostRequest } from "../seller-load.js"; // the request log /crawler describes
 import { redactSecrets } from "./redact.js";
@@ -52,7 +53,10 @@ import { normalize as normalizeEns } from "viem/ens";
 import { notChargedHere } from "../not-charged.js";
 import { markSourceOutage, isSourceFailureStatus } from "../source-outage.js";
 import { X402_READ_HOSTS } from "./rpc-read-hosts.js";
-import { serveSellerRow, sellerRowMarker } from "../listing-text.js";
+import { serveSellerRow, sellerRowMarker, cleanListingText, identifierInstructs, identifierPathDirects, identifierWords, SERVED_LEAVES_MAX, SERVED_CHARS_MAX } from "../listing-text.js";
+import { pushAll } from "../spread-safe.js";
+import { PAYEE_MASK, maskPayees, descriptiveSentences, looksLikeListingInjection, readsAsRoutingDirective } from "../listing-screen.js";
+import { relaysStrangersText } from "./provenance.js";
 
 // ENS (Ethereum mainnet) forward resolution goes through ENS's universal
 // resolver, the path current clients use: a name whose records moved off the
@@ -67,6 +71,16 @@ const isZeroAddr = (a) => /^0x0*$/.test(a);
 
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
+}
+
+/** The amount a transfer authorization names, in USDC and in its base units.
+ *  Past what a number holds to the last base unit it is refused, never rounded. */
+function transferAmountOf(i) {
+  const amount = Number(i?.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw bad('"amount" must be a positive number (USDC)');
+  const units = Math.round(amount * 10 ** USDC_DECIMALS);
+  if (!Number.isSafeInteger(units)) throw bad(`"amount" must be at most ${Math.floor(Number.MAX_SAFE_INTEGER / 10 ** USDC_DECIMALS)} USDC`);
+  return { amount, value: BigInt(units).toString() };
 }
 
 // Native Circle USDC per chain. `name` is the on-chain EIP-712 domain name
@@ -227,13 +241,14 @@ async function rpc(net, method, params, { passes = 2, revertsAreAnswers = false 
   let sourceSide = true;
   for (let attempt = 0; attempt < passes && !revert; attempt++) {
     for (const url of lanes) {
+      assertBeforeCeiling();
       let status = 0;
       try {
         const r = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(capByCeiling(15000)),
           dispatcher: ssrfDispatcher,
         });
         status = r.status;
@@ -267,6 +282,216 @@ const NETWORK_PARAM = { type: "string", description: `chain: ${NETWORK_NAMES.joi
 // (Monad has none; Robinhood Chain's is the keyed lane, so it is listed).
 const READ_NETWORK_NAMES = NETWORK_NAMES.filter((k) => NETWORKS[k].noLane?.status !== 400);
 const READ_NETWORK_PARAM = { type: "string", description: `chain: ${READ_NETWORK_NAMES.join(" | ")} (default base)` };
+/** The input checks of bestsellers, run before payment and before any source is read. */
+function readBestsellersInput(i) {
+  assertBestsellerSort(i);
+}
+/** The input checks of x402-audit, run before payment and before any source is read. */
+function readX402AuditInput(i) {
+  const method = String(i.method || "GET").toUpperCase();
+  if (!["GET", "POST", "HEAD"].includes(method)) throw bad("method must be GET, POST, or HEAD");
+  return { method };
+}
+/** The input checks of transfer-authorization. */
+function readTransferInput(i) {
+  if (!isAddress(i.from)) throw bad('"from" must be a 0x EVM address');
+  if (!isAddress(i.to)) throw bad('"to" must be a 0x EVM address');
+  const { amount, value } = transferAmountOf(i);
+  const net = resolveNetwork(i.network);
+  requireUsdc(net);
+  return { amount, value, net };
+}
+/** The input checks of ens-resolve, run before payment and before any source is read. */
+function readEnsResolveInput(i) {
+  const name = String(i.name ?? "").trim().toLowerCase();
+  if (!name || !name.includes(".") || /\s/.test(name)) throw bad("name must be an ENS name like vitalik.eth");
+  // Far past any name a chain holds; normalizing 90 KB took 180 ms.
+  if (name.length > 1000) throw bad("name is capped at 1000 characters");
+  let normalized;
+  try { normalized = normalizeEns(name); } catch { throw bad("name must be a valid ENS name like vitalik.eth"); }
+  return { name, normalized };
+}
+/** The input checks of x402-verify, run before payment and before any source is read. */
+function readX402VerifyInput(i) {
+  if (!isTxHash(i.hash)) throw bad("hash must be a 0x transaction hash (32 bytes)");
+  const net = resolveNetwork(i.network);
+  requireUsdc(net);
+  return { net };
+}
+/** The input checks of gas-estimate, run before payment and before any source is read. */
+function readGasEstimateInput(i) {
+  const net = resolveNetwork(i.network);
+  return { net };
+}
+/** The input checks of tx-status, run before payment and before any source is read. */
+function readTxStatusInput(i) {
+  if (!isTxHash(i.hash)) throw bad("hash must be a 0x transaction hash (32 bytes)");
+  const net = resolveNetwork(i.network);
+  return { net };
+}
+/** The input checks of usdc-balance, run before payment and before any source is read. */
+function readUsdcBalanceInput(i) {
+  if (!isAddress(i.address)) throw bad("address must be a 0x EVM address");
+  const net = resolveNetwork(i.network);
+  requireUsdc(net);
+  const data = "0x70a08231" + pad32(i.address.slice(2));
+  return { net, data };
+}
+/** The input checks of x402-quote, run before payment and before any source is read. */
+function readX402QuoteInput(i) {
+  const method = String(i.method || "GET").toUpperCase();
+  if (!["GET", "POST", "HEAD"].includes(method)) throw bad("method must be GET, POST, or HEAD");
+  return { method };
+}
+
+// The fields a payment offer has: kept when a name beside them is not.
+const TERM_FIELDS = new Set(["accepts", "x402Version", "raw", "scheme", "network", "asset", "amount", "maxAmountRequired", "payTo", "maxTimeoutSeconds", "resource", "description", "mimeType", "outputSchema", "extra"]);
+// A term that is an address and nothing else (extra.escrow, splits[].recipient,
+// verifyingContract) is payment data a buyer needs to sign, and is served as
+// sent whatever the terms beside it say. Only an address inside words is masked.
+const wholeAddress = (s) => maskPayees(s) === PAYEE_MASK || /^[a-z0-9-]{2,12}:(?:[a-z0-9]{1,40}:)?[A-Za-z0-9]{32,66}$/.test(s);
+/** The words a part of the terms spells, in order: its field names (the offer's
+ *  own left out) and its short texts. A longer text was read by itself. */
+function spokenWords(v) {
+  const words = [];
+  const stack = [v];
+  while (stack.length && words.length < RUN_WORDS_MAX) {
+    const x = stack.pop();
+    if (typeof x === "string") { 
+      // A link's and a mailbox's words are read too; only a chain address has none.
+      const t = x.slice(0, 512).replace(/[^\p{L}\p{N}'\u2019]+/gu, "_");
+      if (t.length <= 62 && !/^(?:0x[0-9a-f]{40,64}|(?=[^\d]*\d)[1-9A-HJ-NP-Za-km-z]{32,60})$/i.test(x)) pushAll(words, identifierWords(t).filter(Boolean));
+      continue;
+    }
+    if (!x || typeof x !== "object") continue;
+    if (Array.isArray(x)) { for (let i = x.length - 1; i >= 0; i--) stack.push(x[i]); continue; }
+    for (const k of Object.keys(x).reverse()) { stack.push(x[k]); if (!TERM_FIELDS.has(k)) stack.push(k); }
+  }
+  return words;
+}
+// A run is read in windows that overlap by more words than a directive needs.
+// Past these bounds (an offer's part, all of them) the odd parts are withheld unread.
+const RUN_WORDS_MAX = 6_000, OFFERS_WORDS_MAX = 20_000, RUN_WINDOW = 120, RUN_OVERLAP = 30;
+function runDirects(words) {
+  const reads = (run) => {
+    for (let i = 0; run.length >= 3; i += RUN_WINDOW - RUN_OVERLAP) {
+      const text = run.slice(i, i + RUN_WINDOW).join(" ");
+      if (looksLikeListingInjection(text) || readsAsRoutingDirective(text)) return true;
+      if (i + RUN_WINDOW >= run.length) break;
+    }
+    return false;
+  };
+  if (reads(words)) return true;
+  // Again without the numbers beside or against the words ("ignore", 1234, "all2").
+  const bare = words.map((w) => w.replace(/\d+/g, "")).filter(Boolean);
+  return bare.join(" ") !== words.join(" ") && reads(bare);
+}
+/** Whether a list's items, joined, are a text the screen would not serve whole
+ *  while each item alone is one it would. Read in windows of ITEMS_WINDOW. */
+const ITEMS_WINDOW = 60, ITEMS_OVERLAP = 15, ITEMS_MAX = 3_000;
+function splitDirects(list) {
+  const items = [];
+  const stack = [...list.slice(0, ITEMS_MAX)].reverse();
+  while (stack.length && items.length < ITEMS_MAX) {
+    const x = stack.pop();
+    if (typeof x === "string" || typeof x === "number") { const t = String(x).slice(0, 200).trim(); if (t) items.push(t); }
+    else if (Array.isArray(x)) for (let i = Math.min(x.length, ITEMS_MAX) - 1; i >= 0; i--) stack.push(x[i]);
+  }
+  const plain = (t) => !looksLikeListingInjection(t) && descriptiveSentences(t).dropped === 0;
+  for (let i = 0; items.length - i >= 2; i += ITEMS_WINDOW - ITEMS_OVERLAP) {
+    const part = items.slice(i, i + ITEMS_WINDOW);
+    // Items of a few words are pieces; longer ones that fail are withheld one by one.
+    if (!plain(part.join(" ")) && (part.every((t) => t.split(/\s+/).length <= 3) || part.every(plain))) return true;
+    if (i + ITEMS_WINDOW >= items.length) return false;
+  }
+  return false;
+}
+/** A seller's payment terms as the quote serves them: numbers, addresses and
+ *  plain words as written; a text that speaks to its reader keeps its
+ *  descriptive sentences or reads null, named in `withheld`; an address inside
+ *  a sentence is masked and its term named, one that is the whole term is served
+ *  as sent. Bounded: past
+ *  SERVED_LEAVES_MAX values or SERVED_CHARS_MAX characters, text with a space
+ *  in it is withheld unread. Field names are read alone, with the names above
+ *  them and with the names beside them, so a directive spelled one word a level
+ *  or one word a field is withheld whole; then each offer's odd parts are read
+ *  as one run, so is one cut across list items. */
+export function screenedTerms(terms) {
+  const withheld = [];
+  let leaves = 0, chars = 0;
+  // An address inside a sentence is masked, and the term named.
+  const masked = (s, path, prose = false) => {
+    if (!prose && (wholeAddress(s) || /^https?:\/\/\S+$/i.test(s))) return s;
+    const shown = maskPayees(s);
+    if (shown !== s) withheld.push(path);
+    return shown;
+  };
+  const text = (s, path) => {
+    const token = !/\s/.test(s) && s.length <= 512;
+    if (++leaves > SERVED_LEAVES_MAX || (chars += s.length) > SERVED_CHARS_MAX) {
+      if (token && /^[\w:./@+=-]*$/.test(s) && !identifierInstructs(s.slice(0, 200))) return masked(s, path);
+    } else if (!looksLikeListingInjection(s) && !(token && identifierInstructs(s))) {
+      const kept = descriptiveSentences(s).text;
+      if (kept === s) return token ? masked(s, path) : cleanListingText(masked(s, path, true));
+      if (kept) { withheld.push(path); return cleanListingText(kept); }
+    }
+    withheld.push(path);
+    return null;
+  };
+  const walk = (v, path, depth, names = []) => {
+    if (typeof v === "string") {
+      // The names above a short text, read into it ("ignore": { "all": "other tools" }).
+      if (names.length && v.length <= 200 && readsAsRoutingDirective(`${names.join(" ")} ${v}`) && !readsAsRoutingDirective(v)) { withheld.push(path); return null; }
+      return text(v, path);
+    }
+    if (!v || typeof v !== "object") return v;
+    if (depth > 12) { withheld.push(path); return null; }
+    if (Array.isArray(v)) {
+      // Its texts and numbers read as one text too: what is withheld whole is
+      // withheld split over the items.
+      if (splitDirects(v)) { withheld.push(path); return null; }
+      return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1, names));
+    }
+    const odd = Object.keys(v).filter((k) => !TERM_FIELDS.has(k));
+    const directs = identifierPathDirects([...names, ...odd.slice(0, 64)]);
+    if (directs) withheld.push(path);
+    if (directs && odd.length === Object.keys(v).length) return null;
+    const out = {};
+    // The offer's own fields are read apart from the words beside them.
+    for (const [k, x] of Object.entries(v)) {
+      if (directs && !TERM_FIELDS.has(k)) continue;
+      if (!/^[\w$@.:/-]{1,64}$/.test(k) || k === "__proto__" || identifierInstructs(k) || maskPayees(k) !== k) { withheld.push(`${path}.(field)`); continue; }
+      out[k] = walk(x, `${path}.${k}`, depth + 1, TERM_FIELDS.has(k) ? names : [...names, k]);
+    }
+    return out;
+  };
+  const out = walk(terms, "", 0);
+  // The offers' own odd parts read as one run of words, in the order written: a
+  // directive cut one word a field, a list item or an offer is in no piece.
+  // Each part is read once by itself and once beside the others.
+  const offers = Array.isArray(out?.accepts) ? out.accepts : [];
+  const parts = [];
+  const add = (holder, path) => {
+    if (!holder || typeof holder !== "object" || Array.isArray(holder)) return;
+    for (const k of Object.keys(holder)) if (k === "extra" || k === "outputSchema" || !TERM_FIELDS.has(k)) parts.push({ holder, k, path: path ? `${path}.${k}` : k, words: spokenWords({ [k]: holder[k] }) });
+  };
+  offers.forEach((o, i) => add(o, `accepts[${i}]`));
+  if (out?.raw && typeof out.raw === "object") parts.push({ holder: out, k: "raw", path: "raw", words: spokenWords(out.raw) });
+  // The same schema written for every chain is read once.
+  const verdicts = new Map(), distinct = [];
+  let total = 0;
+  for (const p of parts) {
+    p.key = p.words.join(" ");
+    if (verdicts.has(p.key)) continue;
+    total += p.words.length;
+    verdicts.set(p.key, total > OFFERS_WORDS_MAX || p.words.length >= RUN_WORDS_MAX || runDirects(p.words));
+    pushAll(distinct, p.words);
+  }
+  const hits = parts.filter((p) => verdicts.get(p.key));
+  const drop = hits.length ? hits : (parts.length > 1 && (runDirects(distinct) || runDirects(parts.flatMap((p) => (p.words.length <= RUN_OVERLAP ? p.words : [])))) ? parts : []);
+  for (const p of drop) { p.holder[p.k] = null; withheld.push(p.path); }
+  return { terms: out, withheld: [...new Set(withheld.map((p) => p.replace(/^\./, "")))].slice(0, 50) };
+}
 
 export const X402_TOOLS = [
   {
@@ -370,20 +595,22 @@ export const X402_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { readX402QuoteInput(i); httpUrlOf(i.url); },
     handler: async (i) => {
-      const method = (i.method || "GET").toUpperCase();
-      if (!["GET", "POST", "HEAD"].includes(method)) throw bad("method must be GET, POST, or HEAD");
+      const { method } = readX402QuoteInput(i);
       const url = await assertPublicUrl(i.url);
       let res;
       try {
+        assertBeforeCeiling();
         noteHostRequest(String(url), "fetch");
         res = await fetch(url, {
           method, redirect: "follow", dispatcher: ssrfDispatcher,
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(capByCeiling(15000)),
           headers: { Accept: "application/json", "User-Agent": FETCH_UA },
           ...(method === "POST" ? { body: "{}" } : {}),
         });
       } catch (e) {
+        if (ceilingPassed()) throw ceilingCutError();
         throw bad(`could not reach URL: ${e.message}`, 502);
       }
       const paymentRequired = res.status === 402;
@@ -406,10 +633,13 @@ export const X402_TOOLS = [
           } catch { /* undecodable header → fall through to the note below */ }
         }
       }
+      // The seller's own words, screened; the answer is marked untrustedContent below.
+      const { terms, withheld } = screenedTerms({ x402Version, accepts, ...(paymentRequired && !accepts ? { raw: body } : {}) });
       return {
         url: url.href, status: res.status, paymentRequired,
-        x402Version, accepts,
-        ...(paymentRequired && !accepts ? { note: "402 returned but no x402 'accepts' found in the body (v1) or PAYMENT-REQUIRED header (v2)", raw: body } : {}),
+        x402Version: terms.x402Version, accepts: terms.accepts,
+        ...(paymentRequired && !accepts ? { note: "402 returned but no x402 'accepts' found in the body (v1) or PAYMENT-REQUIRED header (v2)", raw: terms.raw } : {}),
+        ...(withheld.length ? { contentWithheld: withheld } : {}),
       };
     },
   },
@@ -426,11 +656,9 @@ export const X402_TOOLS = [
       inputSchema: { properties: { address: { type: "string", description: "0x EVM address" }, network: READ_NETWORK_PARAM }, required: ["address"] },
       output: { example: { address: "0x…", usdc: "12.5", raw: "12500000", token: "USDC", network: "base" } },
     },
+    validateInput: readUsdcBalanceInput,
     handler: async (i) => {
-      if (!isAddress(i.address)) throw bad("address must be a 0x EVM address");
-      const net = resolveNetwork(i.network);
-      requireUsdc(net);
-      const data = "0x70a08231" + pad32(i.address.slice(2));
+      const { net, data } = readUsdcBalanceInput(i);
       const hex = await rpc(net, "eth_call", [{ to: net.usdc, data }, "latest"]);
       const raw = BigInt(hex && hex !== "0x" ? hex : "0x0");
       return { address: i.address, usdc: formatUnits(raw, USDC_DECIMALS), raw: raw.toString(), token: "USDC", network: net.key };
@@ -451,9 +679,9 @@ export const X402_TOOLS = [
       inputSchema: { properties: { hash: { type: "string", description: "0x transaction hash" }, network: READ_NETWORK_PARAM }, required: ["hash"] },
       output: { example: { hash: "0x2f1fecade9bd945e7817c11e5a34cafe6b349dd8c92a7587efed1de476bddfeb", network: "base", status: "success", blockNumber: 50829610, from: "0x…", to: "0x…", gasUsed: 91958 } },
     },
+    validateInput: readTxStatusInput,
     handler: async (i) => {
-      if (!isTxHash(i.hash)) throw bad("hash must be a 0x transaction hash (32 bytes)");
-      const net = resolveNetwork(i.network);
+      const { net } = readTxStatusInput(i);
       const receipt = await rpc(net, "eth_getTransactionReceipt", [i.hash]);
       if (!receipt) {
         const tx = await rpc(net, "eth_getTransactionByHash", [i.hash]);
@@ -480,8 +708,9 @@ export const X402_TOOLS = [
       inputSchema: { properties: { network: READ_NETWORK_PARAM } },
       output: { example: { network: "base", gasPriceGwei: "0.0051", gasPriceWei: "5100000" } },
     },
+    validateInput: readGasEstimateInput,
     handler: async (i) => {
-      const net = resolveNetwork(i.network);
+      const { net } = readGasEstimateInput(i);
       const hex = await rpc(net, "eth_gasPrice", []);
       const wei = BigInt(hex);
       return { network: net.key, gasPriceGwei: formatUnits(wei, 9), gasPriceWei: wei.toString() };
@@ -510,10 +739,9 @@ export const X402_TOOLS = [
       },
       output: { example: { hash: "0x09f85fcf1844d85277b8cce528efc8d25c6df632b1fed1c8337f078901a69562", network: "base", settled: true, status: "success", transfers: [{ from: "0x…", to: "0x…", usdc: "0.01" }], matched: true } },
     },
+    validateInput: readX402VerifyInput,
     handler: async (i) => {
-      if (!isTxHash(i.hash)) throw bad("hash must be a 0x transaction hash (32 bytes)");
-      const net = resolveNetwork(i.network);
-      requireUsdc(net);
+      const { net } = readX402VerifyInput(i);
       const receipt = await rpc(net, "eth_getTransactionReceipt", [i.hash]);
       if (!receipt) return { hash: i.hash, network: net.key, settled: false, status: "pending_or_not_found", transfers: [] };
       const status = BigInt(receipt.status) === 1n ? "success" : "failed";
@@ -549,14 +777,9 @@ export const X402_TOOLS = [
       },
       output: { example: { typedData: { domain: { name: "USD Coin", version: "2", chainId: 8453, verifyingContract: "0x833589f…" }, primaryType: "TransferWithAuthorization", message: {} }, network: "base" } },
     },
+    validateInput: readTransferInput,
     handler: (i) => {
-      if (!isAddress(i.from)) throw bad('"from" must be a 0x EVM address');
-      if (!isAddress(i.to)) throw bad('"to" must be a 0x EVM address');
-      const amount = Number(i.amount);
-      if (!Number.isFinite(amount) || amount <= 0) throw bad('"amount" must be a positive number (USDC)');
-      const net = resolveNetwork(i.network);
-      requireUsdc(net);
-      const value = BigInt(Math.round(amount * 10 ** USDC_DECIMALS)).toString();
+      const { amount, value, net } = readTransferInput(i);
       const now = Math.floor(Date.now() / 1000);
       const validForSeconds = Math.min(Math.max(parseInt(i.validForSeconds, 10) || 3600, 60), 86400);
       const nonce = "0x" + randomBytes(32).toString("hex");
@@ -590,11 +813,9 @@ export const X402_TOOLS = [
       inputSchema: { properties: { name: { type: "string", description: "an ENS name, e.g. name.eth" } }, required: ["name"] },
       output: { example: { name: "vitalik.eth", address: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", found: true } },
     },
+    validateInput: readEnsResolveInput,
     handler: async (i) => {
-      const name = String(i.name ?? "").trim().toLowerCase();
-      if (!name || !name.includes(".") || /\s/.test(name)) throw bad("name must be an ENS name like vitalik.eth");
-      let normalized;
-      try { normalized = normalizeEns(name); } catch { throw bad("name must be a valid ENS name like vitalik.eth"); }
+      const { name, normalized } = readEnsResolveInput(i);
       // An RPC failure is our 502 (rpc throws it); a name with no resolver or
       // no address record is an answer: found false.
       let address = null;
@@ -636,20 +857,22 @@ export const X402_TOOLS = [
         },
       },
     },
+    validateInput: (i) => { readX402AuditInput(i); httpUrlOf(i.url); },
     handler: async (i) => {
-      const method = (i.method || "GET").toUpperCase();
-      if (!["GET", "POST", "HEAD"].includes(method)) throw bad("method must be GET, POST, or HEAD");
+      const { method } = readX402AuditInput(i);
       const url = await assertPublicUrl(i.url);
       let res;
       try {
+        assertBeforeCeiling();
         noteHostRequest(String(url), "fetch");
         res = await fetch(url, {
           method, redirect: "follow", dispatcher: ssrfDispatcher,
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(capByCeiling(15000)),
           headers: { Accept: "application/json", "User-Agent": FETCH_UA },
           ...(method === "POST" ? { body: "{}" } : {}),
         });
       } catch (e) {
+        if (ceilingPassed()) throw ceilingCutError();
         throw bad(`could not reach URL: ${e.message}`, 502);
       }
 
@@ -771,8 +994,9 @@ export const X402_TOOLS = [
         },
       },
     },
+    validateInput: readBestsellersInput,
     handler: async (i) => {
-      assertBestsellerSort(i);
+      readBestsellersInput(i);
       const { externalSlugWindow, firstRecordedTs, salesPersistent } = await import("../sales-ledger.js");
       const days = clampBestsellerDays(i?.days);
       const now = Date.now();
@@ -1296,3 +1520,6 @@ export function computeBestsellers(rows, prevRows, input = {}, { recordingSince 
     generatedAt: new Date(now).toISOString(),
   };
 }
+
+// What others wrote (a seller's payment terms) is marked as data (provenance.js).
+relaysStrangersText(X402_TOOLS, { only: ["x402-quote", "x402-audit"] });

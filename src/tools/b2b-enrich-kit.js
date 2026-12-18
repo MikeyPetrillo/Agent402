@@ -126,6 +126,72 @@ function takeStringList(raw, field, { max, maxLen = 80 }) {
   return out;
 }
 
+// Each tool's own reading of its input, pure: the handler runs it first, and the
+// gates and a batch run it before any payment or upstream read (validateInput).
+const readDomainSearch = (i) => {
+  const domain = takeDomain(i.domain);
+  const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 10 });
+  const offset = takeInt(i.offset, "offset", { min: 0, max: 10_000, dflt: 0 });
+  const type = i.type === undefined || i.type === null || i.type === "" ? null : String(i.type).trim().toLowerCase();
+  if (type && type !== "personal" && type !== "generic") throw bad('"type" must be "personal" or "generic"');
+  const department = takeStringList(i.department, "department", { max: 14, maxLen: 20 }).join(",");
+  const seniority = takeStringList(i.seniority, "seniority", { max: 3, maxLen: 12 }).join(",");
+  return { domain, limit, offset, type, department, seniority };
+};
+const readEmailFinder = (i) => {
+  const domain = takeDomain(i.domain);
+  const full = takeOptionalName(i.full_name, "full_name");
+  const first = takeOptionalName(i.first_name, "first_name");
+  const last = takeOptionalName(i.last_name, "last_name");
+  if (!full && !(first && last)) throw bad('Provide "first_name" and "last_name", or "full_name"');
+  return { domain, full, first, last };
+};
+const readEmail = (i) => {
+  const email = takeEmail(i.email);
+  return { email };
+};
+const readPeopleSearch = (i) => {
+  const domainsRaw = takeStringList(i.domains ?? i.domain, "domains", { max: 25, maxLen: 253 });
+  if (domainsRaw.length === 0) throw bad('"domains" is required - 1-25 company domains to search within');
+  const domains = domainsRaw.map((d) => takeDomain(d, "domains"));
+  const titles = takeStringList(i.titles, "titles", { max: 25, maxLen: 80 });
+  const seniorities = takeStringList(i.seniorities, "seniorities", { max: 11, maxLen: 20 }).map((s) => s.toLowerCase());
+  const locations = takeStringList(i.locations, "locations", { max: 10, maxLen: 80 });
+  const keywords = i.keywords === undefined || i.keywords === null || i.keywords === "" ? null : String(i.keywords).trim();
+  if (keywords && keywords.length > 200) throw bad('"keywords" must be at most 200 chars');
+  const page = takeInt(i.page, "page", { min: 1, max: 500, dflt: 1 });
+  const perPage = takeInt(i.per_page, "per_page", { min: 1, max: 25, dflt: 10 });
+
+  const body = {
+    q_organization_domains_list: domains,
+    page,
+    per_page: perPage,
+    ...(titles.length ? { person_titles: titles } : {}),
+    ...(seniorities.length ? { person_seniorities: seniorities } : {}),
+    ...(locations.length ? { person_locations: locations } : {}),
+    ...(keywords ? { q_keywords: keywords } : {}),
+  };
+  return { domains, titles, seniorities, locations, keywords, page, perPage, body };
+};
+const readPersonMatch = (i) => {
+  const hasEmail = typeof i.email === "string" && i.email.trim() !== "";
+  const first = takeOptionalName(i.first_name, "first_name");
+  const last = takeOptionalName(i.last_name, "last_name");
+  const hasDomain = typeof i.domain === "string" && i.domain.trim() !== "";
+  if (!hasEmail && !(first && last && hasDomain)) {
+    throw bad('Provide "email", or "first_name" + "last_name" + "domain"');
+  }
+  const orgName = i.organization_name === undefined || i.organization_name === null || i.organization_name === "" ? null : String(i.organization_name).trim().slice(0, 120);
+
+  const body = {};
+  if (hasEmail) body.email = takeEmail(i.email);
+  if (first && last) { body.first_name = first; body.last_name = last; }
+  if (hasDomain) body.domain = takeDomain(i.domain);
+  if (orgName) body.organization_name = orgName;
+  return { body };
+};
+const readDomain = (i) => ({ domain: takeDomain(i.domain) });
+
 const nowIso = () => new Date().toISOString();
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v) => (typeof v === "string" && v !== "" ? v : null);
@@ -359,15 +425,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readDomainSearch,
     handler: async (i) => {
-      const domain = takeDomain(i.domain);
-      const limit = takeInt(i.limit, "limit", { min: 1, max: 100, dflt: 10 });
-      const offset = takeInt(i.offset, "offset", { min: 0, max: 10_000, dflt: 0 });
-      const type = i.type === undefined || i.type === null || i.type === "" ? null : String(i.type).trim().toLowerCase();
-      if (type && type !== "personal" && type !== "generic") throw bad('"type" must be "personal" or "generic"');
-      const department = takeStringList(i.department, "department", { max: 14, maxLen: 20 }).join(",");
-      const seniority = takeStringList(i.seniority, "seniority", { max: 3, maxLen: 12 }).join(",");
-
+      const { domain, limit, offset, type, department, seniority } = readDomainSearch(i);
       const json = await hunterGet("/domain-search", { domain, limit, offset, type, department, seniority });
       const d = json.data && typeof json.data === "object" ? json.data : {};
       const emails = (Array.isArray(d.emails) ? d.emails : []).map(shapeHunterEmail).filter(Boolean);
@@ -429,13 +489,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readEmailFinder,
     handler: async (i) => {
-      const domain = takeDomain(i.domain);
-      const full = takeOptionalName(i.full_name, "full_name");
-      const first = takeOptionalName(i.first_name, "first_name");
-      const last = takeOptionalName(i.last_name, "last_name");
-      if (!full && !(first && last)) throw bad('Provide "first_name" and "last_name", or "full_name"');
-
+      const { domain, full, first, last } = readEmailFinder(i);
       const json = await hunterGet("/email-finder", { domain, first_name: full ? null : first, last_name: full ? null : last, full_name: full });
       const d = json.data && typeof json.data === "object" ? json.data : {};
       return {
@@ -486,8 +542,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readEmail,
     handler: async (i) => {
-      const email = takeEmail(i.email);
+      const { email } = readEmail(i);
       const json = await hunterGet("/email-verifier", { email });
       const d = json.data && typeof json.data === "object" ? json.data : {};
       const flag = (v) => (typeof v === "boolean" ? v : null);
@@ -549,8 +606,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readDomain,
     handler: async (i) => {
-      const domain = takeDomain(i.domain);
+      const { domain } = readDomain(i);
       const json = await hunterGet("/companies/find", { domain });
       const company = shapeHunterCompany(json.data);
       if (!company || !company.name) throw bad("No Hunter record found", 404);
@@ -597,27 +655,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readPeopleSearch,
     handler: async (i) => {
-      const domainsRaw = takeStringList(i.domains ?? i.domain, "domains", { max: 25, maxLen: 253 });
-      if (domainsRaw.length === 0) throw bad('"domains" is required - 1-25 company domains to search within');
-      const domains = domainsRaw.map((d) => takeDomain(d, "domains"));
-      const titles = takeStringList(i.titles, "titles", { max: 25, maxLen: 80 });
-      const seniorities = takeStringList(i.seniorities, "seniorities", { max: 11, maxLen: 20 }).map((s) => s.toLowerCase());
-      const locations = takeStringList(i.locations, "locations", { max: 10, maxLen: 80 });
-      const keywords = i.keywords === undefined || i.keywords === null || i.keywords === "" ? null : String(i.keywords).trim();
-      if (keywords && keywords.length > 200) throw bad('"keywords" must be at most 200 chars');
-      const page = takeInt(i.page, "page", { min: 1, max: 500, dflt: 1 });
-      const perPage = takeInt(i.per_page, "per_page", { min: 1, max: 25, dflt: 10 });
-
-      const body = {
-        q_organization_domains_list: domains,
-        page,
-        per_page: perPage,
-        ...(titles.length ? { person_titles: titles } : {}),
-        ...(seniorities.length ? { person_seniorities: seniorities } : {}),
-        ...(locations.length ? { person_locations: locations } : {}),
-        ...(keywords ? { q_keywords: keywords } : {}),
-      };
+      const { domains, titles, seniorities, locations, keywords, page, perPage, body } = readPeopleSearch(i);
       const json = await apolloCall("/mixed_people/search", { method: "POST", body });
       const people = (Array.isArray(json.people) ? json.people : []).map((p) => shapeApolloPerson(p, { withEmail: false })).filter(Boolean);
       return {
@@ -668,8 +708,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readDomain,
     handler: async (i) => {
-      const domain = takeDomain(i.domain);
+      const { domain } = readDomain(i);
       const json = await apolloCall("/organizations/enrich", { query: { domain } });
       const organization = shapeApolloOrgFull(json.organization);
       if (!organization || !organization.name) throw bad("No Apollo record found", 404);
@@ -707,22 +748,9 @@ export const B2B_ENRICH_TOOLS = [
         },
       },
     },
+    validateInput: readPersonMatch,
     handler: async (i) => {
-      const hasEmail = typeof i.email === "string" && i.email.trim() !== "";
-      const first = takeOptionalName(i.first_name, "first_name");
-      const last = takeOptionalName(i.last_name, "last_name");
-      const hasDomain = typeof i.domain === "string" && i.domain.trim() !== "";
-      if (!hasEmail && !(first && last && hasDomain)) {
-        throw bad('Provide "email", or "first_name" + "last_name" + "domain"');
-      }
-      const orgName = i.organization_name === undefined || i.organization_name === null || i.organization_name === "" ? null : String(i.organization_name).trim().slice(0, 120);
-
-      const body = {};
-      if (hasEmail) body.email = takeEmail(i.email);
-      if (first && last) { body.first_name = first; body.last_name = last; }
-      if (hasDomain) body.domain = takeDomain(i.domain);
-      if (orgName) body.organization_name = orgName;
-
+      const { body } = readPersonMatch(i);
       const json = await apolloCall("/people/match", {
         method: "POST",
         query: { reveal_personal_emails: "false", reveal_phone_number: "false" },

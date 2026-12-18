@@ -190,7 +190,7 @@ export const UTIL_TOOLS = [
       const secret = need(i, "secret");
       if (i.alg && typeof i.alg !== "string") throw bad('"alg" must be a string');
       const alg = (i.alg || "HS256").toUpperCase();
-      if (!HS[alg]) throw bad(`unsupported alg "${alg}" (HS256 | HS384 | HS512)`);
+      if (!Object.hasOwn(HS, alg)) throw bad(`unsupported alg "${alg}" (HS256 | HS384 | HS512)`);
       const head = b64url(JSON.stringify({ alg, typ: "JWT" }));
       const body = b64url(JSON.stringify(payload));
       const sig = b64url(createHmac(HS[alg], secret).update(`${head}.${body}`).digest());
@@ -220,7 +220,7 @@ export const UTIL_TOOLS = [
     },
     handler: (i) => {
       const provider = need(i, "provider").trim().toLowerCase();
-      const verify = WEBHOOK_SCHEMES[provider];
+      const verify = Object.hasOwn(WEBHOOK_SCHEMES, provider) ? WEBHOOK_SCHEMES[provider] : null;
       if (!verify) throw bad(`unsupported "provider" (github | stripe | shopify | slack)`);
       if (typeof i.payload !== "string") throw bad('"payload" must be the RAW request body as a string - webhook signatures are computed over the raw bytes, so a parsed-then-restringified JSON object will not match. Pass the body exactly as received.');
       const secret = need(i, "secret");
