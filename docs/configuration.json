@@ -1243,6 +1243,7 @@
     "STALL_PROFILER_MIN_MS": "Stall profiler minimum, in milliseconds.",
     "STATE_DATABASE_URL": "Postgres connection string for the state database (stores, leases, journals); unset uses files under the data root.",
     "STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS": "State database statement and idle-in-transaction limit for the backup snapshot only, in milliseconds.",
+    "STATE_DB_BACKUP_TOTAL_TIMEOUT_MS": "Time limit for the whole backup snapshot, in milliseconds; tables not staged by then are reported failed.",
     "STATE_DB_CONNECT_TIMEOUT_MS": "State database connect timeout, in milliseconds.",
     "STATE_DB_IDLE_TX_TIMEOUT_MS": "State database idle transaction timeout, in milliseconds.",
     "STATE_DB_IMPORT_CONCURRENCY": "State database import concurrency.",

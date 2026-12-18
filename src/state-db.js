@@ -163,6 +163,7 @@ export function stateDbTimeouts() {
     idleTxMs: envMs("STATE_DB_IDLE_TX_TIMEOUT_MS", 30_000),
     // The backup snapshot's statement limit (one FETCH of a very large row).
     backupStatementMs: envMs("STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS", 600_000),
+    backupTotalMs: envMs("STATE_DB_BACKUP_TOTAL_TIMEOUT_MS", 1_800_000),
     connectMs: envMs("STATE_DB_CONNECT_TIMEOUT_MS", 10_000),
     leaseAcquireMs: envMs("STATE_DB_LEASE_ACQUIRE_MS", 10_000),
   };

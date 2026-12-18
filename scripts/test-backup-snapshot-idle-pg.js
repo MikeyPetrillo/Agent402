@@ -94,6 +94,16 @@ try {
   ok(res4?.failed.length === 1 && res4.failed[0].table === "records" && /ENOSPC/.test(res4.failed[0].error), `that table fails with the stream's error (${JSON.stringify(res4?.failed)})`);
   ok(res4?.tables.some((t) => t.table === "log_lines" && t.rows === 5), "the other table still stages");
 
+  // 6. Past the whole-snapshot limit, the table in progress and every
+  // table not yet staged fail, and the snapshot ends.
+  process.env.STATE_DB_BACKUP_TOTAL_TIMEOUT_MS = "300";
+  let res6 = null, err6 = null;
+  try { res6 = await within(stageStateTables(join(DIR, "total"), { tables: ["records", "log_lines"], pageRows: 10, onPage: (_c, table) => (table === "records" ? sleep(400) : null) }), 10_000); }
+  catch (e) { err6 = e; }
+  delete process.env.STATE_DB_BACKUP_TOTAL_TIMEOUT_MS;
+  ok(!err6, `the snapshot answers past its time limit (${err6?.message || "ok"})`);
+  ok(res6?.tables.length === 0 && res6.failed.map((f) => f.table).join() === "records,log_lines" && res6.failed.every((f) => /time limit/.test(f.error)), `every unfinished table fails on the time limit (${JSON.stringify(res6?.failed)})`);
+
   // 5. waitDrain settles on drain, on error and on close.
   const a = new PassThrough({ highWaterMark: 1 });
   const pa = waitDrain(a); a.emit("drain");

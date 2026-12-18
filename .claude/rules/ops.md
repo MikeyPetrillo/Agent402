@@ -85,6 +85,8 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   `idle_in_transaction_session_timeout` to `STATE_DB_BACKUP_STATEMENT_TIMEOUT_MS` (600000) with SET
   LOCAL, for the snapshot transaction only (the pool's 30 s idle limit ended the session while the
   stage waited on gzip and disk). A gzip stream that dies mid-stage fails that table (`waitDrain`)
+  and the whole snapshot stops at `STATE_DB_BACKUP_TOTAL_TIMEOUT_MS` (1800000), the rest reported
+  failed, since an open snapshot holds back Postgres cleanup
   (`scripts/test-backup-snapshot-idle-pg.js`).
 - **Seller board rebuilds:** `src/board-refresh-slots.js`: the Base, Solana and MPP boards each
   rebuild at their own fixed UTC hours (`BOARD_SLOT_HOURS_UTC` in `src/refresh-cadence.js`: twice

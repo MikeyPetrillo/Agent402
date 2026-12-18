@@ -918,7 +918,7 @@ export function waitDrain(out) {
 /** Stream one table through a server-side cursor into gzip'd NDJSON (one
  *  row_to_json object per line). The row is read as TEXT, so no value passes
  *  through a JavaScript number: a bigint above 2^53 is written exactly. */
-async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = null) {
+async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = null, deadline = Infinity) {
   if (!TABLE_RE.test(table)) throw new Error("bad table name");
   const out = createGzip({ level: 6 });
   const done = pipeline(out, privateWriteStream(gzPath));
@@ -934,6 +934,7 @@ async function stageOnClient(client, schema, table, gzPath, pageRows, onPage = n
       }
       if (onPage) await onPage(client, table, out);
       if (page.rows.length === 0) break;
+      if (Date.now() > deadline) throw new Error("snapshot time limit reached");
     }
     await client.query("CLOSE a402_backup_cur");
   } finally {
@@ -984,19 +985,25 @@ async function captureSchema(client, schema, tables) {
  *  the whole database, written to disk before anything uploads. A table that
  *  fails to stage is reported in `failed` and the others still stage. Also
  *  writes the schema object (`schemaFile`). `onPage(client, table, out)`, a
- *  test hook, is awaited after each page is written (a slow or full disk). */
+ *  test hook, is awaited after each page is written (a slow or full disk).
+ *  The whole snapshot has a time limit (STATE_DB_BACKUP_TOTAL_TIMEOUT_MS,
+ *  30 min): an open snapshot holds back Postgres cleanup for as long as it
+ *  runs, so past the limit the table in progress and every table not yet
+ *  staged are reported failed (the run reads held) and the snapshot ends. */
 export async function stageStateTables(dir, { pageRows = 5000, tables = null, onPage = null } = {}) {
   ensurePrivateDir(dir); // every staged part holds the whole database: private to this user (src/private-file.js)
   const schema = stateDbSchema();
+  const deadline = Date.now() + stateDbTimeouts().backupTotalMs;
   return withSnapshot(async (client) => {
     const names = (tables || (await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name", [schema])).rows.map((x) => String(x.table_name)))
       .filter((t) => TABLE_RE.test(t) && !STATE_SKIP.has(t));
     const staged = [], failed = [];
     for (const table of names) {
       const file = join(dir, `state-${table}.ndjson.gz`);
+      if (Date.now() > deadline) { failed.push({ table, error: "snapshot time limit reached" }); continue; }
       await client.query("SAVEPOINT a402_table");
       try {
-        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows), onPage);
+        const rows = await stageOnClient(client, schema, table, file, statePageRows(table, pageRows), onPage, deadline);
         await client.query("RELEASE SAVEPOINT a402_table");
         staged.push({ table, file, rows, bytes: statSync(file).size });
       } catch (e) {
