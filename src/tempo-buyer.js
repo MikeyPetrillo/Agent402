@@ -296,12 +296,27 @@ async function credentialExpiry(credential) {
     let hash = null;
     if (payload.signature.startsWith(TxEnvelopeTempo.serializedType) && tx.signature && tx.feePayerSignature === undefined
       && TxEnvelopeTempo.serialize(tx) === payload.signature) hash = TxEnvelopeTempo.hash(tx);
-    return { validBefore, from, hash };
+    // transferWithMemo(address,uint256,bytes32): the memo is its last word.
+    const data = (tx.calls || []).filter((c) => String(c?.to).toLowerCase() === TEMPO_USDC.toLowerCase()).map((c) => String(c.data || "")).find((d) => d.length === 2 + 8 + 3 * 64);
+    return { validBefore, from, hash, memo: data ? "0x" + data.slice(-64).toLowerCase() : null };
   } catch { return null; }
 }
 
-// How long the later charge reading (payTempo's laterCharge) may poll.
-const LATER_CHARGE_WAIT_MS = 3 * 60_000;
+// TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)
+const MEMO_TRANSFER_TOPIC = "0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0";
+/** Whether the transfer a credential signs reached `recipient`, by the memo it
+ *  carries (src/charge-readers.js): a sponsored one reads the same way. Null
+ *  until the chain's head is past the credential's validBefore. */
+export async function tempoPaymentCharged(credential, { recipient, fromBlock, rpcFn = rpc } = {}) {
+  const exp = await credentialExpiry(credential);
+  if (!exp?.memo || !Number.isInteger(fromBlock)) return null;
+  const head = await rpcFn("eth_getBlockByNumber", ["latest", false], { timeoutMs: 8000 });
+  const number = parseInt(head?.number, 16), from = Math.max(0, fromBlock - START_MARGIN_BLOCKS);
+  if (!(parseInt(head?.timestamp, 16) >= exp.validBefore) || !(number >= from) || number - from > PROOF_BLOCKS) return null;
+  const word = (a) => "0x" + String(a).slice(2).toLowerCase().padStart(64, "0");
+  const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: head.number, address: TEMPO_USDC, topics: [MEMO_TRANSFER_TOPIC, word(exp.from), word(recipient), exp.memo] }], { timeoutMs: 15000 });
+  return Array.isArray(logs) ? logs.length > 0 : null;
+}
 
 /**
  * Whether a pull credential this wallet handed a seller moved money:
@@ -315,7 +330,7 @@ const LATER_CHARGE_WAIT_MS = 3 * 60_000;
  * failure, a head still short of the expiry, a head that changed under the
  * read). Exported for tests; `rpcFn` is injectable.
  */
-export async function tempoCredentialVerdict(credential, { fromBlock, maxWaitMs = 0, onlyTo = null, rpcFn = rpc, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function tempoCredentialVerdict(credential, { fromBlock, maxWaitMs = 0, rpcFn = rpc, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const deadline = Date.now() + Math.max(0, Number(maxWaitMs) || 0);
   if (!(Number(maxWaitMs) > 0) || !Number.isInteger(fromBlock) || fromBlock < 0) return null;
   const exp = await credentialExpiry(credential);
@@ -341,7 +356,7 @@ export async function tempoCredentialVerdict(credential, { fromBlock, maxWaitMs 
     const fromN = Math.max(0, fromBlock - START_MARGIN_BLOCKS);
     if (fromN > head.number || head.number - fromN > PROOF_BLOCKS) return null;
     const topic = "0x" + exp.from.slice(2).padStart(64, "0");
-    const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + fromN.toString(16), toBlock: "0x" + head.number.toString(16), address: TEMPO_USDC, topics: [TRANSFER_TOPIC, topic, onlyTo ? "0x" + String(onlyTo).slice(2).toLowerCase().padStart(64, "0") : null] }], { timeoutMs: 15000 });
+    const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + fromN.toString(16), toBlock: "0x" + head.number.toString(16), address: TEMPO_USDC, topics: [TRANSFER_TOPIC, topic] }], { timeoutMs: 15000 });
     if (!Array.isArray(logs)) return null;
     if (logs.length) return { used: true };
     // Empty logs are only as good as the node that answered them. The
@@ -574,10 +589,9 @@ export async function payTempo(url, {
   // The payX402 `chargeShown`: a receipt seen. A transfer read here is our
   // wallet's to anyone, so it is asked again for this recipient alone, later.
   let chargeShown = false;
-  const laterCharge = async () => {
-    const v = await refusalProof(credential, { fromBlock: startBlock, maxWaitMs: LATER_CHARGE_WAIT_MS, onlyTo: recipient });
-    return v?.used === true ? true : v?.used === false && v.expired === true ? false : null;
-  };
+  const laterCharge = Object.assign(() => tempoPaymentCharged(credential, { recipient, fromBlock: startBlock }), {
+    notBefore: ((await credentialExpiry(credential))?.validBefore || 0) * 1000 + 5_000,
+  });
   try {
     const sentAt = Date.now();
     noteHostRequest(url, "router-buy");

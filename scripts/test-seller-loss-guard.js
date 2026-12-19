@@ -13,9 +13,21 @@ let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
 const S = "https://seller.example";
 let buyer = 0; // each call is its own buyer unless one is named
+// A seller that has delivered enough here for the full figure.
+const proven = async (o, usd = 5) => { const h = await reserve({ usd: 0.01, payer: "early", ...o }); close(h.handle, 0, { deliveredUsd: usd }); };
 const lose = async (o, lost) => { const r = await reserve({ payer: `b${buyer++}`, ...o }); if (r.ok) close(r.handle, lost); return r.ok; };
 
 {
+  let first = 0;
+  while (first < 50 && await lose({ seller: S, usd: 0.1 }, 0.1)) first++;
+  ok(first === 10, `a seller that has not delivered yet is passed over past $1 (${first} calls of $0.10)`);
+  reset();
+  await proven({ seller: S }, 1);
+  first = 0;
+  while (first < 50 && await lose({ seller: S, usd: 0.1 }, 0.1)) first++;
+  ok(first === 20, `...and its allowance grows by what it delivers (${first} calls)`);
+  reset();
+  await proven({ seller: S });
   let n = 0;
   while (n < 50 && await lose({ seller: S, usd: 2 }, 2)) n++;
   ok(n === 3, `a seller that never delivers is passed over past $5, across buyers (${n} calls of $2)`);
@@ -28,11 +40,17 @@ reset();
   let n = 0;
   for (let i = 0; i < 200; i++) if (await lose({ seller: S, usd: 2 }, 0)) n++;
   ok(n === 200, "a seller that delivers is never held, however many calls");
-  const burst = (await Promise.all(Array.from({ length: 40 }, () => reserve({ seller: S, usd: 2 })))).filter((r) => r.ok);
+  reset();
+  await proven({ seller: S });
+  const burst = (await Promise.all(Array.from({ length: 40 }, (_, i) => reserve({ seller: S, payer: `d${i}`, usd: 2 })))).filter((r) => r.ok);
   ok(burst.length === 5, `calls in flight together stay within twice the figure (${burst.length} of $2)`);
   for (const r of burst) { close(r.handle, 0); close(r.handle, 2); }
   ok((await reserve({ seller: S, usd: 2 })).ok, "a handle closes once");
   reset();
+  const alone = (await Promise.all(Array.from({ length: 40 }, () => reserve({ seller: S, payer: "one", usd: 0.5 })))).filter((r) => r.ok);
+  ok(alone.length === 6 && (await reserve({ seller: S, payer: "two", usd: 0.5 })).ok, `one buyer's open calls leave room for another's (${alone.length} of $0.50)`);
+  reset();
+  await proven({ seller: S });
   await lose({ seller: S, usd: 2 }, 2);
   const after = (await Promise.all(Array.from({ length: 40 }, (_, i) => reserve({ seller: S, payer: `c${i}`, usd: 2 })))).filter((r) => r.ok);
   ok(after.length === 4, `after a loss, calls in flight together stay within twice the figure (${after.length} of $2)`);
@@ -47,6 +65,11 @@ reset();
 }
 reset();
 {
+  await proven({ seller: "https://good.example", payTo: "So1Good" }, 0.01);
+  for (let i = 0; i < 4; i++) await lose({ seller: `https://bad${i}.example`, payTo: "So1Good", usd: 1 }, 1);
+  ok((await reserve({ seller: "https://good.example", payTo: "So1Good", usd: 1 })).ok && !(await reserve({ seller: "https://bad9.example", payTo: "So1Good", usd: 1 })).ok, "a host that has delivered is not held by other hosts naming its wallet");
+  reset();
+  await proven({ seller: S });
   let n = 0;
   while (n < 50 && await lose({ seller: S, payer: "one", usd: 0.5 }, 0.5)) n++;
   ok(n === 5, `one buyer's failures pass the seller over for that buyer past half the figure (${n} calls of $0.50)`);
@@ -68,10 +91,10 @@ reset();
 {
   const held = [];
   for (let i = 0; i < 8; i++) held.push(await reserve({ seller: S, payer: `x${i}`, usd: 3 }));
-  ok(held.filter((r) => r.ok).length === 3 && held.at(-1).busy === true, "a refusal for calls in flight alone says so");
+  ok(held.filter((r) => r.ok).length === 2 && held.at(-1).busy === true, "a refusal for calls in flight alone says so");
   reset();
   for (let i = 0; i < 2100; i++) await lose({ seller: `https://k${i}.example`, usd: 1, now: Date.now() - 2 * SELLER_LOSS_WINDOW_MS }, 0);
-  for (let i = 0; i < 2100; i++) { const r = await reserve({ seller: `https://m${i}.example`, usd: 1 }); close(r.handle, 0.01, Date.now() - 2 * SELLER_LOSS_WINDOW_MS); }
+  for (let i = 0; i < 2100; i++) { const r = await reserve({ seller: `https://m${i}.example`, usd: 1 }); close(r.handle, 0.01, { now: Date.now() - 2 * SELLER_LOSS_WINDOW_MS }); }
   ok(G.__sellerLossKeysForTests() < 2100, `expired sellers are swept (${G.__sellerLossKeysForTests()} held)`);
 }
 reset();
@@ -84,6 +107,29 @@ reset();
   ok(G.sellerLossCeilingUsd() === 5, "a malformed figure reads as the default");
   delete process.env.SOR_SELLER_UNDELIVERED_DAILY_USD;
 }
+reset();
+
+// The readings after a failure: how many run, when, and what an unreadable chain does.
+{
+  reset();
+  const calls = [];
+  const sleep = async (ms) => { calls.push(ms); };
+  const book = async (p) => (await reserve({ seller: S, payer: p, usd: 0.5 })).handle;
+  let tries = 0;
+  ok(await G.failSellerSpend(await book("a"), 0.5, { later: async () => (++tries < 3 ? null : true), sleep }) === true && tries === 3, "an unreadable chain is asked again, and the charge it then shows counts");
+  ok(await G.failSellerSpend(await book("b"), 0.5, { later: async () => { throw new Error("down"); }, sleep }) === null, "one never readable is not counted");
+  ok((await reserve({ seller: S, payer: "a", usd: 0.1 })).ok === false && (await reserve({ seller: S, payer: "b", usd: 0.1 })).ok, "...for the buyers concerned");
+  calls.length = 0;
+  await G.failSellerSpend(await book("c"), 0.5, { later: Object.assign(async () => false, { notBefore: Date.now() + 60_000 }), sleep });
+  ok(calls.length === 1 && calls[0] > 59_000, "the first reading waits for the payment's end");
+  reset();
+  let now = 0, most = 0;
+  const slow = async () => { most = Math.max(most, ++now); await new Promise((f) => setTimeout(f, 40)); now--; return false; };
+  await Promise.all(Array.from({ length: 300 }, async (_, i) => G.failSellerSpend((await reserve({ seller: `https://r${i}.example`, usd: 0.001 })).handle, 0.001, { later: slow, sleep })));
+  const left = G.__sellerReadsForTests();
+  ok(most === 20 && left.pending === 0 && left.reading === 0, `300 readings run 20 at a time (${most}) and all end`);
+}
+
 reset();
 
 // The buy path, each call from its own buyer.
@@ -108,6 +154,9 @@ reset();
     const next = await run([listing(host), listing(9)], () => paidAnswer({ ok: 1 }), 900 + host);
     ok(next.paid.length === 1 && next.paid[0] === listing(9).url && next.r?.receipt?.seller === listing(9).seller, "...and the next seller is bought instead");
   }
+  reset();
+  for (const n of [1, 2]) await run([listing(3)], withheld, 1300 + n);
+  ok((await reserve({ seller: listing(3).seller, payer: "fresh", usd: 0.5 })).busy === false, "an answer withheld is booked as a loss");
   let served = 0;
   for (let i = 0; i < 25; i++) { const x = await run([listing(5)], () => paidAnswer({ ok: 1 }), 1500 + i); if (x.r?.receipt) served++; }
   ok(served === 25, `control: a seller that delivers is bought every time (${served})`);
@@ -115,7 +164,7 @@ reset();
   for (let i = 0; i < 25; i++) { const x = await run([listing(6)], () => { throw Object.assign(new Error("unreachable"), { statusCode: 502 }); }, 1800 + i); unpaid += x.paid.length; }
   ok(unpaid === 25, "control: failures that cost nothing are not counted");
   const unshown = (answer) => () => { throw Object.assign(new Error("HTTP 404"), { statusCode: 502, sellerStatus: 404, committed: true, signedUsd: 0.5, attribution: "upstream", chargeShown: false, laterCharge: async () => answer }); };
-  for (const answer of [false, null]) {
+  for (const answer of [false]) {
     reset();
     let input = 0;
     for (let i = 0; i < 25; i++) { const x = await run([listing(7)], unshown(answer), 2100 + i); input += x.paid.length; }
@@ -123,41 +172,40 @@ reset();
   }
   reset();
   let late = 0;
-  for (let i = 0; i < 25; i++) { const x = await run([listing(7)], unshown(true), 2200 + i); late += x.paid.length; }
-  ok(late === 10, `a charge the chain shows later counts then (${late} calls of $0.50)`);
+  for (let i = 0; i < 25; i++) { const x = await run([listing(7)], unshown(true), 2200 + i); late += x.paid.length; await new Promise((f) => setTimeout(f, 5)); }
+  ok(late === 2, `a charge the chain shows later counts then (${late} calls of $0.50)`);
   reset();
   const never = () => { throw Object.assign(new Error("HTTP 404"), { statusCode: 502, committed: true, signedUsd: 0.5, chargeShown: false, laterCharge: () => new Promise(() => {}) }); };
   let waiting = 0, refusal;
   for (let i = 0; i < 25; i++) { const x = await run([listing(7)], never, 2300 + i); waiting += x.paid.length; refusal = x.r; }
-  ok(waiting === 20 && refusal?.statusCode === 429 && refusal.retryAfter === 5, `calls the chain has not answered for stay within twice the figure, and the refusal names a short wait (${waiting} calls, ${refusal?.statusCode})`);
+  ok(waiting === 12 && refusal?.statusCode === 429 && refusal.retryAfter === 60, `calls the chain has not answered for stay within the allowance and the figure, and the refusal names a wait (${waiting} calls, ${refusal?.statusCode})`);
   reset();
   let one = 0;
   for (let i = 0; i < 25; i++) { const x = await run([listing(8)], failing, 2400); one += x.paid.length; }
   const other = await run([listing(8)], () => paidAnswer({ ok: 1 }), 2401);
-  ok(one === 5 && other.r?.receipt, `one buyer's failed calls never take the seller from another buyer (${one} calls)`);
+  ok(one === 1 && other.r?.receipt, `one buyer's failed calls never take the seller from another buyer (${one} calls)`);
 }
 
-// The later reading per chain: for this payment, or to this seller, alone.
+// The reading per chain: this payment alone, and "no" only once it cannot settle.
 {
   const algosdk = (await import("algosdk")).default;
-  const { avmPaymentCharged, avmPaymentTxId } = await import("../src/avm-charge.js");
+  const C = await import("../src/charge-readers.js");
   const acct = algosdk.generateAccount();
-  const txn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({ sender: acct.addr, receiver: acct.addr, assetIndex: 31566704, amount: 500000, suggestedParams: { fee: 1000, flatFee: true, firstValid: 1, lastValid: 1001, genesisHash: new Uint8Array(32).fill(1), genesisID: "mainnet-v1.0" } });
+  const txn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({ sender: acct.addr, receiver: acct.addr, assetIndex: 31566704, amount: 500000, suggestedParams: { fee: 1000, flatFee: true, firstValid: 1, lastValid: 151, genesisHash: new Uint8Array(32).fill(1), genesisID: "mainnet-v1.0" } });
   const payload = { payload: { paymentGroup: [Buffer.from(txn.signTxn(acct.sk)).toString("base64")], paymentIndex: 0 } };
-  ok(avmPaymentTxId(payload) === txn.txID() && avmPaymentTxId({}) === null, "an Algorand payment's id is read from what was signed");
-  const asked = [];
-  const ask = (answers) => avmPaymentCharged(payload, { indexers: ["https://idx.example"], maxWaitMs: 2, pollMs: 1, sleep: async () => {}, fetchImpl: async (u) => { asked.push(u); const r = answers.length > 1 ? answers.shift() : answers[0]; if (!r) throw new Error("down"); return r(); } });
-  const absent = () => new Response("{}", { status: 404 }), landed = () => new Response(JSON.stringify({ transaction: { "confirmed-round": 5 } }), { status: 200 });
-  ok(await ask([absent, landed]) === true && await ask([absent]) === false && await ask([null]) === null && asked.every((u) => u.endsWith(`/v2/transactions/${txn.txID()}`)), "confirmed, absent and unreadable are told apart, for that id alone");
+  ok(C.avmPaymentOf(payload).id === txn.txID() && C.avmChargeReader({ payload: {}, validRounds: 150 }) === null, "an Algorand payment is read from what was signed");
+  const avm = (round, found) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://idx.example/"], fetchImpl: async (u) => { if (round === null) throw new Error("down"); return u.endsWith("/health") ? Response.json({ round }) : u === `https://idx.example/v2/transactions/${txn.txID()}` && found ? Response.json({ transaction: { "confirmed-round": 5 } }) : new Response("{}", { status: 404 }); } })();
+  ok(await avm(20, true) === true && await avm(152, false) === false && await avm(151, false) === null && await avm(null) === null, "confirmed, past its last round, still valid and unreadable are told apart");
 
-  const { confirmSvmNotDebited } = await import("../src/solana-buyer.js");
-  const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-  const bal = (owner, amount) => ({ mint: MINT, owner, uiTokenAmount: { amount: String(amount) } });
-  const meta = { err: null, preTokenBalances: [bal("Us", 10), bal("SellerA", 0)], postTokenBalances: [bal("Us", 5), bal("SellerA", 5)] };
-  const answers = { getTokenAccountsByOwner: { value: [{ pubkey: "ATA" }] }, getSignaturesForAddress: [{ signature: "sig", err: null, blockTime: 2_000_000_000 }], getTransaction: { meta } };
-  const fetchImpl = async (_u, i) => { const b = JSON.parse(i.body); return new Response(JSON.stringify({ jsonrpc: "2.0", id: b.id, result: answers[b.method] })); };
-  const read = (onlyTo) => confirmSvmNotDebited({ wallet: "Us", sinceUnix: 1, graceMs: 0, onlyTo, fetchImpl, sleep: async () => {} });
-  ok((await read("SellerA")).debited === true && (await read("SellerB")).debited === false && (await read(null)).debited === true, "a Solana debit that paid another seller is not this seller's");
+  const sent = 1_800_000_000;
+  const svm = (list, time = sent + 151) => C.svmChargeReader({ wallet: "Us", memo: "abcd", sentAtUnix: sent, rpcCall: async (m) => ({ getSlot: 9, getBlockTime: time, getTokenAccountsByOwner: { value: [{ pubkey: "ATA" }] }, getSignaturesForAddress: list })[m] })();
+  const row = (memo, err = null) => ({ signature: "s", err, blockTime: sent + 5, memo });
+  ok(await svm([row("[4] wxyz"), row("[4] abcd")]) === true, "a Solana payment is found by its own memo");
+  ok(await svm([row("[4] wxyz"), row("[4] abcd", {}), row(null), row("[8] abcdabcd")]) === false, "another payment to the same seller, and a failed transaction, are not this one");
+  ok(await svm([], sent + 100) === null && await svm(Array(1000).fill(row("[4] wxyz"))) === null, "no answer while it can still land, or when the list does not reach back to it");
+
+  const evm = (v) => C.evmChargeReader({ chain: "base", token: "t", from: "f", nonce: "n", untilUnix: sent, check: async () => v })();
+  ok(await evm({ debited: true }) === true && await evm({ debited: false, expired: true }) === false && await evm({ debited: false, expired: false }) === null, "an EVM payment is read by its own nonce");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

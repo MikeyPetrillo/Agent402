@@ -444,7 +444,7 @@ const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact
 const noAccents = (x) => (/[^\x00-\x7f]/.test(x) ? x.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : x);
 function phoneKey(k) {
   if (k.length > 40) return false;
-  const words = keyWords(noAccents(normKey(k))).map((w) => w.toLowerCase().replace(/\d+$/, ""));
+  const words = keyWords(noAccents(normKey(k))).map((w) => w.toLowerCase().replace(/\d{1,3}$/, ""));
   if (!words.every((w) => PHONE_KEY_WORDS.has(w) || PHONE_KEY_OTHERS.has(w))) return false;
   return words.some((w) => PHONE_KEY_WORDS.has(w)) || ((words.includes("contact") || words.includes("cell")) && words.some((w) => /^num/.test(w)));
 }
@@ -635,6 +635,54 @@ function shortCells(cells, from, to) {
   return true;
 }
 
+// Lead rows parted by nothing but spaces ("Jane Doe CEO jdoe@acme.example"):
+// each is a person's name, at most SPACED_WORDS other words with a company
+// job among them, then a contact: a phone in a phone's own shape, or an address
+// with the person's own name in it. A lawyer's or an agent's line is a public
+// directory's as often, so those jobs are not read here. One such run of words is also how a sentence names its press contact, so it
+// takes two rows on end, in one text or in values that follow each other.
+// Words are read left to right once each.
+const SPACED_WORDS = 8;
+const COMPANY_JOB_RE = /\b(?:CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
+// "Director" straight after a first and a last name ("Blue Ridge Funeral
+// Director" is a business).
+const BARE_JOB_RE = /^(?:director|manager)\b/i;
+const ONE_PHONE_RE = /^\+\d{10,15}$/;
+function spacedRows(s, budget, echoed, onRow, onBreak) {
+  if (s.length < 16) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  budget.spend(s.length + words.length * 8);
+  let from = 0, rows = false;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const c0 = w.charCodeAt(0), digit = (c0 >= 48 && c0 <= 57) || ((c0 === 43 || c0 === 40) && w.length > 1);
+    if (!digit && w.indexOf("@") < 0) continue;
+    // A phone is the run of figures it starts, up to six groups.
+    let to = i + 1;
+    if (digit) while (to < words.length && to - i < 6 && /^[\d(][\d().-]{0,14}$/.test(words[to])) to++;
+    const text = words.slice(i, to).join(" ");
+    const c = text.length <= 120 ? contactIn(text) : null;
+    if (!c) continue;
+    const lead = words.slice(from, i);
+    from = to; i = to - 1;
+    if (!lead.length) continue; // a second contact of the same row
+    const at = /^\d{1,4}[.)]?$/.test(lead[0]) ? 1 : 0;
+    let ok = false;
+    if (lead.length - at >= 2 && lead.length - at <= SPACED_WORDS + 3) {
+      budget.spend(ATOM_UNITS * 2);
+      for (const n of [2, 3]) {
+        const name = lead.slice(at, at + n), rest = lead.slice(at + n).join(" ");
+        if (name.length < n || rest.length > 80 || !personNameValue(name.join(" "))) continue;
+        const own = c.kind === "email" && localNamesPerson(c.local, name.filter((x) => !x.endsWith(".")));
+        if ((COMPANY_JOB_RE.test(rest) || (n === 2 && BARE_JOB_RE.test(rest))) && (own || (c.kind === "phone" && (ONE_PHONE_RE.test(text) || phoneShape(text.replace(/[()]/g, "").trim(), null) === "strong"))) && !(echoed(name.join(" ")) && echoed(c.address || text))) ok = own ? "person_contact" : "person_role_row";
+        if (ok) break;
+      }
+    }
+    if (!ok) onBreak(); else if (onRow(ok)) rows = true;
+  }
+  return rows;
+}
+
 /** What an answer holds of a person read through its structure: `row` when
  *  a lead record stands anywhere in it (see above), `record` when a record
  *  names a person beside that person's job (the weak person_role_record).
@@ -776,11 +824,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (nameAtom(core, () => echoed(core), { words: false })) check();
     return strong();
   };
-  let mailbox = false;
+  let mailbox = false, spaced = 0;
   const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
       v = decodeEntities(v);
+      if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
       mailbox = cells.length === 2;

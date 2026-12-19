@@ -31,6 +31,7 @@ export function buyerAddressGuardOn() { return buyerAddressGuard; }
 const unguardedDispatcher = () => fetchAgent({ connect: withDistrust() });
 // fresh: a new connection pool (the paid legs never reuse the bare leg's socket).
 const sellerDispatcher = (fresh) => (!buyerAddressGuard ? unguardedDispatcher() : fresh ? freshSsrfDispatcher() : ssrfDispatcher);
+import { avmChargeReader, evmChargeReader, svmChargeReader } from "./charge-readers.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2, canonicalAvmNetwork } from "./avm-network.js";
 
 // What a seller sees in their logs when our router buys from them, from the
@@ -246,6 +247,8 @@ export async function getUpstreamBuyer() {
 }
 
 let avmBuyerPromise = null;
+// How long a payment we sign on Algorand can settle: 150 rounds, about 7 minutes.
+const AVM_VALID_ROUNDS = 150;
 /** True when the DEDICATED Algorand spending wallet is configured — the gate
  *  route-execute uses to advertise/refuse Algorand external routing. */
 export function avmBuyerConfigured() {
@@ -292,7 +295,7 @@ export async function getUpstreamBuyerAvm() {
     const algodConfig = relayUrl && relayToken
       ? { server: `${relayUrl}/algod`, token: { Authorization: `Bearer ${relayToken}` } }
       : { server: (process.env.ALGORAND_ALGOD_URL || "https://mainnet-api.algonode.cloud").trim(), token: "" };
-    const algorandClient = AlgorandClient.fromConfig({ algodConfig }).setDefaultValidityWindow(1000);
+    const algorandClient = AlgorandClient.fromConfig({ algodConfig }).setDefaultValidityWindow(AVM_VALID_ROUNDS);
     const client = disableVendorSpendControls(new x402Client());
     client.register("algorand:*", avmSchemeAcceptingLegacyNetwork(new ExactAvmScheme(toClientAvmSigner(Buffer.from(account.sk).toString("base64")), { algorandClient })));
     return { client, http: new x402HTTPClient(client), address: account.addr.toString() };
@@ -404,8 +407,6 @@ export async function readAfterSpend(res, maxBytes) {
 // wait is bounded by SOR_REFUSAL_MAX_WAIT_MS and by the caller's own budget
 // (route-execute hands its remaining deadline in as refusalMaxWaitMs).
 export const REFUSAL_EXPIRY_SLACK_S = 5; // clock skew between us and the facilitator
-// How long past a credential's end the later charge reading may still poll.
-const LATER_CHARGE_WAIT_MS = 3 * 60_000;
 export function refusalWindowSeconds() {
   const n = Number(process.env.SOR_REFUSAL_WINDOW_S);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 30;
@@ -1658,20 +1659,14 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         return null;
       }
     };
-    // True when the credential moved money to this seller, false when it expired
-    // unused, null when that could not be read. Runs after the request ended.
-    laterCharge = async () => {
-      if (chain === "algorand") return (await import("./avm-charge.js")).avmPaymentCharged(payload, { maxWaitMs: 50 * 60_000, pollMs: 60_000 }); // its validity is 1,000 rounds
-      if (!chainCheckable) return null;
-      const check = notDebited || (chain === "solana"
-        ? (await import("./solana-buyer.js")).confirmSvmNotDebited
-        : (await import("./evm-authorization-state.js")).confirmEvmAuthorizationUnused);
-      const until = evmCheckable ? Number(evmAuth.validBefore) + REFUSAL_EXPIRY_SLACK_S : null;
-      const v = chain === "solana"
-        ? await check({ wallet: buyer.address, sinceUnix: sentAtUnix, blockhash: svmBlockhash, lastValidBlockHeight: svmLastValid, maxWaitMs: LATER_CHARGE_WAIT_MS, pollMs: 10_000, onlyTo: payable.payTo })
-        : await check({ token: signable.asset, authorizer: evmAuth.from || buyer.address, nonce: evmAuth.nonce, chain, wallet: buyer.address, sinceUnix: sentAtUnix, untilUnix: until, pollMs: 10_000, maxWaitMs: Math.max(0, until * 1000 - Date.now()) + LATER_CHARGE_WAIT_MS });
-      return v?.debited === true ? true : v?.debited === false && v.expired === true ? false : null;
-    };
+    // Whether this exact payment settled, asked after the request has ended.
+    laterCharge = chain === "solana"
+      ? svmChargeReader({ wallet: buyer.address, memo: payload?.memo, sentAtUnix })
+      : chain === "algorand"
+        ? avmChargeReader({ payload, validRounds: AVM_VALID_ROUNDS })
+        : evmCheckable
+          ? evmChargeReader({ chain, token: signable.asset, from: evmAuth.from || buyer.address, nonce: evmAuth.nonce, untilUnix: Number(evmAuth.validBefore) + REFUSAL_EXPIRY_SLACK_S, ...(notDebited ? { check: notDebited } : {}) })
+          : null;
     // A PAID REQUEST THAT GOT NO ANSWER MAY STILL HAVE BEEN PAID. Once the
     // request carrying our payment header has been handed to the connection,
     // a timeout or a reset says nothing about whether the seller received it:

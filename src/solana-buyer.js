@@ -22,7 +22,7 @@ import { assertSigningAllowed } from "./signing-halt.js";
 import { OUR_SOLANA_WALLETS } from "./revenue-live.js";
 import { noteFundingReading } from "./funding-runway.js";
 
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const SOLANA_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 // Devnet's genesis hash is a DIFFERENT CAIP-2 suffix - an accept labeled
 // solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1... must never match mainnet.
@@ -71,7 +71,7 @@ export async function getUpstreamBuyerSvm() {
 }
 
 /** One JSON-RPC call against the Solana mainnet RPC. Injectable for tests. */
-async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6000 } = {}) {
+export async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6000 } = {}) {
   const res = await fetchImpl(RPC_URL(), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -405,6 +405,7 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
   // buyer needs it after a refusal: the credential can settle until this
   // blockhash expires, and only then is "no debit" final (confirmSvmNotDebited).
   Object.defineProperty(out, "recentBlockhash", { value: recentBlockhash, enumerable: false });
+  Object.defineProperty(out, "memo", { value: new TextDecoder().decode(memoData), enumerable: false }); // what finds this payment later (src/charge-readers.js)
   // The last block height that blockhash can land at, known only when the
   // blockhash came from our own RPC read above. A seller's blockhash carries
   // the seller's word for it, which is never read: null here, and the refusal
@@ -457,7 +458,7 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
  * A concurrent buy from the same wallet inside the window reads as debited,
  * which errs toward the safe side. Injectable RPC + clock + sleep for tests.
  */
-export async function confirmSvmNotDebited({ wallet, sinceUnix, onlyTo = null, graceMs = 8000, blockhash = null, lastValidBlockHeight = null, maxWaitMs = 90_000, pollMs = 2000, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function confirmSvmNotDebited({ wallet, sinceUnix, graceMs = 8000, blockhash = null, lastValidBlockHeight = null, maxWaitMs = 90_000, pollMs = 2000, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   if (!wallet) throw new Error("confirmSvmNotDebited: wallet required");
   const accounts = await rpcCall("getTokenAccountsByOwner", [wallet, { mint: USDC_MINT }, { encoding: "jsonParsed" }], { fetchImpl });
   const ata = accounts?.value?.[0]?.pubkey;
@@ -504,9 +505,8 @@ export async function confirmSvmNotDebited({ wallet, sinceUnix, onlyTo = null, g
         const tx = await rpcCall("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }], { fetchImpl });
         const meta = tx?.meta;
         if (!meta || meta.err) continue;
-        const paidTo = (m) => { const of = (list) => (list || []).filter((b) => b?.mint === USDC_MINT && b?.owner === onlyTo).reduce((n, b) => n + Number(b.uiTokenAmount?.amount || 0), 0); return of(m.postTokenBalances) > of(m.preTokenBalances); };
         const bal = (list) => Number((list || []).find((b) => b?.mint === USDC_MINT && b?.owner === wallet)?.uiTokenAmount?.amount || 0);
-        if (bal(meta.postTokenBalances) < bal(meta.preTokenBalances) && (!onlyTo || paidTo(meta))) return { debited: true, signature: s.signature };
+        if (bal(meta.postTokenBalances) < bal(meta.preTokenBalances)) return { debited: true, signature: s.signature };
       }
     } else if (!untilExpiry) {
       return { debited: false, observed: 0, expired: null }; // no USDC account: nothing could have moved

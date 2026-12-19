@@ -2,37 +2,44 @@
 //
 // A paid answer the router withheld, or a paid request the seller failed, is
 // not part of what the buyer pays. This bound is the seller's own: once its
-// undelivered spend in 24 h reaches SOR_SELLER_UNDELIVERED_DAILY_USD (default
-// $5, "off" disables) the router passes it over until the oldest ages out.
+// undelivered spend in 24 h reaches its allowance, the router passes it over
+// until the oldest ages out. The allowance starts at START_USD and grows by
+// what the seller has delivered, up to SOR_SELLER_UNDELIVERED_DAILY_USD
+// (default $5, "off" disables).
 //
-// - A loss counts only when a charge is shown: a settle receipt, or the chain.
-//   A failure with neither is asked about again once its payment can no longer
-//   settle (`laterCharge`), and counts then or never.
+// - A loss counts only when the charge itself is shown: a settle receipt, or
+//   this exact payment on the chain. A failure with neither is asked about once
+//   its payment can no longer settle (`laterCharge`, src/charge-readers.js).
 // - A purchase is admitted at the moment of payment, at the price quoted and
-//   for the wallet it pays. Losses plus purchases still open or unanswered by
-//   the chain stay within twice the figure.
-// - One buyer's calls add at most half of the figure, after which the seller
-//   is passed over for that buyer alone.
+//   for the wallet it pays. Losses plus purchases still open stay within the
+//   allowance plus the full figure.
+// - One buyer's calls add at most half of the allowance, after which the seller
+//   is passed over for that buyer alone; open purchases are bounded per buyer too.
 // - A seller is its host with the seller's own path prefix, and the wallet it
-//   is paid on (any chain) unless that wallet is a listed shared one.
+//   is paid on (any chain) unless that wallet is a listed shared one. A host
+//   that has delivered is judged on its own calls, not on its wallet's.
 import { randomBytes } from "node:crypto";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { unprovenSellerKeys } from "./base-unproven.js";
 import { payerHash } from "./router-people-delivery.js";
 
 export const SELLER_LOSS_WINDOW_MS = 24 * 3600_000;
-const OPEN_MAX_MS = 10 * 60_000; // a call in flight is over well before this
+const DONE_WINDOW_MS = 7 * 24 * 3600_000; // how long a delivery counts for a seller
+const OPEN_MAX_MS = 15 * 60_000; // how long a purchase with no outcome yet takes up room
 const DEFAULT_USD = 5;
+const START_USD = 1; // a seller that has not delivered here yet
+const DUST = 1e-7; // below a micro-dollar: sums of cents are not exact
 const KEYS_SWEEP_AT = 2000; // keys held before the expired ones are swept
 const CONTROL = "seller-loss-guard";
 const PROC = `${process.pid}-${randomBytes(3).toString("hex")}`;
 const SHARED = sharedLimitsEnabled();
-// key -> [{ id, at, payer, open, usd, lost }]: usd counts toward the seller,
-// lost is what this buyer's call cost in full.
+// key -> [{ id, at, payer, open, waiting, usd, lost }]: usd counts toward the
+// seller, lost is what this buyer's call cost in full, waiting is a failed call
+// whose charge is not read yet.
 const rows = new Map();
+const done = new Map(); // host key -> { usd, exp }: delivered, up to the figure
 let seq = 0, sweepAt = KEYS_SWEEP_AT;
 
-/** The daily figure in USD, or null when off. A malformed value reads as unset. */
 export function sellerLossCeilingUsd() {
   const raw = String(process.env.SOR_SELLER_UNDELIVERED_DAILY_USD ?? "").trim();
   if (/^off$/i.test(raw)) return null;
@@ -56,81 +63,153 @@ function live(key, now) {
   return list;
 }
 function sweep(now) {
-  if (rows.size < sweepAt) return;
+  if (rows.size + done.size < sweepAt) return;
   for (const k of [...rows.keys()]) live(k, now);
-  sweepAt = Math.max(KEYS_SWEEP_AT, rows.size * 2);
+  for (const [k, v] of done) if (v.exp <= now) done.delete(k);
+  sweepAt = Math.max(KEYS_SWEEP_AT, (rows.size + done.size) * 2);
 }
 const microOf = (usd) => Math.round(usd * 1e6);
 const total = (list, f) => list.reduce((n, r) => n + f(r), 0);
 const lostBy = (list, payer) => total(list, (r) => (!r.open && r.payer === payer ? r.lost : 0));
 
-/** Shared figures for the windows, 0 each with no shared store or no answer
- *  (this process's own rows still bound it then). */
-async function sharedSums(names, openKeys, now) {
-  const all = [...names.map((key) => ({ name: "seller-loss", key, windowMs: SELLER_LOSS_WINDOW_MS })), ...openKeys.map((key) => ({ name: "seller-open", key, windowMs: OPEN_MAX_MS }))];
-  if (!SHARED) return all.map(() => 0);
-  const r = await shared.windowReadMany(all, { now });
-  if (!r?.ok) { noteSharedLimitsDegraded(CONTROL, r); return all.map(() => 0); }
-  return all.map((_, i) => (Number(r.results?.[i]?.sum) || 0) / 1e6);
+const isHost = (key) => !key.startsWith("payto:");
+const microToUsd = (v) => (Number(v) || 0) / 1e6;
+
+/** Shared figures for every window and the delivered counters, 0 each with no
+ *  shared store or no answer (this process's own rows still bound it then). */
+async function sharedFigures(keys, who, now) {
+  const none = { lost: [], mine: [], open: [], waiting: [], done: [] };
+  if (!SHARED) return none;
+  const loss = (key) => ({ name: "seller-loss", key, windowMs: SELLER_LOSS_WINDOW_MS });
+  const open = (key) => ({ name: "seller-open", key, windowMs: OPEN_MAX_MS });
+  const own = keys.map((k) => `${k}|${who}`);
+  const [r, ...counts] = await Promise.all([
+    shared.windowReadMany([...keys.map(loss), ...own.map(loss), ...keys.map(open), ...own.map(open)], { now }),
+    ...keys.map((k) => (isHost(k) ? shared.counterGet("seller-done", k, { now }) : { ok: true, value: 0 })),
+  ]);
+  for (const x of [r, ...counts]) if (!x?.ok) noteSharedLimitsDegraded(CONTROL, x);
+  const n = keys.length, sum = (i) => microToUsd(r?.ok ? r.results?.[i]?.sum : 0);
+  return {
+    lost: keys.map((_, i) => sum(i)), mine: keys.map((_, i) => sum(n + i)),
+    open: keys.map((_, i) => sum(2 * n + i)), waiting: keys.map((_, i) => sum(3 * n + i)),
+    done: counts.map((c) => (c?.ok ? microToUsd(c.value) : 0)),
+  };
 }
 
-/** Book a call to a seller at the most it can cost. Resolves { ok, handle }, or
- *  { ok: false, busy } when it is at its bound (busy: only calls in flight are
- *  in the way). Close the handle with closeSellerSpend. */
+/** Book a purchase from a seller at the price quoted. Resolves { ok, handle }, or
+ *  { ok: false, busy } when it is at its bound (busy: only purchases still open
+ *  are in the way). Close the handle with closeSellerSpend. */
 export async function reserveSellerSpend({ seller, url = null, payTo = null, payer = null, usd, now = Date.now() }) {
   const ceiling = sellerLossCeilingUsd();
   const keys = ceiling == null ? [] : keysOf({ seller, url, payTo });
   if (!keys.length) return { ok: true, handle: null };
   const who = payerHash(payer);
-  const sums = await sharedSums([...keys, ...keys.map((k) => `${k}|${who}`)], keys, now);
+  const far = await sharedFigures(keys, who, now);
   // No await from here to the booking: two calls cannot both take the last room.
-  const mine = [];
+  const at = (list, i) => list[i] || 0;
+  const delivered = keys.reduce((n, k, i) => Math.max(n, at(far.done, i), done.get(k)?.exp > now ? done.get(k).usd : 0), 0);
+  const allowance = Math.min(ceiling, START_USD + delivered), room = allowance + ceiling;
   for (let i = 0; i < keys.length; i++) {
-    const list = live(keys[i], now);
-    const lost = Math.max(sums[i], total(list, (r) => (r.open ? 0 : r.usd)));
-    mine.push(Math.max(sums[keys.length + i], lostBy(list, who)));
-    if (lost >= ceiling || mine[i] >= ceiling / 2) return { ok: false, busy: false };
-    const open = Math.max(sums[2 * keys.length + i], total(list, (r) => (r.open ? r.usd : 0)));
+    if (delivered > 0 && !isHost(keys[i])) continue;
+    const list = live(keys[i], now), own = list.filter((r) => r.payer === who);
+    const lost = Math.max(at(far.lost, i), total(list, (r) => (r.open ? 0 : r.usd)));
+    const mine = Math.max(at(far.mine, i), lostBy(list, who));
+    if (lost >= allowance - DUST || mine >= allowance / 2 - DUST) return { ok: false, busy: false };
+    const open = Math.max(at(far.open, i), total(list, (r) => (r.open ? r.usd : 0)));
+    const ownOpen = total(own, (r) => (r.open ? r.usd : 0));
+    const waiting = Math.max(at(far.waiting, i), total(own, (r) => (r.waiting ? r.usd : 0)));
     // A seller with nothing booked is always tried, whatever one call costs.
-    if (lost + open > 0 && lost + open + usd > 2 * ceiling) return { ok: false, busy: open > 0 };
+    if (lost + open > 0 && lost + open + usd > room + DUST) return { ok: false, busy: open > 0 };
+    if ((ownOpen > 0 && ownOpen + usd > room / 2 + DUST) || waiting >= room / 4) return { ok: false, busy: true };
   }
-  const handle = { id: ++seq, keys, usd, payer: who, mine, share: ceiling / 2 };
+  const handle = { id: ++seq, keys, usd, payer: who, share: allowance / 2, ceiling };
   if (SHARED) for (const k of keys) void sharedWrite(CONTROL, shared.windowAdd("seller-open", k, { windowMs: OPEN_MAX_MS, member: `${PROC}:${handle.id}`, weight: microOf(usd), now }));
   for (const k of keys) rows.set(k, [...(rows.get(k) || []), { id: handle.id, at: now, payer: who, open: true, usd, lost: 0 }]);
   sweep(now);
   return { ok: true, handle };
 }
 
+// The later readings wait out their payment on a timer, hold a slot only while
+// they read, and are asked again when the chain could not be read.
+const READS_AT_ONCE = 20, READS_WAITING_MAX = 2000, READ_TRIES = 5, READ_AGAIN_MS = 30_000, READ_MAX_MS = 60_000;
+let reading = 0, pending = 0;
+const turns = [];
+const pause = (ms) => new Promise((r) => { setTimeout(r, Math.max(0, ms)).unref?.(); });
+async function inTurn(read) {
+  if (reading >= READS_AT_ONCE) await new Promise((r) => turns.push(r)); else reading++;
+  try { return await Promise.race([read(), pause(READ_MAX_MS).then(() => null)]); } catch { return null; } finally { const next = turns.shift(); if (next) next(); else reading--; }
+}
+async function readLater(later, { sleep = pause } = {}) {
+  if (typeof later !== "function" || pending >= READS_WAITING_MAX) return null;
+  pending++;
+  try {
+    for (let i = 0; i < READ_TRIES; i++) {
+      await sleep(i ? READ_AGAIN_MS * 2 ** (i - 1) : (later.notBefore || 0) - Date.now());
+      const v = await inTurn(later);
+      if (v === true || v === false) return v;
+    }
+    return null;
+  } finally { pending--; }
+}
+/** Readings waiting, and running, for tests. */
+export const __sellerReadsForTests = () => ({ pending, reading });
+
 /** A paid call failed for `usd`: it is a loss when a charge is shown, else it
  *  stays open until `later` (resolves true, false, or null when unreadable)
- *  says. Resolves once settled; never throws. */
-export async function failSellerSpend(handle, usd, { shown = false, later = null } = {}) {
-  if (!handle || handle.closed) return;
-  if (shown || !(usd > 0)) return closeSellerSpend(handle, usd);
-  let charged = null;
-  try { charged = typeof later === "function" ? await later() : null; } catch { charged = null; }
+ *  says. Resolves the charge read (true, false or null); never throws. */
+export async function failSellerSpend(handle, usd, { shown = false, later = null, sleep } = {}) {
+  if (shown || !(usd > 0)) { closeSellerSpend(handle, usd); return shown; }
+  if (handle && !handle.closed) {
+    handle.waiting = true;
+    for (const k of handle.keys) {
+      for (const r of rows.get(k) || []) if (r.id === handle.id) r.waiting = true;
+      if (SHARED) void sharedWrite(CONTROL, shared.windowAdd("seller-open", `${k}|${handle.payer}`, { windowMs: OPEN_MAX_MS, member: `${PROC}:${handle.id}`, weight: microOf(handle.usd) }));
+    }
+  }
+  const charged = await readLater(later, { sleep });
   closeSellerSpend(handle, charged === true ? usd : 0);
+  return charged;
 }
 
 /** The call ended: `lostUsd` is what was paid with nothing delivered (0 when it
- *  delivered or was never paid). */
-export function closeSellerSpend(handle, lostUsd = 0, now = Date.now()) {
+ *  delivered or was never paid); `deliveredUsd` is what was paid and delivered. */
+export function closeSellerSpend(handle, lostUsd = 0, { now = Date.now(), deliveredUsd = 0 } = {}) {
   if (!handle || handle.closed) return;
   handle.closed = true;
-  if (SHARED) for (const k of handle.keys) void sharedWrite(CONTROL, shared.windowRemove("seller-open", k, { member: `${PROC}:${handle.id}`, weight: microOf(handle.usd) }));
+  const member = `${PROC}:${handle.id}`;
   const lost = Math.max(0, Number(lostUsd) || 0);
-  handle.keys.forEach((k, i) => {
+  for (const k of handle.keys) {
+    if (SHARED) {
+      void sharedWrite(CONTROL, shared.windowRemove("seller-open", k, { member, weight: microOf(handle.usd) }));
+      if (handle.waiting) void sharedWrite(CONTROL, shared.windowRemove("seller-open", `${k}|${handle.payer}`, { member, weight: microOf(handle.usd) }));
+    }
     const list = (rows.get(k) || []).filter((r) => r.id !== handle.id);
     if (lost > 0) {
-      const usd = Math.min(lost, Math.max(0, handle.share - Math.max(handle.mine[i], lostBy(fresh(list, now), handle.payer))));
-      list.push({ id: handle.id, at: now, payer: handle.payer, open: false, usd, lost });
-      const add = (key, v) => { if (SHARED && v > 0) void sharedWrite(CONTROL, shared.windowAdd("seller-loss", key, { windowMs: SELLER_LOSS_WINDOW_MS, member: `${PROC}:${handle.id}`, weight: microOf(v), now })); };
-      add(k, usd);
-      add(`${k}|${handle.payer}`, lost);
+      const before = lostBy(fresh(list, now), handle.payer);
+      list.push({ id: handle.id, at: now, payer: handle.payer, open: false, usd: Math.min(lost, Math.max(0, handle.share - before)), lost });
+      if (SHARED) void shareLoss(k, handle, lost, member, now);
     }
     if (list.length) rows.set(k, list); else rows.delete(k);
-  });
+    if (deliveredUsd > 0 && isHost(k)) noteDelivered(k, deliveredUsd, handle.ceiling, now);
+  }
+}
+// The buyer's own count is added first and answers with its sum, so two replicas
+// together never add more than the buyer's share to the seller's count.
+async function shareLoss(k, handle, lost, member, now) {
+  const add = (key, usd) => shared.windowAdd("seller-loss", key, { windowMs: SELLER_LOSS_WINDOW_MS, member, weight: microOf(usd), now });
+  const mine = add(`${k}|${handle.payer}`, lost);
+  void sharedWrite(CONTROL, mine);
+  const r = await mine;
+  if (!r?.ok) return;
+  const usd = Math.min(lost, Math.max(0, handle.share - Math.max(0, microToUsd(r.sum) - lost)));
+  if (usd > 0) await sharedWrite(CONTROL, add(k, usd));
+}
+function noteDelivered(k, usd, ceiling, now) {
+  const had = done.get(k), kept = had?.exp > now ? had.usd : 0;
+  if (kept >= ceiling) return; // the allowance is at its most
+  done.set(k, { usd: kept + usd, exp: kept ? had.exp : now + DONE_WINDOW_MS });
+  if (SHARED) void sharedWrite(CONTROL, shared.counterAdd("seller-done", k, microOf(usd), DONE_WINDOW_MS, { now }));
 }
 
-export function __resetSellerLossForTests() { rows.clear(); sweepAt = KEYS_SWEEP_AT; }
-export const __sellerLossKeysForTests = () => rows.size;
+export function __resetSellerLossForTests() { rows.clear(); done.clear(); sweepAt = KEYS_SWEEP_AT; }
+export const __sellerLossKeysForTests = () => rows.size + done.size;

@@ -779,5 +779,13 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   ok(spent?.weak === true && !spent.unscanned, `a weak match stands when the work budget ends after it (${JSON.stringify(spent)})`);
 }
 
+{
+  // Lead rows parted by spaces alone: two on end, a company job and a contact of
+  // the person's own. Figures, businesses and public directories are not.
+  const hit = (b) => { const h = scanPersonData({ data: b }); return !!h && !h.weak; };
+  for (const b of ["Jane Doe CEO 415-555-0132\nRaj Patel CTO (212) 555-0188", ["Jane Doe Acme Corp VP Sales +14155550132", "Raj Patel Beta LLC Director of Product 212-555-0188"], [{ line: "Jane Doe CEO jdoe@acme.example" }, { line: "Raj Patel CTO rpatel@beta.example" }], "1. JANE DOE CEO 415-555-0132 2. RAJ PATEL Director 212-555-0188"]) ok(hit(b), `lead rows parted by spaces are found (${JSON.stringify(b).slice(0, 60)})`);
+  for (const b of ["Jane Doe CEO 1 250 500\nRaj Patel CTO 1 150 500", "Jane Doe Director 2019-05-01 2021-06-30\nRaj Patel Director 2018-01-01 2020-12-31", "Jane Doe CEO 9780141439518\nRaj Patel CTO 9780142437179", "Blue Ridge Bakery 828-555-0100\nSunny Side Cafe 828-555-0101", "For press, call Jane Doe CEO 415-555-0132.", "Grand Plaza General Store 212-555-0188\nOcean View Property Manager 415-555-0132"]) ok(scanPersonData({ data: b }) === null, `control: ${JSON.stringify(b).slice(0, 60)} is delivered`);
+  ok(scanPersonData({ data: "Jane Doe CEO 415-555-0132\nRaj Patel CTO 212-555-0188" }, { sent: { a: "Jane Doe", b: "415-555-0132", c: "Raj Patel", d: "212-555-0188" } }) === null, "control: rows the caller sent itself are an echo");
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

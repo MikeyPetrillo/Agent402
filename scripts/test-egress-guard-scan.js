@@ -119,6 +119,7 @@ export const ALLOWED = [
   { file: "src/backup.js", calls: 1, values: 0, hosts: "BACKUP_S3_ENDPOINT", why: "uploads backups to the bucket endpoint the operator sets; no request input reaches it" },
   { file: "src/btc-usd-rate.js", calls: 1, values: 0, hosts: "the CoinGecko host (src/tools/coingecko-endpoint.js)", why: "reads the bitcoin price from the market data host chosen by tier" },
   { file: "src/cashcat-quote.js", calls: 0, values: 1, hosts: "the configured chain RPC", why: "an injectable fetch for its suite; a JSON-RPC caller for an RPC URL this server chose" },
+  { file: "src/charge-readers.js", calls: 0, values: 1, hosts: "the configured Algorand indexers", why: "an injectable fetch for its suite; reads whether a payment of ours was confirmed" },
   { file: "src/circle-facilitator.js", calls: 1, values: 0, hosts: "the Circle facilitator API", why: "the default fetch of the facilitator client; the base URL is a constant or its setting" },
   { file: "src/db-probe.js", calls: 1, values: 0, hosts: "the state database host", why: "a TCP reachability probe of the database host in this deployment's settings" },
   { file: "src/decision-one.js", calls: 1, values: 1, hosts: "openrouter.ai", why: "the judgment model's endpoint (a constant or its setting), with an injectable fetch for its suite" },

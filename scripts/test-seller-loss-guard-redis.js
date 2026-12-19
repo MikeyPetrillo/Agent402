@@ -28,8 +28,12 @@ const env = { ...process.env, POW_SECRET: "test", SHARED_LIMITS_PREFIX: `slg${pr
 delete env.SOR_SELLER_UNDELIVERED_DAILY_USD;
 const replica = (seller, payer = "z") => /granted=true/.test(spawnSync(process.execPath, [SELF, "child", seller, payer], { env, encoding: "utf8" }).stdout);
 const seen = [1, 2, 3].map((n) => replica("https://shared.example", `buyer${n}`));
-ok(seen.join() === "true,true,false", `two $3 losses on two replicas hold the seller on a third (${seen.join()})`);
+ok(seen.join() === "true,true,false", `two buyers' losses on two replicas hold the seller on a third (${seen.join()})`);
 ok(replica("https://other.example", "buyer1"), "control: another seller is tried");
 ok(!replica("https://other.example", "buyer1") && replica("https://other.example", "buyer2"), "a buyer past its half on one replica is passed over on the next; another buyer is not");
+// One buyer failing on several replicas at once adds its half and no more.
+const { spawn } = await import("node:child_process");
+const both = await Promise.all([1, 2, 3].map(() => new Promise((f) => { let out = ""; const c = spawn(process.execPath, [SELF, "child", "https://race.example", "solo"], { env }); c.stdout.on("data", (d) => { out += d; }); c.on("close", () => f(/granted=true/.test(out))); })));
+ok(both.some(Boolean) && replica("https://race.example", "other"), `one buyer on three replicas at once does not hold the seller for another (${both.join()})`);
 console.log(`\ntest-seller-loss-guard-redis: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

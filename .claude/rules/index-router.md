@@ -558,9 +558,10 @@ Loaded when an index, discovery, router or buyer file is read.
   contract requires among `model`, `messages`, `prompt` and `input`, or `model` and `messages`
   when it declares none. The next candidate is tried first (trace step `chat_fields_missing`);
   with none left the answer is 400 naming each field as `params.<field>` (the error carries
-  `missing`), before any booking or signature. `contractFieldsMissing` is the after-the-fact
-  twin: it names the contract's required body fields the call lacked when the seller's paid
-  answer was a 400 or 422.
+  `missing`), before any booking or signature. `contractFieldsMissing` does the
+  same for every body field the seller's own request contract requires (trace step
+  `required_fields_missing`); its 400 counts the fields and leaves the seller's names in the
+  contract.
 - **External spend guard:** `src/external-spend-guard.js` (per payer and per chain wallet).
 - **Per-minute spend ceilings:** `SOR_SPEND_CAP_ATOMIC` (atomic USDC, default 2000000) is the
   alarm on what `payX402` holds for outside sellers in one minute, summed across buyers
@@ -597,9 +598,11 @@ Loaded when an index, discovery, router or buyer file is read.
   `SOR_EVM_UNPROVEN_CHAINS` lists a chain (above). Off Base no
   buyer payment settles back into the spending wallet, so each chain's balance is funded by hand.
 - `SOR_SELLER_UNDELIVERED_DAILY_USD` (default 5, `off` disables): what one outside seller may
-  be paid in 24 h without delivering before route-execute passes it over; one buyer adds at most
-  half of it (`src/seller-loss-guard.js`). The payers ask it through `admit` right before signing,
-  and a loss counts only with `chargeShown`, or once `laterCharge` reads the charge on chain.
+  be paid in 24 h without delivering before route-execute passes it over, starting at $1 and
+  growing by what the seller delivered in seven days; one buyer adds at most half of it
+  (`src/seller-loss-guard.js`). The payers ask it through `admit` right before signing, and a
+  loss counts only with `chargeShown`, or once `laterCharge` (`src/charge-readers.js`) finds that
+  exact payment on chain after its credential ends; one shown unpaid leaves the chain's day too.
 - **Spending wallet trend:** `upstreamBuyer.trend` on `/api/gateway-status` reads `draining` after
   `UPSTREAM_BUYER_DROP_READS` (default 3) consecutive reads more than `UPSTREAM_BUYER_DROP_TOLERANCE_USD`
   (default 0.5) under the Base wallet's high-water mark (`src/upstream-buyer-status.js`). The mark,
