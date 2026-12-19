@@ -7,9 +7,10 @@
 // what the seller has delivered, up to SOR_SELLER_UNDELIVERED_DAILY_USD
 // (default $5, "off" disables).
 //
-// - A loss counts only when the charge itself is shown: a settle receipt, or
-//   this exact payment on the chain. A failure with neither is asked about once
-//   its payment can no longer settle (`laterCharge`, src/charge-readers.js).
+// - A loss counts when the charge is shown, by a settle receipt or by this exact
+//   payment on the chain, or when a Solana account holds too many rows to read in
+//   full (src/charge-readers.js). A failure with neither is asked about once its
+//   payment can no longer settle (`laterCharge`, src/charge-readers.js).
 // - A purchase is admitted at the moment of payment, at the price quoted and
 //   for the wallet it pays. Losses plus purchases still open stay within the
 //   allowance plus the full figure.

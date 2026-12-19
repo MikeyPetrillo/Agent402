@@ -1,13 +1,14 @@
 // Did this exact payment of ours settle? Asked after a seller failed a paid
 // call, once its credential can no longer settle, and answered by the mark each
-// rail fixes at signing, so another payment to the same seller never counts:
+// rail fixes at signing, so another payment to the same seller does not count,
+// except one of the same amount and memo when a Tempo payment is sponsored:
 //   EVM       the EIP-3009 nonce (src/evm-authorization-state.js)
 //   Solana    our signature on the transaction
 //   Algorand  the transaction id
 //   Tempo     the transaction hash, or the transfer's memo when sponsored
 //             (tempoPaymentCharged, src/tempo-buyer.js)
-// Each resolves true (settled), false (it did not, and cannot now) or null (not
-// readable now: ask again). `notBefore` is when the first reading can be final.
+// Each resolves true (settled, or a Solana account too full to read), false (it
+// did not, and cannot now) or null (not readable now: ask again). `notBefore` is when the first reading can be final.
 // A reader holds only the few fields it needs, never the call it is about.
 import algosdk from "algosdk";
 import { readJsonCapped } from "./capped-body.js";

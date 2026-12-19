@@ -298,7 +298,7 @@ async function credentialExpiry(credential) {
       && TxEnvelopeTempo.serialize(tx) === payload.signature) hash = TxEnvelopeTempo.hash(tx);
     // transferWithMemo(address,uint256,bytes32): the memo is its last word.
     const data = (tx.calls || []).filter((c) => String(c?.to).toLowerCase() === TEMPO_USDC.toLowerCase()).map((c) => String(c.data || "")).find((d) => d.length === 2 + 8 + 3 * 64);
-    return { validBefore, from, hash, memo: data ? "0x" + data.slice(-64).toLowerCase() : null };
+    return { validBefore, from, hash, memo: data ? "0x" + data.slice(-64).toLowerCase() : null, amount: data ? BigInt("0x" + data.slice(-128, -64)) : null };
   } catch { return null; }
 }
 
@@ -306,7 +306,7 @@ async function credentialExpiry(credential) {
 const MEMO_TRANSFER_TOPIC = "0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0";
 /** Whether the transfer a credential signs reached `recipient`, by the memo it
  *  carries (src/charge-readers.js) and told by its transaction hash. A sponsored
- *  one has no hash, so a transfer under the memo shows it. Null until the chain's head is past the credential's validBefore. */
+ *  one has no hash, so a transfer of its amount under the memo shows it. Null until the chain's head is past the credential's validBefore. */
 export async function tempoPaymentCharged(credential, { recipient, fromBlock, rpcFn = rpc } = {}) {
   const exp = await credentialExpiry(credential);
   if (!exp?.memo || !Number.isInteger(fromBlock)) return null;
@@ -317,8 +317,9 @@ export async function tempoPaymentCharged(credential, { recipient, fromBlock, rp
   const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: head.number, address: TEMPO_USDC, topics: [MEMO_TRANSFER_TOPIC, word(exp.from), word(recipient), exp.memo] }], { timeoutMs: 15000 });
   if (!Array.isArray(logs)) return null;
   // Ours is told by its hash when we have it.
-  if (exp.hash ? logs.some((l) => String(l?.transactionHash).toLowerCase() === exp.hash.toLowerCase()) : logs.length > 0) return true;
-  if (logs.length) return null; // the same transfer under another hash: not told apart
+  const amountOf = (l) => { try { return l?.data && l.data !== "0x" ? BigInt(l.data) : null; } catch { return null; } };
+  if (exp.hash ? logs.some((l) => String(l?.transactionHash).toLowerCase() === exp.hash.toLowerCase()) : logs.some((l) => amountOf(l) === null || amountOf(l) === exp.amount)) return true;
+  if (logs.length) return null; // a transfer under our memo, by another hash or amount: not told apart
   // Empty logs are only as good as the node that answered them (the rule of
   // tempoCredentialVerdict): no receipt of ours that succeeded, and the same head.
   // A sponsored payment has no hash to ask for, so it is never a "no" here.

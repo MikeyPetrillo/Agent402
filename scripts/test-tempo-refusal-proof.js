@@ -331,6 +331,9 @@ for (const [label, setup] of [
     const ask = (logs) => tempoPaymentCharged(sponsored, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain({ logs: () => logs }) });
     const one = await ask([{ transactionHash: "0x1" }]), none = await ask([]), both = await ask([{}, {}]);
     ok(one === true && none === null && both === true, `a sponsored payment is read by its own transfer (${one}, ${none}, ${both})`);
+    const word = (n) => ({ data: "0x" + n.toString(16).padStart(64, "0") });
+    const less = await ask([word(10)]), same = await ask([word(10), word(2000)]);
+    ok(less === null && same === true, `...and by its own amount (${less}, ${same})`);
   }
   ok(await read({ receipt: () => ({ status: "0x1" }) }) === null && await read({ receipt: () => ({ status: "0x0" }) }) === false && await read({ reorg: true }) === null, "empty logs beside our own receipt, or under a changed head, are no answer; a reverted payment is none");
   ok(asked.topics[0] !== TRANSFER_TOPIC && asked.topics[1].endsWith(SIGNER.slice(2).toLowerCase()) && asked.topics[2].endsWith(RECIPIENT.slice(2).toLowerCase()) && asked.topics[3] === "0x" + "00".repeat(32), "asked for our own transfer to this recipient, by its memo");

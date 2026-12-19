@@ -602,7 +602,8 @@ Loaded when an index, discovery, router or buyer file is read.
   growing by what the seller delivered in seven days; one buyer adds at most half of it
   (`src/seller-loss-guard.js`). The payers ask it through `admit` right before signing, and a
   loss counts only with `chargeShown`, or once `laterCharge` (`src/charge-readers.js`) finds that
-  exact payment on chain after its credential ends; one shown unpaid leaves the chain's day too.
+  exact payment on chain after its credential ends, or cannot read a Solana account in full; one
+  shown unpaid leaves the chain's day too.
 - **Spending wallet trend:** `upstreamBuyer.trend` on `/api/gateway-status` reads `draining` after
   `UPSTREAM_BUYER_DROP_READS` (default 3) consecutive reads more than `UPSTREAM_BUYER_DROP_TOLERANCE_USD`
   (default 0.5) under the Base wallet's high-water mark (`src/upstream-buyer-status.js`). The mark,
