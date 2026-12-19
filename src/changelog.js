@@ -104,7 +104,7 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
-    date: "2026-12-18",
+    date: "2026-12-19",
     title: "Claude connector page: by-use prices",
     shownWhen: () => mediaMeterEnabled() && meterEnabled(),
     items: [
@@ -112,7 +112,7 @@ const ENTRIES = [
     ],
   },
   {
-    date: "2026-12-18",
+    date: "2026-12-19",
     title: "Page reads, PDF headings and connector search",
     items: [
       "Tools: Page reads leave out a heading whose wrapper the page hides (hidden, aria-hidden, or an inline display:none or visibility:hidden), as they did before v2.29.6.",

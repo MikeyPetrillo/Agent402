@@ -442,6 +442,10 @@ const SORT_WORD_RE = new RegExp(`^(?:${PHONE_SORT}|${PHONE_WORD}|day|evening|nig
 // Words that sort a line only where the label is a phone's alone.
 const LINE_WORD_RE = /^(?:sales|support|service|reception|toll[ -]free|freephone|24h|24 ?\/ ?7|emergency|after hours)$/i;
 const sortWord = (x, label) => SORT_WORD_RE.test(x) || (/^(?:tel|phone)/i.test(label) && LINE_WORD_RE.test(x));
+// A label that says phone outright ("Work phone", "Tel", "Direct line").
+const PHONE_SAID_RE = /^[([]?(?:[a-z]+[ -])?(?:tel|telephone|phone|fax|direct (?:line|dial))(?![a-z])/i;
+// What a report counts: "Orders - Phone" splits a figure by channel.
+const COUNTED_RE = /(?:^|[^a-z])(?:revenues?|turnover|income|earnings|sales|orders?|units?|sold|traffic|visits?|visitors|views|clicks|impressions|conversions?|bookings?|customers|users|sessions|leads|calls|spend|budget|costs?|profits?|margin|installs|downloads|subscribers|subscriptions|signups|net|gross|arr|mrr|gmv|volume|requests|tickets|total|totals|responses|contacts|payments|refunds|returns|transactions|usage)(?![a-z])/i;
 // The label a cell is, or "" ("Tel", "Phone 1", "Mobile [work]").
 const labelCell = (c) => {
   if (!/^[a-z]/i.test(c)) return "";
@@ -550,7 +554,6 @@ function localNamesPerson(local, words) {
 // address). Separately, a record naming a person under a name key beside a
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
-// A key naming who wrote or holds a thing: a "title" beside it is the thing's.
 // Whether the value of a bare "title" key is a job and nothing else: every
 // word of it is a job word, a rank, a field or a joining word ("Senior Director
 // of Product Marketing"). Any other value may be a headline or a product
@@ -566,6 +569,7 @@ const thingTitle = (k) => {
 };
 const plainJob = (x) => x.split(" ").every((y) => TITLE_WORD_RE.test(y.replace(/[.,]$/, "")) || JOB_VALUE_RE.test(y));
 const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
+// A key naming who wrote or holds a thing: a "title" beside it is the thing's.
 const BYLINE_WORDS = new Set("author from by byline committer contributor creator maintainer editor writer user assignee reporter poster speaker presenter submitter reviewer interviewee guest".split(" ").flatMap((w) => [w, `${w}s`]));
 const bylineKey = (k) => (ONE_WORD_KEY_RE.test(k) ? BYLINE_WORDS.has(k) : keyWords(k).some((w) => BYLINE_WORDS.has(w)));
 // The fixed work units one atom costs beside its length.
@@ -622,7 +626,7 @@ function cellsOf(s, budget) {
     if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
     // The cell a bracket or a spaced dash opens, by its index ("Mobile (Spain): 612").
-    if (cut === 3 && c === 32) { end(i); (out.dashed ??= new Set()).add(out.length); (out.bracketed ??= new Set()).add(out.length); start = i + 3; i += 2; continue; }
+    if (cut === 3 && c === 32) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 3; i += 2; continue; }
     if (cut && c === 40) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 1; continue; }
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
@@ -824,6 +828,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         if (c === LINE) {
           group = ++groups;
           labelled = "";
+          began = at + 1;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
           continue;
@@ -839,9 +844,10 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         if (c.length > 24) labelled = "";
         else if (labelled && (LABEL_NO_RE.test(c) || ((opened || /^[([-]/.test(c)) && sortWord(noAccents(c.trim()).replace(/^[([-] ?|[)\]]?[.:]?$/g, ""), labelled)))) continue;
         else {
-          // "Jane Doe - CEO - Acme - Phone: 612": a dash's phone label serves
-          // the name or job up to three cells before it in the same sentence.
-          const reach = opened && cells.dashed?.has(i) && /^(?:tel|phone)/i.test(c) ? 3 : 1;
+          // "Jane Doe - CEO - Acme - Phone: 612", "Acme (Tel: 612": a label that
+          // says phone serves the name or job up to three cells before it in
+          // the same sentence and line, unless it splits a count.
+          const reach = PHONE_SAID_RE.test(c) && !COUNTED_RE.test(prev) ? 3 : 1;
           const beside = (x) => x && !x.joined && x.at < at && x.at >= Math.max(at - reach, began);
           labelled = !opened || beside(name) || beside(job) ? labelCell(c.trim()) : "";
         }

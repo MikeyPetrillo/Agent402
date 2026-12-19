@@ -7,13 +7,13 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
-## v2.29.7 - 2026-12-18
+## v2.29.7 - 2026-12-19
 
-### 2026-12-18 (Claude connector page: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
+### 2026-12-19 (Claude connector page: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
 MCP:
 - The Claude connector's page shows the same price as the connector for a tool charged by use.
 
-### 2026-12-18 (Page reads, PDF headings and connector search)
+### 2026-12-19 (Page reads, PDF headings and connector search)
 Tools:
 - Page reads leave out a heading whose wrapper the page hides (hidden, aria-hidden, or an inline display:none or visibility:hidden), as they did before v2.29.6.
 - PDF to markdown keeps numbered steps such as "1. Enter your name" as text, keeps titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
