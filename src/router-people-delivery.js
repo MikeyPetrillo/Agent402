@@ -420,7 +420,8 @@ function contactIn(s) {
 // Salaries, years, sizes and thousands are typeset so too ("120000\u2013150000",
 // "501\u20131000", "383\u00a0285\u00a0000"), so figures are a phone only by a shape that
 // no amount has (a country code, a trunk zero, a bracketed area code, 3-3-4 or
-// a mobile's own groups), or where the field's key or label says phone.
+// a mobile's own groups), or where the field's key says phone. A label's word
+// does not decide: "Phone: 383" also counts orders taken by phone.
 const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2043\u2060\u2212\u223c\u3000\u30fb\ufe58\ufe63\uff08-\uff19]/;
 const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
 const TYPESET_DIGIT_RE = /[\u0660-\u0669\u06f0-\u06f9]/g;
@@ -435,40 +436,7 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
 const PHONE_WORD = "(?:tel|telephone|telefon[oe]?|(?:cell)?phone|mobile|mobil|movil|mob|cell|ph|fax|contact|whatsapp)";
 const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
 const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
-const LABEL_CELL_RE = new RegExp(`^(${PHONE_LABEL})(?: ?#? ?\\d{0,2})?\\.?(?: ?[(\\[]([a-z0-9 -]{2,16})\\]?)?[.:]?$`, "i");
-// The words a bracket or a dash adds to a phone's label ("Mobile (Spain)",
-// "Tel. - work"): a closed list, so a measure ("Mobile (revenue)") is none.
-const SORT_WORD_RE = new RegExp(`^(?:${PHONE_SORT}|${PHONE_WORD}|day|evening|night|daytime|bureau|casa|trabajo|oficina|domicile|privat|uk|us|usa|u s|eu|uae|int|intl|international|national|local|africa|asia|europe|argentina|australia|austria|belgium|brazil|brasil|bulgaria|canada|chile|china|colombia|croatia|cyprus|czechia|denmark|egypt|england|estonia|finland|france|germany|ghana|greece|hong kong|hungary|iceland|india|indonesia|ireland|israel|italy|japan|kenya|korea|latvia|lithuania|luxembourg|malaysia|malta|mexico|morocco|netherlands|new zealand|nigeria|norway|pakistan|peru|philippines|poland|portugal|romania|russia|saudi arabia|scotland|serbia|singapore|slovakia|slovenia|south africa|spain|sweden|switzerland|taiwan|thailand|turkey|ukraine|united kingdom|united states|vietnam|wales|amsterdam|barcelona|berlin|dublin|london|madrid|milan|new york|paris|rome|sao paulo|tokyo|vienna|zurich)$`, "i");
-// Words that sort a line only where the label is a phone's alone.
-const LINE_WORD_RE = /^(?:sales|support|service|reception|toll[ -]free|freephone|24h|24 ?\/ ?7|emergency|after hours)$/i;
-const sortWord = (x, label) => SORT_WORD_RE.test(x) || (/^(?:tel|phone)/i.test(label) && LINE_WORD_RE.test(x));
-// A label that says phone outright ("Work phone", "Tel", "Direct line").
-const PHONE_SAID_RE = /(?:^|[^a-z])(?:tel|telephone|telefon[oe]?|(?:cell|tele)?phone|fax|direct (?:line|dial))(?![a-z])/i;
-const PHONE_FIRST_RE = /^(?:[a-z]+[ -])?(?:tel|telephone|telefon[oe]?|(?:cell|tele)?phone|fax|direct (?:line|dial))(?![a-z])/i;
-// What a report counts: "Orders - Phone" splits a figure by channel.
-const COUNTED_RE = /(?:^|[^a-z])(?:revenues?|turnover|income|earnings|sales|orders?|units?|sold|traffic|visits?|visitors|views|clicks|impressions|conversions?|bookings?|customers|users|sessions|leads|calls|spend|budget|costs?|profits?|margin|installs|downloads|subscribers|subscriptions|signups|net|gross|arr|mrr|gmv|volume|requests|tickets|total|totals|responses|contacts|payments|refunds|returns|transactions|usage|headcount|audience|pipeline|inventory|share|demand|growth)(?![a-z])/i;
-// So does any plural ("Inquiries - Phone"), but not a place or a company's
-// name ("Los Angeles", "Acme Systems").
-const PLURAL_RE = /(?:^|[^a-z])[a-z]+[^siu\W]s$/i;
-const PLURAL_NAME_RE = /(?:^|[^a-z])(?:angeles|vegas|texas|dallas|athens|brussels|naples|wales|netherlands|states|philippines|emirates|buenos aires)$|[a-z] (?:systems|industries|holdings|partners|associates|technologies|solutions|services|labs|works|brothers|enterprises|ventures|studios|foods|motors|airlines|properties|consultants|lawyers|attorneys|architects|advisors|advisers|realtors|group|brands|games|networks|robotics|analytics|logistics|electronics|pharmaceuticals|therapeutics|materials|semiconductors|communications|instruments|laboratories|products|resources|securities|investments|hotels|stores|schools|hospitals|homes)$/i;
-const counted = (x) => COUNTED_RE.test(x) || (x.length <= 60 && PLURAL_RE.test(x = x.trim()) && !PLURAL_NAME_RE.test(x));
-// Another channel with figures of its own on the line ("Enrollment - Phone:
-// 383; Web: 512"): the line splits a count by channel.
-const CHANNEL_RE = /^ ?[(\[]?(?:web|web ?site|online|e-?mail|(?:in[ -]?)?store|(?:live )?chat|app|desktop|mail|post|walk[ -]?ins?|social(?: media)?|sms|text|branch(?:es)?|retail|in[ -]person|other) ?:?$/i;
-const FIGURES_RE = /^[ :]*[$\u20ac\u00a3]?\d[\d\s.,%\u00b7\u2010-\u2015-]{0,24}$/;
-const byChannel = (cells, from, to) => {
-  for (let i = from; i < to - 1; i++) if (cells[i].length <= 16 && typeof cells[i + 1] === "string" && CHANNEL_RE.test(cells[i]) && FIGURES_RE.test(cells[i + 1])) return true;
-  return false;
-};
-// The label a cell is, or "" ("Tel", "Phone 1", "Mobile [work]").
-const labelCell = (c) => {
-  if (!/^[a-z]/i.test(c)) return "";
-  const m = LABEL_CELL_RE.exec(noAccents(c));
-  return m && (!m[2] || sortWord(m[2], m[1])) ? m[1] : "";
-};
 const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
-// What stands between a label and its figures ("Tel. no.: 612", "Phone (work): 612").
-const LABEL_NO_RE = new RegExp(`^(?:no|nr|number)[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
 const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "telefone", "mobile", "mobiles", "cellphone", "whatsapp"]);
@@ -503,18 +471,10 @@ const digitCount = (x) => x.replace(/\D/g, "").length;
 const THREES_RE = /^\D*\d{1,3}(?:[ .]\d{3})+\D*$/;
 // What typeset figures are: "strong" (a phone), "weak" (a phone or an amount:
 // the answer is withheld and the seller never barred for it) or null.
-function typesetPhone(s, { keyed = false, labelled = false, area = null } = {}) {
+function typesetPhone(s, { keyed = false, area = null } = {}) {
   const t = plainMarks(s);
   if (keyed) return contactIn(t)?.kind === "phone" ? "strong" : null;
-  if (labelled || LABEL_START_RE.test(t)) {
-    // Round amounts, years, dates and ranges are none, whatever word follows
-    // them; any other figures are weak unless they have a phone's own shape.
-    const f = t.replace(LABEL_START_RE, "").replace(LABEL_NO_RE, "");
-    const lead = /^[\d .-]*/.exec(f)[0].trim();
-    if (!/^[+(\d]/.test(f) || contactIn(f)?.kind !== "phone" || ROUND_RE.test(lead) || YEARS_RE.test(lead) || DATE_RE.test(lead)) return null;
-    return phoneShape(f, null) === "strong" ? "strong" : "weak";
-  }
-  return phoneShape(t, area);
+  return phoneShape(t.replace(LABEL_START_RE, ""), area);
 }
 const typeset = (w) => (w ? { kind: "phone", typeset: true, soft: w === "weak" } : null);
 function phoneShape(t, area) {
@@ -634,16 +594,11 @@ function cellsOf(s, budget) {
     }
     let cut = CELL_SPLIT.has(c) || c === 41 || (c === 60 && i + 1 < s.length && isAsciiL(s.charCodeAt(i + 1))) ? 1 : 0;
     if (!cut && c === 40 && i >= 2 && s.charCodeAt(i - 1) === 32 && isAsciiL(s.charCodeAt(i - 2))) cut = 1;
-    // "Acme [Tel: 612]": a square bracket parts a phone's label only.
-    if (!cut && c === 91 && (i - start < 2 || (s.charCodeAt(i - 1) === 32 && isAsciiL(s.charCodeAt(i - 2)))) && PHONE_FIRST_RE.test(noAccents(s.slice(i + 1, i + 24)))) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 1; continue; }
     if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212 || d === 47) cut = 3; }
     // A sentence's end (". " after a lowercase letter, so an initial such as
     // "Q. Doe" stays whole) and a colon before a space part cells too.
     if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
-    // The cell a bracket or a spaced dash opens, by its index ("Mobile (Spain): 612").
-    if (cut === 3 && c === 32) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 3; i += 2; continue; }
-    if (cut && c === 40) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 1; continue; }
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
   end(s.length);
@@ -791,7 +746,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (singleWords && NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
       const w = { at, group, w: core, src, sent: sent() };
       const joined = word && (at - word.at <= 2 || word.group === group);
-      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], joined: true, sent: word.sent && w.sent });
+      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent });
       if (!word || word.group !== group || !joined) word = w;
       return joined;
     }
@@ -843,37 +798,18 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
-      let labelled = "", began = at + 1, channels = null;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
-        if (c === SENTENCE) { began = at + 1; continue; }
+        if (c === SENTENCE) continue;
         if (c === LINE) {
           group = ++groups;
-          labelled = "";
-          began = at + 1;
-          channels = null;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
           continue;
         }
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
-        const hint = { keyed: underPhone, labelled: !!labelled, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
+        const hint = { keyed: underPhone, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
-        // The next cell's label; "Tel. no.: 612" parts twice on its way to it.
-        // A cell in a bracket or after a dash is a label itself only beside the
-        // name or job it belongs to ("Jane Doe (mobile)", not "Income (mobile)").
-        const opened = !!cells.bracketed?.has(i);
-        if (c.length <= 24 && !c.trim()) continue;
-        if (c.length > 24) labelled = "";
-        else if (labelled && (LABEL_NO_RE.test(c) || ((opened || /^[([-]/.test(c)) && sortWord(noAccents(c.trim()).replace(/^[([-] ?|[)\]]?[.:]?$/g, ""), labelled)))) continue;
-        else {
-          // "Jane Doe - CEO - Acme - Phone: 612", "Acme (Tel: 612": a label that
-          // says phone serves the name or job up to three cells before it in
-          // the same sentence and line, unless the line splits a count.
-          const reach = opened && PHONE_SAID_RE.test(noAccents(c)) && !counted(prev) && !(channels ??= [byChannel(cells, from, to)])[0] ? 3 : 1;
-          const beside = (x) => x && !x.joined && x.at < at && x.at >= Math.max(at - reach, began);
-          labelled = !opened || beside(name) || beside(job) ? labelCell(c.trim()) : "";
-        }
       }
       group = outer;
       src = 0;
