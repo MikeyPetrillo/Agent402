@@ -435,17 +435,22 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
 const PHONE_WORD = "(?:tel|telephone|telefon[oe]?|phone|mobile|mobil|movil|mob|cell|ph|fax|contact|whatsapp)";
 const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
 const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
-const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})(?: ?#? ?\\d{0,2})?(?: [(\\[]([a-z ]{2,14})\\]?)?[.:]?$`, "i");
-// A bracketed word that makes the label a measure's ("Mobile (revenue)").
-const MEASURE_RE = /\d|\b(?:revenue|users?|sales|volume|counts?|units?|traffic|visits?|visitors|sessions?|orders?|clicks?|views?|share|totals?|spend|costs?|price|usd|eur|gbp|installs?|downloads?|subscribers?|subs|leads|calls|minutes|growth|profit|margin|m|k|bn)\b/i;
+const LABEL_CELL_RE = new RegExp(`^(${PHONE_LABEL})(?: ?#? ?\\d{0,2})?(?: ?[(\\[]([a-z0-9 -]{2,16})\\]?)?[.:]?$`, "i");
+// The words a bracket or a dash adds to a phone's label ("Mobile (Spain)",
+// "Tel. - work"): a closed list, so a measure ("Mobile (revenue)") is none.
+const SORT_WORD_RE = new RegExp(`^(?:${PHONE_SORT}|${PHONE_WORD}|day|evening|night|daytime|bureau|casa|trabajo|oficina|domicile|privat|uk|us|usa|u s|eu|uae|int|intl|international|national|local|africa|asia|europe|argentina|australia|austria|belgium|brazil|brasil|bulgaria|canada|chile|china|colombia|croatia|cyprus|czechia|denmark|egypt|england|estonia|finland|france|germany|ghana|greece|hong kong|hungary|iceland|india|indonesia|ireland|israel|italy|japan|kenya|korea|latvia|lithuania|luxembourg|malaysia|malta|mexico|morocco|netherlands|new zealand|nigeria|norway|pakistan|peru|philippines|poland|portugal|romania|russia|saudi arabia|scotland|serbia|singapore|slovakia|slovenia|south africa|spain|sweden|switzerland|taiwan|thailand|turkey|ukraine|united kingdom|united states|vietnam|wales|amsterdam|barcelona|berlin|dublin|london|madrid|milan|new york|paris|rome|sao paulo|tokyo|vienna|zurich)$`, "i");
+// Words that sort a line only where the label is a phone's alone.
+const LINE_WORD_RE = /^(?:sales|support|service|reception|toll[ -]free|freephone|24h|24 ?\/ ?7|emergency|after hours)$/i;
+const sortWord = (x, label) => SORT_WORD_RE.test(x) || (/^(?:tel|phone)/i.test(label) && LINE_WORD_RE.test(x));
+// The label a cell is, or "" ("Tel", "Phone 1", "Mobile [work]").
 const labelCell = (c) => {
-  if (!/^[a-z]/i.test(c)) return false;
+  if (!/^[a-z]/i.test(c)) return "";
   const m = LABEL_CELL_RE.exec(noAccents(c));
-  return !!m && !(m[1] && MEASURE_RE.test(m[1]));
+  return m && (!m[2] || sortWord(m[2], m[1])) ? m[1] : "";
 };
 const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
 // What stands between a label and its figures ("Tel. no.: 612", "Phone (work): 612").
-const LABEL_NO_RE = new RegExp(`^(?:no|nr|number|\\(${PHONE_SORT})[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
+const LABEL_NO_RE = new RegExp(`^(?:no|nr|number)[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
 const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "telefone", "mobile", "mobiles", "cellphone", "whatsapp"]);
@@ -685,23 +690,24 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // A title is not its author's: the name sits under a byline's key and the
   // title outside it.
   const holds = (n, j) => !n.by || n.by === j.by;
-  const wholeJob = (j) => !/^title$/i.test(j.key) || (j.plain ??= plainJob(j.text));
+  const bare = (j) => /^title$/i.test(j.key);
+  const wholeJob = (j) => !bare(j) || (j.plain ??= plainJob(j.text));
   const prose = (n, ...xs) => {
     const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
-    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (!holds(n, j) || !titled(j) || (out.row && !wholeJob(j)))) return true;
+    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (!titled(j) || (bare(j) && !holds(n, j)) || (weakText && !wholeJob(j)))) return true;
     return !!n.src && xs.every((x) => x.src) && (n.src > 0 || xs.every((x) => x.src === n.src));
   };
   // A strong match ends the read. A weak one is kept and the read goes on
   // with the pieces of its running text dropped (the ones read before that
   // text are put back at its end), so a later match stands on its own evidence.
-  let dropped = false;
+  let dropped = false, weakText = false;
   const strong = () => out.row && !out.prose;
   // A match weak only for its figures drops them alone: the name and job stay
   // for the record's real phone or address.
   const hit = (pattern, weak, figures = false) => {
     if (!(out.row && weak)) { out.row = true; out.pattern = pattern; out.prose = weak; }
     if (weak && figures) contact = null;
-    else if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
+    else if (weak) { weakText = true; name = job = contact = word = null; names.length = 0; dropped = true; }
   };
   // The group of a record whose address field was a mailbox in its own name
   // (`box` until that name is read),
@@ -802,22 +808,27 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
-      let labelled = false;
+      let labelled = "";
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
         if (c === SENTENCE) continue;
         if (c === LINE) {
           group = ++groups;
-          labelled = false;
+          labelled = "";
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
           continue;
         }
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
-        const hint = { keyed: underPhone, labelled, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
+        const hint = { keyed: underPhone, labelled: !!labelled, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
         // The next cell's label; "Tel. no.: 612" parts twice on its way to it.
-        labelled = c.length <= 24 && ((labelCell(c.trim()) && !(cells.bracketed?.has(i) && prev.length <= 60 && MEASURE_RE.test(prev))) || (labelled && (LABEL_NO_RE.test(c) || (!!cells.bracketed?.has(i) && c.length > 1 && !MEASURE_RE.test(c)))));
+        // A cell in a bracket or after a dash is a label itself only beside the
+        // name or job it belongs to ("Jane Doe (mobile)", not "Income (mobile)").
+        const opened = !!cells.bracketed?.has(i);
+        if (c.length > 24) labelled = "";
+        else if (labelled && (LABEL_NO_RE.test(c) || ((opened || /^[([-]/.test(c)) && sortWord(noAccents(c).replace(/^[([-] ?|[)\]]?[.:]?$/g, ""), labelled)))) continue;
+        else labelled = !opened || name?.at === at - 1 || job?.at === at - 1 ? labelCell(c.trim()) : "";
       }
       group = outer;
       src = 0;
