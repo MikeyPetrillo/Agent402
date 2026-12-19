@@ -514,6 +514,8 @@ export const WEATHER_ENERGY_TOOLS = [
       `How a past stretch of up to 31 days compared with the 1991-2020 normal at any place: each day's mean temperature beside its normal and the difference, and the period's mean anomaly, precipitation total and its share of normal. The normal for a day is the 30-year mean of the 15 days centered on it, from the reanalysis archive at the 0.25 degree cell. By coordinates or place name. ?place=Chicago&start=2025-01-01&end=2025-01-31. ${ATTRIBUTIONS["open-meteo-c3s"]}`,
     tags: ["weather", "anomaly", "climate", "normal", "historical", "temperature"],
     discovery: {
+      // The 402 has no room for it beside its text; /openapi.json lists it.
+      listingOmitsOutputFields: ["precipUnit"],
       input: { lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31" },
       inputSchema: {
         properties: {

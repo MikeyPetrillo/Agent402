@@ -26,6 +26,9 @@ MCP:
 Reliability:
 - A browser job that runs out of time after its worker woke names a retry time.
 
+Router:
+- Route-and-execute recognizes lists of people's contact details in more text layouts when it checks a seller's answer; plain-text directories of professionals such as attorneys are delivered as before.
+
 ## v2.29.6 - 2026-12-18
 
 ### 2026-12-18 (Claude connector: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)

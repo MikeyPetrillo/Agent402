@@ -605,6 +605,8 @@ export const WEATHER_TOOLS = [
       `Weather forecast by day for any location, 7 days by default and up to 16: high/low temp, precipitation sum and probability, max wind, UV index, sunrise/sunset. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=35.68&lon=139.69 or ?place=Tokyo. ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather-forecast", "weather", "forecast", "daily", "global"],
     discovery: {
+      // The 402 has no room for it beside its text; /openapi.json lists it.
+      listingOmitsOutputFields: ["days.precipUnit"],
       input: { lat: 35.6762, lon: 139.6503 },
       inputSchema: {
         properties: {
@@ -748,6 +750,8 @@ export const WEATHER_TOOLS = [
       `Historical weather by day for any location and date range (up to 1 year): high/low temp, precipitation, wind, conditions. Global archive from 1940 to the most recent days (reanalysis, with weather-model data for the latest days); by coordinates or place name; no account needed. ${cacheNote("archive")} ?lat=51.51&lon=-0.13&start=2025-06-01&end=2025-06-07 (or ?place=London). ${ATTRIBUTIONS["open-meteo-c3s"]}`,
     tags: ["weather", "historical", "archive", "climate", "global"],
     discovery: {
+      // The 402 has no room for it beside its text; /openapi.json lists it.
+      listingOmitsOutputFields: ["days.precipUnit"],
       input: { lat: 51.5074, lon: -0.1278, start: "2025-06-01", end: "2025-06-07" },
       inputSchema: {
         properties: {

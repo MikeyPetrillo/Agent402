@@ -111,5 +111,13 @@ const status = (fn) => { try { fn(); return 200; } catch (e) { return e.statusCo
   ok(r?.returned === 5 && r.matched === 9000 && r.complete === false && r.truncated === true, "the shared partial-list fields ride along");
 }
 
+// A signal that has already ended starts no request (the address check, which
+// comes first, still runs).
+{
+  const { safeFetch } = await import("../src/tools/fetch-guard.js");
+  const e = await safeFetch("https://1.1.1.1/", { signal: AbortSignal.abort(), timeoutMs: 200 }).then(() => null, (x) => x);
+  ok(e?.statusCode === 504 && /ended before it finished/.test(e.message), `safeFetch: a read already ended starts no request (${e?.message})`);
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

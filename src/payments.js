@@ -1294,7 +1294,8 @@ export function withoutListingOmittedInputs(discovery, omit) {
   return { ...discovery, inputSchema: { ...discovery.inputSchema, properties: kept } };
 }
 /** A discovery block whose sample output leaves out the fields its tool names
- *  in `listingOmitsOutputFields` (dotted paths, "activity24h.tradesPerTrader"):
+ *  in `listingOmitsOutputFields` (dotted paths, "activity24h.tradesPerTrader";
+ *  a path through a list, "days.precipUnit", reads each of its records):
  *  a field added to a route whose 402 has no room for it beside the listing
  *  text it already carried. /openapi.json, the MCP listings and the tool page
  *  read the tool's full example. A path the example does not carry changes
@@ -1303,9 +1304,11 @@ export function withoutListingOmittedOutputFields(discovery, omit) {
   const ex = discovery?.output?.example;
   if (!Array.isArray(omit) || !omit.length || !ex || typeof ex !== "object" || Array.isArray(ex)) return discovery;
   const drop = (obj, parts) => {
+    if (Array.isArray(obj)) { const next = obj.map((x) => drop(x, parts)); return next.some((x, i) => x !== obj[i]) ? next : obj; }
     if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Object.hasOwn(obj, parts[0])) return obj;
     if (parts.length === 1) { const { [parts[0]]: _gone, ...rest } = obj; return rest; }
-    return { ...obj, [parts[0]]: drop(obj[parts[0]], parts.slice(1)) };
+    const next = drop(obj[parts[0]], parts.slice(1));
+    return next === obj[parts[0]] ? obj : { ...obj, [parts[0]]: next };
   };
   let out = ex;
   for (const p of omit) if (typeof p === "string" && p) out = drop(out, p.split("."));
