@@ -322,7 +322,7 @@ for (const [label, setup] of [
   const read = (o) => tempoPaymentCharged(cred, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain(o) });
   let asked;
   ok(await read({ logs: (f) => { asked = f; return [{ transactionHash: lastTxHash }]; } }) === true && await read() === false && await read({ head: () => validBeforeS - 1 }) === null, "a transfer found, none, and a chain short of the end are told apart");
-  ok(await read({ logs: () => [{ transactionHash: "0x" + "22".repeat(32) }] }) === false, "another payment under the same memo is not this one");
+  ok(await read({ logs: () => [{ transactionHash: "0x" + "22".repeat(32) }] }) === null, "the same transfer under another hash is no answer");
   {
     const Cr = Credential.deserialize(cred), env = TxEnvelopeTempo.deserialize(Cr.payload.signature);
     const unsigned = { ...env, feePayerSignature: null }; delete unsigned.signature;
@@ -330,7 +330,7 @@ for (const [label, setup] of [
     const sponsored = Credential.serialize({ challenge: Cr.challenge, payload: { type: "transaction", signature: TxEnvelopeTempo.serialize(unsigned, { format: "feePayer", sender: SIGNER, signature: { type: "secp256k1", signature: sig } }) } });
     const ask = (logs) => tempoPaymentCharged(sponsored, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain({ logs: () => logs }) });
     const one = await ask([{ transactionHash: "0x1" }]), none = await ask([]), both = await ask([{}, {}]);
-    ok(one === true && none === null && both === null, `a sponsored payment has no hash: one transfer shows it, none or several is no answer (${one}, ${none}, ${both})`);
+    ok(one === true && none === null && both === true, `a sponsored payment is read by its own transfer (${one}, ${none}, ${both})`);
   }
   ok(await read({ receipt: () => ({ status: "0x1" }) }) === null && await read({ receipt: () => ({ status: "0x0" }) }) === false && await read({ reorg: true }) === null, "empty logs beside our own receipt, or under a changed head, are no answer; a reverted payment is none");
   ok(asked.topics[0] !== TRANSFER_TOPIC && asked.topics[1].endsWith(SIGNER.slice(2).toLowerCase()) && asked.topics[2].endsWith(RECIPIENT.slice(2).toLowerCase()) && asked.topics[3] === "0x" + "00".repeat(32), "asked for our own transfer to this recipient, by its memo");

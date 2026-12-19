@@ -138,21 +138,21 @@ const READS_AT_ONCE = 20, READS_WAITING_MAX = 2000, READ_TRIES = 5, READ_AGAIN_M
 let reading = 0, pending = 0;
 const turns = [];
 const pause = (ms) => new Promise((r) => { setTimeout(r, Math.max(0, ms)).unref?.(); });
-async function inTurn(read) {
+async function inTurn(read, maxMs) {
   if (reading >= READS_AT_ONCE) await new Promise((r) => turns.push(r)); else reading++;
   const over = new AbortController(); // a reading past its time stops asking, and goes on next time
-  try { return await Promise.race([read(over.signal), pause(READ_MAX_MS).then(() => null)]); } catch { return null; } finally { over.abort(); const next = turns.shift(); if (next) next(); else reading--; }
+  try { return await Promise.race([read(over.signal), pause(maxMs).then(() => null)]); } catch { return null; } finally { over.abort(); const next = turns.shift(); if (next) next(); else reading--; }
 }
-async function readLater(later, { sleep = pause } = {}) {
+async function readLater(later, { sleep = pause, maxMs = READ_MAX_MS } = {}) {
   if (typeof later !== "function" || pending >= READS_WAITING_MAX) return null;
   pending++;
   try {
     for (let i = 0; i < READ_TRIES; i++) {
       await sleep(i ? READ_AGAIN_MS * 2 ** (i - 1) : (later.notBefore || 0) - Date.now());
-      const v = await inTurn(later);
+      const v = await inTurn(later, maxMs);
       if (v === true || v === false) return v;
     }
-    return null;
+    return later.unread?.() === true ? true : null; // an account that could not be read in full
   } finally { pending--; }
 }
 /** Readings waiting, and running, for tests. */
@@ -161,7 +161,7 @@ export const __sellerReadsForTests = () => ({ pending, reading });
 /** A paid call failed for `usd`: it is a loss when a charge is shown, else it
  *  stays open until `later` (resolves true, false, or null when unreadable)
  *  says. Resolves the charge read (true, false or null); never throws. */
-export async function failSellerSpend(handle, usd, { shown = false, later = null, sleep } = {}) {
+export async function failSellerSpend(handle, usd, { shown = false, later = null, sleep, maxMs } = {}) {
   if (shown || !(usd > 0)) { closeSellerSpend(handle, usd); return shown; }
   if (handle && !handle.closed) {
     handle.waiting = true;
@@ -170,7 +170,7 @@ export async function failSellerSpend(handle, usd, { shown = false, later = null
       if (SHARED) void sharedWrite(CONTROL, shared.windowAdd("seller-open", `${k}|${handle.payer}`, { windowMs: OPEN_MAX_MS, member: `${PROC}:${handle.id}`, weight: microOf(handle.usd) }));
     }
   }
-  const charged = await readLater(later, { sleep });
+  const charged = await readLater(later, { sleep, maxMs });
   closeSellerSpend(handle, charged === true ? usd : 0);
   return charged;
 }

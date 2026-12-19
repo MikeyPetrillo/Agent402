@@ -185,17 +185,17 @@ export function callRefFrom(req, slug, ts) {
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
-// Body fields the seller's published request contract (src/request-contract.js,
-// projected on each external candidate) requires that `params` does not carry,
-// or null. Names come from the contract's sellerProvided envelope
-// (requestContractFields), each held to the identifier charset. A field inside
-// an object ("query.text") is asked for by the object's name alone.
 // The wait can be long, so what it holds is these five values, not the request.
 function askLaterIfPaid(booked, sellerSpend, usd, shown, later) {
   void failSellerSpend(sellerSpend, usd, { shown, later })
     .then((charged) => { if (charged === false && usd > 0) adjustSpend(booked, 0); })
     .catch(() => {});
 }
+// Body fields the seller's published request contract (src/request-contract.js,
+// projected on each external candidate) requires that `params` does not carry,
+// or null. Names come from the contract's sellerProvided envelope
+// (requestContractFields), each held to the identifier charset. A field inside
+// an object ("query.text") is asked for by the object's name alone.
 export function contractFieldsMissing(ext, params) {
   const required = requestContractFields(ext?.requestContract).required.body;
   if (!Array.isArray(required) || !required.length) return null;
@@ -1262,7 +1262,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // eligible, or as busy with a short wait.
             if (e?.sellerHeld === true) {
               lastErr = e.sellerBusy
-                ? Object.assign(bad(`The router already has as many unconfirmed purchases from the outside seller for this task on ${chain} as it allows at once, in total or for one buyer. Nothing was spent.${notChargedOn(req)} Retry later.`, 429), { retryAfter: 60, attribution: "ours" })
+                ? Object.assign(bad(`The router is not buying from the outside seller for this task on ${chain} right now: earlier purchases from it are not confirmed yet. Nothing was spent.${notChargedOn(req)} Retry later.`, 429), { retryAfter: 60, attribution: "ours" })
                 : bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
             }
             // FALL THROUGH TO THE NEXT SELLER only on a 5xx (their own upstream

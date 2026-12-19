@@ -2,6 +2,7 @@
 // (src/seller-loss-guard.js): the bound itself and its use on the buy path.
 // The count across replicas: test-seller-loss-guard-redis.js.
 import "./lib/offline-stores.js";
+import { isHost } from "./lib/url-host.js";
 
 process.env.SOR_WALLET_DAILY_MAX_USD = "off"; // the other bounds are not under test
 process.env.EXTERNAL_MAX_UNSETTLED_GLOBAL_USD = "off";
@@ -209,7 +210,7 @@ reset();
   ok(C.avmPaymentOf(payload).id === txn.txID() && C.avmChargeReader({ payload: {}, validRounds: 150 }) === null, "an Algorand payment is read from what was signed");
   const avm = (round, found) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://idx.example/"], fetchImpl: async (u) => { if (round === null) throw new Error("down"); return u.endsWith("/health") ? Response.json({ round }) : u === `https://idx.example/v2/transactions/${txn.txID()}` && found ? Response.json({ transaction: { "confirmed-round": 5 } }) : new Response("{}", { status: 404 }); } })();
   ok(await avm(20, true) === true && await avm(152, false) === false && await avm(151, false) === null && await avm(null) === null, "confirmed, past its last round, still valid and unreadable are told apart");
-  const two = (b) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://a.example", "https://b.example"], fetchImpl: async (u) => (u.endsWith("/health") ? Response.json({ round: u.startsWith("https://a.") ? 152 : b }) : new Response("{}", { status: 404 })) })();
+  const two = (b) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://a.example", "https://b.example"], fetchImpl: async (u) => (u.endsWith("/health") ? Response.json({ round: isHost(u, "a.example") ? 152 : b }) : new Response("{}", { status: 404 })) })();
   ok(await two(152) === false && await two(100) === null, "no only when every indexer says no");
   const { readFileSync } = await import("node:fs");
   const buyer = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8");
@@ -233,11 +234,38 @@ reset();
     const full = svmReader(many, { txs }), seen = [];
     for (let i = 0; i < 4; i++) seen.push(await full());
     ok(seen.join() === ",,,true" && await svm(Array(1000).fill(row("a"))) === true, "an account that cannot be read in full is answered as charged");
+    {
+      // A node that answers 40 reads a try, with more rows than five tries reach.
+      let n = 0;
+      const slowNode = (nonce, cap) => C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce }, sentAtUnix: sent, rpcCall: async (m, p) => { if (m === "getSlot") n = 0; if (m === "getTransaction" && ++n > cap) throw new Error("429"); return { getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] === "ATA" ? many : [{ blockTime: sent + 160 }], getTransaction: { transaction: { signatures: ["other"] } } }[m]; } });
+      const ask = (read) => G.failSellerSpend(null, 0.5, { later: read, sleep: async () => {} });
+      ok(await ask(slowNode(null, 40)) === true && await ask(slowNode(null, 0)) === null, "an account not read in full by the last try is answered as charged, a node that is down is not");
+    }
     const cut = new AbortController(); let asked = 0;
     const slow = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce: null }, sentAtUnix: sent, rpcCall: async (m, p) => { if (m === "getTransaction" && ++asked === 3) cut.abort(); return { getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: many, getTransaction: { transaction: { signatures: ["other"] } } }[m]; } });
     ok(await slow(cut.signal) === null && asked === 3, "a reading past its time makes no further calls");
+    {
+      // The guard's own time limit reaches the reader it calls.
+      const signals = [], awake = setInterval(() => {}, 1000); // the guard's own timers do not keep Node running
+      const v = await G.failSellerSpend(null, 0.5, { later: (signal) => { signals.push(signal); return new Promise(() => {}); }, sleep: async () => {}, maxMs: 5 });
+      clearInterval(awake);
+      ok(v === null && signals.length === 5 && signals.every((s) => s?.aborted === true), `a reading past its time is told to stop, and asked again (${signals.length})`);
+      let last = new AbortController();
+      const late = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce: null }, sentAtUnix: sent, rpcCall: async (m, p) => { if (m === "getSignaturesForAddress" && p[0] !== "ATA") last?.abort(); return { getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] === "ATA" ? [] : [{ blockTime: sent + 160 }] }[m]; } });
+      const cutShort = await late(last.signal); last = null;
+      ok(cutShort === null && await late() === null && await late() === false, "a no that came after its time is not one of the two");
+      const page = Array.from({ length: 1000 }, (_, i) => row(`p${i}`, { memo: "[4] abcd" }));
+      const cutOff = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 32, nonce: "mine" }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] === "ATA" ? page : [{ blockTime: sent + 160 }] })[m] });
+      ok(await cutOff() === null && await cutOff() === null && await cutOff() === null, "a list cut off before the payment was signed is never a no");
+    }
     const flood = Array.from({ length: 1000 }, (_, i) => row(`f${i}`));
     const own = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 32, nonce: "mine" }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] !== "ATA" ? [{ blockTime: sent + 160 }] : p[1].before ? [row("old", { blockTime: sent - 900 })] : flood })[m] });
+    const short = (txs, n = 1, accountKeys = ["payer", "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"]) => { const read = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 32, nonce: "mine" }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] !== "ATA" ? [{ blockTime: sent + 160 }] : [row("old", { blockTime: sent - 900 }), ...Array.from({ length: n }, (_, i) => row(`s${i}`, { memo: null }))], getTransaction: { transaction: { signatures: ["payer", txs], message: { accountKeys } } } })[m] }); return read; };
+    const other = short("other"), many9 = short("other", 700), answers = [];
+    for (let i = 0; i < 5; i++) answers.push(await many9());
+    ok(await short("ours")() === true && await other() === null && await other() === false && answers.slice(0, 4).join() === ",,,", "our payment listed without its memo is still found, by signature");
+    const plain = short("other", 700, ["payer", "token"]);
+    ok(await plain() === null && await plain() === false, "many rows that truly have no memo do not stop the answer");
     ok(await own() === null && await own() === false, "other rows on our account do not read as our payment");
   }
 
