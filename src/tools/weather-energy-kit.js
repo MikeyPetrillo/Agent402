@@ -526,7 +526,7 @@ export const WEATHER_ENERGY_TOOLS = [
       },
       output: {
         example: {
-          lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31", units: "°C",
+          lat: 41.8781, lon: -87.6298, start: "2025-01-01", end: "2025-01-31", units: "°C", precipUnit: "mm",
           normal: { period: "1991-2020", cell: { lat: 42, lon: -87.75 }, windowDays: 15 },
           summary: { meanTemp: -5.4, normalMeanTemp: -3.9, anomaly: -1.5, precipitation: 60.5, normalPrecipitation: 57.4, precipitationPercentOfNormal: 105, daysWarmer: 14, daysColder: 17 },
           days: [{ date: "2025-01-01", temp: -0.4, normal: -2.4, anomaly: 2, precipitation: 0.3, normalPrecipitation: 2 }],
@@ -556,7 +556,7 @@ export const WEATHER_ENERGY_TOOLS = [
       const pRead = days.filter((x) => x.p !== null && x.np !== null);
       const pTotal = pRead.reduce((a, x) => a + x.p, 0), pNormal = pRead.reduce((a, x) => a + x.np, 0);
       return {
-        ...locationFields(loc), start, end, units: tempLabel(unit),
+        ...locationFields(loc), start, end, units: tempLabel(unit), precipUnit: "mm",
         normal: { period: "1991-2020", cell, windowDays: 2 * NORMAL_WINDOW_DAYS + 1 },
         summary: {
           meanTemp: tempOut(mean(read.map((x) => x.t)), unit), normalMeanTemp: tempOut(mean(read.map((x) => x.nt)), unit),
@@ -594,7 +594,7 @@ export const WEATHER_ENERGY_TOOLS = [
       },
       output: {
         example: {
-          lat: 40.7128, lon: -74.006, date: "2026-12-01", timezone: "America/New_York", units: "°C",
+          lat: 40.7128, lon: -74.006, date: "2026-12-01", timezone: "America/New_York", units: "°C", precipUnit: "mm",
           runs: [
             { leadDays: 0, issued: "2026-12-01", tempMax: 6.2, tempMin: 1.4, precipitation: 0 },
             { leadDays: 3, issued: "2026-11-28", tempMax: 7.9, tempMin: 2.2, precipitation: 1.2 },
@@ -632,7 +632,7 @@ export const WEATHER_ENERGY_TOOLS = [
       const newest = runs[0], oldest = runs[runs.length - 1];
       const diff = (k) => (newest[k] === null || oldest[k] === null ? null : round(newest[k] - oldest[k]));
       return {
-        ...locationFields(loc), date, timezone: data.timezone ?? null, units: tempLabel(unit),
+        ...locationFields(loc), date, timezone: data.timezone ?? null, units: tempLabel(unit), precipUnit: "mm",
         runs,
         spread: { tempMax: spreadOf("tempMax"), tempMin: spreadOf("tempMin"), precipitation: spreadOf("precipitation") },
         change: runs.length > 1 ? { fromLeadDays: oldest.leadDays, toLeadDays: newest.leadDays, tempMax: diff("tempMax"), tempMin: diff("tempMin"), precipitation: diff("precipitation") } : null,
@@ -664,7 +664,7 @@ export const WEATHER_ENERGY_TOOLS = [
       },
       output: {
         example: {
-          lat: 41.5868, lon: -93.625, period: "monthly", units: "°C",
+          lat: 41.5868, lon: -93.625, period: "monthly", units: "°C", precipUnit: "mm",
           periods: [{ start: "2026-12-01", tempMean: -3.9, tempAnomaly: 1.2, precipitation: 31.4, precipitationAnomaly: 4.1 }],
           method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
           source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
@@ -687,7 +687,7 @@ export const WEATHER_ENERGY_TOOLS = [
       })).filter((r) => r.tempMean !== null || r.tempAnomaly !== null || r.precipitation !== null);
       if (!periods.length) throw bad("Open-Meteo returned no seasonal values for this location", 502);
       return {
-        ...locationFields(loc), period, units: tempLabel(unit), periods,
+        ...locationFields(loc), period, units: tempLabel(unit), precipUnit: "mm", periods,
         method: "Each anomaly is the ensemble mean against the model's own climate for the same weeks or months of the year. Raw model output at the grid point.",
         source: "seasonal-api.open-meteo.com (ECMWF, CC BY 4.0)",
         credit: ECMWF_CREDIT,

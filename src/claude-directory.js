@@ -91,7 +91,7 @@ export const DIRECTORY_TOOLS = Object.freeze([
   { slug: "edgar-filings", name: "sec.filings", title: "SEC filings", clearance: "mark", params: null,
     lead: "A company's recent SEC filings by ticker or CIK, newest first, optionally one form type (10-K, 10-Q, 8-K and others), each linked to its document on SEC.gov." },
   { slug: "edgar-search", name: "sec.search", title: "Search SEC filings", clearance: "mark", params: ["q", "forms", "ticker", "cik", "days", "locationCode", "limit", "sort"],
-    lead: "Full-text search across SEC filings since 2001, with form type, company, state and date filters, in relevance order or newest first. 8-K hits list their item numbers." },
+    lead: "Full-text search across SEC filings since 2001, with form type, company, state and date filters, in relevance order, or the best matches newest first. 8-K hits list their item numbers." },
   { slug: "earthquakes", name: "earthquakes.recent", title: "Recent earthquakes", clearance: "mark", params: null,
     lead: "Recent earthquakes from the USGS feed: magnitude, place, time, depth and coordinates, by minimum magnitude and period, up to 100 at a time; the answer says when more exist." },
   { slug: "next-holidays", name: "holidays.upcoming", title: "Upcoming holidays", clearance: "mark", params: null,
@@ -193,6 +193,14 @@ export const SEARCH_STOP_WORDS = Object.freeze(new Set([
   "tool", "tools", "agent402", "about", "into", "up", "out", "now", "today", "one", "per",
 ]));
 
+/** Plain words for a job whose listing uses another word. */
+export const SEARCH_SYNONYMS = Object.freeze({
+  rain: "forecast", raining: "forecast", rainy: "forecast", snow: "forecast", snowing: "forecast", umbrella: "forecast", tomorrow: "forecast",
+});
+/** A term this long also matches inside a word ("quakes" in "earthquakes"); a
+ *  shorter one only starts a word ("rain" is not in "terrain"). */
+const SEARCH_INSIDE_MIN = 5;
+
 /** Keyword search over the served entries (name, title, listed text). A
  *  query whose only matches are in a tool's longer description, never its
  *  name or title, matches when at least half of its terms are found there,
@@ -206,7 +214,8 @@ export function searchDirectory(entries, query, limit = 10) {
     const name = e.name.toLowerCase(), title = e.title.toLowerCase(), text = e.description.toLowerCase();
     let score = 0, head = false, hits = 0;
     for (const t of terms) {
-      const word = new RegExp(`\\b${t}`);
+      const same = Object.hasOwn(SEARCH_SYNONYMS, t) ? `|\\b${SEARCH_SYNONYMS[t]}` : "";
+      const word = new RegExp(`${t.length >= SEARCH_INSIDE_MIN ? "" : "\\b"}${t}${same}`);
       const inName = word.test(name), inTitle = word.test(title), inText = word.test(text);
       if (inName) score += 4;
       if (inTitle) score += 3;

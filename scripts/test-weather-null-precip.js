@@ -50,6 +50,14 @@ ok(h0 && h0.precipitation === null, `weather-hourly: missing precipitation is nu
 const hist = await h("weather-history")({ lat: 51.51, lon: -0.13, start: "2025-06-01", end: "2025-06-02" });
 ok(hist.days[0].precipSum === null && hist.days[1].precipSum === 3.2, `weather-history: missing sum is null, a reported one kept (got ${hist.days[0].precipSum}, ${hist.days[1].precipSum})`);
 
+// Every published weather example that shows an amount names its unit.
+{
+  const { WEATHER_ENERGY_TOOLS } = await import("../src/tools/weather-energy-kit.js");
+  for (const t of [...WEATHER_TOOLS, ...WEATHER_ENERGY_TOOLS]) {
+    const ex = JSON.stringify(t.discovery?.output?.example ?? {});
+    if (/"(?:precipSum|precipitation)":-?[\d.]/.test(ex)) ok(/"precipUnit":"mm"/.test(ex), `${t.slug}: the example names its precipitation unit`);
+  }
+}
 // Units: an amount is never served without one ("mm" unless the API states another).
 ok(cur.current.precipUnit === "mm", `weather-current: precipitation has a unit (got ${cur.current.precipUnit})`);
 ok(h0 && h0.precipUnit === "mm", `weather-hourly: precipitation has a unit (got ${h0?.precipUnit})`);

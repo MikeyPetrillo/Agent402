@@ -65,15 +65,14 @@ const PAGE_CHROME = [
   "[role=\"navigation\"]",
 ].join(", ");
 
-/** Strip page chrome (PAGE_CHROME) and unwrap a block that only wraps one
- *  heading, so the heading survives extraction. Changes `doc` in place. */
+/** Strip page chrome (PAGE_CHROME). With its edit link gone, a wrapped heading
+ *  survives extraction by itself. A wrapper is never replaced by its heading:
+ *  the wrapper may be what hides it (hidden, aria-hidden, an inline style or a
+ *  style-sheet class), and Readability reads that from the wrapper. Changes
+ *  `doc` in place. */
 export function dropPageChrome(doc) {
   if (!doc?.querySelectorAll) return;
   for (const el of doc.querySelectorAll(PAGE_CHROME)) el.remove();
-  for (const h of doc.querySelectorAll("div > h1, div > h2, div > h3, div > h4, div > h5, div > h6")) {
-    const wrap = h.parentElement;
-    if (wrap && wrap.children.length === 1 && wrap.textContent.trim() === h.textContent.trim() && wrap.parentNode) wrap.replaceWith(h);
-  }
 }
 
 /** A published time as YYYY-MM-DD, or null: only a parseable date between

@@ -113,6 +113,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   ok(r1.summary.precipitation === 4 && r1.summary.normalPrecipitation === 4 && r1.summary.precipitationPercentOfNormal === 100, "anomaly: precipitation compares only days read on both sides");
   ok(r2.normal.cell.lat === 42 && r1.credit && /Copernicus/.test(r1.credit), "anomaly: the answer names the cell and carries the Copernicus credit");
   const fr = await a({ lat: 41.88, lon: -87.63, start: "2025-01-01", end: "2025-01-03", units: "fahrenheit" });
+  ok(fr.precipUnit === "mm", "weather-anomaly: names its precipitation unit");
   ok(fr.days[0].anomaly === 5.4 && fr.days[0].normal === 35.6, "anomaly: fahrenheit converts the normal and scales the anomaly by 9/5");
   const yesterday = day(Date.now() - DAY);
   const late = await errOf(() => a({ lat: 1, lon: 1, start: yesterday, end: day(Date.now()) }));
@@ -141,6 +142,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   const out = await tool("forecast-skill").handler({ lat: 40.71, lon: -74.0 });
   const u = new URL(fetched[0]);
   ok(fetched.length === 1 && u.host === "previous-runs-api.open-meteo.com" && u.searchParams.get("start_date") === date && /temperature_2m_previous_day7/.test(u.searchParams.get("hourly")), "forecast-skill: one previous-runs read for the date, leads 0-7");
+  ok(out.precipUnit === "mm", "forecast-skill: names its precipitation unit");
   ok(out.runs.length === 7 && !out.runs.some((r) => r.leadDays === 6), "forecast-skill: a lead whose day is mostly missing is left out");
   const r3 = out.runs.find((r) => r.leadDays === 3);
   ok(r3.tempMax === 18 && r3.tempMin === 13 && r3.precipitation === 36 && r3.issued === day(Date.now() - 3 * DAY), "forecast-skill: a lead's high, low and total come from that run's hours for the date");
@@ -161,6 +163,7 @@ const dates = (start, n) => Array.from({ length: n }, (_, k) => day(Date.parse(`
   const m = await tool("seasonal-outlook").handler({ lat: 41.59, lon: -93.63, period: "monthly", units: "fahrenheit" });
   ok(new URL(fetched[0]).host === "seasonal-api.open-meteo.com" && new URL(fetched[0]).searchParams.has("monthly"), "seasonal: monthly reads the monthly blocks");
   ok(m.periods.length === 2 && m.periods[0].tempMean === 32 && m.periods[0].tempAnomaly === 1.8 && m.periods[1].tempAnomaly === -3.6, "seasonal: fahrenheit converts means and scales anomalies; an empty period is dropped");
+  ok(m.precipUnit === "mm" && m.units === "°F", "seasonal-outlook: precipitation stays in mm, named, when temperatures are in °F");
   const w = await tool("seasonal-outlook").handler({ lat: 41.59, lon: -93.63 });
   ok(w.period === "weekly" && new URL(fetched.at(-1)).searchParams.has("weekly"), "seasonal: weekly is the default");
   const e = await errOf(() => tool("seasonal-outlook").handler({ lat: 1, lon: 1, period: "daily" }));

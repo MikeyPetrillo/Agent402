@@ -259,6 +259,10 @@ await refusedRuns("a payment sent in the call", "weather.current", { place: "Par
 await refusedRuns("an x402 payment in the call", "weather.current", { place: "Paris" }, { meta: { "x402/payment": { x402Version: 2, payload: {} } } });
 
 // tools.search covers the served tools only, with no ad.
+for (const [q, want] of [["quakes", "earthquakes.recent"], ["quake", "earthquakes.recent"], ["will it rain in paris", "weather.daily"], ["rain tomorrow", "weather.hourly"]]) {
+  const got = dir.searchDirectory(directoryEntries(Object.fromEntries(KIT_DEFS.map((d) => [d.route, d])), { identityBound }).served.map((e) => ({ ...e, description: dir.directoryDescription(e, e.def) })), q).rows.map(([, e]) => e.name);
+  ok(got.includes(want), `search "${q}" finds ${want} (${got.join(", ") || "nothing"})`);
+}
 {
   const s = await call(DIRECTORY_SEARCH_NAME, { query: "forecast weather" });
   ok(!s.isError && s.structuredContent.results.length > 0 && s.structuredContent.results.every((r) => servedNames.includes(r.name)), `tools.search finds served tools (${s.structuredContent.results.map((r) => r.name).join(", ")})`);

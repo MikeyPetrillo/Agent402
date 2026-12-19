@@ -3,7 +3,10 @@
 //
 //   node scripts/test-earthquakes-input.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { readEarthquakesInput, pickQuakes, quakeBucketFor, QUAKE_DEFAULT_LIMIT, QUAKE_MAX_LIMIT, GOV_TOOLS } from "../src/tools/gov-kit.js";
+import dnsPromises from "node:dns/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { stubGuardResolver, oneV4 } from "./lib/guard-resolver-stub.js";
+import { readEarthquakesInput, pickQuakes, quakeBucketFor, QUAKE_DEFAULT_LIMIT, QUAKE_MAX_LIMIT, QUAKE_FEED_MAX_BYTES, GOV_TOOLS } from "../src/tools/gov-kit.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -41,6 +44,24 @@ const status = (fn) => { try { fn(); return 200; } catch (e) { return e.statusCo
   const props = t.discovery.inputSchema.properties;
   ok(props.minMagnitude?.type === "number" && props.limit?.type === "number", "the schema lists minMagnitude and limit");
   ok("total" in t.discovery.output.example && "truncated" in t.discovery.output.example, "the example shows total and truncated");
+}
+
+// A month of small quakes is a feed past getJson's 5 MiB default (6 to 8 MB):
+// it is read, not refused, and the shared partial-list fields say what was cut.
+{
+  dnsPromises.lookup = async () => ({ address: "1.1.1.1", family: 4 });
+  stubGuardResolver(oneV4("1.1.1.1"));
+  syncBuiltinESMExports();
+  const row = (i) => ({ properties: { mag: 2 + (i % 3), place: "x".repeat(700), time: 1_797_000_000_000 + i, url: "https://earthquake.usgs.gov/x" }, geometry: { coordinates: [1, 2, 3] } });
+  const body = JSON.stringify({ features: Array.from({ length: 9000 }, (_, i) => row(i)) });
+  let asked = "";
+  globalThis.fetch = async (u) => { asked = String(u); return new Response(body, { status: 200, headers: { "content-type": "application/json" } }); };
+  const t = GOV_TOOLS.find((x) => x.slug === "earthquakes");
+  let r = null, err = null;
+  try { r = await t.handler({ minMagnitude: 2, period: "month", limit: 5 }); } catch (e) { err = e; }
+  ok(body.length > 5 * 1024 * 1024 && body.length < QUAKE_FEED_MAX_BYTES, `setup: the feed is past 5 MiB (${body.length} bytes)`);
+  ok(/1\.0_month/.test(asked) && r?.total === 9000 && r.quakes.length === 5, `a month from magnitude 2 reads (${err?.message || "ok"})`);
+  ok(r?.returned === 5 && r.matched === 9000 && r.complete === false && r.truncated === true, "the shared partial-list fields ride along");
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

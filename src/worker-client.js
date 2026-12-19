@@ -148,15 +148,18 @@ export async function runOnWorker(slug, input, opts = {}) {
   }
 }
 
+// The shortest attempt a scaled-down minimum allows.
+const WORKER_ATTEMPT_FLOOR_MS = 3000;
+
 async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, minAttemptMs = WORKER_MIN_ATTEMPT_MS } = {}, outcome) {
   const base = workerUrl();
   const started = Date.now();
   timeoutMs = capByCeiling(timeoutMs); // the run's own ceiling ends the wait too (src/run-ceiling.js)
-  // A retry needs room for the job after its wait. Under a short ceiling (a
-  // connector's paid call has about 20 s in all) the full minimum would leave
-  // no room for any retry, so a sleeping worker's first refusal ended the
-  // call: the minimum scales down to a third of the call's own deadline.
-  minAttemptMs = Math.min(minAttemptMs, Math.floor(timeoutMs / 3));
+  // A retry needs room for the job after its wait. Under a short ceiling the
+  // full minimum would leave no room for any retry, so it scales down to a
+  // third of the call's own deadline, never below a few seconds: a job given
+  // less than that is started only to be cut.
+  minAttemptMs = Math.min(minAttemptMs, Math.max(WORKER_ATTEMPT_FLOOR_MS, Math.floor(timeoutMs / 3)));
   const ac = new AbortController();
   // The timer's abort carries a TimeoutError, so the failure monitor counts
   // it as the worker timing out rather than the caller canceling.
@@ -168,6 +171,7 @@ async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, mi
   const canRetry = (wait) => !ac.signal.aborted && timeoutMs - (Date.now() - started) - wait >= minAttemptMs;
   let res, text;
   let resent = false; // the one resend an early reset may take
+  let waited = false; // a wake wait ran: a job cut after it names a retry, the worker is up by then
   try {
     for (let attempt = 0; ; attempt++) {
       let failure;
@@ -182,7 +186,7 @@ async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, mi
         });
       } catch (e) {
         const klass = connectFailureClass(e);
-        if (!klass) throw Object.assign(new Error(`render worker unreachable: ${e.name === "AbortError" || e.name === "TimeoutError" ? "timeout" : e.message}`), { statusCode: 503 });
+        if (!klass) throw Object.assign(new Error(`render worker unreachable: ${e.name === "AbortError" || e.name === "TimeoutError" ? "timeout" : e.message}`), { statusCode: 503, ...(waited ? { retryAfter: 5 } : {}) });
         failure = e.cause?.code || e.message;
         if (klass === "unsent") retryable = true;
         else if (!resent && Date.now() - attemptStarted < WORKER_EARLY_RESET_MS) { retryable = true; resent = true; }
@@ -201,12 +205,13 @@ async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, mi
         throw Object.assign(new Error(`render worker unreachable: ${failure} after ${attempt + 1} attempt${attempt ? "s" : ""} (${stop})`), { statusCode: 503, retryAfter: 5 });
       }
       res = undefined;
+      waited = true;
       await sleep(wait, ac.signal);
     }
   } catch (e) {
     outcome.kind = ac.signal.reason?.name === "TimeoutError" ? "timeout" : ac.signal.aborted ? "aborted" : "network";
     if (e?.statusCode) throw e;
-    throw Object.assign(new Error(`render worker unreachable: ${e?.name === "AbortError" || e?.name === "TimeoutError" ? "timeout" : e?.message}`), { statusCode: 503 });
+    throw Object.assign(new Error(`render worker unreachable: ${e?.name === "AbortError" || e?.name === "TimeoutError" ? "timeout" : e?.message}`), { statusCode: 503, ...(waited ? { retryAfter: 5 } : {}) });
   } finally { clearTimeout(timer); signal?.removeEventListener?.("abort", onAbort); }
   let body = null;
   try { body = JSON.parse(text); } catch { /* non-JSON */ }

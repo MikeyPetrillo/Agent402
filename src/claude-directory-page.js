@@ -19,6 +19,7 @@
 import { ledgerShell, esc } from "./ledger-chrome.js";
 import { directoryEntries, CLAUDE_DIRECTORY_PATH, CLAUDE_DIRECTORY_DOCS_PATH, DIRECTORY_SEARCH_NAME } from "./claude-directory.js";
 import { displayPrice } from "./integration-pages.js";
+import { directoryChargedByUse } from "./directory-price.js";
 import { creditsBalanceMaxCents, creditsUsePhrase, creditsPayPhrase } from "./credits-sales.js";
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
@@ -44,7 +45,7 @@ const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
 export function directoryDocsRows(catalog, { identityBound = () => false } = {}) {
   const { served } = directoryEntries(catalog, { identityBound });
   return [
-    ...served.map((e) => ({ name: e.name, title: e.title, price: displayPrice(e.def.price), modelBacked: e.def.modelBacked === true })),
+    ...served.map((e) => ({ name: e.name, title: e.title, price: directoryChargedByUse(e.def) ? `Up to ${displayPrice(e.def.price)}` : displayPrice(e.def.price), byUse: directoryChargedByUse(e.def), modelBacked: e.def.modelBacked === true })),
     { name: DIRECTORY_SEARCH_NAME, title: "Find one of these tools by keyword", price: "Free", modelBacked: false },
     { name: "credits.balance", title: "Your balance and today's spend against the cap", price: "Free", modelBacked: false },
   ];
@@ -55,6 +56,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   const connector = `${baseUrl}${CLAUDE_DIRECTORY_PATH}`;
   const rows = directoryDocsRows(catalog, { identityBound });
   const models = rows.filter((r) => r.modelBacked).map((r) => r.name);
+  const byUse = rows.filter((r) => r.byUse).map((r) => r.name);
   const capMax = usd(creditsBalanceMaxCents() / 100);
   const help = COMPANY_MAILBOXES.operator;
   const table = `<div style="overflow-x:auto;max-width:var(--measure);"><table style="border-collapse:collapse;width:100%;margin:0 0 var(--sp-3h);">
@@ -79,7 +81,7 @@ export function claudeDirectoryPage(baseUrl, catalog, { identityBound = () => fa
   <h2 ${H2} id="credits">Credits and the daily cap</h2>
   <ul style="margin:0 0 var(--sp-3h);padding-left:var(--sp-5);max-width:var(--measure);">
     <li ${LI}>Credits are a prepaid balance, bought by ${esc(creditsPayPhrase({ noCrypto: true }))} at ${link("/credits", "agent402.tools/credits")} ${esc(creditsUsePhrase())}.</li>
-    <li ${LI}>Each paid call is debited at its listed price only when it succeeds, and each answer says what it charged.</li>
+    <li ${LI}>Each paid call is debited only when it succeeds, at its listed price${byUse.length ? ` (${esc(byUse.join(" and "))}: by use, up to the listed price)` : ""}, and each answer says what it charged.</li>
     <li ${LI}>The app cannot spend more than its cap in one day, or more than the balance holds. A call that would pass either is refused and nothing is charged to your credits.</li>
     <li ${LI}>Finding a tool and checking the balance are free.</li>
     <li ${LI}>See what the app spent today, change its cap or disconnect it at any time on your ${link(ACCOUNT_PATH, "balance page")}.</li>

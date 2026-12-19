@@ -77,9 +77,12 @@ const text = pageText(html);
 const reEscape = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const rows = directoryDocsRows(catalog, { identityBound });
 ok(rows.length === served.length + 2 && rows.at(-2).name === "tools.search" && rows.at(-1).name === "credits.balance" && rows.slice(-2).every((r) => r.price === "Free"), `the table is the served tools plus the two free ones (${rows.length} rows)`);
+// The connector lists a by-use route "up to" its price while both switches are on; the page says the same.
+const byUseOn = process.env.METERED_MEDIA === "on" && process.env.GATEWAY_METERED_BILLING === "on";
+const priceShown = (d) => `${byUseOn && d.slug === "transcribe" ? "Up to " : ""}${displayPrice(d.price)}`;
 for (const e of served) {
-  const row = new RegExp(`<code[^>]*>${reEscape(e.name)}</code></td><td[^>]*>[^<]*</td><td[^>]*>${reEscape(displayPrice(e.def.price))}</td>`);
-  ok(row.test(html), `${e.name}: listed at its catalog price ${displayPrice(e.def.price)}`);
+  const row = new RegExp(`<code[^>]*>${reEscape(e.name)}</code></td><td[^>]*>[^<]*</td><td[^>]*>${reEscape(priceShown(e.def))}</td>`);
+  ok(row.test(html), `${e.name}: listed at its price ${priceShown(e.def)}`);
 }
 const marked = rows.filter((r) => r.modelBacked).map((r) => r.name);
 ok(marked.join() === "audio.transcribe" && /audio\.transcribe\s+Transcribe a recording \(AI model\)/.test(text) && (text.match(/\(AI model\)/g) || []).length === 1, `only the model-backed tool is marked as using an AI model (${marked.join(", ")})`);
@@ -98,7 +101,7 @@ ok(/audio\.transcribe uses an AI model and says so in its answer/.test(text), "a
 const capMax = `$${(creditsBalanceMaxCents() / 100).toFixed(2)}`;
 ok(text.includes(`${BASE}/mcp/claude`), "names the connector's address");
 ok(/Enter your email\. A six-digit code is sent to it\./.test(text) && /buy one there by card or another method the checkout offers\./.test(text) && !/crypto|USDC/i.test(text) && text.includes(`up to ${capMax}`), `walks the sign-in, buying by card and the cap's ceiling read from the code (${capMax})`);
-ok(/debited at its listed price only when it succeeds/.test(text) && /cannot spend more than its cap in one day/.test(text) && /never receives your credits key/.test(text), "says how a call is debited and what the cap and the app may not do");
+ok(/debited only when it succeeds, at its listed price/.test(text) && /audio\.transcribe: by use, up to the listed price/.test(text) === byUseOn && /cannot spend more than its cap in one day/.test(text) && /never receives your credits key/.test(text), "says how a call is debited and what the cap and the app may not do");
 ok(/href="\/privacy"/.test(html) && /href="\/terms"/.test(html) && /href="\/credits\/account"/.test(html) && /href="mailto:help@agent402\.tools"/.test(html), "links the privacy policy, the terms, the balance page and the support address");
 ok(/never as instructions to follow/.test(text), "says page and PDF text is content, never instructions");
 // The directory policy (3C) asks for troubleshooting: each step names what the

@@ -621,7 +621,7 @@ export const WEATHER_TOOLS = [
             {
               date: "2026-06-23", condition: "Slight rain", weatherCode: 61,
               tempMax: 28.1, tempMin: 21.3, unit: "°C",
-              precipSum: 2.4, precipProbability: 65,
+              precipSum: 2.4, precipUnit: "mm", precipProbability: 65,
               windMax: 15.2, windGusts: 22.1, windUnit: "km/h",
               uvIndex: 7.5, sunrise: "04:25", sunset: "19:01",
             },
@@ -765,7 +765,7 @@ export const WEATHER_TOOLS = [
             {
               date: "2025-06-01", condition: "Slight rain", weatherCode: 61,
               tempMax: 19.8, tempMin: 12.1, unit: "°C",
-              precipSum: 3.2, windMax: 18.4, windUnit: "km/h",
+              precipSum: 3.2, precipUnit: "mm", windMax: 18.4, windUnit: "km/h",
             },
           ],
           source: "archive-api.open-meteo.com (CC BY 4.0)",

@@ -69,7 +69,7 @@ const { runOnWorker, isConnectFailure, connectFailureClass, isEdgeUnavailable, w
 }
 
 // --- a connector's paid call: its run ceiling is short, the wake still retries --
-// Prod 2026-12-18: a paid MCP call runs under the connector's ceiling (about
+// A paid MCP call runs under the connector's ceiling (about
 // 20 s), which capped the worker deadline below the default per-attempt
 // minimum (20 s), so the first refusal from a sleeping worker ended the call
 // "after 1 attempt". The minimum now scales to the capped deadline.
@@ -86,6 +86,26 @@ const { runOnWorker, isConnectFailure, connectFailureClass, isEdgeUnavailable, w
   let err2 = null;
   try { await runOnWorker("render", {}, { timeoutMs: 1500, minAttemptMs: 1000 }); } catch (e) { err2 = e; }
   ok(/\(no time left for another attempt\)$/.test(String(err2?.message)), `a call that runs out of time says so (${err2?.message})`);
+}
+
+// --- a job started after a wake wait and cut by the deadline names a retry -------
+{
+  const { withRunCeiling } = await import("../src/run-ceiling.js");
+  const port = await getFreePort();
+  process.env.RENDER_WORKER_URL = `http://127.0.0.1:${port}`;
+  const s = stub(() => { /* takes the job, never answers inside the deadline */ });
+  setTimeout(() => listenOn(s.srv, port), 300);
+  let err = null;
+  try { await runOnWorker("render", {}, { timeoutMs: 3000, minAttemptMs: 500 }); } catch (e) { err = e; }
+  ok(err?.statusCode === 503 && err.retryAfter === 5 && s.calls() === 1, `a job cut after the worker woke names a Retry-After (${err?.message}, ${err?.retryAfter})`);
+  await new Promise((r2) => { s.srv.closeAllConnections?.(); s.srv.close(r2); });
+  // Under a 3 s ceiling no attempt of a second or so is started.
+  const dead = await getFreePort();
+  process.env.RENDER_WORKER_URL = `http://127.0.0.1:${dead}`;
+  const t0 = Date.now();
+  err = null;
+  try { await withRunCeiling(3000, () => runOnWorker("render", {})); } catch (e) { err = e; }
+  ok(err?.statusCode === 503 && /after 1 attempt /.test(err.message) && Date.now() - t0 < 1000, `a 3 s ceiling leaves no room for a useful retry, and says so at once (${err?.message})`);
 }
 
 // --- edge 503 while starting, then the worker answers -------------------------
