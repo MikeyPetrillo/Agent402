@@ -435,7 +435,7 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
 const PHONE_WORD = "(?:tel|telephone|telefon[oe]?|phone|mobile|mobil|movil|mob|cell|ph|fax|contact|whatsapp)";
 const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
 const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
-const LABEL_CELL_RE = new RegExp(`^(${PHONE_LABEL})(?: ?#? ?\\d{0,2})?(?: ?[(\\[]([a-z0-9 -]{2,16})\\]?)?[.:]?$`, "i");
+const LABEL_CELL_RE = new RegExp(`^(${PHONE_LABEL})(?: ?#? ?\\d{0,2})?\\.?(?: ?[(\\[]([a-z0-9 -]{2,16})\\]?)?[.:]?$`, "i");
 // The words a bracket or a dash adds to a phone's label ("Mobile (Spain)",
 // "Tel. - work"): a closed list, so a measure ("Mobile (revenue)") is none.
 const SORT_WORD_RE = new RegExp(`^(?:${PHONE_SORT}|${PHONE_WORD}|day|evening|night|daytime|bureau|casa|trabajo|oficina|domicile|privat|uk|us|usa|u s|eu|uae|int|intl|international|national|local|africa|asia|europe|argentina|australia|austria|belgium|brazil|brasil|bulgaria|canada|chile|china|colombia|croatia|cyprus|czechia|denmark|egypt|england|estonia|finland|france|germany|ghana|greece|hong kong|hungary|iceland|india|indonesia|ireland|israel|italy|japan|kenya|korea|latvia|lithuania|luxembourg|malaysia|malta|mexico|morocco|netherlands|new zealand|nigeria|norway|pakistan|peru|philippines|poland|portugal|romania|russia|saudi arabia|scotland|serbia|singapore|slovakia|slovenia|south africa|spain|sweden|switzerland|taiwan|thailand|turkey|ukraine|united kingdom|united states|vietnam|wales|amsterdam|barcelona|berlin|dublin|london|madrid|milan|new york|paris|rome|sao paulo|tokyo|vienna|zurich)$`, "i");
@@ -556,6 +556,14 @@ export const LEAD_WINDOW = 8;
 // of Product Marketing"). Any other value may be a headline or a product
 // ("CEO Resigns", "Video Editor").
 const TITLE_WORD_RE = /^(?:senior|sr|junior|jr|deputy|acting|interim|vice|managing|general|regional|global|national|group|staff|principal|head|founding|sales|marketing|engineering|product|operations|finance|financial|people|growth|legal|technology|technical|strategy|hr|it|information|executive|operating|revenue|security|data|software|business|development|project|program|account|customer|success|human|resources|of|and|&|[iv]{1,3})$/i;
+// A title key whose other words name a thing: the title is the thing's.
+const THING_WORDS = new Set(("post issue article page video book blog news story event ticket task pr pull request paper talk song track album movie film episode podcast "
+  + "product item document doc thread topic question course lesson project report chapter commit patch bug listing site website meta seo og section slide session release feature card note message entry").split(" "));
+const thingTitle = (k) => {
+  if (k.length < 6 || k.length > 80) return false;
+  const w = keyWords(k).filter(Boolean);
+  return w.length > 1 && w[w.length - 1] === "title" && w.slice(0, -1).every((x) => THING_WORDS.has(x));
+};
 const plainJob = (x) => x.split(" ").every((y) => TITLE_WORD_RE.test(y.replace(/[.,]$/, "")) || JOB_VALUE_RE.test(y));
 const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
 const BYLINE_WORDS = new Set("author from by byline committer contributor creator maintainer editor writer user assignee reporter poster speaker presenter submitter reviewer interviewee guest".split(" ").flatMap((w) => [w, `${w}s`]));
@@ -614,7 +622,7 @@ function cellsOf(s, budget) {
     if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
     // The cell a bracket or a spaced dash opens, by its index ("Mobile (Spain): 612").
-    if (cut === 3 && c === 32) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 3; i += 2; continue; }
+    if (cut === 3 && c === 32) { end(i); (out.dashed ??= new Set()).add(out.length); (out.bracketed ??= new Set()).add(out.length); start = i + 3; i += 2; continue; }
     if (cut && c === 40) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 1; continue; }
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
@@ -690,7 +698,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // A title is not its author's: the name sits under a byline's key and the
   // title outside it.
   const holds = (n, j) => !n.by || n.by === j.by;
-  const bare = (j) => /^title$/i.test(j.key);
+  // A title key that names no job ("title", "post_title"; not "job_title").
+  const bare = (j) => j.bare ??= /^title$/i.test(j.key) || thingTitle(j.key);
   const wholeJob = (j) => !bare(j) || (j.plain ??= plainJob(j.text));
   const prose = (n, ...xs) => {
     const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
@@ -722,7 +731,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   };
   // A bare "title" beside a name of its own may be a headline's, so it has to
   // be a job and nothing else, and the name under no byline.
-  const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && wholeJob(j);
+  const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && !thingTitle(j.key) && wholeJob(j);
   const check = () => {
     if (!near(name)) return;
     if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {
@@ -756,7 +765,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (singleWords && NAME_WORD_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) {
       const w = { at, group, w: core, src, sent: sent() };
       const joined = word && (at - word.at <= 2 || word.group === group);
-      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], sent: word.sent && w.sent });
+      if (joined) setName({ at, group, src: word.src === src ? src : 0, words: [word.w, core], joined: true, sent: word.sent && w.sent });
       if (!word || word.group !== group || !joined) word = w;
       return joined;
     }
@@ -770,7 +779,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, by: byline, text: core, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
@@ -808,10 +817,10 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
-      let labelled = "";
+      let labelled = "", began = at + 1;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
-        if (c === SENTENCE) continue;
+        if (c === SENTENCE) { began = at + 1; continue; }
         if (c === LINE) {
           group = ++groups;
           labelled = "";
@@ -826,9 +835,16 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         // A cell in a bracket or after a dash is a label itself only beside the
         // name or job it belongs to ("Jane Doe (mobile)", not "Income (mobile)").
         const opened = !!cells.bracketed?.has(i);
+        if (c.length <= 24 && !c.trim()) continue;
         if (c.length > 24) labelled = "";
-        else if (labelled && (LABEL_NO_RE.test(c) || ((opened || /^[([-]/.test(c)) && sortWord(noAccents(c).replace(/^[([-] ?|[)\]]?[.:]?$/g, ""), labelled)))) continue;
-        else labelled = !opened || name?.at === at - 1 || job?.at === at - 1 ? labelCell(c.trim()) : "";
+        else if (labelled && (LABEL_NO_RE.test(c) || ((opened || /^[([-]/.test(c)) && sortWord(noAccents(c.trim()).replace(/^[([-] ?|[)\]]?[.:]?$/g, ""), labelled)))) continue;
+        else {
+          // "Jane Doe - CEO - Acme - Phone: 612": a dash's phone label serves
+          // the name or job up to three cells before it in the same sentence.
+          const reach = opened && cells.dashed?.has(i) && /^(?:tel|phone)/i.test(c) ? 3 : 1;
+          const beside = (x) => x && !x.joined && x.at < at && x.at >= Math.max(at - reach, began);
+          labelled = !opened || beside(name) || beside(job) ? labelCell(c.trim()) : "";
+        }
       }
       group = outer;
       src = 0;
