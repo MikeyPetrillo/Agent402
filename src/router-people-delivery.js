@@ -432,20 +432,21 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
   .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
 // A label is all the text before the figures ("Tel 612", "Cell: 612"), so a
 // phrase that starts with one ("Mobile revenue: 383") is none.
-const PHONE_WORD = "(?:t[eé]l|t[eé]l[eé]phone|tel[eé]fon[oe]?|phone|mobile|mobil|m[oó]vil|mob|cell|ph|fax|contact|whatsapp)";
+const PHONE_WORD = "(?:tel|telephone|telefon[oe]?|phone|mobile|mobil|movil|mob|cell|ph|fax|contact|whatsapp)";
 const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
 const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
-const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})(?: ?#? ?\\d{0,2})?[.:]?$`, "i");
+const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})(?: ?#? ?\\d{0,2})?(?: \\([a-z ]{2,14})?[.:]?$`, "i");
 const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
 // What stands between a label and its figures ("Tel. no.: 612", "Phone (work): 612").
-const LABEL_NO_RE = new RegExp(`^(?:no|nr|number|uk|us|usa|eu|${PHONE_SORT}|${PHONE_WORD})[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
+const LABEL_NO_RE = new RegExp(`^(?:no|nr|number)[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
 const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "telefone", "mobile", "mobiles", "cellphone", "whatsapp"]);
 const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "e", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
+const noAccents = (x) => (/[^\x00-\x7f]/.test(x) ? x.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : x);
 function phoneKey(k) {
   if (k.length > 40) return false;
-  const words = keyWords(normKey(k).normalize("NFD").replace(/[\u0300-\u036f]/g, "")).map((w) => w.toLowerCase().replace(/\d+$/, ""));
+  const words = keyWords(noAccents(normKey(k))).map((w) => w.toLowerCase().replace(/\d+$/, ""));
   if (!words.every((w) => PHONE_KEY_WORDS.has(w) || PHONE_KEY_OTHERS.has(w))) return false;
   return words.some((w) => PHONE_KEY_WORDS.has(w)) || ((words.includes("contact") || words.includes("cell")) && words.some((w) => /^num/.test(w)));
 }
@@ -538,31 +539,14 @@ function localNamesPerson(local, words) {
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
 // A key naming who wrote or holds a thing: a "title" beside it is the thing's.
-// Whether the value of a bare "title" key is a job, by its structure. A job
-// title holds a job word and no article, pronoun or preposition but "of",
-// "for" and "and" ("Letter from the Editor"); it does not open with a verb
-// ("Update driver") or change case midway as a sentence does ("President of
-// France visits Berlin"); and in lowercase it ends in its job word or its
-// field ("Support engineer", not "CEO resigns").
-const SMALL_WORD_RE = /(?:^| )(?:an?|the|my|your|our|their|his|her|its|every|from|with|as|by|in|at|on|to|is|was|are|will|how|why|what|who|when|best|top)(?: |$)/i;
-const VERB_FIRST_RE = /^(?:add|bump|create|delete|drop|fix|improve|make|meet|merge|move|refactor|remove|rename|replace|revert|support|test|update|upgrade|use)(?:e?s|d|ed)? (?=[a-z])/i;
-const NEWS_VERB_RE = / (?:names?|appoints?|hires?|fires|promotes|elects|seeks|sues|says|joins|named|hired|appointed) /;
-const FIELD_RE = /^(?:sales|marketing|engineering|product|operations|finance|people|growth|legal|design|technology|strategy|hr|it|search)$/i;
-const JOINING_RE = /^(?:of|for|and|&)$/i;
-const jobTitle = (x) => {
-  const w = x.split(" ", 8);
-  if (w.length > 7 || !JOB_VALUE_RE.test(x) || SMALL_WORD_RE.test(x) || NEWS_VERB_RE.test(x)) return false;
-  const job = (y) => y !== undefined && JOB_VALUE_RE.test(y), last = w[w.length - 1];
-  const small = (y) => /^[a-z]/.test(y) && !JOINING_RE.test(y), big = (y) => /^[A-Z]/.test(y) && !/^[IV]+$/.test(y);
-  // "Support engineer" is a job, "support new driver" a change.
-  if (VERB_FIRST_RE.test(x) && small(w[1]) && !(/^(?:support|test) /i.test(x) && /^(?:engineer|analyst|manager|specialist|lead|technician|representative)$/i.test(w[1]))) return false;
-  if (!w.some(small)) return true;
-  for (let i = 2; i < w.length; i++) if ((big(w[i - 1]) && small(w[i])) || (small(w[i - 1]) && big(w[i]))) return false;
-  const of = w.findIndex((y) => JOINING_RE.test(y));
-  return job(last) || FIELD_RE.test(last) || (of > 0 && (job(w[of - 1]) || /^head$/i.test(w[of - 1])));
-};
+// Whether the value of a bare "title" key is a job and nothing else: every
+// word of it is a job word, a rank, a field or a joining word ("Senior Director
+// of Product Marketing"). Any other value may be a headline or a product
+// ("CEO Resigns", "Video Editor").
+const TITLE_WORD_RE = /^(?:senior|sr|junior|jr|deputy|acting|interim|vice|managing|general|regional|global|national|group|staff|principal|head|founding|sales|marketing|engineering|product|operations|finance|financial|people|growth|legal|technology|technical|strategy|hr|it|information|executive|operating|revenue|security|data|software|business|development|project|program|account|customer|success|human|resources|of|and|&|[iv]{1,3})$/i;
+const plainJob = (x) => x.split(" ").every((y) => TITLE_WORD_RE.test(y.replace(/[.,]$/, "")) || JOB_VALUE_RE.test(y));
 const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
-const BYLINE_RE = /author|from|^by$|byline|committer|contributor|creator|maintainer|editor|writer|user|owner|assignee|reporter|poster/i;
+const BYLINE_RE = /author|from|^by$|byline|committer|contributor|creator|maintainer|editor|writer|user|owner|assignee|reporter|poster|speaker|presenter|host|submitter|reviewer|interviewee|guest/i;
 // The fixed work units one atom costs beside its length.
 const ATOM_UNITS = 48;
 // The fixed work units one node of the walk costs.
@@ -616,6 +600,8 @@ function cellsOf(s, budget) {
     // "Q. Doe" stays whole) and a colon before a space part cells too.
     if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
+    // The cell a bracket opens, by its index ("Mobile (Spain): 612").
+    if (cut && c === 40) { end(i); (out.bracketed ??= new Set()).add(out.length); start = i + 1; continue; }
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
   end(s.length);
@@ -710,21 +696,22 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // The group of a record whose address field was a mailbox in its own name
   // (`box` until that name is read),
   // and the key of the value being read.
-  let boxed = -1, box = null, keyOf = null, byline = 0;
+  let boxed = -1, boxer = null, box = null, keyOf = null, byline = 0;
   // Read once per key (one value may hold a job in every cell).
   let titledKey = null, titledIs = false;
   const titled = (j) => {
     if (j.src > 0 || j.key == null) return false;
     if (j.key !== titledKey) { budget.spend(j.key.length * 3); titledKey = j.key; titledIs = roleKey(ROLE_JOB_KEY_RE, j.key); }
-    // A bare "title" may be a headline's: its value has to be a job and little
-    // else ("VP Sales", not "Acme names new CEO").
-    return titledIs && (!/^title$/i.test(j.key) || j.short);
+    return titledIs;
   };
+  // A bare "title" beside a name of its own may be a headline's, so it has to
+  // be a job and nothing else, and the name under no byline.
+  const jobOf = (n, j) => n.plain && !n.by && titled(j) && (!/^title$/i.test(j.key) || (j.plain ??= plainJob(j.text)));
   const check = () => {
     if (!near(name)) return;
     if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {
-      boxed = name.plain ? box.group : -1; box = null;
-      if (boxed >= 0 && near(job) && titled(job)) return hit("person_role_row", false);
+      boxed = box.group; boxer = name; box = null;
+      if (near(job) && jobOf(name, job)) return hit("person_role_row", false);
     }
     const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
     const of = near(contact) && contact.kind === "email" ? names.findLast(mine) : null;
@@ -733,8 +720,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     // first. Only a job under a job key counts (a commit's message does not).
     if (of?.src && contact.mailbox) {
       const field = names.findLast((n) => !n.src && mine(n));
-      if (field && near(job) && titled(job) && field.plain && holds(field, job)) return hit("person_role_row", false);
-      if (field) boxed = field.plain ? field.group : -1;
+      if (field && near(job) && jobOf(field, job)) return hit("person_role_row", false);
+      if (field) { boxed = field.group; boxer = field; }
       else box = { group, local: contact.local };
     }
     if (of) return hit("person_contact", prose(of, contact));
@@ -767,7 +754,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, short: jobTitle(core), sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, text: core, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
@@ -820,7 +807,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         const hint = { keyed: underPhone, labelled, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
         // The next cell's label; "Tel. no.: 612" parts twice on its way to it.
-        labelled = c.length <= 24 && (LABEL_CELL_RE.test(c.trim()) || (labelled && LABEL_NO_RE.test(c)));
+        labelled = c.length <= 24 && (LABEL_CELL_RE.test(noAccents(c.trim())) || (labelled && (LABEL_NO_RE.test(c) || !!cells.bracketed?.has(i))));
       }
       group = outer;
       src = 0;
