@@ -421,24 +421,26 @@ function contactIn(s) {
 // "501\u20131000", "383\u00a0285\u00a0000"), so figures are a phone only by a shape that
 // no amount has (a country code, a trunk zero, a bracketed area code, 3-3-4 or
 // a mobile's own groups), or where the field's key or label says phone.
-const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2060\u2212\u3000\ufe58\ufe63\uff08-\uff19]|\d[_*]\d/;
+const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2043\u2060\u2212\u223c\u3000\u30fb\ufe58\ufe63\uff08-\uff19]/;
 const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
 const TYPESET_DIGIT_RE = /[\u0660-\u0669\u06f0-\u06f9]/g;
 const TYPESET_WIDE_RE = /[\uff08-\uff19]/g;
 const TYPESET_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000\u2010\u2011\ufe63]/g;
-const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2022\u2212\ufe58]/g;
+const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2022\u2043\u2212\u223c\u30fb\ufe58]/g;
 // A space or hyphen form reads as a space, any other mark as "-".
 const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_RE, (c) => String(c.charCodeAt(0) & 15))
-  .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").replace(/(\d)[_*](?=\d)/g, "$1-").trim();
+  .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
 // A label is all the text before the figures ("Tel 612", "Cell: 612"), so a
 // phrase that starts with one ("Mobile revenue: 383") is none.
-const PHONE_LABEL = "(?:(?:work|home|office|direct|personal|main)[ -])?(?:tel|telephone|phone|mobile|mob|cell|ph|whatsapp)(?: (?:no|nr|number))?|direct(?: line| dial)?|office";
-const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL}|[cmopt])[.:]?$`, "i");
-const LABEL_START_RE = new RegExp(`^(?:(?:${PHONE_LABEL})[.:#]{0,2}|[cmopt]:) ?(?=[+(\\d])`, "i");
+const PHONE_LABEL = "(?:(?:work|home|office|direct|personal|main)[ -])?(?:tel|telephone|telefon|telefono|phone|mobile|mob|cell|ph|contact|whatsapp)(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)";
+const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})[.:]?$`, "i");
+const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
+// What follows "Tel." in "Tel. no.: 612".
+const LABEL_NO_RE = /^(?:no|nr|number)[.:]{0,2} ?(?=[+(\d]|$)/i;
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
-const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "mobile", "mobiles", "cellphone", "whatsapp"]);
-const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "cell", "number", "numbers", "no", "nr", "num", ""]);
+const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "mobile", "mobiles", "cellphone", "whatsapp"]);
+const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
 function phoneKey(k) {
   if (k.length > 40) return false;
   const words = keyWords(normKey(k)).map((w) => w.toLowerCase().replace(/\d+$/, ""));
@@ -448,8 +450,9 @@ function phoneKey(k) {
 // A cell ending in an open bracket's area code ("(415", "+44 (0"): the
 // bracket's close parts cells. A year or a footnote's mark is not one.
 const AREA_RE = /\((?:0\d{0,4}|\d{2,3})$/;
-// Figures grouped in threes that end in a round thousand.
-const ROUND_RE = /^\d{1,3}(?:[ .]\d{3})*[ .]000$/;
+// Figures grouped in threes that end in a round thousand, or a range of two
+// figures of one length ("120000\u2013150000").
+const ROUND_RE = /^\d{1,3}(?:[ .]\d{3})*[ .]000$|^(?:\d{4}[ -]\d{4}|\d{5}[ -]\d{5}|\d{6}[ -]\d{6})$/;
 // Groups that are all years ("2024 2023").
 const YEARS_RE = /^(?:\d{1,3} )?(?:(?:19|20)\d{2}[ .-]?)+$/;
 const NATIONAL_PHONE_RE = /(?:^|[^\d.-])(?:\+?1[-. ]{1,2})?([2-9]\d{2})([-. ]{1,2})([2-9]\d{2})([-. ])(\d{4})(?![\d-])/;
@@ -458,24 +461,35 @@ const COUNTRY_PHONE_RE = /(?:\+|^00)(7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1
 // digits those numbers start with; after any other code such groups are a
 // signed amount ("+383 285 123").
 const BY_THREES = /^(?:34 [6-9]|351 [29]|48 [4-8]|420 [2-7]|421 9|61 4|27 [1-8]|64 2)/;
-const LOCAL_PHONE_RE = /^(?:0\d(?:[-. ]\d{2}){4}|0\d{1,4}[-. ]\d{3,4}[-. ]\d{4,5}|0\d{2,4} \d{5,6}|1[3-9]\d \d{4} \d{4}|[1-9]\d \d{4} \d{4})(?: ?(?:ext|x)\.? ?\d{1,5})?$/i;
+const LOCAL_PHONE_RE = /^(?:0\d(?:[-. ]\d{2}){4}|0\d{1,4}[-. ]\d{3,4}[-. ]\d{4,5}|0\d{2,4} \d{5,6}|1[3-9]\d \d{4} \d{4})(?: ?(?:ext|x)\.? ?\d{1,5}| ?\((?:mobile|cell|work|home|office|direct))?$/i;
 const digitCount = (x) => x.replace(/\D/g, "").length;
 // Figures grouped in threes to their end: an amount's own shape.
 const THREES_RE = /^\D*\d{1,3}(?:[ .]\d{3})+\D*$/;
-function typesetPhone(s, { labelled = false, area = null } = {}) {
+// What typeset figures are: "strong" (a phone), "weak" (a phone or an amount:
+// the answer is withheld and the seller never barred for it) or null.
+function typesetPhone(s, { keyed = false, labelled = false, area = null } = {}) {
   const t = plainMarks(s);
+  if (keyed) return contactIn(t)?.kind === "phone" ? "strong" : null;
   if (labelled || LABEL_START_RE.test(t)) {
-    // Round thousands or years after "Mobile:" are a segment's figures.
-    const f = t.replace(LABEL_START_RE, "");
-    return !ROUND_RE.test(f) && !YEARS_RE.test(f) && contactIn(t)?.kind === "phone";
+    const f = t.replace(LABEL_START_RE, "").replace(LABEL_NO_RE, "");
+    if (contactIn(f)?.kind !== "phone" || ROUND_RE.test(f) || YEARS_RE.test(f)) return null;
+    return THREES_RE.test(f) ? "weak" : "strong";
   }
+  const shape = phoneShape(t, area);
+  return shape === "weak" ? "weak" : shape ? "strong" : null;
+}
+const typeset = (w) => (w ? { kind: "phone", typeset: true, soft: w === "weak" } : null);
+function phoneShape(t, area) {
   if (area) {
     const whole = `${plainMarks(area).replace("(", "")} ${t}`, n = digitCount(whole);
     return n >= 9 && n <= 15 && /^[\d\s.-]+$/.test(t) && !THREES_RE.test(t) && !YEARS_RE.test(t);
   }
   const n = NATIONAL_PHONE_RE.exec(t);
   // Three rising round figures parted by dashes ("350\u2013475\u20131200") are a scale.
-  if (n && !(n[2] === "-" && n[4] === "-" && [n[1], n[3], n[5]].every((x) => x % 5 === 0) && +n[1] < +n[3] && +n[3] < +n[5])) return true;
+  if (n && !(n[2] === "-" && n[4] === "-" && [n[1], n[3], n[5]].every((x) => x % 5 === 0) && +n[1] < +n[3] && +n[3] < +n[5])) {
+    // Round hundreds throughout ("600\u2013400\u20132000") are a size as often as a phone.
+    return [n[1], n[3], n[5]].every((x) => x.endsWith("00")) ? "weak" : "strong";
+  }
   const m = COUNTRY_PHONE_RE.exec(t);
   if (m) {
     const rest = m[2].trim(), d = digitCount(m[1] + rest);
@@ -517,6 +531,10 @@ function localNamesPerson(local, words) {
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
 // A key naming who wrote or holds a thing: a "title" beside it is the thing's.
+// "Update driver" is a change's title, not a job.
+const CHANGE_RE = /^(?:add|bump|change|create|delete|drop|fix|improve|make|meet|merge|move|new|refactor|remove|rename|replace|revert|support|test|update|upgrade|use)(?:e?[sd])? /i;
+const shortJob = (x) => { const w = x.split(" "); return w.length <= 3 && !CHANGE_RE.test(x) && (JOB_VALUE_RE.test(w[0]) || JOB_VALUE_RE.test(w[w.length - 1])); };
+const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
 const BYLINE_RE = /author|from|^by$|byline|committer|contributor|creator|maintainer|editor|writer|user|owner|assignee|reporter|poster/i;
 // The fixed work units one atom costs beside its length.
 const ATOM_UNITS = 48;
@@ -633,7 +651,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // The newest names: a record may name more than one person, and an address
   // carries the name of the one it belongs to.
   const names = [];
-  const setName = (n) => { name = n; n.by = byline; names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
+  const setName = (n) => { name = n; n.by = byline; n.plain = !byline && keyOf != null && PLAIN_NAME_KEY_RE.test(keyOf); names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
   // A match is weak (withheld, never a reason to bar) when its pieces all came
   // from one piece of running text, or from several with the name in a sentence
@@ -644,7 +662,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // elsewhere is strong.
   const prose = (n, ...xs) => {
     const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
-    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && !titled(j)) return true;
+    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (n.by || !titled(j))) return true;
     return !!n.src && xs.every((x) => x.src) && (n.src > 0 || xs.every((x) => x.src === n.src));
   };
   // A strong match ends the read. A weak one is kept and the read goes on
@@ -665,12 +683,14 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const titled = (j) => {
     if (j.src || j.key == null) return false;
     if (j.key !== titledKey) { budget.spend(j.key.length * 3); titledKey = j.key; titledIs = roleKey(ROLE_JOB_KEY_RE, j.key); }
-    return titledIs;
+    // A bare "title" may be a headline's: its value has to be a job and little
+    // else ("VP Sales", not "Acme names new CEO").
+    return titledIs && (!/^title$/i.test(j.key) || j.short);
   };
   const check = () => {
     if (!near(name)) return;
     if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {
-      boxed = name.by ? -1 : box.group; box = null;
+      boxed = name.plain ? box.group : -1; box = null;
       if (boxed >= 0 && near(job) && titled(job)) return hit("person_role_row", false);
     }
     const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
@@ -680,12 +700,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     // first. Only a job under a job key counts (a commit's message does not).
     if (of?.src && contact.mailbox) {
       const field = names.findLast((n) => !n.src && mine(n));
-      if (field && near(job) && titled(job) && !field.by) return hit("person_role_row", false);
-      if (field) boxed = field.by ? -1 : field.group;
+      if (field && near(job) && titled(job) && field.plain) return hit("person_role_row", false);
+      if (field) boxed = field.plain ? field.group : -1;
       else box = { group, local: contact.local };
     }
     if (of) return hit("person_contact", prose(of, contact));
-    if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", prose(name, job, contact));
+    if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", contact.soft || prose(name, job, contact));
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
@@ -714,11 +734,11 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, short: shortJob(core), sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
-      const c = contactIn(s) || (TYPESET_RE.test(s) && (budget.spend(s.length * 4), typesetPhone(s, hint)) ? { kind: "phone", typeset: true } : null);
+      const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
-      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
       // A typeset phone that matches nothing yet never hides an address before it.
       if (c?.typeset && contact && held && near(held)) contact = held;
     }
@@ -752,18 +772,22 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
+      let labelled = false;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
         if (c === SENTENCE) continue;
         if (c === LINE) {
           group = ++groups;
+          labelled = false;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
           continue;
         }
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
-        const hint = { labelled: underPhone || (prev.length <= 24 && LABEL_CELL_RE.test(prev.trim())), area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
+        const hint = { keyed: underPhone, labelled, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
+        // The next cell's label; "Tel. no.: 612" parts twice on its way to it.
+        labelled = c.length <= 24 && (LABEL_CELL_RE.test(c.trim()) || (labelled && LABEL_NO_RE.test(c)));
       }
       group = outer;
       src = 0;
