@@ -13,6 +13,8 @@ import { safeFetch } from "./tools/fetch-guard.js";
 import { vatCode } from "./tools/vat-numbers.js";
 
 export const EU_VAT_URL = "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number";
+/** Where a person looks a number up: the EU's register, and HM Revenue and Customs' for a UK one. */
+export const VAT_LOOKUP_PAGES = Object.freeze({ eu: "https://ec.europa.eu/taxation_customs/vies/", uk: "https://www.gov.uk/check-uk-vat-number" });
 export const EU_VAT_TIMEOUT_MS = 12_000;
 
 // A company form written in full, as the short form a seller types. The form
@@ -48,13 +50,13 @@ export function euVatOf({ vatId, country }) {
   return code && code !== "XI" && code === vatCode(country) ? { code, number: String(vatId).slice(2) } : null;
 }
 
-export async function readEuVat(order, { fetch = safeFetch, now = Date.now } = {}) {
+export async function readEuVat(order, { read = safeFetch, now = Date.now } = {}) {
   const done = (outcome, name = null) => ({ outcome, at: new Date(now()).toISOString(), ...(name ? { name } : {}) });
   const of = euVatOf(order);
   if (!of) return done("outside");
   let r;
   try {
-    const { html } = await fetch(EU_VAT_URL, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ countryCode: of.code, vatNumber: of.number, traderName: order.legalName }), timeoutMs: EU_VAT_TIMEOUT_MS, maxBytes: 64 * 1024, ownUpstream: true });
+    const { html } = await read(EU_VAT_URL, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ countryCode: of.code, vatNumber: of.number, traderName: order.legalName }), timeoutMs: EU_VAT_TIMEOUT_MS, maxBytes: 64 * 1024, ownUpstream: true });
     r = JSON.parse(html);
   } catch { return done("unread"); }
   if (r?.errorWrappers?.some?.((e) => e?.error === "INVALID_INPUT")) return done("invalid");

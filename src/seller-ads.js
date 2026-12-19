@@ -254,6 +254,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (v.vat && v.vat !== ad.vatCheck) log(`[seller-ads] ${id}: VAT number read in the EU register: ${v.vat.outcome}${v.vat.outcome === "name" || v.vat.outcome === "outside" ? "; it waits for a person (/__operator/seller-ads.json)" : ""}`);
     if (!v.ok) {
       await update((ads) => { const a = need(ads, id); if (a.status !== "draft") return SKIP_UPDATE; a.check = check; noteVat(a); return a; });
+      await tellVatWaits(id);
       return { failures: v.failures, retry: v.retry };
     }
     const t = now(), expires = t + CHECKOUT_MS;
@@ -280,6 +281,17 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     }
     await update((ads) => { const a = need(ads, id); a.sessionId = session.id; a.checkoutUrl = session.url; return a; });
     return { url: session.url };
+  }
+  const vatWaits = (a) => a.status === "draft" && Boolean(a.vatId) && !a.vatVerifiedAt && ["name", "outside"].includes(a.vatCheck?.outcome);
+  /** Email us, once, that an order's VAT number waits for a person; one that could not be sent is tried again in an hour (tick). */
+  async function tellVatWaits(id) {
+    const t = now(), due = (a) => a && vatWaits(a) && !a.vatTold?.sent && !(t - ms(a.vatTold?.at) < 60 * MIN_MS);
+    if (!due(at(cache.ads, id))) return;
+    const ad = await update((ads) => { const a = at(ads, id); if (!due(a)) return SKIP_UPDATE; a.vatTold = { at: iso(t), sent: false }; return a; }).catch(() => null);
+    if (!ad) return; // another server is sending it
+    const sent = Boolean(await Promise.resolve().then(() => mail("vat", ad)).catch(() => false));
+    if (sent) await update((ads) => { const a = at(ads, id); if (!a?.vatTold) return SKIP_UPDATE; a.vatTold.sent = true; return a; }).catch(() => {});
+    else log(`[seller-ads] ${id}: the email that its VAT number waits for a person was not sent`);
   }
   function endCheckout(a) { for (const k of ["heldUntil", "checkoutUntil", "checkoutUrl", "client"]) delete a[k]; }
   const boardFull = (b) => err(409, b.opensAt ? `every ad place is taken; the next one opens at ${b.opensAt}. ${NOT_CHARGED}` : `every ad place is taken, and we can't say yet when one opens. ${NOT_CHARGED}`, { code: "board_full", opensAt: b.opensAt });
@@ -530,6 +542,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     plan(trial, []);
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
+    for (const a of Object.values(cache.ads)) if (vatWaits(a)) await tellVatWaits(a.id);
     for (const [a, refund] of mails) await mail("ended", a, { refund, breach: false }).catch(() => false);
     // To us: each ad that started, and each a list matched while it ran. Tried every pass until the mail is taken.
     for (const a of Object.values(cache.ads)) for (const [kind, due] of [["started", Boolean(a.paidAt) && !a.toldStarted], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch]]) {
@@ -608,7 +621,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const t = now(), n = await counts.read(id);
     return {
       id, status: ad.status, host: ad.host, name: ad.name, text: ad.text, url: ad.url, method: ad.method,
-      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: !ad.vatVerifiedAt && ["name", "outside"].includes(ad.vatCheck?.outcome) } : {}) } : {}),
+      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: vatWaits(ad) } : {}) } : {}),
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),

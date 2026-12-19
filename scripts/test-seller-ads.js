@@ -166,13 +166,13 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   const said = (over = {}, status = 200) => async (url, o) => { const q = JSON.parse(o.body); asked.push({ url, q, o }); if (status !== 200) throw new Error("away"); return { html: JSON.stringify({ countryCode: q.countryCode, vatNumber: q.vatNumber, valid: true, name: "---", traderNameMatch: "NOT_PROCESSED", ...over }) }; };
   let asked = [];
   const de = { vatId: "DE123456789", country: "DE", legalName: "Müller Versand GmbH" };
-  const read = async (over, o = de, status) => (await readEuVat(o, { fetch: said(over, status) })).outcome;
+  const read = async (over, o = de, status) => (await readEuVat(o, { read: said(over, status) })).outcome;
   ok((await read({ name: "MUELLER VERSAND GMBH" })) === "name" && (await read({ name: "MÜLLER VERSAND Gesellschaft mit beschränkter Haftung" })) === "match", "the register's name must be the order's; a company form written in full is the same form");
   ok(asked[0].url === "https://ec.europa.eu/taxation_customs/vies/rest-api/check-vat-number" && asked[0].o.ownUpstream === true && JSON.stringify(asked[0].q) === JSON.stringify({ countryCode: "DE", vatNumber: "123456789", traderName: "Müller Versand GmbH" }), "it is asked the number and the legal name, and nothing else");
   for (const [reg, typed, same] of [["SA ELECTRABEL", "Electrabel S.A.", true], ["Aktiebolaget Volvo", "AB Volvo", true], ["ACME S.R.L.", "Acme Srl", true], ["ACME SP. Z O.O.", "Acme Spółka z ograniczoną odpowiedzialnością", true], ["ΟΡΓΑΝΙΣΜΟΣ||OTE", "OTE", true],
-    ["ACME GMBH", "Acme AG", false], ["ACME GMBH", "Acme", false], ["ACME HOLDING BV", "Acme BV", false], ["", "Acme BV", false], ["||", "Acme BV", false]]) ok(sameBusiness(reg, typed) === same, `"${reg}" and "${typed}" are ${same ? "one business" : "not taken for one"}`);
+    ["ACME GMBH", "Acme AG", false], ["ACME GMBH", "Acme", false], ["ACME HOLDING BV", "Acme BV", false], ["", "Acme BV", false], ["||", "---", false], ["||", "Acme BV", false]]) ok(sameBusiness(reg, typed) === same, `"${reg}" and "${typed}" are ${same ? "one business" : "not taken for one"}`);
   ok((await read({})) === "name" && (await read({ traderNameMatch: "INVALID" })) === "name" && (await read({ traderNameMatch: "VALID" })) === "match" && (await read({ name: "Other GmbH", traderNameMatch: "VALID" })) === "name", "a country that gives no name passes only when it says ours is right");
-  ok((await read({ valid: false, name: "Müller Versand GmbH" })) === "invalid" && (await read({ valid: "true" })) === "unread" && (await read({ vatNumber: "999" })) === "unread" && (await read({}, de, 503)) === "unread" && (await readEuVat(de, { fetch: async () => ({ html: "<html>" }) })).outcome === "unread" && (await readEuVat(de, { fetch: async () => ({ html: '{"actionSucceed":false,"errorWrappers":[{"error":"MS_UNAVAILABLE"}]}' }) })).outcome === "unread", "no, an answer about another number, and no answer are told apart");
+  ok((await read({ valid: false, name: "Müller Versand GmbH" })) === "invalid" && (await read({ valid: "true" })) === "unread" && (await read({ vatNumber: "999" })) === "unread" && (await read({}, de, 503)) === "unread" && (await readEuVat(de, { read: async () => ({ html: "<html>" }) })).outcome === "unread" && (await readEuVat(de, { read: async () => ({ html: '{"actionSucceed":false,"errorWrappers":[{"error":"MS_UNAVAILABLE"}]}' }) })).outcome === "unread", "no, an answer about another number, and no answer are told apart");
   asked = [];
   ok((await read({}, { ...de, country: "GB", vatId: "GB123456789" })) === "outside" && (await read({}, { ...de, country: "FR" })) === "outside" && asked.length === 0, "a UK number, or one of another country, is not asked");
   ok((await read({}, { ...de, country: "GR", vatId: "EL094019245" })) === "name" && asked[0].q.countryCode === "EL", "Greece is asked under EL");
@@ -196,8 +196,21 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   const b = await w.ads.create(order(2, { country: "DE", vatId: "DE123456789" })); w.prove(b);
   const first = await w.ads.checkout(b.id, b.token), again = await w.ads.checkout(b.id, b.token);
   ok(/a person checks it/.test(why(first)) && !why(first).includes("Other GmbH") && why(again) === why(first) && asks === 1 && (await w.ads.status(b.id, b.token)).vatWaits === true && !first.url, "another name waits for a person, is asked once, and the seller is not told whose number it is");
+  const told = w.mails.filter((m) => m.kind === "vat");
+  ok(told.length === 1 && told[0].to === "help@agent402.tools" && ["DE123456789", "Seller 2, Inc.", "Other GmbH", b.id, "ec.europa.eu/taxation_customs/vies"].every((x) => told[0].text.includes(x)) && !told[0].text.includes(b.token), "we are emailed once, with what to look up and how to approve it, and never the seller's private link");
   await w.ads.verifyVat(b.id);
   ok(Boolean((await w.ads.checkout(b.id, b.token)).url) && (await w.get(b.id)).vatVerifiedBy === "person" && asks === 1, "a person's check still opens it");
+  {
+    let up = false; const sent = [];
+    const g = rig({ mail: async (kind, o) => { sent.push(kind); return up; } }), uk = await g.ads.create(order(4, { country: "GB", vatId: "GB123456789" }));
+    await g.ads.checkout(uk.id, uk.token); await g.ads.tick();
+    ok(sent.length === 0, "nobody is emailed about an order whose site is not proven");
+    g.prove(uk); await g.ads.checkout(uk.id, uk.token); await g.ads.tick();
+    ok(sent.join() === "vat" && (await g.get(uk.id)).vatTold.sent === false, "a UK number is told of once the site is proven; an email that fails is not tried again at once");
+    g.t += 61 * MIN; up = true; await g.ads.tick(); g.t += 61 * MIN; await g.ads.tick();
+    ok(sent.join() === "vat,vat" && (await g.get(uk.id)).vatTold.sent === true, "it is tried again after an hour, and once sent is not repeated");
+    ok(sellerAdEmail("vat", await g.get(uk.id), { baseUrl: "https://agent402.test" }).text.includes("gov.uk/check-uk-vat-number"), "a UK number is looked up at HM Revenue and Customs");
+  }
   const x = rig({ readVat: async () => { throw new Error("broke"); } }), c = await x.ads.create(order(3, { country: "DE", vatId: "DE123456789" })); x.prove(c);
   ok(/did not answer/.test(why(await x.ads.checkout(c.id, c.token))) && !x.calls.length, "a register read that breaks sells nothing");
 }
@@ -210,7 +223,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   const [, cust, opts] = w.calls.find((c) => c[0] === "customer") || [null, {}, {}], sess = w.calls.find((c) => c[0] === "create")[1];
   ok(cust.tax_exempt === "reverse" && cust.tax_id_data?.[0].type === "eu_vat" && cust.tax_id_data[0].value === "DE123456789" && Boolean(opts.idempotencyKey) && sess.customer === "cus_1" && !("customer_email" in sess) && !("customer_creation" in sess), "its checked VAT number reaches Stripe on a reverse charge customer");
   w.pay("cs_test_1", { country: "DE" }); await w.ads.claim("cs_test_1");
-  ok(/reverse charge/.test(w.mails[0].text), "its receipt says reverse charge");
+  ok(/reverse charge/.test(w.mails.find((m) => m.kind === "receipt").text), "its receipt says reverse charge");
 }
 
 {

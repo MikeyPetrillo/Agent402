@@ -5,6 +5,7 @@
 // sellerAdsForSale; a text about ads that may still run reads
 // sellerAdsShown; one a past buyer or our records still need, sellerAdTextsServed.
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
+import { VAT_LOOKUP_PAGES } from "./eu-vat-register.js";
 import { escapeHtml } from "./email-text.js";
 import { SELLER_AD_COUNTRIES, SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale } from "./sponsored-switch.js";
 
@@ -164,6 +165,17 @@ const REFUSED_WHY = {
   no_order: "The order it paid for had already expired.",
   amount: "The amount paid was not the price of the ad.",
 };
+/** The email to us when an order's VAT number waits for a person. Never the seller's private link. */
+function vatWaitsEmail(ad, baseUrl) {
+  const reg = ad.vatCheck || {}, uk = ad.vatId.startsWith("GB") || ad.vatId.startsWith("XI");
+  return { to: HELP, subject: `Check a VAT number: seller ad ${ad.id}`, lines: [
+    `An ad order waits for a person to check its VAT number. Nothing has been paid.`,
+    `Legal name given: ${ad.legalName}`, `Country: ${ad.country}`, `VAT number: ${ad.vatId}`, `Site: ${ad.host}`,
+    reg.outcome === "name" ? (reg.name ? `The EU register says the number is valid, under the name: ${reg.name}` : "The EU register says the number is valid, and did not confirm the name.") : "The EU register was not asked: this is not an EU number of the order's country.",
+    `Look it up: ${uk ? VAT_LOOKUP_PAGES.uk : VAT_LOOKUP_PAGES.eu}`,
+    `If it is valid and belongs to this business, approve it: POST ${baseUrl}/__operator/seller-ads/vat-verified with {"id": "${ad.id}"}. The seller can then pay. If not, do nothing: an unpaid order is deleted by itself.`,
+  ] };
+}
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
 export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null } = {}) {
   // To us: an ad that started, and one a sanctions list matched while it ran. Never its private link.
@@ -173,6 +185,7 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
       : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
     return { to: HELP, subject: kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
+  if (kind === "vat") { const { to, subject, lines } = vatWaitsEmail(ad, baseUrl); return { to, subject, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") }; }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
   const money = (c) => `$${(c / 100).toFixed(2)}`;
