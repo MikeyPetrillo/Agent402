@@ -3180,7 +3180,7 @@ export function skillsIndex(baseUrl) {
   <div style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--accent);margin-bottom:var(--sp-3);">$ <code>GET /api/skill-packs.json</code></div>
   <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:var(--sp-4h);flex-wrap:wrap;margin-bottom:var(--sp-3h);">
     <h2 style="font-weight:700;font-size:var(--fs-3xl);line-height:1.02;letter-spacing:-.025em;margin:0;color:var(--ink);">Every pack, and what it runs.</h2>
-    <a href="/api/skill-packs.json" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">the machine-readable list →</a>
+    <a href="/api/skill-packs.json" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;display:inline-flex;align-items:center;min-height:28px;box-sizing:border-box;">the machine-readable list →</a>
   </div>
   <p style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);max-width:var(--measure);margin:0 0 var(--sp-6);">Every pack publishes its tool sequence before you pay: the same inputs run the same steps in the same order.</p>
   <div class="sk-cardgrid">${flagshipCardsHtml}</div>

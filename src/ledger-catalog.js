@@ -234,7 +234,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># the MCP connector solves it for you
 </span>claude mcp add --transport http -s user \
   agent402 https://agent402.tools/mcp`, { name: "the install command", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
-      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">watch it run in the playground →</a>
+      <a href="/playground" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--ok);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;display:inline-flex;align-items:center;min-height:28px;box-sizing:border-box;">watch it run in the playground →</a>
     </div>
     <div style="padding:var(--sp-6);background:var(--footer-bg);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);margin-bottom:var(--sp-3h);">PAID TOOLS</div>
@@ -242,7 +242,7 @@ ${previewGrid ? `<section id="answers" style="max-width:1180px;margin:0 auto;pad
       <p style="font-size:var(--fs-base);line-height:1.6;color:var(--muted);margin:0 0 var(--sp-4);">Anything that costs us money to run (live search, browser rendering, inference, stored memory) is priced per call and states its price in the 402 challenge. A failed x402 call is not charged (a payment that lands late is repaid after on-chain proof), and there is no key to leak. x402 settles in ${esc(RAILS_OR)}. ${SETTLE_FIRST_SENTENCE}</p>
       ${codeBlock(`<span style="color:var(--on-panel-faint);"># price, asset and rail, before paying
 </span>curl -i "https://agent402.tools/api/search?q=x402+adoption"`, { name: "the price check", html: true, wrap: true, style: "margin:0 0 var(--sp-4)" })}
-      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;">the full price list →</a>
+      <a href="/pricing" style="font-family:var(--font-mono);font-size:var(--fs-sm);color:var(--ink);text-decoration:none;border-bottom:1.5px solid var(--accent);padding:var(--sp-1) 0 var(--sp-0h);margin-top:-6px;display:inline-flex;align-items:center;min-height:28px;box-sizing:border-box;">the full price list →</a>
     </div>
   </div>
 </section>
