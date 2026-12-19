@@ -27,7 +27,7 @@ Reliability:
 - A browser job that runs out of time after its worker woke names a retry time.
 
 Router:
-- Route-and-execute recognizes lists of people's contact details in more layouts when it checks a seller's answer.
+- Route-and-execute recognizes more ways a phone number is written when it checks a seller's answer for lists of people's contact details.
 
 ## v2.29.6 - 2026-12-18
 

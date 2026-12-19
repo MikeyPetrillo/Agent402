@@ -27,7 +27,7 @@ import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, no
 import zlib from "node:zlib";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { PDFParse } from "pdf-parse";
-import { gapMeter, OURS_READING } from "./lib/ours-clock.js";
+import { gapMeter, oursMs, OURS_READING } from "./lib/ours-clock.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { pdfToText } from "../src/tools/pdf.js";
 import * as offthread from "../src/tools/pdf-offthread.js";
@@ -309,9 +309,9 @@ offthread.__setPdfTextTimeoutForTest?.(null);
   await new Promise((r) => setTimeout(r, 20));
   const gap = meter.stop();
   const text = (await pdfToText("https://example.com/lines.pdf")).text;
-  const t0 = performance.now();
+  const t0 = oursMs();
   markdownWords(textToMarkdown(text));
-  const alone = performance.now() - t0;
+  const alone = oursMs() - t0;
   ok(FILES["/lines.pdf"].length < 40_000 && big.wordCount > 1_000_000, `setup: a ${FILES["/lines.pdf"].length}-byte PDF gives ${big.wordCount} one-letter words`);
   ok(gap.worst < alone * 0.5, `its markdown is built off this thread: the longest hold was ${gap.worst.toFixed(0)} ms, the pass alone ${alone.toFixed(0)} ms`);
 }

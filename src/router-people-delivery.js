@@ -391,19 +391,15 @@ const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.le
 const isLocalC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45;
 const isDomainC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46;
 const isPhoneC = (c) => (c >= 48 && c <= 57) || c === 32 || c === 40 || c === 41 || c === 46 || c === 45 || c === 47 || c === 43;
-// A hyphen, dash or space a phone number is also typeset with. An en dash joins
-// years too ("2009\u20132017"), so a run holding one is a phone from 9 digits.
-const isTypesetC = (c) => (c >= 0x2010 && c <= 0x2013) || c === 0x2212 || c === 0xa0 || c === 0x202f;
 function contactIn(s) {
-  let digits = 0, runLen = 0, typeset = false;
+  let digits = 0, runLen = 0;
   let found = null;
   for (let i = 0; i <= s.length; i++) {
     const c = i < s.length ? s.charCodeAt(i) : -1;
     if (c >= 0 && isPhoneC(c)) { if (c !== 32) runLen++; if (c >= 48 && c <= 57) digits++; }
-    else if (isTypesetC(c)) { runLen++; typeset = true; }
     else {
-      if (digits >= (typeset ? 9 : 7) && digits <= 15 && runLen <= 40) return { kind: "phone" };
-      digits = 0; runLen = 0; typeset = false;
+      if (digits >= 7 && digits <= 15 && runLen <= 40) return { kind: "phone" };
+      digits = 0; runLen = 0;
     }
     if (c === 64 && !found) {
       let a = i - 1;
@@ -418,6 +414,25 @@ function contactIn(s) {
     }
   }
   return found;
+}
+// A phone typeset with other marks than the pass above reads: a Unicode dash,
+// space or middle dot between its groups, or fullwidth digits. Those join
+// salaries, years and thousands too ("120000\u2013150000", "383\u00a0285\u00a0000"),
+// so only a phone's own grouping is read: 3-3-4 digits, a "+" and a country
+// code before three or more groups, or, as a whole cell, an area code's rest
+// (3-4), a trunk zero's groups, or 4-4 digits parted by a space or a hyphen.
+const TYPESET_RE = /[\u00a0\u00ad\u00b7\u2000-\u200d\u2010-\u2015\u202f\u205f\u2060\u2212\u3000\uff08-\uff19]/;
+const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
+const TYPESET_WIDE_RE = /[\uff08-\uff19]/g;
+const TYPESET_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000\u2010\u2011]/g;
+const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2212]/g;
+const GROUPED_PHONE_RE = /(?:^|[^\d.-])(?:(?:\+?1[-. ]{1,2})?\(?[2-9]\d{2}\)?[-. ]{1,2}[2-9]\d{2}[-. ]\d{4}|\+[1-9]\d{0,2}(?:[-. ]\(?\d{1,4}\)?){3,6})(?![\d-])/;
+const WHOLE_PHONE_RE = /^(?:[2-9]\d{2}[-. ]\d{4}|0\d(?:[-. ]\d{2}){4}|0\d{2,4}[-. ]\d{3,4}[-. ]\d{3,4}|[689]\d{3} \d{4})$/;
+function typesetPhone(s) {
+  if (!TYPESET_RE.test(s)) return false;
+  // A space or hyphen form reads as a space, any other dash as "-".
+  const t = s.replace(TYPESET_DROP_RE, "").replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
+  return GROUPED_PHONE_RE.test(t) || (t.length <= 40 && WHOLE_PHONE_RE.test(t));
 }
 // Whether an address's local part is the named person's own: it holds the
 // person's last name (jane.doe@, jdoe@, doe.j@). A first name alone is not
@@ -566,26 +581,27 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const names = [];
   const setName = (n) => { name = n; names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
-  // A match whose pieces all came from one piece of running text (a value
-  // that is prose, not a table) is weak: withheld, never a reason to bar.
-  const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
+  // A match whose pieces all came from running text (values or lines that are
+  // prose, not a table) is weak: withheld, never a reason to bar. An article's
+  // press contact and the phone three lines down are not a lead record.
+  const prose = (...xs) => xs.every((x) => x.src);
   // A strong match ends the read. A weak one is kept and the read goes on
   // with the pieces of its running text dropped (the ones read before that
   // text are put back at its end), so a later match stands on its own evidence.
   let dropped = false;
   const strong = () => out.row && !out.prose;
   const hit = (pattern, weak) => {
-    if (out.row && weak) return;
-    out.row = true; out.pattern = pattern; out.prose = weak;
+    if (!(out.row && weak)) { out.row = true; out.pattern = pattern; out.prose = weak; }
     if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
   };
   const check = () => {
     if (!near(name)) return;
     // A value that is only a mailbox ("Jane Doe <jdoe@acme.example>") beside a
     // field naming the same person is that record's address: the field's name
-    // is the one matched.
+    // is the one matched. An address that is only that name run together
+    // ("Blue Ridge <blueridge@...>") may be a business's, so it stays weak.
     const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
-    const of = near(contact) && contact.kind === "email" ? (contact.mailbox && names.findLast((n) => !n.src && mine(n))) || names.findLast(mine) : null;
+    const of = near(contact) && contact.kind === "email" ? (contact.mailbox && names.findLast((n) => !n.src && mine(n) && contact.local !== n.words.join("").toLowerCase())) || names.findLast(mine) : null;
     if (of) return hit("person_contact", prose(of, contact));
     if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", prose(name, job, contact));
   };
@@ -618,7 +634,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (nameAtom(core, sentOf)) { check(); return strong(); }
     if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return strong(); }
     if (!businessKey) {
-      const c = contactIn(s);
+      const c = contactIn(s) || (typesetPhone(s) ? { kind: "phone" } : null);
       if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
     }
     return strong();
