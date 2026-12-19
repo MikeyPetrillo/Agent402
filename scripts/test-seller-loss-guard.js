@@ -198,12 +198,22 @@ reset();
   ok(await avm(20, true) === true && await avm(152, false) === false && await avm(151, false) === null && await avm(null) === null, "confirmed, past its last round, still valid and unreadable are told apart");
 
   const sent = 1_800_000_000;
-  const svm = (list, { time = sent + 151, txs = {}, nonce = null } = {}) => C.svmChargeReader({ mark: { account: "ATA", signature: "ours", nonce }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: time, getSignaturesForAddress: p[0] === "ATA" ? list : [], getTransaction: p[0] in txs ? { transaction: { signatures: ["payer", txs[p[0]]] } } : null })[m] })();
+  const svmReader = (list, { time = sent + 151, txs = {}, nonce = null, newest = sent + 160 } = {}) => C.svmChargeReader({ mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: time, getSignaturesForAddress: p[0] === "ATA" ? list : [{ signature: "z", blockTime: newest }], getTransaction: p[0] in txs ? { transaction: { signatures: ["payer", txs[p[0]]] } } : null })[m] });
+  const svm = (...a) => svmReader(...a)();
   const row = (signature, o = {}) => ({ signature, err: null, blockTime: sent + 5, memo: "[7] order-1", ...o });
   ok(await svm([row("a"), row("b")], { txs: { a: "other", b: "ours" } }) === true, "a Solana payment is found by our own signature");
   ok(await svm([row("a"), row("b", { err: {} })], { txs: { a: "other", b: "ours" } }) === false, "another payment to the same seller under the same memo, and a failed transaction, are not this one");
   ok(await svm([row("a", { memo: "[4] abcd" })], { nonce: "abcd" }) === true && await svm([row("a", { blockTime: sent - 500 })], { txs: { a: "ours" } }) === false, "our own nonce finds it with no further read; an older payment is not read");
-  ok(await svm([], { time: sent + 100 }) === null && await svm([row("a")]) === null && await svm(Array(61).fill(row("a")), { txs: { a: "other" } }) === null && await svm(Array(1000).fill(row("a"))) === null, "no answer while it can still land, or when a row cannot be read");
+  ok(await svm([], { time: sent + 100 }) === null && await svm([row("a")]) === null && await svm([row("b", { blockTime: null })], { txs: { b: "ours" } }) === true && await svm([], { newest: sent + 10 }) === null, "no answer while it can still land, or when a row cannot be read; a row with no time is read");
+  ok(await svm([...Array(400).fill(row("a", { memo: "[3] abc" })), row("b")], { txs: { b: "ours" } }) === true, "other transfers to our account do not hide it");
+  {
+    const many = Array.from({ length: 700 }, (_, i) => row(`m${i}`)), txs = Object.fromEntries(many.map((r) => [r.signature, "other"]));
+    const last = svmReader([...many.slice(0, 200), row("b")], { txs: { ...txs, b: "ours" } });
+    ok(await last() === null && await last() === true, "a reading goes on where the last one stopped");
+    const full = svmReader(many, { txs }), seen = [];
+    for (let i = 0; i < 4; i++) seen.push(await full());
+    ok(seen.join() === ",,,true" && await svm(Array(1000).fill(row("a"))) === true, "an account given more rows than can be read is answered as charged");
+  }
 
   const evm = (v) => C.evmChargeReader({ chain: "base", token: "t", from: "f", nonce: "n", untilUnix: sent, check: async () => v })();
   ok(await evm({ debited: true }) === true && await evm({ debited: false, expired: true }) === false && await evm({ debited: false, expired: false }) === null, "an EVM payment is read by its own nonce");

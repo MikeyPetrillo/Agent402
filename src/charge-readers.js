@@ -26,33 +26,46 @@ export function evmChargeReader({ chain, token, from, nonce, untilUnix, check = 
 // A transaction lands within 150 blocks of its blockhash (about a minute); the
 // finalized chain's own clock must be past this before "no" is an answer.
 const SVM_LIFE_S = 150;
-const SVM_READS_MAX = 60;
+const SVM_READS_MAX = 150; // transactions read in one reading
+const SVM_ROWS_MAX = 600; // and over all the readings of one payment
+const SVM_BUSY_ADDRESS = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"; // the USDC mint: named in transactions all the time
 /** Solana: finds the transaction that carries our own signature, among the ones
  *  finalized on the account it is paid from since it was signed. `mark` is the
  *  payload's (src/solana-buyer.js); a memo finds it only when it is our nonce,
- *  never when the seller chose it. */
+ *  never when the seller chose it. An account given more rows than can be read
+ *  in that time is answered as charged: the spend stays booked. */
 export function svmChargeReader({ mark, sentAtUnix, rpcCall }) {
   if (!mark?.signature || !mark.account) return null;
+  const read = new Set(); // rows already told apart, kept between readings
   return at(async () => {
     const call = rpcCall || (await import("./solana-buyer.js")).rpcCall;
     const slot = await call("getSlot", [{ commitment: "finalized" }]);
     const time = await call("getBlockTime", [slot]);
     if (!Number.isInteger(slot) || !(time > sentAtUnix + SVM_LIFE_S)) return null;
+    const before = (s) => Number.isFinite(s.blockTime) && s.blockTime < sentAtUnix - 60;
     const list = await call("getSignaturesForAddress", [mark.account, { limit: 1000, commitment: "finalized", minContextSlot: slot }]);
-    // A full page that does not reach back to the payment cannot say no.
-    if (!Array.isArray(list) || (list.length >= 1000 && !(list.at(-1).blockTime < sentAtUnix - 60))) return null;
+    if (!Array.isArray(list)) return null;
+    if (list.length >= 1000 && !before(list.at(-1))) return true; // too many rows to reach back to it
     // A row with no time is read too: it may be the one.
-    const rows = list.filter((s) => !s.err && !(s.blockTime < sentAtUnix - 60) && !(s.blockTime > sentAtUnix + 2 * SVM_LIFE_S));
+    const rows = list.filter((s) => !s.err && !before(s) && !(s.blockTime > sentAtUnix + 2 * SVM_LIFE_S));
     if (mark.nonce && rows.some((s) => typeof s.memo === "string" && s.memo.includes(mark.nonce))) return true;
     // The rest are told apart by signature; past the bound it is not known.
-    if (rows.length > SVM_READS_MAX) return null;
-    for (const row of rows) {
+    // A memo is listed as "[bytes] text", so one of another length is not ours.
+    const ours = rows.filter((s) => typeof s.memo === "string" && s.memo.startsWith(`[${mark.memoBytes}] `));
+    const reads = [...ours, ...rows.filter((s) => typeof s.memo !== "string")].filter((s) => !read.has(s.signature));
+    for (const row of reads.slice(0, SVM_READS_MAX)) {
       const tx = await call("getTransaction", [row.signature, { encoding: "json", commitment: "finalized", maxSupportedTransactionVersion: 1 }]);
       const signatures = tx?.transaction?.signatures;
       if (!Array.isArray(signatures)) return null;
       if (signatures.includes(mark.signature)) return true;
+      read.add(row.signature);
     }
-    return false;
+    if (read.size >= SVM_ROWS_MAX) return true;
+    if (reads.length > SVM_READS_MAX) return null;
+    // "No" only from a node whose list of transactions is itself past the
+    // payment's life, shown by the newest row of an address that is never quiet.
+    const [newest] = (await call("getSignaturesForAddress", [SVM_BUSY_ADDRESS, { limit: 1, commitment: "finalized", minContextSlot: slot }])) || [];
+    return newest?.blockTime > sentAtUnix + SVM_LIFE_S ? false : null;
   }, (sentAtUnix + SVM_LIFE_S + 30) * 1000);
 }
 
@@ -72,14 +85,15 @@ export function avmChargeReader({ payload, validRounds, indexers = ALGORAND_INDE
   if (!tx) return null;
   const get = (base, path) => fetchImpl(`${String(base).replace(/\/$/, "")}${path}`, { signal: AbortSignal.timeout(8000) });
   return at(async () => {
+    let no = 0;
     for (const base of indexers) {
       try {
         const round = Number((await readJsonCapped(await get(base, "/health")))?.round);
         const res = await get(base, `/v2/transactions/${tx.id}`);
         if (res.ok && (await readJsonCapped(res))?.transaction?.["confirmed-round"]) return true;
-        if (res.status === 404 && round > tx.lastValid) return false;
+        if (res.status === 404 && round > tx.lastValid) no++;
       } catch { /* the next indexer */ }
     }
-    return null;
+    return no > 0 && no === indexers.length ? false : null; // every one says no
   }, now + validRounds * AVM_ROUND_MS + 20_000);
 }

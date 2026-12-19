@@ -319,10 +319,10 @@ export async function tempoPaymentCharged(credential, { recipient, fromBlock, rp
   if (logs.length) return true;
   // Empty logs are only as good as the node that answered them (the rule of
   // tempoCredentialVerdict): no receipt of ours that succeeded, and the same head.
-  if (exp.hash) {
-    const receipt = await rpcFn("eth_getTransactionReceipt", [exp.hash], { timeoutMs: 8000 });
-    if (receipt === undefined || (receipt !== null && parseInt(receipt.status, 16) !== 0)) return null;
-  }
+  // A sponsored payment has no hash to ask for, so it is never a "no" here.
+  if (!exp.hash) return null;
+  const receipt = await rpcFn("eth_getTransactionReceipt", [exp.hash], { timeoutMs: 8000 });
+  if (receipt === undefined || (receipt !== null && parseInt(receipt.status, 16) !== 0)) return null;
   const again = await rpcFn("eth_getBlockByNumber", [head.number, false], { timeoutMs: 8000 });
   return head.hash && again?.hash === head.hash ? false : null;
 }

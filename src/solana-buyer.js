@@ -408,7 +408,7 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
   // What finds this payment later (src/charge-readers.js): our own signature on
   // it, the account it is paid from, and its memo when the memo is our nonce.
   const ourSignature = signed.signatures?.[signer.address];
-  Object.defineProperty(out, "mark", { value: { account: String(sourceATA), signature: ourSignature ? kit.getBase58Decoder().decode(ourSignature) : null, nonce: sellerMemo ? null : new TextDecoder().decode(memoData) }, enumerable: false });
+  Object.defineProperty(out, "mark", { value: { account: String(sourceATA), signature: ourSignature ? kit.getBase58Decoder().decode(ourSignature) : null, memoBytes: memoData.byteLength, nonce: sellerMemo ? null : new TextDecoder().decode(memoData) }, enumerable: false });
   // The last block height that blockhash can land at, known only when the
   // blockhash came from our own RPC read above. A seller's blockhash carries
   // the seller's word for it, which is never read: null here, and the refusal
