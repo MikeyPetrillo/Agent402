@@ -24,7 +24,7 @@ import { limiterKey } from "../rate-limit.js";
 import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
-import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, PAIR_EXCLUDE_MS, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -54,6 +54,10 @@ import { runAsCallerOf } from "../dispatch-caller.js";
 import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
+
+// Why a buyer reads no eligible seller when one is paused for them
+// (peopleDataExcluded, PAIR_EXCLUDE_MS).
+const PAUSED_FOR_PAYER = ` A matching seller is paused for you: an answer from it was withheld because it appeared to hold personal data about an individual, and the router does not send a buyer back to that seller for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days. You can still pay it directly.`;
 
 // The external leg's default budget for a Solana payer, less a settle margin
 // so the facilitator's broadcast after the handler still lands.
@@ -836,9 +840,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
-          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
+          const excludedForPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer);
+          const notForThisPayer = (c) => excludedForPayer(c) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
-          let filteredForPayer = 0;
+          let filteredForPayer = 0, pausedForPayer = false;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
             // at most what this payment's window has left less the reserve
@@ -851,6 +856,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             if (extraCandidates > 0) {
               const kept = list.filter((x) => !notForThisPayer(x)).slice(0, MAX_CANDIDATES);
               filteredForPayer += list.filter(notForThisPayer).length;
+              pausedForPayer ||= list.some(excludedForPayer);
               if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
               list = kept;
             }
@@ -928,8 +934,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // at its last whole word first.
           if (!candidateList.length && Number(drops.byReason?.params_unbindable || 0) > 0 && drops.paramsRefusal) throw bad(`${closedSentence(drops.paramsRefusal)}${notChargedOn(req)}`, 400);
           // Every matching seller was one this payer is not routed to: the
-          // same uncharged answer as a run with no eligible seller.
-          if (!candidateList.length && filteredForPayer > 0) throw bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+          // same uncharged answer as a run with no eligible seller, and why
+          // when an answer withheld for this buyer is the reason.
+          if (!candidateList.length && filteredForPayer > 0) throw bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}${pausedForPayer ? PAUSED_FOR_PAYER : ""}`, 409);
           if (!candidateList.length) throw bad(`No external ${chains.includes("tempo") && chains.length > 1 ? "x402 or MPP" : chains[0] === "tempo" ? "MPP" : "x402"} seller matched that task${chains[0] !== "base" || chains.length > 1 ? ` on ${chains.join("/")}` : ""}. Explore /api/route?q=<task>&include=external.`, 404);
           // Nothing is signed from an EVM wallet that reads low on the chain it
           // would pay from (a cached reading, never awaited on the network).
@@ -988,7 +995,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // (another call's hit or hold landed): passed over the same way.
           if (notForThisPayer(ext)) {
             traceStep(req, "skip", { origin: ext.seller, reason: "not_for_payer" });
-            lastErr = bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+            lastErr = bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}${excludedForPayer(ext) ? PAUSED_FOR_PAYER : ""}`, 409);
             if (hasNext) continue; throw lastErr;
           }
           // Never a listing that sells personal data about a person
@@ -1354,6 +1361,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               adjustSpend(spendHandle, spentUsd);
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
               lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null, peopleData: hit.pattern });
+              lastErr.withheld = true; // decide/execute does not charge a withheld step
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;

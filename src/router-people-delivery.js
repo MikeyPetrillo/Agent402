@@ -91,8 +91,8 @@
 // 1e20 would otherwise expand to 21 when rendered back), so the text never
 // outgrows the body by more than the budget allows and every answer within
 // DELIVERED_BODY_MAX is read in full.
-import { createHash } from "node:crypto";
-import { createJsonDocument } from "./json-document.js";
+import { createHmac, randomBytes } from "node:crypto";
+import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { hostOf } from "./router-listed-only.js";
 
 // The largest answer body a router transport delivers (x402-buyer.js and
@@ -963,10 +963,20 @@ let loaded = false;
 
 let lifts = [];
 
-// A payer key as stored: a short hash, never the wallet or address itself.
-// No payer key is one anonymous key, so it counts once.
+// A payer key as stored: a short keyed hash, never the wallet or address
+// itself, so an address cannot be found by trying each one. No payer key is
+// one anonymous key, so it counts once. Every replica reads the same secret.
+let processSecret = null;
+function secret(env = process.env) {
+  const s = String(env.HANGUP_FORGIVE_SALT || env.POW_SECRET || env.MPP_SECRET_KEY || "").trim();
+  if (s) return s;
+  if (!processSecret) processSecret = randomBytes(32).toString("hex");
+  return processSecret;
+}
+// Marks a keyed hash: a stored key without it (an earlier, unkeyed hash) is dropped.
+const KEYED = "k1.";
 function payerHash(payer) {
-  return createHash("sha256").update(`people-bar\n${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
+  return KEYED + createHmac("sha256", secret()).update(`people-bar|${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
 }
 const pairKey = (payer, host) => `${payerHash(payer)}|${host}`;
 // The time of the latest lift of a host's bar, or 0.
@@ -980,7 +990,7 @@ function liftedAt(host) {
 function mergeHits(a, b, now) {
   const by = new Map();
   for (const h of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
-    if (!h || typeof h.p !== "string") continue;
+    if (!h || typeof h.p !== "string" || !h.p.startsWith(KEYED)) continue;
     const t = Date.parse(h.at);
     if (!Number.isFinite(t) || now - t > BAR_WINDOW_MS) continue;
     const e = { p: h.p.slice(0, 32), at: String(h.at), ...(h.w ? { w: 1 } : {}) };
@@ -1009,7 +1019,7 @@ function mergePairs(a, b, now) {
     if (!src || typeof src !== "object") continue;
     for (const [k, at] of (src instanceof Map ? src.entries() : Object.entries(src))) {
       const t = Date.parse(at);
-      if (typeof k !== "string" || k.length > 300 || !Number.isFinite(t) || now - t > PAIR_EXCLUDE_MS) continue;
+      if (typeof k !== "string" || !k.startsWith(KEYED) || k.length > 300 || !Number.isFinite(t) || now - t > PAIR_EXCLUDE_MS) continue;
       const prev = by.get(k);
       if (!prev || Date.parse(prev) < t) by.set(k, String(at));
     }
@@ -1183,6 +1193,28 @@ export async function noteUnscannedAnswer({ seller, now = Date.now() } = {}) {
   }
 }
 
+/** The hourly prune: payer records (pairs, and hits toward a bar) past their
+ *  window are deleted, here and in the stored document, even when no new hit
+ *  is written. Never throws. Resolves { ok, removed } (removed: stored ones). */
+export async function prunePeopleDelivery({ now = Date.now() } = {}) {
+  const live = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).map(([h, l]) => [h, mergeHits(l, null, now)]).filter(([, l]) => l.length));
+  const size = (pr, pe) => Object.keys(pr || {}).length + Object.values(pe || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+  setPairs(mergePairs(pairs, null, now));
+  for (const [h, l] of [...pending.entries()]) { const kept = mergeHits(l, null, now); if (kept.length) pending.set(h, kept); else pending.delete(h); }
+  let removed = 0;
+  try {
+    const r = await doc.update((body) => {
+      const b = body && typeof body === "object" ? body : {};
+      const kept = { pairs: mergePairs(b.pairs, null, now), pending: live(b.pending) };
+      removed = size(b.pairs, b.pending) - size(kept.pairs, kept.pending);
+      return removed > 0 ? { ...b, v: 1, ...kept } : SKIP_UPDATE;
+    });
+    // Another replica's records are read here too, at most an hour late.
+    if (r?.ok !== false && r?.body) absorb(r.body);
+    return { ok: r?.ok !== false, removed };
+  } catch { return { ok: false, removed: 0 }; }
+}
+
 /** The operator lifts a bar: the seller is bought from again (its pairs and
  *  unscanned refusals are cleared with it), and the lift is recorded with
  *  who lifted it, when and the operator's note. Returns { ok, lifted }
@@ -1235,5 +1267,7 @@ export function peopleDeliveryReport() {
   };
 }
 
+/** Tests only: a payer's key as stored. */
+export const __payerHashForTests = payerHash;
 /** Tests only: forget the in-memory state. */
 export function __resetPeopleDeliveryForTests() { barred.clear(); pending.clear(); pairs.clear(); unscanned.clear(); events = []; lifts = []; }

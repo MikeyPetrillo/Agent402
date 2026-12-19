@@ -1,6 +1,7 @@
 // Privacy policy — a stable URL is required for listing the remote MCP
 // connector in Anthropic's directory, and it should be true: this service
 // has no accounts, so there is genuinely little to say.
+import { PAIR_EXCLUDE_MS } from "./router-people-delivery.js";
 import { xReplyWatchPrivacyItem, withXReplyWatchDate } from "./x-reply-watch.js";
 import { PAYMENT_REFUSAL_RETENTION_DAYS } from "./payment-refusals.js";
 import { keepDaysOf as routerCallKeepDays } from "./router-calls.js";
@@ -184,7 +185,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-17.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
 <!--lg-top-->
 </section>
 
@@ -354,9 +355,16 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     tier, the HTTP status, the price, rail and network when the call was charged, the paying wallet address
     the payment names or, for a call paid with prepaid credits, the credits key's id (kept whether or not the
     call was charged), and what the run did: which of our tools served it, or the host of the outside seller
-    bought from, the chain and whether it delivered; never the request, the task text or the seller's answer.
+    bought from, the chain, and whether it delivered or its answer was withheld; never the request, the task text or the seller's answer.
     Only the operator sees it, and each record is deleted ${routerCallKeepDays()} days after the call (see
     Backups below);</li>
+    <li>when the router withholds an outside seller's answer because it appears to hold personal data about an
+    individual, we keep a private record of the seller's host, the time and a keyed hash that stands for whoever
+    made the call: the wallet, the credits key's id or, when the call shows us neither, the IP address (this record
+    never holds any of these themselves). For up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days the router does not buy from that seller for that
+    payer, and the record counts toward whether the router stops buying from the seller. It never holds the request
+    or the answer, and it is deleted after ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days (see Backups below). A separate note of the seller's
+    host and route, the network, the time and the kind of match, with no payer, is kept for our operator;</li>
     <li>a verdict you leave on a paid call through <code>/api/feedback</code>, including the reason
     you write, is kept with that call's transaction id and is never published; the reason is kept in that
     record only, never copied into our logs;</li>
@@ -732,7 +740,7 @@ the record within ${backupKeepDays()} days.</p>
 <p>If you are in the European Economic Area, the United Kingdom or Switzerland, the controller of the data described
 on this page is <strong>${LEGAL_ENTITY_NAME}</strong> (formerly ${FORMER_LEGAL_NAME})
 (see <a href="/company">/company</a>).${representatives ? ` ${representatives}` : ""} Our legal bases are: the contract you enter by paying, for a paid
-call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments, the record of buyer sign-ins,
+call or a purchase, a receipt and a refund; our legitimate interest in running and protecting the service, for the operational logs, the record of refused payments, the record of withheld answers, the record of buyer sign-ins,
 rate limiting, abuse control and, outside the regions above, the page counters; our legitimate interest in giving access to
 public information, for the public posts${companiesHouseOn ? " and public register entries" : ""} about people that some tools return, which come from public sources and which
 anyone named in them can object to; our legal obligations and our

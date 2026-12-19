@@ -18,6 +18,7 @@ import { awsMarketplaceOffered } from "./aws-marketplace-gate.js";
 import { AWS_UNANSWERED_SENTENCE } from "./aws-unanswered-copy.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { ROBOTS_UNGATED_READS } from "./tools/robots-gate.js";
+import { PAIR_EXCLUDE_MS } from "./router-people-delivery.js";
 import { refundClauseText } from "./refund-terms.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { cashcatAcceptOn, CASHCAT_REFUND_TERMS } from "./cashcat-accept.js";
@@ -173,7 +174,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-15.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
 <!--lg-top-->
 </section>
 
@@ -272,6 +273,12 @@ redistributed by us.</p>
 among the sellers listed for the task. The router may also decline to buy from a
 seller for legal reasons or because of the terms that govern the seller's data; such a seller stays listed
 in the index, and you can still pay it directly.</p>
+<p id="withheld-results"><b>Withheld results.</b> The router may withhold a result from an outside seller when it appears
+to hold personal data about an individual, or is too large to check for it. If your call ends without a result for that
+reason, the answer says so and you are not charged; where the payment was final before the call, the amount is owed to you
+and repaid as described under refunds below. On <code>/api/decide/execute</code> the step is marked failed with the
+reason and is not charged. After a result is withheld for personal data, the router does not buy from that seller for you
+for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days; you can still pay it directly.</p>
 
 <h2 id="copyright">Copyright complaints</h2>
 <p>Some material on the service is stored or shown at a caller's request: memory-tool data, shared

@@ -122,6 +122,9 @@ const ENTRIES = [
       "MCP: The Claude connector's tools.search matches the end of a longer word in a tool's name (quakes) and plain words for a forecast (rain, snow).",
       "Reliability: A browser job that runs out of time after its worker woke names a retry time.",
       "Router: Route-and-execute recognizes more ways a phone number is written when it checks a seller's answer for lists of people's contact details.",
+      "Router: When no other seller is eligible, route-and-execute tells a buyer that a matching seller is paused for them because an answer from it was withheld for appearing to hold personal data.",
+      "Router: A decide/execute run no longer charges for a step whose answer was withheld.",
+      "Privacy: The terms and the privacy policy describe answers withheld for appearing to hold personal data: when the buyer is not charged or is repaid, the pause of up to 30 days on that seller, and the record kept for it.",
     ],
   },
   {

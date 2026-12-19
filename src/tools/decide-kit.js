@@ -792,6 +792,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     const catalog = getCatalog();
     const bySlug = new Map(Object.values(catalog).map((def) => [def.slug, def]));
     const router = bySlug.get("route-execute-pro");
+    // What the run paid for answers the router withheld (personal data, or too
+    // large to check for it): ours to bear, never part of the buyer's charge.
+    let withheldUsd = 0, unknownOutside = false;
     let mayHaveSpentOutside = false; // an external payment whose outcome we cannot know
     const outputs = {};
     // Steps run as their dependencies finish, up to maxParallelSteps at once,
@@ -983,7 +986,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
               // What the signed credential could move, when the payer said; else the cap.
               const signed = Number(e?.signedUsd);
               const exposure = Number.isFinite(signed) && signed >= 0 && !timedOut ? Math.min(signed, maxUsd) : maxUsd;
-              pool.commit(held, exposure * (1 + cfg.resaleMarginPct / 100));
+              const booked = exposure * (1 + cfg.resaleMarginPct / 100);
+              if (e?.withheld === true) withheldUsd += booked; else unknownOutside = true;
+              pool.commit(held, booked);
               await settleHold(runId, hold, exposure);
               attempts[attempts.length - 1].bookedUsd = roundUsd(exposure); // the worst case booked for this leg (read by the reconciliation)
               break;
@@ -1044,6 +1049,8 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     // A step the run never started (stopped, or refused) says so, in its place.
     const results = d.plan.map((p, i) => entries[i] || { step: p.step, status: "skipped", reason: `the run ${refusedBy ? "was refused" : `was stopped (${stopWhy()})`} before this step started`, code: "halt", attempts: [] });
     const spent = pool.spent;
+    // The run's spend the buyer pays for: withheld answers left out.
+    const billable = Math.max(0, roundUsd(spent - withheldUsd));
 
     sendObservations(results.flatMap((r) => [
       // A leg that may have been paid and still failed is the worst outcome a
@@ -1056,8 +1063,9 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     if (!okSteps) {
       const failedAt = now();
       await finish({ runId, status: "failed", spentUsd: spent, steps: results, now: failedAt });
-      // A credit comes back only when nothing left our wallet.
-      if (redeemed && nothingSpent) await restore(input.creditToken, runId);
+      // A credit comes back only when nothing left our wallet, or only for
+      // answers the router withheld.
+      if (redeemed && (nothingSpent || (billable === 0 && !unknownOutside))) await restore(input.creditToken, runId);
       // Caused by the caller's own inputs (skipped steps, params that do not
       // fit, 4xx answers) with nothing spent: a 400, which the spend-then-fail
       // breaker does not count. A tool-side failure or any spend: a 502. A
@@ -1079,7 +1087,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     //    settles, and repaid on chain like every other owed refund.
     // The settlement floor ($0.001, the least any payment settles) is the
     // price of the call itself, never unspent budget.
-    const chargedUsd = roundUsd(Math.min(quoted, Math.max(SETTLE_FLOOR_USD, (replanned?.ran ? planCharge : 0) + Math.max(0, spent - redeemed))));
+    const chargedUsd = roundUsd(Math.min(quoted, Math.max(SETTLE_FLOOR_USD, (replanned?.ran ? planCharge : 0) + Math.max(0, billable - redeemed))));
     const unspentUsd = roundUsd(Math.max(0, quoted - chargedUsd));
     let unspent = null;
     if (unspentUsd >= 0.001) {
@@ -1110,8 +1118,8 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
     const answer = {
       runId, decisionId: d.id, status: okSteps === results.length ? "complete" : "partial",
       ...(sketchFeedbackToken ? { feedbackToken: sketchFeedbackToken, feedback: "POST /api/decide/feedback { decisionId, feedbackToken, step, outcome: success|failure, quality?: 1-5, latencyMs? } - free, one verdict per step" } : {}),
-      steps: results, budgetUsd: spendable, spentUsd: spent, paidUsd: quoted, chargedUsd, creditAppliedUsd: redeemed, unspent,
-      charges: { firstPartyUsd, passThroughUsd, resaleMarginUsd, routingFeesUsd: resaleMarginUsd, uncertainUsd: roundUsd(Math.max(0, spent - firstPartyUsd - passThroughUsd - resaleMarginUsd)) },
+      steps: results, budgetUsd: spendable, spentUsd: billable, paidUsd: quoted, chargedUsd, creditAppliedUsd: redeemed, unspent,
+      charges: { firstPartyUsd, passThroughUsd, resaleMarginUsd, routingFeesUsd: resaleMarginUsd, uncertainUsd: roundUsd(Math.max(0, billable - firstPartyUsd - passThroughUsd - resaleMarginUsd)) },
       chargesNote: CHARGES_NOTE,
       // Our margin as the reseller, in percent; routingFeePct is the same
       // figure, a deprecated name kept for one release.

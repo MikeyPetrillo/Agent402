@@ -442,11 +442,39 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const h = buildLimited([...held, T], { [T.url]: { ok: 47 } });
   const rh = await h.tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.82" }).catch((e) => e);
   ok(rh?.receipt?.seller === T.seller && h.paid.length === 1, `sellers held for unscanned answers are passed over for the next eligible one (${rh?.receipt?.seller ?? rh?.statusCode})`);
-  // No other seller: the uncharged no-eligible-seller answer, which names
-  // neither the exclusion nor personal data.
+  // No other seller: the uncharged no-eligible-seller answer, with the reason
+  // the seller is paused for this buyer, and no seller named.
   const n = buildLimited([ex[0]], {});
   const rn = await n.tool.handler({ task: "zk proof", include: "external" }, { ip }).catch((e) => e);
-  ok(n.paid.length === 0 && rn?.statusCode === 409 && !rn?.committed && /No external seller is eligible/.test(rn?.message) && !/personal|this payer/i.test(rn?.message), `with no other seller the refusal is the uncharged no-eligible-seller answer (${rn?.statusCode}: ${String(rn?.message).slice(0, 80)})`);
+  ok(n.paid.length === 0 && rn?.statusCode === 409 && !rn?.committed && /No external seller is eligible/.test(rn?.message) && /paused for you: .{0,200}personal data.{0,120}up to 30 days/.test(rn?.message) && !String(rn?.message).includes(ex[0].seller), `with no other seller the refusal is the uncharged no-eligible-seller answer (${rn?.statusCode}: ${String(rn?.message).slice(0, 80)})`);
+  const un = await buildLimited([held[0]], {}).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.83" }).catch((e) => e);
+  ok(un?.statusCode === 409 && /No external seller is eligible/.test(un?.message) && !/paused for you/.test(un?.message), "a seller held for unscanned answers is not described as paused for the buyer");
+}
+
+// --- payer records are deleted after their window, here and in the store,
+// and the payer is kept only under a keyed hash.
+{
+  const { createHash } = await import("node:crypto");
+  __resetPeopleDeliveryForTests();
+  // Later than every other test's hits, whose records the first prune deletes.
+  const now = Date.now() + 400 * 86_400_000, DAY = 86_400_000, seller = "https://prune.example", payer = "ip:203.0.113.9";
+  await people.barSellerForPeopleData({ seller, route: "/a", pattern: "person_contact", payer, now: now - 29 * DAY });
+  await people.barSellerForPeopleData({ seller, route: "/a", pattern: "person_contact", payer: "ip:203.0.113.10", weak: true, now: now - 2 * DAY });
+  await people.prunePeopleDelivery({ now });
+  const early = await people.prunePeopleDelivery({ now });
+  ok(early.ok && early.removed === 0 && people.peopleDataExcluded(seller, payer, now), "inside 30 days nothing is deleted");
+  const plain = createHash("sha256").update(`people-bar\n${payer}`).digest("hex").slice(0, 16);
+  const salt = process.env.HANGUP_FORGIVE_SALT;
+  process.env.HANGUP_FORGIVE_SALT = "one"; const h1 = people.__payerHashForTests(payer);
+  process.env.HANGUP_FORGIVE_SALT = "two"; const h2 = people.__payerHashForTests(payer);
+  if (salt === undefined) delete process.env.HANGUP_FORGIVE_SALT; else process.env.HANGUP_FORGIVE_SALT = salt;
+  ok(/^k1\.[0-9a-f]{16}$/.test(h1) && h1 !== h2 && h1 !== plain && h2 !== plain, "a payer is kept under a hash keyed by the server's secret");
+  const late = await people.prunePeopleDelivery({ now: now + 2 * DAY });
+  const r = peopleDeliveryReport();
+  ok(late.ok && late.removed === 2 && r.pending.find((x) => x.seller === "prune.example")?.hits === 1, `past 30 days one payer's pair and hit are deleted, a newer one stays (${late.removed})`);
+  __resetPeopleDeliveryForTests();
+  await loadPeopleDelivery();
+  ok(!people.peopleDataExcluded(seller, payer, now) && people.peopleDataExcluded(seller, "ip:203.0.113.10", now), "the stored document no longer holds it");
 }
 
 // --- rows of any width, numbers as cells, keys with a leading word, and
