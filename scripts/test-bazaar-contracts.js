@@ -84,6 +84,9 @@ if (boundedSchemaFromExample({ ok: true }, 500)?.type !== "object") throw new Er
   const { withoutListingOmittedOutputFields } = await import("../src/payments.js");
   const d = { input: { a: 1 }, output: { example: { a: 1, b: { c: 2, d: 3 } } } };
   const cut = withoutListingOmittedOutputFields(d, ["b.c", "x.y"]);
+  const listed = { output: { example: { days: [{ p: 1, u: "mm" }, { p: 2, u: "mm" }], n: [1] } } };
+  const through = withoutListingOmittedOutputFields(listed, ["days.u"]);
+  if (JSON.stringify(through.output.example) !== JSON.stringify({ days: [{ p: 1 }, { p: 2 }], n: [1] }) || listed.output.example.days[0].u !== "mm" || withoutListingOmittedOutputFields(listed, ["n.u", "days.z"]) !== listed) throw new Error("a path through a list drops the field from each record, in a copy, and a path no record carries changes nothing");
   if (JSON.stringify(cut.output.example) !== JSON.stringify({ a: 1, b: { d: 3 } }) || d.output.example.b.c !== 2 || withoutListingOmittedOutputFields(d, ["z"]) !== d) throw new Error("withoutListingOmittedOutputFields drops only the named paths, in a copy");
 }
 

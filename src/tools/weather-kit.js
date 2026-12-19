@@ -605,6 +605,8 @@ export const WEATHER_TOOLS = [
       `Weather forecast by day for any location, 7 days by default and up to 16: high/low temp, precipitation sum and probability, max wind, UV index, sunrise/sunset. Global coverage by coordinates or place name; no account needed. ${cacheNote("forecast")} ?lat=35.68&lon=139.69 or ?place=Tokyo. ${OPEN_METEO_ATTRIBUTION}`,
     tags: ["weather-forecast", "weather", "forecast", "daily", "global"],
     discovery: {
+      // The 402 has no room for it beside its text; /openapi.json lists it.
+      listingOmitsOutputFields: ["days.precipUnit"],
       input: { lat: 35.6762, lon: 139.6503 },
       inputSchema: {
         properties: {
@@ -621,7 +623,7 @@ export const WEATHER_TOOLS = [
             {
               date: "2026-06-23", condition: "Slight rain", weatherCode: 61,
               tempMax: 28.1, tempMin: 21.3, unit: "°C",
-              precipSum: 2.4, precipProbability: 65,
+              precipSum: 2.4, precipUnit: "mm", precipProbability: 65,
               windMax: 15.2, windGusts: 22.1, windUnit: "km/h",
               uvIndex: 7.5, sunrise: "04:25", sunset: "19:01",
             },
@@ -748,6 +750,8 @@ export const WEATHER_TOOLS = [
       `Historical weather by day for any location and date range (up to 1 year): high/low temp, precipitation, wind, conditions. Global archive from 1940 to the most recent days (reanalysis, with weather-model data for the latest days); by coordinates or place name; no account needed. ${cacheNote("archive")} ?lat=51.51&lon=-0.13&start=2025-06-01&end=2025-06-07 (or ?place=London). ${ATTRIBUTIONS["open-meteo-c3s"]}`,
     tags: ["weather", "historical", "archive", "climate", "global"],
     discovery: {
+      // The 402 has no room for it beside its text; /openapi.json lists it.
+      listingOmitsOutputFields: ["days.precipUnit"],
       input: { lat: 51.5074, lon: -0.1278, start: "2025-06-01", end: "2025-06-07" },
       inputSchema: {
         properties: {
@@ -765,7 +769,7 @@ export const WEATHER_TOOLS = [
             {
               date: "2025-06-01", condition: "Slight rain", weatherCode: 61,
               tempMax: 19.8, tempMin: 12.1, unit: "°C",
-              precipSum: 3.2, windMax: 18.4, windUnit: "km/h",
+              precipSum: 3.2, precipUnit: "mm", windMax: 18.4, windUnit: "km/h",
             },
           ],
           source: "archive-api.open-meteo.com (CC BY 4.0)",

@@ -122,6 +122,15 @@ for (const s of SWITCHED) {
   ok(para.replace(/\s+/g, " ").includes("ROBINHOOD_CASHCAT_ACCEPT=on"), "the CHANGELOG.md CASHCAT item names ROBINHOOD_CASHCAT_ACCEPT=on");
 }
 
+// The connector page's by-use price needs both metering switches.
+{
+  const WORDS = "for a tool charged by use", KEYS = ["METERED_MEDIA", "GATEWAY_METERED_BILLING"];
+  const prior = KEYS.map((k) => process.env[k]);
+  const shown = (media, meter) => { process.env.METERED_MEDIA = media; process.env.GATEWAY_METERED_BILLING = meter; return changelogPage("https://example.test").includes(WORDS); };
+  ok(shown("on", "on") && !shown("on", "off") && !shown("off", "on") && !shown("", ""), "the connector page's by-use price line shows only while both metering switches are on");
+  KEYS.forEach((k, i) => { if (prior[i] === undefined) delete process.env[k]; else process.env[k] = prior[i]; });
+}
+
 // BNB Chain needs its switch and a token: its entries read the rail's own state.
 {
   const { bnbRailEnabled } = await import("../src/bnb-rail.js");

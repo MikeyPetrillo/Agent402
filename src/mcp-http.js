@@ -69,10 +69,10 @@ import { SKILLS_EXTENSION, mcpSkillsEnabled, isSkillMethod, skillUriOf, buildSki
 import { isExpensiveCompositeSlug, isLongRunningSlug } from "./composite-spend-guard.js";
 import { registerProgressSink, throttledProgressWriter, progressView } from "./job-progress.js";
 import { tempoEnabled, pushHashOf, tempoOfferedFor, tempoCurrencyPhrase } from "./mpp-tempo.js";
-import { isIdentityBoundRoute, offersUpto } from "./payments.js";
-import { meterEnabled } from "./gateway-meter.js";
+import { isIdentityBoundRoute } from "./payments.js";
 import { paysThirdParty } from "./third-party-routes.js";
 import { callPriceLabel, quotedFields } from "./quoted-from.js";
+import { directoryChargedByUse } from "./directory-price.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { findTools, findRelatedSellers } from "./find.js";
@@ -1268,20 +1268,16 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   const DIRECTORY_PAID = NET;
   // What a directory tool's call costs, as its listing and tools.search say
   // it: the fixed price, "from" a quoted floor, or "up to" the price for a
-  // route that settles what the call used (the media meter's routes, such as
-  // audio.transcribe, where credits are debited by the audio's length). A
-  // credits debit follows use only while the operator meters it
-  // (GATEWAY_METERED_BILLING=on, meterEnabled); otherwise it takes the price.
-  const directoryPriceLabel = (def) => (offersUpto(def) && meterEnabled() && !(def?.quoteRange && Number(def.quoteRange.maxUsd) > Number(def.quoteRange.minUsd)) ? `up to ${def.price}` : callPriceLabel(def));
+  // route charged by use (src/directory-price.js, shared with the docs page).
+  const directoryPriceLabel = (def) => (directoryChargedByUse(def) ? `up to ${def.price}` : callPriceLabel(def));
   const directoryPriceSentence = (def) => {
     const label = directoryPriceLabel(def);
     return label.startsWith("up to ") ? `Up to ${def.price} a call, charged by use, paid from this account's credits.` : `${label.charAt(0).toUpperCase()}${label.slice(1)} a call, paid from this account's credits.`;
   };
   // The listed description: the entry's lead, then its price, then the source
   // credits its catalog text carries. The price comes before the credits so a
-  // long credit line can never push it out of the listing (weather.air_quality
-  // lost its price to the clip before this); the bound is wider than the
-  // catalog connectors' because every word here was written for the listing.
+  // long credit line can never push it out of the listing; the bound is wider
+  // than the catalog connectors' because every word here was written for the listing.
   const directoryListingText = (e) => clipToolDescription(`${e.lead} ${directoryPriceSentence(e.def)} ${e.description.slice(e.lead.length)}`, DIRECTORY_DESCRIPTION_MAX);
   const directorySearchTool = () => ({
     name: DIRECTORY_SEARCH_NAME,

@@ -801,9 +801,12 @@ async function followRedirectHops(response, fromUrl, headers, { beforeRedirect, 
  * Fetch a public http(s) URL with SSRF protection, size cap, and timeout.
  * Returns { finalUrl, html } — or { finalUrl, buffer } with `binary: true`.
  */
-export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, headers = {}, method = "GET", body, timeoutMs = FETCH_TIMEOUT_MS, validators = null, allowNotModified = false, ownUpstream, userAgent = FETCH_UA, errorBodyMaxBytes = 0, beforeRedirect = null, onResolved = null } = {}) {
+export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, headers = {}, method = "GET", body, timeoutMs = FETCH_TIMEOUT_MS, validators = null, allowNotModified = false, signal, ownUpstream, userAgent = FETCH_UA, errorBodyMaxBytes = 0, beforeRedirect = null, onResolved = null } = {}) {
   const sink = {};
   const url = await assertPublicUrl(rawUrl, { sink, via: ownUpstream ? null : "fetch" }).catch((err) => { throw ownUpstream ? asOwnUpstreamRefusal(err) : err; });
+  // `signal`: ends the exchange when it aborts, for a read several callers share
+  // that all of them have left; once aborted, no request starts.
+  const ended = () => { if (signal?.aborted) throw Object.assign(new Error("The read was ended before it finished"), { statusCode: 504 }); };
   // `onResolved(addresses, url)`: the addresses the check above read for the
   // host, before anything is sent; whatever it throws is thrown as it is,
   // with nothing sent.
@@ -813,6 +816,7 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
   // Inside a run whose ceiling has passed (src/run-ceiling.js) nothing starts:
   // no lookup (assertPublicUrl refuses first) and no request.
   assertBeforeCeiling();
+  ended();
 
   // timeoutMs bounds the whole exchange: connect, headers AND body. The timer
   // is cleared only once the body has been read (or the call has failed), so
@@ -822,6 +826,8 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
   // comes first; with none (every direct route) the timeout is its own.
   timeoutMs = capByCeiling(timeoutMs);
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onEnd = () => controller.abort();
+  signal?.addEventListener("abort", onEnd, { once: true });
   // In the request log /crawler describes (src/seller-load.js): a catalog
   // tool's fetch. The index crawler's reads are counted where they are budgeted.
   if (userAgent !== CRAWLER_UA) noteHostRequest(String(url), "fetch");
@@ -980,6 +986,7 @@ export async function safeFetch(rawUrl, { binary = false, maxBytes = MAX_BYTES, 
   return { finalUrl: response.url, html: buffer.toString("utf-8"), contentType, validators: vals };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onEnd);
   }
 }
 

@@ -567,20 +567,23 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     const r = await mk(pay, async () => [A, B]).handler({ task: "t", include: "external" }, {});
     ok(calls.length === 2 && r.receipt.seller === B.seller, "a pre-commit 4xx (nothing spent) falls through - the next seller may accept the same params");
   }
-  // #1918 (2026-11-09): a seller refuses the PAID request as invalid input
-  // (sellerStatus 400) and the caller's params lack fields the seller's own
-  // contract requires -> the buyer gets a 400 naming them (from the contract,
-  // never the seller's text), not a gateway 502 that pages as a tool failure.
-  // The money rule is unchanged: post-commit, so B is never tried.
+  // A field the seller's own published contract requires is asked for before
+  // it is paid: the next candidate is tried, and with none left the answer is
+  // a 400 that counts them (the names are the seller's, kept in the contract).
   {
     const C = { ...A, requestContract: servedContract(["model", "messages"]) };
     let calls = [];
-    const pay = async (url) => { calls.push(url); if (url === C.url) throw err("Seller rejected the paid retry (HTTP 400)", 502, { committed: true, sellerStatus: 400 }); return good; };
-    let threw = null;
-    try { await mk(pay, async () => [C, B]).handler({ task: "t", include: "external", params: { prompt: "hi" } }, {}); } catch (e) { threw = e; }
-    ok(calls.length === 1 && threw && threw.statusCode === 400, `an input refusal against the seller's declared contract answers 400, and B is still not tried (${threw?.statusCode})`);
-    ok(/requires 2 fields this call did not send/.test(threw?.message || "") && !/params\.model|params\.messages/.test(threw?.message || "") && !/not charged/.test(threw?.message || ""), "the 400 counts the missing contract fields (the names are the seller's and stay in its envelope) and makes no not-charged claim (decide relays it where a leg may have paid)");
-    ok(threw?.committed === true, "the committed stamp still rides the error (an in-process caller must know a payment may have left)");
+    const pay = async (url) => { calls.push(url); return good; };
+    const ask = (list, params) => mk(pay, async () => list).handler({ task: "t", include: "external", params }, {}).catch((e) => e);
+    const next = await ask([C, B], { prompt: "hi" });
+    ok(calls.join() === B.url && next.receipt?.seller === B.seller, "a seller missing a required field is not paid, and the next one is");
+    calls = [];
+    const threw = await ask([C], { prompt: "hi" });
+    ok(calls.length === 0 && threw.statusCode === 400 && !threw.committed, `with no other seller it is a 400 with nothing spent (${threw.statusCode})`);
+    ok(/requires 2 fields this call did not send/.test(threw.message) && !/params\.model|params\.messages/.test(threw.message), "the 400 counts the fields and does not repeat the seller's names");
+    calls = [];
+    await ask([C], { model: "m", messages: [] });
+    ok(calls.join() === C.url, "control: with every required field it is bought");
   }
   // The same refusal when the params DO carry every required field: the
   // seller's 400 is not the caller's missing input, so it stays a 502.
@@ -1179,15 +1182,15 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
     "the EVM resolver orders by the match floor before it cuts the list to five");
 }
 
-// contractFieldsMissing (#1918): only an input refusal (400/422) with a declared
-// body contract names fields; names outside the allowlist are never echoed.
+// contractFieldsMissing (#1918): only a declared body contract names
+// fields; names outside the allowlist are never echoed.
 {
   const ext = { requestContract: servedContract(["model", "messages", "bad name<script>"]) };
-  ok(JSON.stringify(contractFieldsMissing(ext, {}, { sellerStatus: 400 })) === '["model","messages"]', "missing fields named on a 400, allowlisted names only");
-  ok(JSON.stringify(contractFieldsMissing(ext, { model: "x" }, { sellerStatus: 422 })) === '["messages"]', "a present field is not named; 422 counts as an input refusal");
-  ok(contractFieldsMissing(ext, {}, { sellerStatus: 500 }) === null && contractFieldsMissing(ext, {}, {}) === null, "a 5xx or an unstamped error names nothing");
-  ok(contractFieldsMissing({}, {}, { sellerStatus: 400 }) === null && contractFieldsMissing({ requestContract: { required: {} } }, {}, { sellerStatus: 400 }) === null, "no declared body contract names nothing");
-  ok(contractFieldsMissing(ext, { model: 1, messages: [] }, { sellerStatus: 400 }) === null, "nothing missing -> null");
+  ok(JSON.stringify(contractFieldsMissing(ext, {})) === '["model","messages"]', "missing fields named, allowlisted names only");
+  ok(JSON.stringify(contractFieldsMissing(ext, { model: "x" })) === '["messages"]', "a present field is not named");
+  ok(contractFieldsMissing({}, {}) === null && contractFieldsMissing({ requestContract: { required: {} } }, {}) === null, "no declared body contract names nothing");
+  ok(contractFieldsMissing(ext, { model: 1, messages: [] }) === null, "nothing missing -> null");
+  ok(contractFieldsMissing({ requestContract: servedContract(["query.text"]) }, { query: { text: "hi" } }) === null && contractFieldsMissing({ requestContract: servedContract(["query.text"]) }, {})?.length === 1, "a field inside an object is asked for by the object");
 }
 // --- a gap task on the external leg buys only a row NAMED for the capability ---
 // (gapNamedCandidates: src/capability-gaps.js is the list /api/find and

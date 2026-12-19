@@ -91,8 +91,8 @@
 // 1e20 would otherwise expand to 21 when rendered back), so the text never
 // outgrows the body by more than the budget allows and every answer within
 // DELIVERED_BODY_MAX is read in full.
-import { createHash } from "node:crypto";
-import { createJsonDocument } from "./json-document.js";
+import { createHmac, randomBytes } from "node:crypto";
+import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
 import { hostOf } from "./router-listed-only.js";
 
 // The largest answer body a router transport delivers (x402-buyer.js and
@@ -415,6 +415,84 @@ function contactIn(s) {
   }
   return found;
 }
+// A phone typeset with other marks than the pass above reads: a Unicode dash,
+// space, bullet or middle dot between its groups, or other digits than ASCII's.
+// Salaries, years, sizes and thousands are typeset so too ("120000\u2013150000",
+// "501\u20131000", "383\u00a0285\u00a0000"), so figures are a phone only by a shape that
+// no amount has (a country code, a trunk zero, a bracketed area code, 3-3-4 or
+// a mobile's own groups), or where the field's key says phone. A label's word
+// does not decide: "Phone: 383" also counts orders taken by phone.
+const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2043\u2060\u2212\u223c\u3000\u30fb\ufe58\ufe63\uff08-\uff19]/;
+const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
+const TYPESET_DIGIT_RE = /[\u0660-\u0669\u06f0-\u06f9]/g;
+const TYPESET_WIDE_RE = /[\uff08-\uff19]/g;
+const TYPESET_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000\u2010\u2011\ufe63]/g;
+const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2022\u2043\u2212\u223c\u30fb\ufe58]/g;
+// A space or hyphen form reads as a space, any other mark as "-".
+const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_RE, (c) => String(c.charCodeAt(0) & 15))
+  .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
+// A label is all the text before the figures ("Tel 612", "Cell: 612"), so a
+// phrase that starts with one ("Mobile revenue: 383") is none.
+const PHONE_WORD = "(?:tel|telephone|telefon[oe]?|(?:cell)?phone|mobile|mobil|movil|mob|cell|ph|fax|contact|whatsapp)";
+const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
+const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
+const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
+// A key names a phone when every word of it does or qualifies one ("workPhone",
+// "phone1", "contact_number"; not "mobile_users").
+const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "telefone", "mobile", "mobiles", "cellphone", "whatsapp"]);
+const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "e", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
+const noAccents = (x) => (/[^\x00-\x7f]/.test(x) ? x.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : x);
+function phoneKey(k) {
+  if (k.length > 40) return false;
+  const words = keyWords(noAccents(normKey(k))).map((w) => w.toLowerCase().replace(/\d{1,3}$/, ""));
+  if (!words.every((w) => PHONE_KEY_WORDS.has(w) || PHONE_KEY_OTHERS.has(w))) return false;
+  return words.some((w) => PHONE_KEY_WORDS.has(w)) || ((words.includes("contact") || words.includes("cell")) && words.some((w) => /^num/.test(w)));
+}
+// A cell ending in an open bracket's area code ("(415", "+44 (0"): the
+// bracket's close parts cells. A year or a footnote's mark is not one.
+const AREA_RE = /\((?:0\d{0,4}|\d{2,3})$/;
+// Groups that are all round tens ("650 420 1150") are a size as often as a phone.
+const tens = (gs) => (gs.every((x) => x % 10 === 0) ? "weak" : "strong");
+// Groups that are all years ("2024 2023").
+const YEARS_RE = /^(?:\d{1,3} )?(?:(?:19|20)\d{2}[ .-]?)+$/;
+const NATIONAL_PHONE_RE = /(?:^|[^\d.-])(?:\+?1[-. ]{1,2})?([2-9]\d{2})([-. ]{1,2})([2-9]\d{2})([-. ])(\d{4})(?![\d-])/;
+const COUNTRY_PHONE_RE = /(?:\+|^00)(7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|(?:2[1-69]|3[578]|42|5[09]|6[789]|8[0578]|9[679])\d)((?:[-. ]{1,2}\d{1,6}){1,7})(?![\d-])/;
+// The country codes whose numbers are written in groups of three, with the
+// digits those numbers start with; after any other code such groups are a
+// signed amount ("+383 285 123").
+const BY_THREES = /^(?:34 [6-9]|351 [29]|48 [4-8]|420 [2-7]|421 9|61 4|27 [1-8]|64 2)/;
+const LOCAL_PHONE_RE = /^(?:0\d(?:[-. ]\d{2}){4}|0\d{1,4}[-. ]\d{3,4}[-. ]\d{4,5}|0\d{2,4} \d{5,6}|1[3-9]\d \d{4} \d{4})(?: ?(?:ext|x)\.? ?\d{1,5}| ?\((?:mobile|cell|work|home|office|direct))?$/i;
+const digitCount = (x) => x.replace(/\D/g, "").length;
+// Figures grouped in threes to their end: an amount's own shape.
+const THREES_RE = /^\D*\d{1,3}(?:[ .]\d{3})+\D*$/;
+// What typeset figures are: "strong" (a phone), "weak" (a phone or an amount:
+// the answer is withheld and the seller never barred for it) or null.
+function typesetPhone(s, { keyed = false, area = null } = {}) {
+  const t = plainMarks(s);
+  if (keyed) return contactIn(t)?.kind === "phone" ? "strong" : null;
+  return phoneShape(t.replace(LABEL_START_RE, ""), area);
+}
+const typeset = (w) => (w ? { kind: "phone", typeset: true, soft: w === "weak" } : null);
+function phoneShape(t, area) {
+  if (area) {
+    const whole = `${plainMarks(area).replace("(", "")} ${t}`, n = digitCount(whole);
+    return n >= 9 && n <= 15 && /^[\d\s.-]+$/.test(t) && !THREES_RE.test(t) && !YEARS_RE.test(t) ? tens(t.trim().split(/[-. ]+/)) : null;
+  }
+  const n = NATIONAL_PHONE_RE.exec(t);
+  // Three rising round figures parted by dashes ("350\u2013475\u20131200") are a scale.
+  if (n && !(n[2] === "-" && n[4] === "-" && [n[1], n[3], n[5]].every((x) => x % 5 === 0) && +n[1] < +n[3] && +n[3] < +n[5])) {
+    return tens([n[1], n[3], n[5]]);
+  }
+  const m = COUNTRY_PHONE_RE.exec(t);
+  if (m) {
+    const rest = m[2].trim(), d = digitCount(m[1] + rest);
+    const threes = /^\d{3}(?:[-. ]+\d{3})*$/.test(rest);
+    // A point after spaces is a decimal's ("+45 230 500.25").
+    if (d >= 9 && d <= 15 && !(rest.includes(".") && rest.includes(" ")) && (!threes || (BY_THREES.test(`${m[1]} ${rest}`) && !/000 000$/.test(rest)))) return "strong";
+  }
+  if (t.length > 40 || !LOCAL_PHONE_RE.test(t) || YEARS_RE.test(t)) return null;
+  return t[0] === "0" ? "strong" : tens(t.split(/[-. ]+/).slice(0, 3));
+}
 // Whether an address's local part is the named person's own: it holds the
 // person's last name (jane.doe@, jdoe@, doe.j@). A first name alone is not
 // enough (a business is often named for a word: sunny@ for Sunny Side).
@@ -423,7 +501,6 @@ function localNamesPerson(local, words) {
   const last = words[words.length - 1].toLowerCase();
   return last.length >= 3 && local.includes(last);
 }
-
 // ---------------------------------------------------------------------------
 // A lead record, wherever it sits. A person's data is a person identifier
 // beside a channel to reach that person: a name and a phone or address, with
@@ -447,6 +524,24 @@ function localNamesPerson(local, words) {
 // address). Separately, a record naming a person under a name key beside a
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
+// Whether the value of a bare "title" key is a job and nothing else: every
+// word of it is a job word, a rank, a field or a joining word ("Senior Director
+// of Product Marketing"). Any other value may be a headline or a product
+// ("CEO Resigns", "Video Editor").
+const TITLE_WORD_RE = /^(?:senior|sr|junior|jr|deputy|acting|interim|vice|managing|general|regional|global|national|group|staff|principal|head|founding|sales|marketing|engineering|product|operations|finance|financial|people|growth|legal|technology|technical|strategy|hr|it|information|executive|operating|revenue|security|data|software|business|development|project|program|account|customer|success|human|resources|of|and|&|[iv]{1,3})$/i;
+// A title key whose other words name a thing: the title is the thing's.
+const THING_WORDS = new Set(("post issue article page video book blog news story event ticket task pr pull request paper talk song track album movie film episode podcast "
+  + "product item document doc thread topic question course lesson project report chapter commit patch bug listing site website meta seo og section slide session release feature card note message entry").split(" "));
+const thingTitle = (k) => {
+  if (k.length < 6 || k.length > 80) return false;
+  const w = keyWords(k).filter(Boolean);
+  return w.length > 1 && w[w.length - 1] === "title" && w.slice(0, -1).every((x) => THING_WORDS.has(x));
+};
+const plainJob = (x) => x.split(" ").every((y) => TITLE_WORD_RE.test(y.replace(/[.,]$/, "")) || JOB_VALUE_RE.test(y));
+const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
+// A key naming who wrote or holds a thing: a "title" beside it is the thing's.
+const BYLINE_WORDS = new Set("author from by byline committer contributor creator maintainer editor writer user assignee reporter poster speaker presenter submitter reviewer interviewee guest".split(" ").flatMap((w) => [w, `${w}s`]));
+const bylineKey = (k) => (ONE_WORD_KEY_RE.test(k) ? BYLINE_WORDS.has(k) : keyWords(k).some((w) => BYLINE_WORDS.has(w)));
 // The fixed work units one atom costs beside its length.
 const ATOM_UNITS = 48;
 // The fixed work units one node of the walk costs.
@@ -498,7 +593,7 @@ function cellsOf(s, budget) {
     if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212 || d === 47) cut = 3; }
     // A sentence's end (". " after a lowercase letter, so an initial such as
     // "Q. Doe" stays whole) and a colon before a space part cells too.
-    if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
+    if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
@@ -526,7 +621,9 @@ function tabular(v, cells) {
 // cells, no sentence's end, and every cell short (at most 60 characters and
 // five words), as a lead line is; a sentence with commas has a long clause.
 function rowShaped(cells, from, to) {
-  if (to - from < 3) return false;
+  return to - from >= 3 && shortCells(cells, from, to);
+}
+function shortCells(cells, from, to) {
   for (let i = from; i < to; i++) {
     const c = cells[i];
     if (c === SENTENCE) return false;
@@ -538,13 +635,88 @@ function rowShaped(cells, from, to) {
   return true;
 }
 
+// Lead rows parted by nothing but spaces ("Jane Doe CEO jdoe@acme.example"):
+// each is a person's name, at most SPACED_WORDS other words with a company
+// job among them, then a contact: a phone in a phone's own shape, or an address
+// with the person's own name in it. Public directories and a sentence's press
+// contact are left to the other rules.
+// Words are read left to right once each.
+const SPACED_WORDS = 8;
+const COMPANY_JOB_RE = /\b(?:recruiter|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
+// "Director" straight after a first and a last name ("Blue Ridge Funeral
+// Director" is a business).
+const BARE_JOB_RE = /^(?:director|manager)\b/i;
+const JOB_FIRST_RE = new RegExp(`^(?:${COMPANY_JOB_RE.source})`, "i");
+const ONE_PHONE_RE = /^(?:\+\d{10,15}|[2-9]\d{2}[2-9]\d{6})$/;
+function spacedRows(s, budget, echoed, onRow, onBreak) {
+  if (s.length < 16) return false;
+  const words = s.split(/\s+/).filter(Boolean);
+  budget.spend(s.length + words.length * 8);
+  // The contacts, each with the words before it: [words, contact, its text].
+  const parts = [];
+  let from = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const c0 = w.charCodeAt(0), digit = (c0 >= 48 && c0 <= 57) || ((c0 === 43 || c0 === 40) && w.length > 1);
+    if (!digit && w.indexOf("@") < 0) continue;
+    // A phone is the run of figures it starts, up to six groups.
+    let to = i + 1;
+    if (digit) while (to < words.length && to - i < 6 && /^[\d(][\d().-]{0,14}$/.test(words[to])) to++;
+    const text = words.slice(i, to).join(" ");
+    const c = text.length <= 120 ? contactIn(text) : null;
+    if (!c) continue;
+    parts.push([words.slice(from, i), c, text]);
+    from = to; i = to - 1;
+  }
+  if (!parts.length) return false;
+  const tail = words.slice(from);
+  // The contact may come first in every row (a heading may stand before them
+  // all), or between the name and the job.
+  if (scanParts(!parts[0][0].length)) return true;
+  if (!parts[0][0].length || parts.length < 2) return false;
+  onBreak(); onBreak();
+  return scanParts(true);
+  function scanParts(first) {
+  const after = (k) => (k + 1 < parts.length ? parts[k + 1][0] : tail);
+  let rows = false;
+  for (let k = 0; k < parts.length; k++) {
+    const [before, c, text] = parts[k];
+    if (!first && !before.length) continue; // a second contact of the same row
+    let found = rowOf(first ? after(k) : before, c, text, budget, echoed);
+    if (!found && !first && before.length <= (k ? 5 : 2) && JOB_FIRST_RE.test(after(k).slice(0, 3).join(" "))) found = rowOf([...before.slice(-2), ...after(k).slice(0, 3)], c, text, budget, echoed);
+    if (!found) onBreak(); else if (onRow(found)) rows = true;
+  }
+  return rows;
+  }
+}
+function rowOf(lead, c, text, budget, echoed) {
+  const at = lead.length && /^\d{1,4}[.)]?$/.test(lead[0]) ? 1 : 0;
+  if (lead.length - at < 3 || lead.length - at > SPACED_WORDS + 3) return null;
+  budget.spend(ATOM_UNITS * 2);
+  const phone = c.kind === "phone" && (ONE_PHONE_RE.test(text) || phoneShape(text.replace(/[()]/g, "").trim(), null) === "strong");
+  for (const n of [2, 3, -2, -3]) { // the name first, or a job of two words or more
+    const name = n > 0 ? lead.slice(at, at + n) : lead.slice(n), rest = (n > 0 ? lead.slice(at + n) : lead.slice(at, n)).join(" ");
+    if (n < 0 && !(rest.includes(" ") && JOB_FIRST_RE.test(rest))) continue;
+    if (rest.length > 80 || !(COMPANY_JOB_RE.test(rest) || (n === 2 && BARE_JOB_RE.test(rest))) || !personNameValue(name.join(" "))) continue;
+    const own = c.kind === "email" && localNamesPerson(c.local, name.filter((x) => !x.endsWith(".")));
+    if ((own || phone) && !(echoed(name.join(" ")) && echoed(c.address || text))) return own ? "person_contact" : "person_role_row";
+  }
+  return null;
+}
+
 /** What an answer holds of a person read through its structure: `row` when
  *  a lead record stands anywhere in it (see above), `record` when a record
  *  names a person beside that person's job (the weak person_role_record).
- *  Iterative; bounded by nodes visited (`onOverflow` when the bound leaves
- *  any unread) and by the work budget (throws ScanBudgetSpent). */
+ *  Reading goes on past a weak match, so a weak one first never hides a
+ *  strong one. Iterative; bounded by nodes visited (`onOverflow` when the
+ *  bound leaves any unread) and by the work budget (throws ScanBudgetSpent,
+ *  or ends at the weak match already found). */
 export function personStructure(body, echoed = () => false, { onOverflow = null, budget = workBudget() } = {}) {
   const out = { row: false, record: false, pattern: null };
+  try { return readStructure(body, echoed, out, onOverflow, budget); }
+  catch (e) { if (out.row && e instanceof ScanBudgetSpent) return out; throw e; }
+}
+function readStructure(body, echoed, out, onOverflow, budget) {
   // The newest atom index of each piece, with what the hit needs of it.
   // Atoms of one container (a record's keys and values, an array's values,
   // one line of delimited text) are one group: pieces in the same group are
@@ -554,16 +726,77 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   // The newest names: a record may name more than one person, and an address
   // carries the name of the one it belongs to.
   const names = [];
-  const setName = (n) => { name = n; names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
+  const setName = (n) => { name = n; n.by = byline; n.plain = keyOf != null && PLAIN_NAME_KEY_RE.test(keyOf); names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
-  // A match whose pieces all came from one piece of running text (a value
-  // that is prose, not a table) is weak: withheld, never a reason to bar.
-  const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
+  // A match is weak (withheld, never a reason to bar) when its pieces all came
+  // from one piece of running text, or from several with the name in a sentence
+  // (an article's press contact and the phone three lines down are not a lead
+  // record), or when a mailbox's own name and address meet a job from another
+  // field that is no job field (a commit's message beside its author). A short pair ("Jane Doe,
+  // CEO"; a source id below zero) is a field, so a name in one beside a contact
+  // elsewhere is strong.
+  // A title is not its author's: the name sits under a byline's key and the
+  // title outside it.
+  const holds = (n, j) => !n.by || n.by === j.by;
+  // A title key that names no job ("title", "post_title"; not "job_title").
+  // Read once per key, as `titled` is.
+  let thingKey = null, thingIs = false;
+  const ofThing = (k) => {
+    if (k !== thingKey) { budget.spend(k.length); thingKey = k; thingIs = thingTitle(k); }
+    return thingIs;
+  };
+  const bare = (j) => j.bare ??= /^title$/i.test(j.key) || ofThing(j.key);
+  const wholeJob = (j) => !bare(j) || (j.plain ??= plainJob(j.text));
+  const prose = (n, ...xs) => {
+    const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
+    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (!titled(j) || (bare(j) && !holds(n, j)) || (weakText && !wholeJob(j)))) return true;
+    return !!n.src && xs.every((x) => x.src) && (n.src > 0 || xs.every((x) => x.src === n.src));
+  };
+  // A strong match ends the read. A weak one is kept and the read goes on
+  // with the pieces of its running text dropped (the ones read before that
+  // text are put back at its end), so a later match stands on its own evidence.
+  let dropped = false, weakText = false;
+  const strong = () => out.row && !out.prose;
+  // A match weak only for its figures drops them alone: the name and job stay
+  // for the record's real phone or address.
+  const hit = (pattern, weak, figures = false) => {
+    if (!(out.row && weak)) { out.row = true; out.pattern = pattern; out.prose = weak; }
+    if (weak && figures) contact = null;
+    else if (weak) { weakText = true; name = job = contact = word = null; names.length = 0; dropped = true; }
+  };
+  // The group of a record whose address field was a mailbox in its own name
+  // (`box` until that name is read),
+  // and the key of the value being read.
+  let boxed = -1, boxer = null, box = null, keyOf = null, byline = 0, marks = 0;
+  // Read once per key (one value may hold a job in every cell).
+  let titledKey = null, titledIs = false;
+  const titled = (j) => {
+    if (j.src > 0 || j.key == null) return false;
+    if (j.key !== titledKey) { budget.spend(j.key.length * 3); titledKey = j.key; titledIs = roleKey(ROLE_JOB_KEY_RE, j.key); }
+    return titledIs;
+  };
+  // A bare "title" beside a name of its own may be a headline's, so it has to
+  // be a job and nothing else, and the name under no byline.
+  const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && !ofThing(j.key) && wholeJob(j);
   const check = () => {
     if (!near(name)) return;
-    const of = near(contact) && contact.kind === "email" ? names.findLast((n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words)) : null;
-    if (of) { out.row = true; out.pattern = "person_contact"; out.prose = prose(of, contact); return; }
-    if (near(job) && near(contact) && !(name.sent && job.sent)) { out.row = true; out.pattern = "person_role_row"; out.prose = prose(name, job, contact); }
+    if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {
+      boxed = box.group; boxer = name; box = null;
+      if (near(job) && jobOf(name, job)) return hit("person_role_row", false);
+    }
+    const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
+    const of = near(contact) && contact.kind === "email" ? names.findLast(mine) : null;
+    // A record's name and job title beside an address field that is a mailbox
+    // ("Jane Doe <jdoe@acme.example>") is a lead record whichever key comes
+    // first. Only a job under a job key counts (a commit's message does not).
+    if (of?.src && contact.mailbox) {
+      const field = names.findLast((n) => !n.src && mine(n));
+      if (field && near(job) && jobOf(field, job)) return hit("person_role_row", false);
+      if (field) { boxed = field.group; boxer = field; }
+      else box = { group, local: contact.local };
+    }
+    if (of) return hit("person_contact", prose(of, contact));
+    if (near(job) && near(contact) && !(name.sent && job.sent)) { const text = prose(name, job, contact); hit("person_role_row", contact.soft || text, !text); }
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
@@ -586,41 +819,49 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   };
   // One value atom (a cell): name, job or contact. Charged a fixed cost per
   // atom (its allocations and pattern calls) and its length per pass.
-  const valueAtom = (s, businessKey) => {
+  const valueAtom = (s, businessKey, hint) => {
     at++;
     budget.spend(ATOM_UNITS + s.length * 4);
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
-    if (nameAtom(core, sentOf)) { check(); return out.row; }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return out.row; }
+    if (nameAtom(core, sentOf)) { check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
-      const c = contactIn(s);
-      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
+      const held = contact;
+      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      // A typeset phone that matches nothing yet never hides an address before it.
+      if (c?.typeset && contact && held && near(held)) contact = held;
     }
-    return out.row;
+    return strong();
   };
   const keyAtom = (k) => {
     at++;
     budget.spend(ATOM_UNITS + String(k).length * 2);
-    if (String(k).length > 400) return out.row;
+    if (String(k).length > 400) return strong();
     const core = lettersCore(normValue(normKey(k)));
     // A key is read only as a whole name (a list keyed by the person), never
     // as one name word (a record's "Name" and "Phone" keys are not a name).
     if (nameAtom(core, () => echoed(core), { words: false })) check();
-    return out.row;
+    return strong();
   };
-  const scalar = (v, businessKey) => {
+  let mailbox = false, spaced = 0, gap = 0;
+  const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
       v = decodeEntities(v);
+      if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { gap = 0; if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { if (++gap > 1) spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
+      mailbox = cells.length === 2;
+      const before = cells.length > 1 ? { name, job, contact, word, names: names.slice() } : null;
+      dropped = false;
       // Each line is a row (a table, or a line shaped as one) or running
       // text; the pieces of running text share one source id, so a match
       // inside it is weak.
       const table = tabular(v, cells);
       let from = 0;
-      const lineSrc = (to) => (!table && to - from > 1 && !rowShaped(cells, from, to) ? ++srcs : 0);
+      const lineSrc = (to) => (table || to - from < 2 || rowShaped(cells, from, to) ? 0 : to - from === 2 && shortCells(cells, from, to) ? -(++srcs) : ++srcs);
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
       for (let i = 0; i < cells.length; i++) {
@@ -632,10 +873,13 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
           src = lineSrc(to);
           continue;
         }
-        if (valueAtom(c, businessKey)) return true;
+        const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
+        const hint = { keyed: underPhone, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
+        if (valueAtom(c, businessKey, hint)) return true;
       }
       group = outer;
       src = 0;
+      if (dropped && before) { ({ name, job, contact, word } = before); names.splice(0, names.length, ...before.names); }
       if (!cells.length) at++;
       return false;
     }
@@ -646,21 +890,24 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     return false;
   };
   if (body == null || typeof body !== "object") { if (typeof body === "string") scalar(body, false); return out; }
-  // [key, value, the key is a business's, the group of the container]
-  const stack = [[null, body, false, 0]];
+  // [key, value, the key is a business's, the group of the container, the key
+  // is a phone's, the mark of the byline's key it sits under, or 0]
+  const stack = [[null, body, false, 0, false, 0]];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
     // A node's fixed cost here and in the text walk before it.
     budget.spend(NODE_UNITS);
-    const [key, v, biz, g] = stack.pop();
+    const [key, v, biz, g, tel, by] = stack.pop();
     group = g;
+    keyOf = key;
+    byline = by;
     if (key != null && keyAtom(key)) return out;
-    if (!v || typeof v !== "object") { if (scalar(v, biz)) return out; continue; }
+    if (!v || typeof v !== "object") { if (scalar(v, biz, tel)) return out; continue; }
     if (Array.isArray(v)) {
       if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
       const own = ++groups;
-      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own]);
+      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel, by]);
       continue;
     }
     const keys = Object.keys(v);
@@ -682,7 +929,7 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], businessKey(k), own]);
+      stack.push([k, v[k], businessKey(k), own, phoneKey(k), bylineKey(k) ? ++marks : by]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
@@ -716,14 +963,19 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
   try { structure = personStructure(body, echoed, { onOverflow, budget }); } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
   if (!complete) return done(unscanned);
   // A lead record found inside running text (an article's sentence) is
-  // withheld but weak: it excludes the payer and never bars the seller.
-  if (structure.row) return done({ pattern: structure.pattern || "person_role_row", ...(structure.prose ? { weak: true, prose: true } : {}) });
+  // withheld but weak: it excludes the payer and never bars the seller. The
+  // field patterns are still read after it: a strong one beside it wins.
+  const weakRow = structure.row && structure.prose ? { pattern: structure.pattern, weak: true, prose: true } : null;
+  if (structure.row && !weakRow) return done({ pattern: structure.pattern || "person_role_row" });
+  // Beside a weak row, an address or a profile URL is a match of its own only
+  // as a whole value (a record's field), not as a part of that running text.
+  const wholeValue = (m) => !weakRow || (text[m.index + m[0].length] === '"' && /"(?:mailto:|https?:\/\/(?:[a-z]{2,3}\.)?)?$/i.test(text.slice(Math.max(0, m.index - 16), m.index)));
   try {
     // Four linear passes over the text, each charged its length up front
     // and its matches as they come.
     budget.spend(text.length * 4);
     LINKEDIN_ALL_RE.lastIndex = 0;
-    for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) { budget.spend(m[0].length * 2 + 8); if (!echoed(m[0])) return done({ pattern: "linkedin_profile" }); }
+    for (let m = LINKEDIN_ALL_RE.exec(text); m; m = LINKEDIN_ALL_RE.exec(text)) { budget.spend(m[0].length * 2 + 8); if (wholeValue(m) && !echoed(m[0])) return done({ pattern: "linkedin_profile" }); }
     NAME_FIELD_RE.lastIndex = 0;
     for (let m = NAME_FIELD_RE.exec(text); m; m = NAME_FIELD_RE.exec(text)) {
       budget.spend(m[0].length * 6 + 8);
@@ -750,9 +1002,10 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
     EMAIL_RE.lastIndex = 0;
     for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
       budget.spend(m[0].length * 2 + 8);
-      if (personalLocalPart(m[0].split("@")[0]) && !echoed(m[0])) return done({ pattern: "personal_email" });
+      if (personalLocalPart(m[0].split("@")[0]) && wholeValue(m) && !echoed(m[0])) return done({ pattern: "personal_email" });
     }
-  } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
+  } catch (e) { return done(weakRow || (e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned)); }
+  if (weakRow) return done(weakRow);
   // A name beside a job and nothing else a company record cannot carry: the
   // answer is withheld, and the hit is weak (it never bars a seller).
   if (structure.record) return done({ pattern: "person_role_record", weak: true });
@@ -776,10 +1029,20 @@ let loaded = false;
 
 let lifts = [];
 
-// A payer key as stored: a short hash, never the wallet or address itself.
-// No payer key is one anonymous key, so it counts once.
-function payerHash(payer) {
-  return createHash("sha256").update(`people-bar\n${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
+// A payer key as stored: a short keyed hash, never the wallet or address
+// itself, so an address cannot be found by trying each one. No payer key is
+// one anonymous key, so it counts once. Every replica reads the same secret.
+let processSecret = null;
+function secret(env = process.env) {
+  const s = String(env.HANGUP_FORGIVE_SALT || env.POW_SECRET || env.MPP_SECRET_KEY || "").trim();
+  if (s) return s;
+  if (!processSecret) processSecret = randomBytes(32).toString("hex");
+  return processSecret;
+}
+// Marks a keyed hash: a stored key without it (an earlier, unkeyed hash) is dropped.
+const KEYED = "k1.";
+export function payerHash(payer) {
+  return KEYED + createHmac("sha256", secret()).update(`people-bar|${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
 }
 const pairKey = (payer, host) => `${payerHash(payer)}|${host}`;
 // The time of the latest lift of a host's bar, or 0.
@@ -793,7 +1056,7 @@ function liftedAt(host) {
 function mergeHits(a, b, now) {
   const by = new Map();
   for (const h of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
-    if (!h || typeof h.p !== "string") continue;
+    if (!h || typeof h.p !== "string" || !h.p.startsWith(KEYED)) continue;
     const t = Date.parse(h.at);
     if (!Number.isFinite(t) || now - t > BAR_WINDOW_MS) continue;
     const e = { p: h.p.slice(0, 32), at: String(h.at), ...(h.w ? { w: 1 } : {}) };
@@ -822,7 +1085,7 @@ function mergePairs(a, b, now) {
     if (!src || typeof src !== "object") continue;
     for (const [k, at] of (src instanceof Map ? src.entries() : Object.entries(src))) {
       const t = Date.parse(at);
-      if (typeof k !== "string" || k.length > 300 || !Number.isFinite(t) || now - t > PAIR_EXCLUDE_MS) continue;
+      if (typeof k !== "string" || !k.startsWith(KEYED) || k.length > 300 || !Number.isFinite(t) || now - t > PAIR_EXCLUDE_MS) continue;
       const prev = by.get(k);
       if (!prev || Date.parse(prev) < t) by.set(k, String(at));
     }
@@ -845,6 +1108,15 @@ function trimHosts(obj) {
   return Object.fromEntries(keep.map((k) => [k, obj[k]]));
 }
 function setPairs(obj) { pairs.clear(); for (const [k, v] of Object.entries(obj)) pairs.set(k, v); }
+
+// The stored bars with any this replica holds only in memory (its write
+// failed) added back, unless the host was lifted since.
+function withOwnBars(b) {
+  const sellers = { ...(b.sellers || {}) };
+  const lifted = (host, at) => [...(Array.isArray(b.lifts) ? b.lifts : []), ...lifts].some((l) => l?.seller === host && Date.parse(l.at) >= Date.parse(at));
+  for (const [host, v] of barred) if (!sellers[host] && !lifted(host, v.at)) sellers[host] = { at: v.at, pattern: v.pattern };
+  return sellers;
+}
 
 function absorb(body) {
   if (!body || typeof body !== "object") return;
@@ -952,7 +1224,7 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
   try {
     const r = await doc.update((body) => {
       const b = body && typeof body === "object" ? body : {};
-      const sellers = { ...(b.sellers || {}) };
+      const sellers = withOwnBars(b);
       const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
       const merged = mergeHits(stored[host], [hit], now);
       delete stored[host];
@@ -986,7 +1258,7 @@ export async function noteUnscannedAnswer({ seller, now = Date.now() } = {}) {
       const merged = mergeTimes(stored[host], [at], now);
       delete stored[host];
       stored[host] = merged;
-      return { ...b, v: 1, unscanned: trimHosts(stored) };
+      return { ...b, v: 1, sellers: withOwnBars(b), unscanned: trimHosts(stored) };
     });
     if (r?.ok !== false && r?.body) absorb(r.body);
     return { ok: r?.ok !== false, held: unscannedHeld(host, now) };
@@ -994,6 +1266,30 @@ export async function noteUnscannedAnswer({ seller, now = Date.now() } = {}) {
     console.warn(`[sor] people-delivery store write failed: ${String(e?.message || e).slice(0, 160)}`);
     return { ok: false, held: unscannedHeld(host, now) };
   }
+}
+
+/** The hourly prune: payer records (pairs, and hits toward a bar) past their
+ *  window are deleted, here and in the stored document, even when no new hit
+ *  is written. Never throws. Resolves { ok, removed } (removed: stored ones). */
+export async function prunePeopleDelivery({ now = Date.now() } = {}) {
+  const live = (o) => Object.fromEntries(Object.entries(o && typeof o === "object" ? o : {}).map(([h, l]) => [h, mergeHits(l, null, now)]).filter(([, l]) => l.length));
+  const size = (pr, pe) => Object.keys(pr || {}).length + Object.values(pe || {}).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
+  setPairs(mergePairs(pairs, null, now));
+  for (const [h, l] of [...pending.entries()]) { const kept = mergeHits(l, null, now); if (kept.length) pending.set(h, kept); else pending.delete(h); }
+  let removed = 0;
+  try {
+    const r = await doc.update((body) => {
+      const b = body && typeof body === "object" ? body : {};
+      const kept = { pairs: mergePairs(b.pairs, null, now), pending: live(b.pending) };
+      removed = size(b.pairs, b.pending) - size(kept.pairs, kept.pending);
+      const sellers = withOwnBars(b);
+      const added = Object.keys(sellers).length > Object.keys(b.sellers || {}).length;
+      return removed > 0 || added ? { ...b, v: 1, ...kept, sellers } : SKIP_UPDATE;
+    });
+    // Another replica's records are read here too, at most an hour late.
+    if (r?.ok !== false && r?.body) absorb(r.body);
+    return { ok: r?.ok !== false, removed };
+  } catch { return { ok: false, removed: 0 }; }
 }
 
 /** The operator lifts a bar: the seller is bought from again (its pairs and
@@ -1048,5 +1344,7 @@ export function peopleDeliveryReport() {
   };
 }
 
+/** Tests only: a payer's key as stored. */
+export const __payerHashForTests = payerHash;
 /** Tests only: forget the in-memory state. */
 export function __resetPeopleDeliveryForTests() { barred.clear(); pending.clear(); pairs.clear(); unscanned.clear(); events = []; lifts = []; }

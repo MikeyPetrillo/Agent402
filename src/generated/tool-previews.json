@@ -99,7 +99,7 @@
       },
       "answer": {
         "pages": 1,
-        "wordCount": 13,
+        "wordCount": 8,
         "markdown": "Agent402 sample invoice. Invoice 402-0001. Total 12.34 USD.",
         "untrustedContent": true
       }
@@ -337,7 +337,7 @@
         "signaturePresent": true,
         "verified": false,
         "expired": false,
-        "expiresInSeconds": 8202809666
+        "expiresInSeconds": 8202352236
       }
     },
     "x402-quote": {

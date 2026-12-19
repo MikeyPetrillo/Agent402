@@ -47,6 +47,20 @@ export function withRunCeiling(ms, fn) {
   return store.run({ endsAt: outer ? Math.min(outer.endsAt, endsAt) : endsAt }, fn);
 }
 
+/** Run `fn` with no ceiling: a read several callers share, which no one
+ *  caller's deadline may cut. Each caller waits for it through waitToCeiling. */
+export const withoutRunCeiling = (fn) => store.run(undefined, fn);
+
+/** Wait for a shared read no longer than the current run's ceiling: past it,
+ *  ceilingCutError(), and the read goes on for the others. */
+export function waitToCeiling(promise) {
+  if (ceilingPassed()) return Promise.reject(ceilingCutError());
+  return new Promise((resolve, reject) => {
+    const cancel = atCeiling(() => reject(ceilingCutError()));
+    promise.then(resolve, reject).finally(cancel);
+  });
+}
+
 /** Milliseconds the current run's ceiling has left (may be negative); Infinity with no ceiling. */
 export function ceilingLeftMs() {
   const c = store.getStore();

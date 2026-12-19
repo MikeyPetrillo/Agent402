@@ -138,6 +138,7 @@ const CALLS = {
 const DEFAULTS = {
   "src/avm-sponsorship.js": { n: 1, cls: "fixed" },
   "src/cashcat-quote.js": { n: 1, cls: "fixed", note: "jsonRpcCaller: the configured eip155:4663 RPC (eth_call to the pinned pools), AbortSignal timeout" },
+  "src/charge-readers.js": { n: 1, cls: "fixed", note: "the configured Algorand indexers; AbortSignal timeout" },
   "src/decision-one.js": { n: 1, cls: "fixed" },
   "src/discovery-rerank.js": { n: 1, cls: "fixed" },
   "src/drain-abort.js": { n: 1, cls: "wrapper" },

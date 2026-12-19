@@ -277,7 +277,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const { customer_creation: creates, ...tax } = checkoutTaxFields({ mode: "payment", env });
     return {
     mode: "payment",
-    payment_method_types: ["card"],
+    // Card only. Stripe refuses a session that sends payment_method_types at our API version.
+    allowed_payment_method_types: ["card"],
     expires_at: Math.floor(expires / 1000),
     ...tax,
     tax_id_collection: { enabled: false },

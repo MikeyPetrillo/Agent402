@@ -1160,7 +1160,7 @@ import { dispatchEligibility, dispatchLegend, unprovenLaneAtLivePayTo } from "./
 import { routeExcludedCategory } from "./route-category.js";
 import { handOffFamilyOf } from "./capability-gaps.js";
 import { sellerListedOnly } from "./router-listed-only.js";
-import { loadPeopleDelivery } from "./router-people-delivery.js";
+import { loadPeopleDelivery, prunePeopleDelivery } from "./router-people-delivery.js";
 import { tempoCandidateOf, resolvedCandidateOf } from "./sor-candidates.js";
 import { baseUnprovenAllowanceUsd, configureUnprovenSharedPayTos } from "./base-unproven.js";
 import { pageSizeOf, pagingEnvelope, pagingNote } from "./index-paging.js";
@@ -14636,7 +14636,7 @@ for (const tool of ALL_KIT) {
         // unsettled runs. The per-buyer bound below is the refusal.
         const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug) || !isExpensiveCompositeSlug(tool.slug);
         if (await compositeGuardBlocked(guardKey)) {
-          const e = new Error("Too many recent failed settlements on this route from this buyer; blocked briefly to prevent upstream abuse. The block lifts on its own.");
+          const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
           e.statusCode = 429;
           // The block's own length: it lifts on its own by then.
           e.retryAfter = compositeGuardRetryAfterSeconds(guardKey);
@@ -14682,7 +14682,9 @@ for (const tool of ALL_KIT) {
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
-            if (st === 200) recordCompositeSpendSuccess(guardKey);
+            // A 200 whose run paid for a withheld answer left spend nobody paid.
+            if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
             else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
           } catch { /* never break a response */ }
@@ -15276,6 +15278,8 @@ await Promise.race([ledgerFiguresBoot, new Promise((ok) => setTimeout(ok, LEDGER
 // is still found when it is served after it (src/discovery-refusals.js). Not awaited.
 void loadDiscoveryRefusals();
 void loadPeopleDelivery();
+// Payer records past 30 days are deleted on a timer (/privacy says so).
+setInterval(contained("people-delivery-prune", () => { prunePeopleDelivery().then((r) => { if (r?.ok === false) console.warn("[sor] people-delivery prune could not write its store; retried in an hour"); }).catch(() => {}); }), 3_600_000).unref();
 // Test seam (READY_TEST_HOOKS=1): a boot that spends READY_TEST_LISTEN_DELAY_MS
 // more before it listens, as a slow store load does, so the readiness suite can
 // tell a hold measured from process start from one measured from listen.

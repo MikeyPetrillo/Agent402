@@ -969,7 +969,7 @@ try {
     const i0 = or.images;
     const r = await pay(FAST, W, "10.1.3.9");
     const body = await r.json().catch(() => ({}));
-    ok(r.status === 429 && or.images === i0 && /Too many recent failed settlements/.test(String(body.error || "")), `d. the composite guard counted the hang-ups and refuses before the upstream (status ${r.status}, upstream +${or.images - i0})`);
+    ok(r.status === 429 && or.images === i0 && /Too many recent runs on this route from this buyer left upstream spend unpaid/.test(String(body.error || "")), `d. the composite guard counted the hang-ups and refuses before the upstream (status ${r.status}, upstream +${or.images - i0})`);
     fac.refuse.delete(W.toLowerCase());
   }
 

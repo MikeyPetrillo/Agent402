@@ -24,11 +24,12 @@ import { limiterKey } from "../rate-limit.js";
 import { maxOf } from "../spread-safe.js";
 import { isOwnPayoutAddress } from "../own-wallets.js";
 import { sellerListedOnly, hostOf } from "../router-listed-only.js";
-import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
+import { scanPersonData, peopleDataBarred, barSellerForPeopleData, peopleDataExcluded, PAIR_EXCLUDE_MS, unscannedHeld, noteUnscannedAnswer, excludedSellerCount, unscannedHeldCount } from "../router-people-delivery.js";
 import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
 import { maySpend, noteSpend, adjustSpend, reserveSpend } from "../external-spend-guard.js";
+import { reserveSellerSpend, closeSellerSpend, failSellerSpend } from "../seller-loss-guard.js";
 import { spendRefusalFields, spendRuleOf } from "../refusal-reason.js";
 import { FILLER_TERMS } from "../query-terms.js";
 import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
@@ -54,6 +55,10 @@ import { runAsCallerOf } from "../dispatch-caller.js";
 import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { notChargedOn, runAsStep } from "../not-charged.js";
 import { requestContractFields } from "../request-contract.js";
+
+// Why a buyer reads no eligible seller when one is paused for them
+// (peopleDataExcluded, PAIR_EXCLUDE_MS).
+const PAUSED_FOR_PAYER = ` A matching seller is paused for you: an answer from it was withheld because it appeared to hold personal data about an individual, and the router does not send a buyer back to that seller for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days. You can still pay it directly.`;
 
 // The external leg's default budget for a Solana payer, less a settle margin
 // so the facilitator's broadcast after the handler still lands.
@@ -180,17 +185,22 @@ export function callRefFrom(req, slug, ts) {
 function bad(message, statusCode = 400) {
   return Object.assign(new Error(message), { statusCode });
 }
+// The wait can be long, so what it holds is these five values, not the request.
+function askLaterIfPaid(booked, sellerSpend, usd, shown, later) {
+  void failSellerSpend(sellerSpend, usd, { shown, later })
+    .then((charged) => { if (charged === false && usd > 0) adjustSpend(booked, 0); })
+    .catch(() => {});
+}
 // Body fields the seller's published request contract (src/request-contract.js,
 // projected on each external candidate) requires that `params` does not carry,
-// when the seller's paid answer was an input refusal (400/422). Null otherwise.
-// Names come from the contract's sellerProvided envelope (requestContractFields),
-// each held to the identifier charset; the answer names them as the seller's.
-export function contractFieldsMissing(ext, params, err) {
-  if (err?.sellerStatus !== 400 && err?.sellerStatus !== 422) return null;
+// or null. Names come from the contract's sellerProvided envelope
+// (requestContractFields), each held to the identifier charset. A field inside
+// an object ("query.text") is asked for by the object's name alone.
+export function contractFieldsMissing(ext, params) {
   const required = requestContractFields(ext?.requestContract).required.body;
   if (!Array.isArray(required) || !required.length) return null;
   const have = params && typeof params === "object" && !Array.isArray(params) ? params : {};
-  const missing = required.filter((k) => typeof k === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !Object.hasOwn(have, k));
+  const missing = required.filter((k) => typeof k === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !Object.hasOwn(have, k) && !Object.hasOwn(have, k.split(".")[0]));
   return missing.length ? missing.slice(0, 8) : null;
 }
 
@@ -836,9 +846,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             || (req ? await nonEvmPayerFromRequest(req) : null)
             || (req?.creditsSettled === true && typeof req.creditsKeyId === "string" && req.creditsKeyId ? `credits:${req.creditsKeyId}` : null)
             || (req?.ip ? `ip:${limiterKey(String(req.ip))}` : null);
-          const notForThisPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
+          const excludedForPayer = (c) => peopleDataExcluded(c?.url, routePayer) || peopleDataExcluded(c?.seller, routePayer);
+          const notForThisPayer = (c) => excludedForPayer(c) || unscannedHeld(c?.url) || unscannedHeld(c?.seller);
           const extraCandidates = Math.min(5, excludedSellerCount(routePayer) + unscannedHeldCount());
-          let filteredForPayer = 0;
+          let filteredForPayer = 0, pausedForPayer = false;
           for (const c of chains) {
             // A seller list still loading (a cold catalog) is waited on for
             // at most what this payment's window has left less the reserve
@@ -851,6 +862,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             if (extraCandidates > 0) {
               const kept = list.filter((x) => !notForThisPayer(x)).slice(0, MAX_CANDIDATES);
               filteredForPayer += list.filter(notForThisPayer).length;
+              pausedForPayer ||= list.some(excludedForPayer);
               if (list.__gateDrops) kept.__gateDrops = list.__gateDrops;
               list = kept;
             }
@@ -928,8 +940,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // at its last whole word first.
           if (!candidateList.length && Number(drops.byReason?.params_unbindable || 0) > 0 && drops.paramsRefusal) throw bad(`${closedSentence(drops.paramsRefusal)}${notChargedOn(req)}`, 400);
           // Every matching seller was one this payer is not routed to: the
-          // same uncharged answer as a run with no eligible seller.
-          if (!candidateList.length && filteredForPayer > 0) throw bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+          // same uncharged answer as a run with no eligible seller, and why
+          // when an answer withheld for this buyer is the reason.
+          if (!candidateList.length && filteredForPayer > 0) throw bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}${pausedForPayer ? PAUSED_FOR_PAYER : ""}`, 409);
           if (!candidateList.length) throw bad(`No external ${chains.includes("tempo") && chains.length > 1 ? "x402 or MPP" : chains[0] === "tempo" ? "MPP" : "x402"} seller matched that task${chains[0] !== "base" || chains.length > 1 ? ` on ${chains.join("/")}` : ""}. Explore /api/route?q=<task>&include=external.`, 404);
           // Nothing is signed from an EVM wallet that reads low on the chain it
           // would pay from (a cached reading, never awaited on the network).
@@ -988,7 +1001,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // (another call's hit or hold landed): passed over the same way.
           if (notForThisPayer(ext)) {
             traceStep(req, "skip", { origin: ext.seller, reason: "not_for_payer" });
-            lastErr = bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+            lastErr = bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}${excludedForPayer(ext) ? PAUSED_FOR_PAYER : ""}`, 409);
             if (hasNext) continue; throw lastErr;
           }
           // Never a listing that sells personal data about a person
@@ -1027,6 +1040,15 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           if (chatMissing) {
             traceStep(req, "skip", { origin: ext.seller, reason: "chat_fields_missing" });
             lastErr = Object.assign(bad(`That task routes to a chat completion, which needs ${chatMissing.map((f) => `params.${f}`).join(" and ")}; this call did not send ${chatMissing.length > 1 ? "them" : "it"}. Nothing was spent.${notChargedOn(req)} Add ${chatMissing.length > 1 ? "them" : "it"} and retry.`, 400), { missing: chatMissing });
+            if (hasNext) continue; throw lastErr;
+          }
+          // A field the seller's own published contract requires is asked for
+          // before it is paid: a seller may keep the payment for a request it
+          // then refuses.
+          const unsent = isQueryMethod((ext.method || "POST").toUpperCase()) ? null : contractFieldsMissing(ext, params);
+          if (unsent) {
+            traceStep(req, "skip", { origin: ext.seller, reason: "required_fields_missing" });
+            lastErr = bad(`External seller "${ext.seller}" requires ${unsent.length >= 8 ? "at least " : ""}${unsent.length} field${unsent.length > 1 ? "s" : ""} this call did not send; the names are the seller's, in the route's request contract (sellerProvided.fields on /api/route). Nothing was spent.${notChargedOn(req)} Add ${unsent.length > 1 ? "them" : "it"} and retry.`, 400);
             if (hasNext) continue; throw lastErr;
           }
           const extWire = ext.wire || "x402";
@@ -1147,6 +1169,16 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             signedPurchase = { ...rec, stored };
             return stored ? () => { try { retractPurchase(rec); } catch { /* best effort */ } } : null;
           };
+          // The seller's own bound (src/seller-loss-guard.js), asked by the payer
+          // right before it signs: one that took its daily figure without
+          // delivering is refused there, nothing spent, and the next is tried.
+          let sellerSpend = null;
+          const admit = async ({ usd, payTo }) => {
+            const r = await reserveSellerSpend({ seller: ext.seller, url: extUrl, payTo, payer: spendPayer, usd });
+            if (r.ok) { sellerSpend = r.handle; return; }
+            traceStep(req, "skip", { origin: ext.seller, reason: r.busy ? "seller_busy" : "seller_undelivered_ceiling" });
+            throw Object.assign(new Error("The router is not buying from this seller right now"), { statusCode: 409, sellerHeld: true, sellerBusy: r.busy === true });
+          };
           // A payer that reported no signature and may still have paid: the
           // purchase is recorded at the outcome, under the address the payer
           // names, else the one the index held.
@@ -1176,7 +1208,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               throw lastErr || bad(`Tried ${__paidAttempts} paid seller(s) for this task without a delivered answer. Refusing to sign another payment for one request.`, 502);
             }
             traceStep(req, "attempt", { origin: ext.seller, lane: ext.unproven ? "unproven" : "proven" });
-            paid = await payExternal(extUrl, { method: extMethod, body: extBody, maxAtomic: BigInt(Math.round(cap * 1e6)), chain, provenPayTo: ext.provenPayTo || null, evidenceWallets: ext.evidenceWallets || null, allowUnproven: ext.unproven === true, ...(ext.seller ? { sellerKey: ext.seller } : {}), ...(spendPayer ? { payer: spendPayer } : {}), refusalMaxWaitMs: refusalBudgetMs(), ...(tempoBudgetMs == null && evmSellerSignBy(req) != null ? { signBy: evmSellerSignBy(req) } : {}), ...(windowBudgetMs != null ? { timeoutMs: Math.max(3000, remainingMs()) } : cdnLeftMs != null ? { timeoutMs: Math.max(3000, Math.min(PAY_X402_TIMEOUT_MS, refusalBudgetMs())) } : {}), ...(callBudgetLeftMs() != null ? { deadlineMs: Math.max(0, callBudgetLeftMs()) } : {}), onSigned });
+            paid = await payExternal(extUrl, { method: extMethod, body: extBody, maxAtomic: BigInt(Math.round(cap * 1e6)), chain, provenPayTo: ext.provenPayTo || null, evidenceWallets: ext.evidenceWallets || null, allowUnproven: ext.unproven === true, ...(ext.seller ? { sellerKey: ext.seller } : {}), ...(spendPayer ? { payer: spendPayer } : {}), refusalMaxWaitMs: refusalBudgetMs(), ...(tempoBudgetMs == null && evmSellerSignBy(req) != null ? { signBy: evmSellerSignBy(req) } : {}), ...(windowBudgetMs != null ? { timeoutMs: Math.max(3000, remainingMs()) } : cdnLeftMs != null ? { timeoutMs: Math.max(3000, Math.min(PAY_X402_TIMEOUT_MS, refusalBudgetMs())) } : {}), ...(callBudgetLeftMs() != null ? { deadlineMs: Math.max(0, callBudgetLeftMs()) } : {}), onSigned, admit });
             // A SELLER THAT ANSWERED WITHOUT TAKING PAYMENT (a 200 on the
             // unpaid request) spent nothing, and that 200 is resold at this
             // tier's price: a body that answers nothing (empty, a payment
@@ -1214,27 +1246,25 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // 402 with no challenge, and a payer 400 (seller URL not public,
             // payer misuse) is never the buyer's input: neither is relayed as is.
             const rawSc = e?.statusCode && e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 502;
-            // A seller that refused the paid request as invalid input (400/422)
-            // when the caller's params lack fields the seller's own published
-            // contract requires: the caller's input, counted (the names are the
-            // seller's words and stay in the contract's envelope), answered 400
-            // instead of a gateway 502.
-            // The contract stays reporting-only: it is read only AFTER the
-            // seller refused, never to gate or re-rank a payment.
-            const missing = isQueryMethod(extMethod) ? null : contractFieldsMissing(ext, params, e);
             // No "you were not charged" here: a direct caller is not (a 4xx
             // cancels its settlement), but decide-execute relays this text into
             // a plan whose leg may have paid the seller (it books that from the
             // committed stamp, not from this message).
-            const sc = missing ? 400 : rawSc === 402 ? 409 : rawSc === 400 ? 502 : rawSc;
-            lastErr = missing
-              ? bad(`External seller "${ext.seller}" refused this request's input (HTTP ${e.sellerStatus}). Its published request contract requires ${missing.length} field${missing.length > 1 ? "s" : ""} this call did not send; the names are the seller's, in the route's request contract (sellerProvided.fields on /api/route). Add ${missing.length > 1 ? "them" : "it"} and retry.${e?.paidUnanswered === true ? " No other seller is tried for this request." : ""}`, sc)
+            const sc = rawSc === 402 ? 409 : rawSc === 400 ? 502 : rawSc;
+            lastErr =
               // The seller is named as failing only on its own answer
               // (attribution "upstream": a status, a redirect); our limit,
               // our spend budget, our RPC or an unanswered request is not
               // the seller's failure, so it is worded as a purchase that did
               // not complete, with the payer's own reason after it.
-              : bad(`${e?.attribution === "upstream" ? `External seller "${ext.seller}" failed` : `The purchase from external seller "${ext.seller}" did not complete`}: ${String(e?.message || e).slice(0, 200)}${e?.paidUnanswered === true ? "; no other seller is tried for this request" : ""}`, sc);
+              bad(`${e?.attribution === "upstream" ? `External seller "${ext.seller}" failed` : `The purchase from external seller "${ext.seller}" did not complete`}: ${String(e?.message || e).slice(0, 200)}${e?.paidUnanswered === true ? "; no other seller is tried for this request" : ""}`, sc);
+            // Our own bound on the seller, not its failure: said as no seller
+            // eligible, or as busy with a short wait.
+            if (e?.sellerHeld === true) {
+              lastErr = e.sellerBusy
+                ? Object.assign(bad(`The router is not buying from the outside seller for this task on ${chain} right now: earlier purchases from it are not confirmed yet. Nothing was spent.${notChargedOn(req)} Retry later.`, 429), { retryAfter: 60, attribution: "ours" })
+                : bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+            }
             // FALL THROUGH TO THE NEXT SELLER only on a 5xx (their own upstream
             // or gateway failed), and only when the error carries NO settle
             // receipt - a payExternal throw that includes a receipt means the
@@ -1288,11 +1318,15 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // missing-input 400 stays the caller's.
             // The seller is named by its host as the index lists it, so the
             // monitor can tell one seller failing many buyers (sellerFaults).
-            if (!missing && e?.attribution === "upstream") Object.assign(lastErr, { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null });
+            if (e?.attribution === "upstream") Object.assign(lastErr, { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null });
             if (spentMaybe) lastErr.committed = true;
             if (unanswered) lastErr.paidUnanswered = true;
             if (spentMaybe && Number.isFinite(signedUsd) && signedUsd >= 0) lastErr.signedUsd = signedUsd;
-            adjustSpend(spendHandle, spentMaybe ? (e?.signedUsd != null && Number.isFinite(signedUsd) && signedUsd >= 0 ? signedUsd : cap) : 0);
+            const leftUsd = spentMaybe ? (e?.signedUsd != null && Number.isFinite(signedUsd) && signedUsd >= 0 ? signedUsd : cap) : 0;
+            adjustSpend(spendHandle, leftUsd);
+            // Not awaited: the chain may be asked again after this request.
+            // A payment shown never to have settled leaves the chain's day too.
+            askLaterIfPaid(spendHandle, sellerSpend, leftUsd, e?.chargeShown === true, e?.laterCharge);
             // A Solana refusal is proven only after waiting out the credential,
             // which spends most of the buyer's own window: no second seller.
             // A Tempo refusal is proven the same way (the chain's head past
@@ -1352,8 +1386,13 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
               if (!unpaidHit) recordUnreported(paid.paidTo);
               adjustSpend(spendHandle, spentUsd);
+              closeSellerSpend(sellerSpend, spentUsd);
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
               lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null, peopleData: hit.pattern });
+              lastErr.withheld = true; // decide/execute does not charge a withheld step
+              // Nobody pays for it, whatever the whole run answers, so it stays
+              // unpaid exposure in the spend guard (resolveSpend).
+              if (!unpaidHit && spendHandle) spendHandle.withheld = true;
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;
@@ -1390,6 +1429,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Now the real figure is known, so the ceiling stops counting the
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
+          closeSellerSpend(sellerSpend, 0, { deliveredUsd: underlyingUsd });
           noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
           // External result is attacker-influenceable content - mark it.
           const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;

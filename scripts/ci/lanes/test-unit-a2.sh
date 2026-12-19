@@ -281,6 +281,7 @@ t node scripts/test-external-spend-guard-pg.js
 t node scripts/test-robinhood-settler-pg.js
 # The per-payer unsettled ceiling holds across replicas: one reservation script on REAL redis (needs this lane's Redis).
 t node scripts/test-external-spend-guard-redis.js
+t node scripts/test-seller-loss-guard-redis.js
 # The Base unproven lane's per-seller daily cap is one window across two replicas on one Redis: racing reservations grant exactly the cap.
 t node scripts/test-base-unproven-cap-redis.js
 # A free (proof-of-work or trial) call drops any payment header riding on it before the handler: a forged header naming our wallet keeps the call on the outside lane of the failure
@@ -366,9 +367,10 @@ t node scripts/test-programmatic-gate-wait.js
 # Seller registration conversion/churn table (first_seen immutable, last_settled_seen sticky — offline)
 t node scripts/test-seller-registrations.js
 
-# @step 6: Offline suites (57 scripts, one process each)
+# @step 6: Offline suites (58 scripts, one process each)
 # Composite-spend guard (research/dossier upstream-drain protection)
 t node scripts/test-composite-guard.js
+t node scripts/test-seller-loss-guard.js
 t node scripts/test-run-time-note.js
 t node scripts/test-async-jobs.js
 # A job or task keeps its route's largest answer (a video or an image); a paid result it cannot keep names its refund

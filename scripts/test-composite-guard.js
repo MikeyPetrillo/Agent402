@@ -141,5 +141,10 @@ ok(fast.some((a) => a.network.startsWith("solana:")) && fast.some((a) => a.netwo
 await new Promise((r) => setTimeout(r, 700));
 ok(!g.compositeGuardBlocked(P), "the block lifts after BLOCK_MS (temporary, not permanent)");
 
+{
+  const server = serverSource();
+  const a = server.indexOf("if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey");
+  ok(a > 0 && server.indexOf("else if (st === 200) recordCompositeSpendSuccess(guardKey)") > a, "a 200 whose run paid for a withheld answer counts as unpaid spend, never as a success");
+}
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

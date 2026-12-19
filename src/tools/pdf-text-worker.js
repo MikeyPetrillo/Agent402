@@ -19,6 +19,7 @@
 import { parentPort } from "node:worker_threads";
 import { registerHooks } from "node:module";
 import { loadPdfParse } from "./lazy-deps.js";
+import { textToMarkdown, markdownWords } from "./pdf-markdown.js";
 import { capDecodeStreams, decodeCapMessage, skipImageDecoders, PDF_TEXT_IMAGE_MAX_PIXELS } from "./pdf-decode-cap.js";
 
 const PDFJS_WORKER_URL = new URL("./pdf.worker.mjs", import.meta.resolve("pdfjs-dist/legacy/build/pdf.mjs")).href;
@@ -50,7 +51,7 @@ const MAX_EXTRACTED_TEXT_BYTES = 8 * 1024 * 1024;
 const loading = decodeCap.then(() => loadPdfParse());
 loading.catch(() => {});
 
-async function extract(data, decodeCapBytes) {
+async function extract(data, decodeCapBytes, asMarkdown) {
   const decoded = await decodeCap;
   const PDFParse = await loading;
   decoded.reset(decodeCapBytes);
@@ -81,6 +82,7 @@ async function extract(data, decodeCapBytes) {
       truncated = true;
     }
     if (decoded.hit) throw capped();
+    const md = asMarkdown ? textToMarkdown(text) : null;
     return {
       pages: textResult.total ?? textResult.pages?.length ?? null,
       info: {
@@ -88,8 +90,8 @@ async function extract(data, decodeCapBytes) {
         author: info.Author || null,
         creationDate: info.CreationDate || null,
       },
-      wordCount: text.split(/\s+/).filter(Boolean).length,
-      text,
+      // A markdown answer carries the markdown and its own count, not the text too.
+      ...(asMarkdown ? { wordCount: markdownWords(md), markdown: md } : { wordCount: text.split(/\s+/).filter(Boolean).length, text }),
       truncated,
       // Read by policy-finder (its PDF dating); pdfToText (src/tools/pdf.js) names
       // its own fields, so pdf-to-markdown's answer does not carry it.
@@ -100,9 +102,9 @@ async function extract(data, decodeCapBytes) {
   }
 }
 
-parentPort.on("message", async ({ id, ab, decodeCapBytes }) => {
+parentPort.on("message", async ({ id, ab, decodeCapBytes, markdown }) => {
   try {
-    parentPort.postMessage({ id, result: await extract(new Uint8Array(ab), decodeCapBytes) });
+    parentPort.postMessage({ id, result: await extract(new Uint8Array(ab), decodeCapBytes, markdown === true) });
   } catch (e) {
     const capMissing = /PDF decode cap/.test(e?.message || "");
     parentPort.postMessage({ id, error: capMissing ? `PDF text extraction is unavailable: ${e.message}` : `Could not parse PDF: ${e?.message}`, statusCode: capMissing ? 500 : 422 });

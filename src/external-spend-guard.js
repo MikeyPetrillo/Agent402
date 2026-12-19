@@ -146,8 +146,8 @@ const payerRefusal = (exposure, maxUnsettledUsd) => ({
   code: "payer_unsettled_ceiling",
   exposure,
   reason:
-    `this wallet already has $${exposure.toFixed(3)} of upstream spend from earlier calls whose payment has not settled` +
-    ` (ceiling $${maxUnsettledUsd}). It clears as soon as those settle.`,
+    `this wallet already has $${exposure.toFixed(3)} of upstream spend from earlier calls that no payment has covered (it has not settled, or the answer was withheld)` +
+    ` (ceiling $${maxUnsettledUsd}). It clears as payments settle, or within ${Math.round(STALE_MS / 60_000)} minutes.`,
 });
 // The refusal fields (rule code, hint, next step) live with the reason
 // vocabulary in src/refusal-reason.js, a module with no stores.
@@ -985,6 +985,9 @@ export function adjustSpend(handle, usd) {
  * succeeding is precisely the state that precedes a settlement failure.
  */
 export function resolveSpend(handle, settled) {
+  // An answer the router withheld is never part of what the buyer pays
+  // (route-execute marks the handle), so a settled run does not clear it.
+  if (handle?.withheld === true) return;
   if (settled && handle?.global) {
     const g = globalRows.find((r) => r.id === handle.id && !r.settled);
     if (g) {

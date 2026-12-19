@@ -296,8 +296,38 @@ async function credentialExpiry(credential) {
     let hash = null;
     if (payload.signature.startsWith(TxEnvelopeTempo.serializedType) && tx.signature && tx.feePayerSignature === undefined
       && TxEnvelopeTempo.serialize(tx) === payload.signature) hash = TxEnvelopeTempo.hash(tx);
-    return { validBefore, from, hash };
+    // transferWithMemo(address,uint256,bytes32): the memo is its last word.
+    const data = (tx.calls || []).filter((c) => String(c?.to).toLowerCase() === TEMPO_USDC.toLowerCase()).map((c) => String(c.data || "")).find((d) => d.length === 2 + 8 + 3 * 64);
+    return { validBefore, from, hash, memo: data ? "0x" + data.slice(-64).toLowerCase() : null, amount: data ? BigInt("0x" + data.slice(-128, -64)) : null };
   } catch { return null; }
+}
+
+// TransferWithMemo(address indexed from, address indexed to, uint256 amount, bytes32 indexed memo)
+const MEMO_TRANSFER_TOPIC = "0x57bc7354aa85aed339e000bccffabbc529466af35f0772c8f8ee1145927de7f0";
+/** Whether the transfer a credential signs reached `recipient`, by the memo it
+ *  carries (src/charge-readers.js) and told by its transaction hash. A sponsored
+ *  one has no hash, so a transfer of its amount under the memo shows it. Null until the chain's head is past the credential's validBefore. */
+export async function tempoPaymentCharged(credential, { recipient, fromBlock, rpcFn = rpc } = {}) {
+  const exp = await credentialExpiry(credential);
+  if (!exp?.memo || !Number.isInteger(fromBlock)) return null;
+  const head = await rpcFn("eth_getBlockByNumber", ["latest", false], { timeoutMs: 8000 });
+  const number = parseInt(head?.number, 16), from = Math.max(0, fromBlock - START_MARGIN_BLOCKS);
+  if (!(parseInt(head?.timestamp, 16) >= exp.validBefore) || !(number >= from) || number - from > PROOF_BLOCKS) return null;
+  const word = (a) => "0x" + String(a).slice(2).toLowerCase().padStart(64, "0");
+  const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: head.number, address: TEMPO_USDC, topics: [MEMO_TRANSFER_TOPIC, word(exp.from), word(recipient), exp.memo] }], { timeoutMs: 15000 });
+  if (!Array.isArray(logs)) return null;
+  // Ours is told by its hash when we have it.
+  const amountOf = (l) => { try { return l?.data && l.data !== "0x" ? BigInt(l.data) : null; } catch { return null; } };
+  if (exp.hash ? logs.some((l) => String(l?.transactionHash).toLowerCase() === exp.hash.toLowerCase()) : logs.some((l) => amountOf(l) === null || amountOf(l) === exp.amount)) return true;
+  if (logs.length) return null; // a transfer under our memo, by another hash or amount: not told apart
+  // Empty logs are only as good as the node that answered them (the rule of
+  // tempoCredentialVerdict): no receipt of ours that succeeded, and the same head.
+  // A sponsored payment has no hash to ask for, so it is never a "no" here.
+  if (!exp.hash) return null;
+  const receipt = await rpcFn("eth_getTransactionReceipt", [exp.hash], { timeoutMs: 8000 });
+  if (receipt === undefined || (receipt !== null && parseInt(receipt.status, 16) !== 0)) return null;
+  const again = await rpcFn("eth_getBlockByNumber", [head.number, false], { timeoutMs: 8000 });
+  return head.hash && again?.hash === head.hash ? false : null;
 }
 
 /**
@@ -338,7 +368,7 @@ export async function tempoCredentialVerdict(credential, { fromBlock, maxWaitMs 
     const fromN = Math.max(0, fromBlock - START_MARGIN_BLOCKS);
     if (fromN > head.number || head.number - fromN > PROOF_BLOCKS) return null;
     const topic = "0x" + exp.from.slice(2).padStart(64, "0");
-    const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + fromN.toString(16), toBlock: "0x" + head.number.toString(16), address: TEMPO_USDC, topics: [TRANSFER_TOPIC, topic, null] }], { timeoutMs: 15000 });
+    const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + fromN.toString(16), toBlock: "0x" + head.number.toString(16), address: TEMPO_USDC, topics: [TRANSFER_TOPIC, topic] }], { timeoutMs: 15000 });
     if (!Array.isArray(logs)) return null;
     if (logs.length) return { used: true };
     // Empty logs are only as good as the node that answered them. The
@@ -421,6 +451,8 @@ export async function payTempo(url, {
   // The index's seller key this purchase was routed to: the delivery memo is
   // written under it (deliveryMemoSeller), else under the paid URL's origin.
   sellerKey = null,
+  // The caller's last word before signing, the payX402 `admit`.
+  admit = null,
 } = {}) {
   assertSigningAllowed("a Tempo payment");
   // Never a seller the router lists and never buys from (src/router-listed-only.js).
@@ -520,6 +552,7 @@ export async function payTempo(url, {
   //    unsent pull credential moves nothing, a sent one may.
   if (leftMs() < MIN_MINT_MS) throw bad("Too little of this call's time budget is left to pay the seller; nothing was signed", 504);
   if (Number.isFinite(signBy) && Date.now() > signBy) throw bad("Too little of the buyer's payment authorization is left to pay this seller and still settle. Nothing was signed.", 504);
+  if (typeof admit === "function") await admit({ usd: Number(quotedAtomic) / 1e6, payTo: recipient });
   // The chain head, read before the credential is sent, starts the window a
   // refusal is later read over: the credential cannot be in any block up to
   // it. It runs beside the signing and is awaited before the send;
@@ -565,6 +598,12 @@ export async function payTempo(url, {
   // (route-execute) instead of treating it as nothing spent. The one
   // exception is an error answer the chain proves unpaid (below).
   let committed = true;
+  // The payX402 `chargeShown`: a receipt seen. A transfer read here is our
+  // wallet's to anyone, so it is asked again for this recipient alone, later.
+  let chargeShown = false;
+  const laterCharge = Object.assign(() => tempoPaymentCharged(credential, { recipient, fromBlock: startBlock }), {
+    notBefore: ((await credentialExpiry(credential))?.validBefore || 0) * 1000 + 5_000,
+  });
   try {
     const sentAt = Date.now();
     noteHostRequest(url, "router-buy");
@@ -582,6 +621,7 @@ export async function payTempo(url, {
     // already out, so the catch below stamps the throw committed.
     if (paid.status >= 300 && paid.status < 400) throw bad("Seller returned a redirect - refusing to follow off the validated host", 502);
     const receiptHdr = paid.headers.get("payment-receipt");
+    if (receiptHdr) chargeShown = true;
     // AN ERROR ANSWER IS NOT PROOF EITHER WAY. A stock mppx seller settles
     // before its handler runs, so a 4xx/5xx with no receipt may follow a
     // payment; a seller that checks the body first answers the same status
@@ -661,6 +701,8 @@ export async function payTempo(url, {
   } catch (err) {
     const e = err && typeof err === "object" ? err : bad(String(err), 502);
     e.committed = committed;
+    e.chargeShown = chargeShown;
+    Object.defineProperty(e, "laterCharge", { value: laterCharge, enumerable: false, configurable: true });
     e.paidTo = recipient;
     // The chain proved the credential unused: nothing was bought.
     if (!committed) takeBack();

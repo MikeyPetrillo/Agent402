@@ -27,7 +27,7 @@ import "./lib/guard-dns-offline.js"; // the guard's name lookups answer here, no
 import zlib from "node:zlib";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { PDFParse } from "pdf-parse";
-import { gapMeter, OURS_READING } from "./lib/ours-clock.js";
+import { gapMeter, oursMs, OURS_READING } from "./lib/ours-clock.js";
 import { waitUntil } from "./lib/wait-until.js";
 import { pdfToText } from "../src/tools/pdf.js";
 import * as offthread from "../src/tools/pdf-offthread.js";
@@ -88,6 +88,21 @@ function spinPdf(runs) {
   return Buffer.concat(parts);
 }
 
+// `pages` pages sharing one Flate content stream of `lines` one-letter lines,
+// alternately up and down: about 17 KB on the wire, millions of short lines.
+function linesPdf(lines, pages) {
+  const comp = zlib.deflateSync(Buffer.from("BT /F1 10 Tf 12 TL 50 700 Td\n" + "0 9 Td(a)Tj\n0 -9 Td(a)Tj\n".repeat(lines / 2) + "ET"), { level: 9 });
+  const objs = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [${Array.from({ length: pages }, (_, i) => `${5 + i} 0 R`).join(" ")}] >>`, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", null,
+    ...Array.from({ length: pages }, () => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>")];
+  const parts = [Buffer.from("%PDF-1.4\n")], offs = [];
+  let len = parts[0].length;
+  const add = (x) => { const b = Buffer.from(x); parts.push(b); len += b.length; };
+  objs.forEach((o, i) => { offs.push(len); if (o === null) { add(`4 0 obj\n<< /Length ${comp.length} /Filter /FlateDecode >>\nstream\n`); add(comp); add("\nendstream\nendobj\n"); } else add(`${i + 1} 0 obj\n${o}\nendobj\n`); });
+  const xref = len;
+  add(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return Buffer.concat(parts);
+}
+
 // One page showing "Read me" beside a page content stream that is a JPEG
 // declaring side x side pixels, and, with `glyph`, text in a Type 3 font
 // whose one glyph paints that JPEG (or, with `mask`, a one-bit mask that size).
@@ -139,7 +154,7 @@ const BOMB = await inflatingPdf(256);
 const SHOW = "BT /F1 12 Tf 10 10 Td (word) Tj ET\n";
 const TALL = await inflatingPdf(16, Buffer.from(SHOW + " ".repeat(4096 - SHOW.length)));
 
-const FILES = { "/doc.pdf": NORMAL, "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf"), "/bomb.pdf": BOMB, "/tall.pdf": TALL,
+const FILES = { "/doc.pdf": NORMAL, "/lines.pdf": linesPdf(40_000, 60), "/spin.pdf": SPIN, "/not.pdf": Buffer.from("this is not a pdf"), "/bomb.pdf": BOMB, "/tall.pdf": TALL,
   "/jpeg-page.pdf": jpegPdf(16_000), "/jpeg-glyph.pdf": jpegPdf(16_000, { glyph: true }), "/mask-glyph.pdf": jpegPdf(60_000, { glyph: true, mask: true }), "/small-glyph.pdf": jpegPdf(16, { glyph: true }) };
 globalThis.fetch = async (url) => {
   const body = FILES[new URL(String(url)).pathname];
@@ -280,6 +295,26 @@ offthread.__setPdfTextTimeoutForTest?.(DEADLINE_MS);
   ok(state?.running === 0 && state?.waiting === 0 && state?.callers === 0, `the worker slots and places are returned (${JSON.stringify(state)})`);
 }
 offthread.__setPdfTextTimeoutForTest?.(null);
+
+// ---- pdf-to-markdown: the markdown and its count are built in the worker ----
+{
+  const { DEMAND_TOOLS, textToMarkdown, markdownWords } = await import("../src/tools/demand-kit.js");
+  const tool = DEMAND_TOOLS.find((x) => x.slug === "pdf-to-markdown");
+  const plain = await pdfToText("https://example.com/doc.pdf");
+  const md = await tool.handler({ url: "https://example.com/doc.pdf" });
+  ok(md.markdown === textToMarkdown(plain.text) && md.wordCount === markdownWords(md.markdown) && md.title === "Quarterly Notes" && md.untrustedContent === true, "pdf-to-markdown answers the same markdown, counted the same way");
+  const meter = gapMeter();
+  const big = await tool.handler({ url: "https://example.com/lines.pdf" });
+  // One more timer turn, so a hold that ended just now is read by the meter.
+  await new Promise((r) => setTimeout(r, 20));
+  const gap = meter.stop();
+  const text = (await pdfToText("https://example.com/lines.pdf")).text;
+  const t0 = oursMs();
+  markdownWords(textToMarkdown(text));
+  const alone = oursMs() - t0;
+  ok(FILES["/lines.pdf"].length < 40_000 && big.wordCount > 1_000_000, `setup: a ${FILES["/lines.pdf"].length}-byte PDF gives ${big.wordCount} one-letter words`);
+  ok(gap.worst < alone * 0.5, `its markdown is built off this thread: the longest hold was ${gap.worst.toFixed(0)} ms, the pass alone ${alone.toFixed(0)} ms`);
+}
 
 // ---- long-lived workers: reused across calls, replaced after a deadline ------
 {

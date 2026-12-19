@@ -26,6 +26,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 
 /** "file map" -> how a full cap recovers. */
 export const SITES = {
+  "src/charge-readers.js read": "the rows one payment's readings have told apart: the set lives with that payment's reader, and a full one ends the question (answered as charged), so it is freed with the reader (scripts/test-seller-loss-guard.js)",
   "src/tool-failure-monitor.js sellerFaults": "at the cap a seller with no failure in the spread window, else the lowest-spread seller under the raise mark, gives up its slot; one buyer key holds at most MAX_SELLERS_PER_BUYER sellers (scripts/test-seller-fault-spread.js)",
   "src/x402-index.js submittedSeeds": "a submission slot frees a fixed number of days after its origin's last successful probe (fewer for a seller that settled payments or a quick tunnel), and the full answer says when",
   "src/verify-hint.js queue": "a batching queue: each entry leaves at its batch's flush within the batch window, and a full queue only reads a balance as unknown, so it is empty again within one window",

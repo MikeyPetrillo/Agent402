@@ -28,7 +28,8 @@ import { attribute, creditAnswers, withCredit, FEMA_NOTICE, USGS_CREDIT, CENSUS_
 import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
 import { withoutTags } from "../linear-text.js";
-import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
+import { markEndsAtCeiling, ceilingPassed, withoutRunCeiling, waitToCeiling } from "../run-ceiling.js";
+import { noteSourceRead } from "../read-time.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { markResaleCleared } from "../resale-terms.js";
 import { notChargedHere } from "../not-charged.js";
@@ -540,13 +541,70 @@ export function pickQuakes(features, { minMagnitude = null, limit = QUAKE_DEFAUL
     lat: f.geometry?.coordinates?.[1] ?? null,
     url: f.properties?.url ?? null,
   }));
-  return { count: quakes.length, total: matching.length, truncated: matching.length > quakes.length, quakes };
+  return { count: quakes.length, total: matching.length, ...partialFields(matching.length, quakes.length), quakes };
 }
 /** The input checks of earthquakes, run before payment and before any source is read. */
 // The USGS summary feeds come in fixed magnitude buckets. A numeric minimum
 // reads the smallest bucket that holds every quake at or above it, then
 // filters the rows to the number asked for.
 const QUAKE_BUCKETS = ["significant", "4.5", "2.5", "1.0", "all"];
+// The month feeds of the two smallest buckets pass getJson's 5 MiB default
+// (about 6 and 8 MB), so this feed has a bound of its own.
+export const QUAKE_FEED_MAX_BYTES = 16 * 1024 * 1024;
+// One read of a feed serves every call for it: calls made while it is being
+// read wait for that read, and its rows (only the fields an answer uses) are
+// kept for QUAKE_FEED_KEEP_MS. At most one entry per feed, 20 in all. The read
+// runs under no one caller's ceiling: each caller waits only to its own, and the
+// read is ended when the last of them has left, so none outlives its callers.
+// After a failed read the callers that joined it share one more.
+export const QUAKE_FEED_KEEP_MS = 60_000;
+const quakeFeeds = new Map(); // feed -> { at, rows } or { reading }
+/** Tests: forget every kept feed. */
+export function __clearQuakeFeedsForTest() { quakeFeeds.clear(); }
+function startQuakeRead(feed) {
+  const end = new AbortController();
+  const entry = { waiting: 0, end };
+  quakeFeeds.set(feed, entry);
+  entry.reading = withoutRunCeiling(async () => {
+    try {
+      const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`, { maxBytes: QUAKE_FEED_MAX_BYTES, signal: end.signal });
+      const rows = sourceField(data, "features", "list", "The USGS earthquake feed").map((f) => ({
+        properties: { mag: f?.properties?.mag, place: f?.properties?.place, time: f?.properties?.time, url: f?.properties?.url },
+        geometry: { coordinates: f?.geometry?.coordinates },
+      }));
+      const kept = { at: Date.now(), rows };
+      if (quakeFeeds.get(feed) === entry) quakeFeeds.set(feed, kept);
+      return kept;
+    } catch (e) {
+      if (quakeFeeds.get(feed) === entry) quakeFeeds.delete(feed);
+      throw e;
+    }
+  });
+  entry.reading.catch(() => {}); // every caller may have left at its ceiling
+  return entry;
+}
+async function waitForQuakeRead(feed, entry) {
+  entry.waiting++;
+  try { return await waitToCeiling(entry.reading); } finally {
+    if (--entry.waiting === 0 && quakeFeeds.get(feed) === entry) { quakeFeeds.delete(feed); entry.end.abort(); }
+  }
+}
+async function quakeFeed(feed) {
+  const now = Date.now();
+  for (const [k, e] of quakeFeeds) if (e.rows && now - e.at >= QUAKE_FEED_KEEP_MS) quakeFeeds.delete(k);
+  for (let again = false; ; again = true) {
+    const held = quakeFeeds.get(feed);
+    try {
+      const kept = held?.rows ? held : await waitForQuakeRead(feed, held || startQuakeRead(feed));
+      noteSourceRead(kept.at); // the answer's fetchedAt is when USGS was read
+      return kept.rows;
+    } catch (e) {
+      // The caller that started the read has had its try; one that joined it has one more.
+      if (held && !again && !e?.ceilingCut) continue;
+      throw Object.assign(new Error(e.message), e); // a copy: the error is shared
+    }
+  }
+}
 export const QUAKE_DEFAULT_LIMIT = 20;
 export const QUAKE_MAX_LIMIT = 100;
 const blankInput = (v) => v === undefined || v === null || v === "";
@@ -715,13 +773,12 @@ export const GOV_TOOLS = [
           limit: { type: "number", description: "Most quakes to return, 1-100 (default 20); the answer says when more matched" },
         },
       },
-      output: { example: { count: 6, total: 6, truncated: false, quakes: [{ mag: 5.2, place: "120 km SSE of Hihifo, Tonga", time: "2026-06-12T03:14:00.000Z", depthKm: 10, lon: -173.9, lat: -16.9, url: "https://earthquake.usgs.gov/…" }] } },
+      output: { example: { count: 1, total: 1, returned: 1, matched: 1, complete: true, truncated: false, quakes: [{ mag: 5.2, place: "120 km SSE of Hihifo, Tonga", time: "2026-06-12T03:14:00.000Z", depthKm: 10, lon: -173.9, lat: -16.9, url: "https://earthquake.usgs.gov/…" }] } },
     },
     validateInput: readEarthquakesInput,
     handler: async (i) => {
       const { mag, period, minMagnitude, limit } = readEarthquakesInput(i);
-      const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${mag}_${period}.geojson`);
-      const features = sourceField(data, "features", "list", "The USGS earthquake feed");
+      const features = await quakeFeed(`${mag}_${period}`);
       return { minMag: mag, ...(minMagnitude !== null ? { minMagnitude } : {}), period, ...pickQuakes(features, { minMagnitude, limit }), source: "earthquake.usgs.gov (public domain)" };
     },
   },

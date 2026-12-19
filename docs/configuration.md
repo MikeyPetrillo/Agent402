@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1373 variables in 133 groups.
+1374 variables in 133 groups.
 
 ## Contents
 
@@ -616,7 +616,7 @@ holds it.
 | `HANGUP_FORGIVE_FILE` | Hangup forgive file path. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_GLOBAL_USD` | Hangup forgive global, in USD. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_KEY_USD` | Hangup forgive key (a credential, set on the host), in USD. |  | `src/hangup-forgiveness.js` |
-| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 4 more |
+| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 5 more |
 | `HANGUP_FORGIVE_WINDOW_MS` | Hangup forgive window, in milliseconds. | `86400000` | `src/hangup-forgiveness.js` |
 | `HANGUP_INFLIGHT_WINDOW_MS` | Hangup inflight window, in milliseconds. | `900000` | `src/hangup-forgiveness.js` |
 
@@ -898,7 +898,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 20 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 21 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -1106,7 +1106,7 @@ holds it.
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 15 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 16 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE
@@ -1551,6 +1551,7 @@ holds it.
 | `SOR_SELF_FUNDING_CLEARED_FILE` | Router self funding cleared file path. | `/data/sor-self-funding-cleared.json` | `src/server.js` |
 | `SOR_SELLER_DELIVERY_FAIL_TTL_MS` | Router seller delivery fail lifetime, in milliseconds. |  | `src/x402-buyer.js` |
 | `SOR_SELLER_REFUSAL_TTL_MS` | Router seller refusal lifetime, in milliseconds. | `21600000` | `src/x402-buyer.js` |
+| `SOR_SELLER_UNDELIVERED_DAILY_USD` | Undelivered spend in 24 hours at which the router passes an outside seller over, in USD; a seller starts at 1, or at this figure when it is lower, and reaches it by delivering (default 5, off disables). |  | `src/seller-loss-guard.js` |
 | `SOR_SHARED_PAYTOS_FILE` | Router shared paytos file path. | `/data/sor-shared-paytos.json` | `src/server.js` |
 | `SOR_SPEND_CAP_ATOMIC` | Router spend cap atomic. |  | `src/router-spend-window.js` |
 | `SOR_SPEND_HARD_CAP_ATOMIC` | Router spend hard cap atomic. |  | `src/router-spend-window.js` |

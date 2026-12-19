@@ -31,6 +31,7 @@ export function buyerAddressGuardOn() { return buyerAddressGuard; }
 const unguardedDispatcher = () => fetchAgent({ connect: withDistrust() });
 // fresh: a new connection pool (the paid legs never reuse the bare leg's socket).
 const sellerDispatcher = (fresh) => (!buyerAddressGuard ? unguardedDispatcher() : fresh ? freshSsrfDispatcher() : ssrfDispatcher);
+import { avmChargeReader, evmChargeReader, svmChargeReader } from "./charge-readers.js";
 import { ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2, canonicalAvmNetwork } from "./avm-network.js";
 
 // What a seller sees in their logs when our router buys from them, from the
@@ -246,6 +247,8 @@ export async function getUpstreamBuyer() {
 }
 
 let avmBuyerPromise = null;
+// How long a payment we sign on Algorand can settle: 150 rounds, about 7 minutes.
+const AVM_VALID_ROUNDS = 150;
 /** True when the DEDICATED Algorand spending wallet is configured — the gate
  *  route-execute uses to advertise/refuse Algorand external routing. */
 export function avmBuyerConfigured() {
@@ -292,7 +295,7 @@ export async function getUpstreamBuyerAvm() {
     const algodConfig = relayUrl && relayToken
       ? { server: `${relayUrl}/algod`, token: { Authorization: `Bearer ${relayToken}` } }
       : { server: (process.env.ALGORAND_ALGOD_URL || "https://mainnet-api.algonode.cloud").trim(), token: "" };
-    const algorandClient = AlgorandClient.fromConfig({ algodConfig }).setDefaultValidityWindow(1000);
+    const algorandClient = AlgorandClient.fromConfig({ algodConfig }).setDefaultValidityWindow(AVM_VALID_ROUNDS);
     const client = disableVendorSpendControls(new x402Client());
     client.register("algorand:*", avmSchemeAcceptingLegacyNetwork(new ExactAvmScheme(toClientAvmSigner(Buffer.from(account.sk).toString("base64")), { algorandClient })));
     return { client, http: new x402HTTPClient(client), address: account.addr.toString() };
@@ -1137,7 +1140,7 @@ export function paymentRequiredErrorOf(res) {
   } catch { return null; }
 }
 
-export async function payX402(url, { maxAtomic, method = "GET", body, headers = {}, timeoutMs = PAY_X402_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, chain = "base", provenPayTo = null, evidenceWallets = null, sellerProof = null, notDebited = null, allowUnproven = false, refusalMaxWaitMs = refusalMaxWaitMsDefault(), memoizeDelivery = false, payer = null, slug = null, signBy = null, sellerKey = null, deadlineMs = null, minLegMs = PAY_X402_MIN_LEG_MS, now = Date.now, onSigned = recordSignedPurchase } = {}) {
+export async function payX402(url, { maxAtomic, method = "GET", body, headers = {}, timeoutMs = PAY_X402_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, chain = "base", provenPayTo = null, evidenceWallets = null, sellerProof = null, notDebited = null, allowUnproven = false, refusalMaxWaitMs = refusalMaxWaitMsDefault(), memoizeDelivery = false, payer = null, slug = null, signBy = null, sellerKey = null, deadlineMs = null, minLegMs = PAY_X402_MIN_LEG_MS, now = Date.now, onSigned = recordSignedPurchase, admit = null } = {}) {
   assertSigningAllowed("an external x402 payment");
   // A seller the router lists and never buys from is never paid, whoever
   // calls this and whatever its label said (src/router-listed-only.js).
@@ -1477,8 +1480,16 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
     }
     console.log(`[x402-buyer] paying UNPROVEN ${chain} seller ${String(payable.payTo).slice(0, 10)}… - quote ${quote} atomic is within the unproven ceiling ${ceiling}`);
   }
+  // The caller's last word on this exact payment (the amount quoted, the wallet
+  // it goes to), before anything is signed: a throw refuses it, nothing spent.
+  if (typeof admit === "function") await admit({ usd: Number(quotedAtomic) / 1e6, payTo: payable.payTo });
   const spendToken = await reserveSpend(quotedAtomic); // before signing (throws 429 only at the hard stop; past the alarm it serves)
   let committed = false;
+  // What a caller judging the seller reads off a failure: `chargeShown`, a
+  // settle receipt or an exact debit seen, and `laterCharge`, the same question
+  // asked again once the credential can no longer settle (src/seller-loss-guard.js).
+  let chargeShown = false, laterCharge = null;
+  const stampCharge = (e) => { e.chargeShown = chargeShown; Object.defineProperty(e, "laterCharge", { value: laterCharge, enumerable: false, configurable: true }); return e; };
   // Set once a line for this payment is in the outbound ledger; a post-commit
   // failure no other path recorded is recorded in the catch below.
   let outboundRecorded = false;
@@ -1648,6 +1659,14 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         return null;
       }
     };
+    // Whether this exact payment settled, asked after the request has ended.
+    laterCharge = chain === "solana"
+      ? svmChargeReader({ mark: payload?.mark, sentAtUnix })
+      : chain === "algorand"
+        ? avmChargeReader({ payload, validRounds: AVM_VALID_ROUNDS })
+        : evmCheckable
+          ? evmChargeReader({ chain, token: signable.asset, from: evmAuth.from || buyer.address, nonce: evmAuth.nonce, untilUnix: Number(evmAuth.validBefore) + REFUSAL_EXPIRY_SLACK_S, ...(notDebited ? { check: notDebited } : {}) })
+          : null;
     // A PAID REQUEST THAT GOT NO ANSWER MAY STILL HAVE BEEN PAID. Once the
     // request carrying our payment header has been handed to the connection,
     // a timeout or a reset says nothing about whether the seller received it:
@@ -1686,6 +1705,8 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         ? "Seller did not answer the paid request; the credential expired unused, so the seller was paid nothing"
         : "Seller did not answer the paid request; the payment may have settled", 502);
       e.paidUnanswered = true;
+      chargeShown = evmCheckable && verdict?.debited === true;
+      stampCharge(e);
       e.committed = committed;
       e.signedUsd = signedUsd;
       e.paidTo = payable.payTo;
@@ -1912,7 +1933,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
         noteSellerDeliveryFailure(memoSeller, chain, { status: paid.status, ms: Date.now() - sentAtMs, input: deliveryInput, payer, url, method });
         console.warn(`[x402-buyer] ${where} took the payment and answered HTTP ${paid.status} (${how}) - memoized as failing on ${chain}`);
       };
-      if (receiptSaysSettled(paid.headers)) strikeChargedFailure("its own settle receipt");
+      if (receiptSaysSettled(paid.headers)) { chargeShown = true; strikeChargedFailure("its own settle receipt"); }
       // A 402/401 on the PAID retry is the seller refusing the payment; a 4xx/5xx
       // is the seller failing after it. Their word alone is not proof we were
       // not charged (they control the status line), but on Solana the CHAIN is: if our wallet's USDC did not move
@@ -1946,6 +1967,8 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       let verdict = null;
       if (chainCheckable) { try { verdict = await readChainVerdict(where); } catch { verdict = null; } }
       if (!(verdict && verdict.debited === false && verdict.expired === true)) strikeInputFault();
+      // A Solana debit is our wallet's, which another purchase can make: not shown.
+      if (evmCheckable && verdict?.debited === true) chargeShown = true;
       if (chainCheckable) {
         if (evmCheckable && verdict && verdict.debited === true) strikeChargedFailure("the signed authorization was consumed on chain");
         if (verdict && verdict.debited === false && verdict.expired === true) {
@@ -1995,7 +2018,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
       // every other post-commit throw carries true, as before. (Stamping a
       // literal here let a mutation that never flipped the variable pass the
       // suite - the error said "not committed" while the hold stood.)
-      if (postCommitErr && typeof postCommitErr === "object") { postCommitErr.committed = committed; postCommitErr.signedUsd = signedUsd; postCommitErr.paidTo = payable.payTo; if (paymentId) postCommitErr.paymentId = paymentId; }
+      if (postCommitErr && typeof postCommitErr === "object") { postCommitErr.committed = committed; postCommitErr.signedUsd = signedUsd; postCommitErr.paidTo = payable.payTo; if (paymentId) postCommitErr.paymentId = paymentId; stampCharge(postCommitErr); }
       // Every signed payment gets one outbound line: a paid request that got
       // no answer, or a refusal, is recorded here unless a path above already
       // recorded it ("refused" once the chain proved the credential unused,

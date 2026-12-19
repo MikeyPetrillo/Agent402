@@ -76,6 +76,7 @@ const catalog = {
   rx: { slug: "route-execute-pro", route: "POST /api/route/execute-pro", handler: async (input) => {
     calls.push(["router", input]);
     if (routerMode === "committed") throw Object.assign(new Error("seller settled then failed"), { statusCode: 502, committed: true });
+    if (routerMode === "withheld") throw Object.assign(new Error('External seller "https://s1.example" failed: its answer held personal data about an individual, which the router does not hand on. The answer was not delivered; no other seller is tried for this request.'), { statusCode: 502, committed: true, signedUsd: 0.01, withheld: true });
     if (routerMode === "fail") throw Object.assign(new Error("no seller"), { statusCode: 502 });
     if (routerMode === "refused") throw Object.assign(new Error('External seller "https://s.example" failed: Seller refused the payment (HTTP 400); the credential expired unused, so the seller was paid nothing'), { statusCode: 400 });
     if (routerMode === "hang") return new Promise(() => {});
@@ -444,6 +445,44 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   routerMode = "ok";
   ok(calls.filter((c) => c[0] === "router").length === 1 && out.steps[0].status === "failed", "a committed external payment stops the step: no second paid seller");
   ok(ledger.sellerSpendUsd("s1.example", clock - 1) > 0, "...and what that seller may have been paid counts toward its daily ceiling");
+}
+
+// ---- an answer the router withheld is never part of the buyer's charge ----
+{
+  const planW = [{ step: 1, purpose: "x", tool: tool("e1", { firstParty: false, seller: "sw.example", endpoint: "https://sw.example/x" }), fallbacks: [], dependsOn: [] },
+    { step: 2, purpose: "y", tool: tool("a"), fallbacks: [], dependsOn: [] }];
+  const run = async (id, mode) => {
+    ledger.saveDecision({ decisionId: id, depth: "plan", priceUsd: 0.02, plan: planW, costViaUsd: 0.05, now: clock });
+    ledger.markDecisionSettled(id);
+    routerMode = mode;
+    try { return await exec({ decisionId: id }, mkReq("0xw")); } finally { routerMode = "ok"; }
+  };
+  const before = ledger.sellerSpendUsd("sw.example", clock - 1);
+  const w = await run("dw1", "withheld");
+  ok(w.status === "partial" && w.steps[0].status === "failed" && w.steps[1].status === "ok", "the other step is delivered");
+  ok(w.chargedUsd === 0.01 && w.spentUsd === 0.01 && w.charges.uncertainUsd === 0, `the buyer pays for the delivered step alone (${w.chargedUsd})`);
+  ok(/personal data/.test(JSON.stringify(w.steps[0].attempts)) && w.steps[0].attempts.at(-1).notChargedUsd > 0.0099, "the withheld step says why, and what was not charged");
+  ledger.saveDecision({ decisionId: "dwk", depth: "plan", priceUsd: 0.02, plan: planW, costViaUsd: 0.05, now: clock });
+  ledger.markDecisionSettled("dwk");
+  routerMode = "withheld";
+  const k1 = await exec({ decisionId: "dwk", runKey: "wk" }, mkReq("0xw"));
+  routerMode = "ok";
+  const k2 = await exec({ decisionId: "dwk", runKey: "wk" }, mkReq("0xw")).catch((e) => e);
+  ok(k2?.statusCode === 409 && k2.priorRun?.spentUsd === k1.spentUsd, `a repeated run key reports the same spend (${k1.spentUsd}, ${k2?.priorRun?.spentUsd})`);
+  ok(ledger.sellerSpendUsd("sw.example", clock - 1) - before > 0.0099, "what we paid the seller still counts toward its daily ceiling");
+  const c = await run("dw2", "committed");
+  ok(c.chargedUsd > 0.01 && c.charges.uncertainUsd > 0, `control: a payment whose outcome is unknown is charged as before (${c.chargedUsd})`);
+  // A run that ends with nothing but a withheld answer gives the credit back.
+  for (const [id, mode, back] of [["dw3", "withheld", 0.02], ["dw4", "committed", 0]]) {
+    const cr = ledger.mintCredit({ decisionId: id, amountUsd: 0.02, expiresAt: clock + 1e6, payer: "0xw", now: clock });
+    ledger.activateCredit(cr.hash);
+    ledger.saveDecision({ decisionId: id, depth: "plan", priceUsd: 0.02, plan: [planW[0]], costViaUsd: 0.05, now: clock });
+    ledger.markDecisionSettled(id);
+    routerMode = mode;
+    const e = await exec({ decisionId: id, creditToken: cr.token }, mkReq("0xw")).catch((x) => x);
+    routerMode = "ok";
+    ok(e?.statusCode === 502 && ledger.redeemCredit(cr.token, id, "again", clock) === back, `${mode}: the credit ${back ? "comes back" : "does not come back"} (${e?.statusCode})`);
+  }
 }
 
 // ---- a low spending wallet pauses outside steps before anything is paid ----

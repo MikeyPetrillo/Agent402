@@ -22,7 +22,7 @@ import { assertSigningAllowed } from "./signing-halt.js";
 import { OUR_SOLANA_WALLETS } from "./revenue-live.js";
 import { noteFundingReading } from "./funding-runway.js";
 
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const SOLANA_CAIP2 = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 // Devnet's genesis hash is a DIFFERENT CAIP-2 suffix - an accept labeled
 // solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1... must never match mainnet.
@@ -71,7 +71,7 @@ export async function getUpstreamBuyerSvm() {
 }
 
 /** One JSON-RPC call against the Solana mainnet RPC. Injectable for tests. */
-async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6000 } = {}) {
+export async function rpcCall(method, params, { fetchImpl = fetch, timeoutMs = 6000 } = {}) {
   const res = await fetchImpl(RPC_URL(), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -405,6 +405,10 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
   // buyer needs it after a refusal: the credential can settle until this
   // blockhash expires, and only then is "no debit" final (confirmSvmNotDebited).
   Object.defineProperty(out, "recentBlockhash", { value: recentBlockhash, enumerable: false });
+  // What finds this payment later (src/charge-readers.js): our own signature on
+  // it, the account it is paid from, and its memo when the memo is our nonce.
+  const ourSignature = signed.signatures?.[signer.address];
+  Object.defineProperty(out, "mark", { value: { account: String(sourceATA), signature: ourSignature ? kit.getBase58Decoder().decode(ourSignature) : null, memoBytes: memoData.byteLength, nonce: sellerMemo ? null : new TextDecoder().decode(memoData) }, enumerable: false });
   // The last block height that blockhash can land at, known only when the
   // blockhash came from our own RPC read above. A seller's blockhash carries
   // the seller's word for it, which is never read: null here, and the refusal

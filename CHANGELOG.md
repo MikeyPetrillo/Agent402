@@ -7,6 +7,36 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.7 - 2026-12-19
+
+### 2026-12-19 (Claude connector page: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
+MCP:
+- The Claude connector's page shows the same price as the connector for a tool charged by use.
+
+### 2026-12-19 (Page reads, PDF headings and connector search)
+Tools:
+- Page reads leave out a heading whose wrapper the page hides (hidden, aria-hidden, or an inline display:none or visibility:hidden), as they did before v2.29.6.
+- PDF to markdown keeps numbered steps such as "1. Enter your name" as text, keeps titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
+- Recent earthquakes reads a month of quakes below magnitude 2.5, which the size limit refused, and its answer carries the shared partial-list fields.
+- The weather anomaly, forecast stability and seasonal outlook answers name their precipitation unit.
+
+MCP:
+- The Claude connector's tools.search matches the end of a longer word in a tool's name (quakes) and plain words for a forecast (rain, snow).
+
+Reliability:
+- A browser job that runs out of time after its worker woke names a retry time.
+
+Router:
+- Route-and-execute recognizes more ways a phone number is written when it checks a seller's answer for lists of people's contact details.
+- Route-and-execute also recognizes lists of people's names, jobs and contact details set apart only by spaces.
+- When no other seller is eligible, route-and-execute tells a buyer that a matching seller is paused for them because an answer from it was withheld for appearing to hold personal data.
+- A decide/execute run no longer charges for a step whose answer was withheld.
+- Route-and-execute passes over an outside seller for up to 24 hours once the payments counted against it for calls that delivered nothing reach a limit, which rises as it delivers.
+- Route-and-execute checks a call for the body fields an outside seller's published request contract requires before it pays that seller.
+
+Privacy:
+- The terms and the privacy policy describe answers withheld for appearing to hold personal data: when the buyer is not charged or is repaid, the pause of up to 30 days on that seller, and the record kept for it.
+
 ## v2.29.6 - 2026-12-18
 
 ### 2026-12-18 (Claude connector: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
@@ -20,12 +50,12 @@ MCP:
 - browser.render says that a page read without the browser (rendered: false) costs the same.
 
 Tools:
-- Air quality reads in the place's local time and names its timezone; every weather answer, and the weather risk brief, names its precipitation unit.
+- Air quality reads in the place's local time and names its timezone; current, hourly, daily and historical weather, and the weather risk brief, name their precipitation unit.
 - US weather alerts add the event's end time beside the alert message's expiry.
 - Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.
 - SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.
 - Treasury yield history can return one maturity, such as 10Y.
-- PDF to markdown no longer turns numbered sentences or page markers into headings.
+- PDF to markdown no longer turns page markers, or a number followed by a lower-case word ("1040 on line 1"), into headings.
 - Page reads keep section headings and drop edit links, reference lists and navigation boxes, so word counts reflect the article.
 - Upcoming holidays name December 26 in Canada Boxing Day.
 

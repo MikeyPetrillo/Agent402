@@ -1194,6 +1194,7 @@
     "SOLVADOR_CELO_PRIMARY": "Tries the second fallback facilitator first on Celo.",
     "SOLVADOR_FACILITATOR_URL": "URL of a second fallback facilitator (unset, a built-in URL).",
     "SOLVADOR_KEY": "Key for the second fallback facilitator (a credential, set on the host).",
+    "SOR_SELLER_UNDELIVERED_DAILY_USD": "Undelivered spend in 24 hours at which the router passes an outside seller over, in USD; a seller starts at 1, or at this figure when it is lower, and reaches it by delivering (default 5, off disables).",
     "SOR_AVM_BUDGET_MS": "Router avm budget, in milliseconds.",
     "SOR_BASE_UNPROVEN_DAILY_USD": "Router base unproven daily, in USD.",
     "SOR_BASE_UNPROVEN_MAX_USD": "Router base unproven maximum, in USD.",

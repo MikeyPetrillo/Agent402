@@ -439,6 +439,20 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   g.__reset();
 }
 
+// A withheld answer is never charged, so a settled run does not clear what was
+// paid for it: the payer's ceiling stops a run of them.
+{
+  __reset();
+  const W = "0xwithheld";
+  const h = noteSpend(W, 0.5); h.withheld = true;
+  resolveSpend(h, true);
+  ok(payerExposureUsd(W) === 0.5, `withheld spend stays as exposure after a settled 200 (${payerExposureUsd(W)})`);
+  let n = 0;
+  for (; n < 50; n++) { if (!maySpend(W, 1).ok) break; const x = noteSpend(W, 1); x.withheld = true; resolveSpend(x, true); }
+  ok(n > 0 && n < 50, `a run of withheld answers reaches the payer's ceiling (${n} of $1)`);
+  __reset();
+}
+
 // route-execute keys a non-EVM x402 buyer on the signer of its payload and
 // words the global refusal as a pause for everyone.
 {

@@ -308,6 +308,41 @@ for (const [label, setup] of [
   ok(e && e.committed === true && e.signedUsd === 0.002 && proofCalls === 0 && /it may have been charged/.test(e.message), `an unreadable head before the send keeps the refusal committed without a verdict (got ${e?.committed}, ${proofCalls} verdicts)`);
 }
 {
+  // A failure says whether a receipt showed a charge, and carries the reading
+  // to ask once the credential is over.
+  for (const [status, receipt] of [[400, false], [500, true], [302, false]]) {
+    mode = { status, receipt };
+    const e = await buy(`/shown${status}${receipt}`, { refusalProof: async () => null });
+    ok(e?.committed === true && e.chargeShown === receipt && typeof e.laterCharge === "function" && e.laterCharge.notBefore === validBeforeS * 1000 + 5_000, `HTTP ${status}, receipt ${receipt} -> charge shown ${receipt}, asked again after its end (got ${e?.chargeShown})`);
+  }
+  // That reading: this transfer's memo, to this recipient, and no answer early.
+  const { tempoPaymentCharged } = await import("../src/tempo-buyer.js");
+  const res402 = new Response(null, { status: 402, headers: { "www-authenticate": Challenge.serialize(Challenge.from({ id: "later", realm: "seller.test", method: "tempo", intent: "charge", request: { amount: "2000", currency: TEMPO_USDC, recipient: RECIPIENT } })) } });
+  const cred = await mint(res402);
+  const read = (o) => tempoPaymentCharged(cred, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain(o) });
+  let asked;
+  ok(await read({ logs: (f) => { asked = f; return [{ transactionHash: lastTxHash }]; } }) === true && await read() === false && await read({ head: () => validBeforeS - 1 }) === null, "a transfer found, none, and a chain short of the end are told apart");
+  ok(await read({ logs: () => [{ transactionHash: "0x" + "22".repeat(32) }] }) === null, "the same transfer under another hash is no answer");
+  {
+    const Cr = Credential.deserialize(cred), env = TxEnvelopeTempo.deserialize(Cr.payload.signature);
+    const unsigned = { ...env, feePayerSignature: null }; delete unsigned.signature;
+    const sig = Secp256k1.sign({ payload: TxEnvelopeTempo.getSignPayload(unsigned), privateKey: PK });
+    const sponsored = Credential.serialize({ challenge: Cr.challenge, payload: { type: "transaction", signature: TxEnvelopeTempo.serialize(unsigned, { format: "feePayer", sender: SIGNER, signature: { type: "secp256k1", signature: sig } }) } });
+    const ask = (logs) => tempoPaymentCharged(sponsored, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain({ logs: () => logs }) });
+    const one = await ask([{ transactionHash: "0x1" }]), none = await ask([]), both = await ask([{}, {}]);
+    ok(one === true && none === null && both === true, `a sponsored payment is read by its own transfer (${one}, ${none}, ${both})`);
+    const word = (n) => ({ data: "0x" + n.toString(16).padStart(64, "0") });
+    const less = await ask([word(10)]), same = await ask([word(10), word(2000)]);
+    ok(less === null && same === true, `...and by its own amount (${less}, ${same})`);
+  }
+  ok(await read({ receipt: () => ({ status: "0x1" }) }) === null && await read({ receipt: () => ({ status: "0x0" }) }) === false && await read({ reorg: true }) === null, "empty logs beside our own receipt, or under a changed head, are no answer; a reverted payment is none");
+  ok(asked.topics[0] !== TRANSFER_TOPIC && asked.topics[1].endsWith(SIGNER.slice(2).toLowerCase()) && asked.topics[2].endsWith(RECIPIENT.slice(2).toLowerCase()) && asked.topics[3] === "0x" + "00".repeat(32), "asked for our own transfer to this recipient, by its memo");
+  // The caller's last word before signing (the payX402 rule).
+  let minted = 0, quoted = null;
+  const held = await buy("/admit", { createCredential: async (r) => { minted++; return mint(r); }, admit: async (q) => { quoted = q; throw Object.assign(new Error("held"), { statusCode: 409 }); } });
+  ok(held?.statusCode === 409 && minted === 0 && held.committed === undefined && quoted.usd === 0.002 && quoted.payTo.toLowerCase() === RECIPIENT.toLowerCase(), "admit is asked with the price and the wallet, and its refusal signs nothing");
+}
+{
   // signBy: an EVM buyer routed to a Tempo seller whose own authorization
   // can no longer settle signs nothing.
   let minted = 0;
