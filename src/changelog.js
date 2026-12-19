@@ -105,6 +105,17 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-19",
+    title: "Batch calls",
+    shownWhen: batchJobsEnabled,
+    items: [
+      "Tools: On a server that sets `BATCH_JOBS=on`, the sample request `/api/pricing` gives for the batch tool (`fromInput`) names a tool that runs in a batch.",
+      "Reliability: On a server that sets `BATCH_JOBS=on`, a batch of several inputs is refused before any input runs, uncharged, when its payment has too little time left to run and settle them.",
+      "Reliability: On a server that sets `BATCH_JOBS=on`, a batch that runs out of time says so and asks for fewer inputs.",
+      "Reliability: On a server that sets `BATCH_JOBS=on`, a batch starts no further input once its answers pass the size one batch answer holds.",
+    ],
+  },
+  {
+    date: "2026-12-19",
     title: "Claude connector page: by-use prices",
     shownWhen: () => mediaMeterEnabled() && meterEnabled(),
     items: [

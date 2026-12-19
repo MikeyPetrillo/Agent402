@@ -43,7 +43,7 @@ import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { ExactAvmScheme } from "@x402/avm/exact/server";
 import { ALGORAND_MAINNET_CAIP2 } from "./avm-network.js";
 import { convertToTokenAmount, numberToDecimalString } from "@x402/core/utils";
-import { confirmStellarPayment, settlePayerOf, settleTxOf, settleWithStellarFallback, stellarAddressCredentialsOf, stellarSignedPaymentOf } from "./stellar-confirm.js";
+import { confirmStellarPayment, settlePayerOf, settleTxOf, settleWithStellarFallback, stellarSignedPaymentOf } from "./stellar-confirm.js";
 import { clarifySvmSettleFailure } from "./svm-clarify.js";
 import {
   bazaarResourceServerExtension,
@@ -72,7 +72,6 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { cheaperRetryEnabled, cheaperRetryRouteRefusal, cheaperRetryQuote, cheaperRetrySettleDecision, CHEAPER_RETRY_MISMATCH } from "./cheaper-retry.js";
 import { upstreamKeyOffered, upstreamKeyQuoteOf } from "./upstream-key.js";
 import { registerLateSettleHook, settleMayStillLand } from "./late-settlements.js";
-import { base64BytesOf } from "./base64-bytes.js";
 import { RAW_SETTLE_RECEIPT } from "./settle-fault.js";
 import { chargeCancelledForClientGone, registerSettleSentHook, settleSentWhileConnected, CLIENT_GONE_TEXT } from "./hangup-settlement.js";
 import { markCoveredRunSettled } from "./inflight-cover.js";
@@ -5885,40 +5884,10 @@ export async function paymentExpiryOf(ctx) {
     return lv != null ? { lastValidRound: String(lv) } : null;
   }
   if (network.startsWith("stellar:")) {
-    const ledger = await stellarAuthExpiryLedgerOf(payload);
+    const ledger = (await (await import("./stellar-validity.js")).stellarAuthExpiryLedgersOf(payload))?.latest;
     return ledger ? { expirationLedger: String(ledger) } : null;
   }
   return null;
-}
-
-/** The latest signatureExpirationLedger among the address-credential
- *  authorization entries of a Stellar payment's signed envelope, or null. */
-async function stellarAuthExpiryLedgerOf(payload) {
-  try {
-    const xdr = payload?.payload?.transaction;
-    if (typeof xdr !== "string" || !xdr || xdr.length > 40_000) return null;
-    const sdk = await import("@stellar/stellar-sdk");
-    // This server's one reader of an encoded transaction (base64BytesOf), as
-    // the replay key reads it, so every spelling of one envelope reads one
-    // expiry (stellar-sdk 17's own reader refuses a character outside the alphabet).
-    const bytes = base64BytesOf(xdr);
-    if (!bytes) return null;
-    const env = sdk.xdr.TransactionEnvelope.fromXdr(bytes);
-    const kind = env.type;
-    const inner = kind === "envelopeTypeTxFeeBump" ? env.feeBump.tx.innerTx : null;
-    const tx = kind === "envelopeTypeTx" ? env.v1.tx : inner?.type === "envelopeTypeTx" ? inner.v1.tx : null;
-    let max = 0;
-    for (const op of tx ? tx.operations : []) {
-      if (op.body.type !== "invokeHostFunction") continue;
-      for (const entry of op.body.invokeHostFunctionOp.auth) {
-        const a = stellarAddressCredentialsOf(entry);
-        if (!a) continue;
-        const n = Number(a.signatureExpirationLedger);
-        if (Number.isSafeInteger(n) && n > max) max = n;
-      }
-    }
-    return max > 0 ? max : null;
-  } catch { return null; }
 }
 
 /**

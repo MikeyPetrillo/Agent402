@@ -162,8 +162,9 @@ ok(isStrictBase64Text("QUJD") && isStrictBase64Text("QQ==") && isStrictBase64Tex
   const canon = ph.slice(ph.indexOf("export function canonicalizePaymentHeaders"));
   ok(/transactionEncodingFault\(payload\)/.test(canon) && /if \(!payload \|\| fault\)/.test(canon), "intake refuses on transactionEncodingFault before any header is passed on");
   const pay = read("src/payments.js");
-  const fn = pay.slice(pay.indexOf("async function stellarAuthExpiryLedgerOf"), pay.indexOf("async function stellarAuthExpiryLedgerOf") + 1500);
-  ok(fn.includes("base64BytesOf(xdr)") && !own.test(fn), "payments.js stellarAuthExpiryLedgerOf reads through base64BytesOf");
+  const life = readFileSync(new URL("../src/stellar-validity.js", import.meta.url), "utf8");
+  const fn = life.slice(life.indexOf("async function stellarAuthExpiryLedgersOf"), life.indexOf("async function stellarAuthExpiryLedgersOf") + 1500);
+  ok(fn.includes("base64BytesOf(xdr)") && !own.test(fn), "stellar-validity.js stellarAuthExpiryLedgersOf reads through base64BytesOf");
   const dock = read("Dockerfile.facilitator"), pkg = JSON.parse(read("facilitator/package.json"));
   ok(/COPY [^\n]*facilitator\/base64-bytes\.js/.test(dock) && pkg.files.includes("base64-bytes.js"), "the facilitator image and package carry base64-bytes.js");
 }

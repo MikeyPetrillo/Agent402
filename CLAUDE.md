@@ -851,6 +851,8 @@ operator; unset, nothing is read and /privacy says nothing of it (on, /privacy p
 `EVM_VALIDITY_FLOOR` (`src/evm-validity.js`; unset = `enforce`, a FREE_MODE server `log`) refuses, 422 before the run
 and uncharged, an EVM authorization signed too short for a route's measured run; `log` only logs it, `off` skips it.
 The floor never exceeds a stock client's window less a minute, so a standard client passes on every route.
+A batch call of several inputs is held to a short floor of its own, read from an EVM authorization or a Stellar entry
+(`src/stellar-validity.js`); a caller's deadline or a short-lived rail's window shortens its run and refuses nothing.
 `LLM_STREAM_MAX_MS` (`src/tools/llm-gateway-kit.js`; default 180000, a value can only lower it) is a streamed model answer's
 overall limit; a stream it cuts ends with a `stream_time_limit` frame and is charged only for what it delivered
 (`src/stream-cap-cut.js`: the delivered usage is the usage frame's cost, else the prompt plus the delivered answer text at the

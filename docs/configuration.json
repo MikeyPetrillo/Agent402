@@ -491,7 +491,7 @@
     "EVM_CHAIN_BOARDS_FILE": "File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json).",
     "EVM_LOGS_ALCHEMY_FIRST": "EVM logs alchemy first.",
     "EVM_RPC_8453": "EVM RPC endpoint 8453.",
-    "EVM_VALIDITY_FLOOR": "EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default.",
+    "EVM_VALIDITY_FLOOR": "EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default. On a server that takes payment, a batch call of several inputs has a short floor of its own, read from a Stellar payment too.",
     "EXTERNAL_MAX_UNSETTLED_GLOBAL_USD": "External maximum unsettled global, in USD.",
     "EXTERNAL_MAX_UNSETTLED_USD": "External maximum unsettled, in USD.",
     "EXTERNAL_SPEND_EXEMPT": "External spend exempt.",

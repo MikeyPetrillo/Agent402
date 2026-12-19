@@ -255,6 +255,141 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
   kit.configureBatch({ catalog });
 }
 
+// ---- 3b. the payment outlives the batch, and answers past the bound are not held ----
+{
+  let runs = 0, live = 0, peak = 0;
+  const quick = { slug: "quick-tool", price: "$0.001", handler: async () => { runs++; return { n: runs }; } };
+  const slow = { slug: "slow-tool", price: "$0.001", handler: async () => { runs++; await new Promise((r) => setTimeout(r, 120)); return { n: 1 }; } };
+  const big = { slug: "big-tool", price: "$0.001", handler: async () => { runs++; live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live--; return { blob: "x".repeat(6000) }; } };
+  kit.configureBatch({ catalog: { quick, slow, big } });
+  const run = kit.makeBatchHandler({ enabled: () => true });
+  const inputs = (n) => Array.from({ length: n }, () => ({}));
+  const paidBy = (seconds) => ({ get(name) { return this.headers[String(name).toLowerCase()]; }, header(name) { return this.get(name); }, headers: { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "eip155:8453", maxTimeoutSeconds: 300 }, payload: { authorization: { from: "0x1", validBefore: String(Math.floor(Date.now() / 1000) + seconds) } } })).toString("base64") } });
+  const { presentRunWindow } = await import("../src/evm-validity.js");
+  const { paymentRefusalMarkOf } = await import("../src/refusal-mark.js");
+  const { spentBeforeAnswer } = await import("../src/composite-spend-guard.js");
+  const prior = { mode: process.env.EVM_VALIDITY_FLOOR, free: process.env.FREE_MODE };
+  delete process.env.EVM_VALIDITY_FLOOR; delete process.env.FREE_MODE;
+  const { presentPaymentEnd } = await import("../src/evm-validity.js");
+  const quiet = console.warn; console.warn = () => {};
+  for (const n of [2, 3, 20]) {
+    runs = 0;
+    const r = paidBy(20), e = await rejects(run({ slug: "quick-tool", inputs: inputs(n) }, r));
+    ok(e?.statusCode === 422 && e.error === "payment_expires_before_run" && runs === 0 && !spentBeforeAnswer(r) && !!paymentRefusalMarkOf(r), `${n} inputs on a payment with 20 s left are refused before any runs (${e?.statusCode}, ${runs} ran)`);
+    ok((await run({ slug: "quick-tool", inputs: inputs(n) }, paidBy(28))).complete === true, `control: ${n} inputs on an authorization signed for 30 s run`);
+  }
+  ok((await run({ slug: "quick-tool", inputs: inputs(1) }, paidBy(14))).complete === true, "control: one input on a 14 s payment runs, as the tool's own route does");
+  ok((await run({ slug: "quick-tool", inputs: inputs(20) }, paidBy(300))).complete === true && (await run({ slug: "quick-tool", inputs: inputs(20) }, {})).complete === true, "control: a stock client's 300 s, and a request with no expiry, run twenty inputs");
+  for (const mode of ["off", "log"]) {
+    process.env.EVM_VALIDITY_FLOOR = mode;
+    ok((await run({ slug: "quick-tool", inputs: inputs(20) }, paidBy(20))).complete === true, `control: with the floor ${mode} a short payment is not refused`);
+  }
+  delete process.env.EVM_VALIDITY_FLOOR;
+  process.env.FREE_MODE = "true";
+  ok((await run({ slug: "slow-tool", inputs: inputs(6) }, paidBy(-5)).catch((e) => e)).complete === true, "control: a free server, which settles nothing, reads no expiry");
+  delete process.env.FREE_MODE;
+  // A fresh payment of every rail runs twenty quick inputs, whatever window
+  // its rail or its caller presents: the window shortens the run, never refuses it.
+  const { markFinalBeforeHandler } = await import("../src/settle-first.js");
+  const windowed = (ms, r = { headers: {} }, how = {}) => { presentRunWindow(r, Date.now() + ms, how); return r; };
+  for (const [name, r] of [
+    ["the connector's 25 s wait on a 300 s payment", windowed(25_000, paidBy(300), { caller: true })],
+    ["the connector's wait on credits", windowed(23_000, { headers: {} }, { caller: true })],
+    ["Algorand's default 28 s", windowed(22_000)],
+    ["a Tempo pull's 25 s", windowed(20_000)],
+    ["a sponsored Tempo pull", windowed(9_000)],
+    ["a Solana payment near its end", (() => { const x = windowed(9_000); presentPaymentEnd(x, Date.now() + 5_000); return x; })()],
+  ]) ok((await run({ slug: "quick-tool", inputs: inputs(20) }, r).catch((e) => e)).complete === true, `control: ${name} runs twenty inputs`);
+  const taken = paidBy(5); markFinalBeforeHandler(null, taken);
+  ok((await run({ slug: "quick-tool", inputs: inputs(20) }, taken)).complete === true, "control: a payment already taken has no expiry to keep");
+  // Stellar: the earliest ledger its signed entries name, against the ledger now.
+  {
+    const sdk = await import("@stellar/stellar-sdk");
+    const V = await import("../src/stellar-validity.js");
+    const me = sdk.Keypair.random().publicKey(), usdc = new sdk.Asset("USDC", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN").contractId(sdk.Networks.PUBLIC);
+    const stellarPaid = (ledgers) => {
+      const args = [new sdk.Address(me).toScVal(), new sdk.Address(me).toScVal(), sdk.nativeToScVal(1000n, { type: "i128" })];
+      const call = new sdk.xdr.InvokeContractArgs({ contractAddress: new sdk.Address(usdc).toScAddress(), functionName: "transfer", args });
+      const auth = ledgers.map((l, i) => new sdk.xdr.SorobanAuthorizationEntry({
+        credentials: sdk.xdr.SorobanCredentials.sorobanCredentialsAddress(new sdk.xdr.SorobanAddressCredentials({ address: new sdk.Address(me).toScAddress(), nonce: sdk.xdr.Int64.fromString(String(i + 1)), signatureExpirationLedger: l, signature: sdk.xdr.ScVal.scvBytes(Buffer.alloc(64, 7)) })),
+        rootInvocation: new sdk.xdr.SorobanAuthorizedInvocation({ function: sdk.xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(call), subInvocations: [] }),
+      }));
+      const b = new sdk.TransactionBuilder(new sdk.Account(me, "1"), { fee: "100", networkPassphrase: sdk.Networks.PUBLIC });
+      const transaction = b.addOperation(sdk.Operation.invokeContractFunction({ contract: usdc, function: "transfer", args, auth })).setTimeout(300).build().toXDR();
+      const r = paidBy(0);
+      r.headers["payment-signature"] = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "stellar:pubnet" }, payload: { transaction } })).toString("base64");
+      return r;
+    };
+    V._resetLedgerAnchor();
+    let reads = 0;
+    const ledgerNow = () => V.currentLedgerEstimate({ read: async () => { reads++; return { ok: true, json: { _embedded: { records: [{ sequence: 5000 }] } } }; } });
+    const st = kit.makeBatchHandler({ enabled: () => true, stellarExpiresAt: (p) => V.stellarPaymentExpiresAt(p, { ledgerNow }) });
+    runs = 0;
+    const soon = await rejects(st({ slug: "quick-tool", inputs: inputs(20) }, stellarPaid([5004])));
+    const mixed = await rejects(st({ slug: "quick-tool", inputs: inputs(20) }, stellarPaid([5060, 5004])));
+    ok(soon?.statusCode === 422 && mixed?.statusCode === 422 && runs === 0, `a Stellar payment about to expire, by its earliest entry, is refused before any input runs (${soon?.statusCode}, ${mixed?.statusCode}, ${runs} ran)`);
+    ok((await st({ slug: "quick-tool", inputs: inputs(20) }, stellarPaid([5060]))).complete === true && reads === 1, `control: a fresh one (60 ledgers) runs, on one clock read (${reads})`);
+    V._resetLedgerAnchor();
+    let downReads = 0;
+    const blind = kit.makeBatchHandler({ enabled: () => true, stellarExpiresAt: (p) => V.stellarPaymentExpiresAt(p, { ledgerNow: () => V.currentLedgerEstimate({ read: async () => { downReads++; throw new Error("down"); } }) }) });
+    const two = [await blind({ slug: "quick-tool", inputs: inputs(20) }, stellarPaid([5060])), await blind({ slug: "quick-tool", inputs: inputs(20) }, stellarPaid([5060]))];
+    ok(two.every((x) => x.complete === true) && downReads === 1, `control: a fresh payment is served while the clock cannot be read, and the read is not repeated at once (${downReads})`);
+    // A reading too old to trust is dropped; between reads the clock moves on.
+    V._resetLedgerAnchor();
+    await ledgerNow();
+    const realNow = Date.now, t0 = realNow();
+    try {
+      Date.now = () => t0 + 50_000;
+      const on = await ledgerNow();
+      ok(on >= 5009 && on <= 5010, `fifty seconds after a reading the ledger is estimated ten later (${on})`);
+      Date.now = () => realNow() + 11 * 60_000;
+      ok((await V.currentLedgerEstimate({ read: async () => ({ ok: false }) })) === null, "a ledger reading eleven minutes old is not used");
+    } finally { Date.now = realNow; }
+    V._resetLedgerAnchor();
+  }
+  console.warn = quiet;
+  // One input has no floor, so its run is where the window's end is seen alone; twenty slow ones stop at the batch's ceiling.
+  runs = 0;
+  const timed = kit.makeBatchHandler({ enabled: () => true, ceilingMs: 200 });
+  const late = await rejects(timed({ slug: "slow-tool", inputs: inputs(20) }, {}));
+  ok(late?.statusCode === 422 && late.error === "batch_out_of_time" && late.hint === "batch-out-of-time" && runs <= 6 && /Send fewer inputs/.test(late.message), `past its time a batch starts no further input (${late?.statusCode}, ${runs} of 20 ran)`);
+  // Inputs the clock cut off while they ran are the batch's own time, not the source's failure.
+  kit.configureBatch({ catalog: { slow: { ...slow, handler: async () => { await new Promise((r) => setTimeout(r, 260)); throw Object.assign(new Error("cut"), { statusCode: 504 }); } } } });
+  const cut = await rejects(timed({ slug: "slow-tool", inputs: inputs(1) }, {}));
+  ok(cut?.statusCode === 422 && cut.error === "batch_out_of_time" && /Call slow-tool directly/.test(cut.message), `an input cut off by the batch's clock says so (${cut?.statusCode})`);
+  kit.configureBatch({ catalog: { slow: { ...slow, handler: async () => { throw Object.assign(new Error("down"), { statusCode: 504 }); } } } });
+  ok((await rejects(timed({ slug: "slow-tool", inputs: inputs(1) }, {})))?.statusCode === 504, "control: a source that fails inside the time is the source's failure");
+  let capped = null;
+  const { runCeilingLeftMs } = await import("../src/run-ceiling.js").then((m) => ({ runCeilingLeftMs: m.ceilingLeftMs }));
+  kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { capped = runCeilingLeftMs(); return {}; } }, big } });
+  await run({ slug: "quick-tool", inputs: inputs(1) }, paidBy(20));
+  ok(capped > 5_000 && capped <= 10_000, `a run ends by the moment its payment can last settle (${Math.round(capped)} ms left of 20 s)`);
+  await run({ slug: "quick-tool", inputs: inputs(1) }, windowed(20_000, paidBy(300), { caller: true }));
+  ok(capped > 5_000 && capped <= 16_000, `a caller's deadline shortens the run of a long-lived payment (${Math.round(capped)} ms)`);
+  await run({ slug: "quick-tool", inputs: inputs(1) }, paidBy(300));
+  ok(capped > 40_000 && capped <= 45_000, `a long-lived payment leaves the batch its own ceiling (${Math.round(capped)} ms of 300 s)`);
+  await run({ slug: "quick-tool", inputs: inputs(1) }, {});
+  ok(capped > 40_000 && capped <= 45_000, `control: with no expiry it has the batch's ceiling (${Math.round(capped)} ms)`);
+  const viaStellar = kit.makeBatchHandler({ enabled: () => true, stellarExpiresAt: async () => Date.now() + 30_000 });
+  const stellarReq = paidBy(0);
+  stellarReq.headers["payment-signature"] = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "stellar:pubnet" }, payload: { transaction: "AAAA" } })).toString("base64");
+  await viaStellar({ slug: "quick-tool", inputs: inputs(2) }, stellarReq);
+  ok(capped > 10_000 && capped <= 20_000, `a Stellar payment's expiry shortens the run as an EVM one does (${Math.round(capped)} ms of 30 s)`);
+  // The answer bound: three of 6,000 bytes pass 14,000; no later input starts.
+  runs = 0;
+  const bounded = kit.makeBatchHandler({ enabled: () => true, maxAnswerBytes: 14_000 });
+  const fat = await rejects(bounded({ slug: "big-tool", inputs: inputs(20) }, {}));
+  ok(fat?.statusCode === 422 && fat.error === "batch_answer_too_large" && fat.hint === "batch-answer-too-large" && runs <= 2 * kit.BATCH_CONCURRENCY, `answers past the bound stop the batch (${fat?.statusCode}, ${runs} of 20 ran)`);
+  // The count is the answer's own size: one byte less than it is refused, its size is served.
+  const whole = await run({ slug: "big-tool", inputs: inputs(5) }, {});
+  const size = Buffer.byteLength(JSON.stringify(whole), "utf8");
+  ok((await kit.makeBatchHandler({ enabled: () => true, maxAnswerBytes: size })({ slug: "big-tool", inputs: inputs(5) }, {})).complete === true
+    && (await rejects(kit.makeBatchHandler({ enabled: () => true, maxAnswerBytes: size - 1 })({ slug: "big-tool", inputs: inputs(5) }, {})))?.error === "batch_answer_too_large", `the bound is the size of the answer sent, to the byte (${size})`);
+  if (prior.mode !== undefined) process.env.EVM_VALIDITY_FLOOR = prior.mode;
+  if (prior.free !== undefined) process.env.FREE_MODE = prior.free;
+  kit.configureBatch({ catalog });
+}
+
 // ---- 4. booted ----
 const BASE_NET = "eip155:8453";
 const facilitator = createServer((rq, rs) => {
@@ -296,6 +431,10 @@ try {
   ok(three.status === 402 && amountOf(three) === 0.009, `on: the 402 asks the tool's price times the inputs before anything runs (${amountOf(three)})`);
   const one = await post(srv.url, "/api/batch", { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }] });
   ok(amountOf(one) === 0.003, `control: one input is quoted the tool's own price (${amountOf(one)})`);
+  const keepAlive = kit.BATCH_TOOLS_ALL[0].fromInput;
+  ok(kit.BATCH_TOOLS_ALL[0].price === "$0.001" && amountOf(await post(srv.url, "/api/batch", keepAlive)) === 0.001, "the keep-alive's input is quoted at the list price, which is all that pass pays");
+  const twoOf = { ...keepAlive, inputs: [...keepAlive.inputs, ...keepAlive.inputs] };
+  ok(amountOf(await post(srv.url, "/api/batch", twoOf)) === 0.002, "the keep-alive's input names a tool the batch reads (two of it are quoted twice the price, where an unreadable body quotes the list price)");
   const pricingOn = await (await fetch(`${srv.url}/api/pricing`)).json();
   const row = JSON.stringify(pricingOn).includes("/api/batch");
   ok(row, "on: /api/pricing lists it");

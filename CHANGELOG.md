@@ -7,6 +7,17 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.8 - 2026-12-19
+
+### 2026-12-19 (Batch calls)
+Tools:
+- On a server that sets `BATCH_JOBS=on`, the sample request `/api/pricing` gives for the batch tool (`fromInput`) names a tool that runs in a batch.
+
+Reliability:
+- On a server that sets `BATCH_JOBS=on`, a batch of several inputs is refused before any input runs, uncharged, when its payment has too little time left to run and settle them.
+- On a server that sets `BATCH_JOBS=on`, a batch that runs out of time says so and asks for fewer inputs.
+- On a server that sets `BATCH_JOBS=on`, a batch starts no further input once its answers pass the size one batch answer holds.
+
 ## v2.29.7 - 2026-12-19
 
 ### 2026-12-19 (Claude connector page: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)

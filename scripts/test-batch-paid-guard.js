@@ -14,6 +14,8 @@
 //   3. An own-origin-only tool (onramp-link) through the batch from another
 //      site: refused, nothing minted.
 //   4. testnet-fund (a faucet drip) through the batch: refused, nothing sent.
+//   5. A payment too short-lived for the batch to settle: refused before any
+//      input runs. Control: the same batch on 300 s runs and settles.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { createServer } from "node:http";
 import { createHash, generateKeyPairSync } from "node:crypto";
@@ -83,9 +85,9 @@ try {
     await r.text();
     return { status: r.status, accept: (req402?.accepts || []).find((a) => a.network === "eip155:8453" && a.scheme === "exact") || null };
   };
-  const credential = (accept, nonce, from) => Buffer.from(JSON.stringify({
+  const credential = (accept, nonce, from, validBefore = "9999999999") => Buffer.from(JSON.stringify({
     x402Version: 2, resource: accept.resource, accepted: accept,
-    payload: { signature: `0x${"11".repeat(65)}`, authorization: { from, to: accept.payTo, value: accept.amount, validAfter: "0", validBefore: "9999999999", nonce } },
+    payload: { signature: `0x${"11".repeat(65)}`, authorization: { from, to: accept.payTo, value: accept.amount, validAfter: "0", validBefore, nonce } },
   })).toString("base64");
   const pay = (cred, body, headers = {}) => fetch(`${B}/api/batch`, { method: "POST", headers: { "content-type": "application/json", "payment-signature": cred, ...headers }, body });
   const ATTACKER = "0x00000000000000000000000000000000000000a1";
@@ -133,6 +135,19 @@ try {
     const r = await pay(credential(q2.accept, freshNonce(), BUYER), other);
     ok(r.status === 200, `control: another wallet's batch is served while the first is refused (${r.status})`);
     await r.text();
+  }
+  // 5. A payment that expires before a batch of several inputs could settle.
+  {
+    const soon = () => String(Math.floor(Date.now() / 1000) + 20);
+    const body = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20).map((x) => ({ sql: x.sql.replace("LIMIT 1", "LIMIT 2") })) });
+    const q = await offer(body);
+    const sql0 = counts.sql, s0 = counts.settled;
+    const statuses = [];
+    for (let i = 0; i < 5; i++) { const r = await pay(credential(q.accept, freshNonce(), `0x${"0".repeat(38)}c${i}`, soon()), body); const j = await r.json().catch(() => ({})); statuses.push(/Nothing was charged\./.test(j.error || "") && /sign a payment valid for 60 s or more/.test(j.error) && j.hint === "payment-expires-before-run" ? r.status : `${r.status} ${String(j.error || "").slice(0, 200)}`); }
+    ok(statuses.every((s) => s === 422) && counts.sql === sql0 && counts.settled === s0, `refused before any input runs, whatever the wallet (${statuses.join(",")}; ${counts.sql - sql0} queries, ${counts.settled - s0} settled)`);
+    const r = await pay(credential(q.accept, freshNonce(), BUYER, String(Math.floor(Date.now() / 1000) + 300)), body);
+    await r.text();
+    ok(r.status === 200 && counts.sql - sql0 === 20 && counts.settled - s0 === 1, `control: the same batch on a stock client's 300 s runs and settles (${r.status}, ${counts.sql - sql0} queries)`);
   }
   // 3. An own-origin-only tool through the batch, from another site.
   {
