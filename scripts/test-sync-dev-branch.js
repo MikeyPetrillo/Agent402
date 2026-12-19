@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync, readFileSync, mkdirSync, copyFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reviewsComment } from "./lib/reviews-block-fixture.js";
 
 const SCRIPT = fileURLToPath(new URL("./sync-dev-branch.sh", import.meta.url));
 const DEV = "dev";
@@ -226,17 +227,18 @@ echo x >> "$STUB_DIR/sleeps"
     for (const d of [bin, stubs, join(cwd, "scripts")]) mkdirSync(d, { recursive: true });
     copyFileSync(fileURLToPath(new URL("./merge-on-green.sh", import.meta.url)), join(cwd, "scripts", "merge-on-green.sh"));
     mkdirSync(join(cwd, "scripts", "lib"));
-    for (const lib of ["snare-verdict.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
+    for (const lib of ["snare-verdict.js", "required-reviews.js", "outside-review-summary.js"]) copyFileSync(fileURLToPath(new URL(`./lib/${lib}`, import.meta.url)), join(cwd, "scripts", "lib", lib));
     writeFileSync(join(cwd, "package.json"), '{"type":"module"}\n');
     writeFileSync(join(cwd, "scripts", "sync-dev-branch.sh"), "echo dev-sync-stub\n");
     for (const [n, body] of [["gh", GH], ["git", GIT(REAL_GIT)], ["curl", CURL], ["sleep", SLEEP]]) { writeFileSync(join(bin, n), body); chmodSync(join(bin, n), 0o755); }
-    // Every PR comments list also carries a clean Snare block for the head SHA
-    // from a member (scripts/test-snare-verdict.js covers that gate), unless the
-    // case asks for the --no-snare path.
+    // Every PR comments list also carries the other five reviews and a clean
+    // Snare block for the head SHA from a member (scripts/test-snare-verdict.js
+    // covers both gates); the Snare block is left out on the --no-snare path.
     const withSnare = { ...files };
-    if (!args.includes("--no-snare")) {
+    {
+      const clean = args.includes("--no-snare") ? [reviewsComment(SHA)] : [SNARE_CLEAN, reviewsComment(SHA)];
       if (!Object.keys(withSnare).some((n) => /^issue-comments(\.\d+)?\.json$/.test(n))) withSnare["issue-comments.json"] = [];
-      for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [SNARE_CLEAN, ...withSnare[n]];
+      for (const n of Object.keys(withSnare)) if (/^issue-comments(\.\d+)?\.json$/.test(n)) withSnare[n] = [...clean, ...withSnare[n]];
     }
     for (const [n, v] of Object.entries(withSnare)) writeFileSync(join(stubs, n), typeof v === "string" ? v : JSON.stringify(v));
     let out, code = 0;

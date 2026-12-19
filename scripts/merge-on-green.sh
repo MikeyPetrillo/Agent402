@@ -21,8 +21,9 @@
 #   scripts/merge-on-green.sh <pr-number> [branch] [--no-snare] [--outside-review]
 #
 # After CI is green it requires a clean Snare block posted for the head SHA
-# (see "Snare" below; --no-snare is the owner's explicit override), and it
-# refuses while any review of the head SHA, by anyone, requests changes (see
+# (see "Snare" below; --no-snare is the owner's explicit override) and the
+# other five reviews recorded for it (see "Required reviews" below; no flag
+# skips them), and it refuses while any review of the head SHA, by anyone, requests changes (see
 # "Reviews" below; no flag skips it). It waits for an outside review only on
 # request: --outside-review (see "Outside review" below).
 #
@@ -39,7 +40,7 @@ usage() { echo "usage: scripts/merge-on-green.sh <pr-number> [branch] [--no-snar
 # runs from that checkout's root.
 SCRIPT_SRC="${BASH_SOURCE[0]:-$0}"
 SCRIPT_DIR=$(cd "$(dirname -- "$SCRIPT_SRC")" 2>/dev/null && pwd -P) || SCRIPT_DIR=""
-if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/merge-on-green.sh" ] || [ ! -f "$SCRIPT_DIR/lib/snare-verdict.js" ]; then
+if [ -z "$SCRIPT_DIR" ] || [ ! -f "$SCRIPT_DIR/merge-on-green.sh" ] || [ ! -f "$SCRIPT_DIR/lib/snare-verdict.js" ] || [ ! -f "$SCRIPT_DIR/lib/required-reviews.js" ]; then
   echo "merge-on-green: cannot find scripts/lib beside this script (run as '$SCRIPT_SRC'), so its helpers would be missing or another tree's - not merging."
   echo "Run it from a checkout of the PR's head: git checkout --detach <head sha> && bash scripts/merge-on-green.sh <pr>"
   exit 2
@@ -262,15 +263,19 @@ gh pr ready "$PR" >/dev/null 2>&1 || true
 # block is read and judged twice: here, and again right before the merge (after
 # the outside review's wait, when one was asked for), so a newer block for the
 # same SHA posted in between that no longer passes refuses the merge.
-snare_gate() {
-  local raw list out
+# One read of the PR's comments serves the Snare gate and the required reviews.
+read_comments() {
+  local raw
   raw=$(gh api "repos/{owner}/{repo}/issues/$PR/comments?per_page=100" --paginate 2>/dev/null) || raw=""
-  list=$(printf '%s' "$raw" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || list=""
-  if [ -z "$list" ]; then
-    echo "SNARE: the PR's comments could not be read, so Snare's verdict on $SHA cannot be checked - not merging"
+  PR_COMMENTS=$(printf '%s' "$raw" | jq -s -c -e 'if length > 0 and all(.[]; type == "array") then [.[][]] else error("not a list") end' 2>/dev/null) || PR_COMMENTS=""
+  if [ -z "$PR_COMMENTS" ]; then
+    echo "the PR's comments could not be read, so the review verdicts on $SHA cannot be checked - not merging"
     exit 1
   fi
-  if ! out=$(printf '%s' "$list" | node "$SCRIPT_DIR/lib/snare-verdict.js" "$SHA"); then
+}
+snare_gate() {
+  local out
+  if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/snare-verdict.js" "$SHA"); then
     echo "${out:-SNARE: the verdict could not be read} - not merging."
     echo "Run Snare on $SHA, fix what it proves, and post its counts block (never the findings) as a PR comment;"
     echo "or merge without it on purpose: scripts/merge-on-green.sh $PR --no-snare"
@@ -278,6 +283,22 @@ snare_gate() {
   fi
   echo "$out"
 }
+# REQUIRED REVIEWS. The batch gate's other five reviews (Devil, money and
+# security, copy rules, performance and operations, merge integrity) must each
+# be recorded for THIS SHA, reading SHIP with nothing to fix, in one block of
+# verdicts and counts (scripts/lib/required-reviews.js). A release once merged
+# with four of them never run, because nothing here asked. Read twice like
+# Snare's block; no flag skips it, --no-snare included.
+required_reviews_gate() {
+  local out
+  if ! out=$(printf '%s' "$PR_COMMENTS" | node "$SCRIPT_DIR/lib/required-reviews.js" "$SHA"); then
+    echo "${out:-REQUIRED REVIEWS: the verdicts could not be read} - not merging."
+    echo "Run each review named above on $SHA, fix what it finds, and post the reviews block (verdicts and counts, never the findings) as a PR comment."
+    exit 1
+  fi
+  echo "$out"
+}
+read_comments
 if [ "$NO_SNARE" = "1" ]; then
   echo "################################################################"
   echo "## --no-snare: the OWNER chose to merge PR #$PR WITHOUT a"
@@ -286,6 +307,7 @@ if [ "$NO_SNARE" = "1" ]; then
 else
   snare_gate
 fi
+required_reviews_gate
 
 # REVIEWS. A review of THIS head SHA in state CHANGES_REQUESTED, by anyone (a
 # person or an app), refuses the merge; a later COMMENTED or APPROVED review of
@@ -476,10 +498,13 @@ esac
 
 # Snare's block and the reviews are read and judged again: a block or a review
 # of this SHA posted since the first read decides now (see SNARE and REVIEWS).
+read_comments
 if [ "$NO_SNARE" != "1" ]; then
   echo "re-reading Snare's block for $SHA before merging"
   snare_gate
 fi
+echo "re-reading the required reviews of $SHA before merging"
+required_reviews_gate
 echo "re-reading the reviews of $SHA before merging"
 review_gate
 

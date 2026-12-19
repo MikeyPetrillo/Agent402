@@ -126,8 +126,9 @@ The order:
    the fix. A red lane is reproduced with its one lane locally and traced to its cause, never
    labeled flaky. Then re-check the mutation of every fix in the batch once on the merged tree
    and report each as CAUGHT or MISSED; close every MISSED with a test.
-4. Final pass on the final head: `snare-reviewer` and /devil again; a reviewer re-checks a fix
-   only in its own area. Push the final head; its push-event run is the full suite.
+4. Final pass on the final head: `snare-reviewer` and /devil again; each of the four reviewers
+   reads the changes since the head it last reviewed, in its own area, and gives its verdict on the
+   final head (the merge needs all six on that exact SHA, step 6). Push the final head; its push-event run is the full suite.
 
 Result: every reviewer verdict is SHIP; Snare reads 0 for the final head; a /devil report
 names the final head with no blocker; the push-event run on the final head is green; the image
@@ -144,12 +145,29 @@ Merge only with `scripts/merge-on-green.sh <pr>`: it refuses unless the newest b
 exact SHA it merges, posted by the owner, a member or a collaborator, parses exactly and reads 0
 for every count and "To fix before merging: 0" (`scripts/lib/snare-verdict.js`);
 `--no-snare` is the owner's explicit override.
+Post the other five verdicts the same way, as a second block in a PR comment, only after each
+review has reported SHIP on that exact SHA with nothing left to fix. Never write a line for a review
+that did not run:
+
+```
+REVIEWS-SUMMARY-BEGIN
+Head: <full sha>
+Devil: SHIP | To fix before merging: 0
+Money and security: SHIP | To fix before merging: 0
+Copy rules: SHIP | To fix before merging: 0
+Performance and operations: SHIP | To fix before merging: 0
+Merge integrity: SHIP | To fix before merging: 0
+REVIEWS-SUMMARY-END
+```
+
+The helper refuses when the newest block for that SHA lacks a review, lists one twice, or holds any
+other verdict or count (`scripts/lib/required-reviews.js`), and names the review. No flag skips it.
 With `--outside-review` (on request only), it also refuses while the outside reviewer's pinned
 summary of that SHA lists any item under "To fix before merging", of any severity
 (`scripts/lib/outside-review-summary.js`), so fix each one first.
 
 Result: the PR has no open code-scanning alert from the batch, carries a clean Snare counts
-block for its head, and is merged by the helper, pinned to the tested SHA, every required check
+block and a complete reviews block for its head, and is merged by the helper, pinned to the tested SHA, every required check
 green.
 
 ## 7. Production verification
