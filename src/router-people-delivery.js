@@ -432,20 +432,20 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
   .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
 // A label is all the text before the figures ("Tel 612", "Cell: 612"), so a
 // phrase that starts with one ("Mobile revenue: 383") is none.
-const PHONE_WORD = "(?:tel|telephone|telefon|telefono|phone|mobile|mobil|m[oó]vil|mob|cell|ph|fax|contact|whatsapp)";
+const PHONE_WORD = "(?:t[eé]l|t[eé]l[eé]phone|tel[eé]fon[oe]?|phone|mobile|mobil|m[oó]vil|mob|cell|ph|fax|contact|whatsapp)";
 const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
 const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
-const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})[.:]?$`, "i");
+const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})(?: ?#? ?\\d{0,2})?[.:]?$`, "i");
 const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
 // What stands between a label and its figures ("Tel. no.: 612", "Phone (work): 612").
-const LABEL_NO_RE = new RegExp(`^(?:no|nr|number|${PHONE_SORT}|${PHONE_WORD})[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
+const LABEL_NO_RE = new RegExp(`^(?:no|nr|number|uk|us|usa|eu|${PHONE_SORT}|${PHONE_WORD})[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
-const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "mobile", "mobiles", "cellphone", "whatsapp"]);
+const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "telefone", "mobile", "mobiles", "cellphone", "whatsapp"]);
 const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "e", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
 function phoneKey(k) {
   if (k.length > 40) return false;
-  const words = keyWords(normKey(k)).map((w) => w.toLowerCase().replace(/\d+$/, ""));
+  const words = keyWords(normKey(k).normalize("NFD").replace(/[\u0300-\u036f]/g, "")).map((w) => w.toLowerCase().replace(/\d+$/, ""));
   if (!words.every((w) => PHONE_KEY_WORDS.has(w) || PHONE_KEY_OTHERS.has(w))) return false;
   return words.some((w) => PHONE_KEY_WORDS.has(w)) || ((words.includes("contact") || words.includes("cell")) && words.some((w) => /^num/.test(w)));
 }
@@ -538,16 +538,28 @@ function localNamesPerson(local, words) {
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
 // A key naming who wrote or holds a thing: a "title" beside it is the thing's.
-// A change's title ("Update driver") or a headline ("CEO resigns"), not a job.
-const CHANGE_RE = /^(?:(?:[Aa]dd|[Bb]ump|[Cc]reate|[Dd]elete|[Dd]rop|[Ff]ix|[Ii]mprove|[Mm]ake|[Mm]eet|[Mm]erge|[Mm]ove|[Rr]efactor|[Rr]emove|[Rr]ename|[Rr]eplace|[Rr]evert|[Uu]pdate|[Uu]pgrade|[Uu]se)(?:e?[sd])? |(?:[Cc]hange|[Nn]ew|[Ss]upport|[Tt]est)s? [a-z])/;
-const NEWS_RE = / (?:resigns?|quits?|leaves|steps|joins|says|named?s?|appoint(?:s|ed)|promotes|hired|hires|fired|dies|retires|wins|wanted|needed|interview|search|fix(?:es|ed)?|updates?|changes|crash(?:es)?|bugs?|is|was|to|on|will)(?: |$)/i;
-const shortJob = (x) => {
-  const w = x.split(" ", 8), jobWord = (y) => JOB_VALUE_RE.test(y);
-  if (w.length > 7 || CHANGE_RE.test(x) || NEWS_RE.test(x)) return false;
-  // "Vice President of Sales", "Head of Growth": a rank, then its field.
-  const of = w.findIndex((y, i) => i > 0 && /^(?:of|for|and|&)$/i.test(y));
-  if (of > 0 && of <= 3 && (jobWord(w[of - 1]) || /^head$/i.test(w[of - 1]))) return true;
-  return w.length <= 4 && (jobWord(w[0]) || jobWord(w[w.length - 1]));
+// Whether the value of a bare "title" key is a job, by its structure. A job
+// title holds a job word and no article, pronoun or preposition but "of",
+// "for" and "and" ("Letter from the Editor"); it does not open with a verb
+// ("Update driver") or change case midway as a sentence does ("President of
+// France visits Berlin"); and in lowercase it ends in its job word or its
+// field ("Support engineer", not "CEO resigns").
+const SMALL_WORD_RE = /(?:^| )(?:an?|the|my|your|our|their|his|her|its|every|from|with|as|by|in|at|on|to|is|was|are|will|how|why|what|who|when|best|top)(?: |$)/i;
+const VERB_FIRST_RE = /^(?:add|bump|create|delete|drop|fix|improve|make|meet|merge|move|refactor|remove|rename|replace|revert|support|test|update|upgrade|use)(?:e?s|d|ed)? (?=[a-z])/i;
+const NEWS_VERB_RE = / (?:names?|appoints?|hires?|fires|promotes|elects|seeks|sues|says|joins|named|hired|appointed) /;
+const FIELD_RE = /^(?:sales|marketing|engineering|product|operations|finance|people|growth|legal|design|technology|strategy|hr|it|search)$/i;
+const JOINING_RE = /^(?:of|for|and|&)$/i;
+const jobTitle = (x) => {
+  const w = x.split(" ", 8);
+  if (w.length > 7 || !JOB_VALUE_RE.test(x) || SMALL_WORD_RE.test(x) || NEWS_VERB_RE.test(x)) return false;
+  const job = (y) => y !== undefined && JOB_VALUE_RE.test(y), last = w[w.length - 1];
+  const small = (y) => /^[a-z]/.test(y) && !JOINING_RE.test(y), big = (y) => /^[A-Z]/.test(y) && !/^[IV]+$/.test(y);
+  // "Support engineer" is a job, "support new driver" a change.
+  if (VERB_FIRST_RE.test(x) && small(w[1]) && !(/^(?:support|test) /i.test(x) && /^(?:engineer|analyst|manager|specialist|lead|technician|representative)$/i.test(w[1]))) return false;
+  if (!w.some(small)) return true;
+  for (let i = 2; i < w.length; i++) if ((big(w[i - 1]) && small(w[i])) || (small(w[i - 1]) && big(w[i]))) return false;
+  const of = w.findIndex((y) => JOINING_RE.test(y));
+  return job(last) || FIELD_RE.test(last) || (of > 0 && (job(w[of - 1]) || /^head$/i.test(w[of - 1])));
 };
 const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
 const BYLINE_RE = /author|from|^by$|byline|committer|contributor|creator|maintainer|editor|writer|user|owner|assignee|reporter|poster/i;
@@ -602,7 +614,7 @@ function cellsOf(s, budget) {
     if (!cut && c === 32 && i + 2 < s.length && s.charCodeAt(i + 2) === 32) { const d = s.charCodeAt(i + 1); if (d === 45 || d === 8211 || d === 8212 || d === 47) cut = 3; }
     // A sentence's end (". " after a lowercase letter, so an initial such as
     // "Q. Doe" stays whole) and a colon before a space part cells too.
-    if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
+    if (!cut && c === 46 && i + 1 < s.length && s.charCodeAt(i + 1) === 32 && i > 0 && s.charCodeAt(i - 1) >= 97 && s.charCodeAt(i - 1) <= 122 && !(i - start === 2 && /^[sj]r$/i.test(s.slice(start, i)))) { end(i); out.push(SENTENCE); start = i + 2; i += 1; continue; }
     if (!cut && c === 58 && i + 1 < s.length && s.charCodeAt(i + 1) === 32) cut = 2;
     if (cut) { end(i); start = i + cut; i += cut - 1; }
   }
@@ -666,7 +678,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // The newest names: a record may name more than one person, and an address
   // carries the name of the one it belongs to.
   const names = [];
-  const setName = (n) => { name = n; n.by = byline; n.plain = !byline && keyOf != null && PLAIN_NAME_KEY_RE.test(keyOf); names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
+  const setName = (n) => { name = n; n.by = byline; n.plain = keyOf != null && PLAIN_NAME_KEY_RE.test(keyOf); names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
   // A match is weak (withheld, never a reason to bar) when its pieces all came
   // from one piece of running text, or from several with the name in a sentence
@@ -675,9 +687,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // field that is no job field (a commit's message beside its author). A short pair ("Jane Doe,
   // CEO"; a source id below zero) is a field, so a name in one beside a contact
   // elsewhere is strong.
+  // A title is not its author's: the name sits under a byline's own key, or in
+  // a byline's record with the title outside it.
+  const holds = (n, j) => n.by !== 1 && (!n.by || n.group === j.group);
   const prose = (n, ...xs) => {
     const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
-    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (n.by || !titled(j))) return true;
+    if (j && c.mailbox && c.kind === "email" && n.src && n.src === c.src && (!holds(n, j) || !titled(j))) return true;
     return !!n.src && xs.every((x) => x.src) && (n.src > 0 || xs.every((x) => x.src === n.src));
   };
   // A strong match ends the read. A weak one is kept and the read goes on
@@ -695,7 +710,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // The group of a record whose address field was a mailbox in its own name
   // (`box` until that name is read),
   // and the key of the value being read.
-  let boxed = -1, box = null, keyOf = null, byline = false;
+  let boxed = -1, box = null, keyOf = null, byline = 0;
   // Read once per key (one value may hold a job in every cell).
   let titledKey = null, titledIs = false;
   const titled = (j) => {
@@ -718,7 +733,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     // first. Only a job under a job key counts (a commit's message does not).
     if (of?.src && contact.mailbox) {
       const field = names.findLast((n) => !n.src && mine(n));
-      if (field && near(job) && titled(job) && field.plain) return hit("person_role_row", false);
+      if (field && near(job) && titled(job) && field.plain && holds(field, job)) return hit("person_role_row", false);
       if (field) boxed = field.plain ? field.group : -1;
       else box = { group, local: contact.local };
     }
@@ -752,7 +767,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, short: shortJob(core), sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, short: jobTitle(core), sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
@@ -821,8 +836,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   };
   if (body == null || typeof body !== "object") { if (typeof body === "string") scalar(body, false); return out; }
   // [key, value, the key is a business's, the group of the container, the key
-  // is a phone's, the value sits under a byline's key]
-  const stack = [[null, body, false, 0, false, false]];
+  // is a phone's, 1 under a byline's own key, 2 inside such a key's record]
+  const stack = [[null, body, false, 0, false, 0]];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
@@ -859,7 +874,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], businessKey(k), own, phoneKey(k), by || (BYLINE_RE.test(k) && !/^(?:users|owners)$/i.test(k))]);
+      stack.push([k, v[k], businessKey(k), own, phoneKey(k), BYLINE_RE.test(k) ? 1 : by && 2]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
