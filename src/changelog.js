@@ -121,7 +121,7 @@ const ENTRIES = [
       "Tools: The weather anomaly, forecast stability and seasonal outlook answers name their precipitation unit.",
       "MCP: The Claude connector's tools.search matches the end of a longer word in a tool's name (quakes) and plain words for a forecast (rain, snow).",
       "Reliability: A browser job that runs out of time after its worker woke names a retry time.",
-      "Router: Route-and-execute recognizes lists of people's contact details in more text layouts when it checks a seller's answer; plain-text directories of professionals such as attorneys are delivered as before.",
+      "Router: Route-and-execute recognizes lists of people's contact details in more layouts when it checks a seller's answer.",
     ],
   },
   {

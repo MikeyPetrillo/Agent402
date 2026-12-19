@@ -57,8 +57,6 @@
 //                    array of values, a record keyed by the person's name,
 //                    sibling nodes, first and last columns; see
 //                    personStructure below);
-//                    A list whose lines only spaces divide ("Jane Doe CEO
-//                    415-555-0130") is one too, weak (see spacedRows);
 //   person_contact   a person's name beside an address that carries that
 //                    name (jdoe@, jane.doe@), with or without a job;
 //   person_role_record  (weak) one record holding a person-shaped name (two to four
@@ -393,15 +391,19 @@ const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.le
 const isLocalC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 95 || c === 37 || c === 43 || c === 45;
 const isDomainC = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46;
 const isPhoneC = (c) => (c >= 48 && c <= 57) || c === 32 || c === 40 || c === 41 || c === 46 || c === 45 || c === 47 || c === 43;
+// A hyphen, dash or space a phone number is also typeset with. An en dash joins
+// years too ("2009\u20132017"), so a run holding one is a phone from 9 digits.
+const isTypesetC = (c) => (c >= 0x2010 && c <= 0x2013) || c === 0x2212 || c === 0xa0 || c === 0x202f;
 function contactIn(s) {
-  let digits = 0, runLen = 0;
+  let digits = 0, runLen = 0, typeset = false;
   let found = null;
   for (let i = 0; i <= s.length; i++) {
     const c = i < s.length ? s.charCodeAt(i) : -1;
     if (c >= 0 && isPhoneC(c)) { if (c !== 32) runLen++; if (c >= 48 && c <= 57) digits++; }
+    else if (isTypesetC(c)) { runLen++; typeset = true; }
     else {
-      if (digits >= 7 && digits <= 15 && runLen <= 40) return { kind: "phone" };
-      digits = 0; runLen = 0;
+      if (digits >= (typeset ? 9 : 7) && digits <= 15 && runLen <= 40) return { kind: "phone" };
+      digits = 0; runLen = 0; typeset = false;
     }
     if (c === 64 && !found) {
       let a = i - 1;
@@ -508,120 +510,6 @@ function cellsOf(s, budget) {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// A lead list whose lines divide their parts by spaces alone ("Jane Doe CEO
-// 415-555-0130", "CEO Jane Doe <jdoe@acme.example>") reads as one cell, so
-// the atoms below never see its name. Each line is read here as the text
-// between its contacts: a row is a piece that is nothing but a name with a
-// job before or after it (or a name, with the job past the contact), beside a
-// contact. A business is listed in the same shape ("Blue Ridge Realtor
-// 828-555-0100"), so a row counts only with evidence that the name is a
-// person's: an officer's title next to it, a common given name first, or an
-// address that is the person's own. One row with an officer's title is a lead
-// record; of any other, two rows naming different people. Both are weak.
-// A profession that advertises to the public under its holder's own name
-// (PUBLIC_PRACTICE: "Jane Doe Attorney 415-555-0130") is a directory listing,
-// what a buyer asking for a local attorney paid for, and is not counted here.
-const ROW_PIECE_MAX = 100;
-const ROW_LINE_MAX = 64 * 1024;
-const OFFICER = /^(?:(?:co-?)?founder|ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|[es]?vp|avp|(?:(?:senior|executive) )?vice president|president|managing (?:director|partner)|head of|chief [a-z]+(?: [a-z]+)? officer|chair(?:man|woman|person))(?:$|[^a-z])/i;
-const PUBLIC_PRACTICE = /(?:^|[^a-z])(?:attorney|lawyer|solicitor|notary|realtor|(?:real estate|insurance|travel|letting|estate) (?:agent|broker)|mortgage broker|dentist|doctor|physician|surgeon|pharmacist|therapist|psychologist|veterinarian|nurse|accountant|bookkeeper|electrician|plumber|contractor|mechanic|carpenter|photographer|tutor)(?:$|[^a-z])/i;
-// A rank beside the profession places its holder inside a company.
-const COMPANY_RANK = /(?:^|[^a-z])(?:senior|junior|sr|jr|staff|lead|head|chief|manager|director|supervisor|coordinator|corporate)(?:$|[^a-z])/i;
-// A first word that opens an instruction, a desk or a place, never a person.
-const NOT_A_GIVEN_NAME = /^(?:call|contact|email|mail|phone|text|ask|reach|visit|customer|client|member|service|press|public|media|general|main|toll|free|your|our|the|an|for|to|or|and|please|new|north|south|east|west|san|santa|los|las|el|la|fort|port|mount|lake|saint|st|our|small|business|former|deputy|assistant|acting|interim)$/i;
-// Common given names, none of them also a common place or business word.
-const GIVEN = new Set(("aaron abdul abigail adam adrian ahmed aisha alan albert alejandro alex alexander alexandra ali alice alicia alison allison amanda amir amit amy ana andrea andreas andrew andy angela anita anjali ann anna anne anthony antonio arjun arthur ashley barbara ben benjamin beth betty bill bob brandon brenda brian bruce carl carla carlos carol caroline catherine charles chen chloe chris christina christine christopher claire cynthia dan daniel daniela danielle dave david deborah debra deepak dennis diana diane diego dmitri donald donna doug douglas ed edward elena elizabeth emily emma eric erik erin ethan eva evan fatima felix fernando francisco frank gabriel gary george gerald giovanni giulia greg gregory hannah hans harry heather helen henry hiroshi howard ian ibrahim igor isabel isabella ivan jack jacob jaime jake james jamie jan jane janet jason javier jean jeff jeffrey jennifer jenny jeremy jerry jessica jim joan joe joel johan johannes john jonathan jorge jose joseph joshua juan judith judy julia julian julie justin karen karl katherine kathleen katie kavita keith kelly ken kenneth kevin kim klaus kumar kyle lars laura lauren leah lee leila leo leonardo liam linda lisa liz lucas lucia luis luke marco margaret maria marie mark markus martin mary mateo matt matthew megan mehmet mei melissa michael michelle miguel mike mohamed mohammed monica muhammad nancy natalie natasha nathan neha nicholas nick nicole nikhil noah olga oliver olivia omar oscar pablo pamela patricia patrick paul pedro peter philip pierre priya rachel rahul raj rajesh ralph ramesh raymond rebecca ricardo richard rick rob robert roberto roger ronald rosa ruth ryan sam samantha samuel sandra sanjay sara sarah sergei sergio sharon sofia sophia sophie stefan stephanie stephen steve steven sunil susan suresh sven svetlana tanya teresa theresa thomas tim timothy tina todd tom tony tyler vanessa vikram vincent vladimir walter wei wendy will william yuki yusuf zoe").split(" "));
-const ROW_LABEL = /(^|[^a-z])(?:name|title|role|position|job|phone|tel|telephone|mobile|cell|e-?mail) ?[:=]/gi;
-const ROW_TAG = /<\/?[a-z][a-z0-9]{0,15}(?:\s[^<>@]{0,400})?>/gi;
-const ROW_MARKS = /[\t;|~"\u2022\u00b7\u2192*_]|,(?!\d)/g;
-const ROW_EDGE_WORD = /(?:^| )(?:tel|telephone|phone|ph|mobile|cell|email|e-mail|call|at)\.?$/i;
-const HONORIFIC = /^(?:mr|mrs|ms|mx|dr|prof)\.? /i;
-// Whether a run of digits and phone punctuation is a phone number and not a
-// date, a span of years, an IP address or a plain count.
-function phoneRun(run) {
-  const x = run.replace(/^[ ()./-]+|[ (./-]+$/g, "");
-  const d = x.replace(/\D/g, "");
-  if (/^(?:19|20)\d{2}([-./ ])\d{1,2}\1\d{1,2}/.test(x) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(x)) return false;
-  if (/^\d+$/.test(x)) return /^1?[2-9]\d{2}[2-9]\d{6}$/.test(x);
-  if (d.length === 7) return /^\d{3}[-. ]\d{4}$/.test(x);
-  // Two numbers side by side (an office line and a mobile) read as one run.
-  return d.length >= 9 && (d.length <= 15 || (d.length >= 20 && d.length <= 22));
-}
-// The contacts of a line, in order: [start, end, local part or null].
-function rowContacts(s) {
-  const out = [];
-  let from = -1, digits = 0, past = 0;
-  for (let i = 0; i <= s.length; i++) {
-    const c = i < s.length ? s.charCodeAt(i) : -1;
-    if (c >= 0 && isPhoneC(c)) { if (from < 0) from = i; if (c >= 48 && c <= 57) digits++; continue; }
-    if (from >= 0) {
-      if (digits >= 7 && digits <= 22 && i - from <= 60 && phoneRun(s.slice(from, i))) { out.push([from, i, null]); past = i; }
-      from = -1; digits = 0;
-    }
-    if (c !== 64) continue;
-    let a = i, b = i + 1, dot = false;
-    while (a > past && i - a < 64 && isLocalC(s.charCodeAt(a - 1))) a--;
-    while (b < s.length && b - i <= 253 && isDomainC(s.charCodeAt(b))) { if (s.charCodeAt(b) === 46 && b > i + 1) dot = true; b++; }
-    const local = s.slice(a, i).toLowerCase().split("+")[0];
-    if (dot && local && !GENERIC.has(local.split(/[._-]/)[0])) { out.push([a, b, local]); past = b; i = b - 1; }
-  }
-  return out;
-}
-// A piece that is a name alone, or a name and a job: { name, job }, or null.
-function nameAndJob(piece) {
-  let x = piece.trim();
-  if (!x || x.length > ROW_PIECE_MAX) return null;
-  x = lettersCore(x).replace(ROW_EDGE_WORD, "").replace(HONORIFIC, "");
-  const t = x.split(" ").filter(Boolean);
-  if (t.length < 2 || t.length > 12) return null;
-  const person = (w) => !NOT_A_GIVEN_NAME.test(w[0]) && personNameValue(w.join(" "));
-  // The shortest name first: "Jane Doe Acme Corp CEO" names Jane Doe.
-  for (let n = 2; n <= 4 && n < t.length; n++) {
-    const rest = t.slice(n).join(" "), lead = t.slice(0, -n).join(" ");
-    if (person(t.slice(0, n)) && jobValue(rest)) return { name: t.slice(0, n), job: rest };
-    if (person(t.slice(-n)) && jobValue(lead)) return { name: t.slice(-n), job: lead };
-  }
-  return t.length <= 4 && person(t) ? { name: t, job: null } : null;
-}
-// Whether an address's local part is the person's own by its shape: the last
-// name after an initial or beside a separator (jdoe@, doe.j@). The name's
-// words run together (blueridge@) is how a business writes its own.
-function ownAddress(local, name) {
-  const w = name.filter((x) => !x.endsWith(".")).map((x) => x.toLowerCase());
-  return localNamesPerson(local, w) && (local === w[0][0] + w[w.length - 1] || /[._-]/.test(local));
-}
-/** The people a value's spaced lines list: { officer } when one row names an
- *  officer, and into `people` each other row's name. Linear in the value. */
-function spacedRows(v, people, echoed, budget) {
-  for (const raw of v.split(/[\r\n]+/)) {
-    if (raw.length < 12 || raw.length > ROW_LINE_MAX || raw.indexOf(" ") < 0 || !/\d{4}|@/.test(raw)) continue;
-    budget.spend(raw.length * 10);
-    const line = normValue(raw.replace(ROW_TAG, " ").replace(ROW_LABEL, "$1 ").replace(ROW_MARKS, " "));
-    const found = rowContacts(line);
-    for (let i = 0; i <= found.length && found.length; i++) {
-      const piece = line.slice(i ? found[i - 1][1] : 0, i < found.length ? found[i][0] : line.length);
-      if (piece.length < 5 || piece.length > ROW_PIECE_MAX) continue;
-      budget.spend(ATOM_UNITS + piece.length * 12);
-      const row = nameAndJob(piece);
-      if (!row) continue;
-      // The name alone, its job past the contact ("Jane Doe 415-555-0130 CEO").
-      if (!row.job && i < found.length) {
-        const next = lettersCore(line.slice(found[i][1], Math.min(found[i + 1]?.[0] ?? line.length, found[i][1] + ROW_PIECE_MAX)));
-        if (next && next.split(" ").length <= 6 && jobValue(next)) row.job = next;
-      }
-      const name = row.name.join(" ");
-      if (echoed(line) || (echoed(name) && (!row.job || echoed(row.job)))) continue;
-      const own = [found[i - 1], found[i]].some((c) => c?.[2] && ownAddress(c[2], row.name));
-      if (row.job && OFFICER.test(row.job)) return true;
-      if (row.job && PUBLIC_PRACTICE.test(row.job) && !COMPANY_RANK.test(row.job)) continue;
-      if ((row.job || own) && (own && row.job || GIVEN.has(row.name[0].toLowerCase()))) people.add(name.toLowerCase());
-      if (people.size >= 2) return true;
-    }
-  }
-  return false;
-}
-
 // Whether a value's text is a table: tab-separated, or at least two lines
 // that each split into the same number (three or more) of cells.
 function tabular(v, cells) {
@@ -667,7 +555,6 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
   catch (e) { if (out.row && e instanceof ScanBudgetSpent) return out; throw e; }
 }
 function readStructure(body, echoed, out, onOverflow, budget) {
-  const people = new Set();
   // The newest atom index of each piece, with what the hit needs of it.
   // Atoms of one container (a record's keys and values, an array's values,
   // one line of delimited text) are one group: pieces in the same group are
@@ -683,16 +570,22 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // that is prose, not a table) is weak: withheld, never a reason to bar.
   const prose = (...xs) => xs.every((x) => x.src && x.src === xs[0].src);
   // A strong match ends the read. A weak one is kept and the read goes on
-  // with its pieces dropped, so a later match stands on its own evidence.
+  // with the pieces of its running text dropped (the ones read before that
+  // text are put back at its end), so a later match stands on its own evidence.
+  let dropped = false;
   const strong = () => out.row && !out.prose;
   const hit = (pattern, weak) => {
     if (out.row && weak) return;
     out.row = true; out.pattern = pattern; out.prose = weak;
-    if (weak) { name = job = contact = word = null; names.length = 0; }
+    if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
   };
   const check = () => {
     if (!near(name)) return;
-    const of = near(contact) && contact.kind === "email" ? names.findLast((n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words)) : null;
+    // A value that is only a mailbox ("Jane Doe <jdoe@acme.example>") beside a
+    // field naming the same person is that record's address: the field's name
+    // is the one matched.
+    const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
+    const of = near(contact) && contact.kind === "email" ? (contact.mailbox && names.findLast((n) => !n.src && mine(n))) || names.findLast(mine) : null;
     if (of) return hit("person_contact", prose(of, contact));
     if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", prose(name, job, contact));
   };
@@ -726,7 +619,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return strong(); }
     if (!businessKey) {
       const c = contactIn(s);
-      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
     }
     return strong();
   };
@@ -740,13 +633,16 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (nameAtom(core, () => echoed(core), { words: false })) check();
     return strong();
   };
+  let mailbox = false;
   const scalar = (v, businessKey) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
       v = decodeEntities(v);
-      if (!out.row && !businessKey && spacedRows(v, people, echoed, budget)) hit("person_role_row", true);
       const cells = cellsOf(v, budget);
       const outer = group;
+      mailbox = cells.length === 2;
+      const before = cells.length > 1 ? { name, job, contact, word, names: names.slice() } : null;
+      dropped = false;
       // Each line is a row (a table, or a line shaped as one) or running
       // text; the pieces of running text share one source id, so a match
       // inside it is weak.
@@ -768,6 +664,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       }
       group = outer;
       src = 0;
+      if (dropped && before) { ({ name, job, contact, word } = before); names.splice(0, names.length, ...before.names); }
       if (!cells.length) at++;
       return false;
     }
@@ -846,12 +743,12 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
   if (!text) return done(null);
   let structure;
   try { structure = personStructure(body, echoed, { onOverflow, budget }); } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
+  if (!complete) return done(unscanned);
   // A lead record found inside running text (an article's sentence) is
   // withheld but weak: it excludes the payer and never bars the seller. The
   // field patterns are still read after it: a strong one beside it wins.
   const weakRow = structure.row && structure.prose ? { pattern: structure.pattern, weak: true, prose: true } : null;
   if (structure.row && !weakRow) return done({ pattern: structure.pattern || "person_role_row" });
-  if (!complete) return done(weakRow || unscanned);
   // Beside a weak row, an address or a profile URL is a match of its own only
   // as a whole value (a record's field), not as a part of that running text.
   const wholeValue = (m) => !weakRow || (text[m.index + m[0].length] === '"' && /"(?:mailto:|https?:\/\/(?:[a-z]{2,3}\.)?)?$/i.test(text.slice(Math.max(0, m.index - 16), m.index)));

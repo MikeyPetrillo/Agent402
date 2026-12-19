@@ -620,36 +620,13 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   } finally { await srv.stop(); }
 }
 
-// A lead list whose lines divide their parts by spaces alone, as text, as an
-// array and on one line, is withheld (weak: it never bars a seller by itself).
+// Ordinary listings whose parts only spaces divide are delivered: in that
+// layout a business, a place and a person read alike.
 {
-  const P = [["Jane Doe", "jdoe", "Editor"], ["Robert Ray", "rray", "Sales Manager"], ["Anna Smith", "asmith", "Head of Marketing"]];
-  const SHAPES = {
-    "name job phone": ([n, , t], i) => `${n} ${t} 415-555-013${i}`,
-    "name job (area) phone": ([n, , t], i) => `${n} ${t} (201) 555-013${i}`,
-    "name job <email>": ([n, e, t]) => `${n} ${t} <${e}@acme.com>`,
-    "name email job": ([n, e, t]) => `${n} ${e}@acme.com ${t}`,
-    "name phone job": ([n, , t], i) => `${n} 415-555-013${i} ${t}`,
-    "name &lt;email&gt;": ([n, e]) => `${n} ${e}@acme.com`,
-    "job name email": ([n, e, t]) => `${t} ${n} ${e}@acme.com`,
-    "phone name job": ([n, , t], i) => `(415) 555-013${i} ${n} ${t}`,
-    "name company job phone": ([n, , t], i) => `${n} Acme Corp ${t} 415-555-013${i}`,
-    "numbered, marked up": ([n, , t], i) => `<li>${i + 1}. ${n} ${t} Tel: 415-555-013${i}</li>`,
-  };
-  const weakRow = (b) => { const r = scanPersonData(b); return r?.weak === true; };
-  for (const [shape, line] of Object.entries(SHAPES)) {
-    const rows = P.map(line);
-    for (const [as, body] of [["text", rows.join("\n")], ["an array", { results: rows }], ["one line", rows.join(" ")]]) ok(weakRow(body), `a spaced lead list (${shape}) as ${as} is withheld, weak (${JSON.stringify(scanPersonData(body))})`);
-  }
-  for (const line of ["Jane Doe CEO 415-555-0130", "Jane Doe CEO (201) 555-0130", "Jane Doe CEO 2015550130", "Jane West VP Sales 415-555-0130", "Zed Quux Founder 415-555-0130"]) ok(weakRow({ note: line }), `one spaced row with an officer's title is withheld, weak ("${line}")`);
-  ok(scanPersonData({ results: ["Jane Doe Editor 415-555-0130", "Jane Doe Editor 415-555-0130"] }) === null, "control: one person's row twice is not a list");
-  ok(scanPersonData({ results: ["Jane Doe CEO 415-555-0130"] }, { sent: { name: "Jane Doe", title: "CEO" } }) === null, "control: a row whose name and job the router sent is an echo");
-  ok(weakRow({ results: ["Jane Doe Senior Accountant 415-555-0130", "Robert Ray Attorney Manager 415-555-0131"] }), "a profession beside a company rank is a lead list");
-  ok(weakRow({ results: ["Jane Doe Founder 415-555-0130", "Robert Ray Attorney 415-555-0131"] }), "an officer's row beside a professional's is withheld");
-  // Ordinary listings in the same shape, each list two lines long.
   const HONEST = [
+    ["CEO Barber Shop 404-555-0100", "President Street Bakery 718-555-0100"], ["Tim Cook CEO 2024 2023 2022", "Tim Cook CEO 94-2404110"],
     // Directories of professionals who advertise under their own names.
-    ...["Attorney", "Family Lawyer", "Realtor", "Real Estate Agent", "Insurance Broker", "Dentist", "Therapist", "Veterinarian", "Plumber", "Licensed Electrician", "General Contractor", "Notary", "Tax Accountant", "Wedding Photographer", "Math Tutor"]
+    ...["Attorney", "Family Lawyer", "Realtor", "Real Estate Agent", "Insurance Broker", "Dentist", "Therapist", "Veterinarian", "Plumber", "Licensed Electrician", "General Contractor", "Notary", "Tax Accountant", "Wedding Photographer", "Math Tutor", "Architect", "Financial Advisor", "Home Inspector", "Professor", "Senior Attorney"]
       .map((job) => [`Jane Doe ${job} 415-555-0130`, `Robert Ray ${job} rray@gmail.com`]),
     ["Palo Alto Dentist 650-555-0100", "Santa Monica Plumber 310-555-0100"], ["Silver Lake Electrician 213-555-0100", "Blue Ridge Realtor 828-555-0100"],
     ["Grand Rapids Attorney 616-555-0100", "Beverly Hills Surgeon 310-555-0100"], ["Baton Rouge Mechanic 225-555-0100", "Long Beach Notary 562-555-0100"],
@@ -667,7 +644,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
 // what the answer is refused under, so it counts toward the bar.
 {
   const strong = [{ first_name: "Jane", last_name: "Doe", title: "CEO", email: "jdoe@acme.com" }];
-  for (const note of ["Bob Ray <bray@acme.com>", "Bob Ray CEO 415-555-0130", "For the form, Bob Ray <bray@acme.com>, who runs the desk, answers on most days of the working week."]) {
+  for (const note of ["Bob Ray <bray@acme.com>", "For the form, Bob Ray <bray@acme.com>, who runs the desk, answers on most days of the working week."]) {
     const alone = scanPersonData({ note });
     ok(alone?.weak === true, `control: "${note}" alone is weak (${JSON.stringify(alone)})`);
     for (const [what, rows] of [["records", strong], ["a name field", [{ first_name: "Jane" }]], ["a direct line", [{ direct_phone: "415-555-0130" }]], ["a personal address", ["jane.doe@acme.com"]], ["a profile", ["https://www.linkedin.com/in/janedoe"]]]) {
@@ -675,8 +652,21 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
       ok(r && !r.weak, `"${note}" ahead of ${what}: the match is strong (${JSON.stringify(r)})`);
     }
   }
+  // Pieces read before the running text still stand after it.
+  for (const c of [{ phone: "415-555-0130" }, { email: "jdoe@acme.com" }]) { const r = scanPersonData([{ name: "Jane Doe", title: "CEO", summary: "Bob Ray <bray@acme.com>", ...c }]); ok(r && !r.weak, `a weak match inside a record leaves the record's own match strong (${JSON.stringify(r)})`); }
+  const twice = scanPersonData({ text: "For the form, Bob Ray <bray@acme.com>, who runs the desk, answers on most days of the working week.\nAnn Fox, bray@acme.com" });
+  ok(twice?.weak === true, `an address repeated on the next line does not make the text's match strong (${JSON.stringify(twice)})`);
+  const box = scanPersonData([{ name: "Jane Doe", title: "CEO", email: "Jane Doe <jdoe@acme.com>" }]);
+  ok(box && !box.weak, `a record whose address field is a mailbox is strong (${JSON.stringify(box)})`);
+  const quoted = scanPersonData({ author: "Jane Doe", text: "For the form, Jane Doe <jdoe@acme.com>, who runs the desk, answers on most days of the working week." });
+  ok(quoted?.weak === true, `control: an address inside running text stays weak beside its author's name (${JSON.stringify(quoted)})`);
+  for (const d of ["\u2010", "\u2011", "\u2012", "\u2013", "\u2212", "\u00a0"]) ok(scanPersonData([["Jane Doe", "CEO", `415${d}555${d}0130`]])?.weak !== true && scanPersonData([["Jane Doe", "CEO", `415${d}555${d}0130`]]), `a phone typeset with U+${d.charCodeAt(0).toString(16)} is read`);
+  ok(scanPersonData([["Jane Doe", "President", "2009\u20132017"]]) === null, "control: a span of years with an en dash is no phone");
   const prose = scanPersonData({ text: "For the form, Bob Ray <bob.ray@acme.com>, who runs the desk, answers on most days of the week; read linkedin.com/in/bobray first." });
   ok(prose?.weak === true, `control: an address and a profile inside the same running text leave it weak (${JSON.stringify(prose)})`);
+  const row = (i) => `${i},Acme LLC,TX,US,4.5,120,512-555-${String(1000 + (i % 9000))},info@acme.com\n`;
+  let csv = ""; for (let i = 0; csv.length < 500_000; i++) csv += row(i);
+  ok(scanPersonData({ data: csv }) === null, "control: a business directory of 500,000 characters is read to its end and delivered");
   const spent = scanPersonData({ note: "Bob Ray <bray@acme.com>", rest: Array(2000).fill("a b c d") }, { workMax: 60_000 });
   ok(spent?.weak === true && !spent.unscanned, `a weak match stands when the work budget ends after it (${JSON.stringify(spent)})`);
 }
