@@ -416,39 +416,53 @@ function contactIn(s) {
   return found;
 }
 // A phone typeset with other marks than the pass above reads: a Unicode dash,
-// space or middle dot between its groups, or other digits than ASCII's. Those
-// join salaries, years, sizes and thousands too ("120000\u2013150000",
-// "501\u20131000", "383\u00a0285\u00a0000"), so only a phone's own grouping is read:
-// 3-3-4 digits; a "+", a country code and 9 to 15 digits in all; or, as a whole
-// cell, a trunk zero's groups, or 3-4 digits (or 4-4 from 6, 8 or 9) parted by
-// a space or a hyphen. Plain groups of two or three digits are an amount's too: not read.
-const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u202f\u205f\u2060\u2212\u3000\ufe58\ufe63\uff08-\uff19]/;
+// space, bullet or middle dot between its groups, or other digits than ASCII's.
+// Salaries, years, sizes and thousands are typeset so too ("120000\u2013150000",
+// "501\u20131000", "383\u00a0285\u00a0000"), so figures are a phone only by a shape that
+// no amount has (a country code, a trunk zero, a bracketed area code, 3-3-4 or
+// a mobile's own groups), or where the field's key or label says phone.
+const TYPESET_RE = /[\u00a0\u00ad\u00b7\u0660-\u0669\u06f0-\u06f9\u2000-\u200d\u2010-\u2015\u2022\u202f\u205f\u2060\u2212\u3000\ufe58\ufe63\uff08-\uff19]/;
 const TYPESET_DROP_RE = /[\u00ad\u200b-\u200d\u2060]/g;
 const TYPESET_DIGIT_RE = /[\u0660-\u0669\u06f0-\u06f9]/g;
 const TYPESET_WIDE_RE = /[\uff08-\uff19]/g;
 const TYPESET_SPACE_RE = /[\u00a0\u2000-\u200a\u202f\u205f\u3000\u2010\u2011\ufe63]/g;
-const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2212\ufe58]/g;
-const NATIONAL_PHONE_RE = /(?:^|[^\d.-])(?:\+?1[-. ]{1,2})?\(?[2-9]\d{2}\)?[-. ]{1,2}[2-9]\d{2}[-. ]\d{4}(?![\d-])/;
-// Three round figures joined by dashes ("250\u2013500\u20131000") are a scale.
-const SCALE_RE = /^\d+-\d+-\d*000$/;
-const COUNTRY_PHONE_RE = /\+([1-9]\d{0,2})((?:[-. ]{1,2}\(?\d{1,6}\)?){1,7})(?![\d-])/;
-const WHOLE_PHONE_RE = /^(?:0\d(?:[-. ]\d{2}){4}|0\d{2,4}[-. ]\d{3,4}[-. ]\d{3,4}|0\d{2,4} \d{5,6}|[2-9]\d{2} \d{4}|[689]\d{3} \d{4})$/;
-const ISSN_RE = /^\s*\d{4}[\u2010\u2011\ufe63]/;
-function typesetPhone(s) {
-  // A space or hyphen form reads as a space, any other dash as "-".
-  const t = s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_RE, (c) => String(c.charCodeAt(0) & 15))
-    .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
-  if (NATIONAL_PHONE_RE.test(t) && !SCALE_RE.test(t)) return true;
+const TYPESET_DASH_RE = /[\u00b7\u2012-\u2015\u2022\u2212\ufe58]/g;
+// A space or hyphen form reads as a space, any other mark as "-".
+const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_RE, (c) => String(c.charCodeAt(0) & 15))
+  .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
+const PHONE_LABEL_RE = /^(?:tel|telephone|phone|mobile|cell ?phone|whatsapp|direct(?: line| dial)?)(?: (?:no|nr|number))?\b/i;
+const PHONE_KEY_RE = /(?:^|[\s_-])(?:tel|telephone|phone|mobile|cellphone|whatsapp)(?:[\s_-]?(?:no|nr|num|number))?$/i;
+// A cell ending in an open bracket's area code ("(415", "+44 (0"): the
+// bracket's close parts cells. A year in brackets is not one.
+const AREA_RE = /\((?:0\d{0,4}|\d{1,3})$/;
+const NATIONAL_PHONE_RE = /(?:^|[^\d.-])(?:\+?1[-. ]{1,2})?([2-9]\d{2})([-. ]{1,2})([2-9]\d{2})([-. ])(\d{4})(?![\d-])/;
+const COUNTRY_PHONE_RE = /(?:\+|^00)(7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|(?:2[1-69]|3[578]|42|5[09]|6[789]|8[0578]|9[679])\d)((?:[-. ]{1,2}\d{1,6}){1,7})(?![\d-])/;
+// The country codes whose numbers are written in groups of three, with the
+// digits those numbers start with; after any other code such groups are a
+// signed amount ("+383 285 123").
+const BY_THREES = /^(?:34 [6-9]|351 [29]|48 [4-8]|420 [2-7]|421 9|61 4|27 [1-8]|64 2)/;
+const LOCAL_PHONE_RE = /^(?:0\d(?:[-. ]\d{2}){4}|0\d{1,4}[-. ]\d{3,4}[-. ]\d{4}|0\d{2,4} \d{5,6}|1[3-9]\d \d{4} \d{4}|[6-9]\d{4} \d{5})$/;
+const digitCount = (x) => x.replace(/\D/g, "").length;
+// Figures grouped in threes to their end: an amount's own shape.
+const THREES_RE = /^\D*\d{1,3}(?:[ .]\d{3})+\D*$/;
+function typesetPhone(s, { labelled = false, area = null } = {}) {
+  const t = plainMarks(s);
+  if (labelled) return contactIn(t)?.kind === "phone";
+  if (area) {
+    const whole = `${plainMarks(area).replace("(", "")} ${t}`, n = digitCount(whole);
+    return n >= 9 && n <= 15 && /^[\d\s.-]+$/.test(t) && !THREES_RE.test(t);
+  }
+  const n = NATIONAL_PHONE_RE.exec(t);
+  // Three round figures parted by dashes ("300\u2013600\u20131200") are a scale.
+  if (n && !(n[2] === "-" && n[4] === "-" && [n[1], n[3], n[5]].every((x) => x.endsWith("0")))) return true;
   const m = COUNTRY_PHONE_RE.exec(t);
   if (m) {
-    // One digit is a country code only as 1 (then 3-3-4, read above) or 7; a
-    // signed amount ends in a group of zeros.
-    const digits = m[0].replace(/\D/g, "").length;
-    if (digits >= 9 && digits <= 15 && (m[1].length > 1 || m[1] === "7") && !/ 000$/.test(m[0])) return true;
+    const rest = m[2].trim(), d = digitCount(m[1] + rest);
+    const threes = /^\d{3}(?:[-. ]+\d{3})*$/.test(rest);
+    // A point after spaces is a decimal's ("+45 230 500.25").
+    if (d >= 9 && d <= 15 && !(rest.includes(".") && rest.includes(" ")) && (!threes || (BY_THREES.test(`${m[1]} ${rest}`) && !/000 000$/.test(rest)))) return true;
   }
-  // A range of round figures ("6000\u20119000") is no phone, nor are four and
-  // four digits parted by a hyphen form (an ISSN, "8755\u20111209").
-  return t.length <= 40 && WHOLE_PHONE_RE.test(t) && !/^\d+ \d+00$/.test(t) && !ISSN_RE.test(s);
+  return t.length <= 40 && LOCAL_PHONE_RE.test(t);
 }
 // Whether an address's local part is the named person's own: it holds the
 // person's last name (jane.doe@, jdoe@, doe.j@). A first name alone is not
@@ -458,13 +472,6 @@ function localNamesPerson(local, words) {
   const last = words[words.length - 1].toLowerCase();
   return last.length >= 3 && local.includes(last);
 }
-// Whether that address is written as a person's: the name's parts held apart
-// ("jane.doe"), or an initial beside the last name ("jdoe", "doej").
-function ownLocal(local, words) {
-  const first = words[0].toLowerCase(), last = words[words.length - 1].toLowerCase();
-  return /[._-]/.test(local) || local === first[0] + last || local === last + first[0];
-}
-
 // ---------------------------------------------------------------------------
 // A lead record, wherever it sits. A person's data is a person identifier
 // beside a channel to reach that person: a name and a phone or address, with
@@ -605,12 +612,18 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const names = [];
   const setName = (n) => { name = n; names.push(n); if (names.length > LEAD_WINDOW) names.shift(); };
   const near = (x) => x && (at - x.at <= LEAD_WINDOW || x.group === group);
-  // A match whose pieces all came from one piece of running text, or from
-  // several that are sentences, is weak: withheld, never a reason to bar. An
-  // article's press contact and the phone three lines down are not a lead
-  // record. A short pair ("Jane Doe, CEO", "Tel: 415-555-0130"; a source id
-  // below zero) is a field of one beside another such field.
-  const prose = (...xs) => xs.every((x) => x.src && (x.src > 0 || x.src === xs[0].src));
+  // A match is weak (withheld, never a reason to bar) when its pieces all came
+  // from one piece of running text, or from several with the name in a sentence
+  // (an article's press contact and the phone three lines down are not a lead
+  // record), or when a mailbox's own name and address meet a job from another
+  // field (a commit's message beside its author). A short pair ("Jane Doe,
+  // CEO"; a source id below zero) is a field, so a name in one beside a contact
+  // elsewhere is strong.
+  const prose = (n, ...xs) => {
+    const c = xs[xs.length - 1];
+    if (c.mailbox && n.src && n.src === c.src) return true;
+    return !!n.src && xs.every((x) => x.src) && (n.src > 0 || xs.every((x) => x.src === n.src));
+  };
   // A strong match ends the read. A weak one is kept and the read goes on
   // with the pieces of its running text dropped (the ones read before that
   // text are put back at its end), so a later match stands on its own evidence.
@@ -620,15 +633,28 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (!(out.row && weak)) { out.row = true; out.pattern = pattern; out.prose = weak; }
     if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
   };
+  // The group of a record whose address field was a mailbox in its own name
+  // (`box` until that name is read),
+  // and the key of the value being read.
+  let boxed = -1, box = null, keyOf = null;
+  const titled = (j) => !j.src && j.key != null && roleKey(ROLE_JOB_KEY_RE, j.key);
   const check = () => {
     if (!near(name)) return;
-    // A value that is only a mailbox ("Jane Doe <jdoe@acme.example>") beside a
-    // field naming the same person is that record's address: the field's name
-    // is the one matched. Only an address that parts the name or starts it with
-    // an initial: one holding it run together ("Blue Ridge
-    // <blueridgebakery@...>") may be a business's, so it stays weak.
+    if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {
+      boxed = box.group; box = null;
+      if (near(job) && titled(job)) return hit("person_role_row", false);
+    }
     const mine = (n) => near(n) && !(n.sent && contact.sent) && localNamesPerson(contact.local, n.words);
-    const of = near(contact) && contact.kind === "email" ? (contact.mailbox && names.findLast((n) => !n.src && mine(n) && ownLocal(contact.local, n.words))) || names.findLast(mine) : null;
+    const of = near(contact) && contact.kind === "email" ? names.findLast(mine) : null;
+    // A record's name and job title beside an address field that is a mailbox
+    // ("Jane Doe <jdoe@acme.example>") is a lead record whichever key comes
+    // first. Only a job under a job key counts (a commit's message does not).
+    if (of?.src && contact.mailbox) {
+      const field = names.findLast((n) => !n.src && mine(n));
+      if (field && near(job) && titled(job)) return hit("person_role_row", false);
+      if (field) boxed = field.group;
+      else box = { group, local: contact.local };
+    }
     if (of) return hit("person_contact", prose(of, contact));
     if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", prose(name, job, contact));
   };
@@ -653,16 +679,19 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   };
   // One value atom (a cell): name, job or contact. Charged a fixed cost per
   // atom (its allocations and pattern calls) and its length per pass.
-  const valueAtom = (s, businessKey) => {
+  const valueAtom = (s, businessKey, hint) => {
     at++;
     budget.spend(ATOM_UNITS + s.length * 4);
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, sent: sentOf() }; check(); return strong(); }
+    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, sent: sentOf() }; if (boxed === group && titled(job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
-      const c = contactIn(s) || (TYPESET_RE.test(s) && (budget.spend(s.length * 4), typesetPhone(s)) ? { kind: "phone" } : null);
+      const c = contactIn(s) || (TYPESET_RE.test(s) && (budget.spend(s.length * 4), typesetPhone(s, hint)) ? { kind: "phone", typeset: true } : null);
+      const held = contact;
       if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, sent: c.address ? echoed(c.address) : sentOf() }; check(); }
+      // A typeset phone that matches nothing yet never hides an address before it.
+      if (c?.typeset && contact && held && near(held)) contact = held;
     }
     return strong();
   };
@@ -677,7 +706,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     return strong();
   };
   let mailbox = false;
-  const scalar = (v, businessKey) => {
+  const labelOf = (c) => PHONE_LABEL_RE.test(c.slice(0, 40).trim());
+  const scalar = (v, businessKey, phoneKey = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
       v = decodeEntities(v);
@@ -703,7 +733,9 @@ function readStructure(body, echoed, out, onOverflow, budget) {
           src = lineSrc(to);
           continue;
         }
-        if (valueAtom(c, businessKey)) return true;
+        const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
+        const hint = { labelled: phoneKey || labelOf(c) || labelOf(prev), area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
+        if (valueAtom(c, businessKey, hint)) return true;
       }
       group = outer;
       src = 0;
@@ -718,21 +750,23 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     return false;
   };
   if (body == null || typeof body !== "object") { if (typeof body === "string") scalar(body, false); return out; }
-  // [key, value, the key is a business's, the group of the container]
+  // [key, value, the key is a business's, the group of the container, the key
+  // is a phone's]
   const stack = [[null, body, false, 0]];
   let seen = 0;
   while (stack.length && seen < ROLE_RECORD_NODES_MAX) {
     seen++;
     // A node's fixed cost here and in the text walk before it.
     budget.spend(NODE_UNITS);
-    const [key, v, biz, g] = stack.pop();
+    const [key, v, biz, g, tel] = stack.pop();
     group = g;
+    keyOf = key;
     if (key != null && keyAtom(key)) return out;
-    if (!v || typeof v !== "object") { if (scalar(v, biz)) return out; continue; }
+    if (!v || typeof v !== "object") { if (scalar(v, biz, tel)) return out; continue; }
     if (Array.isArray(v)) {
       if (v.length > ROLE_RECORD_NODES_MAX && onOverflow) onOverflow();
       const own = ++groups;
-      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own]);
+      for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel]);
       continue;
     }
     const keys = Object.keys(v);
@@ -754,7 +788,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], businessKey(k), own]);
+      stack.push([k, v[k], businessKey(k), own, k.length <= 40 && PHONE_KEY_RE.test(normKey(k))]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
