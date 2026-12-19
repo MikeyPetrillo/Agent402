@@ -427,6 +427,10 @@ function header({ source = CLEAN, signature = "0x76" + "00".repeat(60), type = "
     ok(await tempoOffered(base), "with the list loaded the 402 offers tempo/charge");
     // The restart reads the same store files: the first server is gone
     // (its exit seen) before the second opens them.
+    // The status reads fresh a moment before the list is stored (a kill in
+    // between leaves nothing to read back), so the stored file is awaited first.
+    const kept = await waitUntil(() => { try { return /"addresses"/.test(readFileSync(join(dir, "boot-screen.json"), "utf8")); } catch { return false; } }, { deadlineMs: 10_000, stepMs: 50 });
+    ok(kept, "the loaded list is stored");
     await new Promise((r) => { if (proc.exitCode !== null || proc.signalCode !== null) r(); else { proc.once("exit", r); proc.kill("SIGKILL"); } });
     listUp = false;
     base = await boot();
