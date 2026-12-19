@@ -432,15 +432,17 @@ const plainMarks = (s) => s.replace(TYPESET_DROP_RE, "").replace(TYPESET_DIGIT_R
   .replace(TYPESET_WIDE_RE, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(TYPESET_SPACE_RE, " ").replace(TYPESET_DASH_RE, "-").trim();
 // A label is all the text before the figures ("Tel 612", "Cell: 612"), so a
 // phrase that starts with one ("Mobile revenue: 383") is none.
-const PHONE_LABEL = "(?:(?:work|home|office|direct|personal|main)[ -])?(?:tel|telephone|telefon|telefono|phone|mobile|mob|cell|ph|contact|whatsapp)(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)";
+const PHONE_WORD = "(?:tel|telephone|telefon|telefono|phone|mobile|mobil|m[oó]vil|mob|cell|ph|fax|contact|whatsapp)";
+const PHONE_SORT = "(?:work|home|office|direct|personal|main|business|private)";
+const PHONE_LABEL = `(?:${PHONE_SORT}[ -])?${PHONE_WORD}(?: ?[ /&-] ?${PHONE_WORD}){0,2}(?:[. ]{1,2}(?:no|nr|number))?|direct (?:line|dial)`;
 const LABEL_CELL_RE = new RegExp(`^(?:${PHONE_LABEL})[.:]?$`, "i");
 const LABEL_START_RE = new RegExp(`^(?:${PHONE_LABEL})[.:#]{0,2} ?(?=[+(\\d])`, "i");
-// What follows "Tel." in "Tel. no.: 612".
-const LABEL_NO_RE = /^(?:no|nr|number)[.:]{0,2} ?(?=[+(\d]|$)/i;
+// What stands between a label and its figures ("Tel. no.: 612", "Phone (work): 612").
+const LABEL_NO_RE = new RegExp(`^(?:no|nr|number|${PHONE_SORT}|${PHONE_WORD})[.:]{0,2} ?(?=[+(\\d]|$)`, "i");
 // A key names a phone when every word of it does or qualifies one ("workPhone",
 // "phone1", "contact_number"; not "mobile_users").
 const PHONE_KEY_WORDS = new Set(["phone", "phones", "tel", "telephone", "telephones", "telefon", "telefono", "mobile", "mobiles", "cellphone", "whatsapp"]);
-const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
+const PHONE_KEY_OTHERS = new Set(["work", "home", "direct", "personal", "contact", "primary", "secondary", "private", "international", "intl", "national", "formatted", "e", "line", "cell", "number", "numbers", "no", "nr", "num", ""]);
 function phoneKey(k) {
   if (k.length > 40) return false;
   const words = keyWords(normKey(k)).map((w) => w.toLowerCase().replace(/\d+$/, ""));
@@ -453,6 +455,9 @@ const AREA_RE = /\((?:0\d{0,4}|\d{2,3})$/;
 // Figures grouped in threes that end in a round thousand, or a range of two
 // figures of one length ("120000\u2013150000").
 const ROUND_RE = /^\d{1,3}(?:[ .]\d{3})*[ .]000$|^(?:\d{4}[ -]\d{4}|\d{5}[ -]\d{5}|\d{6}[ -]\d{6})$/;
+const DATE_RE = /^(?:19|20)\d{2}[ .-]\d{1,2}[ .-]\d{1,2}(?: |$)/;
+// Groups that are all round tens ("650 420 1150") are a size as often as a phone.
+const tens = (gs) => (gs.every((x) => x % 10 === 0) ? "weak" : "strong");
 // Groups that are all years ("2024 2023").
 const YEARS_RE = /^(?:\d{1,3} )?(?:(?:19|20)\d{2}[ .-]?)+$/;
 const NATIONAL_PHONE_RE = /(?:^|[^\d.-])(?:\+?1[-. ]{1,2})?([2-9]\d{2})([-. ]{1,2})([2-9]\d{2})([-. ])(\d{4})(?![\d-])/;
@@ -471,33 +476,35 @@ function typesetPhone(s, { keyed = false, labelled = false, area = null } = {}) 
   const t = plainMarks(s);
   if (keyed) return contactIn(t)?.kind === "phone" ? "strong" : null;
   if (labelled || LABEL_START_RE.test(t)) {
+    // Round amounts, years, dates and ranges are none, whatever word follows
+    // them; any other figures are weak unless they have a phone's own shape.
     const f = t.replace(LABEL_START_RE, "").replace(LABEL_NO_RE, "");
-    if (contactIn(f)?.kind !== "phone" || ROUND_RE.test(f) || YEARS_RE.test(f)) return null;
-    return THREES_RE.test(f) ? "weak" : "strong";
+    const lead = /^[\d .-]*/.exec(f)[0].trim();
+    if (contactIn(f)?.kind !== "phone" || ROUND_RE.test(lead) || YEARS_RE.test(lead) || DATE_RE.test(lead)) return null;
+    return phoneShape(f, null) === "strong" ? "strong" : "weak";
   }
-  const shape = phoneShape(t, area);
-  return shape === "weak" ? "weak" : shape ? "strong" : null;
+  return phoneShape(t, area);
 }
 const typeset = (w) => (w ? { kind: "phone", typeset: true, soft: w === "weak" } : null);
 function phoneShape(t, area) {
   if (area) {
     const whole = `${plainMarks(area).replace("(", "")} ${t}`, n = digitCount(whole);
-    return n >= 9 && n <= 15 && /^[\d\s.-]+$/.test(t) && !THREES_RE.test(t) && !YEARS_RE.test(t);
+    return n >= 9 && n <= 15 && /^[\d\s.-]+$/.test(t) && !THREES_RE.test(t) && !YEARS_RE.test(t) ? tens(t.trim().split(/[-. ]+/)) : null;
   }
   const n = NATIONAL_PHONE_RE.exec(t);
   // Three rising round figures parted by dashes ("350\u2013475\u20131200") are a scale.
   if (n && !(n[2] === "-" && n[4] === "-" && [n[1], n[3], n[5]].every((x) => x % 5 === 0) && +n[1] < +n[3] && +n[3] < +n[5])) {
-    // Round hundreds throughout ("600\u2013400\u20132000") are a size as often as a phone.
-    return [n[1], n[3], n[5]].every((x) => x.endsWith("00")) ? "weak" : "strong";
+    return tens([n[1], n[3], n[5]]);
   }
   const m = COUNTRY_PHONE_RE.exec(t);
   if (m) {
     const rest = m[2].trim(), d = digitCount(m[1] + rest);
     const threes = /^\d{3}(?:[-. ]+\d{3})*$/.test(rest);
     // A point after spaces is a decimal's ("+45 230 500.25").
-    if (d >= 9 && d <= 15 && !(rest.includes(".") && rest.includes(" ")) && (!threes || (BY_THREES.test(`${m[1]} ${rest}`) && !/000 000$/.test(rest)))) return true;
+    if (d >= 9 && d <= 15 && !(rest.includes(".") && rest.includes(" ")) && (!threes || (BY_THREES.test(`${m[1]} ${rest}`) && !/000 000$/.test(rest)))) return "strong";
   }
-  return t.length <= 40 && LOCAL_PHONE_RE.test(t) && !YEARS_RE.test(t);
+  if (t.length > 40 || !LOCAL_PHONE_RE.test(t) || YEARS_RE.test(t)) return null;
+  return t[0] === "0" ? "strong" : tens(t.split(/[-. ]+/).slice(0, 3));
 }
 // Whether an address's local part is the named person's own: it holds the
 // person's last name (jane.doe@, jdoe@, doe.j@). A first name alone is not
@@ -531,9 +538,17 @@ function localNamesPerson(local, words) {
 // job under a job key, with no contact, is the weak person_role_record.
 export const LEAD_WINDOW = 8;
 // A key naming who wrote or holds a thing: a "title" beside it is the thing's.
-// "Update driver" is a change's title, not a job.
-const CHANGE_RE = /^(?:add|bump|change|create|delete|drop|fix|improve|make|meet|merge|move|new|refactor|remove|rename|replace|revert|support|test|update|upgrade|use)(?:e?[sd])? /i;
-const shortJob = (x) => { const w = x.split(" "); return w.length <= 3 && !CHANGE_RE.test(x) && (JOB_VALUE_RE.test(w[0]) || JOB_VALUE_RE.test(w[w.length - 1])); };
+// A change's title ("Update driver") or a headline ("CEO resigns"), not a job.
+const CHANGE_RE = /^(?:(?:[Aa]dd|[Bb]ump|[Cc]reate|[Dd]elete|[Dd]rop|[Ff]ix|[Ii]mprove|[Mm]ake|[Mm]eet|[Mm]erge|[Mm]ove|[Rr]efactor|[Rr]emove|[Rr]ename|[Rr]eplace|[Rr]evert|[Uu]pdate|[Uu]pgrade|[Uu]se)(?:e?[sd])? |(?:[Cc]hange|[Nn]ew|[Ss]upport|[Tt]est)s? [a-z])/;
+const NEWS_RE = / (?:resigns?|quits?|leaves|steps|joins|says|named?s?|appoint(?:s|ed)|promotes|hired|hires|fired|dies|retires|wins|wanted|needed|interview|search|fix(?:es|ed)?|updates?|changes|crash(?:es)?|bugs?|is|was|to|on|will)(?: |$)/i;
+const shortJob = (x) => {
+  const w = x.split(" ", 8), jobWord = (y) => JOB_VALUE_RE.test(y);
+  if (w.length > 7 || CHANGE_RE.test(x) || NEWS_RE.test(x)) return false;
+  // "Vice President of Sales", "Head of Growth": a rank, then its field.
+  const of = w.findIndex((y, i) => i > 0 && /^(?:of|for|and|&)$/i.test(y));
+  if (of > 0 && of <= 3 && (jobWord(w[of - 1]) || /^head$/i.test(w[of - 1]))) return true;
+  return w.length <= 4 && (jobWord(w[0]) || jobWord(w[w.length - 1]));
+};
 const PLAIN_NAME_KEY_RE = /^(?:(?:full|display|contact|person|employee|lead)?[_ -]?name|person|contact|lead|employee|member|staff)$/i;
 const BYLINE_RE = /author|from|^by$|byline|committer|contributor|creator|maintainer|editor|writer|user|owner|assignee|reporter|poster/i;
 // The fixed work units one atom costs beside its length.
@@ -670,9 +685,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // text are put back at its end), so a later match stands on its own evidence.
   let dropped = false;
   const strong = () => out.row && !out.prose;
-  const hit = (pattern, weak) => {
+  // A match weak only for its figures drops them alone: the name and job stay
+  // for the record's real phone or address.
+  const hit = (pattern, weak, figures = false) => {
     if (!(out.row && weak)) { out.row = true; out.pattern = pattern; out.prose = weak; }
-    if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
+    if (weak && figures) contact = null;
+    else if (weak) { name = job = contact = word = null; names.length = 0; dropped = true; }
   };
   // The group of a record whose address field was a mailbox in its own name
   // (`box` until that name is read),
@@ -681,7 +699,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // Read once per key (one value may hold a job in every cell).
   let titledKey = null, titledIs = false;
   const titled = (j) => {
-    if (j.src || j.key == null) return false;
+    if (j.src > 0 || j.key == null) return false;
     if (j.key !== titledKey) { budget.spend(j.key.length * 3); titledKey = j.key; titledIs = roleKey(ROLE_JOB_KEY_RE, j.key); }
     // A bare "title" may be a headline's: its value has to be a job and little
     // else ("VP Sales", not "Acme names new CEO").
@@ -705,7 +723,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       else box = { group, local: contact.local };
     }
     if (of) return hit("person_contact", prose(of, contact));
-    if (near(job) && near(contact) && !(name.sent && job.sent)) hit("person_role_row", contact.soft || prose(name, job, contact));
+    if (near(job) && near(contact) && !(name.sent && job.sent)) { const text = prose(name, job, contact); hit("person_role_row", contact.soft || text, !text); }
   };
   // A cell's letters core (padding and format characters dropped) read as
   // a name; `sent` reads whether the router sent it.
@@ -841,7 +859,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
-      stack.push([k, v[k], businessKey(k), own, phoneKey(k), by || BYLINE_RE.test(k)]);
+      stack.push([k, v[k], businessKey(k), own, phoneKey(k), by || (BYLINE_RE.test(k) && !/^(?:users|owners)$/i.test(k))]);
     }
   }
   if (stack.length && onOverflow) onOverflow();
