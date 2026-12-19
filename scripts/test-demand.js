@@ -50,14 +50,17 @@ console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullet
 // Numbered steps are sentences; numbered and dated titles are headings.
 {
   const isHead = (line) => textToMarkdown(`${line}\n\nBody text follows here.`).startsWith(`## ${line}`);
-  for (const l of ["1. Enter your name as shown on your return", "3. Go to the next page", "2 Attach Form 8962 if you claim the credit", "1040 on line 1", "2553 Electing Corporation", "2024 was a big one"]) if (isHead(l)) fail(`"${l}" is prose, not a heading`);
-  for (const l of ["1. Introduction", "1. Getting started", "2.1 Methods", "2.1 Overview of the system", "3 Results and Discussion", "2024 Annual Report", "2024 ANNUAL REPORT", "2025 Form 1040 Instructions", "Sign In", "Opt In", "WHAT WE ARE"]) if (!isHead(l)) fail(`"${l}" is a heading`);
+  for (const l of ["1. Enter your name as shown on your return", "3. Go to the next page", "2 Attach Form 8962 if you claim the credit", "1. Sign here", "2. Call us", "1. Enter Your Name", "1. Click Save", "2. Press the Reset Button", "4. Add all the tax", "2.1 Enter your name as shown", "1040 on line 1", "2553 Electing Corporation", "2024 was a big one"]) if (isHead(l)) fail(`"${l}" is prose, not a heading`);
+  for (const l of ["1. Introduction", "1. Getting started", "2.1 Methods", "2.1 Overview of the system", "3 Results and Discussion", "3 Results and discussion", "2 Materials and methods", "2. Related party transactions", "1 Organization and nature of business", "3 Summary of significant accounting policies", "1. Overview of the financial statements", "3. Terms and conditions", "6. Conclusion and future work", "2024 Annual Report", "2024 ANNUAL REPORT", "2025 Form 1040 Instructions", "Sign In", "Opt In", "WHAT WE ARE"]) if (!isHead(l)) fail(`"${l}" is a heading`);
   if (markdownWords("## 2.1 Methods\n\n- one two") !== 4) fail("heading and bullet marks are not words");
   const ex = DEMAND_TOOLS.find((t) => t.slug === "pdf-to-markdown").discovery.output.example;
   if (ex.wordCount !== markdownWords(ex.markdown)) fail(`the example's wordCount counts its markdown (${ex.wordCount})`);
   const t0 = process.cpuUsage();
   textToMarkdown("word ".repeat(1_600_000));
   const ms = process.cpuUsage(t0).user / 1000;
+  // A line past the heading scan's bound is never normalized to judge it: one
+  // that would read as a short title once its spaces collapse stays text.
+  if (textToMarkdown(`Annual${" ".repeat(500)}Report`) !== "Annual Report") fail("a line past the heading scan's bound was normalized to judge a heading");
   console.log(`textToMarkdown ✓ (numbered steps, titles, word count; one 8 MB line ${ms.toFixed(0)} ms CPU)`);
 }
 

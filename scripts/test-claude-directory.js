@@ -259,8 +259,10 @@ await refusedRuns("a payment sent in the call", "weather.current", { place: "Par
 await refusedRuns("an x402 payment in the call", "weather.current", { place: "Paris" }, { meta: { "x402/payment": { x402Version: 2, payload: {} } } });
 
 // tools.search covers the served tools only, with no ad.
-for (const [q, want] of [["quakes", "earthquakes.recent"], ["quake", "earthquakes.recent"], ["will it rain in paris", "weather.daily"], ["rain tomorrow", "weather.hourly"]]) {
+ok(dir.SEARCH_STOP_WORDS.has("tomorrow") && !Object.hasOwn(dir.SEARCH_SYNONYMS, "tomorrow"), "\"tomorrow\" is a stop word, not a word for a forecast");
+for (const [q, want] of [["quakes", "earthquakes.recent"], ["quake", "earthquakes.recent"], ["will it rain in paris", "weather.daily"], ["rain tomorrow", "weather.hourly"], ["flights tomorrow", null], ["book a table for tomorrow", null], ["snow crab recipe", null], ["format", null], ["action", null]]) {
   const got = dir.searchDirectory(directoryEntries(Object.fromEntries(KIT_DEFS.map((d) => [d.route, d])), { identityBound }).served.map((e) => ({ ...e, description: dir.directoryDescription(e, e.def) })), q).rows.map(([, e]) => e.name);
+  if (want === null) { ok(got.length === 0, `search "${q}" finds nothing (${got.join(", ") || "nothing"})`); continue; }
   ok(got.includes(want), `search "${q}" finds ${want} (${got.join(", ") || "nothing"})`);
 }
 {

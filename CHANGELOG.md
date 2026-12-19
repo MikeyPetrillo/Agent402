@@ -9,19 +9,22 @@ Older releases, v2.11.0 and earlier, are in
 
 ## v2.29.7 - 2026-12-18
 
+### 2026-12-18 (Claude connector page: by-use prices; on a server with `METERED_MEDIA=on` and `GATEWAY_METERED_BILLING=on`)
+MCP:
+- The Claude connector's page shows the same price as the connector for a tool charged by use.
+
 ### 2026-12-18 (Page reads, PDF headings and connector search)
 Tools:
-- Page reads leave out a heading whose wrapper the page hides (display:none, hidden, visibility:hidden, aria-hidden), as they did before v2.29.6.
-- PDF to markdown keeps numbered steps as text and titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
+- Page reads leave out a heading whose wrapper the page hides (hidden, aria-hidden, or an inline display:none or visibility:hidden), as they did before v2.29.6.
+- PDF to markdown keeps numbered steps that open on a common instruction verb ("1. Enter your name") as text, keeps titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
 - Recent earthquakes reads a month of quakes below magnitude 2.5, which the size limit refused, and its answer carries the shared partial-list fields.
 - The weather anomaly, forecast stability and seasonal outlook answers name their precipitation unit.
 
 MCP:
-- The Claude connector's tools.search matches part of a longer word (quakes) and plain words for a forecast (rain, snow, tomorrow).
-- The Claude connector's page shows the same price as the connector for a tool charged by use.
+- The Claude connector's tools.search matches the end of a longer word in a tool's name (quakes) and plain words for a forecast (rain, snow).
 
 Reliability:
-- A browser job cut short after its worker woke names a retry time.
+- A browser job that runs out of time after its worker woke names a retry time.
 
 ## v2.29.6 - 2026-12-18
 
@@ -41,7 +44,7 @@ Tools:
 - Recent earthquakes take a numeric minimum magnitude and a limit up to 100, and say when more quakes exist than were returned.
 - SEC full-text search can order its best hits newest first, and 8-K hits list their item numbers.
 - Treasury yield history can return one maturity, such as 10Y.
-- PDF to markdown no longer turns page markers, or numbered lines that run on as prose, into headings.
+- PDF to markdown no longer turns page markers, or a number followed by a lower-case word ("1040 on line 1"), into headings.
 - Page reads keep section headings and drop edit links, reference lists and navigation boxes, so word counts reflect the article.
 - Upcoming holidays name December 26 in Canada Boxing Day.
 

@@ -6,7 +6,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import dnsPromises from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { stubGuardResolver, oneV4 } from "./lib/guard-resolver-stub.js";
-import { readEarthquakesInput, pickQuakes, quakeBucketFor, QUAKE_DEFAULT_LIMIT, QUAKE_MAX_LIMIT, QUAKE_FEED_MAX_BYTES, GOV_TOOLS } from "../src/tools/gov-kit.js";
+import { readEarthquakesInput, pickQuakes, quakeBucketFor, QUAKE_DEFAULT_LIMIT, QUAKE_MAX_LIMIT, QUAKE_FEED_MAX_BYTES, QUAKE_FEED_KEEP_MS, __clearQuakeFeedsForTest, GOV_TOOLS } from "../src/tools/gov-kit.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -61,6 +61,25 @@ const status = (fn) => { try { fn(); return 200; } catch (e) { return e.statusCo
   try { r = await t.handler({ minMagnitude: 2, period: "month", limit: 5 }); } catch (e) { err = e; }
   ok(body.length > 5 * 1024 * 1024 && body.length < QUAKE_FEED_MAX_BYTES, `setup: the feed is past 5 MiB (${body.length} bytes)`);
   ok(/1\.0_month/.test(asked) && r?.total === 9000 && r.quakes.length === 5, `a month from magnitude 2 reads (${err?.message || "ok"})`);
+  // Calls at once share one read whatever their minimum and limit, and the
+  // rows are kept for a minute, then read again.
+  let reads = 0;
+  const counted = globalThis.fetch;
+  globalThis.fetch = async (u) => { reads++; await new Promise((res) => setTimeout(res, 30)); return counted(u); };
+  __clearQuakeFeedsForTest();
+  const many = await Promise.all(Array.from({ length: 30 }, (_, i) => t.handler({ minMagnitude: 1 + i / 100, period: "month", limit: 1 + i })));
+  ok(reads === 1 && many.every((m, i) => m.total === 9000 && m.quakes.length === 1 + i), `30 calls at once make one read of the feed (${reads})`);
+  await t.handler({ minMagnitude: 1.5, period: "month" });
+  ok(reads === 1, "a call inside the minute reads nothing more");
+  const realNow = Date.now;
+  Date.now = () => realNow() + QUAKE_FEED_KEEP_MS;
+  try { await t.handler({ minMagnitude: 1.5, period: "month" }); } finally { Date.now = realNow; }
+  ok(reads === 2, `a call after it reads the feed again (${reads})`);
+  __clearQuakeFeedsForTest();
+  let n = 0;
+  globalThis.fetch = async (u) => { const k = ++n; await new Promise((res) => setTimeout(res, 30)); if (k <= 2) throw new Error("down"); return counted(u); };
+  const mixed = await Promise.allSettled([0, 1, 2].map(() => t.handler({ minMagnitude: 1, period: "month" })));
+  ok(mixed.some((m) => m.status === "fulfilled") && (await t.handler({ minMagnitude: 1, period: "month" })).total === 9000, `a failed read is not kept, and a call that shared it tries again (${mixed.map((m) => m.status).join(", ")})`);
   ok(r?.returned === 5 && r.matched === 9000 && r.complete === false && r.truncated === true, "the shared partial-list fields ride along");
 }
 

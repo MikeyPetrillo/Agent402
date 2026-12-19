@@ -326,7 +326,7 @@ function textStart(slot, job) {
     textPump();
   }, cut ? Math.max(1, left) : job.timeoutMs);
   try {
-    slot.worker.postMessage({ id: job.id, ab: job.ab, decodeCapBytes: job.decodeCapBytes }, [job.ab]);
+    slot.worker.postMessage({ id: job.id, ab: job.ab, decodeCapBytes: job.decodeCapBytes, markdown: job.markdown }, [job.ab]);
   } catch (e) {
     textRetire(slot);
     textFinish(slot, "reject", Object.assign(new Error(`PDF worker error: ${e?.message || e}`), { statusCode: 500 }));
@@ -348,11 +348,11 @@ function textPump() {
  *  truncated }. Every refusal of the document is a 422 whose message starts
  *  "Could not parse PDF: ", the deadline's, the heap limit's and the decoded
  *  stream cap's included; a full line is the pool's 503 busy refusal. */
-export function runPdfText(buffer, { timeoutMs = textTimeoutMs, decodeCapBytes = PDF_DECODE_CAP_BYTES } = {}) {
+export function runPdfText(buffer, { timeoutMs = textTimeoutMs, decodeCapBytes = PDF_DECODE_CAP_BYTES, markdown = false } = {}) {
   const who = poolCaller();
   const bytes = Number(buffer?.length) || 0;
   return new Promise((resolve, reject) => {
-    const job = { id: ++textJobId, who, bytes, timeoutMs, endsAt: Date.now() + ceilingLeftMs(), decodeCapBytes, ab: null, timer: null, resolve, reject };
+    const job = { id: ++textJobId, who, bytes, timeoutMs, endsAt: Date.now() + ceilingLeftMs(), decodeCapBytes, markdown: markdown === true, ab: null, timer: null, resolve, reject };
     let slot = null;
     if (textWaiting.length === 0) { try { slot = textFreeSlot(); } catch { slot = null; } }
     if (!slot) {

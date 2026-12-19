@@ -190,15 +190,15 @@ export const SEARCH_STOP_WORDS = Object.freeze(new Set([
   "be", "are", "was", "this", "that", "these", "those", "my", "me", "i", "you", "your", "we", "our", "us",
   "can", "could", "would", "should", "will", "do", "does", "get", "give", "make", "show", "tell", "find", "use",
   "using", "want", "need", "please", "what", "which", "how", "when", "where", "who", "any", "some", "all",
-  "tool", "tools", "agent402", "about", "into", "up", "out", "now", "today", "one", "per",
+  "tool", "tools", "agent402", "about", "into", "up", "out", "now", "today", "tomorrow", "one", "per",
 ]));
 
 /** Plain words for a job whose listing uses another word. */
 export const SEARCH_SYNONYMS = Object.freeze({
-  rain: "forecast", raining: "forecast", rainy: "forecast", snow: "forecast", snowing: "forecast", umbrella: "forecast", tomorrow: "forecast",
+  rain: "forecast", raining: "forecast", rainy: "forecast", snow: "forecast", snowing: "forecast", rainfall: "forecast", snowfall: "forecast", umbrella: "forecast",
 });
-/** A term this long also matches inside a word ("quakes" in "earthquakes"); a
- *  shorter one only starts a word ("rain" is not in "terrain"). */
+/** A term this long also matches the end of a longer word; a shorter one only
+ *  starts a word ("rain" is not in "terrain"). */
 const SEARCH_INSIDE_MIN = 5;
 
 /** Keyword search over the served entries (name, title, listed text). A
@@ -214,13 +214,17 @@ export function searchDirectory(entries, query, limit = 10) {
     const name = e.name.toLowerCase(), title = e.title.toLowerCase(), text = e.description.toLowerCase();
     let score = 0, head = false, hits = 0;
     for (const t of terms) {
-      const same = Object.hasOwn(SEARCH_SYNONYMS, t) ? `|\\b${SEARCH_SYNONYMS[t]}` : "";
-      const word = new RegExp(`${t.length >= SEARCH_INSIDE_MIN ? "" : "\\b"}${t}${same}`);
-      const inName = word.test(name), inTitle = word.test(title), inText = word.test(text);
+      // A term also matches the end of a longer word in a name or title
+      // ("quakes" in "earthquakes"), never the middle of one in the text.
+      const other = Object.hasOwn(SEARCH_SYNONYMS, t) ? SEARCH_SYNONYMS[t] : null;
+      const starts = new RegExp(`\\b${t}`), ends = new RegExp(`${t}s?\\b`);
+      const named = (s) => starts.test(s) || (t.length >= SEARCH_INSIDE_MIN && ends.test(s));
+      const meant = other !== null && title.includes(other);
+      const inName = named(name), inTitle = named(title) || meant, inText = starts.test(text);
       if (inName) score += 4;
       if (inTitle) score += 3;
       if (inText) score += 1;
-      if (inName || inTitle) head = true;
+      if (inName || named(title)) head = true; // a synonym alone counts as one hit, not as the tool's own name
       if (inName || inTitle || inText) hits++;
     }
     if (score > 0 && (head || hits * 2 >= terms.length)) scored.push([score, e]);

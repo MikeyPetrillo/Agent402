@@ -506,6 +506,48 @@ function cellsOf(s, budget) {
   return out;
 }
 
+// The pieces of a cell that holds a person's line with only spaces between its
+// parts ("Jane Doe CEO 415-555-0130", "CEO Jane Doe jdoe@acme.example"): the
+// first address or phone number, and on each side of it a name with a job word
+// before or after it. Null when the cell is anything else, so it is read whole.
+// Only a cell of at most ROW_CELL_MAX characters and 14 words is tried.
+const ROW_CELL_MAX = 160;
+const ROW_ADDRESS = /[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}/i;
+const ROW_PHONE = /[+(]{0,2}\d[\d ().\/-]{5,22}\d/;
+// A date or a time stamp is digits, not a phone number.
+const ROW_DATE = /^(?:19|20)\d{2}[-.\/]?\d{2}[-.\/]?\d{2}/;
+// A word that opens an instruction or names a desk, not a person ("Call
+// Customer Service Representative 800-555-0100").
+const NOT_A_NAME = /^(?:call|contact|email|mail|phone|text|ask|reach|visit|customer|client|member|service|press|public|media|general|main|toll|free|your|our|the|a|an|for|to|or|and|please|new|north|south|east|west|san|los|las|saint|st)$/i;
+function nameAndJob(piece) {
+  const t = piece.trim().split(" ").filter(Boolean);
+  const person = (w) => w.length >= 2 && w.length <= 4 && !w.some((x) => NOT_A_NAME.test(x)) && personNameValue(w.join(" "));
+  if (person(t)) return [t.join(" ")];
+  for (let n = 2; n <= 4 && n < t.length; n++) {
+    const head = t.slice(0, n), rest = t.slice(n).join(" ");
+    if (person(head) && jobValue(rest)) return [head.join(" "), rest];
+    const tail = t.slice(-n), lead = t.slice(0, -n).join(" ");
+    if (person(tail) && jobValue(lead)) return [lead, tail.join(" ")];
+  }
+  return null;
+}
+function spacedRow(cell, budget) {
+  if (cell.length > ROW_CELL_MAX || cell.indexOf(" ") < 0) return null;
+  budget.spend(cell.length * 4);
+  const v = normValue(cell);
+  const m = ROW_ADDRESS.exec(v) || ROW_PHONE.exec(v);
+  if (!m || ROW_DATE.test(m[0]) || v.split(" ").length > 14) return null;
+  const sides = [v.slice(0, m.index), v.slice(m.index + m[0].length)].map((x) => x.replace(/^[\s<>()[\]-]+|[\s<>()[\]-]+$/g, ""));
+  const read = sides.map((x) => (x ? nameAndJob(x) : null));
+  if (read[0] && read[1]) return [...read[0], m[0], ...read[1]];
+  const named = read[0] ? 0 : read[1] ? 1 : -1;
+  // No name in this cell: an address with a job after it ("jdoe@acme.example>
+  // CEO", the name in the cell before) still parts into the two.
+  if (named < 0) return sides[0] === "" && sides[1] && jobValue(sides[1]) && sides[1].split(" ").length <= 4 ? [m[0], sides[1]] : null;
+  const other = sides[1 - named];
+  return named === 0 ? [...read[0], m[0], ...(other ? [other] : [])] : [...(other ? [other] : []), m[0], ...read[1]];
+}
+
 // Whether a value's text is a table: tab-separated, or at least two lines
 // that each split into the same number (three or more) of cells.
 function tabular(v, cells) {
@@ -630,6 +672,15 @@ export function personStructure(body, echoed = () => false, { onOverflow = null,
           group = ++groups;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
+          continue;
+        }
+        // A line whose parts only spaces divide is running text: its match is weak.
+        const parts = businessKey ? null : spacedRow(c, budget);
+        if (parts) {
+          const was = src;
+          if (!src) src = ++srcs;
+          for (const p of parts) if (valueAtom(p, false)) return true;
+          src = was;
           continue;
         }
         if (valueAtom(c, businessKey)) return true;

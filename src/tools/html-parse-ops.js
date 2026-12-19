@@ -65,14 +65,24 @@ const PAGE_CHROME = [
   "[role=\"navigation\"]",
 ].join(", ");
 
-/** Strip page chrome (PAGE_CHROME). With its edit link gone, a wrapped heading
- *  survives extraction by itself. A wrapper is never replaced by its heading:
- *  the wrapper may be what hides it (hidden, aria-hidden, an inline style or a
- *  style-sheet class), and Readability reads that from the wrapper. Changes
- *  `doc` in place. */
+// Whether an element carries a mark that hides it, or a dialog role, which
+// Readability drops: hidden, aria-hidden, or any inline style (an inline style
+// is not parsed here, so a styled wrapper is left as it is).
+const mayHide = (el) => el.hasAttribute("hidden") || el.hasAttribute("aria-hidden") || el.hasAttribute("style") || el.hasAttribute("aria-modal") || el.hasAttribute("role");
+
+/** Strip page chrome (PAGE_CHROME) and unwrap a block that only wraps one
+ *  heading, so a wrapper's class name ("section-header") does not cost the
+ *  article its heading. A wrapper that may be what hides the heading (mayHide)
+ *  is left in place for Readability to judge. Text hidden only by a
+ *  style-sheet rule is not dropped here or by Readability; scrubHidden reports
+ *  it. Changes `doc` in place. */
 export function dropPageChrome(doc) {
   if (!doc?.querySelectorAll) return;
   for (const el of doc.querySelectorAll(PAGE_CHROME)) el.remove();
+  for (const h of doc.querySelectorAll("div > h1, div > h2, div > h3, div > h4, div > h5, div > h6")) {
+    const wrap = h.parentElement;
+    if (wrap && !mayHide(wrap) && wrap.children.length === 1 && wrap.textContent.trim() === h.textContent.trim() && wrap.parentNode) wrap.replaceWith(h);
+  }
 }
 
 /** A published time as YYYY-MM-DD, or null: only a parseable date between

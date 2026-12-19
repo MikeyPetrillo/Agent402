@@ -550,6 +550,41 @@ const QUAKE_BUCKETS = ["significant", "4.5", "2.5", "1.0", "all"];
 // The month feeds of the two smallest buckets pass getJson's 5 MiB default
 // (about 6 and 8 MB), so this feed has a bound of its own.
 export const QUAKE_FEED_MAX_BYTES = 16 * 1024 * 1024;
+// One read of a feed serves every call for it: calls made while it is being
+// read wait for that read, and its rows (only the fields an answer uses) are
+// kept for QUAKE_FEED_KEEP_MS. At most one entry per feed, 20 in all. A call
+// whose shared read failed makes one read of its own, so one caller's deadline
+// is never another caller's answer.
+export const QUAKE_FEED_KEEP_MS = 60_000;
+const quakeFeeds = new Map(); // feed -> { at, rows } or { reading }
+/** Tests: forget every kept feed. */
+export function __clearQuakeFeedsForTest() { quakeFeeds.clear(); }
+async function quakeFeed(feed, { own = false } = {}) {
+  const now = Date.now();
+  for (const [k, e] of quakeFeeds) if (e.rows && now - e.at >= QUAKE_FEED_KEEP_MS) quakeFeeds.delete(k);
+  const held = quakeFeeds.get(feed);
+  if (held?.rows) return held.rows;
+  if (held && !own) {
+    try { return await held.reading; } catch { return quakeFeed(feed, { own: true }); }
+  }
+  const reading = (async () => {
+    const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`, { maxBytes: QUAKE_FEED_MAX_BYTES });
+    return sourceField(data, "features", "list", "The USGS earthquake feed").map((f) => ({
+      properties: { mag: f?.properties?.mag, place: f?.properties?.place, time: f?.properties?.time, url: f?.properties?.url },
+      geometry: { coordinates: f?.geometry?.coordinates },
+    }));
+  })();
+  const entry = { reading };
+  quakeFeeds.set(feed, entry);
+  try {
+    const rows = await reading;
+    quakeFeeds.set(feed, { at: Date.now(), rows });
+    return rows;
+  } catch (e) {
+    if (quakeFeeds.get(feed) === entry) quakeFeeds.delete(feed);
+    throw e;
+  }
+}
 export const QUAKE_DEFAULT_LIMIT = 20;
 export const QUAKE_MAX_LIMIT = 100;
 const blankInput = (v) => v === undefined || v === null || v === "";
@@ -723,8 +758,7 @@ export const GOV_TOOLS = [
     validateInput: readEarthquakesInput,
     handler: async (i) => {
       const { mag, period, minMagnitude, limit } = readEarthquakesInput(i);
-      const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${mag}_${period}.geojson`, { maxBytes: QUAKE_FEED_MAX_BYTES });
-      const features = sourceField(data, "features", "list", "The USGS earthquake feed");
+      const features = await quakeFeed(`${mag}_${period}`);
       return { minMag: mag, ...(minMagnitude !== null ? { minMagnitude } : {}), period, ...pickQuakes(features, { minMagnitude, limit }), source: "earthquake.usgs.gov (public domain)" };
     },
   },
