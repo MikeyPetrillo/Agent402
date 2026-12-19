@@ -486,7 +486,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   delete process.env.SOR_WALLET_DAILY_GROSS_USD;
   const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
   const at = server.indexOf("spendPaidBack(req.__externalSpends"), before = server.slice(at - 700, at);
-  ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /!req\.creditsSettled && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for credits, cards or free calls");
+  ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /req\.creditsStarter !== true && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for a starter balance, a per-call card or a free call");
   __reset();
 }
 

@@ -593,7 +593,7 @@ Loaded when an index, discovery, router or buyer file is read.
   calls it. Each enabled chain gets Base's domain check, split-price refusal, evidence wallets,
   capped validity, signed-amount assert and chain-truth refusal read (`EVM_RPC_<id>` overrides the
   RPC), its own rolling 24 h ceiling (`SOR_WALLET_DAILY_MAX_USD_<CHAIN>`, default $25, on spend no
-  buyer's on-chain payment has covered: `spendPaidBack`; credits and cards stay counted), a ceiling on
+  buyer's settled payment has covered: `spendPaidBack`; a starter balance or a per-call card stays counted), a ceiling on
   everything paid out (`SOR_WALLET_DAILY_GROSS_USD[_<CHAIN>]`, default 10 times it), and a
   low-balance refusal on its own reading of the same address (`UPSTREAM_BUYER_LOW_USD_<CHAIN>`,
   else `UPSTREAM_BUYER_LOW_USD`), one word per chain under `upstreamBuyerEvm` on

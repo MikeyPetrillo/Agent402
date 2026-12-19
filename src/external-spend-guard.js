@@ -212,9 +212,11 @@ function releasePayerShared(pre) {
 // unbounded behaviour - the fee-bid lesson).
 //
 // PAID BACK. The ceiling is for money the service can lose, so a spend leaves
-// it once the buyer's own payment for that call has settled on a chain for at
-// least as much (spendPaidBack, called by src/server.js on settle evidence). A
-// call paid with credits or a card stays counted: that money can be disputed.
+// it once the buyer's own payment for that call has settled for at least as
+// much (spendPaidBack, called by src/server.js on settle evidence): on a chain,
+// or from a bought credits balance, which is paid for in advance under its own
+// daily purchase limit (src/credits-sales.js). A starter balance and a card
+// charged for the one call stay counted.
 // A second ceiling bounds everything paid out in the day, paid back or not:
 // SOR_WALLET_DAILY_GROSS_USD (and _<CHAIN>), default PAID_OUT_MULTIPLIER times
 // the chain's own ceiling; `0` or `off` disables it.
@@ -676,7 +678,7 @@ export function walletDailyPaidOutUsd(chain, now = Date.now()) {
 }
 
 /**
- * The buyer's payment for a call settled on a chain for `usd`: the spends of
+ * The buyer's payment for a call settled for `usd`: the spends of
  * that call it covers in full leave their chain's daily ceiling. A spend it
  * does not cover, or whose answer was withheld, stays. Call it on settle
  * evidence only, never on a handler's success.

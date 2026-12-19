@@ -13441,14 +13441,14 @@ app.use((req, res, next) => {
       // getHeader is case-insensitive but NOT prefix-insensitive, so check both.
       const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
       // What an outside seller was paid for this call leaves the chain wallet's
-      // daily ceiling once the buyer's payment for it is shown settled on a
-      // chain (src/external-spend-guard.js spendPaidBack). Credits and cards
-      // can be disputed later, so those calls stay counted.
+      // daily ceiling once the buyer's payment for it is shown settled, on a
+      // chain or from a bought credits balance (src/external-spend-guard.js
+      // spendPaidBack). A starter balance and a per-call card stay counted.
       if (Array.isArray(req.__externalSpends) && req.__externalSpends.length && !FREE_MODE && res.statusCode === 200
-        && !req.creditsSettled && !req.stripeSettled && res.getHeader("X-Pow-Accepted") !== "true" && res.getHeader("X-Trial-Accepted") !== "true") {
+        && req.creditsStarter !== true && !req.stripeSettled && res.getHeader("X-Pow-Accepted") !== "true" && res.getHeader("X-Trial-Accepted") !== "true") {
         try {
           if (paidAndSettled(req, res, { settleReceipt })) {
-            spendPaidBack(req.__externalSpends, mppSettledMethod(req)
+            spendPaidBack(req.__externalSpends, mppSettledMethod(req) || req.creditsSettled
               ? lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)
               : paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network));
           }
