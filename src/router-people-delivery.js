@@ -703,7 +703,13 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // title outside it.
   const holds = (n, j) => !n.by || n.by === j.by;
   // A title key that names no job ("title", "post_title"; not "job_title").
-  const bare = (j) => j.bare ??= /^title$/i.test(j.key) || thingTitle(j.key);
+  // Read once per key, as `titled` is.
+  let thingKey = null, thingIs = false;
+  const ofThing = (k) => {
+    if (k !== thingKey) { budget.spend(k.length); thingKey = k; thingIs = thingTitle(k); }
+    return thingIs;
+  };
+  const bare = (j) => j.bare ??= /^title$/i.test(j.key) || ofThing(j.key);
   const wholeJob = (j) => !bare(j) || (j.plain ??= plainJob(j.text));
   const prose = (n, ...xs) => {
     const [j, c] = xs.length > 1 ? xs : [null, xs[0]];
@@ -735,7 +741,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   };
   // A bare "title" beside a name of its own may be a headline's, so it has to
   // be a job and nothing else, and the name under no byline.
-  const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && !thingTitle(j.key) && wholeJob(j);
+  const jobOf = (n, j) => n.plain && !n.by && n.group === j.group && titled(j) && !ofThing(j.key) && wholeJob(j);
   const check = () => {
     if (!near(name)) return;
     if (box && !name.src && name.group === box.group && localNamesPerson(box.local, name.words)) {

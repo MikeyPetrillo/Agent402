@@ -529,7 +529,9 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const atCells = (() => { const c = ("a".repeat(60) + "@").repeat(7).slice(0, 400); return Array.from({ length: Math.floor((M - 4) / 403) }, () => c); })();
   const shapes = { atCells, csvTiny: fillTo("A,"), tinyStrArr: Array.from({ length: Math.floor(M / 4) }, () => "a"), tinyKeys: Object.fromEntries(Array.from({ length: Math.floor(M / 8) }, (_, i) => [i.toString(36), 1])), names: Array.from({ length: Math.floor(M / 8) }, () => "Aa Bb"), numbers: Array.from({ length: Math.floor(M / 8) }, () => 1234567),
     // A job in every cell of a value whose key is as long as the value.
-    longKey: { email: "Jane Doe <jdoe@a.co>", name: "Jane Doe", [`${"title ".repeat(Math.floor(M / 13))}x`]: "VP,".repeat(Math.floor(M / 7)) } };
+    longKey: { email: "Jane Doe <jdoe@a.co>", name: "Jane Doe", [`${"title ".repeat(Math.floor(M / 13))}x`]: "VP,".repeat(Math.floor(M / 7)) },
+    // A long key of many words, with a job in every cell of its value.
+    wordyKey: { email: "Jane Doe <jdoe@a.co>", name: "Jane Doe", [`pr${"Pr".repeat(35)}Title`]: "VP,".repeat(Math.floor((M - 160) / 3)) } };
   for (const [k, b] of Object.entries(shapes)) {
     let units = 0;
     const t0 = oursMs();
