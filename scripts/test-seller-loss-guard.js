@@ -173,6 +173,19 @@ reset();
   reset();
   let late = 0;
   for (let i = 0; i < 25; i++) { const x = await run([listing(7)], unshown(true), 2200 + i); late += x.paid.length; await new Promise((f) => setTimeout(f, 5)); }
+  reset();
+  {
+    const { walletDailySpentUsd } = await import("../src/external-spend-guard.js");
+    const before = walletDailySpentUsd("base");
+    for (let i = 0; i < 4; i++) await run([listing(7)], unshown(false), 2250 + i);
+    await new Promise((f) => setTimeout(f, 20));
+    ok(Math.abs(walletDailySpentUsd("base") - before) < 1e-9, "a payment shown never taken leaves the chain's day");
+    reset();
+    for (let i = 0; i < 10; i++) await run([listing(4)], () => paidAnswer({ ok: 1 }), 2260 + i);
+    let after = 0;
+    for (let i = 0; i < 25; i++) { const x = await run([listing(4)], failing, 2280 + i); after += x.paid.length; }
+    ok(after === 10, `what a seller delivered raises its allowance (${after} calls of $0.50, 2 without)`);
+  }
   ok(late === 2, `a charge the chain shows later counts then (${late} calls of $0.50)`);
   reset();
   const never = () => { throw Object.assign(new Error("HTTP 404"), { statusCode: 502, committed: true, signedUsd: 0.5, chargeShown: false, laterCharge: () => new Promise(() => {}) }); };
@@ -196,6 +209,11 @@ reset();
   ok(C.avmPaymentOf(payload).id === txn.txID() && C.avmChargeReader({ payload: {}, validRounds: 150 }) === null, "an Algorand payment is read from what was signed");
   const avm = (round, found) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://idx.example/"], fetchImpl: async (u) => { if (round === null) throw new Error("down"); return u.endsWith("/health") ? Response.json({ round }) : u === `https://idx.example/v2/transactions/${txn.txID()}` && found ? Response.json({ transaction: { "confirmed-round": 5 } }) : new Response("{}", { status: 404 }); } })();
   ok(await avm(20, true) === true && await avm(152, false) === false && await avm(151, false) === null && await avm(null) === null, "confirmed, past its last round, still valid and unreadable are told apart");
+  const two = (b) => C.avmChargeReader({ payload, validRounds: 150, indexers: ["https://a.example", "https://b.example"], fetchImpl: async (u) => (u.endsWith("/health") ? Response.json({ round: u.startsWith("https://a.") ? 152 : b }) : new Response("{}", { status: 404 })) })();
+  ok(await two(152) === false && await two(100) === null, "no only when every indexer says no");
+  const { readFileSync } = await import("node:fs");
+  const buyer = readFileSync(new URL("../src/x402-buyer.js", import.meta.url), "utf8");
+  ok(/laterCharge = chain === "solana"\s*\? svmChargeReader\(\{ mark: payload\?\.mark, sentAtUnix \}\)\s*: chain === "algorand"\s*\? avmChargeReader\(\{ payload, validRounds: AVM_VALID_ROUNDS \}\)/.test(buyer), "the payer asks each rail's own reader");
 
   const sent = 1_800_000_000;
   const row = (signature, o = {}) => ({ signature, err: null, blockTime: sent + 5, memo: "[7] order-1", ...o });

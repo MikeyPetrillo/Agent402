@@ -642,7 +642,7 @@ function shortCells(cells, from, to) {
 // contact are left to the other rules.
 // Words are read left to right once each.
 const SPACED_WORDS = 8;
-const COMPANY_JOB_RE = /\b(?:recruiter|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
+const COMPANY_JOB_RE = /\b(?:recruiter|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
 // "Director" straight after a first and a last name ("Blue Ridge Funeral
 // Director" is a business).
 const BARE_JOB_RE = /^(?:director|manager)\b/i;

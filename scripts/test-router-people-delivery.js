@@ -679,7 +679,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
       .map((job) => [`Jane Doe ${job} 415-555-0130`, `Robert Ray ${job} rray@gmail.com`]),
     ["Palo Alto Dentist 650-555-0100", "Santa Monica Plumber 310-555-0100"], ["Silver Lake Electrician 213-555-0100", "Blue Ridge Realtor 828-555-0100"],
     ["Grand Rapids Attorney 616-555-0100", "Beverly Hills Surgeon 310-555-0100"], ["Baton Rouge Mechanic 225-555-0100", "Long Beach Notary 562-555-0100"],
-    ["Blue Ridge Bakery blueridge@gmail.com", "Sunny Side Cafe sunnyside@gmail.com"], ["Blue Ridge Funeral Director 828-555-0100", "Green Valley Property Manager 520-555-0111"],
+    ["Blue Ridge Bakery blueridge@gmail.com", "Sunny Side Cafe sunnyside@gmail.com"], ["Grand Hyatt General Manager 415-555-0132", "Park Plaza General Manager 212-555-0188"], ["Jane Doe CEO 415-555-0132"], ["Blue Ridge Funeral Director 828-555-0100", "Green Valley Property Manager 520-555-0111"],
     ["Night Shift Supervisor 415-555-0100", "Front Desk Manager 415-555-0101"], ["Call Customer Service Representative 800-555-0100", "Contact Support Agent 415-555-0100"],
     ["New York Attorney Directory 212-555-0100", "Sales Manager sales@acme.com"], ["Golden Gate Bridge 415-921-5858", "Order 4155550130 shipped to the owner"],
     ["Tiffany Chef Knife 1234567890", "Iron Man Director Cut 1234567890"], ["Abraham Lincoln President 1861-1865", "George Washington President 1789 - 1797"],
