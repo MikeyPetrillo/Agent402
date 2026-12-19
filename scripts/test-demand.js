@@ -14,6 +14,39 @@ if (!md.includes("This is the first paragraph of the document, wrapped across li
 if (!md.includes("- first bullet") || !md.includes("- second bullet")) fail(`bullets missed:\n${md}`);
 console.log("textToMarkdown ✓ (headings, numbered sections, paragraphs, bullets)");
 
+// Prose that only looks like a heading, page markers and running page headers
+// (the shapes of a tax form's text layer): none becomes a heading.
+{
+  const form = textToMarkdown(
+    "Request for Taxpayer\n\n-- 1 of 6 --\nForm W-9 (Rev. 3-2024) \tPage 2\n1040 on line 1. Enter your business, trade, or DBA\nname on line 2.\n\n2553 electing to be taxed as a\ncorporation.\n\n-- 2 of 6 --\nForm W-9 (Rev. 3-2024) \tPage 3\n\nLine 3b\nCheck the box.\n\n-- 3 of 6 --"
+  );
+  const heads = (form.match(/^## .*/gm) || []).filter((h) => h !== "## Request for Taxpayer");
+  if (heads.join("|") !== "## Line 3b") fail(`only "Line 3b" is a heading here, got ${JSON.stringify(heads)}:\n${form}`);
+  if (/-- \d+ of \d+ --/.test(form)) fail(`page markers leaked:\n${form}`);
+  if (/Page [23]/.test(form)) fail(`running page header leaked:\n${form}`);
+  // A "Page N" line that appears once is the author's text, not a running header.
+  if (!textToMarkdown("See the notes.\nContinued on Page 4\nMore text.").includes("Continued on Page 4")) fail("a one-off \"Continued on Page 4\" line was dropped");
+  // Lines that repeat but name other pages than their own are the author's text.
+  const cont = textToMarkdown("Intro.\nContinued on Page 4\n-- 1 of 3 --\nMore.\nContinued on Page 7\n-- 2 of 3 --\nEnd.");
+  if (!cont.includes("Continued on Page 4") || !cont.includes("Continued on Page 7")) fail(`repeated "Continued on Page N" lines on other pages were dropped:\n${cont}`);
+  // A header numbered apart from the physical pages (an unnumbered cover) stays as text, never a heading.
+  const offset = textToMarkdown("Cover\n-- 1 of 3 --\nGuide Page 1\nBody one.\n-- 2 of 3 --\nGuide Page 2\nBody two.\n-- 3 of 3 --");
+  if (/^## .*Guide Page/m.test(offset) || (offset.match(/Guide Page/g) || []).length !== 2) fail(`a header numbered apart from its pages must stay as plain text, never a heading:\n${offset}`);
+  const back = textToMarkdown("A.\n-- 1 of 3 --\nContinued from Page 1\nB.\n-- 2 of 3 --\nContinued from Page 2\nC.\n-- 3 of 3 --");
+  if (!back.includes("Continued from Page 1") || !back.includes("Continued from Page 2")) fail(`back-pointers were dropped:\n${back}`);
+  // Next-page pointers, same-page repeats and huge numbers are the author's text.
+  const next = textToMarkdown("A.\nContinued on Page 2\n-- 1 of 3 --\nB.\nContinued on Page 3\n-- 2 of 3 --\nC.\n-- 3 of 3 --");
+  if (!next.includes("Continued on Page 2") || !next.includes("Continued on Page 3")) fail(`next-page pointers were dropped:\n${next}`);
+  const same = textToMarkdown("A.\nSee Page 9\nB.\nSee Page 9\n-- 1 of 2 --\nC.\n-- 2 of 2 --");
+  if ((same.match(/See Page 9/g) || []).length !== 2) fail(`a repeated pointer on one page was dropped:\n${same}`);
+  const huge = textToMarkdown("A.\nRef Page 99999999999999999999\n-- 1 of 2 --\nB.\nRef Page 99999999999999999998\n-- 2 of 2 --");
+  if ((huge.match(/Ref Page/g) || []).length !== 2) fail(`lines with huge page numbers were dropped:\n${huge}`);
+  if (!form.includes("1040 on line 1. Enter your business, trade, or DBA name on line 2.")) fail(`numbered prose not kept as a paragraph:\n${form}`);
+  if (!form.includes("2553 electing to be taxed as a corporation.")) fail(`fragment not joined to its sentence:\n${form}`);
+  if (!textToMarkdown("12 Results\nThe data.").includes("## 12 Results")) fail("a short numbered section with a capitalized title is still a heading");
+  console.log("textToMarkdown ✓ (numbered prose, joining-word fragments, page markers and running headers are not headings)");
+}
+
 
 console.log("\ndemand-kit: all assertions passed");
 process.exit(0);

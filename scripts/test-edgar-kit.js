@@ -206,6 +206,11 @@ const ok = (c, m) => { if (c) console.log(`ok - ${m}`); else { assertFail++; con
   // [label, run(), its hits page, check on the answer with hits]
   const callers = [
     ["edgar-search", () => h("edgar-search")({ q: "going concern", forms: "10-Q", days: 90, limit: 5 }), hitsOf(hit("10-Q", [ISSUER])), (r) => r.hits.length === 1],
+    ["edgar-search sort=newest", () => h("edgar-search")({ q: "tariff", forms: "8-K", sort: "newest", limit: 2 }), { hits: { total: { value: 3 }, hits: [
+      { _id: "0000000001-26-000001:a.htm", _source: { form: "8-K", ciks: [ISSUER], file_date: "2026-03-01", adsh: "0000000001-26-000001", items: ["2.02", "9.01"] } },
+      { _id: "0000000001-26-000003:c.htm", _source: { form: "8-K", ciks: [ISSUER], file_date: "2026-11-01", adsh: "0000000001-26-000003", items: ["7.01"] } },
+      { _id: "0000000001-26-000002:b.htm", _source: { form: "8-K", ciks: [ISSUER], file_date: "2026-06-01", adsh: "0000000001-26-000002" } },
+    ] } }, (r) => r.sort === "newest" && r.hits.length === 2 && r.hits[0].filedDate === "2026-11-01" && r.hits[1].filedDate === "2026-06-01" && JSON.stringify(r.hits[0].items) === '["7.01"]' && Array.isArray(r.hits[1].items) && r.hits[1].items.length === 0],
     ["edgar-recent-ipos (recent filings)", () => h("edgar-recent-ipos")({ form: "S-1", days: 30, limit: 5 }), hitsOf(hit("S-1", [ISSUER])), (r) => r.filings.length === 1],
     ["edgar-insider-trades", () => h("edgar-insider-trades")({ cik: ISSUER, days: 90, limit: 5 }), hitsOf(hit("4", [OWNER, ISSUER])), (r) => r.trades.length === 1],
     ["13F manager resolve", () => kit.resolveManager({ name: "Berkshire Hathaway" }), hitsOf(hit("13F-HR", ["0001067983"])), (r) => r.cik === "0001067983"],
@@ -275,6 +280,7 @@ for (const [slug, args, label] of [
   ["edgar-recent-ipos", { form: "@@bad@@" }, "edgar-recent-ipos rejects malformed form"],
   ["edgar-search", {}, "edgar-search rejects missing q"],
   ["edgar-search", { q: "test", locationCode: "USA" }, "edgar-search rejects non-2-letter locationCode"],
+  ["edgar-search", { q: "test", sort: "oldest" }, "edgar-search rejects a sort other than relevance or newest"],
 ]) {
   try { await h(slug)(args); ok(false, label); }
   catch (e) { ok(e.statusCode === 400, label + ` (got ${e.statusCode})`); }

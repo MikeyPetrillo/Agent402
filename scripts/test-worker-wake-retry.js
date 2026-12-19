@@ -68,6 +68,26 @@ const { runOnWorker, isConnectFailure, connectFailureClass, isEdgeUnavailable, w
   await new Promise((r2) => s.srv.close(r2));
 }
 
+// --- a connector's paid call: its run ceiling is short, the wake still retries --
+// Prod 2026-12-18: a paid MCP call runs under the connector's ceiling (about
+// 20 s), which capped the worker deadline below the default per-attempt
+// minimum (20 s), so the first refusal from a sleeping worker ended the call
+// "after 1 attempt". The minimum now scales to the capped deadline.
+{
+  const { withRunCeiling } = await import("../src/run-ceiling.js");
+  const port = await getFreePort();
+  process.env.RENDER_WORKER_URL = `http://127.0.0.1:${port}`;
+  const s = stub((req, res) => json(res, 200, { ok: true }));
+  setTimeout(() => listenOn(s.srv, port), 1200);
+  let r = null, err = null;
+  try { r = await withRunCeiling(18_000, () => runOnWorker("render", { url: "https://agent402.tools/llms.txt" })); } catch (e) { err = e; }
+  ok(r?.ok === true && s.calls() === 1, `under an 18 s run ceiling a starting worker is retried with the default minimum (${err?.message || "ok"})`);
+  await new Promise((r2) => s.srv.close(r2));
+  let err2 = null;
+  try { await runOnWorker("render", {}, { timeoutMs: 1500, minAttemptMs: 1000 }); } catch (e) { err2 = e; }
+  ok(/\(no time left for another attempt\)$/.test(String(err2?.message)), `a call that runs out of time says so (${err2?.message})`);
+}
+
 // --- edge 503 while starting, then the worker answers -------------------------
 {
   const s = stub((req, res, n) => (n <= 2

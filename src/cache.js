@@ -135,7 +135,7 @@ export const CACHEABLE_ROUTES = {
   "/api/fx-rate":          { ttl:   300, keyFields: ["from", "to", "amount"] },
   "/api/weather-forecast": { ttl:   600, keyFields: ["lat", "lon"] },
   "/api/weather-alerts":   { ttl:   300, keyFields: ["area"] },
-  "/api/earthquakes":      { ttl:   300, keyFields: ["minMag", "period"] },
+  "/api/earthquakes":      { ttl:   300, keyFields: ["minMag", "period", "minMagnitude", "limit"] },
 
   // Product/code lookups — effectively static.
   "/api/barcode-lookup":   { ttl: 86400, keyFields: ["code"] },

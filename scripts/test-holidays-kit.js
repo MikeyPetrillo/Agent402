@@ -11,7 +11,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { pushAll } from "./lib/spread-safe.js";
 import { HOLIDAY_TOOLS, t2Closed } from "../src/tools/holidays-kit.js";
 import { DATA_TOOLS } from "../src/tools/data-kit.js";
-import { __setHolidayReadForTests, __setNowForTests, __caches, MAX_ENTRIES, FRESH_MS, MAX_AGE_MS, toDay, HOLIDAY_API, V3_API, observedDates } from "../src/tools/holiday-source.js";
+import { __setHolidayReadForTests, __setNowForTests, __caches, MAX_ENTRIES, FRESH_MS, MAX_AGE_MS, toDay, HOLIDAY_API, V3_API, observedDates, holidayNameFor } from "../src/tools/holiday-source.js";
 import { EXCHANGES, daySchedule } from "../src/tools/exchange-calendars.js";
 import { FREE_TIER_SLUGS } from "../src/free-tier.js";
 import { KIT2 } from "../src/tools/kit2.js";
@@ -780,6 +780,20 @@ for (const t of [tool("public-holidays"), ...HOLIDAY_TOOLS]) {
   ok(await failWith((u) => { if (u.startsWith(V3_API)) return []; throw Object.assign(new Error("Source URL returned HTTP 400"), { statusCode: 422, upstreamStatus: 400 }); }) === 200, "a v4 window refusal is answered from v3 before its end of life");
   ok(await failWith(() => { throw Object.assign(new Error("Source URL's host returned HTTP 503"), { statusCode: 502, upstreamStatus: 503 }); }) === 502, "a source 5xx with nothing cached is a 502");
   ok(await failWith(() => ({ not: "a list" })) === 502, "an unexpected shape from the source is a 502");
+}
+
+// Canada calls December 26 Boxing Day; the source names it St. Stephen's Day.
+{
+  ok(holidayNameFor("CA", "2026-12-26", "St. Stephen's Day") === "Boxing Day", "Canada's December 26 reads Boxing Day");
+  ok(holidayNameFor("IE", "2026-12-26", "St. Stephen's Day") === "St. Stephen's Day", "Ireland keeps St. Stephen's Day");
+  ok(holidayNameFor("CA", "2026-12-25", "Christmas Day") === "Christmas Day" && holidayNameFor("CA", "2026-12-26", "Other") === "Other", "only the listed name on the listed date changes");
+  const t = HOLIDAY_TOOLS.find((x) => x.slug === "next-holidays");
+  const day = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  __setHolidayReadForTests((u) => (/\/CA\//.test(u) ? [{ date: day.slice(0, 5) + "12-26" >= day ? day.slice(0, 5) + "12-26" : (Number(day.slice(0, 4)) + 1) + "-12-26", name: "St. Stephen's Day", nationalHoliday: true, subdivisionCodes: null, holidayTypes: ["Public"] }] : fixtureRead(u)));
+  try {
+    const r = await t.handler({ country: "CA" });
+    ok(r.holidays.length === 1 && r.holidays[0].name === "Boxing Day", `next-holidays answers Boxing Day for Canada (${r.holidays.map((h) => h.name).join(", ")})`);
+  } finally { __setHolidayReadForTests(fixtureRead); }
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

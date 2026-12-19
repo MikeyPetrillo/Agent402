@@ -152,6 +152,11 @@ async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, mi
   const base = workerUrl();
   const started = Date.now();
   timeoutMs = capByCeiling(timeoutMs); // the run's own ceiling ends the wait too (src/run-ceiling.js)
+  // A retry needs room for the job after its wait. Under a short ceiling (a
+  // connector's paid call has about 20 s in all) the full minimum would leave
+  // no room for any retry, so a sleeping worker's first refusal ended the
+  // call: the minimum scales down to a third of the call's own deadline.
+  minAttemptMs = Math.min(minAttemptMs, Math.floor(timeoutMs / 3));
   const ac = new AbortController();
   // The timer's abort carries a TimeoutError, so the failure monitor counts
   // it as the worker timing out rather than the caller canceling.
@@ -192,7 +197,8 @@ async function dispatch(slug, input, { signal, timeoutMs = WORKER_TIMEOUT_MS, mi
       }
       const wait = wakeBackoffMs(attempt);
       if (!canRetry(wait)) {
-        throw Object.assign(new Error(`render worker unreachable: ${failure} after ${attempt + 1} attempt${attempt ? "s" : ""}`), { statusCode: 503, retryAfter: 5 });
+        const stop = ac.signal.aborted ? "the caller left" : "no time left for another attempt";
+        throw Object.assign(new Error(`render worker unreachable: ${failure} after ${attempt + 1} attempt${attempt ? "s" : ""} (${stop})`), { statusCode: 503, retryAfter: 5 });
       }
       res = undefined;
       await sleep(wait, ac.signal);

@@ -564,6 +564,12 @@ function isoDate(d) { return new Date(d).toISOString().slice(0, 10); }
 // Map an efts hit to a stable, agent-friendly row. The raw hit shape has
 // _source with adsh (accession), display_names (which embed the ticker in
 // parens), and various other fields with under_score names.
+/** A full-text-search hit as edgar-search lists it: the shared fields plus
+ *  the 8-K item numbers the index carries ("2.02", "9.01"). */
+function searchHit(hit) {
+  const items = hit?._source?.items;
+  return { ...mapEftsHit(hit), items: Array.isArray(items) ? items.map(String) : [] };
+}
 function mapEftsHit(hit) {
   const s = hit?._source ?? {};
   const acc = s.adsh ?? null;
@@ -924,7 +930,14 @@ function readEdgarSearchInput(i) {
   const forms = typeof i.forms === "string" && i.forms.trim() ? i.forms.trim().toUpperCase() : null;
   const locationCode = typeof i.locationCode === "string" && i.locationCode.trim() ? i.locationCode.trim().toUpperCase() : null;
   if (locationCode && !/^[A-Z]{2}$/.test(locationCode)) throw bad("locationCode must be a 2-letter US state code");
-  return { q, forms, locationCode };
+  const sort = i.sort === undefined || i.sort === null || i.sort === "" ? "relevance" : String(i.sort).trim().toLowerCase();
+  if (!["relevance", "newest"].includes(sort)) throw bad('"sort" must be relevance (default) or newest');
+  return { q, forms, locationCode, sort };
+}
+/** Full-text hits newest first by filing date, ties by accession number
+ *  (newest first). Pure; exported for tests. */
+export function newestFirst(hits) {
+  return [...hits].sort((a, b) => String(b.filedDate || "").localeCompare(String(a.filedDate || "")) || String(b.accessionNumber || "").localeCompare(String(a.accessionNumber || "")));
 }
 /** The input checks of edgar-recent-ipos, run before payment and before any source is read. */
 function readEdgarRecentIposInput(i) {
@@ -1173,6 +1186,9 @@ EDGAR_TOOLS.push(
       'General-purpose full-text search across every SEC filing since 2001. Put a phrase in quotes to find it word for word: "material weakness" in 10-Ks, "going concern" in 10-Qs; without quotes the words may stand apart. Supports form-type, CIK, US-state, and date-window filters. Source: EDGAR full-text search (efts.sec.gov). ?q=%22going+concern%22&forms=10-Q&days=30',
     tags: ["edgar", "sec", "search", "full-text", "filings", "10-K", "10-Q", "8-K", "screen"],
     discovery: {
+      // The 402 listing has no room for sort (the input-schema byte cap would
+      // drop q's maxLength); the route, /openapi.json and the directory take it.
+      listingOmitsInputs: ["sort"],
       input: { q: '"going concern"', forms: "10-Q", days: 90, limit: 5 },
       inputSchema: {
         properties: {
@@ -1183,6 +1199,7 @@ EDGAR_TOOLS.push(
           days: { type: "number", description: "Lookback window in days, 1-3650 (default unset = all-time)" },
           locationCode: { type: "string", description: 'Two-letter US state code to filter by issuer location (e.g. "CA")' },
           limit: { type: "number", description: "Max hits to return, 1-100 (default 25)" },
+          sort: { type: "string", enum: ["relevance", "newest"], description: "relevance (default) or newest: the best-matching hits (up to 100) by filing date, newest first" },
         },
         required: ["q"],
       },
@@ -1193,15 +1210,16 @@ EDGAR_TOOLS.push(
           windowDays: 90,
           total: 1287,
           returned: 5,
+          sort: "relevance",
           hits: [
-            { accessionNumber: "0001213900-25-088888", form: "10-Q", filedDate: "2025-11-10", cik: "0001234567", displayNames: ["Example Distressed Co"], url: "https://www.sec.gov/Archives/edgar/data/1234567/000121390025088888/ex10q.htm", primaryDocument: "ex10q.htm" },
+            { accessionNumber: "0001213900-25-088888", form: "10-Q", filedDate: "2025-11-10", cik: "0001234567", displayNames: ["Example Distressed Co"], url: "https://www.sec.gov/Archives/edgar/data/1234567/000121390025088888/ex10q.htm", primaryDocument: "ex10q.htm", items: [] },
           ],
         },
       },
     },
     validateInput: (i) => { if (i.ticker || i.cik) checkCompany(i); readEdgarSearchInput(i); },
     handler: async (i) => {
-      const { q, forms, locationCode } = readEdgarSearchInput(i);
+      const { q, forms, locationCode, sort } = readEdgarSearchInput(i);
       const limit = clampInt(i.limit, 25, 1, 100);
       let ciks = null;
       if (i.ticker || i.cik) {
@@ -1227,7 +1245,8 @@ EDGAR_TOOLS.push(
         endDate: endd,
         total,
         returned: Math.min(hits.length, limit),
-        hits: hits.slice(0, limit).map(mapEftsHit),
+        sort,
+        hits: (sort === "newest" ? newestFirst(hits.map(searchHit)) : hits.map(searchHit)).slice(0, limit),
         source: "SEC EDGAR full-text search (efts.sec.gov, public domain)",
       };
     },

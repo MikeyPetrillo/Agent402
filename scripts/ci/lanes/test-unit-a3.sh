@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (43 scripts, one process each)
+# @step 1: Offline suites (44 scripts, one process each)
 # /api/route neutral cross-seller router envelope (per-row shape, include filter, missing-query)
 t node scripts/test-route-envelope.js
 # Tool correctness regressions (20 wrong-answer bugs from the review; boots free-mode, TZ=UTC)
@@ -82,6 +82,8 @@ t node scripts/test-credits-starter-boot.js
 t node scripts/test-mcp-credits-connector.js
 # Directory connector (/mcp/claude): the allowlist cleared and inside the directory policy, a tool of each denied class refused even when the allowlist names it, the served list, instructions and search held to it, each allowed tool served and charged from credits, a denied slug, a catch-all call, an unlisted input and a payment in the call refused with nothing charged (real kit definitions, real connector and credits gate, port 0)
 t node scripts/test-claude-directory.js
+# The same with by-use billing on (METERED_MEDIA and GATEWAY_METERED_BILLING): a route that settles what it used is listed "up to" its price, and only then
+t env METERED_MEDIA=on GATEWAY_METERED_BILLING=on node scripts/test-claude-directory.js
 # Directory connector's documentation page (/connectors/claude): the served tool list and prices derived, the model-backed tool marked, sign-in, credits, cap, data handling and support named, no wallet or crypto wording whatever CREDITS_CRYPTO says, noindex (offline)
 t node scripts/test-claude-directory-page.js
 # Credits connector descriptions: no tool, catalog.search or catalog.find row an app signed in to credits reads tells a wallet how to pay, the wallet connector keeps the catalog's text, and every catalog description is clean after the rewrite (offline connector, then one free-mode boot)

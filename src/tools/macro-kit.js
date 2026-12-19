@@ -137,6 +137,26 @@ const TREASURY_YIELD_TENORS = [
 ];
 export const TREASURY_YIELD_SOURCE = "U.S. Treasury Daily Treasury Par Yield Curve Rates";
 
+const YIELD_KEYS = TREASURY_YIELD_TENORS.map(([, key]) => key);
+/** The yield key a maturity names, or null for none: "10Y", "10-year",
+ *  "10 yr", "yr10", "3M", "3 Mo", "3-month" and "mo3" all read. A blank
+ *  maturity is undefined (every column). Pure; exported for tests. */
+export function yieldKeyOf(maturity) {
+  if (maturity === undefined || maturity === null || String(maturity).trim() === "") return undefined;
+  const m = String(maturity).trim().toLowerCase().replace(/[\s_-]+/g, "");
+  if (YIELD_KEYS.includes(m)) return m;
+  const hit = /^(\d+)(m|mo|mos|month|months|y|yr|yrs|year|years)$/.exec(m);
+  if (!hit) return null;
+  const key = `${hit[2].startsWith("m") ? "mo" : "yr"}${Number(hit[1])}`;
+  return YIELD_KEYS.includes(key) ? key : null;
+}
+const MATURITY_LABELS = "1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y or 30Y";
+function readYieldHistoryInput(i) {
+  const key = yieldKeyOf(i?.maturity);
+  if (key === null) throw bad(`"maturity" must be one of ${MATURITY_LABELS}`);
+  return { key };
+}
+
 // The year's file in Treasury's rate archives (us-macro-series treasuryArchiveUrl).
 export function treasuryYieldCsvUrl(year) {
   return treasuryArchiveUrl(year, false);
@@ -464,20 +484,26 @@ export const MACRO_TOOLS = [
     // by its own read (scripts/lib/upstream-outage.js MARKED_SOURCE_READS).
     upstreamHosts: ["home.treasury.gov"],
     description:
-      "Daily history of US Treasury par yields over the last N business days, oldest first: one row per day with recordDate and each maturity's yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). ?days=30 (1-250, default 30). Source: U.S. Treasury.",
+      "Daily history of US Treasury par yields over the last N business days, oldest first: one row per day with recordDate and each maturity's yield in percent, from the Treasury's Daily Treasury Par Yield Curve Rates (public domain). ?days=30 (1-250, default 30); &maturity=10Y keeps only that maturity (1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y or 30Y). Source: U.S. Treasury.",
     tags: ["treasury", "yield-curve", "history", "interest-rates", "rates", "macro", "bonds", "time-series"],
     discovery: {
       input: { days: 30 },
       inputSchema: {
-        properties: { days: { type: "number", description: "Number of business days, 1-250 (default 30)" } },
+        properties: {
+          days: { type: "number", description: "Number of business days, 1-250 (default 30)" },
+          maturity: { type: "string", description: "Only this maturity: 1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y, 20Y or 30Y (default: every maturity)" },
+        },
       },
       output: { example: { days: 30, count: 30, history: [{ recordDate: "2026-05-01", yr2: 3.88, yr10: 4.39 }] } },
     },
+    validateInput: readYieldHistoryInput,
     handler: async (i) => {
       const days = Math.min(Math.max(parseInt(i.days, 10) || 30, 1), 250);
+      const { key } = readYieldHistoryInput(i);
       // The last N published days, reading only the years they span.
       const { rows: tail, stale } = await fetchTreasuryYields(days);
-      return { days, count: tail.length, history: tail, ...stale };
+      const history = key ? tail.map((row) => ({ recordDate: row.recordDate, [key]: row[key] ?? null })) : tail;
+      return { days, ...(key ? { maturity: key } : {}), count: history.length, history, ...stale };
     },
   },
   {
