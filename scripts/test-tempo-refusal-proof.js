@@ -321,7 +321,8 @@ for (const [label, setup] of [
   const cred = await mint(res402);
   const read = (o) => tempoPaymentCharged(cred, { recipient: RECIPIENT, fromBlock: START, rpcFn: chain(o) });
   let asked;
-  ok(await read({ logs: (f) => { asked = f; return [{}]; } }) === true && await read() === false && await read({ head: () => validBeforeS - 1 }) === null, "a transfer found, none, and a chain short of the end are told apart");
+  ok(await read({ logs: (f) => { asked = f; return [{ transactionHash: lastTxHash }]; } }) === true && await read() === false && await read({ head: () => validBeforeS - 1 }) === null, "a transfer found, none, and a chain short of the end are told apart");
+  ok(await read({ logs: () => [{ transactionHash: "0x" + "22".repeat(32) }] }) === false, "another payment under the same memo is not this one");
   ok(await read({ receipt: () => ({ status: "0x1" }) }) === null && await read({ receipt: () => ({ status: "0x0" }) }) === false && await read({ reorg: true }) === null, "empty logs beside our own receipt, or under a changed head, are no answer; a reverted payment is none");
   ok(asked.topics[0] !== TRANSFER_TOPIC && asked.topics[1].endsWith(SIGNER.slice(2).toLowerCase()) && asked.topics[2].endsWith(RECIPIENT.slice(2).toLowerCase()) && asked.topics[3] === "0x" + "00".repeat(32), "asked for our own transfer to this recipient, by its memo");
   // The caller's last word before signing (the payX402 rule).

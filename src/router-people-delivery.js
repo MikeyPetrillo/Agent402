@@ -638,13 +638,11 @@ function shortCells(cells, from, to) {
 // Lead rows parted by nothing but spaces ("Jane Doe CEO jdoe@acme.example"):
 // each is a person's name, at most SPACED_WORDS other words with a company
 // job among them, then a contact: a phone in a phone's own shape, or an address
-// with the person's own name in it. A lawyer's or an agent's line is a public
-// directory's as often, so those jobs are not read here. One such run of words is also how a sentence names its press contact, so it
-// takes two rows, at most one other line apart, in one text or in values that
-// follow each other.
+// with the person's own name in it. Public directories and a sentence's press
+// contact are left to the other rules.
 // Words are read left to right once each.
 const SPACED_WORDS = 8;
-const COMPANY_JOB_RE = /\b(?:recruiter|analyst|engineer|designer|developer|consultant|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
+const COMPANY_JOB_RE = /\b(?:recruiter|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
 // "Director" straight after a first and a last name ("Blue Ridge Funeral
 // Director" is a business).
 const BARE_JOB_RE = /^(?:director|manager)\b/i;
@@ -672,8 +670,13 @@ function spacedRows(s, budget, echoed, onRow, onBreak) {
   }
   if (!parts.length) return false;
   const tail = words.slice(from);
-  // The contact may come first in every row, or between the name and the job.
-  const first = !parts[0][0].length;
+  // The contact may come first in every row (a heading may stand before them
+  // all), or between the name and the job.
+  if (scanParts(!parts[0][0].length)) return true;
+  if (!parts[0][0].length || parts.length < 2) return false;
+  onBreak(); onBreak();
+  return scanParts(true);
+  function scanParts(first) {
   const after = (k) => (k + 1 < parts.length ? parts[k + 1][0] : tail);
   let rows = false;
   for (let k = 0; k < parts.length; k++) {
@@ -684,14 +687,16 @@ function spacedRows(s, budget, echoed, onRow, onBreak) {
     if (!found) onBreak(); else if (onRow(found)) rows = true;
   }
   return rows;
+  }
 }
 function rowOf(lead, c, text, budget, echoed) {
   const at = lead.length && /^\d{1,4}[.)]?$/.test(lead[0]) ? 1 : 0;
   if (lead.length - at < 3 || lead.length - at > SPACED_WORDS + 3) return null;
   budget.spend(ATOM_UNITS * 2);
   const phone = c.kind === "phone" && (ONE_PHONE_RE.test(text) || phoneShape(text.replace(/[()]/g, "").trim(), null) === "strong");
-  for (const n of [2, 3]) {
-    const name = lead.slice(at, at + n), rest = lead.slice(at + n).join(" ");
+  for (const n of [2, 3, -2, -3]) { // the name first, or a job of two words or more
+    const name = n > 0 ? lead.slice(at, at + n) : lead.slice(n), rest = (n > 0 ? lead.slice(at + n) : lead.slice(at, n)).join(" ");
+    if (n < 0 && !(rest.includes(" ") && JOB_FIRST_RE.test(rest))) continue;
     if (rest.length > 80 || !(COMPANY_JOB_RE.test(rest) || (n === 2 && BARE_JOB_RE.test(rest))) || !personNameValue(name.join(" "))) continue;
     const own = c.kind === "email" && localNamesPerson(c.local, name.filter((x) => !x.endsWith(".")));
     if ((own || phone) && !(echoed(name.join(" ")) && echoed(c.address || text))) return own ? "person_contact" : "person_role_row";

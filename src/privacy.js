@@ -364,9 +364,10 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     never holds any of these themselves). For up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days the router does not buy from that seller for that
     payer, and the record may count toward whether the router stops buying from the seller. It never holds the request
     or the answer, and it is deleted after ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days (see Backups below). A separate note of the seller's
-    host and route, the network, the time and the kind of match, with no payer, is kept for our operator. When the router has paid a seller for a call that
-    delivered nothing, the amount is counted for 24 hours against that seller under the same keyed hash, so that one
-    buyer's calls alone do not stop the router buying from it for everyone;</li>
+    host and route, the network, the time and the kind of match, with no payer, is kept for our operator. When the router sends a seller a payment and
+    the call delivers nothing, the amount is counted against that seller under the same keyed hash while we check
+    whether the payment was taken and, when we count it as taken, for 24 hours, to limit how far one buyer's calls
+    can stop the router buying from it for everyone;</li>
     <li>a verdict you leave on a paid call through <code>/api/feedback</code>, including the reason
     you write, is kept with that call's transaction id and is never published; the reason is kept in that
     record only, never copied into our logs;</li>

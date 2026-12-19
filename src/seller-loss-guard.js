@@ -16,8 +16,7 @@
 // - One buyer's calls add at most half of the allowance, after which the seller
 //   is passed over for that buyer alone; open purchases are bounded per buyer too.
 // - A seller is its host with the seller's own path prefix, and the wallet it
-//   is paid on (any chain) unless that wallet is a listed shared one. A host
-//   that has delivered is judged on its own calls, not on its wallet's.
+//   is paid on (any chain) unless that wallet is a listed shared one.
 import { randomBytes } from "node:crypto";
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 import { unprovenSellerKeys } from "./base-unproven.js";
@@ -113,7 +112,7 @@ export async function reserveSellerSpend({ seller, url = null, payTo = null, pay
   const earned = Math.min(ceiling, START_USD + delivered);
   for (let i = 0; i < keys.length; i++) {
     if (delivered > 0 && !isHost(keys[i])) continue;
-    // Another host may name this seller's wallet, so a wallet is held only at the full figure.
+    // The host and the wallet are held at their own figures.
     const allowance = isHost(keys[i]) ? earned : ceiling, room = allowance + ceiling;
     const list = live(keys[i], now), own = list.filter((r) => r.payer === who);
     const lost = Math.max(at(far.lost, i), total(list, (r) => (r.open ? 0 : r.usd)));
@@ -141,7 +140,8 @@ const turns = [];
 const pause = (ms) => new Promise((r) => { setTimeout(r, Math.max(0, ms)).unref?.(); });
 async function inTurn(read) {
   if (reading >= READS_AT_ONCE) await new Promise((r) => turns.push(r)); else reading++;
-  try { return await Promise.race([read(), pause(READ_MAX_MS).then(() => null)]); } catch { return null; } finally { const next = turns.shift(); if (next) next(); else reading--; }
+  const over = new AbortController(); // a reading past its time stops asking, and goes on next time
+  try { return await Promise.race([read(over.signal), pause(READ_MAX_MS).then(() => null)]); } catch { return null; } finally { over.abort(); const next = turns.shift(); if (next) next(); else reading--; }
 }
 async function readLater(later, { sleep = pause } = {}) {
   if (typeof later !== "function" || pending >= READS_WAITING_MAX) return null;

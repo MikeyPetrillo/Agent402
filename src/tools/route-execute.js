@@ -190,6 +190,12 @@ function bad(message, statusCode = 400) {
 // or null. Names come from the contract's sellerProvided envelope
 // (requestContractFields), each held to the identifier charset. A field inside
 // an object ("query.text") is asked for by the object's name alone.
+// The wait can be long, so what it holds is these five values, not the request.
+function askLaterIfPaid(booked, sellerSpend, usd, shown, later) {
+  void failSellerSpend(sellerSpend, usd, { shown, later })
+    .then((charged) => { if (charged === false && usd > 0) adjustSpend(booked, 0); })
+    .catch(() => {});
+}
 export function contractFieldsMissing(ext, params) {
   const required = requestContractFields(ext?.requestContract).required.body;
   if (!Array.isArray(required) || !required.length) return null;
@@ -1042,7 +1048,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           const unsent = isQueryMethod((ext.method || "POST").toUpperCase()) ? null : contractFieldsMissing(ext, params);
           if (unsent) {
             traceStep(req, "skip", { origin: ext.seller, reason: "required_fields_missing" });
-            lastErr = bad(`External seller "${ext.seller}" requires ${unsent.length} field${unsent.length > 1 ? "s" : ""} this call did not send; the names are the seller's, in the route's request contract (sellerProvided.fields on /api/route). Nothing was spent.${notChargedOn(req)} Add ${unsent.length > 1 ? "them" : "it"} and retry.`, 400);
+            lastErr = bad(`External seller "${ext.seller}" requires ${unsent.length >= 8 ? "at least " : ""}${unsent.length} field${unsent.length > 1 ? "s" : ""} this call did not send; the names are the seller's, in the route's request contract (sellerProvided.fields on /api/route). Nothing was spent.${notChargedOn(req)} Add ${unsent.length > 1 ? "them" : "it"} and retry.`, 400);
             if (hasNext) continue; throw lastErr;
           }
           const extWire = ext.wire || "x402";
@@ -1256,7 +1262,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             // eligible, or as busy with a short wait.
             if (e?.sellerHeld === true) {
               lastErr = e.sellerBusy
-                ? Object.assign(bad(`The outside seller for this task on ${chain} has as many unconfirmed purchases as the router allows at once. Nothing was spent.${notChargedOn(req)} Retry later.`, 429), { retryAfter: 60, attribution: "ours" })
+                ? Object.assign(bad(`The router already has as many unconfirmed purchases from the outside seller for this task on ${chain} as it allows at once, in total or for one buyer. Nothing was spent.${notChargedOn(req)} Retry later.`, 429), { retryAfter: 60, attribution: "ours" })
                 : bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
             }
             // FALL THROUGH TO THE NEXT SELLER only on a 5xx (their own upstream
@@ -1320,10 +1326,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             adjustSpend(spendHandle, leftUsd);
             // Not awaited: the chain may be asked again after this request.
             // A payment shown never to have settled leaves the chain's day too.
-            const booked = spendHandle;
-            void failSellerSpend(sellerSpend, leftUsd, { shown: e?.chargeShown === true, later: e?.laterCharge })
-              .then((charged) => { if (charged === false && leftUsd > 0) adjustSpend(booked, 0); })
-              .catch(() => {});
+            askLaterIfPaid(spendHandle, sellerSpend, leftUsd, e?.chargeShown === true, e?.laterCharge);
             // A Solana refusal is proven only after waiting out the credential,
             // which spends most of the buyer's own window: no second seller.
             // A Tempo refusal is proven the same way (the chain's head past

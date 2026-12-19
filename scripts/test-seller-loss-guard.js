@@ -59,7 +59,7 @@ reset();
 {
   for (let i = 0; i < 3; i++) await lose({ seller: `https://h${i}.example`, payTo: "0xABABABABABABABABABABABABABABABABABABABAB", usd: 2 }, 2);
   ok(!(await reserve({ seller: "https://h9.example", payTo: "0xabababababababababababababababababababab", usd: 2 })).ok, "a seller moving to a new host under the same wallet stays held");
-  ok((await reserve({ seller: "https://h9.example", payTo: "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", usd: 2 })).ok, "control: a new host with its own wallet is tried");
+  ok((await reserve({ seller: "https://h9.example", payTo: "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", usd: 2 })).ok, "control: an unrelated seller is tried");
   for (let i = 0; i < 3; i++) await lose({ seller: `https://g${i}.example`, payTo: "So1Wallet", usd: 2 }, 2);
   ok(!(await reserve({ seller: "https://g9.example", payTo: "So1Wallet", usd: 2 })).ok && (await reserve({ seller: "https://g9.example", payTo: "so1wallet", usd: 2 })).ok, "a wallet on any chain is one seller, and its case is kept");
 }
@@ -67,7 +67,7 @@ reset();
 {
   await proven({ seller: "https://good.example", payTo: "So1Good" }, 0.01);
   for (let i = 0; i < 6; i++) await lose({ seller: `https://bad${i}.example`, payTo: "So1Good", usd: 1 }, 1);
-  ok((await reserve({ seller: "https://good.example", payTo: "So1Good", usd: 1 })).ok && !(await reserve({ seller: "https://bad9.example", payTo: "So1Good", usd: 1 })).ok, "a host that has delivered is not held by other hosts naming its wallet");
+  ok((await reserve({ seller: "https://good.example", payTo: "So1Good", usd: 1 })).ok && !(await reserve({ seller: "https://bad9.example", payTo: "So1Good", usd: 1 })).ok, "one seller's losses do not hold another");
   reset();
   await proven({ seller: S });
   let n = 0;
@@ -117,7 +117,7 @@ reset();
   const book = async (p) => (await reserve({ seller: S, payer: p, usd: 0.5 })).handle;
   let tries = 0;
   ok(await G.failSellerSpend(await book("a"), 0.5, { later: async () => (++tries < 3 ? null : true), sleep }) === true && tries === 3, "an unreadable chain is asked again, and the charge it then shows counts");
-  ok(await G.failSellerSpend(await book("b"), 0.5, { later: async () => { throw new Error("down"); }, sleep }) === null, "one never readable is not counted");
+  ok(await G.failSellerSpend(await book("b"), 0.5, { later: async () => { throw new Error("down"); }, sleep }) === null, "an unreadable chain leaves no loss");
   ok((await reserve({ seller: S, payer: "a", usd: 0.1 })).ok === false && (await reserve({ seller: S, payer: "b", usd: 0.1 })).ok, "...for the buyers concerned");
   calls.length = 0;
   await G.failSellerSpend(await book("c"), 0.5, { later: Object.assign(async () => false, { notBefore: Date.now() + 60_000 }), sleep });
@@ -198,9 +198,11 @@ reset();
   ok(await avm(20, true) === true && await avm(152, false) === false && await avm(151, false) === null && await avm(null) === null, "confirmed, past its last round, still valid and unreadable are told apart");
 
   const sent = 1_800_000_000;
-  const svmReader = (list, { time = sent + 151, txs = {}, nonce = null, newest = sent + 160 } = {}) => C.svmChargeReader({ mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: time, getSignaturesForAddress: p[0] === "ATA" ? list : [{ signature: "z", blockTime: newest }], getTransaction: p[0] in txs ? { transaction: { signatures: ["payer", txs[p[0]]] } } : null })[m] });
-  const svm = (...a) => svmReader(...a)();
   const row = (signature, o = {}) => ({ signature, err: null, blockTime: sent + 5, memo: "[7] order-1", ...o });
+  const svmReader = (list, { time = sent + 151, txs = {}, nonce = null, newest = sent + 160 } = {}) => C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: time, getSignaturesForAddress: p[0] === "ATA" ? list : [{ signature: "z", blockTime: newest }], getTransaction: p[0] in txs ? { transaction: { signatures: ["payer", txs[p[0]]] } } : null })[m] });
+  // "No" takes two readings.
+  const svm = async (...a) => { const read = svmReader(...a), v = await read(); return v === null ? read() : v; };
+  ok(await svmReader([row("a", { memo: "[4] abcd" })], { nonce: "zzzz" })() === null && await svm([row("a", { memo: "[4] abcd" })], { nonce: "zzzz" }) === false && await svm([row("a", { memo: null })], { nonce: "zzzz" }) === null, "no is said twice, and never from a list that shows no memos");
   ok(await svm([row("a"), row("b")], { txs: { a: "other", b: "ours" } }) === true, "a Solana payment is found by our own signature");
   ok(await svm([row("a"), row("b", { err: {} })], { txs: { a: "other", b: "ours" } }) === false, "another payment to the same seller under the same memo, and a failed transaction, are not this one");
   ok(await svm([row("a", { memo: "[4] abcd" })], { nonce: "abcd" }) === true && await svm([row("a", { blockTime: sent - 500 })], { txs: { a: "ours" } }) === false, "our own nonce finds it with no further read; an older payment is not read");
@@ -212,7 +214,13 @@ reset();
     ok(await last() === null && await last() === true, "a reading goes on where the last one stopped");
     const full = svmReader(many, { txs }), seen = [];
     for (let i = 0; i < 4; i++) seen.push(await full());
-    ok(seen.join() === ",,,true" && await svm(Array(1000).fill(row("a"))) === true, "an account given more rows than can be read is answered as charged");
+    ok(seen.join() === ",,,true" && await svm(Array(1000).fill(row("a"))) === true, "an account that cannot be read in full is answered as charged");
+    const cut = new AbortController(); let asked = 0;
+    const slow = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 7, nonce: null }, sentAtUnix: sent, rpcCall: async (m, p) => { if (m === "getTransaction" && ++asked === 3) cut.abort(); return { getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: many, getTransaction: { transaction: { signatures: ["other"] } } }[m]; } });
+    ok(await slow(cut.signal) === null && asked === 3, "a reading past its time makes no further calls");
+    const flood = Array.from({ length: 1000 }, (_, i) => row(`f${i}`));
+    const own = C.svmChargeReader({ gapMs: 0, mark: { account: "ATA", signature: "ours", memoBytes: 32, nonce: "mine" }, sentAtUnix: sent, rpcCall: async (m, p) => ({ getSlot: 9, getBlockTime: sent + 151, getSignaturesForAddress: p[0] !== "ATA" ? [{ blockTime: sent + 160 }] : p[1].before ? [row("old", { blockTime: sent - 900 })] : flood })[m] });
+    ok(await own() === null && await own() === false, "other rows on our account do not read as our payment");
   }
 
   const evm = (v) => C.evmChargeReader({ chain: "base", token: "t", from: "f", nonce: "n", untilUnix: sent, check: async () => v })();

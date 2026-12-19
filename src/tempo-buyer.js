@@ -316,8 +316,9 @@ export async function tempoPaymentCharged(credential, { recipient, fromBlock, rp
   const word = (a) => "0x" + String(a).slice(2).toLowerCase().padStart(64, "0");
   const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: head.number, address: TEMPO_USDC, topics: [MEMO_TRANSFER_TOPIC, word(exp.from), word(recipient), exp.memo] }], { timeoutMs: 15000 });
   if (!Array.isArray(logs)) return null;
-  if (logs.length) return true;
-  // Empty logs are only as good as the node that answered them (the rule of
+  // A seller may send one memo to many buyers: ours is told by its hash when we have it.
+  if (exp.hash ? logs.some((l) => String(l?.transactionHash).toLowerCase() === exp.hash.toLowerCase()) : logs.length === 1) return true;
+  // Logs without it are only as good as the node that answered them (the rule of
   // tempoCredentialVerdict): no receipt of ours that succeeded, and the same head.
   // A sponsored payment has no hash to ask for, so it is never a "no" here.
   if (!exp.hash) return null;

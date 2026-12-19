@@ -1551,7 +1551,7 @@ holds it.
 | `SOR_SELF_FUNDING_CLEARED_FILE` | Router self funding cleared file path. | `/data/sor-self-funding-cleared.json` | `src/server.js` |
 | `SOR_SELLER_DELIVERY_FAIL_TTL_MS` | Router seller delivery fail lifetime, in milliseconds. |  | `src/x402-buyer.js` |
 | `SOR_SELLER_REFUSAL_TTL_MS` | Router seller refusal lifetime, in milliseconds. | `21600000` | `src/x402-buyer.js` |
-| `SOR_SELLER_UNDELIVERED_DAILY_USD` | Most one outside seller may be paid in 24 hours without delivering before the router passes it over, in USD; a seller starts at 1 and reaches it by delivering (default 5, off disables). |  | `src/seller-loss-guard.js` |
+| `SOR_SELLER_UNDELIVERED_DAILY_USD` | Undelivered spend in 24 hours at which the router passes an outside seller over, in USD; a seller starts at 1, or at this figure when it is lower, and reaches it by delivering (default 5, off disables). |  | `src/seller-loss-guard.js` |
 | `SOR_SHARED_PAYTOS_FILE` | Router shared paytos file path. | `/data/sor-shared-paytos.json` | `src/server.js` |
 | `SOR_SPEND_CAP_ATOMIC` | Router spend cap atomic. |  | `src/router-spend-window.js` |
 | `SOR_SPEND_HARD_CAP_ATOMIC` | Router spend hard cap atomic. |  | `src/router-spend-window.js` |

@@ -28,10 +28,11 @@ Reliability:
 
 Router:
 - Route-and-execute recognizes more ways a phone number is written when it checks a seller's answer for lists of people's contact details.
+- Route-and-execute also recognizes lists of people's names, jobs and contact details set apart only by spaces.
 - When no other seller is eligible, route-and-execute tells a buyer that a matching seller is paused for them because an answer from it was withheld for appearing to hold personal data.
 - A decide/execute run no longer charges for a step whose answer was withheld.
-- Route-and-execute passes over an outside seller for up to 24 hours once it has been paid a set amount without delivering.
-- Route-and-execute checks that a call has every body field an outside seller's published request contract requires before paying it.
+- Route-and-execute passes over an outside seller for up to 24 hours once the payments counted against it for calls that delivered nothing reach a limit, which rises as it delivers.
+- Route-and-execute checks a call for the body fields an outside seller's published request contract requires before it pays that seller.
 
 Privacy:
 - The terms and the privacy policy describe answers withheld for appearing to hold personal data: when the buyer is not charged or is repaid, the pause of up to 30 days on that seller, and the record kept for it.
