@@ -28,7 +28,8 @@ import { attribute, creditAnswers, withCredit, FEMA_NOTICE, USGS_CREDIT, CENSUS_
 import { sourceField } from "./source-field.js";
 import { safeFetch } from "./fetch-guard.js";
 import { withoutTags } from "../linear-text.js";
-import { markEndsAtCeiling, ceilingPassed } from "../run-ceiling.js";
+import { markEndsAtCeiling, ceilingPassed, withoutRunCeiling, waitToCeiling } from "../run-ceiling.js";
+import { noteSourceRead } from "../read-time.js";
 import { partialFields, clampFields } from "../partial-answer.js";
 import { markResaleCleared } from "../resale-terms.js";
 import { notChargedHere } from "../not-charged.js";
@@ -552,37 +553,56 @@ const QUAKE_BUCKETS = ["significant", "4.5", "2.5", "1.0", "all"];
 export const QUAKE_FEED_MAX_BYTES = 16 * 1024 * 1024;
 // One read of a feed serves every call for it: calls made while it is being
 // read wait for that read, and its rows (only the fields an answer uses) are
-// kept for QUAKE_FEED_KEEP_MS. At most one entry per feed, 20 in all. A call
-// whose shared read failed makes one read of its own, so one caller's deadline
-// is never another caller's answer.
+// kept for QUAKE_FEED_KEEP_MS. At most one entry per feed, 20 in all. The read
+// runs under no one caller's ceiling: each caller waits only to its own, and the
+// read is ended when the last of them has left, so none outlives its callers.
+// After a failed read the callers that joined it share one more.
 export const QUAKE_FEED_KEEP_MS = 60_000;
 const quakeFeeds = new Map(); // feed -> { at, rows } or { reading }
 /** Tests: forget every kept feed. */
 export function __clearQuakeFeedsForTest() { quakeFeeds.clear(); }
-async function quakeFeed(feed, { own = false } = {}) {
+function startQuakeRead(feed) {
+  const end = new AbortController();
+  const entry = { waiting: 0, end };
+  quakeFeeds.set(feed, entry);
+  entry.reading = withoutRunCeiling(async () => {
+    try {
+      const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`, { maxBytes: QUAKE_FEED_MAX_BYTES, signal: end.signal });
+      const rows = sourceField(data, "features", "list", "The USGS earthquake feed").map((f) => ({
+        properties: { mag: f?.properties?.mag, place: f?.properties?.place, time: f?.properties?.time, url: f?.properties?.url },
+        geometry: { coordinates: f?.geometry?.coordinates },
+      }));
+      const kept = { at: Date.now(), rows };
+      if (quakeFeeds.get(feed) === entry) quakeFeeds.set(feed, kept);
+      return kept;
+    } catch (e) {
+      if (quakeFeeds.get(feed) === entry) quakeFeeds.delete(feed);
+      throw e;
+    }
+  });
+  entry.reading.catch(() => {}); // every caller may have left at its ceiling
+  return entry;
+}
+async function waitForQuakeRead(feed, entry) {
+  entry.waiting++;
+  try { return await waitToCeiling(entry.reading); } finally {
+    if (--entry.waiting === 0 && quakeFeeds.get(feed) === entry) { quakeFeeds.delete(feed); entry.end.abort(); }
+  }
+}
+async function quakeFeed(feed) {
   const now = Date.now();
   for (const [k, e] of quakeFeeds) if (e.rows && now - e.at >= QUAKE_FEED_KEEP_MS) quakeFeeds.delete(k);
-  const held = quakeFeeds.get(feed);
-  if (held?.rows) return held.rows;
-  if (held && !own) {
-    try { return await held.reading; } catch { return quakeFeed(feed, { own: true }); }
-  }
-  const reading = (async () => {
-    const data = await getJson(`https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/${feed}.geojson`, { maxBytes: QUAKE_FEED_MAX_BYTES });
-    return sourceField(data, "features", "list", "The USGS earthquake feed").map((f) => ({
-      properties: { mag: f?.properties?.mag, place: f?.properties?.place, time: f?.properties?.time, url: f?.properties?.url },
-      geometry: { coordinates: f?.geometry?.coordinates },
-    }));
-  })();
-  const entry = { reading };
-  quakeFeeds.set(feed, entry);
-  try {
-    const rows = await reading;
-    quakeFeeds.set(feed, { at: Date.now(), rows });
-    return rows;
-  } catch (e) {
-    if (quakeFeeds.get(feed) === entry) quakeFeeds.delete(feed);
-    throw e;
+  for (let again = false; ; again = true) {
+    const held = quakeFeeds.get(feed);
+    try {
+      const kept = held?.rows ? held : await waitForQuakeRead(feed, held || startQuakeRead(feed));
+      noteSourceRead(kept.at); // the answer's fetchedAt is when USGS was read
+      return kept.rows;
+    } catch (e) {
+      // The caller that started the read has had its try; one that joined it has one more.
+      if (held && !again && !e?.ceilingCut) continue;
+      throw Object.assign(new Error(e.message), e); // a copy: the error is shared
+    }
   }
 }
 export const QUAKE_DEFAULT_LIMIT = 20;

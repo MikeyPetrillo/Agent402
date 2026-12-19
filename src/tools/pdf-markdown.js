@@ -18,17 +18,22 @@ const JOINING_WORD = /\b(?:a|an|the|of|to|and|or|for|in|on|as|by|with|at|from|th
 // number, or a small word of up to three letters.
 const titleWords = (words) => words.every((w) => /^[A-Z0-9("'\u201c]/.test(w) || w.length <= 3);
 // A numbered line opening on one of these is a step to carry out, not a title.
-const STEP_VERB = /^(?:add|answer|ask|attach|call|check|choose|click|close|complete|copy|delete|do|download|enter|fill|find|follow|go|insert|install|keep|mail|make|multiply|open|pay|place|press|print|put|read|remove|repeat|run|save|see|select|send|set|sign|submit|subtract|take|tap|turn|type|use|visit|wait|write)$/i;
+const STEP_VERB = /^(?:add|ask|attach|choose|click|delete|do|enter|fill|follow|go|insert|install|keep|make|multiply|put|remove|save|see|send|submit|subtract|write)$/i;
+// These also open titles ("Use of Proceeds", "Call to Order", "Open Issues"):
+// a step only when the next word points at something ("Press the", "Sign here").
+const STEP_OR_NOUN = /^(?:answer|call|check|close|complete|copy|download|find|mail|open|pay|place|press|print|read|repeat|run|select|set|sign|take|tap|turn|type|use|visit|wait)$/i;
+const STEP_OBJECT = /^(?:the|a|an|your|this|that|these|those|it|us|here|all|each|any|only)$/i;
+const isStep = (words) => STEP_VERB.test(words[0]) || (STEP_OR_NOUN.test(words[0]) && STEP_OBJECT.test(words[1] || ""));
 /** Whether a line opening on a number is a heading: "2.1 Methods", "2. Related
- *  party transactions", "2024 Annual Report". Not one: a step opening on a
- *  common instruction verb ("1. Enter your name"), a number followed by a
+ *  party transactions", "2024 Annual Report". Not one: a step ("1. Enter your
+ *  name", "2. Press the button"; isStep), a number followed by a
  *  lower-case word ("1040 on line 1"), or a sentence of more than ten words. */
 function numberedHeading(t) {
   const m = /^(\d+(?:\.\d+)*)\.?\s+(\S.*)$/.exec(t);
   const words = m[2].split(" ");
   if (!/^[A-Z]/.test(m[2]) || words.length > 10) return false;
   if (/^(?:19|20)\d{2}$/.test(m[1])) return titleWords(words); // a year opening a title
-  return /^\d{1,2}(?:\.\d+)*$/.test(m[1]) && !STEP_VERB.test(words[0]);
+  return /^\d{1,2}(?:\.\d+)*$/.test(m[1]) && !isStep(words);
 }
 // A longer line is never a heading, so it is not normalized to find out.
 const HEADING_SCAN_MAX = 400;

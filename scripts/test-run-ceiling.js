@@ -203,9 +203,10 @@ try {
     const busyErr = await busyRetry;
     ok(busyErr?.statusCode === 502 && busyCalls === 1, `a retry whose wait ended after the ceiling, because the process was busy, is not made (${busyCalls} call)`);
     // A kit's own second attempt is not made either: the error is the read's own, not a second read refused at the door.
+    // (earthquakes waits on a read calls share, so its 504 is the wait's; its one request is ended when its last caller leaves.)
     const quake = await drive(MARKED.find((d) => d.slug === "earthquakes"), MARKED.find((d) => d.slug === "earthquakes").discovery.input, { ceilingMs: CEILING, dnsMs: 0, upstream: "stall" });
     const holiday = await drive(MARKED.find((d) => d.slug === "public-holidays"), MARKED.find((d) => d.slug === "public-holidays").discovery.input, { ceilingMs: CEILING, dnsMs: 0, upstream: "stall" });
-    ok(quake.out.error?.statusCode === 504 && quake.out.error.ceilingCut !== true && holiday.out.error?.statusCode === 504 && holiday.out.error.ceilingCut !== true && quake.started.filter((e) => e.kind === "fetch").length === 1, `a kit's read loop stops at the ceiling with the error of the read that was cut, and asks for no second attempt (${describe(quake)})`);
+    ok(quake.out.error?.statusCode === 504 && quake.unended.length === 0 && holiday.out.error?.statusCode === 504 && holiday.out.error.ceilingCut !== true && quake.started.filter((e) => e.kind === "fetch").length === 1, `a kit's read loop stops at the ceiling with the error of the read that was cut, and asks for no second attempt (${describe(quake)})`);
   }
 
   // 9. whois: a registry-list refresh the ceiling cut is not remembered as a failed refresh.

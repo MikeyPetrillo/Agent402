@@ -29,7 +29,7 @@ function rig(over = {}) {
   const w = { t: Date.parse("2027-01-04T12:00:00Z"), dns: new Set(), marker: {}, answer: () => answer402(), names: [{ id: "1", name: "BLOCKED TRADING COMPANY LTD" }], sessions: new Map(), refunds: [], mails: [], sales: [], owed: [], events: [], calls: [], refundStatus: "succeeded", refundFails: 0, keys: new Map(), probes: 0 };
   const stripe = {
     checkout: { sessions: {
-      create: async (p) => { w.calls.push(["create", p]); if (w.createFails) throw new Error("stripe is down"); const s = { id: `cs_test_${w.sessions.size + 1}`, url: `https://pay.test/${w.sessions.size + 1}`, mode: "payment", metadata: p.metadata, payment_status: "unpaid", amount_total: null, currency: "usd", payment_intent: null, customer_details: null }; w.sessions.set(s.id, s); return s; },
+      create: async (p) => { w.calls.push(["create", p]); if ("payment_method_types" in p) throw new Error("payment_method_types is no longer supported (Stripe API 2026-09-30)"); if (w.createFails) throw new Error("stripe is down"); const s = { id: `cs_test_${w.sessions.size + 1}`, url: `https://pay.test/${w.sessions.size + 1}`, mode: "payment", metadata: p.metadata, payment_status: "unpaid", amount_total: null, currency: "usd", payment_intent: null, customer_details: null }; w.sessions.set(s.id, s); return s; },
       retrieve: async (id) => { if (!w.sessions.has(id)) throw new Error("no such session"); return w.sessions.get(id); },
     } },
     customers: { create: async (p, o) => { w.calls.push(["customer", p, o]); return { id: "cus_1" }; } },
@@ -80,7 +80,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   r = await w.ads.checkout(ad.id, ad.token);
   const p = w.calls[0][1];
   ok(r.url === "https://pay.test/1" && w.calls.length === 1, "the owner document proves the site, and the checkout opens once every check passes");
-  ok(p.mode === "payment" && p.line_items[0].price_data.unit_amount === 1000 && p.line_items[0].quantity === 1 && p.line_items[0].price_data.tax_behavior === "inclusive" && p.payment_method_types.join() === "card" && p.metadata.seller_ad === ad.id && p.consent_collection.terms_of_service === "required", "the checkout: $10 once, tax included, by card only, with the terms to accept");
+  ok(p.mode === "payment" && p.line_items[0].price_data.unit_amount === 1000 && p.line_items[0].quantity === 1 && p.line_items[0].price_data.tax_behavior === "inclusive" && p.allowed_payment_method_types.join() === "card" && p.metadata.seller_ad === ad.id && p.consent_collection.terms_of_service === "required", "the checkout: $10 once, tax included, by card only, with the terms to accept");
   ok(p.expires_at * 1000 - w.t >= 30 * MIN && p.expires_at * 1000 - w.t < HOLD_MS && !JSON.stringify(p).includes(ad.token), "it expires before the place's hold does, and carries no private token");
   ok((await w.ads.checkout(ad.id, ad.token)).url === r.url && w.calls.length === 1, "asking again answers the same open checkout, never a second one");
   ok((await w.ads.claim("cs_test_1")).status === "unpaid" && ask(w) === null, "an unpaid session starts nothing");

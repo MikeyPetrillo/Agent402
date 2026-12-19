@@ -305,6 +305,8 @@ offthread.__setPdfTextTimeoutForTest?.(null);
   ok(md.markdown === textToMarkdown(plain.text) && md.wordCount === markdownWords(md.markdown) && md.title === "Quarterly Notes" && md.untrustedContent === true, "pdf-to-markdown answers the same markdown, counted the same way");
   const meter = gapMeter();
   const big = await tool.handler({ url: "https://example.com/lines.pdf" });
+  // One more timer turn, so a hold that ended just now is read by the meter.
+  await new Promise((r) => setTimeout(r, 20));
   const gap = meter.stop();
   const text = (await pdfToText("https://example.com/lines.pdf")).text;
   const t0 = performance.now();

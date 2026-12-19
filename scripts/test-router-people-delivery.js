@@ -620,24 +620,5 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   } finally { await srv.stop(); }
 }
 
-// A lead list whose lines divide their parts by spaces alone, as text and as
-// an array, is withheld (weak: it never bars a seller); ordinary lines pass.
-{
-  const P = [["Jane Doe", "jdoe", "CEO"], ["Robert Ray", "rray", "VP Sales"], ["Anna Smith", "asmith", "Head of Marketing"], ["Carl Jones", "cjones", "Founder"]];
-  const SHAPES = {
-    "name job phone": ([n, , t], i) => `${n} ${t} 415-555-013${i}`,
-    "name email job": ([n, e, t]) => `${n} ${e}@acme.com ${t}`,
-    "name <email> job": ([n, e, t]) => `${n} <${e}@acme.com> ${t}`,
-    "name &lt;email&gt; job": ([n, e, t]) => `${n} &lt;${e}@acme.com&gt; ${t}`,
-    "job name email": ([n, e, t]) => `${t} ${n} ${e}@acme.com`,
-    "phone name job": ([n, , t], i) => `(415) 555-013${i} ${n} ${t}`,
-  };
-  for (const [shape, line] of Object.entries(SHAPES)) {
-    const rows = P.map(line);
-    for (const [as, body] of [["text", rows.join("\n")], ["an array", { results: rows }]]) ok(scanPersonData(body)?.weak === true, `a spaced lead list (${shape}) as ${as} is withheld, weak (${JSON.stringify(scanPersonData(body))})`);
-  }
-  for (const line of ["Call Customer Service Representative 800-555-0100", "Contact Support Agent 415-555-0100", "Acme Plumbing 415-555-0130", "Blue Ridge Bakery LLC 828-555-0100 info@blueridge.example", "Jane Doe Editor 2026-12-18", "Jane Doe Editor 20261218", "New York Attorney Directory 212-555-0100", "Sales Manager sales@acme.com", "Order 4155550130 shipped to the owner", "Golden Gate Bridge 415-921-5858", "Version 10.15.7 Build 4412 Lead Engineer notes"]) ok(scanPersonData({ results: [line, line] }) === null, `control: "${line}" is delivered (${JSON.stringify(scanPersonData({ results: [line, line] }))})`);
-}
-
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

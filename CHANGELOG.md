@@ -16,7 +16,7 @@ MCP:
 ### 2026-12-18 (Page reads, PDF headings and connector search)
 Tools:
 - Page reads leave out a heading whose wrapper the page hides (hidden, aria-hidden, or an inline display:none or visibility:hidden), as they did before v2.29.6.
-- PDF to markdown keeps numbered steps that open on a common instruction verb ("1. Enter your name") as text, keeps titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
+- PDF to markdown keeps numbered steps such as "1. Enter your name" as text, keeps titles such as "2024 Annual Report" as headings, and its word count covers the markdown returned.
 - Recent earthquakes reads a month of quakes below magnitude 2.5, which the size limit refused, and its answer carries the shared partial-list fields.
 - The weather anomaly, forecast stability and seasonal outlook answers name their precipitation unit.
 

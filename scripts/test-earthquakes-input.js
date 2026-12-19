@@ -6,6 +6,8 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import dnsPromises from "node:dns/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { stubGuardResolver, oneV4 } from "./lib/guard-resolver-stub.js";
+import { withRunCeiling } from "../src/run-ceiling.js";
+import { runWithReadTime } from "../src/read-time.js";
 import { readEarthquakesInput, pickQuakes, quakeBucketFor, QUAKE_DEFAULT_LIMIT, QUAKE_MAX_LIMIT, QUAKE_FEED_MAX_BYTES, QUAKE_FEED_KEEP_MS, __clearQuakeFeedsForTest, GOV_TOOLS } from "../src/tools/gov-kit.js";
 
 let pass = 0, fail = 0;
@@ -75,11 +77,37 @@ const status = (fn) => { try { fn(); return 200; } catch (e) { return e.statusCo
   Date.now = () => realNow() + QUAKE_FEED_KEEP_MS;
   try { await t.handler({ minMagnitude: 1.5, period: "month" }); } finally { Date.now = realNow; }
   ok(reads === 2, `a call after it reads the feed again (${reads})`);
+  // The answer says when USGS was read, not when the kept rows were served.
   __clearQuakeFeedsForTest();
-  let n = 0;
-  globalThis.fetch = async (u) => { const k = ++n; await new Promise((res) => setTimeout(res, 30)); if (k <= 2) throw new Error("down"); return counted(u); };
-  const mixed = await Promise.allSettled([0, 1, 2].map(() => t.handler({ minMagnitude: 1, period: "month" })));
-  ok(mixed.some((m) => m.status === "fulfilled") && (await t.handler({ minMagnitude: 1, period: "month" })).total === 9000, `a failed read is not kept, and a call that shared it tries again (${mixed.map((m) => m.status).join(", ")})`);
+  const first = await runWithReadTime(() => t.handler({ minMagnitude: 1, period: "month" }));
+  await new Promise((res) => setTimeout(res, 25));
+  const second = await runWithReadTime(() => t.handler({ minMagnitude: 1, period: "month" }));
+  ok(second.fetchedAt === first.fetchedAt && second.cached === true && !("cached" in first), `a kept answer keeps its read time (${first.fetchedAt}, ${second.fetchedAt}, cached ${second.cached})`);
+  // A failed read is not kept; the calls that shared it share one more.
+  const failing = (bad) => { let n = 0; globalThis.fetch = async (u) => { const k = ++n; await new Promise((res) => setTimeout(res, 30)); if (k <= bad) throw new Error("down"); return counted(u); }; return () => n; };
+  const call = () => t.handler({ minMagnitude: 1, period: "month" });
+  __clearQuakeFeedsForTest();
+  let asks = failing(2); // one read of two tries
+  const mixed = await Promise.allSettled(Array.from({ length: 6 }, call));
+  ok(mixed.filter((m) => m.status === "fulfilled").length === 5 && asks() === 3, `after a failed read the five that joined it share one more (${mixed.map((m) => m.status)}, ${asks()} requests)`);
+  __clearQuakeFeedsForTest();
+  asks = failing(99);
+  const down = await Promise.allSettled(Array.from({ length: 6 }, call));
+  ok(down.every((m) => m.status === "rejected") && asks() === 4 && new Set(down.map((m) => m.reason)).size === 6, `a feed that stays down is read twice, not once per caller, and no two callers share an error object (${asks()} requests)`);
+  // Each caller leaves at its own ceiling; the read goes on for the others.
+  const timed = async (ms) => { const t0 = performance.now(); const e = await withRunCeiling(ms, call).then(() => null, (x) => x); return { e, ms: performance.now() - t0 }; };
+  for (const order of ["joins", "starts"]) {
+    __clearQuakeFeedsForTest();
+    let asked2 = 0;
+    // Ends when its signal aborts, as a real request does.
+    globalThis.fetch = async (u, { signal } = {}) => { asked2++; await new Promise((res, rej) => { setTimeout(res, 900); signal?.addEventListener("abort", () => rej(signal.reason), { once: true }); }); return counted(u); };
+    const before = order === "joins" ? [call()] : [];
+    const cutting = timed(150);
+    const rest = [...before, ...Array.from({ length: 5 }, call)];
+    const cut = await cutting;
+    ok(cut.e?.statusCode === 504 && cut.ms < 600, `a caller that ${order} a slow read ends at its own ceiling (${cut.e?.statusCode}, ${Math.round(cut.ms)} ms)`);
+    ok((await Promise.all(rest)).every((m) => m.total === 9000) && asked2 === 1, `and the others are answered by the same read (${asked2})`);
+  }
   ok(r?.returned === 5 && r.matched === 9000 && r.complete === false && r.truncated === true, "the shared partial-list fields ride along");
 }
 
