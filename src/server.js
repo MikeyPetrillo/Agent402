@@ -14682,7 +14682,9 @@ for (const tool of ALL_KIT) {
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const st = res.statusCode;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
-            if (st === 200) recordCompositeSpendSuccess(guardKey);
+            // A 200 whose run paid for a withheld answer left spend nobody paid.
+            if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
             else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
           } catch { /* never break a response */ }

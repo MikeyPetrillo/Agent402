@@ -502,6 +502,8 @@ function defaultRunStopSignal() {
 /** What the execute answer's charge fields are. Outside results are bought
  *  by Agent402 for its own account and resold; nothing is paid on the buyer's
  *  behalf. The field names predate this wording and are kept. */
+// A stored run's spend as its own answer gave it: withheld answers left out.
+const billedOf = (run) => Math.max(0, roundUsd(run.spentUsd - (run.steps || []).flatMap((x) => x?.attempts || []).reduce((n, a) => n + (Number(a?.notChargedUsd) || 0), 0)));
 export const CHARGES_NOTE = "firstPartyUsd: our own tools at list price. passThroughUsd: what we paid outside sellers for the results we bought for our own account and resold to you. resaleMarginUsd: our margin as the reseller over those sellers' prices (routingFeesUsd: the same figure, a deprecated name kept for one release).";
 
 /** Do a step's params, as written, name a host (a URL in any spelling a URL
@@ -656,7 +658,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       // The payer that ran it gets that run's outcome back with the refusal
       // (still a 409, so nothing is charged again); anyone else gets the id only.
       const own = prior.status !== "running" && payer && prior.payer === payer;
-      throw Object.assign(bad(`This decision already has a run with that key (${prior.id}, ${prior.status}).${notChargedOn(req)}`, 409), { runId: prior.id, ...(own ? { priorRun: { id: prior.id, status: prior.status, spentUsd: prior.spentUsd, steps: prior.steps } } : {}) });
+      throw Object.assign(bad(`This decision already has a run with that key (${prior.id}, ${prior.status}).${notChargedOn(req)}`, 409), { runId: prior.id, ...(own ? { priorRun: { id: prior.id, status: prior.status, spentUsd: billedOf(prior), steps: prior.steps } } : {}) });
     }
 
     // Outside steps are paid from our spending wallet. When its balance reads
@@ -991,6 +993,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
               pool.commit(held, booked);
               await settleHold(runId, hold, exposure);
               attempts[attempts.length - 1].bookedUsd = roundUsd(exposure); // the worst case booked for this leg (read by the reconciliation)
+              if (e?.withheld === true) attempts[attempts.length - 1].notChargedUsd = roundUsd(booked); // withheld: left out of the buyer's charge
               break;
             }
             pool.release(held);
@@ -1065,7 +1068,7 @@ export function makeExecuteHandler({ ledger, getCatalog, bookUnspent = async (ro
       await finish({ runId, status: "failed", spentUsd: spent, steps: results, now: failedAt });
       // A credit comes back only when nothing left our wallet, or only for
       // answers the router withheld.
-      if (redeemed && (nothingSpent || (billable === 0 && !unknownOutside))) await restore(input.creditToken, runId);
+      if (redeemed && (nothingSpent || (billable < 0.00001 && !unknownOutside))) await restore(input.creditToken, runId);
       // Caused by the caller's own inputs (skipped steps, params that do not
       // fit, 4xx answers) with nothing spent: a 400, which the spend-then-fail
       // breaker does not count. A tool-side failure or any spend: a 502. A

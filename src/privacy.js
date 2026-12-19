@@ -362,7 +362,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
     individual, we keep a private record of the seller's host, the time and a keyed hash that stands for whoever
     made the call: the wallet, the credits key's id or, when the call shows us neither, the IP address (this record
     never holds any of these themselves). For up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days the router does not buy from that seller for that
-    payer, and the record counts toward whether the router stops buying from the seller. It never holds the request
+    payer, and the record may count toward whether the router stops buying from the seller. It never holds the request
     or the answer, and it is deleted after ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days (see Backups below). A separate note of the seller's
     host and route, the network, the time and the kind of match, with no payer, is kept for our operator;</li>
     <li>a verdict you leave on a paid call through <code>/api/feedback</code>, including the reason

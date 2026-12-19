@@ -461,7 +461,14 @@ await throwsWith(() => exec({ decisionId: "nope" }, mkReq()), 404, "Unknown deci
   const w = await run("dw1", "withheld");
   ok(w.status === "partial" && w.steps[0].status === "failed" && w.steps[1].status === "ok", "the other step is delivered");
   ok(w.chargedUsd === 0.01 && w.spentUsd === 0.01 && w.charges.uncertainUsd === 0, `the buyer pays for the delivered step alone (${w.chargedUsd})`);
-  ok(/personal data/.test(JSON.stringify(w.steps[0].attempts)), "the withheld step says why");
+  ok(/personal data/.test(JSON.stringify(w.steps[0].attempts)) && w.steps[0].attempts.at(-1).notChargedUsd > 0.0099, "the withheld step says why, and what was not charged");
+  ledger.saveDecision({ decisionId: "dwk", depth: "plan", priceUsd: 0.02, plan: planW, costViaUsd: 0.05, now: clock });
+  ledger.markDecisionSettled("dwk");
+  routerMode = "withheld";
+  const k1 = await exec({ decisionId: "dwk", runKey: "wk" }, mkReq("0xw"));
+  routerMode = "ok";
+  const k2 = await exec({ decisionId: "dwk", runKey: "wk" }, mkReq("0xw")).catch((e) => e);
+  ok(k2?.statusCode === 409 && k2.priorRun?.spentUsd === k1.spentUsd, `a repeated run key reports the same spend (${k1.spentUsd}, ${k2?.priorRun?.spentUsd})`);
   ok(ledger.sellerSpendUsd("sw.example", clock - 1) - before > 0.0099, "what we paid the seller still counts toward its daily ceiling");
   const c = await run("dw2", "committed");
   ok(c.chargedUsd > 0.01 && c.charges.uncertainUsd > 0, `control: a payment whose outcome is unknown is charged as before (${c.chargedUsd})`);

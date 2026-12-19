@@ -451,10 +451,6 @@ function phoneKey(k) {
 // A cell ending in an open bracket's area code ("(415", "+44 (0"): the
 // bracket's close parts cells. A year or a footnote's mark is not one.
 const AREA_RE = /\((?:0\d{0,4}|\d{2,3})$/;
-// Figures grouped in threes that end in a round thousand, or a range of two
-// figures of one length ("120000\u2013150000").
-const ROUND_RE = /^\d{1,3}(?:[ .]\d{3})*[ .]000$|^(?:\d{4}[ -]\d{4}|\d{5}[ -]\d{5}|\d{6}[ -]\d{6})$/;
-const DATE_RE = /^(?:19|20)\d{2}[ .-]\d{1,2}[ .-]\d{1,2}(?: |$)/;
 // Groups that are all round tens ("650 420 1150") are a size as often as a phone.
 const tens = (gs) => (gs.every((x) => x % 10 === 0) ? "weak" : "strong");
 // Groups that are all years ("2024 2023").
@@ -1043,6 +1039,15 @@ function trimHosts(obj) {
 }
 function setPairs(obj) { pairs.clear(); for (const [k, v] of Object.entries(obj)) pairs.set(k, v); }
 
+// The stored bars with any this replica holds only in memory (its write
+// failed) added back, unless the host was lifted since.
+function withOwnBars(b) {
+  const sellers = { ...(b.sellers || {}) };
+  const lifted = (host, at) => [...(Array.isArray(b.lifts) ? b.lifts : []), ...lifts].some((l) => l?.seller === host && Date.parse(l.at) >= Date.parse(at));
+  for (const [host, v] of barred) if (!sellers[host] && !lifted(host, v.at)) sellers[host] = { at: v.at, pattern: v.pattern };
+  return sellers;
+}
+
 function absorb(body) {
   if (!body || typeof body !== "object") return;
   const now = Date.now();
@@ -1149,7 +1154,7 @@ export async function barSellerForPeopleData({ seller, route, pattern, chain = n
   try {
     const r = await doc.update((body) => {
       const b = body && typeof body === "object" ? body : {};
-      const sellers = { ...(b.sellers || {}) };
+      const sellers = withOwnBars(b);
       const stored = { ...(b.pending && typeof b.pending === "object" ? b.pending : {}) };
       const merged = mergeHits(stored[host], [hit], now);
       delete stored[host];
@@ -1207,7 +1212,9 @@ export async function prunePeopleDelivery({ now = Date.now() } = {}) {
       const b = body && typeof body === "object" ? body : {};
       const kept = { pairs: mergePairs(b.pairs, null, now), pending: live(b.pending) };
       removed = size(b.pairs, b.pending) - size(kept.pairs, kept.pending);
-      return removed > 0 ? { ...b, v: 1, ...kept } : SKIP_UPDATE;
+      const sellers = withOwnBars(b);
+      const added = Object.keys(sellers).length > Object.keys(b.sellers || {}).length;
+      return removed > 0 || added ? { ...b, v: 1, ...kept, sellers } : SKIP_UPDATE;
     });
     // Another replica's records are read here too, at most an hour late.
     if (r?.ok !== false && r?.body) absorb(r.body);

@@ -985,6 +985,9 @@ export function adjustSpend(handle, usd) {
  * succeeding is precisely the state that precedes a settlement failure.
  */
 export function resolveSpend(handle, settled) {
+  // An answer the router withheld is never part of what the buyer pays
+  // (route-execute marks the handle), so a settled run does not clear it.
+  if (handle?.withheld === true) return;
   if (settled && handle?.global) {
     const g = globalRows.find((r) => r.id === handle.id && !r.settled);
     if (g) {

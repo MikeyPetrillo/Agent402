@@ -616,7 +616,7 @@ holds it.
 | `HANGUP_FORGIVE_FILE` | Hangup forgive file path. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_GLOBAL_USD` | Hangup forgive global, in USD. |  | `src/hangup-forgiveness.js` |
 | `HANGUP_FORGIVE_KEY_USD` | Hangup forgive key (a credential, set on the host), in USD. |  | `src/hangup-forgiveness.js` |
-| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 4 more |
+| `HANGUP_FORGIVE_SALT` | Hangup forgive salt. |  | `src/blocking-domains.js`, `src/discovery-refusals.js`, `src/hangup-forgiveness.js` and 5 more |
 | `HANGUP_FORGIVE_WINDOW_MS` | Hangup forgive window, in milliseconds. | `86400000` | `src/hangup-forgiveness.js` |
 | `HANGUP_INFLIGHT_WINDOW_MS` | Hangup inflight window, in milliseconds. | `900000` | `src/hangup-forgiveness.js` |
 
@@ -898,7 +898,7 @@ holds it.
 | `MPP_RECONCILE_FILE` | MPP reconcile file path. | `/data/mpp-reconcile.json` | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_FIRST_DELAY_MS` | MPP reconcile first delay, in milliseconds. |  | `src/mpp-reconcile.js` |
 | `MPP_RECONCILE_NON_PAYMENT_USD` | MPP reconcile non payment, in USD. |  | `src/mpp-reconcile.js` |
-| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 20 more |
+| `MPP_SECRET_KEY` | Turns on the MPP wire and signs its challenges (a credential, set on the host). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/cheaper-retry.js` and 21 more |
 | `MPP_SESSION_CHANNEL_MAX_UNSETTLED_USD` | Most spend one MPP session channel may hold accepted and not yet settled, in USD (default 2); a call past it settles first, and when that cannot land its 402 leaves the session offer out. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_GLOBAL_MAX_UNSETTLED_USD` | Most unsettled spend across every MPP session channel, in USD (default 50); at it no 402 offers a session. |  | `src/mpp-sessions.js` |
 | `MPP_SESSION_HOLD_STALE_SECONDS` | Age at which the sweep gives back an MPP session hold whose call recorded no outcome (a process that stopped mid-call), in seconds (default 600). |  | `src/mpp-sessions.js` |
@@ -1106,7 +1106,7 @@ holds it.
 | `POW_DB_PATH` | Proof-of-work database path. |  | `src/pow.js` |
 | `POW_DIFFICULTY` | Proof-of-work difficulty in leading zero bits (8 to 28). |  | `src/pow.js` |
 | `POW_PG_REFRESH_MS` | Proof-of-work Postgres refresh, in milliseconds. |  | `src/pow.js` |
-| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 15 more |
+| `POW_SECRET` | Stable secret for proof-of-work challenges so they survive restarts (unset: a random secret per process). |  | `src/blocking-domains.js`, `src/changelog.js`, `src/discovery-refusals.js` and 16 more |
 | `POW_TTL_SECONDS` | Proof-of-work lifetime, in seconds. |  | `src/pow.js` |
 
 ## PRICE

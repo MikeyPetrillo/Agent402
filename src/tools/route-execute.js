@@ -1362,6 +1362,9 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
               lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null, peopleData: hit.pattern });
               lastErr.withheld = true; // decide/execute does not charge a withheld step
+              // Nobody pays for it, whatever the whole run answers, so it stays
+              // unpaid exposure in the spend guard (resolveSpend).
+              if (!unpaidHit && spendHandle) spendHandle.withheld = true;
               if (!unpaidHit) { lastErr.committed = true; if (Number.isFinite(Number(spentUsd))) lastErr.signedUsd = Number(spentUsd); __paidAttempts++; }
               if (unpaidHit && hasNext) continue;
               throw lastErr;

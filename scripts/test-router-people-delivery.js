@@ -150,9 +150,10 @@ __resetPeopleDeliveryForTests();
   ok(!peopleDataBarred(A.seller), "the same payer's exclusion does not bar the seller for anyone else");
   // A second, distinct payer's hit bars it.
   let threw2 = null;
-  try { await build([A], { [A.url]: { owner: { email: secret } } }).tool.handler({ task: "zk proof", include: "external" }, { ip: "198.51.100.2" }); } catch (e) { threw2 = e; }
+  const req2 = { ip: "198.51.100.2" };
+  try { await build([A], { [A.url]: { owner: { email: secret } } }).tool.handler({ task: "zk proof", include: "external" }, req2); } catch (e) { threw2 = e; }
   await new Promise((r) => setTimeout(r, 20));
-  ok(threw2?.statusCode === 502, "the second payer's answer is withheld too");
+  ok(threw2?.statusCode === 502 && threw2.withheld === true && req2.__externalSpends?.length === 1 && req2.__externalSpends[0].withheld === true, "the second payer's answer is withheld too, and its spend is marked as one nobody pays for");
   ok(peopleDataBarred(A.seller) && peopleDataBarred(A.url) && !peopleDataBarred(listing(2).seller), "two distinct payers' hits bar the seller, no other");
   const rep = peopleDeliveryReport();
   ok(rep.sellers.some((s) => s.seller === "seller1.example" && s.pattern === "personal_email"), "the operator view lists the barred seller and the pattern");
@@ -178,7 +179,7 @@ __resetPeopleDeliveryForTests();
   for (const ip of ["198.51.100.91", "198.51.100.92"]) {
     let threw = null, out = null;
     try { out = await build([U], { [U.url]: huge }).tool.handler({ task: "zk proof", include: "external" }, { ip }); } catch (e) { threw = e; }
-    ok(out === null && threw?.statusCode === 502 && threw?.peopleData === UNSCANNED && /too large to check/.test(threw?.message), `an answer the scan cannot read in full is not delivered (${threw?.statusCode} ${threw?.peopleData})`);
+    ok(out === null && threw?.statusCode === 502 && threw?.withheld === true && threw?.peopleData === UNSCANNED && /too large to check/.test(threw?.message), `an answer the scan cannot read in full is not delivered (${threw?.statusCode} ${threw?.peopleData})`);
   }
   await new Promise((r) => setTimeout(r, 20));
   ok(!peopleDataBarred(U.seller) && !peopleDeliveryReport().pending.some((p) => p.seller === "seller19.example"), "an unscanned answer never counts toward barring the seller");
@@ -475,6 +476,22 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   __resetPeopleDeliveryForTests();
   await loadPeopleDelivery();
   ok(!people.peopleDataExcluded(seller, payer, now) && people.peopleDataExcluded(seller, "ip:203.0.113.10", now), "the stored document no longer holds it");
+  // A bar whose write failed is kept and stored by the prune, not lifted.
+  const unstored = "https://unstored.example", real = JSON.stringify;
+  for (const p of ["a", "b"]) {
+    JSON.stringify = () => { throw new Error("store down"); };
+    let w; try { w = people.barSellerForPeopleData({ seller: unstored, route: "/a", pattern: "person_contact", payer: p }); } finally { JSON.stringify = real; }
+    ok((await w).ok === false, "control: the write failed");
+  }
+  ok(peopleDataBarred(unstored), "the seller is barred in memory");
+  await people.prunePeopleDelivery();
+  ok(peopleDataBarred(unstored), "the prune keeps a bar whose write failed");
+  __resetPeopleDeliveryForTests();
+  await loadPeopleDelivery();
+  ok(peopleDataBarred(unstored), "...and stores it");
+  await unbarSellerForPeopleData({ seller: unstored });
+  await people.prunePeopleDelivery();
+  ok(!peopleDataBarred(unstored), "a lifted bar does not come back");
 }
 
 // --- rows of any width, numbers as cells, keys with a leading word, and

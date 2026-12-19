@@ -275,10 +275,11 @@ seller for legal reasons or because of the terms that govern the seller's data; 
 in the index, and you can still pay it directly.</p>
 <p id="withheld-results"><b>Withheld results.</b> The router may withhold a result from an outside seller when it appears
 to hold personal data about an individual, or is too large to check for it. If your call ends without a result for that
-reason, the answer says so and you are not charged; where the payment was final before the call, the amount is owed to you
-and repaid as described under refunds below. On <code>/api/decide/execute</code> the step is marked failed with the
-reason and is not charged. After a result is withheld for personal data, the router does not buy from that seller for you
-for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days; you can still pay it directly.</p>
+reason, the answer says so and you are not charged on x402; where the payment was final before the call (a Tempo
+transfer), the amount is owed to you and repaid as described under refunds below. On <code>/api/decide/execute</code>, a
+step that ends without a result for that reason is marked failed with the reason and left out of the run's price;
+anything you paid above that price is repaid as described under refunds below. After a result is withheld for personal
+data, the router does not buy from that seller for you for up to ${Math.round(PAIR_EXCLUDE_MS / 86_400_000)} days; you can still pay it directly.</p>
 
 <h2 id="copyright">Copyright complaints</h2>
 <p>Some material on the service is stored or shown at a caller's request: memory-tool data, shared
