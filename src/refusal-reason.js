@@ -88,7 +88,7 @@ const COVER_REASONS = Object.freeze({ short: "cover_short", settling: "cover_set
 // renamed. The decisions come from src/external-spend-guard.js (the first
 // four) and the router's per-minute window in src/x402-buyer.js.
 export const SPEND_RULES = Object.freeze({
-  payer_unsettled_ceiling: Object.freeze({ hint: "spend-payer-ceiling", retryAfter: 30, fix: "Your input is fine. This wallet's earlier calls here have not settled yet; retry the same call after Retry-After, once they have." }),
+  payer_unsettled_ceiling: Object.freeze({ hint: "spend-payer-ceiling", retryAfter: 30, fix: "Your input is fine. Earlier calls from this wallet left upstream spend no payment has covered yet; retry the same call after Retry-After, or once that spend ages out." }),
   global_unsettled_ceiling: Object.freeze({ hint: "spend-global-ceiling", retryAfter: 30, fix: "Your input is fine. This server's own ceiling on unsettled outside spend paused purchases from outside sellers for every buyer; retry the same call after Retry-After." }),
   wallet_daily_ceiling: Object.freeze({ hint: "spend-wallet-day-ceiling", retryAfter: 3600, fix: "Your input is fine. This server's spending wallet on this chain reached its daily ceiling, which pauses purchases there for every buyer; retry the same call after Retry-After." }),
   spend_ledger_unreadable: Object.freeze({ hint: "spend-ledger-unreadable", retryAfter: 30, fix: "Your input is fine. This server could not read its own spend ledger for this chain, which pauses purchases there for every buyer; retry the same call after Retry-After." }),

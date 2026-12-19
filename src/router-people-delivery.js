@@ -1188,7 +1188,7 @@ export async function noteUnscannedAnswer({ seller, now = Date.now() } = {}) {
       const merged = mergeTimes(stored[host], [at], now);
       delete stored[host];
       stored[host] = merged;
-      return { ...b, v: 1, unscanned: trimHosts(stored) };
+      return { ...b, v: 1, sellers: withOwnBars(b), unscanned: trimHosts(stored) };
     });
     if (r?.ok !== false && r?.body) absorb(r.body);
     return { ok: r?.ok !== false, held: unscannedHeld(host, now) };
