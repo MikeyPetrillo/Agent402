@@ -1163,7 +1163,11 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
   place only inside `mayHold` (shared hosting suffixes, one client address, one seller's day); past it the checkout opens
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
-  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
+  operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. Orders are
+  taken from `SELLER_AD_COUNTRIES` (`src/sponsored-switch.js`: the United States alone, so no order holds a VAT number
+  and no register is read; the EU and UK paths are kept and run only when the store is handed those countries). An EU
+  VAT number is read in the Commission's register at checkout, once the site is proven (`src/eu-vat-register.js`): valid
+  with the order's legal name passes; another name, no name or a UK number waits for a person (`/vat-verified`). A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
   private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the

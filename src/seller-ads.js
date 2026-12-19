@@ -151,12 +151,13 @@ export function createAdCounts({ redis = sharedRedis } = {}) {
  *   stripe                 the card client
  *   probe, readMarker, dnsPublishes   the endpoint, the owner document, the TXT record
  *   sanctionNames()        the sanctions names (throws while not loaded)
+ *   readVat(order)         the EU's VAT register (src/eu-vat-register.js); none: a person checks every number
  *   addressListed, walletBlocked, removed, selfCheck   the address and seller rules
  *   regionTreatment(cc)    null, or "rejected", "refused" or "blocked" for a sanctioned billing country
  *   termsDate()            the date the advertising terms print now, kept with the order
  *   recordSanctions, recordSale, recordOwed, mail(kind, ad, extra)
  */
-export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
+export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null, counts = createAdCounts(), probe, readMarker, dnsPublishes, readVat = async () => ({ outcome: "outside" }), sanctionNames, addressListed, walletBlocked = () => null, removed = () => false, selfCheck = () => null, countries = SELLER_AD_COUNTRIES, regionTreatment = () => null, recordSanctions = async () => null, recordSale = () => {}, recordOwed = async () => null, mail = async () => false, termsDate = () => null, env = process.env, now = () => Date.now(), log = console.log }) {
   const d = doc || createJsonDocument({ name: DOC_NAME, file: process.env.SELLER_ADS_FILE || null, log: () => {} });
   let cache = bodyOf(null);
   let shown = { from: null, rows: [] }; // the running ads' built rows for `cache`
@@ -185,7 +186,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     return ad;
   }
 
-  // What a draft has shown: its VAT number checked by a person, else its site proven by our own check.
+  // What a draft has shown: its VAT number checked, else its site proven by our own check.
   const proven = (a) => (a.vatVerifiedAt ? 2 : a.check && !a.check.failed?.includes("site") ? 1 : 0);
   async function create(body) {
     if (!sellerAdsForSale(env)) throw err(404, "ads are not sold on this server");
@@ -202,6 +203,13 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     });
   }
 
+  const VAT_SAYS = {
+    later: "we check your VAT number once the record on your site can be read",
+    outside: "a person checks this VAT number before you can pay; come back to this page later",
+    name: "the EU's VAT register did not confirm that this number belongs to the legal name you gave, so a person checks it before you can pay; come back to this page later",
+    invalid: "the EU's VAT register says this VAT number is not valid; check it and, if it is wrong, place a new order",
+    unread: "the EU's VAT register did not answer; try again in a few minutes",
+  };
   /** Every check an ad must pass, run now: `{ ok, failures, retry, listed, endpoint }`. */
   async function evaluate(ad, { owner = true } = {}) {
     const failures = [];
@@ -217,8 +225,14 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!adEnvelope(ad)) fail("words", "the ad's words do not pass our listing screen");
     if (!Array.isArray(names) || !names.length) { retry = true; fail("screening", "our sanctions list is not loaded right now; try again in a few minutes"); }
     else if (nameListed(ad.legalName, names) || nameListed(ad.name, names)) { listed = true; fail("screening", "this ad can't be sold online; write to us and a person will look at it"); }
-    if (ad.vatId && !ad.vatVerifiedAt) fail("vat", "a person checks your VAT number before you can pay; come back to this page later");
-    return { ok: failures.length === 0, failures, retry, listed, endpoint };
+    let vat = null;
+    if (ad.vatId && !ad.vatVerifiedAt) {
+      // Asked only once the site is proven, so nobody can use an order to look numbers up.
+      vat = !owns ? null : ad.vatCheck?.outcome === "name" ? ad.vatCheck : await readVat(ad).catch(() => ({ outcome: "unread", at: iso(now()) }));
+      if (vat?.outcome === "unread") retry = true;
+      if (vat?.outcome !== "match") fail("vat", VAT_SAYS[vat?.outcome || "later"]);
+    }
+    return { ok: failures.length === 0, failures, retry, listed, endpoint, vat };
   }
 
   /** Check the order and, when it passes and a place is free, open its card checkout. `client`: a keyed digest of the caller's address, kept only while the checkout is open. */
@@ -235,8 +249,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (v.listed && !v.failures.some((f) => f.check === "site")) await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", rail: "stripe", country: ad.country, route: "seller ad", via: "seller-ad-check", paymentRef: id, detail: `seller ad ${id} for ${ad.host}, ${ad.legalName}: a name or payee matches the list; not sold, nothing paid` })).catch(() => null);
     if (v.listed) log(`[seller-ads] ${id}: a sanctions screen matched; not sold (a person can read it at /__operator/seller-ads.json)`);
     const check = { at: iso(now()), ok: v.ok, ...(v.ok ? { priceUsd: v.endpoint.priceUsd, networks: v.endpoint.networks } : { failed: v.failures.map((f) => f.check) }), ...(v.listed ? { listed: true } : {}) };
+    // What the register said is kept with the order; a match is the check itself.
+    const noteVat = (a) => { if (!v.vat || a.vatVerifiedAt) return; a.vatCheck = v.vat; if (v.vat.outcome === "match") { a.vatVerifiedAt = v.vat.at; a.vatVerifiedBy = "eu-register"; } };
+    if (v.vat && v.vat !== ad.vatCheck) log(`[seller-ads] ${id}: VAT number read in the EU register: ${v.vat.outcome}${v.vat.outcome === "name" || v.vat.outcome === "outside" ? "; it waits for a person (/__operator/seller-ads.json)" : ""}`);
     if (!v.ok) {
-      await update((ads) => { const a = need(ads, id); if (a.status !== "draft") return SKIP_UPDATE; a.check = check; return a; });
+      await update((ads) => { const a = need(ads, id); if (a.status !== "draft") return SKIP_UPDATE; a.check = check; noteVat(a); return a; });
       return { failures: v.failures, retry: v.retry };
     }
     const t = now(), expires = t + CHECKOUT_MS;
@@ -249,7 +266,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       const others = Object.values(ads).filter((x) => x.seller === a.seller);
       if (others.some((x) => x.id !== id && sellerBusy(x, t))) throw err(409, "one ad runs per seller at a time, and this seller has one now");
       const hold = mayHold(a, ads, t, sellerAdsMax(env), client);
-      endCheckout(a);
+      endCheckout(a); noteVat(a);
       a.check = check; a.checkoutUntil = iso(t + HOLD_MS);
       a.holds = [...(a.holds || []).filter((h) => t - ms(h) < DAY_MS), ...(hold ? [iso(t)] : [])];
       if (hold) { a.heldUntil = a.checkoutUntil; if (client) a.client = client; }
@@ -432,8 +449,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (!waits) await mail("ended", ad, { refund, breach }).catch(() => false); // told with the amount once the dispute is decided
     return { ad: at(cache.ads, id) || ad, refund };
   }
-  /** The operator's check of a VAT number against its authority. */
-  const verifyVat = (id) => update((ads) => { const a = need(ads, id); if (!a.vatId || a.status !== "draft") throw err(409, "that order waits for no VAT check"); a.vatVerifiedAt = iso(now()); return a; });
+  /** A person's check of a VAT number against its authority, where the register gave no match. */
+  const verifyVat = (id) => update((ads) => { const a = need(ads, id); if (!a.vatId || a.status !== "draft") throw err(409, "that order waits for no VAT check"); a.vatVerifiedAt = iso(now()); a.vatVerifiedBy = "person"; return a; });
   const byPayment = async (pi) => { if (typeof pi !== "string" || !pi) return null; await refresh(); return Object.values(cache.ads).find((a) => a.pi === pi) || null; };
   /** The card payment was disputed, or refunded outside this module. */
   async function paymentReversed(pi, type, reversal) {
@@ -591,7 +608,7 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     const t = now(), n = await counts.read(id);
     return {
       id, status: ad.status, host: ad.host, name: ad.name, text: ad.text, url: ad.url, method: ad.method,
-      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt) } : {}) } : {}),
+      ...(ad.status === "draft" ? { proof: { host: new URL(ad.origin).hostname, record: ad.record, path: OWNER_PROOF_PATH, document: { [AD_PROOF_FIELD]: ad.record } }, board: boardOf(cache.ads, t, sellerAdsMax(env)), ...(ad.vatId ? { vatChecked: Boolean(ad.vatVerifiedAt), vatWaits: !ad.vatVerifiedAt && ["name", "outside"].includes(ad.vatCheck?.outcome) } : {}) } : {}),
       ...(ad.startsAt ? { startsAt: ad.startsAt, endsAt: ad.status === "paused" ? null : ad.status === "ended" ? ad.endedAt : ad.endsAt, shown: n.shown, opened: n.opened, countsComplete: n.shared, days: n.days } : {}),
       ...(ad.status === "active" ? { showing: ad.check?.ok === true, ...(ad.check?.listed === true ? { inReview: true } : {}) } : {}),
       ...(ad.reason ? { reason: ad.reason } : {}),

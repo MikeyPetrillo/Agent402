@@ -90,6 +90,6 @@ export function mountSellerAds(app, { ads, baseUrl, clientIp, htmlCache, operato
   app.post("/__operator/seller-ads/refund", body, act(async (id, b) => ended(await ads.end(id, { full: b.full === true }))));
   // {"id", "breach": true}: the seller broke the terms: ended, nothing refunded. Any other end refunds.
   app.post("/__operator/seller-ads/end", body, act(async (id, b) => { if (b.breach !== true) throw Object.assign(new Error('pass {"id", "breach": true} to end an ad with no refund; any other end is /__operator/seller-ads/refund'), { statusCode: 400 }); return ended(await ads.end(id, { breach: true })); }));
-  // {"id"}: the order's VAT number was read as valid in its authority's register.
+  // {"id"}: a person read the order's VAT number as valid, and as this business's, in its authority's register.
   app.post("/__operator/seller-ads/vat-verified", body, act(async (id) => ({ vatVerifiedAt: (await ads.verifyVat(id)).vatVerifiedAt })));
 }

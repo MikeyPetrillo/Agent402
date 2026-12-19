@@ -751,6 +751,7 @@ import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
 import { anyAdsShown, sellerAdsMode, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
+import { readEuVat } from "./eu-vat-register.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
 import { windowOf as payerOriginWindow, ourPayers, splitSalesByOrigin, MAX_DAYS as PAYER_ORIGIN_MAX_DAYS } from "./payer-origin.js";
@@ -4540,6 +4541,7 @@ const sellerAds = createSellerAds({
   probe: async (url, o) => (await import("./tools/fetch-guard.js")).probePublicUrl(url, o),
   readMarker: (origin, path) => readOriginMarker(origin, path, { timeoutMs: MARKER_READ_TIMEOUT_MS }),
   dnsPublishes: domainPublishesRecord,
+  readVat: readEuVat,
   // Never waits on the list's download: while it is not held, the check says so.
   sanctionNames: async () => { if (!sanctionsStatus().loaded) { void loadSanctions().catch(() => {}); throw new Error("not loaded"); } return (await loadSanctions()).names; },
   addressListed: sanctionsAddressListed,
