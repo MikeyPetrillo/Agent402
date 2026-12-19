@@ -124,6 +124,7 @@ const ENTRIES = [
       "Router: Route-and-execute recognizes more ways a phone number is written when it checks a seller's answer for lists of people's contact details.",
       "Router: When no other seller is eligible, route-and-execute tells a buyer that a matching seller is paused for them because an answer from it was withheld for appearing to hold personal data.",
       "Router: A decide/execute run no longer charges for a step whose answer was withheld.",
+      "Router: Route-and-execute passes over an outside seller for up to 24 hours once it has been paid a set amount without delivering.",
       "Privacy: The terms and the privacy policy describe answers withheld for appearing to hold personal data: when the buyer is not charged or is repaid, the pause of up to 30 days on that seller, and the record kept for it.",
     ],
   },

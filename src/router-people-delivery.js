@@ -971,7 +971,7 @@ function secret(env = process.env) {
 }
 // Marks a keyed hash: a stored key without it (an earlier, unkeyed hash) is dropped.
 const KEYED = "k1.";
-function payerHash(payer) {
+export function payerHash(payer) {
   return KEYED + createHmac("sha256", secret()).update(`people-bar|${String(payer || "anonymous")}`).digest("hex").slice(0, 16);
 }
 const pairKey = (payer, host) => `${payerHash(payer)}|${host}`;

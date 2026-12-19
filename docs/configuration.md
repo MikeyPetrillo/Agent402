@@ -13,7 +13,7 @@ named constant, an expression or a branch (checked against the code by `scripts/
 may still clamp it, and the read site is the reference. A default marked "not listed" is kept off this page; the read site
 holds it.
 
-1373 variables in 133 groups.
+1374 variables in 133 groups.
 
 ## Contents
 
@@ -1551,6 +1551,7 @@ holds it.
 | `SOR_SELF_FUNDING_CLEARED_FILE` | Router self funding cleared file path. | `/data/sor-self-funding-cleared.json` | `src/server.js` |
 | `SOR_SELLER_DELIVERY_FAIL_TTL_MS` | Router seller delivery fail lifetime, in milliseconds. |  | `src/x402-buyer.js` |
 | `SOR_SELLER_REFUSAL_TTL_MS` | Router seller refusal lifetime, in milliseconds. | `21600000` | `src/x402-buyer.js` |
+| `SOR_SELLER_UNDELIVERED_DAILY_USD` | Most one outside seller may be paid in 24 hours without delivering before the router passes it over, in USD (default 5, off disables). |  | `src/seller-loss-guard.js` |
 | `SOR_SHARED_PAYTOS_FILE` | Router shared paytos file path. | `/data/sor-shared-paytos.json` | `src/server.js` |
 | `SOR_SPEND_CAP_ATOMIC` | Router spend cap atomic. |  | `src/router-spend-window.js` |
 | `SOR_SPEND_HARD_CAP_ATOMIC` | Router spend hard cap atomic. |  | `src/router-spend-window.js` |

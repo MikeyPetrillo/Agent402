@@ -93,6 +93,7 @@ const SELLERS = {
   "empty.example": { paid: () => new Response(null, { status: 204, headers: { "payment-response": receipt } }) },
   // judges the REQUEST after verifying payment: the caller's input was wrong
   "picky.example": { paid: () => new Response(JSON.stringify({ error: "url is required" }), { status: 400, headers: { "content-type": "application/json" } }) },
+  "picky-paid.example": { paid: () => new Response(JSON.stringify({ error: "url is required" }), { status: 400, headers: { "content-type": "application/json", "payment-response": receipt } }) },
   "picky422.example": { paid: () => new Response(JSON.stringify({ error: "invalid params" }), { status: 422, headers: { "content-type": "application/json" } }) },
   // fails after payment with no receipt
   "broken.example": { paid: () => new Response("Internal Server Error", { status: 500, headers: { "content-type": "text/plain" } }) },
@@ -169,6 +170,30 @@ quiet();
       "a timeout, a reset, a socket closed mid-exchange and an unknown error may have delivered the header");
     const agg = (codes) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new AggregateError(codes.map((c) => Object.assign(new Error(c), { code: c }))), { code: codes[0] }) });
     ok(neverLeftUs(agg(["ECONNREFUSED", "ECONNREFUSED"])) && !neverLeftUs(agg(["ECONNREFUSED", "ECONNRESET"])), "an aggregate counts as never-sent only when every attempt was");
+  }
+
+  // RULE: a failure says whether a charge is shown, and can be asked again
+  // once its credential is over (src/seller-loss-guard.js reads both).
+  for (const [host, name, shown, later] of [
+    ["picky.example", "unreadable", false, null], ["picky.example", "live", false, null], ["picky.example", "consumed", true, true], ["picky-paid.example", "unreadable", true, null],
+    ["hang.example", "unreadable", false, null], ["hang.example", "consumed", true, true],
+    ["broken.example", "unreadable", false, null], ["broken.example", "consumed", true, true], ["charged403.example", "unreadable", true, null],
+  ]) {
+    chainReader = CHAIN[name];
+    const { e } = await buy(host);
+    const l = await e?.laterCharge?.().catch(() => null);
+    ok(e?.committed === true && e.chargeShown === shown && l === later && !Object.keys(e).includes("laterCharge"), `${host}, chain ${name} -> charge shown ${shown}, asked later ${later} (got ${e?.chargeShown}, ${l})`);
+  }
+  {
+    chainReader = CHAIN.live;
+    const { e } = await buy("broken.example");
+    chainReader = CHAIN.unused;
+    ok(e.chargeShown === false && await e.laterCharge() === false, "a credential that expired unused after the request is read as no charge");
+    const refused = await buy("good.example", { admit: async () => { throw Object.assign(new Error("held"), { statusCode: 409 }); } });
+    let asked = null;
+    const before = count("good.example", "paid");
+    const fine = await buy("good.example", { admit: async (p) => { asked = p; } });
+    ok(refused.e?.statusCode === 409 && !refused.e.committed && before === count("good.example", "paid") - 1 && fine.r && asked.usd === 0.001 && asked.payTo === accept().payTo, "admit is asked with the quoted price and the wallet paid, and its refusal sends no payment");
   }
 
   // RULE: the paid request times out. The seller may already hold our signed
@@ -720,7 +745,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const { readFileSync } = await import("node:fs");
   const re = readFileSync(new URL("../src/tools/route-execute.js", import.meta.url), "utf8");
   const katch = re.slice(re.indexOf("} catch (e) {", re.indexOf("paid = await payExternal(")), re.indexOf("const ts = new Date().toISOString();", re.indexOf("paid = await payExternal(")));
-  ok(/adjustSpend\(spendHandle, spentMaybe \? \(e\?\.signedUsd != null && Number\.isFinite\(signedUsd\) && signedUsd >= 0 \? signedUsd : cap\) : 0\)/.test(katch),
+  ok(/const leftUsd = spentMaybe \? \(e\?\.signedUsd != null && Number\.isFinite\(signedUsd\) && signedUsd >= 0 \? signedUsd : cap\) : 0;\s*adjustSpend\(spendHandle, leftUsd\);/.test(katch),
     "route-execute books a committed candidate at the amount it signed (the cap only when none is named), an uncommitted one at $0");
   ok(/e\?\.paidUnanswered === true \? "; no other seller is tried for this request" : ""/.test(katch), "route-execute's own error names the no-second-seller rule for an unanswered paid request");
   ok(/!spentMaybe && !unanswered && !tempoOutOfTime/.test(katch), "route-execute falls through only when the attempt is neither committed nor unanswered");

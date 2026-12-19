@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { paymentHeaderOf, payerFromRequest } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
 import { maySpend, noteSpend, adjustSpend, reserveSpend } from "../external-spend-guard.js";
+import { reserveSellerSpend, closeSellerSpend, failSellerSpend } from "../seller-loss-guard.js";
 import { spendRefusalFields, spendRuleOf } from "../refusal-reason.js";
 import { FILLER_TERMS } from "../query-terms.js";
 import { nonEvmPayerFromRequest } from "../non-evm-payer.js";
@@ -1157,6 +1158,16 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // A payer that reported no signature and may still have paid: the
           // purchase is recorded at the outcome, under the address the payer
           // names, else the one the index held.
+          // The seller's own bound (src/seller-loss-guard.js), asked by the payer
+          // right before it signs: one that took its daily figure without
+          // delivering is refused there, nothing spent, and the next is tried.
+          let sellerSpend = null;
+          const admit = async ({ usd, payTo }) => {
+            const r = await reserveSellerSpend({ seller: ext.seller, url: extUrl, payTo, payer: spendPayer, usd });
+            if (r.ok) { sellerSpend = r.handle; return; }
+            traceStep(req, "skip", { origin: ext.seller, reason: r.busy ? "seller_busy" : "seller_undelivered_ceiling" });
+            throw Object.assign(new Error("The router is not buying from this seller right now"), { statusCode: 409, sellerHeld: true, sellerBusy: r.busy === true });
+          };
           const recordUnreported = (paidTo) => {
             if (signedPurchase) return;
             try { recordPurchase({ origin: ext.seller, payTo: paidTo || ext.provenPayTo, chain }); } catch { /* best effort */ }
@@ -1183,7 +1194,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               throw lastErr || bad(`Tried ${__paidAttempts} paid seller(s) for this task without a delivered answer. Refusing to sign another payment for one request.`, 502);
             }
             traceStep(req, "attempt", { origin: ext.seller, lane: ext.unproven ? "unproven" : "proven" });
-            paid = await payExternal(extUrl, { method: extMethod, body: extBody, maxAtomic: BigInt(Math.round(cap * 1e6)), chain, provenPayTo: ext.provenPayTo || null, evidenceWallets: ext.evidenceWallets || null, allowUnproven: ext.unproven === true, ...(ext.seller ? { sellerKey: ext.seller } : {}), ...(spendPayer ? { payer: spendPayer } : {}), refusalMaxWaitMs: refusalBudgetMs(), ...(tempoBudgetMs == null && evmSellerSignBy(req) != null ? { signBy: evmSellerSignBy(req) } : {}), ...(windowBudgetMs != null ? { timeoutMs: Math.max(3000, remainingMs()) } : cdnLeftMs != null ? { timeoutMs: Math.max(3000, Math.min(PAY_X402_TIMEOUT_MS, refusalBudgetMs())) } : {}), ...(callBudgetLeftMs() != null ? { deadlineMs: Math.max(0, callBudgetLeftMs()) } : {}), onSigned });
+            paid = await payExternal(extUrl, { method: extMethod, body: extBody, maxAtomic: BigInt(Math.round(cap * 1e6)), chain, provenPayTo: ext.provenPayTo || null, evidenceWallets: ext.evidenceWallets || null, allowUnproven: ext.unproven === true, ...(ext.seller ? { sellerKey: ext.seller } : {}), ...(spendPayer ? { payer: spendPayer } : {}), refusalMaxWaitMs: refusalBudgetMs(), ...(tempoBudgetMs == null && evmSellerSignBy(req) != null ? { signBy: evmSellerSignBy(req) } : {}), ...(windowBudgetMs != null ? { timeoutMs: Math.max(3000, remainingMs()) } : cdnLeftMs != null ? { timeoutMs: Math.max(3000, Math.min(PAY_X402_TIMEOUT_MS, refusalBudgetMs())) } : {}), ...(callBudgetLeftMs() != null ? { deadlineMs: Math.max(0, callBudgetLeftMs()) } : {}), onSigned, admit });
             // A SELLER THAT ANSWERED WITHOUT TAKING PAYMENT (a 200 on the
             // unpaid request) spent nothing, and that 200 is resold at this
             // tier's price: a body that answers nothing (empty, a payment
@@ -1242,6 +1253,13 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               // the seller's failure, so it is worded as a purchase that did
               // not complete, with the payer's own reason after it.
               : bad(`${e?.attribution === "upstream" ? `External seller "${ext.seller}" failed` : `The purchase from external seller "${ext.seller}" did not complete`}: ${String(e?.message || e).slice(0, 200)}${e?.paidUnanswered === true ? "; no other seller is tried for this request" : ""}`, sc);
+            // Our own bound on the seller, not its failure: said as no seller
+            // eligible, or as busy with a short wait.
+            if (e?.sellerHeld === true) {
+              lastErr = e.sellerBusy
+                ? Object.assign(bad(`The outside seller for this task on ${chain} has as many calls in flight as the router allows at once. Nothing was spent.${notChargedOn(req)} Retry shortly.`, 429), { retryAfter: 5, attribution: "ours" })
+                : bad(`No external seller is eligible for this task on ${chain} right now. Nothing was spent.${notChargedOn(req)}`, 409);
+            }
             // FALL THROUGH TO THE NEXT SELLER only on a 5xx (their own upstream
             // or gateway failed), and only when the error carries NO settle
             // receipt - a payExternal throw that includes a receipt means the
@@ -1299,7 +1317,10 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
             if (spentMaybe) lastErr.committed = true;
             if (unanswered) lastErr.paidUnanswered = true;
             if (spentMaybe && Number.isFinite(signedUsd) && signedUsd >= 0) lastErr.signedUsd = signedUsd;
-            adjustSpend(spendHandle, spentMaybe ? (e?.signedUsd != null && Number.isFinite(signedUsd) && signedUsd >= 0 ? signedUsd : cap) : 0);
+            const leftUsd = spentMaybe ? (e?.signedUsd != null && Number.isFinite(signedUsd) && signedUsd >= 0 ? signedUsd : cap) : 0;
+            adjustSpend(spendHandle, leftUsd);
+            // Not awaited: the chain may be asked again after this request.
+            void failSellerSpend(sellerSpend, leftUsd, { shown: e?.chargeShown === true, later: e?.laterCharge });
             // A Solana refusal is proven only after waiting out the credential,
             // which spends most of the buyer's own window: no second seller.
             // A Tempo refusal is proven the same way (the chain's head past
@@ -1359,6 +1380,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
               traceStep(req, "outcome", { origin: ext.seller, ok: false, peopleData: hit.pattern, servedUnpaid: unpaidHit });
               if (!unpaidHit) recordUnreported(paid.paidTo);
               adjustSpend(spendHandle, spentUsd);
+              closeSellerSpend(sellerSpend, spentUsd);
               noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: false, sellerPaid: !unpaidHit, spentUsd, peopleDataRefused: "delivery" });
               lastErr = Object.assign(bad(`External seller "${ext.seller}" failed: ${hit.unscanned ? "its answer was too large to check in full for personal data about an individual, so the router does not hand it on" : "its answer held personal data about an individual, which the router does not hand on"}. The answer was not delivered${unpaidHit ? "" : "; no other seller is tried for this request"}.`, 502), { attribution: "upstream", sellerFault: true, sellerHost: hostOf(ext.seller || ext.url) || null, peopleData: hit.pattern });
               lastErr.withheld = true; // decide/execute does not charge a withheld step
@@ -1401,6 +1423,7 @@ export function buildRouteExecuteTool({ getCatalog, baseUrl = "", tier = EXEC_TI
           // Now the real figure is known, so the ceiling stops counting the
           // worst case against this payer.
           adjustSpend(spendHandle, underlyingUsd);
+          closeSellerSpend(sellerSpend);
           noteRouterRun(req, { kind: "external", seller: ext.seller, chain: chainCaip2, delivered: true, sellerPaid: !servedUnpaid, spentUsd: underlyingUsd });
           // External result is attacker-influenceable content - mark it.
           const relayed = (paid.result && typeof paid.result === "object" && !Array.isArray(paid.result)) ? { ...paid.result, untrustedContent: true } : paid.result;

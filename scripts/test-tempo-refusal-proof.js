@@ -308,6 +308,17 @@ for (const [label, setup] of [
   ok(e && e.committed === true && e.signedUsd === 0.002 && proofCalls === 0 && /it may have been charged/.test(e.message), `an unreadable head before the send keeps the refusal committed without a verdict (got ${e?.committed}, ${proofCalls} verdicts)`);
 }
 {
+  // A failure says whether a receipt showed a charge, and can be asked again
+  // later, for a transfer to this recipient alone.
+  for (const [status, receipt, proof, shown, later] of [[400, false, null, false, null], [400, false, { used: true }, false, true], [500, true, null, true, null], [302, false, { used: true }, false, true]]) {
+    mode = { status, receipt };
+    let only;
+    const e = await buy(`/shown${status}${receipt}${!!proof}`, { refusalProof: async (_, o) => { only = o.onlyTo; return proof; } });
+    const l = await e.laterCharge();
+    ok(e?.committed === true && e.chargeShown === shown && l === later && String(only).toLowerCase() === RECIPIENT.toLowerCase(), `HTTP ${status}, receipt ${receipt} -> charge shown ${shown}, asked later ${later} (got ${e?.chargeShown}, ${l})`);
+  }
+}
+{
   // signBy: an EVM buyer routed to a Tempo seller whose own authorization
   // can no longer settle signs nothing.
   let minted = 0;

@@ -444,7 +444,7 @@ export function dispatchLegend({ spendChains = ["base"], settlementNetting = sel
     networks: "chains the seller's own 402 challenges advertise; empty means the crawl could not learn any.",
     paymentNetworksKnown: "true when at least one payment network was learned from the seller's 402s.",
     networksInferred: "present and true on a route row that observed no accepts of its own and inherited the chains its seller advertises elsewhere (other routes, or the Bazaar's settled view); the router still pins the chain from the live 402 before it signs.",
-    routerDispatchEligible: "true when this host's Smart Order Router will buy from the seller right now as a PROVEN seller on at least one chain it holds a spending wallet for. A row that is false here can still be paid through the Base unproven tier: such a row carries executeViaCallableNow: true and executeViaLane: \"unproven\".",
+    routerDispatchEligible: "true when this host's Smart Order Router will buy from the seller right now as a PROVEN seller on at least one chain it holds a spending wallet for. A row that is false here can still be paid through the Base unproven tier: such a row carries executeViaCallableNow: true and executeViaLane: \"unproven\". A seller paid without delivering can also be passed over for up to 24 hours at buy time, which this field does not show.",
     routerDispatchReason: DISPATCH_REASONS,
     "routerDispatchByChain.base.unprovenTier": `present and true on a Base verdict of settlement_required when the floor is the only thing in the way and this route's price is within unprovenMaxUsd: ${unprovenLaneTerms()}. Absent when the ceiling is switched off.`,
     // The same tier on each other EVM chain this host lists for it; absent

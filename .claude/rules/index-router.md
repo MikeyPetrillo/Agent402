@@ -596,6 +596,10 @@ Loaded when an index, discovery, router or buyer file is read.
   `/api/gateway-status` ("off" with none enabled). The unproven tier is Base only unless
   `SOR_EVM_UNPROVEN_CHAINS` lists a chain (above). Off Base no
   buyer payment settles back into the spending wallet, so each chain's balance is funded by hand.
+- `SOR_SELLER_UNDELIVERED_DAILY_USD` (default 5, `off` disables): what one outside seller may
+  be paid in 24 h without delivering before route-execute passes it over; one buyer adds at most
+  half of it (`src/seller-loss-guard.js`). The payers ask it through `admit` right before signing,
+  and a loss counts only with `chargeShown`, or once `laterCharge` reads the charge on chain.
 - **Spending wallet trend:** `upstreamBuyer.trend` on `/api/gateway-status` reads `draining` after
   `UPSTREAM_BUYER_DROP_READS` (default 3) consecutive reads more than `UPSTREAM_BUYER_DROP_TOLERANCE_USD`
   (default 0.5) under the Base wallet's high-water mark (`src/upstream-buyer-status.js`). The mark,

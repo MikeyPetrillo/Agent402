@@ -457,7 +457,7 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
  * A concurrent buy from the same wallet inside the window reads as debited,
  * which errs toward the safe side. Injectable RPC + clock + sleep for tests.
  */
-export async function confirmSvmNotDebited({ wallet, sinceUnix, graceMs = 8000, blockhash = null, lastValidBlockHeight = null, maxWaitMs = 90_000, pollMs = 2000, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export async function confirmSvmNotDebited({ wallet, sinceUnix, onlyTo = null, graceMs = 8000, blockhash = null, lastValidBlockHeight = null, maxWaitMs = 90_000, pollMs = 2000, fetchImpl = fetch, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   if (!wallet) throw new Error("confirmSvmNotDebited: wallet required");
   const accounts = await rpcCall("getTokenAccountsByOwner", [wallet, { mint: USDC_MINT }, { encoding: "jsonParsed" }], { fetchImpl });
   const ata = accounts?.value?.[0]?.pubkey;
@@ -504,8 +504,9 @@ export async function confirmSvmNotDebited({ wallet, sinceUnix, graceMs = 8000, 
         const tx = await rpcCall("getTransaction", [s.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1 }], { fetchImpl });
         const meta = tx?.meta;
         if (!meta || meta.err) continue;
+        const paidTo = (m) => { const of = (list) => (list || []).filter((b) => b?.mint === USDC_MINT && b?.owner === onlyTo).reduce((n, b) => n + Number(b.uiTokenAmount?.amount || 0), 0); return of(m.postTokenBalances) > of(m.preTokenBalances); };
         const bal = (list) => Number((list || []).find((b) => b?.mint === USDC_MINT && b?.owner === wallet)?.uiTokenAmount?.amount || 0);
-        if (bal(meta.postTokenBalances) < bal(meta.preTokenBalances)) return { debited: true, signature: s.signature };
+        if (bal(meta.postTokenBalances) < bal(meta.preTokenBalances) && (!onlyTo || paidTo(meta))) return { debited: true, signature: s.signature };
       }
     } else if (!untilExpiry) {
       return { debited: false, observed: 0, expired: null }; // no USDC account: nothing could have moved
