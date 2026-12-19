@@ -188,12 +188,13 @@ function bad(message, statusCode = 400) {
 // Body fields the seller's published request contract (src/request-contract.js,
 // projected on each external candidate) requires that `params` does not carry,
 // or null. Names come from the contract's sellerProvided envelope
-// (requestContractFields), each held to the identifier charset.
+// (requestContractFields), each held to the identifier charset. A field inside
+// an object ("query.text") is asked for by the object's name alone.
 export function contractFieldsMissing(ext, params) {
   const required = requestContractFields(ext?.requestContract).required.body;
   if (!Array.isArray(required) || !required.length) return null;
   const have = params && typeof params === "object" && !Array.isArray(params) ? params : {};
-  const missing = required.filter((k) => typeof k === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !Object.hasOwn(have, k));
+  const missing = required.filter((k) => typeof k === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !Object.hasOwn(have, k) && !Object.hasOwn(have, k.split(".")[0]));
   return missing.length ? missing.slice(0, 8) : null;
 }
 

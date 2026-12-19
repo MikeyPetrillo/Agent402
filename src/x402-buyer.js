@@ -1661,7 +1661,7 @@ export async function payX402(url, { maxAtomic, method = "GET", body, headers = 
     };
     // Whether this exact payment settled, asked after the request has ended.
     laterCharge = chain === "solana"
-      ? svmChargeReader({ wallet: buyer.address, memo: payload?.memo, sentAtUnix })
+      ? svmChargeReader({ mark: payload?.mark, sentAtUnix })
       : chain === "algorand"
         ? avmChargeReader({ payload, validRounds: AVM_VALID_ROUNDS })
         : evmCheckable

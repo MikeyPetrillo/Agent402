@@ -2,7 +2,7 @@
 // call, once its credential can no longer settle, and answered by the mark each
 // rail fixes at signing, so another payment to the same seller never counts:
 //   EVM       the EIP-3009 nonce (src/evm-authorization-state.js)
-//   Solana    the transaction's memo
+//   Solana    our signature on the transaction
 //   Algorand  the transaction id
 //   Tempo     the transfer's memo (tempoPaymentCharged, src/tempo-buyer.js)
 // Each resolves true (settled), false (it did not, and cannot now) or null (not
@@ -26,24 +26,33 @@ export function evmChargeReader({ chain, token, from, nonce, untilUnix, check = 
 // A transaction lands within 150 blocks of its blockhash (about a minute); the
 // finalized chain's own clock must be past this before "no" is an answer.
 const SVM_LIFE_S = 150;
-/** Solana: finds our memo among the wallet's finalized transactions. */
-export function svmChargeReader({ wallet, memo, sentAtUnix, rpcCall }) {
-  if (!memo) return null;
+const SVM_READS_MAX = 60;
+/** Solana: finds the transaction that carries our own signature, among the ones
+ *  finalized on the account it is paid from since it was signed. `mark` is the
+ *  payload's (src/solana-buyer.js); a memo finds it only when it is our nonce,
+ *  never when the seller chose it. */
+export function svmChargeReader({ mark, sentAtUnix, rpcCall }) {
+  if (!mark?.signature || !mark.account) return null;
   return at(async () => {
     const call = rpcCall || (await import("./solana-buyer.js")).rpcCall;
-    const { USDC_MINT } = await import("./solana-buyer.js");
     const slot = await call("getSlot", [{ commitment: "finalized" }]);
     const time = await call("getBlockTime", [slot]);
     if (!Number.isInteger(slot) || !(time > sentAtUnix + SVM_LIFE_S)) return null;
-    const account = (await call("getTokenAccountsByOwner", [wallet, { mint: USDC_MINT }, { encoding: "jsonParsed" }]))?.value?.[0]?.pubkey;
-    if (!account) return null;
-    const list = await call("getSignaturesForAddress", [account, { limit: 1000, commitment: "finalized", minContextSlot: slot }]);
-    if (!Array.isArray(list)) return null;
-    // The node writes a memo as "[length] text", and several joined by "; ".
-    const mark = `[${Buffer.byteLength(memo)}] ${memo}`;
-    if (list.some((s) => !s.err && typeof s.memo === "string" && s.memo.includes(mark))) return true;
+    const list = await call("getSignaturesForAddress", [mark.account, { limit: 1000, commitment: "finalized", minContextSlot: slot }]);
     // A full page that does not reach back to the payment cannot say no.
-    return list.length < 1000 || list.at(-1).blockTime < sentAtUnix - 60 ? false : null;
+    if (!Array.isArray(list) || (list.length >= 1000 && !(list.at(-1).blockTime < sentAtUnix - 60))) return null;
+    // A row with no time is read too: it may be the one.
+    const rows = list.filter((s) => !s.err && !(s.blockTime < sentAtUnix - 60) && !(s.blockTime > sentAtUnix + 2 * SVM_LIFE_S));
+    if (mark.nonce && rows.some((s) => typeof s.memo === "string" && s.memo.includes(mark.nonce))) return true;
+    // The rest are told apart by signature; past the bound it is not known.
+    if (rows.length > SVM_READS_MAX) return null;
+    for (const row of rows) {
+      const tx = await call("getTransaction", [row.signature, { encoding: "json", commitment: "finalized", maxSupportedTransactionVersion: 1 }]);
+      const signatures = tx?.transaction?.signatures;
+      if (!Array.isArray(signatures)) return null;
+      if (signatures.includes(mark.signature)) return true;
+    }
+    return false;
   }, (sentAtUnix + SVM_LIFE_S + 30) * 1000);
 }
 

@@ -599,7 +599,8 @@ Loaded when an index, discovery, router or buyer file is read.
   buyer payment settles back into the spending wallet, so each chain's balance is funded by hand.
 - `SOR_SELLER_UNDELIVERED_DAILY_USD` (default 5, `off` disables): what one outside seller may
   be paid in 24 h without delivering before route-execute passes it over, starting at $1 and
-  growing by what the seller delivered in seven days; one buyer adds at most half of it
+  growing by what the seller delivered in seven days; one buyer adds at most half of it;
+  a wallet, which another host may name, is held only at the full figure
   (`src/seller-loss-guard.js`). The payers ask it through `admit` right before signing, and a
   loss counts only with `chargeShown`, or once `laterCharge` (`src/charge-readers.js`) finds that
   exact payment on chain after its credential ends; one shown unpaid leaves the chain's day too.

@@ -72,6 +72,8 @@ const microOf = (usd) => Math.round(usd * 1e6);
 const total = (list, f) => list.reduce((n, r) => n + f(r), 0);
 const lostBy = (list, payer) => total(list, (r) => (!r.open && r.payer === payer ? r.lost : 0));
 
+// The most one buyer adds to a key: half of what holds it.
+const shareOf = (handle, key) => (isHost(key) ? handle.earned : handle.ceiling) / 2;
 const isHost = (key) => !key.startsWith("payto:");
 const microToUsd = (v) => (Number(v) || 0) / 1e6;
 
@@ -108,9 +110,11 @@ export async function reserveSellerSpend({ seller, url = null, payTo = null, pay
   // No await from here to the booking: two calls cannot both take the last room.
   const at = (list, i) => list[i] || 0;
   const delivered = keys.reduce((n, k, i) => Math.max(n, at(far.done, i), done.get(k)?.exp > now ? done.get(k).usd : 0), 0);
-  const allowance = Math.min(ceiling, START_USD + delivered), room = allowance + ceiling;
+  const earned = Math.min(ceiling, START_USD + delivered);
   for (let i = 0; i < keys.length; i++) {
     if (delivered > 0 && !isHost(keys[i])) continue;
+    // Another host may name this seller's wallet, so a wallet is held only at the full figure.
+    const allowance = isHost(keys[i]) ? earned : ceiling, room = allowance + ceiling;
     const list = live(keys[i], now), own = list.filter((r) => r.payer === who);
     const lost = Math.max(at(far.lost, i), total(list, (r) => (r.open ? 0 : r.usd)));
     const mine = Math.max(at(far.mine, i), lostBy(list, who));
@@ -122,7 +126,7 @@ export async function reserveSellerSpend({ seller, url = null, payTo = null, pay
     if (lost + open > 0 && lost + open + usd > room + DUST) return { ok: false, busy: open > 0 };
     if ((ownOpen > 0 && ownOpen + usd > room / 2 + DUST) || waiting >= room / 4) return { ok: false, busy: true };
   }
-  const handle = { id: ++seq, keys, usd, payer: who, share: allowance / 2, ceiling };
+  const handle = { id: ++seq, keys, usd, payer: who, earned, ceiling };
   if (SHARED) for (const k of keys) void sharedWrite(CONTROL, shared.windowAdd("seller-open", k, { windowMs: OPEN_MAX_MS, member: `${PROC}:${handle.id}`, weight: microOf(usd), now }));
   for (const k of keys) rows.set(k, [...(rows.get(k) || []), { id: handle.id, at: now, payer: who, open: true, usd, lost: 0 }]);
   sweep(now);
@@ -186,7 +190,7 @@ export function closeSellerSpend(handle, lostUsd = 0, { now = Date.now(), delive
     const list = (rows.get(k) || []).filter((r) => r.id !== handle.id);
     if (lost > 0) {
       const before = lostBy(fresh(list, now), handle.payer);
-      list.push({ id: handle.id, at: now, payer: handle.payer, open: false, usd: Math.min(lost, Math.max(0, handle.share - before)), lost });
+      list.push({ id: handle.id, at: now, payer: handle.payer, open: false, usd: Math.min(lost, Math.max(0, shareOf(handle, k) - before)), lost });
       if (SHARED) void shareLoss(k, handle, lost, member, now);
     }
     if (list.length) rows.set(k, list); else rows.delete(k);
@@ -201,7 +205,7 @@ async function shareLoss(k, handle, lost, member, now) {
   void sharedWrite(CONTROL, mine);
   const r = await mine;
   if (!r?.ok) return;
-  const usd = Math.min(lost, Math.max(0, handle.share - Math.max(0, microToUsd(r.sum) - lost)));
+  const usd = Math.min(lost, Math.max(0, shareOf(handle, k) - Math.max(0, microToUsd(r.sum) - lost)));
   if (usd > 0) await sharedWrite(CONTROL, add(k, usd));
 }
 function noteDelivered(k, usd, ceiling, now) {

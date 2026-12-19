@@ -305,7 +305,7 @@ const def = {
   price: LIST_PRICE,
   quote: batchQuote,
   // One input, quoted at the list price: what the listing keep-alive buys.
-  fromInput: { slug: "archive-snapshot", inputs: [{ url: "https://example.com" }] },
+  fromInput: { slug: "token-count", inputs: [{ text: "Hello from Agent402!" }] },
   quoteBasis: (body) => { try { const r = readBatch(body); return { tool: r.def.slug, items: r.inputs.length, discountBps: r.discountBps }; } catch { return null; } },
   quoteFormula: "the named tool's list price times the number of inputs, less the batch discount on a large call",
   // The gates that check input before payment (src/handler-input.js

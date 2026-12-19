@@ -405,7 +405,10 @@ export async function createSvmPaymentPayload(signer, paymentRequirements) {
   // buyer needs it after a refusal: the credential can settle until this
   // blockhash expires, and only then is "no debit" final (confirmSvmNotDebited).
   Object.defineProperty(out, "recentBlockhash", { value: recentBlockhash, enumerable: false });
-  Object.defineProperty(out, "memo", { value: new TextDecoder().decode(memoData), enumerable: false }); // what finds this payment later (src/charge-readers.js)
+  // What finds this payment later (src/charge-readers.js): our own signature on
+  // it, the account it is paid from, and its memo when the memo is our nonce.
+  const ourSignature = signed.signatures?.[signer.address];
+  Object.defineProperty(out, "mark", { value: { account: String(sourceATA), signature: ourSignature ? kit.getBase58Decoder().decode(ourSignature) : null, nonce: sellerMemo ? null : new TextDecoder().decode(memoData) }, enumerable: false });
   // The last block height that blockhash can land at, known only when the
   // blockhash came from our own RPC read above. A seller's blockhash carries
   // the seller's word for it, which is never read: null here, and the refusal

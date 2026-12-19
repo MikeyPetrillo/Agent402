@@ -315,7 +315,16 @@ export async function tempoPaymentCharged(credential, { recipient, fromBlock, rp
   if (!(parseInt(head?.timestamp, 16) >= exp.validBefore) || !(number >= from) || number - from > PROOF_BLOCKS) return null;
   const word = (a) => "0x" + String(a).slice(2).toLowerCase().padStart(64, "0");
   const logs = await rpcFn("eth_getLogs", [{ fromBlock: "0x" + from.toString(16), toBlock: head.number, address: TEMPO_USDC, topics: [MEMO_TRANSFER_TOPIC, word(exp.from), word(recipient), exp.memo] }], { timeoutMs: 15000 });
-  return Array.isArray(logs) ? logs.length > 0 : null;
+  if (!Array.isArray(logs)) return null;
+  if (logs.length) return true;
+  // Empty logs are only as good as the node that answered them (the rule of
+  // tempoCredentialVerdict): no receipt of ours that succeeded, and the same head.
+  if (exp.hash) {
+    const receipt = await rpcFn("eth_getTransactionReceipt", [exp.hash], { timeoutMs: 8000 });
+    if (receipt === undefined || (receipt !== null && parseInt(receipt.status, 16) !== 0)) return null;
+  }
+  const again = await rpcFn("eth_getBlockByNumber", [head.number, false], { timeoutMs: 8000 });
+  return head.hash && again?.hash === head.hash ? false : null;
 }
 
 /**

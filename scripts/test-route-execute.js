@@ -1190,6 +1190,7 @@ await expectErr({ slug: "broken-tool", params: {} }, 422, "underlying tool 422 p
   ok(JSON.stringify(contractFieldsMissing(ext, { model: "x" })) === '["messages"]', "a present field is not named");
   ok(contractFieldsMissing({}, {}) === null && contractFieldsMissing({ requestContract: { required: {} } }, {}) === null, "no declared body contract names nothing");
   ok(contractFieldsMissing(ext, { model: 1, messages: [] }) === null, "nothing missing -> null");
+  ok(contractFieldsMissing({ requestContract: servedContract(["query.text"]) }, { query: { text: "hi" } }) === null && contractFieldsMissing({ requestContract: servedContract(["query.text"]) }, {})?.length === 1, "a field inside an object is asked for by the object");
 }
 // --- a gap task on the external leg buys only a row NAMED for the capability ---
 // (gapNamedCandidates: src/capability-gaps.js is the list /api/find and

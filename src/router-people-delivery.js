@@ -640,19 +640,23 @@ function shortCells(cells, from, to) {
 // job among them, then a contact: a phone in a phone's own shape, or an address
 // with the person's own name in it. A lawyer's or an agent's line is a public
 // directory's as often, so those jobs are not read here. One such run of words is also how a sentence names its press contact, so it
-// takes two rows on end, in one text or in values that follow each other.
+// takes two rows, at most one other line apart, in one text or in values that
+// follow each other.
 // Words are read left to right once each.
 const SPACED_WORDS = 8;
-const COMPANY_JOB_RE = /\b(?:CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
+const COMPANY_JOB_RE = /\b(?:recruiter|analyst|engineer|CEO|CTO|CFO|COO|CMO|CIO|CISO|CRO|CPO|S?VP|EVP|AVP|vice president|president$|(?:co-?)?founder|chief [a-z]+(?: [a-z]+)? officer)\b|\b(?:head|director|vp) of\b|\b(?:sales|marketing|engineering|product|operations|finance|general|regional|hr|it|account|managing|creative|technical) (?:director|manager)\b/i;
 // "Director" straight after a first and a last name ("Blue Ridge Funeral
 // Director" is a business).
 const BARE_JOB_RE = /^(?:director|manager)\b/i;
-const ONE_PHONE_RE = /^\+\d{10,15}$/;
+const JOB_FIRST_RE = new RegExp(`^(?:${COMPANY_JOB_RE.source})`, "i");
+const ONE_PHONE_RE = /^(?:\+\d{10,15}|[2-9]\d{2}[2-9]\d{6})$/;
 function spacedRows(s, budget, echoed, onRow, onBreak) {
   if (s.length < 16) return false;
   const words = s.split(/\s+/).filter(Boolean);
   budget.spend(s.length + words.length * 8);
-  let from = 0, rows = false;
+  // The contacts, each with the words before it: [words, contact, its text].
+  const parts = [];
+  let from = 0;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const c0 = w.charCodeAt(0), digit = (c0 >= 48 && c0 <= 57) || ((c0 === 43 || c0 === 40) && w.length > 1);
@@ -663,24 +667,36 @@ function spacedRows(s, budget, echoed, onRow, onBreak) {
     const text = words.slice(i, to).join(" ");
     const c = text.length <= 120 ? contactIn(text) : null;
     if (!c) continue;
-    const lead = words.slice(from, i);
+    parts.push([words.slice(from, i), c, text]);
     from = to; i = to - 1;
-    if (!lead.length) continue; // a second contact of the same row
-    const at = /^\d{1,4}[.)]?$/.test(lead[0]) ? 1 : 0;
-    let ok = false;
-    if (lead.length - at >= 2 && lead.length - at <= SPACED_WORDS + 3) {
-      budget.spend(ATOM_UNITS * 2);
-      for (const n of [2, 3]) {
-        const name = lead.slice(at, at + n), rest = lead.slice(at + n).join(" ");
-        if (name.length < n || rest.length > 80 || !personNameValue(name.join(" "))) continue;
-        const own = c.kind === "email" && localNamesPerson(c.local, name.filter((x) => !x.endsWith(".")));
-        if ((COMPANY_JOB_RE.test(rest) || (n === 2 && BARE_JOB_RE.test(rest))) && (own || (c.kind === "phone" && (ONE_PHONE_RE.test(text) || phoneShape(text.replace(/[()]/g, "").trim(), null) === "strong"))) && !(echoed(name.join(" ")) && echoed(c.address || text))) ok = own ? "person_contact" : "person_role_row";
-        if (ok) break;
-      }
-    }
-    if (!ok) onBreak(); else if (onRow(ok)) rows = true;
+  }
+  if (!parts.length) return false;
+  const tail = words.slice(from);
+  // The contact may come first in every row, or between the name and the job.
+  const first = !parts[0][0].length;
+  const after = (k) => (k + 1 < parts.length ? parts[k + 1][0] : tail);
+  let rows = false;
+  for (let k = 0; k < parts.length; k++) {
+    const [before, c, text] = parts[k];
+    if (!first && !before.length) continue; // a second contact of the same row
+    let found = rowOf(first ? after(k) : before, c, text, budget, echoed);
+    if (!found && !first && before.length <= (k ? 5 : 2) && JOB_FIRST_RE.test(after(k).slice(0, 3).join(" "))) found = rowOf([...before.slice(-2), ...after(k).slice(0, 3)], c, text, budget, echoed);
+    if (!found) onBreak(); else if (onRow(found)) rows = true;
   }
   return rows;
+}
+function rowOf(lead, c, text, budget, echoed) {
+  const at = lead.length && /^\d{1,4}[.)]?$/.test(lead[0]) ? 1 : 0;
+  if (lead.length - at < 3 || lead.length - at > SPACED_WORDS + 3) return null;
+  budget.spend(ATOM_UNITS * 2);
+  const phone = c.kind === "phone" && (ONE_PHONE_RE.test(text) || phoneShape(text.replace(/[()]/g, "").trim(), null) === "strong");
+  for (const n of [2, 3]) {
+    const name = lead.slice(at, at + n), rest = lead.slice(at + n).join(" ");
+    if (rest.length > 80 || !(COMPANY_JOB_RE.test(rest) || (n === 2 && BARE_JOB_RE.test(rest))) || !personNameValue(name.join(" "))) continue;
+    const own = c.kind === "email" && localNamesPerson(c.local, name.filter((x) => !x.endsWith(".")));
+    if ((own || phone) && !(echoed(name.join(" ")) && echoed(c.address || text))) return own ? "person_contact" : "person_role_row";
+  }
+  return null;
 }
 
 /** What an answer holds of a person read through its structure: `row` when
@@ -824,12 +840,12 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     if (nameAtom(core, () => echoed(core), { words: false })) check();
     return strong();
   };
-  let mailbox = false, spaced = 0;
+  let mailbox = false, spaced = 0, gap = 0;
   const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
       v = decodeEntities(v);
-      if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { spaced = 0; })) return strong();
+      if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { gap = 0; if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { if (++gap > 1) spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
       mailbox = cells.length === 2;
