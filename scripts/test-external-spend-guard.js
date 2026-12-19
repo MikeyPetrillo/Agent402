@@ -453,6 +453,43 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   __reset();
 }
 
+// What a buyer's own settled payment covered leaves the chain's daily ceiling;
+// everything paid out stays under a second one.
+{
+  const g = await import("../src/external-spend-guard.js");
+  __reset();
+  const t = Date.now(), P = "0xpaidback", close = (x, y) => Math.abs(x - y) < 1e-9;
+  const buy = (usd, at = t) => { const d = g.reserveSpend(null, usd, { chain: "base", now: at }); return d.ok ? d.handle : null; };
+  let n = 0;
+  for (; n < 40; n++) { const h = buy(2); if (!h) break; resolveSpend(h, true); g.spendPaidBack([h], 2.1, t); }
+  ok(n === 40 && g.walletDailySpentUsd("base", t) === 0 && close(g.walletDailyPaidOutUsd("base", t), 80), `paid-back purchases do not use up the day (${n} of $2)`);
+  ok(g.walletDailyStatus(t).chains.base.calls === 40, "and every one is still counted");
+  for (n = 0; n < 40 && buy(2); n++);
+  ok(n === 12, `purchases no payment covered stop at the $25 ceiling (${n} of $2)`);
+  __reset();
+  const h1 = buy(2), h2 = buy(2), h3 = buy(0.5);
+  h3.withheld = true;
+  g.spendPaidBack([h1, h2, h3], 3, t);
+  ok(close(g.walletDailySpentUsd("base", t), 2.5), "a payment clears only what it covers, never a withheld answer");
+  g.spendPaidBack([h1], 3, t);
+  adjustSpend(h1, 0);
+  ok(close(g.walletDailySpentUsd("base", t), 2.5) && close(g.walletDailyPaidOutUsd("base", t), 4.5), "a spend is cleared once");
+  g.spendPaidBack([h2], NaN, t); g.spendPaidBack([h2], -1, t); g.spendPaidBack([null, {}], 5, t); g.spendPaidBack(undefined, 5, t);
+  ok(close(g.walletDailySpentUsd("base", t), 2.5), "no amount, no clearing");
+  ok(close(g.walletDailyPaidOutUsd("base", t + 24 * 3600_000 + 1), 0), "paid-back rows age out too");
+  __reset();
+  for (n = 0; n < 200; n++) { const h = buy(2); if (!h) break; resolveSpend(h, true); g.spendPaidBack([h], 2, t); }
+  const over = maySpend(P, 2, { chain: "base", now: t });
+  ok(n === 125 && over.code === "wallet_daily_ceiling" && /paid out the most/.test(over.reason), `everything paid out stops at ten times the ceiling (${n} of $2)`);
+  process.env.SOR_WALLET_DAILY_GROSS_USD = "off";
+  ok(maySpend(P, 2, { chain: "base", now: t }).ok === true, "and can be switched off");
+  delete process.env.SOR_WALLET_DAILY_GROSS_USD;
+  const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const at = server.indexOf("spendPaidBack(req.__externalSpends"), before = server.slice(at - 700, at);
+  ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /!req\.creditsSettled && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for credits, cards or free calls");
+  __reset();
+}
+
 // route-execute keys a non-EVM x402 buyer on the signer of its payload and
 // words the global refusal as a pause for everyone.
 {

@@ -605,7 +605,7 @@ import { createCreditsStart, startLinks } from "./credits-start.js";
 import { sendMonitorEmail, emailSendStatus, emailEnabled, subscriptionPriceText } from "./email.js";
 import { probeDomain, normDomain } from "./tools/domain-audit-kit.js";
 import { latest13fFiling, resolveManager as edgarResolveManager } from "./tools/edgar-kit.js";
-import { resolveSpend as resolveExternalSpend, globalUnsettledStatus } from "./external-spend-guard.js";
+import { resolveSpend as resolveExternalSpend, spendPaidBack, globalUnsettledStatus } from "./external-spend-guard.js";
 import { registerWellKnown, removeWellKnown, getWellKnownShared, listWellKnown } from "./well-known-store.js";
 import { MCP_REGISTRY_AUTH_PATH, registryAuthProof, registryAuthHandler } from "./mcp-registry-auth.js";
 import { backupGatewayStatus, backupPlan, backupStatus, runBackup, startBackupScheduler } from "./backup.js";
@@ -13440,6 +13440,20 @@ app.use((req, res, next) => {
       // X-PAYMENT-RESPONSE was the v1 name (kept for old middleware versions).
       // getHeader is case-insensitive but NOT prefix-insensitive, so check both.
       const settleReceipt = res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE");
+      // What an outside seller was paid for this call leaves the chain wallet's
+      // daily ceiling once the buyer's payment for it is shown settled on a
+      // chain (src/external-spend-guard.js spendPaidBack). Credits and cards
+      // can be disputed later, so those calls stay counted.
+      if (Array.isArray(req.__externalSpends) && req.__externalSpends.length && !FREE_MODE && res.statusCode === 200
+        && !req.creditsSettled && !req.stripeSettled && res.getHeader("X-Pow-Accepted") !== "true" && res.getHeader("X-Trial-Accepted") !== "true") {
+        try {
+          if (paidAndSettled(req, res, { settleReceipt })) {
+            spendPaidBack(req.__externalSpends, mppSettledMethod(req)
+              ? lightningPaymentOf(req)?.usdQuote ?? settledPriceUsd(def, req, res)
+              : paidUsdOf(def, req, res, decodeSettleReceipt(settleReceipt)?.network));
+          }
+        } catch { /* still counted */ }
+      }
       // A router call's record for the operator's report (src/router-calls.js):
       // what the run did (noted by the handler), what was charged and by whom.
       // Off the response path; a paywall 402 (the handler never ran) is none.
