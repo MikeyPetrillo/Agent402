@@ -195,7 +195,7 @@ import { hasPaidRecord, notePaidSettlement } from "./paid-record.js";
 import { toolFailureMonitor } from "./tool-failure-monitor.js";
 import { positiveNum as num } from "./env-num.js";
 import { limiterKey } from "./rate-limit.js";
-import { settleFirstBudgetMode, settleFirstMeterStatus, settleFirstMeterRead, unsettledCostLastHour } from "./settle-first-meter.js";
+import { BATCH_LANE, settleFirstBudgetMode, settleFirstMeterStatus, settleFirstMeterRead, unsettledCostLastHour } from "./settle-first-meter.js";
 import { markPaymentRefusal } from "./refusal-mark.js";
 import { exactRequiredOf, settledFirstResendOf } from "./settle-first.js";
 
@@ -1043,18 +1043,18 @@ export function gatewaySettleFirstDue(req, { now = Date.now() } = {}) {
  * the budget mode is on): a run of such a wallet that is served first puts
  * its price at risk until it ends (reserveAtRisk), which the meter counts.
  */
-export function gatewaySettleFirstPlan(req, { now = Date.now() } = {}) {
+export function gatewaySettleFirstPlan(req, { now = Date.now(), lane = "run" } = {}) {
   if (!settleFirstEnabled() || inOtherLane(req)) return NO_PLAN;
-  if (signerReadPending(req)) return resolveGatewaySettleBreakerSigner(req).then(() => settleFirstPlanOf(req, now));
-  return settleFirstPlanOf(req, now);
+  if (signerReadPending(req)) return resolveGatewaySettleBreakerSigner(req).then(() => settleFirstPlanOf(req, now, lane));
+  return settleFirstPlanOf(req, now, lane);
 }
 const NO_PLAN = Object.freeze({ due: null, neverSettled: false });
 const thenOf = (v, f) => (v && typeof v.then === "function" ? v.then(f) : f(v));
-function settleFirstPlanOf(req, now) {
+function settleFirstPlanOf(req, now, lane) {
   const key = gatewaySettleBreakerCountKey(req);
   if (!key || !payerOfKey(key)) return NO_PLAN;
   const authKey = gatewaySettleBreakerAuthKey(req);
-  if (!SHARED) return withBudgetMode(settleFirstVerdict(key, authKey, now, null), now);
+  if (!SHARED) return withBudgetMode(settleFirstVerdict(key, authKey, now, null), now, lane);
   return (async () => {
     let view = null;
     try {
@@ -1066,16 +1066,16 @@ function settleFirstPlanOf(req, now) {
       if (r.ok) view = { unsettled: r.results[0].count, oks: r.results[1].count, auth: r.results[2]?.count || 0 };
       else noteSharedLimitsDegraded(CONTROL, r);
     } catch { view = null; }
-    return withBudgetMode(settleFirstVerdict(key, authKey, now, view), now);
+    return withBudgetMode(settleFirstVerdict(key, authKey, now, view), now, lane);
   })();
 }
 /** A per-wallet reason stands as it is; a never-settled one only while the
  *  budget mode is on. */
-function withBudgetMode(v, now) {
+function withBudgetMode(v, now, lane) {
   if (!v) return NO_PLAN;
   if (!v.budget) return { due: { reason: v.reason, mode: null }, neverSettled: false };
   let m;
-  try { m = settleFirstBudgetMode({ now }); } catch { m = { on: true, why: "meter-unread" }; }
+  try { m = settleFirstBudgetMode({ now, lane }); } catch { m = { on: true, why: "meter-unread" }; }
   const apply = (mm) => ({ due: mm?.on ? { reason: v.reason, mode: mm.why } : null, neverSettled: true });
   return m && typeof m.then === "function" ? m.then(apply, () => apply({ on: true, why: "meter-unread" })) : apply(m);
 }
@@ -1410,7 +1410,7 @@ export function gatewaySettleBreakerStatus(now = Date.now()) {
     // before the run, payments that did not settle (no run), charges settled
     // before a run that failed or was not delivered (booked owed), armed runs
     // that ended before their settle point, and the keys holding unsettled runs.
-    settleFirst: { enabled: settleFirstEnabled(), meter: settleFirstMeterStatus({ now }), armed: { ...settleFirstCounts.armed }, settled: settleFirstCounts.settled, refused: settleFirstCounts.refused, owed: settleFirstCounts.owed, notReached: settleFirstCounts.notReached, exactRequired: settleFirstCounts.exactRequired, resent: settleFirstCounts.resent, keysWithUnsettledRuns: [...unsettledRuns.keys()].filter((k) => unsettledCount(unsettledRuns, k, now) > 0).length, unsettledMax: SETTLE_FIRST_UNSETTLED_MAX },
+    settleFirst: { enabled: settleFirstEnabled(), meter: settleFirstMeterStatus({ now }), batchMeter: settleFirstMeterStatus({ now, lane: BATCH_LANE }), armed: { ...settleFirstCounts.armed }, settled: settleFirstCounts.settled, refused: settleFirstCounts.refused, owed: settleFirstCounts.owed, notReached: settleFirstCounts.notReached, exactRequired: settleFirstCounts.exactRequired, resent: settleFirstCounts.resent, keysWithUnsettledRuns: [...unsettledRuns.keys()].filter((k) => unsettledCount(unsettledRuns, k, now) > 0).length, unsettledMax: SETTLE_FIRST_UNSETTLED_MAX },
     maxFails: MAX_FAILS, unknownMaxFails: UNKNOWN_MAX_FAILS, burstMaxFails: BURST_MAX_FAILS, authMaxFails: AUTH_MAX_FAILS, minFailShare: MIN_FAIL_SHARE, hardMaxFails: HARD_MAX_FAILS, windowMs: WINDOW_MS, globalMaxFails: GLOBAL_MAX_FAILS,
   };
 }
@@ -1428,7 +1428,7 @@ export async function gatewaySettleFailuresStatus({ full = false, now = Date.now
   if (!full) return { status };
   // The operator view reads the settle-first meter itself (bounded) rather
   // than report the word a decision would read before any request made one.
-  await settleFirstMeterRead({ now });
+  await Promise.all([settleFirstMeterRead({ now }), settleFirstMeterRead({ now, lane: BATCH_LANE })]);
   const s = gatewaySettleBreakerStatus(now);
   return { status, unsettledCostLastHourUsd: cost.usd, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
 }

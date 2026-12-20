@@ -740,7 +740,7 @@ and no paid sale on the books. The budget mode is on while the rolling 24-hour u
 runs that ended unsettled, whatever the cause (the upstream's own figure or the cost table's rate for the run, else its
 quote), plus the price at risk of never-settled wallets' runs served first and still in flight, is
 at or over `GATEWAY_SETTLE_FIRST_BUDGET_USD` (5), or the meter cannot be read, or
-`GATEWAY_SETTLE_FIRST=always`; a batch that ends unpaid at any status adds the tool's price for each input that ran; it is one figure across replicas and restarts (Redis tally
+`GATEWAY_SETTLE_FIRST=always`; the batch tool has a figure of its own against the same amount (`BATCH_LANE`: an unpaid batch adds the tool's price for each input its source did not fail; an `upto` or Gateway batched payment is served as before; and a batch settles once its first input has answered, before the rest run); each is one figure across replicas and restarts (Redis tally
 `sfm-cost`, window `sfm-risk`), and no figure is ever public. Nobody is refused by it and the amount
 is the one signed. The settlement is made at the run's settle point (`settleBeforeUpstream`, awaited
 by `fetchOpenRouter` and each kit's upstream call), after the handler's own checks, so a buyer's
@@ -842,7 +842,7 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
 `BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
-one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
+one payment, quoted up front as the tool's list price times the inputs, answered whole; a failed one is not charged, or is owed back when its payment settled first); unset, it is unlisted and
 answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes; a call of at least
 `BATCH_DISCOUNT_MIN_ITEMS` (default 10) inputs is quoted `BATCH_DISCOUNT_BPS` (default 1000) off each input, except a slug in
 `REFERRAL_SLUGS`, which is batched at list price.

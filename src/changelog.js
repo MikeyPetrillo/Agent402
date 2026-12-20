@@ -115,7 +115,7 @@ const ENTRIES = [
     title: "Batch payments",
     shownWhen: batchJobsEnabled,
     items: [
-      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch from a wallet that has not paid the server before is charged before its inputs run while unpaid runs have reached the server's budget for them. If that batch then fails, the same payment sent again runs it free, or the charge is owed back.",
+      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch is charged after its first input and before the rest when its wallet holds two calls that did not settle, or has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.",
     ],
   },
   {

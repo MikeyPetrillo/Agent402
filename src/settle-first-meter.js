@@ -47,6 +47,11 @@
 // answer, or has not answered yet): the mode reads ON. That answer refuses
 // nobody; it only settles a new wallet's payment before its run.
 //
+// THE BATCH TOOL HAS A BOOK OF ITS OWN (tally sfm-batch-cost, window
+// sfm-batch-risk), held to the same budget amount and decided the same way:
+// what unpaid batches cost moves only the next never-settled batch buyer's
+// payment, never a model or report buyer's.
+//
 // GATEWAY_SETTLE_FIRST: off (no run settles first, whatever the meter),
 // always (the mode is on whatever the meter), anything else or unset: auto.
 import { shared, sharedLimitsEnabled, noteSharedLimitsDegraded } from "./shared-limits.js";
@@ -110,46 +115,52 @@ export function runUpstreamUsdOf(req) {
 const micro = (usd) => (typeof usd === "number" && Number.isFinite(usd) && usd > 0 ? Math.round(usd * 1e6) : 0);
 const hourOf = (t) => Math.floor(t / HOUR_MS);
 const minuteOf = (t) => Math.floor(t / MINUTE_MS);
-// This process's unsettled cost: minute -> micro-dollars.
-const ownCost = new Map();
-// This process's at-risk runs: id -> micro-dollars.
-const ownRisk = new Map();
+// TWO BOOKS, each with figures of its own against the same budget amount: the
+// model, media and report runs ("run") and the batch tool's ("batch"), so
+// unpaid batches never move a model buyer's payment earlier, nor the reverse.
+//   cost: this process's unsettled cost, minute -> micro-dollars
+//   risk: this process's at-risk runs, id -> micro-dollars
+//   view: the shared figures as last read (below)
+export const BATCH_LANE = "batch";
+const bookOf = (costName, riskName, says) => ({ costName, riskName, says, cost: new Map(), risk: new Map(), view: { costMicro: 0, riskMicro: 0, readAt: 0, unread: false, reading: null }, lastOn: null, flips: 0 });
+const BOOKS = { run: bookOf("sfm-cost", "sfm-risk", "budget mode"), [BATCH_LANE]: bookOf("sfm-batch-cost", "sfm-batch-risk", "batch budget mode") };
+const book = (lane) => (lane === BATCH_LANE ? BOOKS[BATCH_LANE] : BOOKS.run);
 let riskSeq = 0;
-function pruneOwn(now) {
+function pruneOwn(b, now) {
   const cutoff = minuteOf(now - WINDOW_MS);
-  for (const m of ownCost.keys()) if (m <= cutoff) ownCost.delete(m);
+  for (const m of b.cost.keys()) if (m <= cutoff) b.cost.delete(m);
 }
-function ownCostMicro(now) {
-  pruneOwn(now);
+function ownCostMicro(b, now) {
+  pruneOwn(b, now);
   let s = 0;
-  for (const v of ownCost.values()) s += v;
+  for (const v of b.cost.values()) s += v;
   return s;
 }
-function ownRiskMicro() { let s = 0; for (const v of ownRisk.values()) s += v; return s; }
+function ownRiskMicro(b) { let s = 0; for (const v of b.risk.values()) s += v; return s; }
 
-/** One /v1 run that ended unsettled cost `usd` upstream: added to the window. */
-export function noteUnsettledRunCost(usd, now = Date.now()) {
-  const m = micro(usd);
+/** One run that ended unsettled cost `usd` upstream: added to its lane's window. */
+export function noteUnsettledRunCost(usd, now = Date.now(), lane = "run") {
+  const m = micro(usd), b = book(lane);
   if (!m) return;
   const min = minuteOf(now);
   // A new minute drops the minutes past the window, so the map stays within
   // the window's minutes whether or not the figures are ever read.
-  if (!ownCost.has(min)) pruneOwn(now);
-  ownCost.set(min, (ownCost.get(min) || 0) + m);
+  if (!b.cost.has(min)) pruneOwn(b, now);
+  b.cost.set(min, (b.cost.get(min) || 0) + m);
   // This process's share of the shared view is fresh at once.
-  view.costMicro += m;
+  b.view.costMicro += m;
   if (sharedLimitsEnabled()) {
-    void Promise.resolve(shared.tallyAdd("sfm-cost", String(hourOf(now)), [[String(min), m]], COST_TTL_MS)).then((r) => {
-      if (!r?.ok) { noteSharedLimitsDegraded(CONTROL, r); view.unread = true; }
-    }, () => { view.unread = true; });
+    void Promise.resolve(shared.tallyAdd(b.costName, String(hourOf(now)), [[String(min), m]], COST_TTL_MS)).then((r) => {
+      if (!r?.ok) { noteSharedLimitsDegraded(CONTROL, r); b.view.unread = true; }
+    }, () => { b.view.unread = true; });
   }
 }
 
-/** This process's unsettled cost in the last hour, in USD, and whether it has
+/** This process's unsettled cost of model, media and report runs in the last hour, in USD, and whether it has
  *  reached the budget: what the settleFailures word pages the operator on. */
 export function unsettledCostLastHour(now = Date.now(), env = process.env) {
   let m = 0;
-  for (const [min, v] of ownCost) if (min > minuteOf(now - HOUR_MS)) m += v;
+  for (const [min, v] of BOOKS.run.cost) if (min > minuteOf(now - HOUR_MS)) m += v;
   return { usd: m / 1e6, reached: m >= micro(settleFirstBudgetUsd(env)) && m > 0 };
 }
 
@@ -158,24 +169,24 @@ export function unsettledCostLastHour(now = Date.now(), env = process.env) {
  * at risk until it ends. Returns the release (call it once, when the run
  * ends; a second call does nothing).
  */
-export function reserveAtRisk(usd, now = Date.now()) {
-  const m = micro(usd);
+export function reserveAtRisk(usd, now = Date.now(), lane = "run") {
+  const m = micro(usd), b = book(lane);
   if (!m) return () => {};
   const id = `${PROC}:${++riskSeq}`;
-  ownRisk.set(id, m);
-  view.riskMicro += m;
+  b.risk.set(id, m);
+  b.view.riskMicro += m;
   if (sharedLimitsEnabled()) {
-    void Promise.resolve(shared.windowAdd("sfm-risk", "all", { windowMs: RISK_WINDOW_MS, member: id, weight: m, now })).then((r) => {
-      if (!r?.ok) { noteSharedLimitsDegraded(CONTROL, r); view.unread = true; }
-    }, () => { view.unread = true; });
+    void Promise.resolve(shared.windowAdd(b.riskName, "all", { windowMs: RISK_WINDOW_MS, member: id, weight: m, now })).then((r) => {
+      if (!r?.ok) { noteSharedLimitsDegraded(CONTROL, r); b.view.unread = true; }
+    }, () => { b.view.unread = true; });
   }
   let done = false;
   return () => {
     if (done) return;
     done = true;
-    ownRisk.delete(id);
-    view.riskMicro = Math.max(0, view.riskMicro - m);
-    if (sharedLimitsEnabled()) void Promise.resolve(shared.windowRemove("sfm-risk", "all", { member: id, weight: m })).catch(() => {});
+    b.risk.delete(id);
+    b.view.riskMicro = Math.max(0, b.view.riskMicro - m);
+    if (sharedLimitsEnabled()) void Promise.resolve(shared.windowRemove(b.riskName, "all", { member: id, weight: m })).catch(() => {});
   };
 }
 
@@ -188,23 +199,23 @@ export function reserveAtRisk(usd, now = Date.now()) {
  * admitted together are each decided after the reservations before them,
  * so they cannot all slip under the budget.
  */
-export function admitServedFirst(usd, { now = Date.now(), env = process.env } = {}) {
-  const v = decide(now, env);
+export function admitServedFirst(usd, { now = Date.now(), env = process.env, lane = "run" } = {}) {
+  const v = decide(book(lane), now, env);
   if (v.on) return { on: true, why: v.why };
-  return { on: false, release: reserveAtRisk(usd, now) };
+  return { on: false, release: reserveAtRisk(usd, now, lane) };
 }
 
 // ---- the shared view ---------------------------------------------------------
 // costMicro / riskMicro: the shared totals as last read, plus what this
 // process added since. readAt: when the last read answered (0: never).
 // unread: the last read or write did not answer.
-const view = { costMicro: 0, riskMicro: 0, readAt: 0, unread: false, reading: null };
-async function readShared(now) {
+async function readShared(b, now) {
+  const { view } = b;
   const hours = [];
   for (let h = hourOf(now - WINDOW_MS); h <= hourOf(now); h++) hours.push(h);
   const [tally, risk] = await Promise.all([
-    shared.tallyReadMany(hours.map((h) => ({ name: "sfm-cost", key: String(h) }))),
-    shared.windowRead("sfm-risk", "all", { windowMs: RISK_WINDOW_MS, now }),
+    shared.tallyReadMany(hours.map((h) => ({ name: b.costName, key: String(h) }))),
+    shared.windowRead(b.riskName, "all", { windowMs: RISK_WINDOW_MS, now }),
   ]);
   if (!tally?.ok || !risk?.ok) { noteSharedLimitsDegraded(CONTROL, !tally?.ok ? tally : risk); view.unread = true; return false; }
   const cutoff = minuteOf(now - WINDOW_MS);
@@ -219,34 +230,35 @@ async function readShared(now) {
   view.unread = false;
   return true;
 }
-function refresh(now) {
-  if (!view.reading) view.reading = readShared(now).catch(() => { view.unread = true; return false; }).finally(() => { view.reading = null; });
+function refresh(b, now) {
+  const { view } = b;
+  if (!view.reading) view.reading = readShared(b, now).catch(() => { view.unread = true; return false; }).finally(() => { view.reading = null; });
   return view.reading;
 }
 
 // ---- the decision ------------------------------------------------------------
-let lastOn = null;
-let flips = 0;
-function figures(now) {
-  const ownC = ownCostMicro(now), ownR = ownRiskMicro();
+function figures(b, now) {
+  const { view } = b;
+  const ownC = ownCostMicro(b, now), ownR = ownRiskMicro(b);
   if (!sharedLimitsEnabled()) return { costMicro: ownC, riskMicro: ownR };
   return { costMicro: Math.max(ownC, view.costMicro), riskMicro: Math.max(ownR, view.riskMicro) };
 }
-function verdict(now, env) {
+function verdict(b, now, env) {
+  const { view } = b;
   const sw = settleFirstSwitch(env);
   if (sw === "off") return { on: false, why: "switched-off" };
   if (sw === "always") return { on: true, why: "always" };
   if (sharedLimitsEnabled() && (view.unread || !view.readAt)) return { on: true, why: "meter-unread" };
-  const f = figures(now);
+  const f = figures(b, now);
   return f.costMicro + f.riskMicro >= micro(settleFirstBudgetUsd(env)) ? { on: true, why: "budget" } : { on: false, why: "under-budget" };
 }
-function decide(now, env = process.env) {
-  const v = verdict(now, env);
-  if (lastOn !== null && v.on !== lastOn) {
-    flips++;
-    console.log(`[settle-first] budget mode ${v.on ? "on" : "off"} (${v.why}): a wallet that has never settled ${v.on ? "now settles before its run" : "is served first again"}`);
+function decide(b, now, env = process.env) {
+  const v = verdict(b, now, env);
+  if (b.lastOn !== null && v.on !== b.lastOn) {
+    b.flips++;
+    console.log(`[settle-first] ${b.says} ${v.on ? "on" : "off"} (${v.why}): a wallet that has never settled ${v.on ? "now settles before its run" : "is served first again"}`);
   }
-  lastOn = v.on;
+  b.lastOn = v.on;
   return v;
 }
 
@@ -256,15 +268,16 @@ function decide(now, env = process.env) {
  * shared store, and with one whose figures were read inside REFRESH_MS; a
  * promise otherwise (one bounded read, shared by every caller meanwhile).
  */
-export function settleFirstBudgetMode({ now = Date.now(), env = process.env } = {}) {
+export function settleFirstBudgetMode({ now = Date.now(), env = process.env, lane = "run" } = {}) {
+  const b = book(lane), { view } = b;
   const sw = settleFirstSwitch(env);
-  if (sw !== "auto" || !sharedLimitsEnabled() || (view.readAt && now - view.readAt < REFRESH_MS && !view.unread)) return decide(now, env);
-  return refresh(now).then(() => decide(now, env), () => decide(now, env));
+  if (sw !== "auto" || !sharedLimitsEnabled() || (view.readAt && now - view.readAt < REFRESH_MS && !view.unread)) return decide(b, now, env);
+  return refresh(b, now).then(() => decide(b, now, env), () => decide(b, now, env));
 }
 
 // Is the shared view due a read (never read, the last read or write did not
 // answer, or the last read is REFRESH_MS old)?
-const viewStale = (now, env) => settleFirstSwitch(env) === "auto" && sharedLimitsEnabled() && (!view.readAt || view.unread || now - view.readAt >= REFRESH_MS);
+const viewStale = ({ view }, now, env) => settleFirstSwitch(env) === "auto" && sharedLimitsEnabled() && (!view.readAt || view.unread || now - view.readAt >= REFRESH_MS);
 
 /**
  * The status view's own read of the meter: when the shared view is due one,
@@ -272,11 +285,12 @@ const viewStale = (now, env) => settleFirstSwitch(env) === "auto" && sharedLimit
  * caller meanwhile, at most every REFRESH_MS), waited on for at most
  * `waitMs`. Resolves true when the view holds a reading. Never throws.
  */
-export async function settleFirstMeterRead({ now = Date.now(), env = process.env, waitMs = 1_000 } = {}) {
-  if (!viewStale(now, env)) return !!view.readAt || !sharedLimitsEnabled();
+export async function settleFirstMeterRead({ now = Date.now(), env = process.env, waitMs = 1_000, lane = "run" } = {}) {
+  const b = book(lane), { view } = b;
+  if (!viewStale(b, now, env)) return !!view.readAt || !sharedLimitsEnabled();
   let timer = null;
   try {
-    await Promise.race([refresh(now).catch(() => false), new Promise((r) => { timer = setTimeout(r, waitMs); timer.unref?.(); })]);
+    await Promise.race([refresh(b, now).catch(() => false), new Promise((r) => { timer = setTimeout(r, waitMs); timer.unref?.(); })]);
   } catch { /* the view says what it holds */ } finally { if (timer) clearTimeout(timer); }
   return !!view.readAt && !view.unread;
 }
@@ -286,24 +300,27 @@ export async function settleFirstMeterRead({ now = Date.now(), env = process.env
  *  budgetMode "not-read" (why "not-read-yet"), never "on": a decision reads
  *  it before it answers. Asking starts that read when one is due (bounded,
  *  shared, at most every REFRESH_MS), so a later view holds the reading. */
-export function settleFirstMeterStatus({ now = Date.now(), env = process.env } = {}) {
-  if (viewStale(now, env)) { try { void refresh(now).catch(() => {}); } catch { /* the view says what it holds */ } }
+export function settleFirstMeterStatus({ now = Date.now(), env = process.env, lane = "run" } = {}) {
+  const b = book(lane), { view } = b;
+  if (viewStale(b, now, env)) { try { void refresh(b, now).catch(() => {}); } catch { /* the view says what it holds */ } }
   const notRead = settleFirstSwitch(env) === "auto" && sharedLimitsEnabled() && !view.readAt && !view.unread;
-  const v = verdict(now, env);
-  const f = figures(now);
+  const v = verdict(b, now, env);
+  const f = figures(b, now);
   return {
     switch: settleFirstSwitch(env), budgetMode: notRead ? "not-read" : v.on ? "on" : "off", why: notRead ? "not-read-yet" : v.why,
     unsettledUsd24h: f.costMicro / 1e6, atRiskUsd: f.riskMicro / 1e6, budgetUsd: settleFirstBudgetUsd(env),
-    shared: sharedLimitsEnabled(), lastReadAgoMs: view.readAt ? now - view.readAt : null, flips,
+    shared: sharedLimitsEnabled(), lastReadAgoMs: view.readAt ? now - view.readAt : null, flips: b.flips,
   };
 }
 
 /** Test seam: the minutes this process's unsettled cost is kept under. */
-export function _ownCostMinutesForTest() { return ownCost.size; }
+export function _ownCostMinutesForTest() { return BOOKS.run.cost.size; }
 
 /** Test seam. */
 export function _resetSettleFirstMeterForTest() {
-  ownCost.clear(); ownRisk.clear();
-  view.costMicro = 0; view.riskMicro = 0; view.readAt = 0; view.unread = false; view.reading = null;
-  lastOn = null; flips = 0;
+  for (const b of Object.values(BOOKS)) {
+    b.cost.clear(); b.risk.clear();
+    Object.assign(b.view, { costMicro: 0, riskMicro: 0, readAt: 0, unread: false, reading: null });
+    b.lastOn = null; b.flips = 0;
+  }
 }

@@ -134,6 +134,10 @@ const req = { ip: "198.51.100.5", headers: { "payment-signature": "x", authoriza
   ok(e?.statusCode === 422 && e.error === "batch_answer_too_large", "an answer past the size bound is a 422 asking for fewer inputs");
   ok((await small({ slug: "fixed-tool", inputs: [{ big: 6000 }] }, req)).complete === true, "control: one input under the bound is answered");
 }
+{
+  const m = (x) => kit.unpaidBatchMetered({ slug: "batch", status: 422, spent: true, ...x });
+  ok(m({}) && m({ status: 502 }) && !m({ status: 200 }) && !m({ status: 402 }) && !m({ slug: "research" }) && !m({ spent: false }), "a failed batch that ran inputs is metered; a paid one, a refused settlement (counted elsewhere), another route and one that ran nothing are not");
+}
 ok((await rejects(kit.makeBatchHandler({ enabled: () => false })(body(1), req)))?.statusCode === 503, "switch off: the handler answers 503 before anything runs");
 ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && kit.batchJobsEnabled({ BATCH_JOBS: "on" }) && kit.batchToolsEnabled({}).length === 0, "off by default; only the exact word on lists it");
 
@@ -375,7 +379,7 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
   stellarReq.headers["payment-signature"] = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "stellar:pubnet" }, payload: { transaction: "AAAA" } })).toString("base64");
   await viaStellar({ slug: "quick-tool", inputs: inputs(2) }, stellarReq);
   ok(capped > 10_000 && capped <= 20_000, `a Stellar payment's expiry shortens the run as an EVM one does (${Math.round(capped)} ms of 30 s)`);
-  // Settled before its inputs: the payment's expiry no longer bounds the run, and the time settling took is off the caller's.
+  // Settled after its first input: the payment's expiry no longer bounds the run, and the time settling took is off the caller's.
   {
     const { armSettleFirst, markSettledFirst } = await import("../src/settle-first.js");
     const arm = (r, run) => { armSettleFirst(r, { run: async () => { await run(); markSettledFirst(r, { result: {}, at: Date.now() }); } }); return r; };
@@ -386,13 +390,26 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     await run({ slug: "quick-tool", inputs: inputs(2) }, windowed(20_000, paidBy(300), { caller: true }));
     ok(capped - plain > 1_000 && wait0 > Date.now(), `the time a settlement takes comes off the caller's wait (${Math.round(plain)} ms left, ${Math.round(capped)} without it)`);
     await run({ slug: "quick-tool", inputs: inputs(20) }, arm(paidBy(8), async () => {}));
-    ok(capped > 40_000, `a payment settled before its inputs run is not refused or cut for its expiry (${Math.round(capped)} ms)`);
+    ok(capped > 40_000, `a payment settled after its first input is not refused or cut for its expiry (${Math.round(capped)} ms)`);
+    // A refusal of ours met by the first input charges nobody; met later, it is waited out.
+    let calls = 0, settled = 0; const order = [];
+    const busyAt = (at, times = 1) => { calls = 0; settled = 0; order.length = 0; kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { calls++; order.push("run"); if (calls >= at && calls < at + times) throw Object.assign(new Error("busy"), { statusCode: 429, retryAfter: 1 }); return {}; } }, big } }); };
+    const charged = () => arm(paidBy(300), async () => { settled++; order.push("settle"); });
+    const runBusy = (n, r) => kit.makeBatchHandler({ enabled: () => true, busyWaitMs: 5 })({ slug: "quick-tool", inputs: inputs(n) }, r);
+    busyAt(1); const early = await rejects(runBusy(3, charged()));
+    ok(early?.statusCode === 503 && settled === 0 && calls === 1, `busy at the first input: refused before any charge (${early?.statusCode}, ${settled} settled)`);
+    busyAt(3, 2); const late = await runBusy(6, charged());
+    ok(late.complete === true && late.results.length === 6 && late.results.every((x, i) => x.index === i) && settled === 1 && order.slice(0, 2).join() === "run,settle", `busy after the charge: waited out and answered whole, in order (${order.join()})`);
+    busyAt(3, 2); const unpaidBusy = await rejects(runBusy(6, paidBy(300)));
+    ok(unpaidBusy?.statusCode === 503, `control: an uncharged batch is refused as before (${unpaidBusy?.statusCode})`);
+    busyAt(99); const closing = await rejects(runBusy(3, arm(windowed(3_000, paidBy(300), { caller: true }), async () => { settled++; })));
+    ok(closing?.statusCode === 422 && closing.error === "batch_out_of_time" && settled === 0, `too little of the caller's wait left to settle and run the rest: not charged (${closing?.statusCode}, ${settled} settled)`);
     let ran = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { ran++; return {}; } }, big } });
     const refused = await rejects(run({ slug: "quick-tool", inputs: inputs(3) }, arm(paidBy(300), async () => { throw Object.assign(new Error("did not settle"), { statusCode: 402 }); })));
     const invalid = []; const badReq = arm(paidBy(300), async () => { invalid.push(1); });
     await rejects(run({ slug: "no-such-tool", inputs: inputs(3) }, badReq));
-    ok(refused?.statusCode === 402 && ran === 0 && invalid.length === 0, `a payment that does not settle runs no input, and a body the batch refuses is never charged (${refused?.statusCode}, ${ran} ran)`);
+    ok(refused?.statusCode === 402 && ran === 1 && invalid.length === 0, `a payment that does not settle runs only the first input, and a body the batch refuses is never charged (${refused?.statusCode}, ${ran} ran)`);
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { capped = runCeilingLeftMs(); return {}; } }, big } });
   }
   // The answer bound: three of 6,000 bytes pass 14,000; no later input starts.

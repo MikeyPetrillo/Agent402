@@ -31,10 +31,11 @@
 // naming each of them, a failure on the source's side answers 502 or 503.
 // Every rail settles only a final 200 (x402 runs the handler first and
 // cancels settlement on a status of 400 or above; credits debit on a final
-// 200; the card and Tempo pull gates capture after it), so an input that was
-// not delivered is never charged: there is no partial charge and so nothing
-// to refund. The answer as a whole is bounded (BATCH_MAX_ANSWER_BYTES): past
-// it the call is a 422 asking for fewer inputs, uncharged.
+// 200; the card and Tempo pull gates capture after it), so there
+// is no partial charge. One exception: a batch whose payment settled before
+// all its inputs ran (UNPAID WORK, below) and that then fails is charged and owed
+// back, or the same request sent again with the same payment runs free. The answer as a whole is bounded (BATCH_MAX_ANSWER_BYTES): past
+// it the call is a 422 asking for fewer inputs.
 //
 // WHICH TOOLS. Any catalog tool with one fixed price above zero that is not
 // free through proof of work (those stay free one call at a time), whose
@@ -63,7 +64,7 @@
 // so no item can touch the batch's own settlement. A contracted tool's answer
 // (src/paid-answer-contract.js, while PAID_ANSWER_CONTRACT=on) is held to its
 // contract per input, the one rule a direct call meets: an input whose answer
-// misses it fails the batch 502, uncharged.
+// misses it fails the batch 502.
 //
 // UNPAID WORK. A batch that fails after its inputs ran did upstream work and
 // is not settled (a 4xx or 5xx), and the signed authorization stays usable.
@@ -74,10 +75,12 @@
 // running is refused before the next one runs. A batch of several inputs also
 // starts only on a payment with BATCH_PAYMENT_LIFE_SECONDS of life, and
 // every batch ends by the moment its payment can last settle.
-// What a batch that ends unpaid ran is added to the settle-first budget meter
-// (src/settle-first-meter.js), at the tool's price for each input that ran;
-// while that budget is spent a wallet that never settled is charged before its
-// batch runs, and nobody is refused for it.
+// What a batch that ends unpaid ran is added to the batch budget, a book of its
+// own (src/settle-first-meter.js BATCH_LANE), at the tool's price for each
+// input that answered, was refused or ran out the batch's time, not one the
+// source failed. While that budget is spent a wallet that never settled is
+// charged once its batch's first input has answered, before the rest run; a payment that cannot settle first (upto, a
+// Circle Gateway batched payment) is served as before. Nobody is refused for it.
 //
 // WHAT IS HELD. Each answer's bytes are counted as it arrives and an answer
 // past the bound is dropped there, so a batch holds at most the bound plus
@@ -99,7 +102,7 @@ import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
 import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
-import { paymentExpiryBinds, settleBeforeUpstream } from "../settle-first.js";
+import { paymentExpiryBinds, settleBeforeUpstream, settleFirstWaiting, settledBeforeRun } from "../settle-first.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { paymentHeaderOf } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -297,19 +300,26 @@ export function batchQuote(body) {
 
 const itemRequestOf = (req) => ({ headers: {}, query: {}, ip: req && typeof req === "object" ? req.ip : undefined, batchItem: true });
 
+// A charged batch's input refused as busy: how often it is tried again, and the least wait between.
+const BUSY_RETRIES = 5, BUSY_WAIT_MS = 1_000;
+// A batch is not charged first with less time than this left to settle and run the rest.
+const SETTLE_ROOM_MS = 5_000;
+/** The hint of a 422 that names the inputs a tool refused while the batch ran. */
+export const BATCH_INPUT_REFUSED_HINT = "batch-input-refused";
+
+/** Is a batch that ended at `status` unpaid work for the batch budget? Not a
+ *  402: the settle breaker's listener counts a refused settlement. */
+export const unpaidBatchMetered = ({ slug, status, spent }) => slug === BATCH_SLUG && status >= 400 && status !== 402 && Boolean(spent);
+
 export function makeBatchHandler(deps = {}) {
   const enabled = deps.enabled || batchJobsEnabled;
   return async (input, req) => {
     if (!enabled()) throw batchNotOffered();
     const { def, inputs, prepared, unitMicro, totalMicro, listMicro, discountBps } = readBatch(input, deps.refusalOf ? { refusalOf: deps.refusalOf } : {});
     const contract = (deps.contractEnabled || paidAnswerContractEnabled)() ? paidAnswerContractOf(def) : null;
-    let budgetMs = await runBudgetMs(req, inputs.length, deps);
-    // The settle point (src/settle-first.js): every check of ours is behind it,
-    // no input has run. A run not armed passes it at once.
-    const settling = settleBeforeUpstream(req);
-    if (settling) { await settling; budgetMs = await runBudgetMs(req, inputs.length, deps); }
-    const runMs = Math.max(1, Math.floor(Math.min(deps.ceilingMs || BATCH_CEILING_MS, budgetMs ?? Infinity)));
-    const endsAt = Date.now() + runMs;
+    const msLeft = async (ceiling) => Math.max(1, Math.floor(Math.min(ceiling, (await runBudgetMs(req, inputs.length, deps)) ?? Infinity)));
+    let runMs = await msLeft(deps.ceilingMs || BATCH_CEILING_MS);
+    let endsAt = Date.now() + runMs;
     const answer = {
       slug: def.slug,
       items: inputs.length,
@@ -321,14 +331,16 @@ export function makeBatchHandler(deps = {}) {
     let heldBytes = Buffer.byteLength(JSON.stringify(answer), "utf8"), tooLarge = false;
     // Any failure stops the batch: no further input is started after it.
     let refusing = false;
-    const results = await withBudgetCeiling(runMs, () => mapLimit(prepared, BATCH_CONCURRENCY, async (one, index) => {
+    const runOne = async (one, index, tries = 0) => {
       if (refusing) return { ok: false, notStarted: true, index };
       if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
       // From here this batch has done work a refusal leaves unpaid.
       markSpentBeforeAnswer(req);
-      noteRunUpstreamUsd(unitMicro / 1e6); // what this input adds to the budget meter if the batch ends unpaid
+      // What this input adds to the batch budget if the batch ends unpaid.
+      const metered = () => noteRunUpstreamUsd(unitMicro / 1e6);
       try {
         const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
+        metered();
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
         const missing = unmetFields(contract, value);
         if (missing.length) { refusing = true; return { ok: false, index, error: bad(`the answer did not hold what ${def.slug} promises before payment (${missing.join(", ")})`, CONTRACT_UNMET_STATUS, { hint: CONTRACT_UNMET_HINT, missing }) }; }
@@ -337,12 +349,39 @@ export function makeBatchHandler(deps = {}) {
         if (heldBytes > maxBytes) { refusing = tooLarge = true; return { ok: false, notStarted: true, index }; }
         return { ok: true, index, value };
       } catch (e) {
-        refusing = true;
         // Cut off by the batch's own clock, whatever the read said of it.
-        if (Date.now() >= endsAt - CLOCK_SLACK_MS) return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) };
+        if (Date.now() >= endsAt - CLOCK_SLACK_MS) { refusing = true; metered(); return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
+        // A source that failed or refused is not the buyer's doing.
+        if (statusOf(e) < 500 && statusOf(e) !== 429) metered();
+        // Charged already: an input refused as busy waits and is tried again
+        // while the batch has time, so a pace of ours is not a charged failure.
+        else if ([429, 503].includes(statusOf(e)) && settledBeforeRun(req) && tries < BUSY_RETRIES) {
+          const wait = Math.max(deps.busyWaitMs ?? BUSY_WAIT_MS, (Number.isInteger(e?.retryAfter) ? e.retryAfter : 0) * (deps.busyWaitMs ?? 1000));
+          if (Date.now() + wait < endsAt - CLOCK_SLACK_MS) {
+            await new Promise((done) => setTimeout(done, wait));
+            return runOne(one, index, tries + 1);
+          }
+        }
+        refusing = true;
         return { ok: false, index, error: e };
       }
-    }));
+    };
+    let results;
+    if (settleFirstWaiting(req) && prepared.length > 1) {
+      // THE SETTLE POINT (src/settle-first.js): after the first input answered,
+      // as one call of the tool would be served. What would fail every input
+      // (a limit of ours, a source that is down) is met before any payment.
+      const first = await withBudgetCeiling(runMs, () => runOne(prepared[0], 0));
+      if (first.ok && endsAt - Date.now() < SETTLE_ROOM_MS) { refusing = true; first.ok = false; first.error = bad("the batch ran out of time", 503, { outOfTime: true }); }
+      if (first.ok) {
+        const left = endsAt - Date.now();
+        await settleBeforeUpstream(req);
+        // The time settling took is the caller's, not the inputs': their wait still binds.
+        runMs = await msLeft(left);
+        endsAt = Date.now() + runMs;
+        results = [first, ...await withBudgetCeiling(runMs, () => mapLimit(prepared.slice(1), BATCH_CONCURRENCY, (one, i) => runOne(one, i + 1)))];
+      } else results = [first, ...prepared.slice(1).map((_, i) => ({ ok: false, notStarted: true, index: i + 1 }))];
+    } else results = await withBudgetCeiling(runMs, () => mapLimit(prepared, BATCH_CONCURRENCY, (one, index) => runOne(one, index)));
     if (tooLarge) throw bad(`The answers to these ${inputs.length} inputs are larger than one batch answer holds; send fewer inputs per batch.${notChargedHere()}`, 422, { error: "batch_answer_too_large", hint: "batch-answer-too-large" });
     const notDone = results.filter((r) => !r.ok);
     if (notDone.length) {
@@ -352,7 +391,7 @@ export function makeBatchHandler(deps = {}) {
       const callers = failed.filter((r) => statusOf(r.error) < 500 && statusOf(r.error) !== 429);
       if (callers.length) {
         const named = callers.slice(0, 10).map((r) => `inputs[${r.index}] (${String(r.error?.message || "refused").slice(0, 200)})`).join("; ");
-        throw bad(`${callers.length} of ${inputs.length} input(s) could not be run: ${named}.${unstarted} Fix or remove them and send again; a batch is answered whole or not at all.${notChargedHere()}`, 422, { attribution: "caller", failedInputs: callers.map((r) => r.index) });
+        throw bad(`${callers.length} of ${inputs.length} input(s) could not be run: ${named}.${unstarted} Fix or remove them and send again; a batch is answered whole or not at all.${notChargedHere()}`, 422, { hint: BATCH_INPUT_REFUSED_HINT, attribution: "caller", failedInputs: callers.map((r) => r.index) });
       }
       if (failed.length && failed.every((r) => r.error?.outOfTime)) throw bad(`The batch ran out of time with ${notDone.length} of ${inputs.length} input(s) not answered; a batch is answered whole or not at all.${notChargedHere()} ${inputs.length > 1 ? "Send fewer inputs per batch." : `Call ${def.slug} directly.`}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       const worst = failed.map((r) => statusOf(r.error)).sort((a, b) => b - a)[0] || 503;

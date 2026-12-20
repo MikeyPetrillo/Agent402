@@ -95,6 +95,17 @@ const C = await import("../src/settle-first-meter.js?container=c");
 const cOn = await quietly(() => C.settleFirstBudgetMode({ now: T0 + 3000 }));
 ok(cOn.on && C.settleFirstMeterStatus({ now: T0 + 3000 }).unsettledUsd24h >= 6, `a container started afterwards (a restart) reads the figure back from the store: the mode is on (${cOn.why})`);
 
+// The batch tool's book: shared the same way, and neither book moves the other.
+A.noteUnsettledRunCost(7, T0 + 1500, A.BATCH_LANE);
+await sleep(300);
+{
+  const at = { now: T0 + 3000 + 2 * B.REFRESH_MS };
+  const bBatch = await quietly(() => B.settleFirstBudgetMode({ ...at, lane: B.BATCH_LANE }));
+  await quietly(() => B.settleFirstBudgetMode(at));
+  const batch = B.settleFirstMeterStatus({ ...at, lane: B.BATCH_LANE }).unsettledUsd24h, run = B.settleFirstMeterStatus(at).unsettledUsd24h;
+  ok(bBatch.on && bBatch.why === "budget" && batch === 7 && run >= 6 && run < 7, `another container reads the batch book's own figure, and the run book keeps its own (${batch}, ${run})`);
+}
+
 // The window rolls: 24 hours on, the figure is gone everywhere.
 const later = T0 + 24 * 3600_000 + 120_000;
 const aLater = await quietly(() => A.settleFirstBudgetMode({ now: later }));

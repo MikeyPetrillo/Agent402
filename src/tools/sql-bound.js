@@ -47,6 +47,7 @@ const HEX_TEXT = /^[0-9a-f]{12,}$/i;
 const otherType = (t) => OTHER_TYPE.test(t) || HEX_TEXT.test(t.replace(/[-.:]/g, ""));
 // The minutes a date and time stands off UTC, when it says: 2020-01-01 09:00+05:30.
 const OFFSET = /:\d\d(?:\.\d{1,6})? ?([+-])(\d{1,2})(?::?(\d{2}))?$/;
+const UTC_ZONE = /:\d\d(?:\.\d{1,6})? ?(?:z|utc|gmt)$/i;
 // Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
 // (hhmmss with more than six decimals rounds, 235959.9999999 to the day's end.)
 const DAY_END_DIGITS = /^\s*(?:(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?|\d{6}\.\d{7,})\s*$/;
@@ -94,6 +95,7 @@ function clockSeconds(text, half) {
 }
 
 function offsetOf(text) {
+  if (UTC_ZONE.test(text)) return 0;
   const m = OFFSET.exec(text);
   return m ? Number(`${m[1]}1`) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : undefined;
 }
@@ -196,7 +198,17 @@ function endOf(node) {
   const cast = castOf(node), text = (cast?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "";
   return { at: numberOf(node), offset: offsetOf(text), clock: /^(?:date|timestamp(?:tz)?)$/.test(cast?.type ?? "") ? undefined : clockOf(text) };
 }
-const wholeDay = (lo, hi) => lo.clock === 0 && hi.clock >= LAST_MINUTE;
+// A column that keeps a time and its offset orders by the clock less the offset, and its
+// rows may be stored at any offset (by quarter hours). So the range is every time of day
+// when, at some offset, it starts by midnight and ends in the last minute. An end that
+// states no offset is read in the session's zone: none when neither does, else any.
+const QUARTER = 15 * 60, ZONE_SPAN = 14 * 3600;
+function wholeDay(lo, hi) {
+  if (lo.clock === undefined || hi.clock === undefined) return false;
+  const mixed = (lo.offset === undefined) !== (hi.offset === undefined);
+  const from = lo.clock - (lo.offset ?? 0) * 60, to = hi.clock - (hi.offset ?? 0) * 60 + (mixed ? ZONE_SPAN : 0);
+  return to + Math.floor(-from / QUARTER) * QUARTER >= LAST_MINUTE;
+}
 const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART) && !wholeDay(lo, hi);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };

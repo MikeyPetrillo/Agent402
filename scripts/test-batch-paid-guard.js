@@ -17,8 +17,8 @@
 //   5. A payment too short-lived for the batch to settle: refused before any
 //      input runs. Control: the same batch on 300 s runs and settles.
 //   6. Batches that end unpaid reach the settle-first budget: from then on a
-//      wallet that never settled is charged before its inputs run, once, and
-//      served; a payment that does not settle runs none; a batch that fails
+//      wallet that never settled is charged after its first input, once, and
+//      served; a payment that does not settle runs no more; a batch that fails
 //      after it was charged says so. Nobody is refused. Control: a wallet
 //      that has paid is served first throughout.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
@@ -52,6 +52,7 @@ const cdp = createServer((req, res) => {
     }
     if (path === "/platform/v2/data/query/run") {
       counts.sql++; order.push("sql");
+      if (/source_down/.test(String(j?.sql || ""))) return reply(503, { errorType: "internal_server_error", errorMessage: "unavailable" });
       if (/refused_column/.test(String(j?.sql || ""))) return reply(400, { errorType: "invalid_request", errorMessage: "Unknown column refused_column" });
       return reply(200, { result: [{ txs: 1 }] });
     }
@@ -66,6 +67,7 @@ const CDP_PORT = cdp.address().port;
 
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 let srv = null;
+const OPERATOR = "batch-paid-guard-operator-token-0123456789abcdef";
 try {
   srv = await bootServer({
     args: ["--import", "./scripts/lib/cdp-origin-preload.js"], stores: "batch-paid-guard", readyPath: "/health", timeoutMs: 180_000,
@@ -79,7 +81,7 @@ try {
       X402_INDEX_CRAWL: "off", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", FACILITATOR_GAS_CHECK: "off",
       RATE_LIMIT_REPLICAS: "1", STRIPE_SECRET_KEY: "", OPENROUTER_API_KEY: "", RECEIPT_SIGNING_KEY: "", POSTHOG_API_KEY: "",
       SOLANA_LEADERBOARD: "off", LEADERBOARD_FIRST_REFRESH_DELAY_MS: "3600000", STATS_ALLOW_EPHEMERAL: "true",
-      BATCH_JOBS: "on", COMPOSITE_GUARD_MAX_FAILS: "3", GATEWAY_SETTLE_FIRST: "", GATEWAY_SETTLE_FIRST_BUDGET_USD: "1.5",
+      AGENT402_OPERATOR_TOKEN: OPERATOR, BATCH_JOBS: "on", COMPOSITE_GUARD_MAX_FAILS: "3", GATEWAY_SETTLE_FIRST: "", GATEWAY_SETTLE_FIRST_BUDGET_USD: "1.5",
     },
   });
   const B = srv.url;
@@ -184,16 +186,38 @@ try {
     const bad = JSON.stringify({ slug: "onchain-sql-lean", inputs: [...sqlInputs(19), { sql: "SELECT refused_column FROM base.transactions LIMIT 1" }] });
     const buy = async (body, from) => { const q = await offer(body); order = []; const cred = credential(q.accept, freshNonce(), from); const r = await pay(cred, body); return { cred, status: r.status, j: await r.json().catch(() => ({})), order: order.join() }; };
     const wallet = (n) => `0x${"0".repeat(36)}f${String(n).padStart(3, "0")}`;
-    const before = await buy(good, wallet(0));
+    const meters = async () => { const s = (await (await fetch(`${B}/api/gateway-status`, { headers: { "X-Operator-Token": OPERATOR } })).json())?.settleFailures?.settleFirst; return { batch: s?.batchMeter?.unsettledUsd24h, run: s?.meter?.unsettledUsd24h }; };
+    // What one purchase adds to the batch budget, in USD.
+    const adds = async (fn) => { const was = (await meters()).batch; const r = await fn(); return { ...r, added: Math.round(((await meters()).batch - was) * 1e6) / 1e6 }; };
+    const before = await adds(() => buy(good, wallet(0)));
+    ok(before.added === 0, `a batch that settled adds nothing to the budget (${before.added})`);
+    const down = JSON.stringify({ slug: "onchain-sql-lean", inputs: Array.from({ length: 6 }, (_, i) => ({ sql: `SELECT source_down FROM base.transactions WHERE block_number > ${i} LIMIT 1` })) });
+    const outage = await adds(() => buy(down, wallet(60)));
+    ok(outage.status >= 500 && outage.order.startsWith("sql") && outage.added === 0, `a source that is down adds nothing (${outage.status}; ${outage.added})`);
+    const unpaid = await adds(() => buy(good, `0x${"0".repeat(30)}dead000002`));
+    ok(unpaid.status === 402 && unpaid.order === "sql,sql,sql,sql,sql,sql,settle" && unpaid.added === 0.09, `a batch whose payment did not settle adds its six inputs once (${unpaid.status}; ${unpaid.added})`);
     ok(before.status === 200 && before.order === "sql,sql,sql,sql,sql,sql,settle", `under the budget a new wallet is served first and charged after (${before.status}; ${before.order})`);
     let first = null, n = 1;
-    for (; n <= 12 && !first; n++) { const r = await buy(bad, wallet(n)); if (r.order.startsWith("settle")) first = r; else if (r.status !== 422) break; }
+    for (; n <= 12 && !first; n++) { const r = await buy(bad, wallet(n)); if (r.order.startsWith("sql,settle")) first = r; else if (r.status !== 422) break; }
     ok(first && n > 2 && first.order.split(",").filter((x) => x === "settle").length === 1, `batches that end unpaid, each from a new wallet, reach the budget (after ${n - 2})`);
-    ok(first?.status === 422 && first.j.charged === true && first.j.retry === "same-payment" && !/Nothing was charged/.test(JSON.stringify(first.j)), `a batch that fails after it was charged says so (${first?.status}, ${JSON.stringify(first?.j).slice(0, 160)})`);
+    ok(first?.status === 422 && first.j.charged === true && first.j.retry === "new-payment" && /a changed request needs a new payment/.test(first.j.error) && !/same payment/.test(JSON.stringify(first.j)) && !/Nothing was charged/.test(JSON.stringify(first.j)), `a batch that fails after it was charged says so (${first?.status}, ${JSON.stringify(first?.j).slice(0, 1500)})`);
+    ok((await meters()).run === 0, "unpaid batches leave the model and report budget untouched");
+    const rerun = await adds(async () => { order = []; const r = await pay(first.cred, bad); return { status: r.status, j: await r.json().catch(() => ({})), order: order.join() }; });
+    ok(rerun.status === 422 && !rerun.order.includes("settle") && rerun.added === 0.3, `the same request and payment again runs with no second charge, and is metered once (${rerun.status}; ${rerun.added})`);
+    const repeat = [];
+    for (let i = 0; i < 5; i++) { const r = await buy(bad, wallet(70)); repeat.push(`${r.status}${r.order ? (r.order.startsWith("sql,settle") ? " charged first" : " ran") : ""}`); }
+    ok(repeat[0] === "422 charged first" && repeat.slice(3).every((x) => x === "429"), `a wallet charged first meets the same per-buyer bound on batches its inputs fail (${repeat.join(", ")})`);
+    const s1 = counts.settled, lost = await adds(() => buy(down, wallet(61)));
+    ok(lost.status >= 500 && !lost.order.includes("settle") && counts.settled === s1 && /Nothing was charged/.test(JSON.stringify(lost.j)), `a source that is down charges nobody first (${lost.status}; ${lost.order})`);
+    const twenty = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20) }), s2 = counts.settled;
+    const q20 = await offer(twenty);
+    const together = await Promise.all([80, 81, 82].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); return { status: r.status, j: await r.json().catch(() => ({})) }; }));
+    const served = together.filter((r) => r.status === 200).length;
+    ok(served >= 1 && counts.settled - s2 === served && together.every((r) => r.status === 200 || r.j.charged !== true), `batches sent together past our query pace: none is charged and then refused for it (${together.map((r) => `${r.status}${r.j.charged ? " charged" : ""}`).join(", ")}; ${counts.settled - s2} settled)`);
     const fresh = await buy(good, wallet(50));
-    ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "settle,sql,sql,sql,sql,sql,sql", `past it a new wallet is charged once, before its inputs run, and served (${fresh.status}; ${fresh.order})`);
+    ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);
-    ok(broke.status === 402 && broke.order === "settle", `a payment that does not settle runs no input (${broke.status}; ${broke.order})`);
+    ok(broke.status === 402 && broke.order === "sql,settle", `a payment that does not settle runs only the first input (${broke.status}; ${broke.order})`);
     const known = await buy(good, wallet(0));
     ok(known.status === 200 && known.order === "sql,sql,sql,sql,sql,sql,settle", `control: a wallet that has paid is served first (${known.status}; ${known.order})`);
   }

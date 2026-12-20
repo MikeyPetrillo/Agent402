@@ -9,7 +9,8 @@
 // settle-first-failed). So once such a settlement succeeded the server
 // installs this wrapper on the response, and a JSON body of 400 or above goes
 // out with that sentence restated and the fields a client reads set:
-// `charged: true`, `refundOwed: true`, `retry: "same-payment"` (the same
+// `charged: true`, `refundOwed: true`, `retry: "same-payment"` ("new-payment" for a
+// batch whose own inputs must change; the same
 // request sent again with the same payment runs at no further charge and
 // voids the debt: src/idempotency.js), `payment` (the note), the settlement
 // `transaction` and, for an EVM transaction, `refundStatusUrl` (the free
@@ -25,6 +26,11 @@ import { refundStatusUrlOf, RETRY_SAME_PAYMENT } from "./payment-reject.js";
 const NOTE_BODY = "This payment was settled before the call ran, so this failure is recorded as a refund owed to the paying wallet; send the same request with the same payment again to have it run at no further charge, or the amount is refunded after on-chain proof";
 /** The sentence a buyer reads in place of "not charged". */
 export const SETTLED_FIRST_FAILURE_NOTE = `${NOTE_BODY}.`;
+/** The note when the request itself must change: the same one sent again would
+ *  fail the same way, and a changed one is another request. */
+const CHANGE_BODY = "This payment was settled before the call finished, so this failure is recorded as a refund owed to the paying wallet, and the amount is refunded after on-chain proof; a changed request needs a new payment";
+export const SETTLED_FIRST_CHANGE_NOTE = `${CHANGE_BODY}.`;
+const CHANGE_HINTS = new Set(["batch-input-refused", "batch-answer-too-large", "batch-out-of-time"]);
 const WORDS = Object.freeze({
   noteBody: NOTE_BODY,
   owed: `the payment settled before the call is ${OWED_REPAID}`,
@@ -34,8 +40,10 @@ const WORDS = Object.freeze({
   keepScopedStandalone: false,
 });
 
+const CHANGE_WORDS = Object.freeze({ ...WORDS, noteBody: CHANGE_BODY });
+
 /** The text with every "not charged" claim restated for this buyer. */
-export function rewriteNotChargedForSettledFirst(text) { return rewriteNotCharged(text, WORDS); }
+export function rewriteNotChargedForSettledFirst(text, { change = false } = {}) { return rewriteNotCharged(text, change ? CHANGE_WORDS : WORDS); }
 
 const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 
@@ -47,12 +55,13 @@ export function settledFirstFailureBody(bodyText, { transaction = null, origin =
     if (typeof bodyText !== "string" || !bodyText.trimStart().startsWith("{")) return null;
     const body = JSON.parse(bodyText);
     if (!isPlainObject(body)) return null;
-    const rewrite = (o) => { for (const [k, v] of Object.entries(o)) if (typeof v === "string") o[k] = rewriteNotChargedForSettledFirst(v); };
+    const change = CHANGE_HINTS.has(body.hint);
+    const rewrite = (o) => { for (const [k, v] of Object.entries(o)) if (typeof v === "string") o[k] = rewriteNotChargedForSettledFirst(v, { change }); };
     rewrite(body);
     for (const v of Object.values(body)) if (isPlainObject(v)) rewrite(v);
     const tx = typeof transaction === "string" && transaction ? transaction : null;
     const refundStatusUrl = tx ? refundStatusUrlOf(origin, tx) : null;
-    return JSON.stringify({ ...body, charged: true, refundOwed: true, retry: RETRY_SAME_PAYMENT, payment: SETTLED_FIRST_FAILURE_NOTE, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) });
+    return JSON.stringify({ ...body, charged: true, refundOwed: true, retry: change ? "new-payment" : RETRY_SAME_PAYMENT, payment: change ? SETTLED_FIRST_CHANGE_NOTE : SETTLED_FIRST_FAILURE_NOTE, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) });
   } catch {
     return null;
   }

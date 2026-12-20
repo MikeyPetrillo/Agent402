@@ -147,6 +147,10 @@ export function settleArmedHere() {
   return !!s && s.armed === true && !s.promise;
 }
 
+/** True while this request is armed and its settle point not reached: its
+ *  next settleBeforeUpstream(req) takes the payment. */
+export function settleFirstWaiting(req) { const s = stateOf(req); return !!s && s.armed === true && !s.promise; }
+
 /** Record the settlement this request's settle point made. */
 export function markSettledFirst(req, info) {
   const s = stateOf(req);

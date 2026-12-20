@@ -522,4 +522,22 @@ try {
   }
 }
 
+// The batch tool: a payment that can settle first does, before any input runs;
+// an upto one, which cannot, is served as it always was, never asked for another.
+{
+  const BATCH = { method: "POST", path: "/api/batch", body: { slug: "sql-guard", inputs: [{ sql: "select 1" }, { sql: "select 2" }] } };
+  rig = await bootPaidWires({ label: "settle-first-routes-i", env: () => ({ ...ENV, BATCH_JOBS: "on", GATEWAY_SETTLE_FIRST: "always", X402_UPTO_NETWORKS: "eip155:8453" }) });
+  try {
+    const armed = async () => (await rig.operator("/api/gateway-status"))?.settleFailures?.settleFirst;
+    const a = await fresh(BATCH);
+    const exact = await rig.pay(a, BATCH);
+    const after = await armed();
+    await ok(exact.status === 200 && exact.json?.complete === true && after?.settled === 1 && rig.outcomesOf(a).settled === 1, `batch: a new wallet's exact payment settles first, once, and the batch is served (${exact.status} ${after?.settled})`);
+    const b = await fresh(BATCH);
+    const upto = await rig.send(BATCH, await rig.credentialFor(b, BATCH, { scheme: "upto" }));
+    const last = await armed();
+    await ok(upto.status === 200 && last?.exactRequired === 0 && last?.settled === 1, `batch: a new wallet's upto payment is served as before (${upto.status} ${upto.text?.slice(0, 120)})`);
+  } finally { await rig.stop(); }
+}
+
 console.log(`\n${pass} passed, 0 failed`);

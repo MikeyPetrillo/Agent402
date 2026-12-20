@@ -107,7 +107,7 @@ import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardA
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
-import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
+import { BATCH_LANE, admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
 import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload, routeOffersUpto } from "./payments.js";
 import { allowanceOf } from "./allowance-state.js";
@@ -1076,7 +1076,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -14193,7 +14193,10 @@ async function settleFirstPlanFor(req, res, def) {
   const kind = tempo ? "tempo" : settleFirstPaymentKindOf(req);
   if (!kind) return null;
   let plan = null;
-  try { plan = await gatewaySettleFirstPlan(req); } catch { plan = null; }
+  const lane = def.slug === BATCH_SLUG ? BATCH_LANE : "run";
+  // A batch is served as before on a payment that cannot settle first.
+  if (lane === BATCH_LANE && kind !== "exact" && !tempo) return null;
+  try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   if (!due && plan?.neverSettled) {
@@ -14201,7 +14204,7 @@ async function settleFirstPlanFor(req, res, def) {
     // same step, so runs admitted together each see the ones before them.
     let usd = 0;
     try { usd = quotedPriceUsd(def, req); } catch { usd = 0; }
-    const a = admitServedFirst(usd);
+    const a = admitServedFirst(usd, { lane });
     if (a.on) due = { reason: "never-settled", mode: a.why };
     else { if (!onResponseEnd(req, res, a.release)) a.release(); return null; }
   }
@@ -14263,14 +14266,19 @@ setPaidBeforeRunAmbient(() => scopePaidBeforeRun(currentRequestScope()));
 // served (src/settle-first.js THE RESEND BOUND) ran with no new payment and is
 // metered like any unsettled run.
 setUnsettledRunListener(noteUnpaidRun);
+const meteredRuns = new WeakSet(); // each run is metered once, whichever reader sees it first
 function noteUnpaidRun(req) {
-  if (settleFirstRefusalOf(req) || settledFirstOf(req)) return;
+  const batch = req.path === `/api/${BATCH_SLUG}`;
+  // (A batch ran its first input before its settle point, so a refusal there left that one unpaid.)
+  if ((settleFirstRefusalOf(req) && !batch) || settledFirstOf(req) || meteredRuns.has(req)) return;
+  meteredRuns.add(req);
   let usd = runUpstreamUsdOf(req);
-  if (!(usd > 0)) {
+  // A batch that noted nothing ran no input to an answer (its source failed).
+  if (!(usd > 0) && !batch) {
     const def = CATALOG[`${req.method} ${req.path}`];
     try { usd = def ? quotedPriceUsd(def, req) : 0; } catch { usd = 0; }
   }
-  noteUnsettledRunCost(usd);
+  noteUnsettledRunCost(usd, Date.now(), batch ? BATCH_LANE : "run");
 }
 /**
  * The settle point's work for an armed run. Resolves once the payment
@@ -14679,18 +14687,19 @@ for (const tool of ALL_KIT) {
             // A payment answered the route's own 402 before the run (a
             // short-lived payment that would expire first, src/rail-validity.js)
             // ran nothing and was offered nothing for settlement either.
-            if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const st = res.statusCode;
+            // One exception: a batch charged first that its own inputs then
+            // failed (a 4xx after they ran) counts here as it does unpaid.
+            if (settledFirstOf(req) && tool.slug === BATCH_SLUG && st >= 400 && st < 500 && spentBeforeAnswer(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
+            if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             // A 200 whose run paid for a withheld answer left spend nobody paid.
             if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
             else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
             else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
-            // A batch that failed after its inputs ran, at any status but a
-            // refused settlement (the settle breaker's own listener meters
-            // that one, and a resend), is added to the settle-first budget meter.
-            if (tool.slug === BATCH_SLUG && st >= 400 && st !== 402 && spentBeforeAnswer(req) && !settledFirstResendOf(req)) noteUnpaidRun(req);
+            // What a batch that failed ran is added to the batch budget.
+            if (unpaidBatchMetered({ slug: tool.slug, status: st, spent: spentBeforeAnswer(req) })) noteUnpaidRun(req);
           } catch { /* never break a response */ }
         });
       }
