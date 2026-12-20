@@ -18,7 +18,7 @@ Checks:
 - The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.
 
 Operators:
-- We get one early mail when a wallet of ours is running low.
+- On agent402.tools, we get one early mail when a wallet of ours is running low.
 
 ### 2026-12-20 (Credits and start pages)
 Site:

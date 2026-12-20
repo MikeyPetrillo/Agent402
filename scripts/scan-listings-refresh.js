@@ -58,7 +58,8 @@ export const WRITE_TIMEOUT_MS = 280_000;
 /** /openapi.json must hold at least this share of the catalog's paths. */
 export const OPENAPI_MIN_SHARE = 0.9;
 const UA = "agent402-listing-refresh";
-const plain = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").slice(0, 200);
+// No line break and no workflow command (`##[`, `::`) from an outside answer.
+export const plain = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+|##(?=\[)|::/g, " ").slice(0, 200);
 
 /** What a copy would show of us, as one hash: routes, prices, names, descriptions, networks. */
 export function catalogHash(pricing, live) {

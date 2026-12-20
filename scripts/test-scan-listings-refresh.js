@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { load } from "js-yaml";
 import { encodePaymentRequiredHeader } from "@x402/core/http";
 import { declareSIWxExtension, parseSIWxHeader, validateSIWxMessage, verifySIWxSignature } from "@x402/extensions/sign-in-with-x";
-import { run, refreshSite, SITES, WRITE_TIMEOUT_MS } from "./scan-listings-refresh.js";
+import { run, plain, refreshSite, SITES, WRITE_TIMEOUT_MS } from "./scan-listings-refresh.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -152,6 +152,11 @@ let saved;
   ok(job["timeout-minutes"] * 60_000 > 4 * WRITE_TIMEOUT_MS + 5 * 60_000, "the job outlasts the slowest run");
   ok(/npm ci --ignore-scripts/.test(text) && (text.match(/node scripts\/check-issue\.js --title "\$TITLE"/g) || []).length === 1 && page.env.TITLE === "Scheduled check needs review: explorer-refresh", "installs run no scripts; one issue, one opener, a neutral title");
   ok(/if \[ "\$CODE" = "2" \]; then node scripts\/check-issue\.js/.test(text) && /\[ "\$CLEAN" = "1" \] \|\| exit 0/.test(text) && /\[ -f out\/clean\.txt \]; then echo "clean=1"/.test(text), "the issue opens only on lost listings and closes only on a clean read");
+}
+
+{
+  const t = plain("a\n##[error]x ::set-output name=y::z");
+  ok(!/##\[|::|\n/.test(t) && t.startsWith("a "), `an outside answer puts no workflow command in the log (${t})`);
 }
 
 console.log(`\ntest-scan-listings-refresh: ${pass} passed, ${fail} failed`);

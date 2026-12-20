@@ -82,6 +82,7 @@ import { mcpListingRoutes, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
 import { readFileSync, appendFileSync } from "node:fs";
 import { readState, writeState } from "./lib/weekly-read.js";
 import { lagWait, waitingSummary } from "./lib/lag-wait.js";
+import { forPublicText } from "./lib/public-log.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 
 /** "$0.08" | 0.08 | "0.080" -> integer micro-dollars, or null. */
@@ -470,7 +471,7 @@ async function main() {
     const lag = lagWait(readState(stateFile)?.since, over.map((u) => u.url));
     writeState(stateFile, { since: lag.since });
     waits = rewritten.length > 0 && over.length === rewritten.length && !lag.due.length;
-    if (process.env.GITHUB_STEP_SUMMARY && waits) appendFileSync(process.env.GITHUB_STEP_SUMMARY, waitingSummary(lag.waiting.map((w) => ({ ...w, text: `402 Index copy above the catalog price: ${plain(w.key)}` }))));
+    if (process.env.GITHUB_STEP_SUMMARY && waits) appendFileSync(process.env.GITHUB_STEP_SUMMARY, forPublicText(waitingSummary(lag.waiting.map((w) => ({ ...w, text: `402 Index copy above the catalog price: ${plain(w.key)}` })))));
   }
   if (failed) process.exit(1);
   if (rewritten.length && !waits) process.exit(3);

@@ -103,7 +103,7 @@ import { preValidateInput } from "../handler-input.js";
 import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
-import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
+import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, paymentSettleableUntil, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
 import { currentRequestScope } from "../request-timing.js";
 import { disarmSettleFirst, paymentExpiryBinds, settleBeforeUpstream, settleFirstWaiting, settledBeforeRun, markResendRanNothing } from "../settle-first.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
@@ -138,6 +138,14 @@ async function ownPaymentEndsAt(req, stellarExpiresAt) {
   const evm = evmCredentialExpiry(header);
   if (evm) return evm.expiresAt * 1000;
   try { return await stellarExpiresAt(decodePaymentHeader(header)); } catch { return null; }
+}
+/** The latest moment (epoch ms) a batch due to be charged first can settle: its
+ *  payment's own end, less the settle margin. Infinity when nothing says. */
+async function settleByOf(req, { stellarExpiresAt = stellarPaymentExpiresAt } = {}) {
+  let ends = paymentSettleableUntil(req) ?? Infinity;
+  const header = paymentHeaderOf(req);
+  if (header) { try { ends = Math.min(ends, ((await stellarExpiresAt(decodePaymentHeader(header))) ?? Infinity) - SETTLE_RULE_SECONDS * 1000); } catch { /* not a payment that names one */ } }
+  return ends - SETTLE_MARGIN_SECONDS * 1000;
 }
 /** Milliseconds this batch may run before its payment can no longer settle or
  *  its caller has gone (null: neither bounds it). Throws the 422 when the
@@ -440,7 +448,7 @@ export function makeBatchHandler(deps = {}) {
     // With answers already had and no payment, the guard is told so (batchCutShortByUs).
     const endedByUs = () => { if (!answered || settledBeforeRun(req)) oursRefused(req); else if (req && typeof req === "object") cutShort.add(req); };
     const stallMs = deps.laneStallMs ?? LANE_STALL_MS;
-    let holdUntil = 0;
+    let holdUntil = 0, settleBy = Infinity, dueTimer = null;
     const holdFor = (items) => { holdUntil = Date.now() + Math.max(stallMs, 2 * items * (paceOf.get(def.slug) || 0)); };
     // Something of this batch ended: it keeps the lane for another stretch.
     const moved = () => { clearTimeout(stall); if (laned) { stall = setTimeout(leave, Math.max(0, Math.min(stallMs, holdUntil - Date.now()))); stall.unref?.(); } };
@@ -454,7 +462,7 @@ export function makeBatchHandler(deps = {}) {
       const refuse = () => { if (!answered || settleFirstWaiting(req)) oursRefused(req); if (!answered) markResendRanNothing(req); };
       // No wait helps this one: it is too large for the time it has.
       if (left < paceLeastMs(queries, gap)) { refuse(); throw tooManyForPace(); }
-      const room = left - paceNeedMs(queries, gap, deps.ceilingMs || BATCH_CEILING_MS);
+      const room = Math.min(left - paceNeedMs(queries, gap, deps.ceilingMs || BATCH_CEILING_MS), settleFirstWaiting(req) ? settleBy - Date.now() : Infinity);
       laned = await takeLane(Math.max(0, room));
       holdFor(queries);
       moved();
@@ -463,6 +471,7 @@ export function makeBatchHandler(deps = {}) {
     };
     try {
     if (settleFirstWaiting(req) && prepared.length > 1) {
+      settleBy = await settleByOf(req, deps);
       await enterLane(prepared.length);
       // THE SETTLE POINT (src/settle-first.js): after the first input answered,
       // as one call of the tool would be served. What would fail every input
@@ -470,16 +479,21 @@ export function makeBatchHandler(deps = {}) {
       results = new Array(prepared.length);
       const running = new Set(), pacedBy = () => currentRequestScope()?.queryPaceMs || 0;
       const sentAtStart = ourSends();
-      let next = 0, fastest = Infinity, sends = 1, charging = null, stopped = null, noLane = false;
+      let next = 0, due = false, sends = 1, charging = null, stopped = null, noLane = false;
+      const took = []; // how long each answered input ran
+      // What an input still to run is taken to need: the slowest seen until
+      // three have answered, so one quick answer does not stand for the rest.
+      const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
       const start = () => {
         const i = next++, from = Date.now();
         const p = withBudgetCeiling(leftMs(), () => runOne(prepared[i], i)).then((r) => {
           results[i] = r;
           if (!r.ok) return;
           // An input's own time: the first's is its last try, less what that try waited for our pace.
-          fastest = Math.min(fastest, i === 0 && !helped ? Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore)) : Date.now() - from);
+          took.push(i === 0 && !helped ? Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore)) : Date.now() - from);
           // Likewise its queries; beside others, what each started input sent so far.
           sends = Math.max(1, i === 0 && !helped ? ourSends() - sentBefore : helped ? Math.ceil((ourSends() - sentAtStart) / next) : sends);
+          chargeIfDue(); // the last inputs may all be out already
         }).finally(() => { running.delete(p); moved(); });
         running.add(p);
         return p;
@@ -487,20 +501,37 @@ export function makeBatchHandler(deps = {}) {
       // Charged only once the inputs not yet started would end in the time left.
       const fits = () => {
         const left = endsAt - Date.now(), rest = prepared.length - next, gap = pacedBy();
-        return left >= Math.max(SETTLE_ROOM_MS, (Math.ceil(rest / BATCH_CONCURRENCY) + 1) * CHARGE_MARGIN * fastest)
+        return left >= Math.max(SETTLE_ROOM_MS, (Math.ceil(rest / BATCH_CONCURRENCY) + 1) * CHARGE_MARGIN * typical())
           // An input can send more than one query, and the last one sent has to end too.
-          && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + fastest + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
+          && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + typical() + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
       };
+      // The payment can wait no longer: is the batch, as it has gone so far,
+      // one that ends in its time? Inputs still out count as to be run.
+      const onCourse = () => {
+        const left = endsAt - Date.now(), rest = prepared.length - answered, gap = pacedBy();
+        return left >= Math.ceil(rest / BATCH_CONCURRENCY) * typical() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
+      };
+      let sayDue = null;
+      const dueNow = new Promise((done) => { sayDue = done; });
       const charge = async () => {
-        await Promise.all(running); // an input still out could fail: it is heard first
-        if (refusing || next >= prepared.length || !fits()) return;
+        // An input still out could fail: it is heard first, while the payment can wait.
+        await Promise.race([Promise.all(running), dueNow]);
+        if (refusing || answered >= prepared.length) return;
+        if (!due && (next >= prepared.length || !fits())) return;
+        if (due && !onCourse()) {
+          // Run on, it could only end with a payment that no longer settles.
+          if (hitOurs) endedByUs(); else inputsFailedIn(req);
+          throw bad(`This payment expires before ${inputs.length} inputs this slow can be answered.${notChargedHere()} Send fewer inputs per batch, or sign a payment valid for longer.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
+        }
         const gap = pacedBy();
-        if (gap > 0) {
+        if (gap > 0 && !noLane) {
           paceOf.set(def.slug, gap);
           try { await enterLane((prepared.length - next) * sends); } catch (e) {
             if (answered < 2) throw e;
             // More than one has run: it goes on without the lane, not charged first.
-            refusedByUs.delete(req); noLane = true; return;
+            refusedByUs.delete(req); noLane = true;
+            if (Date.now() < settleBy) return;
+            due = true;
           }
         }
         const left = endsAt - Date.now();
@@ -520,15 +551,24 @@ export function makeBatchHandler(deps = {}) {
       // is charged after its run when it never did.
       let helped = false, waitHelp = null;
       const help = new Promise((done) => { waitHelp = setTimeout(() => { helped = true; done(); }, Math.max(1, leftMs() / (4 * Math.ceil(prepared.length / BATCH_CONCURRENCY)))); });
+      const tryCharge = () => { charging = charge().catch((e) => { stopped = e; }).finally(() => { charging = null; }); };
+      const chargeIfDue = () => { if (due && answered && !charging && !stopped && settleFirstWaiting(req)) tryCharge(); };
+      // A payment about to expire is taken now if the batch is on course, and
+      // otherwise the batch ends here, uncharged. With no answer yet, the first decides.
+      if (settleBy < endsAt) {
+        dueTimer = setTimeout(() => { due = true; sayDue(); chargeIfDue(); }, Math.max(0, settleBy - Date.now()));
+        dueTimer.unref?.();
+      }
       const first = start();
       await Promise.race([first, help]);
       clearTimeout(waitHelp);
-      // More queries than the time left can send, whatever happens: said as
-      // soon as the answers show what each sends, not after the whole time.
+      // More queries than the time left can send, whatever happens: an input not
+      // started is counted at one query, or at what most of at least three have sent.
       const neverFits = () => {
-        const gap = pacedBy(), shortMs = (prepared.length - next) * sends * gap - (endsAt - Date.now());
+        const gap = pacedBy(), sentSoFar = ourSends() - sentAtStart, least = took.length < 3 ? 1 : Math.max(1, Math.round(sentSoFar / next));
+        const shortMs = (prepared.length - next) * least * gap - (endsAt - Date.now());
         if (!(gap > 0) || shortMs <= 0) return false;
-        if (prepared.length * sends * gap < endsAt - beganAt) return false; // only our own wait made it late
+        if (((prepared.length - next) * least + sentSoFar) * gap < endsAt - beganAt) return false; // only our own wait made it late
         inputsFailedIn(req);
         stopped = tooManyForPace();
         return true;
@@ -536,12 +576,13 @@ export function makeBatchHandler(deps = {}) {
       const worker = async () => {
         while (next < prepared.length && !refusing && !stopped) {
           if (settleFirstWaiting(req) && answered && neverFits()) break;
-          if (settleFirstWaiting(req) && answered && !noLane && !charging && fits()) charging = charge().catch((e) => { stopped = e; }).finally(() => { charging = null; });
+          if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && fits()))) tryCharge();
           if (charging) { await charging; continue; }
           await start();
         }
       };
       await Promise.all(Array.from({ length: BATCH_CONCURRENCY }, (_, i) => (i ? worker() : first.then(worker))));
+      if (charging) await charging;
       if (stopped) throw stopped;
       for (let i = next; i < prepared.length; i++) results[i] = { ok: false, notStarted: true, index: i };
       if (pacedBy() > 0) paceOf.set(def.slug, pacedBy());
@@ -551,7 +592,7 @@ export function makeBatchHandler(deps = {}) {
       const gap = currentRequestScope()?.queryPaceMs;
       if (gap > 0) paceOf.set(def.slug, gap);
     }
-    } finally { leave(); }
+    } finally { clearTimeout(dueTimer); leave(); }
     if (tooLarge) inputsFailedIn(req);
     if (tooLarge) throw bad(`The answers to these ${inputs.length} inputs are larger than one batch answer holds; send fewer inputs per batch.${notChargedHere()}`, 422, { error: "batch_answer_too_large", hint: "batch-answer-too-large" });
     const notDone = results.filter((r) => !r.ok);

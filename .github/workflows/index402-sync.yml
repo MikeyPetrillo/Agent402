@@ -39,6 +39,9 @@ on:
     workflows: ["Deploy to Railway"]
     types: [completed]
 
+env:
+  PUBLIC_LOG: "1"
+
 jobs:
   sync:
     # On workflow_run: only a successful push run of this repository's main.

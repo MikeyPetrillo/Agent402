@@ -402,7 +402,7 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(late.complete === true && late.results.length === 6 && late.results.every((x, i) => x.index === i) && settled === 1 && order.slice(0, 2).join() === "run,settle", `busy after the charge: waited out and answered whole, in order (${order.join()})`);
     busyAt(3, 2); const unpaidBusy = await rejects(runBusy(6, paidBy(300)));
     ok(unpaidBusy?.statusCode === 503, `control: an uncharged batch is refused as before (${unpaidBusy?.statusCode})`);
-    busyAt(99); const closing = await runBusy(3, arm(windowed(3_000, paidBy(300), { caller: true }), async () => { settled++; })).catch((e) => e);
+    busyAt(99); const closing = await runBusy(3, arm(windowed(8_000, paidBy(300), { caller: true }), async () => { settled++; })).catch((e) => e);
     ok(closing.complete === true && settled === 0, `too little of the caller's wait left to charge it first: it runs, and is charged after its run (${closing.complete ? "served" : closing.message}, ${settled} settled first)`);
     // The whole run stays under one ceiling, its first input included.
     let nth = 0, left2 = 0;
@@ -431,6 +431,29 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     // An input that fails while the first is still out is heard before any charge.
     const lateBad = await mixedRun(20, 9_000, (k) => { if (k === 1) throw Object.assign(new Error("no"), { statusCode: 400 }); return k === 0 ? 1_400 : 20; });
     ok(lateBad.x.statusCode === 422 && slowPaid === 1 && lateBad.ran < 5, `a bad input beside a slow first one ends the batch uncharged (${lateBad.x.statusCode}, ${lateBad.ran} ran)`);
+    // One quick answer among slow ones does not stand for the rest: not charged, then cut off.
+    slowPaid = 0;
+    const oneQuick = await mixedRun(20, 7_500, (k) => (k === 1 ? 20 : 1_300));
+    ok(oneQuick.x.error === "batch_out_of_time" && slowPaid === 0, `one quick input among slow ones does not get the batch charged (${oneQuick.x.error}, ${slowPaid} charged)`);
+    // A payment that expires while slow inputs run is taken just before, when the batch is on course, and refused uncharged when it is not.
+    const expiring = async (n, ms, windowMs, ceilingMs = 5_000) => {
+      let settledAt = null, ran = 0; const t0 = Date.now();
+      const r = arm(windowed(windowMs, paidBy(300)), async () => { if (Date.now() > t0 + windowMs) throw Object.assign(new Error("expired"), { statusCode: 402 }); settledAt = ran; });
+      kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { ran++; await new Promise((d) => setTimeout(d, ms)); return {}; } }, big } });
+      const x = await kit.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug: "quick-tool", inputs: inputs(n) }, r).catch((e) => e);
+      return { x, settledAt, ran, r };
+    };
+    const onCourse = await expiring(12, 700, 5_500), offCourse = await expiring(12, 1_400, 5_500), lastOut = await expiring(3, 1_800, 5_500), noAnswer = await expiring(3, 900, 4_200), longLife = await expiring(5, 700, 60_000);
+    ok(onCourse.x.complete === true && onCourse.settledAt > 1 && onCourse.settledAt < 12, `a slow batch whose payment is about to expire is charged before it does and served whole (${onCourse.x.complete ? "served" : onCourse.x.message}; charged after ${onCourse.settledAt} started)`);
+    ok(offCourse.x.error === "batch_out_of_time" && /payment expires/.test(offCourse.x.message) && offCourse.settledAt === null && offCourse.ran < 12 && kit.batchInputsFailed(offCourse.r), `one that would not end in its time stops there, uncharged (${offCourse.x.error}, ${offCourse.ran} ran)`);
+    ok(lastOut.x.complete === true && lastOut.settledAt === 3 && noAnswer.x.complete === true && noAnswer.settledAt !== null, `with its last inputs still out, or its first not answered yet, it is charged in time too (${lastOut.x.complete ? "served" : lastOut.x.message}, ${noAnswer.x.complete ? "served" : noAnswer.x.message})`);
+    ok(longLife.x.complete === true && longLife.settledAt === null, "control: a payment with time to spare is charged after the run");
+    // Only the first input takes two queries at a slow pace: the rest are counted at the one each must send.
+    { const { currentRequestScope: sc } = await import("../src/request-timing.js"); let k = 0, paid = 0;
+      kit.configureBatch({ catalog: { quick: { ...quick, slug: "first-two", handler: async () => { const n = k++ ? 1 : 2; sc().queryPaceMs = 100; sc().querySends = (sc().querySends || 0) + n; await new Promise((d) => setTimeout(d, 100)); return {}; } }, big } });
+      const { requestTimingMiddleware: mw } = await import("../src/request-timing.js"), { EventEmitter: E } = await import("node:events");
+      const x = await new Promise((yes) => mw(() => "k")({ headers: {} }, new E(), () => { kit.makeBatchHandler({ enabled: () => true, ceilingMs: 3_000 })({ slug: "first-two", inputs: inputs(20) }, arm(paidBy(300), async () => { paid++; })).then(yes, yes); }));
+      ok(x.complete === true && paid === 0, `a first input that takes two queries does not get the batch refused for the rest (${x.complete ? "served" : x.message})`); }
     // One input is never charged first, so its payment's expiry still bounds the run.
     const { paymentExpiryBinds } = await import("../src/settle-first.js");
     let oneSettled = 0, boundInRun = null, cutAt = Infinity;
