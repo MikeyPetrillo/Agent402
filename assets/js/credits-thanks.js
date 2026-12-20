@@ -53,7 +53,7 @@
     if (s.status === "over_limit") { app.innerHTML = '<div class="status"><h2>Daily purchase limit reached</h2><p>Credits are limited to $' + esc(s.limitUsd) + ' per buyer in any 24 hours. ' + (s.refunded ? 'This purchase was refunded in full to the payment method that paid and no key was issued.' : 'This purchase was not issued a key and will be refunded to the payment method that paid.') + '</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
     if (s.status === "unpaid") { app.innerHTML = '<div class="status"><h2>Payment not completed</h2><p><a href="/credits">Start over</a></p></div>'; return; }
     // A delayed payment still processing: say so and check again (never "start over").
-    if (s.status === "processing") { app.innerHTML = '<div class="status"><h2>Payment processing</h2><p>Your payment is still processing. This page checks again on its own, and we email your key once it is issued.</p></div>'; setTimeout(claim, 5000); return; }
+    if (s.status === "processing") { app.innerHTML = '<div class="status"><h2><span class="spin"></span>Payment processing</h2><p>Your payment is still processing. This page checks again on its own, and we email your key once it is issued.</p></div>'; setTimeout(claim, 5000); return; }
     app.innerHTML = '<div class="status"><h2>Purchase not found</h2><p><a href="/credits">Back to credits</a></p></div>';
   }
   if (!id) { render({ status: "not_found" }); return; }

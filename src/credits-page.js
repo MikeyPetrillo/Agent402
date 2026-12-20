@@ -243,7 +243,7 @@ export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConne
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
   <header class="page-head"><h1>Your credits</h1></header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
-  <noscript><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
+  <noscript><style>#app{display:none}#app~.note{visibility:visible!important}</style><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
   ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
   ${startTemplate(start, { connector, primary: false })}

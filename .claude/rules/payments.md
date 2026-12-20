@@ -364,7 +364,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   the IPv6 /64 (`limiterKey`), as is the composite guard's; a card buyer refused at its count is not
   told about a wallet or a balance.
   Unpaid batches that reach
-  `GATEWAY_SETTLE_FIRST_BUDGET_USD` over the last 24 hours read `burst` too. The `/v1` burst alarm otherwise counts distinct buyers, not
+  `GATEWAY_SETTLE_FIRST_BUDGET_USD` over the last 24 hours set a word of their own, `unpaidBatches`, to `burst`. The `/v1` burst alarm otherwise counts distinct buyers, not
   failures. Only a refusal whose offer the next 402 withdraws (`isWithdrawnSubcentRefusal`)
   stays off the buyer's count, and it still feeds the `/v1` burst alarm, each one counted on
   its own; every other facilitator billing refusal (`src/payment-reject.js`) counts in both

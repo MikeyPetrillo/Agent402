@@ -2240,7 +2240,7 @@ jobs:
       # Tool and upstream failures (src/tool-failure-monitor.js): four words
       # on /api/gateway-status. toolFailures and upstreamHealth page on
       # degraded / failing; facilitatorFunds pages on low / refused / demoted;
-      # buyerRefusals pages on refusing; settleFailures and unsettledReports page on burst;
+      # buyerRefusals pages on refusing; settleFailures, unsettledReports and unpaidBatches page on burst;
       # robinhoodSettler pages on relayer (ok
       # and off close); subscriptionRenewals pages on unconfirmed (ok and off
       # close); directUpstream pages on degraded (ok and off close,
@@ -2319,6 +2319,11 @@ jobs:
           # is refused for it.
           TITLE="Scheduled check needs review: unsettled-reports"
           check_word unsettledReports "burst" "ok" "/api/gateway-status"
+          # Batches that ran and were not paid for reached their budget over
+          # 24 hours (src/settle-first-meter.js): burst pages, ok closes. No
+          # request is refused for it.
+          TITLE="Scheduled check needs review: unpaid-batches"
+          check_word unpaidBatches "burst" "ok" "/api/gateway-status"
           # Our own relayer settling Robinhood Chain sales in the listed
           # facilitator's place for longer than ROBINHOOD_RELAYER_FIRST_ALERT_HOURS
           # (src/robinhood-order.js): relayer pages, ok and off close.

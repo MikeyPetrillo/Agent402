@@ -1415,25 +1415,31 @@ export function gatewaySettleBreakerStatus(now = Date.now()) {
   };
 }
 
+/** The unpaidBatches word for /api/gateway-status: ok, or burst while the
+ *  unpaid batches of the last 24 hours, over every account, have reached the
+ *  batch budget (src/settle-first-meter.js). A word of its own: it can hold
+ *  for a day and would hide a burst of failed settlements. An alarm only. */
+export async function unpaidBatchesStatus({ now = Date.now() } = {}) {
+  await settleFirstMeterRead({ now, lane: BATCH_LANE }); // bounded, at most every REFRESH_MS
+  return { status: unpaidBatchesReachedBudget(now) ? "burst" : "ok" };
+}
+
 /** The settleFailures word for /api/gateway-status: ok, or burst for one
  *  window after GLOBAL_MAX_FAILS distinct buyers failed to settle /v1 calls
  *  inside a window, or one payer's /v1 failures read refusing on
  *  MULTI_NETWORK_MIN networks (on any replica, through the shared flag), or while the
- *  unsettled runs of the last hour, over every account, cost the settle-first budget, or
- *  the unpaid batches of the last 24 hours did. The word only
+ *  unsettled runs of the last hour, over every account, cost the settle-first budget. The word only
  *  publicly; the operator read adds the counts. Never a key. */
 export async function gatewaySettleFailuresStatus({ full = false, now = Date.now() } = {}) {
   const g = SHARED ? await sharedGlobalAlarm(now) : gatewaySettleBreakerGlobalAlarm(now);
   const cost = unsettledCostLastHour(now);
-  await settleFirstMeterRead({ now, lane: BATCH_LANE }); // bounded, at most every REFRESH_MS
-  const batchesReached = unpaidBatchesReachedBudget(now);
-  const status = g.alarm || cost.reached || batchesReached ? "burst" : "ok";
+  const status = g.alarm || cost.reached ? "burst" : "ok";
   if (!full) return { status };
   // The operator view reads the settle-first meter itself (bounded) rather
   // than report the word a decision would read before any request made one.
-  await settleFirstMeterRead({ now });
+  await Promise.all([settleFirstMeterRead({ now }), settleFirstMeterRead({ now, lane: BATCH_LANE })]);
   const s = gatewaySettleBreakerStatus(now);
-  return { status, unsettledCostLastHourUsd: cost.usd, unpaidBatchesReachedBudget: batchesReached, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
+  return { status, unsettledCostLastHourUsd: cost.usd, until: g.alarm ? new Date(g.until).toISOString() : null, buyersInWindow: s.globalFailsInWindow, threshold: GLOBAL_MAX_FAILS, windowMinutes: WINDOW_MS / 60_000, trips: s.globalTrips, blockedKeys: s.blockedKeys, trackedKeys: s.trackedKeys, multiNetworkThreshold: MULTI_NETWORK_MIN, multiNetworkTrips: s.multiNetworkTrips, payersWithNetworkAtLimit: s.payersWithNetworkAtLimit, unprovenTrips: s.unprovenTrips, overrunTrips: s.overrunTrips, runsInFlightCounted: s.runsInFlightCounted, wideBound: s.wideBound, wideTrips: s.wideTrips, burstMaxFails: BURST_MAX_FAILS, settleFirst: s.settleFirst };
 }
 
 /** Test-only. With a shared store it returns a promise that settles once

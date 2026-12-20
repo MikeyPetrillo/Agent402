@@ -123,6 +123,7 @@ const ENTRIES = [
       "Checks: Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere, a published security advisory on a payment package we pin, and a check that cannot be read do not wait the 7 days.",
       "Checks: The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.",
       "Operators: On agent402.tools, we get one early mail when a wallet of ours is running low.",
+      "Operators: `unpaidBatches` on `/api/gateway-status` reads `burst` while the unpaid batches of the last 24 hours are at their budget. No request is refused for it.",
     ],
   },
   {

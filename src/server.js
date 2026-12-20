@@ -104,7 +104,7 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
@@ -6099,6 +6099,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // COMPOSITE_GUARD_GLOBAL_PAUSE_MS after the count trips. An alarm only:
     // no request is refused for it. One word publicly; counts for the operator.
     unsettledReports: await compositeGuardAlarmStatus({ full }).catch(() => ({ status: "unknown" })),
+    // unpaidBatches reads ok / burst: the batches of the last 24 hours that ran
+    // and were not paid for reached their budget (src/settle-first-meter.js).
+    // An alarm only, one word on both views; the figures are in the operator's settleFailures.
+    unpaidBatches: await unpaidBatchesStatus().catch(() => ({ status: "unknown" })),
     // containedTurns reads ok / repeating: a scheduled turn under contained()
     // (src/contained-turn.js) threw in each of the last three or more
     // consecutive minutes; the names are on the operator view and the counts

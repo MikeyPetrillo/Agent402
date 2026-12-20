@@ -32,6 +32,7 @@ Checks:
 
 Operators:
 - On agent402.tools, we get one early mail when a wallet of ours is running low.
+- `unpaidBatches` on `/api/gateway-status` reads `burst` while the unpaid batches of the last 24 hours are at their budget. No request is refused for it.
 
 ### 2026-12-20 (Credits and start pages)
 Site:

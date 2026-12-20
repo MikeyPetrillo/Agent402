@@ -565,11 +565,11 @@ if (ONLY.includes("1")) {
     const now = Date.now(), lane = meter.BATCH_LANE, budget = meter.settleFirstBudgetUsd();
     const held = meter.reserveAtRisk(budget, now, lane);
     meter.noteUnsettledRunCost(budget * 0.6, now - 10 * 3_600_000, lane);
-    const under = (await b.gatewaySettleFailuresStatus({ now })).status;
+    const under = (await b.unpaidBatchesStatus({ now })).status;
     held();
     meter.noteUnsettledRunCost(budget * 0.4, now, lane);
-    const at = await b.gatewaySettleFailuresStatus({ now }), word = await b.gatewaySettleFailuresStatus({ now, full: true }), later = (await b.gatewaySettleFailuresStatus({ now: now + 25 * 3_600_000 })).status;
-    await ok(under === "ok" && at.status === "burst" && Object.keys(at).join() === "status" && word.unpaidBatchesReachedBudget === true && word.unsettledCostLastHourUsd === 0 && later === "ok", `unpaid batches that reach their own budget page the operator, and stop once the day has passed (${under}, ${at.status}, ${later})`);
+    const at = await b.unpaidBatchesStatus({ now }), other = (await b.gatewaySettleFailuresStatus({ now })).status, later = (await b.unpaidBatchesStatus({ now: now + 25 * 3_600_000 })).status;
+    await ok(under === "ok" && at.status === "burst" && Object.keys(at).join() === "status" && other === "ok" && later === "ok", `unpaid batches that reach their own budget raise a word of their own, never settleFailures, until the day has passed (${under}, ${at.status}, ${other}, ${later})`);
     meter._resetSettleFirstMeterForTest();
   }
   await b._gatewaySettleBreakerReset();

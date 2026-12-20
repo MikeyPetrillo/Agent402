@@ -166,7 +166,7 @@ export function unsettledCostLastHour(now = Date.now(), env = process.env) {
 
 /** Have the unpaid batches of the last 24 hours reached the budget? Read from
  *  the shared figures as last read; work still in flight is not counted. The
- *  settleFailures word pages the operator on it while it holds. */
+ *  unpaidBatches word pages the operator on it while it holds. */
 export function unpaidBatchesReachedBudget(now = Date.now(), env = process.env) {
   const m = figures(BOOKS[BATCH_LANE], now).costMicro;
   return m > 0 && m >= micro(settleFirstBudgetUsd(env));

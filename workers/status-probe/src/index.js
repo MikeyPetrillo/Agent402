@@ -946,6 +946,15 @@ Auto-closes when nothing is owed.`,
     body: () => "/api/gateway-status reports unsettledReports.status=burst. The detail is on the operator read of /api/gateway-status (operator token). Auto-closes when the word is ok. burst means the number of report or media runs that spent upstream and then did not settle (a failed settlement, or a 5xx after the run) reached COMPOSITE_GUARD_GLOBAL_MAX_FAILS inside one guard window, each buyer counted for at most its own per-buyer limit; the word holds for COMPOSITE_GUARD_GLOBAL_PAUSE_MS after that. No request is refused for it. The server log has the [composite-guard] line.",
   },
   {
+    // Batches that ran and were not paid for reached their budget over 24
+    // hours (unpaidBatches, src/gateway-settle-breaker.js): burst pages, ok
+    // clears, unknown does neither. No request is refused for it. Title
+    // matches heartbeat.yml's.
+    title: "Scheduled check needs review: unpaid-batches",
+    verdict: ({ gateway: b }) => wordVerdict(b.unpaidBatches?.status, ["burst"], ["ok"]),
+    body: () => "/api/gateway-status reports unpaidBatches.status=burst. The detail is on the operator read of /api/gateway-status (operator token), under settleFailures.settleFirst.batchMeter. Auto-closes when the word is ok. burst means the batches that ran in the last 24 hours and were not paid for reached GATEWAY_SETTLE_FIRST_BUDGET_USD; it clears as they pass out of the 24 hours. No request is refused for it.",
+  },
+  {
     // Our own relayer settling Robinhood Chain sales in the listed
     // facilitator's place (its signer read dry) for longer than
     // ROBINHOOD_RELAYER_FIRST_ALERT_HOURS (robinhoodSettler,
