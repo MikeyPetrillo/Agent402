@@ -106,6 +106,15 @@ await sleep(300);
   ok(bBatch.on && bBatch.why === "budget" && batch === 7 && run >= 6 && run < 7, `another container reads the batch book's own figure, and the run book keeps its own (${batch}, ${run})`);
 }
 
+// The note of buyers whose next batches are charged first, shared the same way.
+{
+  const NA = await import("../src/batch-charge-first.js?container=a"), NB = await import("../src/batch-charge-first.js?container=b");
+  NA.noteBatchChargeFirst("0xabc", T0);
+  await sleep(300);
+  const seen = await NB.batchChargeFirstDue("0xabc", T0 + 1000), other = await NB.batchChargeFirstDue("0xdef", T0 + 1000), gone = await NB.batchChargeFirstDue("0xabc", T0 + NB.CHARGE_FIRST_MS + 1);
+  ok(seen && !other && !gone, `another container reads the note, for that buyer alone, until it lifts (${seen}, ${other}, ${gone})`);
+}
+
 // The window rolls: 24 hours on, the figure is gone everywhere.
 const later = T0 + 24 * 3600_000 + 120_000;
 const aLater = await quietly(() => A.settleFirstBudgetMode({ now: later }));

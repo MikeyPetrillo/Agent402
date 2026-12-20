@@ -59,7 +59,8 @@
 // refusal makes it once). At most BATCH_CONCURRENCY at once, all of them
 // under one ceiling (BATCH_CEILING_MS, `withBudgetCeiling`: every upstream
 // read is cut off by then). Once any input fails (a refusal, a source error,
-// a rate limit), no further input is started. Each handler gets a request of
+// a rate limit), no further input is started; one refused as busy is first
+// tried again where the batch was charged already or holds the lane. Each handler gets a request of
 // its own with no payment on it (headers empty, the caller's address kept),
 // so no item can touch the batch's own settlement. A contracted tool's answer
 // (src/paid-answer-contract.js, while PAID_ANSWER_CONTRACT=on) is held to its
@@ -67,7 +68,8 @@
 // misses it fails the batch 502.
 //
 // UNPAID WORK. A batch that fails after its inputs ran did upstream work and
-// is not settled (a 4xx or 5xx), and the signed authorization stays usable.
+// is not settled (a 4xx or 5xx), and the signed authorization stays usable,
+// unless it was charged first (THE SETTLE POINT below): then its charge is owed.
 // The handler marks the request once the first input starts
 // (markSpentBeforeAnswer, src/composite-spend-guard.js), and the dispatcher
 // puts batch under the composite spend guard's per-buyer bound
@@ -103,7 +105,7 @@ import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
 import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
 import { currentRequestScope } from "../request-timing.js";
-import { paymentExpiryBinds, settleBeforeUpstream, settleFirstWaiting, settledBeforeRun, markResendRanNothing } from "../settle-first.js";
+import { disarmSettleFirst, paymentExpiryBinds, settleBeforeUpstream, settleFirstWaiting, settledBeforeRun, markResendRanNothing } from "../settle-first.js";
 import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { paymentHeaderOf } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
@@ -368,6 +370,9 @@ export function makeBatchHandler(deps = {}) {
     const { def, inputs, prepared, unitMicro, totalMicro, listMicro, discountBps } = readBatch(input, deps.refusalOf ? { refusalOf: deps.refusalOf } : {});
     const contract = (deps.contractEnabled || paidAnswerContractEnabled)() ? paidAnswerContractOf(def) : null;
     const msLeft = async (ceiling) => Math.max(1, Math.floor(Math.min(ceiling, (await runBudgetMs(req, inputs.length, deps)) ?? Infinity)));
+    // One input is charged after its run, as the tool's own route is, so its
+    // payment's expiry still bounds it.
+    if (inputs.length === 1 && settleFirstWaiting(req)) disarmSettleFirst(req);
     let runMs = await msLeft(deps.ceilingMs || BATCH_CEILING_MS);
     let endsAt = Date.now() + runMs;
     const answer = {
@@ -421,12 +426,12 @@ export function makeBatchHandler(deps = {}) {
     let results, stall = null;
     const leftMs = () => Math.max(1, endsAt - Date.now()); // less any wait for the lane
     const leave = () => { clearTimeout(stall); if (laned) { laned = false; leaveLane(); } };
-    // Something of this batch ended: it keeps the lane for another stretch.
     // With answers already had and no payment, the guard is told so (batchCutShortByUs).
     const endedByUs = () => { if (!answered || settledBeforeRun(req)) oursRefused(req); else if (req && typeof req === "object") cutShort.add(req); };
     const stallMs = deps.laneStallMs ?? LANE_STALL_MS;
     let holdUntil = 0;
     const holdFor = (items) => { holdUntil = Date.now() + Math.max(stallMs, 2 * items * (paceOf.get(def.slug) || 0)); };
+    // Something of this batch ended: it keeps the lane for another stretch.
     const moved = () => { clearTimeout(stall); if (laned) { stall = setTimeout(leave, Math.max(0, Math.min(stallMs, holdUntil - Date.now()))); stall.unref?.(); } };
     // Waits for the lane while the rest would still fit after it; else busy, uncharged.
     const enterLane = async (items) => {

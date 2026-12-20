@@ -70,7 +70,7 @@ let srv = null;
 const OPERATOR = "batch-paid-guard-operator-token-0123456789abcdef";
 try {
   srv = await bootServer({
-    args: ["--import", "./scripts/lib/cdp-origin-preload.js"], stores: "batch-paid-guard", readyPath: "/health", timeoutMs: 180_000,
+    args: ["--import", "./scripts/lib/cdp-origin-preload.js", "--import", "./scripts/lib/ours-busy-preload.js"], stores: "batch-paid-guard", readyPath: "/health", timeoutMs: 180_000,
     env: {
       FREE_MODE: "", NODE_ENV: "", CDP_ORIGIN_STUB: "1", CDP_ORIGIN_STUB_PORT: String(CDP_PORT),
       CDP_API_KEY_ID: "organizations/test/apiKeys/test", CDP_API_KEY_SECRET: privateKey.export({ type: "pkcs8", format: "pem" }),
@@ -216,7 +216,7 @@ try {
     const late = JSON.stringify({ slug: "onchain-sql-lean", inputs: [...sqlInputs(3), { sql: "SELECT source_down FROM base.transactions LIMIT 1" }] });
     const again2 = async (cred, body) => { const r = await pay(cred, body); await r.text(); return r.status; };
     const sourceRuns = [];
-    for (let i = 0; i < 2; i++) { const b = await buy(late, wallet(72)); sourceRuns.push(b.status, await again2(b.cred, late), await again2(b.cred, late)); }
+    for (let i = 0; i < 3; i++) { const b = await buy(late, wallet(72)); sourceRuns.push(b.status, await again2(b.cred, late), await again2(b.cred, late)); }
     const afterSource = (await buy(good, wallet(72))).status;
     ok(sourceRuns.every((x) => x >= 500) && afterSource === 200, `reruns that the source failed do not block their buyer (${sourceRuns.join(",")}; then ${afterSource})`);
     let owed = null;
@@ -236,18 +236,20 @@ try {
     const seen = [];
     for (let i = 0; i < 4; i++) seen.push(await crowd()); // past the block's three
     ok(seen.flat().filter((x) => x === 503).length >= 5 && !seen.flat().some((x) => x === 429), `buyers refused busy again and again are never blocked for it (${seen.map((x) => x.join(",")).join(" | ")})`);
-    // A buyer who paid before, beside many single-query buyers: cut short by our pace, its next batches are charged first, never blocked.
-    const single = JSON.stringify(sqlInputs(1)[0]), direct = (h = {}) => fetch(`${B}/api/onchain-sql-lean`, { method: "POST", headers: { "content-type": "application/json", ...h }, body: single });
-    const dq = await direct(); const dReq = JSON.parse(Buffer.from(dq.headers.get("payment-required"), "base64").toString()).accepts.find((x) => x.network === q20.accept.network && x.scheme === "exact"); await dq.text();
+    // A batch a limit of ours cut short after it ran inputs unpaid: not counted toward the block, and the buyer's next ones are charged first.
+    const cut = JSON.stringify({ slug: "sql-guard", inputs: [{ sql: "select 1" }, { sql: "select 'ours_busy'" }] });
     const armed = async () => (await (await fetch(`${B}/api/gateway-status`, { headers: { "X-Operator-Token": OPERATOR } })).json())?.settleFailures?.settleFirst?.armed?.["batch-cut-short"] || 0;
-    let on = true; const singles = [];
-    const callers = Array.from({ length: 4 }, async (_, n) => { while (on) { const r = await direct({ "payment-signature": credential(dReq, freshNonce(), wallet(120 + n)) }); singles.push(r.status); await r.text(); await new Promise((d) => setTimeout(d, r.status === 200 ? 50 : 4_000)); } });
-    const beside = [];
-    for (let i = 0; i < 3; i++) { const b = await buy(twenty, BUYER); beside.push(`${b.status}${b.j.charged ? " charged" : ""}`); }
-    on = false; await Promise.all(callers);
-    const firsts = await armed();
-    ok(beside.every((x) => x === "200" || x === "503") && beside.includes("200"), `a good buyer beside four single-query callers is served, never blocked, never charged for a batch that failed (${beside.join(",")}; ${firsts} charged first; singles ${singles.filter((x) => x === 200).length} of ${singles.length} served)`);
-    ok(beside.slice(0, -1).every((x) => x === "200") || firsts > 0, `once cut short by our pace, its next batch is charged first (${firsts})`);
+    const steps = [];
+    const step = async (body) => { const r = await buy(body, wallet(75)); steps.push(`${r.status}${r.j.charged ? " charged" : ""}`); return r; };
+    await step(good); await step(bad); await step(bad);
+    const armed0 = await armed();
+    await step(cut);
+    const armed1 = await armed(), last = await step(good), armed2 = await armed();
+    ok(steps.join(", ") === "200, 422, 422, 503, 200" && armed1 === armed0 && armed2 === armed0 + 1 && last.order.startsWith("sql,settle"), `a batch our own limit cut short is not counted toward the block, and the buyer's next one is charged first (${steps.join(", ")}; ${armed2 - armed0} charged first)`);
+    const cuts = [];
+    for (let i = 0; i < 4; i++) { const r = await buy(cut, wallet(75)); cuts.push(`${r.status}${r.j.charged ? " charged" : ""}`); }
+    const still = await buy(good, wallet(75));
+    ok(cuts.every((x) => x === "503 charged") && still.status === 200, `cut short again and again, it is charged each time, owed back, and never blocked (${cuts.join(", ")}; then ${still.status})`);
     // Wallets that crowd each other after one sale run nothing for free: a batch refused busy has sent no query.
     const ran = () => order.filter((x) => x === "sql").length;
     order = []; const settled0 = counts.settled;

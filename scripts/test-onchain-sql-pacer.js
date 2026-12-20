@@ -307,5 +307,24 @@ try {
   ok(seated === 20 && _buyerQueriesInflightForTest() === 0, `and each of the twenty gets its place in turn (${seated})`);
 }
 
+// A paid query waiting for a paid place never holds up an unpaid one, and what a paid query waited is off its wait for a slot.
+{
+  const paid = await Promise.all(Array.from({ length: BUYER_QUERY_INFLIGHT_MAX - 2 }, () => m.takeBuyerPlace(0, true)));
+  const open = [await m.takeBuyerPlace(0, false), await m.takeBuyerPlace(0, false)];
+  const paidNext = m.takeBuyerPlace(5_000, true), unpaidNext = m.takeBuyerPlace(5_000, false);
+  m.releaseBuyerPlace(open[0]);
+  const first = await Promise.race([paidNext.then(() => "paid"), unpaidNext.then(() => "unpaid"), new Promise((d) => setTimeout(d, 200, "nobody"))]);
+  ok(first === "unpaid", `a place a paid query may not have goes to the unpaid one behind it (${first})`);
+  m.releaseBuyerPlace(open[1]); m.releaseBuyerPlace(await unpaidNext); m.releaseBuyerPlace(paid[0]); m.releaseBuyerPlace(await paidNext);
+  for (const p of paid.slice(1)) m.releaseBuyerPlace(p);
+  ok(_buyerQueriesInflightForTest() === 0, "and every place is given back");
+  m._setSqlPacerClockForTest(null); m._resetSqlPacerForTest(300, 1);
+  const line = Array.from({ length: m.PAID_SLOTS_AHEAD + 1 }, () => m.takeQuerySlot(5_000, true));
+  // Its place comes free after about 300 ms, its slot is about 900 ms further off.
+  const t = performance.now(), late = await m.takeQuerySlot(1_050, true), took = performance.now() - t;
+  ok(late === false && took > 200 && took < 1_050, `a paid query's wait for its place counts toward its limit (${Math.round(took)} ms)`);
+  await Promise.all(line);
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

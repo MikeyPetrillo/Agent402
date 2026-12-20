@@ -421,6 +421,15 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
     const short = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 5_030 })({ slug: "quick-tool", inputs: inputs(2) }, arm(paidBy(300), async () => { slowPaid++; })));
     ok(/^Too little of this call's time is left to settle/.test(short?.message) && slowPaid === 1, `and when only the time to settle is short, it says that (${short?.message?.slice(0, 50)})`);
+    // One input is never charged first, so its payment's expiry still bounds the run.
+    const { paymentExpiryBinds } = await import("../src/settle-first.js");
+    let oneSettled = 0, boundInRun = null, cutAt = Infinity;
+    const oneReq = arm(paidBy(300), async () => { oneSettled++; });
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { boundInRun = paymentExpiryBinds(oneReq); await new Promise((d) => setTimeout(d, 60)); if (Date.now() > cutAt) throw new Error("cut off"); return {}; } }, big } });
+    const oneRun = await kit.makeBatchHandler({ enabled: () => true })({ slug: "quick-tool", inputs: inputs(1) }, oneReq);
+    cutAt = 0;
+    const shortOne = await rejects(kit.makeBatchHandler({ enabled: () => true })({ slug: "quick-tool", inputs: inputs(1) }, arm(paidBy(5), async () => {})).then((x) => { if (x.complete) throw Object.assign(new Error("served"), { served: true }); }));
+    ok(oneRun.complete && boundInRun === true && oneSettled === 0 && shortOne?.error === "batch_out_of_time", `a batch of one input due to be charged first is charged after it, inside its payment's life (${boundInRun}, ${shortOne?.statusCode})`);
     // A tool sent at a pace of ours: charged batches run one at a time, and one that cannot fit is refused uncharged.
     const { requestTimingMiddleware, currentRequestScope } = await import("../src/request-timing.js");
     const { EventEmitter } = await import("node:events");
@@ -464,6 +473,28 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const lanes = (over) => (n, r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 150, ...over })({ slug: "paced-tool", inputs: inputs(n) }, r));
     const t1 = Date.now(), slowRun = lanes({})(3, arm(paidBy(300), () => new Promise((d) => setTimeout(d, 2_000)))), next = await lanes({})(3, arm(paidBy(300), async () => {})), nextMs = Date.now() - t1;
     ok(next.complete && nextMs >= 2_000 && (await slowRun).complete, `a batch whose settlement is slow keeps its turn, and both are served (${nextMs} ms)`);
+    // After a slow settlement the turn is held for the rest of the inputs, and given up when they hang.
+    const afterSettle = async (hang) => {
+      const began = [];
+      kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async (x) => { const n = began.push([x.who, Date.now()]); currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, hang && x.who === "a" && n > 1 ? 2_500 : 120)); return {}; } }, big } });
+      const go = (who, n, settleMs) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 300 })({ slug: "paced-tool", inputs: inputs(n).map((x) => ({ ...x, who })) }, arm(paidBy(300), () => new Promise((d) => setTimeout(d, settleMs)))));
+      const t = Date.now(), a = go("a", hang ? 3 : 10, hang ? 700 : 3_000);
+      await new Promise((d) => setTimeout(d, 20));
+      const b = go("b", 2, 0);
+      await Promise.all([a, b]);
+      return { b: began.find(([w]) => w === "b")[1] - t, lastA: began.findLast(([w]) => w === "a")[1] - t };
+    };
+    const held = await afterSettle(false), hung = await afterSettle(true);
+    ok(held.b >= held.lastA && hung.b < 2_000, `after a slow settlement a batch keeps its turn for its other inputs, and gives it up when they hang (${held.b} after ${held.lastA}; ${hung.b} ms)`);
+    // The note of buyers whose next batches are charged first.
+    const note = await import("../src/batch-charge-first.js");
+    note._batchChargeFirstResetForTest();
+    const at = 1_000_000;
+    note.noteBatchChargeFirst("0xa", at); note.noteBatchChargeFirst("", at);
+    const during = await note.batchChargeFirstDue("0xa", at + note.CHARGE_FIRST_MS - 1), past2 = await note.batchChargeFirstDue("0xa", at + note.CHARGE_FIRST_MS), other2 = await note.batchChargeFirstDue("0xb", at), none = await note.batchChargeFirstDue("", at);
+    for (let i = 0; i < 5_000; i++) note.noteBatchChargeFirst(`k${i}`, at);
+    ok(during && !past2 && !other2 && !none && !(await note.batchChargeFirstDue("0xa", at)) && await note.batchChargeFirstDue("k4999", at) && await note.batchChargeFirstDue("k0", at), "the note holds one buyer for 30 minutes, nobody else, and its oldest goes when it is full");
+    note._batchChargeFirstResetForTest();
     let hungN = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, ++hungN === 1 ? 2_000 : 60)); return {}; } }, big } });
     const t2 = Date.now(), hungRun = lanes({})(3, arm(paidBy(300), async () => {}));
