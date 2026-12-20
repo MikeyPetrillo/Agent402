@@ -262,11 +262,11 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
           </div>
         </div>
         <p class="st-contact" style="margin:0;"><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" data-st-contact>Contact</a></p>
-      </div>` : `<div id="${esc(a.id)}" ${CARD}>
-        <h3 ${H3}>${esc(a.name)}</h3>
+      </div>` : `<details id="${esc(a.id)}" ${CARD}>
+        <summary><h3 ${H3}>${esc(a.name)}</h3></summary>
         <p ${P}>${stepHtml(a)}</p>
         ${block(a.copy, `${a.name} setup`, blockStyle)}
-      </div>`;
+      </details>`;
   // The phone steps on video, under the phone card: no autoplay and
   // preload="none", so nothing but the poster loads before a tap. The
   // captions track is not marked default (a browser fetches a default track
@@ -353,6 +353,10 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:wrap;">${esc(FOR_YOU_LINE)}</p>
 
     ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-6);text-wrap:wrap;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
+    <nav class="st-choose" aria-labelledby="st-choose-h">
+      <h2 id="st-choose-h" ${H2}>Which app do you use?</h2>
+      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.id === START_PHONE_ID ? "Claude on the web or your phone" : a.name)}</a></li>`).join("")}</ul>
+    </nav>
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
       ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
@@ -394,7 +398,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main [id]{scroll-margin-top:90px}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}.st-choose{margin:0 0 var(--sp-7)}.st-choose ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--sp-2)}.st-choose .btn{min-height:44px}details.st-card{align-self:start}details.st-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:44px;list-style:none}details.st-card>summary::-webkit-details-marker{display:none}details.st-card>summary::after{content:"+";font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--muted)}details.st-card[open]>summary::after{content:"\\2212"}details.st-card>summary h3{margin:0!important}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and

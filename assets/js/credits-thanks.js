@@ -6,18 +6,23 @@
   var app = document.getElementById("app");
   var id = app && app.getAttribute("data-session");
   var connector = app && app.getAttribute("data-connector");
+  var install = app && app.getAttribute("data-install");
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function render(s) {
     if (s.status === "minted") {
+      var claude = install && /^https:\/\/claude\.ai\//.test(install);
       app.innerHTML = '<div class="status status-left">' +
         '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + '</div>' +
-        '<h2 class="status-h1-near">Your key. Shown once.</h2>' +
+        (claude ? '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
+        '<ol class="th-steps"><li>Tap Add to Claude, then Continue, then Confirm and add.</li><li>Tap Connect and sign in with the email you just paid with.</li><li>Choose this balance and a daily cap, then Allow.</li></ol>' +
+        '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start">Another app</a></div>' +
+        '<p class="note">No key is needed for this. Another app takes the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>.</p>' : '') +
+        '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">' + (claude ? 'For your own code: your key, shown once' : 'Your key. Shown once.') + '</h2>' +
         '<p>Copy it now and keep it secret; we also emailed it to you. Use it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
         '<pre id="key-box" class="key-box">' + esc(s.key) + '</pre>' +
-        '<div class="report-actions"><button class="btn btn-primary" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools">Browse tools</a><a class="btn btn-secondary" href="/credits">Buy more</a></div>' +
+        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools">Browse tools</a><a class="btn btn-secondary" href="/credits">Buy more</a></div>' +
         '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
-        (connector ? '<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>: it asks for this purchase email, then pays from this balance under a daily cap you set, with no key to paste.</p>' : '') +
-        '</div>';
+        '</div></div>';
       var b = document.getElementById("copy-key");
       if (b) b.addEventListener("click", function () { try { navigator.clipboard.writeText(s.key); b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); } catch (e) {} });
       try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}

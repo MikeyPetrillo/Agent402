@@ -33,7 +33,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { bootServer } from "./lib/boot-server.js";
 
-const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
+const { startPage, startApps, connectorInstallLink, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
 const { createHash } = await import("node:crypto");
 const { BASE_NO_GAS_SENTENCE, BASE_NO_GAS_SHORT, BASE_NO_GAS_PLAIN } = await import("../src/base-no-gas.js");
@@ -236,6 +236,15 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   const off = creditsPage(ORIGIN, true, catalog, { connector: false });
   ok(plain(on).includes(CONNECTOR_URL) && !plain(off).includes(CONNECTOR_URL), "/credits names the credits connector address only while the connector is on");
   ok(creditsThanksPage("cs_x", ORIGIN, { connector: true }).includes(`data-connector="${CONNECTOR_URL}"`) && !/data-connector=/.test(creditsThanksPage("cs_x", ORIGIN, { connector: false })), "the page after purchase carries the connector address only while it is on");
+  // Claude first: the box and its install link come before the packs, and the page after paying leads with it.
+  const link = connectorInstallLink(CONNECTOR_URL).replace(/&/g, "&amp;");
+  ok(on.includes(`href="${link}"`) && on.indexOf('id="claude"') < on.indexOf('class="cr-packs"') && on.indexOf('class="cr-packs"') < on.indexOf('id="pick"') && !off.includes('id="claude"'), "/credits: the Claude box, then the packs, then the picker; no box while the connector is off");
+  ok((on.match(/Good first pack/g) || []).length === 1 && /id="pack-credits-5"[\s\S]{0,260}Good first pack/.test(on), "/credits marks the $5 pack, and only it, as a good first pack");
+  ok(creditsThanksPage("cs_x", ORIGIN, { connector: true }).includes(`data-install="${link}"`) && !/data-install=/.test(creditsThanksPage("cs_x", ORIGIN, { connector: false })), "the page after purchase carries the install link only while the connector is on");
+  const js = readFileSync(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
+  ok(js.indexOf("Using Claude? Three steps.") > 0 && js.indexOf("Using Claude? Three steps.") < js.indexOf('id="key-box"') && /we also emailed it to you/.test(js), "the page after purchase shows the Claude steps before the key, and still shows the key");
+  const startOn = startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true });
+  ok(startApps(ORIGIN, { connector: true }).every((x) => startOn.includes(`data-st-choose="${x.id}"`) && new RegExp(`<(div|details) id="${x.id}"`).test(startOn)), "/start asks which app, and every choice has its steps");
   const a = { keyId: "025c9fb4de8f", createdAt: "2026-11-23T10:00:00Z" }, b = { keyId: "7a1100aa9e01", createdAt: "2026-11-23T20:00:00Z" }, c = { keyId: "00aa11bb22cc", createdAt: "2026-10-01T00:00:00Z" };
   ok(balanceName(a, [a, c]) === "Balance bought Nov 23, 2026" && balanceName(a, [a, b]) === "Balance bought Nov 23, 2026 (de8f)" && balanceName(b, [a, b]) === "Balance bought Nov 23, 2026 (9e01)", "a balance is named by its purchase day, with the key id's last four only beside a same-day twin");
 }
