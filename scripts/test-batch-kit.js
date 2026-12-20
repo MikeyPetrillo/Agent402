@@ -417,7 +417,7 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(slowE?.error === "batch_out_of_time" && slowPaid === 1 && slowOk.complete, `a batch is charged first only when the rest, as slow as the first input, would end in time (${slowE?.error}, ${slowPaid} charged)`);
     const slowReq = arm(paidBy(300), async () => { slowPaid++; });
     const slowSaid = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 7_000 })({ slug: "quick-tool", inputs: inputs(20) }, slowReq));
-    ok(/first input took 1\.[2-9] s, and at that speed the other 19 /.test(slowSaid?.message) && /Send fewer inputs/.test(slowSaid.message) && kit.batchRefusedByUs(slowReq) && slowPaid === 1, `refused on our own estimate, it says so and is not held against the buyer (${slowSaid?.message?.slice(0, 60)})`);
+    ok(/first input took 1\.[2-9] s, and at that speed the other 19 /.test(slowSaid?.message) && /Send fewer inputs/.test(slowSaid.message) && !kit.batchRefusedByUs(slowReq) && kit.batchInputsFailed(slowReq) && slowPaid === 1, `refused for its own slow input, it says so and counts as a batch its inputs failed (${slowSaid?.message?.slice(0, 60)})`);
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
     const short = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 5_030 })({ slug: "quick-tool", inputs: inputs(2) }, arm(paidBy(300), async () => { slowPaid++; })));
     ok(/^Too little of this call's time is left to settle/.test(short?.message) && slowPaid === 1, `and when only the time to settle is short, it says that (${short?.message?.slice(0, 50)})`);
@@ -457,6 +457,12 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const behind = await rejects(goTwo(20, 0));
     await holder;
     ok(byItself.complete === true && twoPaid === 2 && behind?.statusCode === 503 && behind.retryAfter > 0 && /^This server was busy/.test(behind.message), `a batch that fits but for our own wait is told we were busy (${byItself.complete ? "served" : byItself.message}; ${behind?.statusCode} ${behind?.message?.slice(0, 40)})`);
+    // The pace between an input's own queries is no wait of ours: a batch too large for it is told so, and counts.
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "own-pace", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; sc().queryWaitMs = (sc().queryWaitMs || 0) + 200; await new Promise((d) => setTimeout(d, 220)); return {}; } }, big } });
+    let ownPaid = 0;
+    const ownReq = arm(paidBy(300), async () => { ownPaid++; });
+    const own = await rejects(scoped(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 11_500 })({ slug: "own-pace", inputs: inputs(20) }, ownReq)));
+    ok(own?.statusCode === 422 && /Send fewer inputs per batch/.test(own.message) && ownPaid === 0 && kit.batchInputsFailed(ownReq) && !kit.batchRefusedByUs(ownReq), `an input's own pace is not called our being busy (${own?.statusCode} ${own?.message?.slice(0, 40)})`);
     // Its pace not yet known, a batch asks for the turn with both queries of each input counted.
     const coldTwo = kit.configureBatch({ catalog: { quick: { ...quick, slug: "two-tool", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; await new Promise((d) => setTimeout(d, 20)); return {}; } }, cold: { ...quick, slug: "cold-two", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; return {}; } }, big } });
     const holder2 = goTwo(2, 3_000), paidThen = twoPaid;

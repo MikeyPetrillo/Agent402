@@ -467,23 +467,30 @@ export function makeBatchHandler(deps = {}) {
       const first = await withBudgetCeiling(leftMs(), () => runOne(prepared[0], 0));
       // Nor charged when the rest, as slow as the first, would not end in time.
       // Its own time: its last try, less what that try waited for our pace.
-      const tookMs = Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore)), oursMs = Date.now() - beganAt - tookMs;
+      const tookMs = Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore));
+      const gap = currentRequestScope()?.queryPaceMs, sends = Math.max(1, ourSends() - sentBefore);
+      // What we kept it waiting, less the pace its own queries have on any try.
+      const oursMs = Math.max(0, Date.now() - beganAt - tookMs - (gap > 0 ? (sends - 1) * gap : 0));
       const restMs = Math.ceil((prepared.length - 1) / BATCH_CONCURRENCY) * tookMs, needMs = Math.max(SETTLE_ROOM_MS, restMs);
       if (first.ok && endsAt - Date.now() < needMs) {
-        // Our estimate, so it is not held against the buyer.
-        oursRefused(req);
-        // With our own waits back it would have fitted: we were busy.
-        if (endsAt - Date.now() + oursMs >= needMs) throw shortByUs();
+        // With our own waits back it would have fitted: we were busy, and it
+        // is not held against the buyer. Else the input ran unpaid, and counts
+        // as any batch its own inputs failed does.
+        if (endsAt - Date.now() + oursMs >= needMs) { oursRefused(req); throw shortByUs(); }
+        inputsFailedIn(req);
         const took = Math.max(0.1, Math.round(tookMs / 100) / 10), why = endsAt - Date.now() < restMs
           ? `The first input took ${took} s, and at that speed the other ${prepared.length - 1} would not end in the time this call has`
           : `Too little of this call's time is left to settle its payment and run the other ${prepared.length - 1}`;
         throw bad(`${why}; a batch is answered whole or not at all.${notChargedHere()} Send fewer inputs per batch.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       }
-      const gap = currentRequestScope()?.queryPaceMs;
       // The rest at what the first one took: an input can send more than one query.
-      const restQueries = (prepared.length - 1) * Math.max(1, ourSends() - sentBefore);
+      const restQueries = (prepared.length - 1) * sends;
       const least = gap > 0 ? paceLeastMs(restQueries, gap) + tookMs + (deps.chargeSpareMs ?? CHARGE_SPARE_MS) : 0; // the last one sent has to end too
-      if (first.ok && endsAt - Date.now() < least) { oursRefused(req); throw endsAt - Date.now() + oursMs >= least ? shortByUs() : tooManyForPace(); }
+      if (first.ok && endsAt - Date.now() < least) {
+        if (endsAt - Date.now() + oursMs >= least) { oursRefused(req); throw shortByUs(); }
+        inputsFailedIn(req);
+        throw tooManyForPace();
+      }
       if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(restQueries); }
       if (first.ok) {
         const left = endsAt - Date.now();

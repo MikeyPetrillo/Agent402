@@ -54,6 +54,7 @@ const cdp = createServer((req, res) => {
       counts.sql++; order.push("sql");
       if (/source_down/.test(String(j?.sql || ""))) return reply(503, { errorType: "internal_server_error", errorMessage: "unavailable" });
       if (/refused_column/.test(String(j?.sql || ""))) return reply(400, { errorType: "invalid_request", errorMessage: "Unknown column refused_column" });
+      if (/slow_first/.test(String(j?.sql || ""))) return void setTimeout(() => reply(200, { result: [{ txs: 1 }] }), 7_000);
       return reply(200, { result: [{ txs: 1 }] });
     }
     if (path === "/platform/v2/onramp/sessions") { counts.onramp++; return reply(200, { session: { onrampUrl: `https://pay.example/onramp/${counts.onramp}` } }); }
@@ -257,6 +258,12 @@ try {
     for (let i = 0; i < 1; i++) pair.push(await crowd());
     const paidRuns = counts.settled - settled0;
     ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.map((x) => x.join(",")).join(" | ")})`);
+    // Refused before any charge for its own slow first input, a batch counts as one its inputs failed.
+    const slow = JSON.stringify({ slug: "onchain-sql-lean", inputs: [{ sql: "SELECT COUNT(*) AS slow_first FROM base.transactions LIMIT 1" }, ...sqlInputs(19)] });
+    const slows = [];
+    for (let i = 0; i < 3; i++) { const b = await buy(slow, wallet(76)); slows.push(`${b.status} ${b.order} ${b.j.charged === true ? "charged" : b.j.error === undefined ? "" : /Nothing was charged/.test(JSON.stringify(b.j)) ? "uncharged" : "unsaid"}`); }
+    const afterSlow = (await buy(good, wallet(76))).status;
+    ok(slows.every((x) => x === "422 sql uncharged") && afterSlow === 429, `batches refused for their own slow first input meet the same per-buyer bound (${slows.join(", ")}; then ${afterSlow})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);
