@@ -170,6 +170,8 @@ r = await registerOrigin("https://deadseller.example", { crawl: badCrawl });
 ok(r.listed === false && typeof r.error === "string", "failed probe returns honest error, not listed");
 
 // --- submission cap ---
+// A waiting host must resolve publicly; these offline names stand in as public.
+{ const { __testSetWaitlistResolver } = await import("../src/x402-index.js"); __testSetWaitlistResolver(async () => [{ address: "203.0.113.9", family: 4 }]); }
 __testResetSubmitted();
 __testSetSubmittedCap(1);
 const capCrawl = async (o) => { crawled.push(o); return { manifest: { name: "Cap" }, tools: [{ slug: "a" }], error: null, history: [true] }; };
@@ -186,7 +188,7 @@ ok(crawled.length === crawledBefore, "cap: queued origin is not crawled at the d
 // seeded sooner", and sellers did exactly that. A new origin now waits in
 // line and is read when a slot frees up; nothing in this path names GitHub.
 ok(r.queued === true && r.place === 1 && r.waiting === 1 && r.joined === true, `cap: a new origin at cap joins the waiting line at place 1 (${JSON.stringify({ queued: r.queued, place: r.place, waiting: r.waiting })})`);
-ok(/waiting in line/.test(r.error) && /automatically/.test(r.error) && /nothing more to do/.test(r.error), "cap: the error field (old clients show it) reads as a waiting notice");
+ok(/waiting in line/.test(r.error) && /read automatically/.test(r.error) && /only reports its place/.test(r.error), "cap: the error field (old clients show it) reads as a waiting notice");
 ok(!/github/i.test(JSON.stringify(r)), "cap: no mention of GitHub in the queued reply");
 
 r = await registerOrigin("https://cap-second.example", { crawl: capCrawl });
@@ -219,9 +221,9 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   ok(submissionSlotStatus().submitted === 4, `another container's addition is held past the cap too (${submissionSlotStatus().submitted} held)`);
 }
 
-// --- the waiting line: removal, admission, bound -----------------------------
+// --- the waiting line: removal, admission, retries, bounds -------------------
 {
-  const { submissionSlotStatus, admitWaitingOrigins, removeOrigin, restoreOrigin, SUBMISSION_WAITLIST_MAX } = await import("../src/x402-index.js");
+  const { submissionSlotStatus, admitWaitingOrigins, removeOrigin, restoreOrigin, SUBMISSION_WAITLIST_MAX, SUBMISSION_WAITLIST_PER_NETWORK, __testSetWaitlistResolver } = await import("../src/x402-index.js");
   __testResetSubmitted();
   __testSetSubmittedCap(1);
   const seen = [];
@@ -241,23 +243,83 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   // A slot frees (the release, or a larger cap): the OLDEST waiting origin
   // leaves the line and is read and listed, the rest keep their order.
   __testSetSubmittedCap(2);
-  let adm = admitWaitingOrigins({ crawl: live });
+  // Nobody passes the line: with a slot free and origins waiting, a newcomer
+  // joins the line instead of taking the slot.
+  const jumper = await registerOrigin("https://q-jumper.example", { crawl: live });
+  ok(jumper.queued === true && jumper.place === 4 && !seen.includes("https://q-jumper.example"), `line: a newcomer does not take a free slot from the line (place ${jumper.place})`);
+  let adm = await admitWaitingOrigins({ crawl: live });
   ok(adm.admitted === 1 && adm.free === 1, `admit: one origin for one free slot (${adm.admitted}, ${adm.free})`);
   let rs = await adm.done;
   ok(rs.length === 1 && rs[0].origin === A && rs[0].listed === true && seen.at(-1) === A, `admit: the oldest waiting origin is read and listed first (${rs.map((x) => x.origin).join(",")})`);
-  ok(submissionSlotStatus().submitted === 2 && submissionSlotStatus().waiting === 2, "admit: it holds a slot and left the line");
+  ok(submissionSlotStatus().submitted === 2 && submissionSlotStatus().waiting === 3, "admit: it holds a slot and left the line");
   ok((await registerOrigin(B, { crawl: live })).place === 1 && (await registerOrigin(C, { crawl: live })).place === 2, "admit: the next in line moves to place 1");
-  adm = admitWaitingOrigins({ crawl: live });
+  adm = await admitWaitingOrigins({ crawl: live });
   ok(adm.admitted === 0 && (await adm.done).length === 0, "admit: no free slot admits nobody");
-  // One that fails its read is simply not listed and leaves the line.
+  // A read still out holds its slot: the next pass admits nobody, and a
+  // newcomer still waits, until the read settles.
   __testSetSubmittedCap(3);
-  adm = admitWaitingOrigins({ crawl: dead });
+  let open; const gate = new Promise((r) => { open = r; });
+  const slow = async (o) => { seen.push(o); await gate; return { error: "held", registrationHeldFor: 60, heldBy: "registration-hour" }; };
+  adm = await admitWaitingOrigins({ crawl: slow });
+  const second = await admitWaitingOrigins({ crawl: live });
+  ok(adm.admitted === 1 && second.admitted === 0 && second.skipped === true && submissionSlotStatus().admitting === 1, `admit: an admission still being read holds its slot (${adm.admitted}, ${second.admitted}, ${submissionSlotStatus().admitting})`);
+  // Counted against the free slots: a newcomer still waits while the read is out.
+  const newcomer = await registerOrigin("https://q-late.example", { crawl: live });
+  ok(newcomer.queued === true && !seen.includes("https://q-late.example"), "admit: a slot whose admission is being read is not free for a newcomer");
+  const during = await registerOrigin(B, { crawl: live });
+  ok(during.pending === true && !during.listed, "admit: registering again while its admission read runs reports that it is being read");
+  // A read stopped on our side (held back) keeps its place and its tries.
+  open();
   rs = await adm.done;
-  ok(rs.length === 1 && rs[0].origin === B && rs[0].listed === false && !rs[0].queued && submissionSlotStatus().waiting === 1, "admit: a waiting origin whose read fails is not listed and is not queued again");
+  __testSetSubmittedCap(2); // full again, so registering reports the place instead of reading
+  ok(rs.length === 1 && rs[0].origin === B && rs[0].requeued === true && rs[0].tries === 0 && submissionSlotStatus().waiting === 4 && (await registerOrigin(B, { crawl: live })).place === 1, `admit: a read held back on our side keeps its place (${JSON.stringify({ requeued: rs[0].requeued, tries: rs[0].tries, waiting: submissionSlotStatus().waiting })})`);
+  __testSetSubmittedCap(3);
+  // A read that does not verify spends one of its tries; it stays at its
+  // place for the next cycle, and leaves the line after the last one.
+  for (let t = 1; t <= 3; t++) {
+    adm = await admitWaitingOrigins({ crawl: dead });
+    rs = await adm.done;
+    const last = t === 3;
+    ok(rs.length === 1 && rs[0].origin === B && rs[0].listed === false && rs[0].tries === t && (last ? rs[0].leftLine === true && !rs[0].requeued : rs[0].requeued === true), `admit: failed read ${t} of 3 ${last ? "takes it out of the line" : "keeps its place"} (${JSON.stringify({ tries: rs[0].tries, requeued: rs[0].requeued, leftLine: rs[0].leftLine })})`);
+  }
+  ok(submissionSlotStatus().waiting === 3 && (await registerOrigin(C, { crawl: live, })).listed === true, "admit: after the third failed read the next in line, registering again with a free slot, is read and listed");
   ok(!/github/i.test(JSON.stringify(rs)), "admit: no mention of GitHub");
-  // A waiting origin that registers again while a slot is free is admitted normally.
-  const direct = await registerOrigin(C, { crawl: live });
-  ok(direct.listed === true && submissionSlotStatus().waiting === 0, "line: registering again with a free slot lists it and clears its place");
+  ok(submissionSlotStatus().waiting === 2, "line: a listed origin gives up its place");
+  // Wording: the reply says what happens and what it may not do.
+  __testSetSubmittedCap(submissionSlotStatus().submitted);
+  const words = await registerOrigin("https://q-jumper.example", { crawl: live });
+  ok(/read automatically when a slot frees up/.test(words.error) && /listed if a read verifies it/.test(words.error) && /after 3 reads that do not, it leaves the line/.test(words.error) && /only reports its place/.test(words.error), "line: the waiting notice says it is listed only if a read verifies it, and when it leaves the line");
+
+  // One place per registrable domain.
+  const sub1 = await registerOrigin("https://a.acme-dom.example", { crawl: live });
+  const sub2 = await registerOrigin("https://b.acme-dom.example", { crawl: live });
+  ok(sub1.queued === true && sub2.queued === false && sub2.domainWaiting === true && /acme-dom\.example already holds a place/.test(sub2.error), `domain: a second origin on one domain does not get a place (${sub2.error?.slice(0, 120)})`);
+  // Shared hosting: each tenant is its own party.
+  const t1 = await registerOrigin("https://one-tenant.vercel.app", { crawl: live });
+  const t2 = await registerOrigin("https://two-tenant.vercel.app", { crawl: live });
+  ok(t1.queued === true && t2.queued === true, "domain: tenants of a shared host each get a place");
+  // At most a few places per registrant network (/24 here).
+  const net = [];
+  for (let i = 0; i < SUBMISSION_WAITLIST_PER_NETWORK + 1; i++) net.push(await registerOrigin(`https://net-${i}.example`, { crawl: live, registrant: `198.51.100.${10 + i}` }));
+  ok(net.slice(0, -1).every((x) => x.queued === true) && net.at(-1).queued === false && net.at(-1).networkWaiting === true, `network: one /24 holds at most ${SUBMISSION_WAITLIST_PER_NETWORK} places`);
+  const otherNet = await registerOrigin("https://net-other.example", { crawl: live, registrant: "198.51.101.10" });
+  ok(otherNet.queued === true, "network: another /24 still joins");
+  // A host with no public address does not join.
+  __testSetWaitlistResolver(async () => { throw new Error("blocked"); });
+  const priv = await registerOrigin("https://internal-only.example", { crawl: live });
+  ok(priv.queued === false && priv.notPublic === true && !/github/i.test(JSON.stringify(priv)), "public: a host that does not resolve publicly gets no place");
+  __testSetWaitlistResolver(async () => [{ address: "203.0.113.9", family: 4 }]);
+  // A succession is kept with the place and used when it is admitted.
+  const succ = await registerOrigin("https://moved-new.example", { crawl: live, replaces: "https://moved-old.example" });
+  ok(succ.queued === true && succ.replaces === "https://moved-old.example" && /succession to https:\/\/moved-old\.example is kept/.test(succ.error), "succession: kept with the waiting place, and the reply says so");
+  __testResetSubmitted();
+  __testSetSubmittedCap(0);
+  await registerOrigin("https://moved-new.example", { crawl: live, replaces: "https://moved-old.example" });
+  __testSetSubmittedCap(1);
+  adm = await admitWaitingOrigins({ crawl: live });
+  rs = await adm.done;
+  ok(rs.length === 1 && rs[0].listed === true && rs[0].succession != null, `succession: the admission checks the kept succession (${JSON.stringify(rs[0].succession || null).slice(0, 100)})`);
+
   // The bound: past it, the reply says the line is full too, and still no GitHub.
   __testResetSubmitted();
   __testSetSubmittedCap(0);

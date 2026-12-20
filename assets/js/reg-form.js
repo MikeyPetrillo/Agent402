@@ -48,7 +48,7 @@
       out.textContent = j.listed
         ? ("Listed - " + name + (detail ? " (" + detail + ")" : "") + ". " + note)
         : j.queued
-          ? ("Waiting in line" + (typeof j.place === "number" ? " (place " + j.place + (typeof j.waiting === "number" ? " of " + j.waiting : "") + ")" : "") + ": " + (j.note || "this origin will be read and listed automatically when a slot frees up; there is nothing more to do."))
+          ? ("Waiting in line" + (typeof j.place === "number" ? " (place " + j.place + (typeof j.waiting === "number" ? " of " + j.waiting : "") + ")" : "") + ". This origin will be read automatically when a slot frees up, and listed if it verifies; there is nothing more to do.")
           : ("Not listed: " + (j.error || "unknown error"));
       // A line the server adds for a listed seller, when it has one.
       if (j.listed && typeof j.notice === "string") {
