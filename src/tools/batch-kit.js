@@ -309,7 +309,7 @@ const oursBusy = (e) => e?.attribution !== "upstream" && (e?.shed === true || /^
 const SETTLE_ROOM_MS = 5_000;
 // THE PACE LANE. A tool whose queries this server sends at a pace of its own
 // (src/tools/cdp-kit.js) cannot finish several large batches at once. So
-// batches run one at a time on such a tool, each started, or charged, only
+// batches run one at a time on such a tool once its pace is known, each started, or charged, only
 // with time left for the rest of its inputs at that pace (behind another batch,
 // twice it, for other buyers' queries between them, where the ceiling has room); one that cannot
 // have that is refused as busy, or told it is too large, and not charged for
@@ -345,10 +345,13 @@ export const BATCH_INPUT_REFUSED_HINT = "batch-input-refused";
  *  402: the settle breaker's listener counts a refused settlement. */
 export const unpaidBatchMetered = ({ slug, status, spent }) => slug === BATCH_SLUG && status >= 400 && status !== 402 && Boolean(spent);
 
+const cutShort = new WeakSet();
+/** Did a limit of ours end this batch after it had run inputs unpaid? */
+export const batchCutShortByUs = (req) => Boolean(req && typeof req === "object" && cutShort.has(req));
 const refusedByUs = new WeakSet();
 const oursRefused = (req) => { if (req && typeof req === "object") refusedByUs.add(req); };
 /** Did this batch end on a limit of ours (our query rate, a busy pool, more
- *  inputs than that rate fits in its time), or that
+ *  inputs than that rate fits in its time, or that
  *  time itself) with no more than a first input run unpaid? The per-buyer
  *  guard does not count it. */
 export const batchRefusedByUs = (req) => Boolean(req && typeof req === "object" && refusedByUs.has(req));
@@ -416,8 +419,11 @@ export function makeBatchHandler(deps = {}) {
       }
     };
     let results, stall = null;
+    const leftMs = () => Math.max(1, endsAt - Date.now()); // less any wait for the lane
     const leave = () => { clearTimeout(stall); if (laned) { laned = false; leaveLane(); } };
     // Something of this batch ended: it keeps the lane for another stretch.
+    // With answers already had and no payment, the guard is told so (batchCutShortByUs).
+    const endedByUs = () => { if (!answered || settledBeforeRun(req)) oursRefused(req); else if (req && typeof req === "object") cutShort.add(req); };
     const stallMs = deps.laneStallMs ?? LANE_STALL_MS;
     let holdUntil = 0;
     const holdFor = (items) => { holdUntil = Date.now() + Math.max(stallMs, 2 * items * (paceOf.get(def.slug) || 0)); };
@@ -427,6 +433,7 @@ export function makeBatchHandler(deps = {}) {
       const gap = paceOf.get(def.slug);
       if (!gap || laned) return;
       const left = endsAt - Date.now(), fewer = settledBeforeRun(req) ? "Or send fewer inputs per batch, with a new payment." : "Send fewer inputs per batch.";
+      const orFewer = settledBeforeRun(req) ? fewer : "Or send fewer inputs per batch.";
       // One input at most has run for a batch still to be charged first.
       const refuse = () => { if (!answered || settleFirstWaiting(req)) oursRefused(req); if (!answered) markResendRanNothing(req); };
       // No wait helps this one: it is too large for the time it has.
@@ -436,7 +443,7 @@ export function makeBatchHandler(deps = {}) {
       holdFor(items);
       moved();
       if (!laned) refuse();
-      if (!laned) throw bad(`Other batches are using this tool's query rate right now, so this one was not completed.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. ${fewer}`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
+      if (!laned) throw bad(`Other batches are using this tool's query rate right now, so this one was not completed.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. ${orFewer}`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
     };
     try {
     if (settleFirstWaiting(req) && prepared.length > 1) {
@@ -445,13 +452,16 @@ export function makeBatchHandler(deps = {}) {
       // as one call of the tool would be served. What would fail every input
       // (a limit of ours, a source that is down) is met before any payment.
       const t0 = Date.now();
-      const first = await withBudgetCeiling(runMs, () => runOne(prepared[0], 0));
+      const first = await withBudgetCeiling(leftMs(), () => runOne(prepared[0], 0));
       // Nor charged when the rest, as slow as the first, would not end in time.
       const restMs = Math.ceil((prepared.length - 1) / BATCH_CONCURRENCY) * (Date.now() - t0);
       if (first.ok && endsAt - Date.now() < Math.max(SETTLE_ROOM_MS, restMs)) {
         // Our estimate, so it is not held against the buyer.
         oursRefused(req);
-        throw bad(`The first input took ${Math.max(1, Math.round((Date.now() - t0) / 1000))} second(s), and at that speed the other ${prepared.length - 1} would not end in the time this call has; a batch is answered whole or not at all.${notChargedHere()} Send fewer inputs per batch.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
+        const took = Math.max(0.1, Math.round((Date.now() - t0) / 100) / 10), why = endsAt - Date.now() < restMs
+          ? `The first input took ${took} s, and at that speed the other ${prepared.length - 1} would not end in the time this call has`
+          : `Too little of this call's time is left to settle its payment and run the other ${prepared.length - 1}`;
+        throw bad(`${why}; a batch is answered whole or not at all.${notChargedHere()} Send fewer inputs per batch.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       }
       const gap = currentRequestScope()?.queryPaceMs;
       if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(prepared.length - 1); }
@@ -470,7 +480,7 @@ export function makeBatchHandler(deps = {}) {
       } else results = [first, ...prepared.slice(1).map((_, i) => ({ ok: false, notStarted: true, index: i + 1 }))];
     } else {
       if (prepared.length > 1) await enterLane(prepared.length);
-      results = await withBudgetCeiling(runMs, () => mapLimit(prepared, BATCH_CONCURRENCY, (one, index) => runOne(one, index).finally(moved)));
+      results = await withBudgetCeiling(leftMs(), () => mapLimit(prepared, BATCH_CONCURRENCY, (one, index) => runOne(one, index).finally(moved)));
       const gap = currentRequestScope()?.queryPaceMs;
       if (gap > 0) paceOf.set(def.slug, gap);
     }
@@ -490,15 +500,15 @@ export function makeBatchHandler(deps = {}) {
       }
       const timedOut = failed.length > 0 && failed.every((r) => r.error?.outOfTime);
       // Out of time after waits on a limit of ours is ours; else its inputs were slow.
-      if (timedOut) (hitOurs && (!answered || settledBeforeRun(req)) ? oursRefused : inputsFailedIn)(req);
+      if (timedOut && hitOurs) endedByUs();
+      else if (timedOut) inputsFailedIn(req);
       if (timedOut) throw bad(`The batch ran out of time with ${notDone.length} of ${inputs.length} input(s) not answered; a batch is answered whole or not at all.${notChargedHere()} ${inputs.length > 1 ? settledBeforeRun(req) ? "Or send fewer inputs per batch, with a new payment." : "Send fewer inputs per batch." : `Call ${def.slug} directly.`}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       const worst = failed.map((r) => statusOf(r.error)).sort((a, b) => b - a)[0] || 503;
       const retryAfter = failed.map((r) => r.error?.retryAfter).filter(Number.isInteger).sort((a, b) => b - a)[0];
       const unmet = failed.find((r) => r.error?.hint === CONTRACT_UNMET_HINT);
       const why = unmet ? ` inputs[${unmet.index}]: ${String(unmet.error.message).slice(0, 200)}.` : "";
       const ours = failed.length > 0 && failed.every((r) => oursBusy(r.error));
-      // With answers already had and no payment, it counts as any failed run does.
-      if (ours && (!answered || settledBeforeRun(req))) oursRefused(req);
+      if (ours) endedByUs();
       throw bad(`${notDone.length} of ${inputs.length} input(s) could not be completed ${ours ? "because this server is busy" : "on the source's side"};${why} a batch is answered whole or not at all.${notChargedHere()} Retry later.`, worst === 429 ? 503 : worst >= 500 ? worst : 502, { attribution: ours ? "ours" : "upstream", ...(unmet ? { hint: CONTRACT_UNMET_HINT, missing: unmet.error.missing } : {}), ...(Number.isInteger(retryAfter) ? { retryAfter } : {}) });
     }
     answer.results = results.map((r) => ({ index: r.index, answer: r.value }));

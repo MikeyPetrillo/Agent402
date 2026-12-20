@@ -105,8 +105,9 @@ import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
-import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
+import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
+import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
 import { BATCH_LANE, admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
 import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload, routeOffersUpto } from "./payments.js";
@@ -1076,7 +1077,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, batchCutShortByUs, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -14182,6 +14183,8 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
  * Refuses nothing else: an armed run whose payment settles is served.
  * Called after every admission that can refuse the call uncharged.
  */
+// A batch's guard key, and whether its payment could be charged first.
+const batchBuyers = new WeakMap();
 async function settleFirstPlanFor(req, res, def) {
   if (FREE_MODE || !def || !SETTLE_FIRST_SLUGS.has(def.slug) || !ownTrue(req, "__a402Dispatched")) return null;
   if (settledFirstResendOf(req)) return null;
@@ -14199,6 +14202,8 @@ async function settleFirstPlanFor(req, res, def) {
   try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
+  const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
+  if (!due && guarded?.first && await batchChargeFirstDue(guarded.key)) due = { reason: "batch-cut-short" };
   if (!due && plan?.neverSettled) {
     // Decided again with the figures as they stand now, and reserved in the
     // same step, so runs admitted together each see the ones before them.
@@ -14643,7 +14648,10 @@ for (const tool of ALL_KIT) {
         // never consulted here: no buyer is refused a run for other buyers'
         // unsettled runs. The per-buyer bound below is the refusal.
         const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug) || !isExpensiveCompositeSlug(tool.slug);
+        if (tool.slug === BATCH_SLUG) batchBuyers.set(req, { key: guardKey, first: settleFirstEnabled() && (Object.hasOwn(req, "mppTempoSettleFirst") ? Boolean(req.mppTempoSettleFirst) : settleFirstPaymentKindOf(req) === "exact") });
         if (await compositeGuardBlocked(guardKey)) {
+          // A free rerun refused here ran nothing: it is not used up.
+          markResendRanNothing(req);
           const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle or is owed back, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
           e.statusCode = 429;
           // The block's own length: it lifts on its own by then.
@@ -14690,10 +14698,16 @@ for (const tool of ALL_KIT) {
             const st = res.statusCode;
             // One exception: a batch charged first that its own inputs then
             // failed (its charge is owed back) counts here as it does unpaid.
-            // A batch a limit of ours ended before it ran anything unpaid, and the
-            // first free rerun of one already charged (clients send it by
-            // themselves), count against nobody; what ran feeds the batch budget.
-            const uncountedBatch = batchRefusedByUs(req) || (tool.slug === BATCH_SLUG && settledFirstResendOf(req)?.nth === 0);
+            // A batch a limit of ours ended counts against nobody; one that had
+            // run inputs unpaid has its buyer's next batches charged first
+            // instead (src/batch-charge-first.js), where its payment can be. Nor
+            // does the first free rerun of a charged batch (clients send it by
+            // themselves), or a later one its own inputs did not fail. What ran
+            // feeds the batch budget.
+            const rerun = tool.slug === BATCH_SLUG ? settledFirstResendOf(req) : null;
+            const cutShort = batchCutShortByUs(req) && batchBuyers.get(req)?.first === true;
+            if (cutShort) noteBatchChargeFirst(guardKey);
+            const uncountedBatch = cutShort || batchRefusedByUs(req) || (rerun && (rerun.nth === 0 || !batchInputsFailed(req)));
             if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;

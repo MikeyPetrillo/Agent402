@@ -417,7 +417,10 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(slowE?.error === "batch_out_of_time" && slowPaid === 1 && slowOk.complete, `a batch is charged first only when the rest, as slow as the first input, would end in time (${slowE?.error}, ${slowPaid} charged)`);
     const slowReq = arm(paidBy(300), async () => { slowPaid++; });
     const slowSaid = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 7_000 })({ slug: "quick-tool", inputs: inputs(20) }, slowReq));
-    ok(/first input took 1 second/.test(slowSaid?.message) && /Send fewer inputs/.test(slowSaid.message) && kit.batchRefusedByUs(slowReq) && slowPaid === 1, `refused on our own estimate, it says so and is not held against the buyer (${slowSaid?.message?.slice(0, 60)})`);
+    ok(/first input took 1\.[2-9] s, and at that speed the other 19 /.test(slowSaid?.message) && /Send fewer inputs/.test(slowSaid.message) && kit.batchRefusedByUs(slowReq) && slowPaid === 1, `refused on our own estimate, it says so and is not held against the buyer (${slowSaid?.message?.slice(0, 60)})`);
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
+    const short = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 5_030 })({ slug: "quick-tool", inputs: inputs(2) }, arm(paidBy(300), async () => { slowPaid++; })));
+    ok(/^Too little of this call's time is left to settle/.test(short?.message) && slowPaid === 1, `and when only the time to settle is short, it says that (${short?.message?.slice(0, 50)})`);
     // A tool sent at a pace of ours: charged batches run one at a time, and one that cannot fit is refused uncharged.
     const { requestTimingMiddleware, currentRequestScope } = await import("../src/request-timing.js");
     const { EventEmitter } = await import("node:events");
@@ -467,6 +470,14 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     await new Promise((d) => setTimeout(d, 20));
     const past = await lanes({})(3, arm(paidBy(300), async () => {})), pastMs = Date.now() - t2;
     ok(past.complete && pastMs < 1_800 && (await hungRun).complete, `a batch whose input hangs gives its turn up, and is served after (${pastMs} ms)`);
+    // Inputs that keep ending, but slower than the pace, do not keep the turn past twice what the pace needs.
+    const starts = [];
+    const steady = (who) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 400 })({ slug: "steady-tool", inputs: inputs(18).map((x) => ({ ...x, who })) }, paidBy(300)));
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "steady-tool", handler: async (x) => { starts.push([x.who, Date.now()]); currentRequestScope().queryPaceMs = 5; await new Promise((d) => setTimeout(d, 150)); return {}; } }, big } });
+    await steady("warm");
+    const t3 = Date.now(), pairRun = await Promise.all([steady("a"), steady("b")]);
+    const bFrom = starts.find(([w]) => w === "b")[1] - t3;
+    ok(pairRun.every((x) => x.complete) && bFrom >= 350 && bFrom < 750, `a batch slower than the pace gives its turn up in time (${bFrom} ms of about 900)`);
     // A batch charged after its run waits its turn too: refused for it, it has run nothing; a busy input is tried again.
     let postSends = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { postSends++; currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });

@@ -316,7 +316,8 @@ export const BUYER_QUERY_INFLIGHT_DEFAULT = 8;
 export const BUYER_QUERY_INFLIGHT_MAX = intIn(process.env.ONCHAIN_SQL_INFLIGHT_MAX, BUYER_QUERY_INFLIGHT_DEFAULT, 1, 16);
 let buyerQueriesInflight = 0;
 export function _buyerQueriesInflightForTest() { return buyerQueriesInflight; }
-// Queries already paid for wait longer, so they hold all places but two.
+// Queries already paid for wait longer, so they hold at most all places but two
+// (one place where the cap is under three).
 const PAID_PLACES_MAX = Math.max(1, BUYER_QUERY_INFLIGHT_MAX - 2);
 let paidInflight = 0;
 const placeWaiters = []; // first come first served: { resolve, timer, paid }

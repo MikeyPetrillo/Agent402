@@ -332,7 +332,8 @@ export function exactRequiredOf(req) {
 // refusing the wallet). A further resend of that payment runs nothing and is
 // charged nothing: it is answered with the debt's refund status (the debt
 // stays owed and is repaid after on-chain proof), and a fresh payment makes
-// the call. src/idempotency.js keeps the count with the payment's credit.
+// the call. src/idempotency.js keeps the count with the payment's credit; a
+// resend refused before anything ran (resendRanNothing) is not counted.
 export const SETTLE_FIRST_MAX_RESENDS = 2;
 const timesWord = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 /**

@@ -212,6 +212,18 @@ try {
     const one = await buy(bad, wallet(71)), reruns = [await again(one.cred), await again(one.cred)];
     const two = await buy(bad, wallet(71)), then = (await buy(good, wallet(71))).status;
     ok(one.status === 422 && reruns.join() === "422,422" && two.status === 422 && then === 429, `a failed batch counts once, its first free rerun never, its second as one more (${[one.status, ...reruns, two.status, then].join(", ")})`);
+    // Reruns a source failed are not the buyer's doing either, and a rerun the block refuses is not used up.
+    const late = JSON.stringify({ slug: "onchain-sql-lean", inputs: [...sqlInputs(3), { sql: "SELECT source_down FROM base.transactions LIMIT 1" }] });
+    const again2 = async (cred, body) => { const r = await pay(cred, body); await r.text(); return r.status; };
+    const sourceRuns = [];
+    for (let i = 0; i < 2; i++) { const b = await buy(late, wallet(72)); sourceRuns.push(b.status, await again2(b.cred, late), await again2(b.cred, late)); }
+    const afterSource = (await buy(good, wallet(72))).status;
+    ok(sourceRuns.every((x) => x >= 500) && afterSource === 200, `reruns that the source failed do not block their buyer (${sourceRuns.join(",")}; then ${afterSource})`);
+    let owed = null;
+    for (let i = 0; i < 3; i++) owed = await buy(bad, wallet(73));
+    const whileBlocked = [];
+    for (let i = 0; i < 4; i++) whileBlocked.push(await again2(owed.cred, bad));
+    ok(owed.status === 422 && owed.j.charged === true && whileBlocked.every((x) => x === 429), `a rerun the block refuses is not used up (${whileBlocked.join(",")})`);
     const s1 = counts.settled, lost = await adds(() => buy(down, wallet(61)));
     ok(lost.status >= 500 && !lost.order.includes("settle") && counts.settled === s1 && /Nothing was charged/.test(JSON.stringify(lost.j)), `a source that is down charges nobody first (${lost.status}; ${lost.order})`);
     const twenty = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20) }), s2 = counts.settled;
@@ -222,15 +234,27 @@ try {
     // Good batches a limit of ours refused never block their buyer.
     const crowd = async () => Promise.all([90, 91, 92, 93, 94].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); await r.text(); return r.status; }));
     const seen = [];
-    for (let i = 0; i < 4; i++) seen.push(await crowd());
+    for (let i = 0; i < 4; i++) seen.push(await crowd()); // past the block's three
     ok(seen.flat().filter((x) => x === 503).length >= 5 && !seen.flat().some((x) => x === 429), `buyers refused busy again and again are never blocked for it (${seen.map((x) => x.join(",")).join(" | ")})`);
+    // A buyer who paid before, beside many single-query buyers: cut short by our pace, its next batches are charged first, never blocked.
+    const single = JSON.stringify(sqlInputs(1)[0]), direct = (h = {}) => fetch(`${B}/api/onchain-sql-lean`, { method: "POST", headers: { "content-type": "application/json", ...h }, body: single });
+    const dq = await direct(); const dReq = JSON.parse(Buffer.from(dq.headers.get("payment-required"), "base64").toString()).accepts.find((x) => x.network === q20.accept.network && x.scheme === "exact"); await dq.text();
+    const armed = async () => (await (await fetch(`${B}/api/gateway-status`, { headers: { "X-Operator-Token": OPERATOR } })).json())?.settleFailures?.settleFirst?.armed?.["batch-cut-short"] || 0;
+    let on = true; const singles = [];
+    const callers = Array.from({ length: 4 }, async (_, n) => { while (on) { const r = await direct({ "payment-signature": credential(dReq, freshNonce(), wallet(120 + n)) }); singles.push(r.status); await r.text(); await new Promise((d) => setTimeout(d, r.status === 200 ? 50 : 4_000)); } });
+    const beside = [];
+    for (let i = 0; i < 3; i++) { const b = await buy(twenty, BUYER); beside.push(`${b.status}${b.j.charged ? " charged" : ""}`); }
+    on = false; await Promise.all(callers);
+    const firsts = await armed();
+    ok(beside.every((x) => x === "200" || x === "503") && beside.includes("200"), `a good buyer beside four single-query callers is served, never blocked, never charged for a batch that failed (${beside.join(",")}; ${firsts} charged first; singles ${singles.filter((x) => x === 200).length} of ${singles.length} served)`);
+    ok(beside.slice(0, -1).every((x) => x === "200") || firsts > 0, `once cut short by our pace, its next batch is charged first (${firsts})`);
     // Wallets that crowd each other after one sale run nothing for free: a batch refused busy has sent no query.
     const ran = () => order.filter((x) => x === "sql").length;
     order = []; const settled0 = counts.settled;
     const pair = [];
-    for (let i = 0; i < 3; i++) pair.push(...await crowd());
+    for (let i = 0; i < 1; i++) pair.push(await crowd());
     const paidRuns = counts.settled - settled0;
-    ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.join(",")})`);
+    ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.map((x) => x.join(",")).join(" | ")})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

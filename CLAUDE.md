@@ -740,7 +740,7 @@ and no paid sale on the books. The budget mode is on while the rolling 24-hour u
 runs that ended unsettled, whatever the cause (the upstream's own figure or the cost table's rate for the run, else its
 quote), plus the price at risk of never-settled wallets' runs served first and still in flight, is
 at or over `GATEWAY_SETTLE_FIRST_BUDGET_USD` (5), or the meter cannot be read, or
-`GATEWAY_SETTLE_FIRST=always`; the batch tool has a figure of its own against the same amount (`BATCH_LANE`: an unpaid batch adds the tool's price for each input its source did not fail; and a batch settles once its first input has answered, before the rest run, so one input runs ahead of the settlement, and a later input's failure follows it); each is one figure across replicas and restarts (Redis tally
+`GATEWAY_SETTLE_FIRST=always`; the batch tool has a figure of its own against the same amount (`BATCH_LANE`: an unpaid batch adds the tool's price for each input its source did not fail; and a batch settles once its first input has answered, before the rest run, so one input runs ahead of the settlement, and a later input's failure follows it; a buyer whose unpaid batch a limit of ours cut short has its next ones charged so for 30 minutes, never refused, `src/batch-charge-first.js`); each is one figure across replicas and restarts (Redis tally
 `sfm-cost`, window `sfm-risk`), and no figure is ever public. Nobody is refused for the figure (a batch can still be refused as busy or too large for its time, uncharged) and the amount
 is the one signed. The settlement is made at the run's settle point (`settleBeforeUpstream`, awaited
 by `fetchOpenRouter` and each kit's upstream call), after the handler's own checks, so a buyer's
@@ -752,7 +752,7 @@ the failure body says `charged: true`, `retry: "same-payment"`, the `transaction
 body (a credit kept by `src/idempotency.js`) is run with no settlement: its debt is held void
 before the run (`voidOwedForServe`), kept void when served, owed again otherwise; a hold whose run
 never ended is reopened by the held-claim sweep. At most two resends per payment
-(`SETTLE_FIRST_MAX_RESENDS`), each one not served counted like an unsettled run; a third is
+(`SETTLE_FIRST_MAX_RESENDS`), each one not served counted like an unsettled run (one refused before anything ran is given back); a third is
 answered 402 `resend_limit_reached` with the refund status: nothing runs and nothing more is charged
 (`charged: true`, `refundOwed: true`: the one charge is owed back). A row of the class still owed is repaid by the
 human-run `refund.yml`, like every other owed row; nothing repays it on a schedule. An `upto` or Circle Gateway batched payment the
