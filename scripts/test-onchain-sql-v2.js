@@ -298,5 +298,51 @@ fresh(); data = () => J(500, { errorMessage: "internal" });
 const e1 = await lean1({ sql: "SELECT block_number FROM base.blocks" }).catch((x) => x);
 ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message) && /send it to onchain-sql,/.test(e1.message), "control: onchain-sql-lean's refusal is worded as before");
 
+// A batch due to be charged after its first input times that input whole: its
+// query and the type read behind it, and not what it waited for our pace.
+{
+  const batch = await import("../src/tools/batch-kit.js");
+  const { armSettleFirst, markSettledFirst } = await import("../src/settle-first.js");
+  const { requestTimingMiddleware } = await import("../src/request-timing.js");
+  const { EventEmitter } = await import("node:events");
+  const run = (slug, ceilingMs) => {
+    batch.configureBatch({ catalog: { one: def(slug) } });
+    let charged = 0;
+    const headers = { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "eip155:8453", maxTimeoutSeconds: 300 }, payload: { authorization: { validAfter: "0", validBefore: String(Math.floor(Date.now() / 1000) + 300) } } })).toString("base64") };
+    const req = { headers, get(n) { return headers[String(n).toLowerCase()]; }, header(n) { return this.get(n); } };
+    armSettleFirst(req, { run: async () => { charged++; markSettledFirst(req, { result: {}, at: Date.now() }); } });
+    const inputs = Array.from({ length: 20 }, (_, k) => ({ sql: `SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > ${k} LIMIT 1` }));
+    return new Promise((done) => requestTimingMiddleware(() => "k")({ headers: {} }, new EventEmitter(), () => {
+      batch.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug, inputs }, req).then((x) => done({ x, charged }), (e) => done({ e, charged }));
+    }));
+  };
+  globalThis.fetch = stubFetch; fresh(); kit._resetSqlPacerForTest(5, 1);
+  data = async () => { await new Promise((r) => setTimeout(r, 900)); return J(200, DATA); };
+  const slow = await run("onchain-sql-lean-v2", 7_000);
+  ok(slow.charged === 0 && slow.e?.statusCode === 422 && /^The first input took (0\.9|1(\.\d)?) s/.test(slow.e.message), `a slow query with a quick type read behind it is not taken for a quick input (${slow.e?.statusCode}, charged ${slow.charged}: ${String(slow.e?.message).slice(0, 40)})`);
+  // Its slot comes 1.5 s on.
+  fresh(); kit._resetSqlPacerForTest(1_500, 1); await kit.takeQuerySlot(1_000);
+  const slot = await run("onchain-sql-lean", 6_000);
+  ok(slot.charged === 0 && slot.e?.statusCode === 503 && /^This server was busy/.test(slot.e.message), `what it waited for its slot is ours (${slot.e?.statusCode}: ${String(slot.e?.message).slice(0, 40)})`);
+  // Every place is taken for 1.5 s: before the query, then before its type read.
+  const takeAll = async () => { const held = []; for (let p; (p = await kit.takeBuyerPlace(0));) held.push(p); return held; };
+  const giveBack = (held) => setTimeout(() => held.forEach((p) => kit.releaseBuyerPlace(p)), 1_500);
+  for (const slug of ["onchain-sql-lean", "onchain-sql-lean-v2"]) {
+    fresh(); kit._resetSqlPacerForTest(5, 1);
+    let held = [];
+    if (slug === "onchain-sql-lean") giveBack(held = await takeAll());
+    else data = async () => {
+      if (!held.length) {
+        held = await takeAll();
+        kit.takeBuyerPlace(1_000).then((p) => p && held.push(p)); // the query's own place, when it is done
+        giveBack(held);
+      }
+      return J(200, DATA);
+    };
+    const placed = await run(slug, 6_000);
+    ok(held.length > 0 && placed.charged === 0 && placed.e?.statusCode === 503 && /^This server was busy/.test(placed.e.message), `and so is what ${slug} waited for a place (${placed.e?.statusCode}: ${String(placed.e?.message).slice(0, 40)})`);
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

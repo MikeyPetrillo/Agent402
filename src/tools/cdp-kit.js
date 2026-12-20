@@ -435,6 +435,13 @@ export async function takeSqlSendSlot(maxWaitMs = sqlSlotWaitMs(sqlSendGap), now
   if (at > now) await pacerClock.sleep(at - now);
   return true;
 }
+// What a request waited for this server's own pace (a place, a slot), summed on
+// its scope: a batch that asks how slow an input is leaves it out.
+async function ourWait(waiting) {
+  const t0 = Date.now();
+  try { return await waiting; }
+  finally { const scope = currentRequestScope(); if (scope) scope.queryWaitMs = (scope.queryWaitMs || 0) + (Date.now() - t0); }
+}
 // A query already paid for may take a slot further off than the usual reach,
 // so few of them hold one at a time: the others wait here, and a caller who
 // has not paid yet still finds a slot within reach.
@@ -830,13 +837,11 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     }
     // The gap this run's queries are sent at, for a batch that asks how long its rest takes.
     if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.queryPaceMs = sqlSendGap; }
-    if (path === SQL_QUERY_PATH && !(await (own ? takeSqlSendSlot(sqlSendGap) : takeQuerySlot()))) {
+    if (path === SQL_QUERY_PATH && !(await (own ? takeSqlSendSlot(sqlSendGap) : ourWait(takeQuerySlot())))) {
       if (own && queries.sent === 0) throw Object.assign(bad("Queries are waiting for the query service, so this server's own read is tried again later.", 429), { retryAfter: 5 });
       if (buyerQuery && queries && queries.sent === 0) throw sqlBusyRefusal("The query service is taking this server's queries as fast as its rate limit allows; retry in a few seconds.");
       throw lastErr ?? bad(`Coinbase Developer Platform is busy right now - retry shortly.${notChargedHere()}`, 503);
     }
-    // When it was sent: what it waited before that is this server's time, not the query's.
-    if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.querySentAt = Date.now(); }
     // A buyer who left while its first query waited for its slot: nothing
     // could be delivered, so the query is not sent and the call ends 499,
     // which cancels settlement (as for a buyer gone before the call started).
@@ -1649,7 +1654,7 @@ function sqlLeanRun(names = LEAN_V1) {
     body.sql = capped.capped ? capped.limitTo(SQL_LEAN_MAX_ROWS + 1) : capped.sql;
     const queries = call.queries;
     queries.max = 1;
-    const place = call.own ? null : await takeBuyerPlace(slotWaitMs());
+    const place = call.own ? null : await ourWait(takeBuyerPlace(slotWaitMs()));
     if (!call.own && !place) {
       throw sqlBusyRefusal(`The query service is answering ${BUYER_QUERY_INFLIGHT_MAX} queries from this server already; retry in a few seconds.`);
     }
@@ -1844,7 +1849,7 @@ async function sqlColumnTypes(sql, rows, call, { send }) {
   const budget = currentBudget();
   const ms = Math.floor(Math.min(SQL_TYPE_READ_MS, budget ? budget.remaining() - OPTIONAL_READ_FLOOR_MS : SQL_TYPE_READ_MS));
   if (!(ms >= 1000)) { call.typeRead = "late"; return null; }
-  const place = await takeBuyerPlace(Math.min(ms, slotWaitMs()));
+  const place = await ourWait(takeBuyerPlace(Math.min(ms, slotWaitMs())));
   if (!place) { call.typeRead = "late"; return null; }
   let res;
   try {

@@ -76,7 +76,7 @@
 // (isSpendGuardedSlug): a buyer whose batches keep ending unsettled after
 // running is refused before the next one runs. A batch of several inputs also
 // starts only on a payment with BATCH_PAYMENT_LIFE_SECONDS of life, and
-// every batch ends by the moment its payment can last settle.
+// every batch charged after its run ends by the moment its payment can last settle.
 // What a batch that ends unpaid ran is added to the batch budget, a book of its
 // own (src/settle-first-meter.js BATCH_LANE), at the tool's price for each
 // input that answered, was refused or ran out the batch's time, not one the
@@ -387,7 +387,8 @@ export function makeBatchHandler(deps = {}) {
     // Any failure stops the batch: no further input is started after it.
     let refusing = false, hitOurs = false, answered = 0, laned = false;
     const beganAt = Date.now();
-    let triedAt = beganAt; // the latest try of an input
+    const ourWaits = () => currentRequestScope()?.queryWaitMs || 0; // src/tools/cdp-kit.js
+    let triedAt = beganAt, waitedBefore = 0; // the latest try of an input, and our waits before it
     const runOne = async (one, index, tries = 0) => {
       if (refusing) return { ok: false, notStarted: true, index };
       if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
@@ -396,7 +397,7 @@ export function makeBatchHandler(deps = {}) {
       // What this input adds to the batch budget if the batch ends unpaid.
       const metered = () => noteRunUpstreamUsd(unitMicro / 1e6);
       try {
-        triedAt = Date.now();
+        triedAt = Date.now(); waitedBefore = ourWaits();
         const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
         metered();
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
@@ -461,14 +462,14 @@ export function makeBatchHandler(deps = {}) {
       // (a limit of ours, a source that is down) is met before any payment.
       const first = await withBudgetCeiling(leftMs(), () => runOne(prepared[0], 0));
       // Nor charged when the rest, as slow as the first, would not end in time.
-      // Its own time: from its last try's send, not our waits before that.
-      const ranAt = Math.max(triedAt, currentRequestScope()?.querySentAt || 0), tookMs = Math.max(0, Date.now() - ranAt);
+      // Its own time: its last try, less what that try waited for our pace.
+      const tookMs = Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore)), oursMs = Date.now() - beganAt - tookMs;
       const restMs = Math.ceil((prepared.length - 1) / BATCH_CONCURRENCY) * tookMs, needMs = Math.max(SETTLE_ROOM_MS, restMs);
       if (first.ok && endsAt - Date.now() < needMs) {
         // Our estimate, so it is not held against the buyer.
         oursRefused(req);
         // With our own waits back it would have fitted: we were busy.
-        if (endsAt - Date.now() + (ranAt - beganAt) >= needMs) throw bad(`This server was busy for part of the time this call has, and the other ${prepared.length - 1} input(s) would not end in what is left; a batch is answered whole or not at all.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. Or send fewer inputs per batch.`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
+        if (endsAt - Date.now() + oursMs >= needMs) throw bad(`This server was busy for part of the time this call has, and too little is left to settle its payment and run the other ${prepared.length - 1} input(s); a batch is answered whole or not at all.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. Or send fewer inputs per batch.`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
         const took = Math.max(0.1, Math.round(tookMs / 100) / 10), why = endsAt - Date.now() < restMs
           ? `The first input took ${took} s, and at that speed the other ${prepared.length - 1} would not end in the time this call has`
           : `Too little of this call's time is left to settle its payment and run the other ${prepared.length - 1}`;
