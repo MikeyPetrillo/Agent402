@@ -1,6 +1,7 @@
 // Served pages for prepaid card credits: /credits (buy a pack, how to use the
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
+import { STYLE_OPEN } from "./style-hash.js";
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
 import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
@@ -243,7 +244,7 @@ export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConne
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
   <header class="page-head"><h1>Your credits</h1></header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
-  <noscript><style>#app{display:none}#app~.note{visibility:visible!important}</style><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
+  <noscript>${STYLE_OPEN}#app{display:none}#app~.note{visibility:visible!important}</style><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
   ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
   ${startTemplate(start, { connector, primary: false })}
