@@ -482,7 +482,7 @@ export function makeBatchHandler(deps = {}) {
       results = new Array(prepared.length);
       const running = new Set(), pacedBy = () => currentRequestScope()?.queryPaceMs || 0;
       const sentAtStart = ourSends();
-      let next = 0, due = false, sends = 1, charging = null, stopped = null, noLane = false;
+      let next = 0, due = false, sends = 1, charging = null, stopped = null, noLane = false, waitingOut = false, startedWaiting = 0, waitingSince = 0;
       const took = []; // how long each answered input ran
       const outSince = new Map(); // input still out -> when it started
       // One answer says little of a long batch: three are heard before it is
@@ -490,13 +490,8 @@ export function makeBatchHandler(deps = {}) {
       const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
-      // One slow input does not stand for them; two of the latest, or two
-      // still out, do.
       const second = (times) => [...times].sort((a, b) => b - a)[1] ?? 0;
-      const typical = () => {
-        const now = Date.now(), seen = took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length;
-        return Math.max(seen, second(took.slice(-3)), second([...outSince.values()].map((from) => now - from)));
-      };
+      const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
       // Before an early charge: never less than an input still out has already taken.
       const cautious = () => { const now = Date.now(); return Math.max(typical(), maxOf([0, ...[...outSince.values()].map((from) => now - from)])); };
       // What the inputs still out need to end: a charge waits for them, and no other input starts meanwhile.
@@ -520,9 +515,10 @@ export function makeBatchHandler(deps = {}) {
         return p;
       };
       // How long the batch takes from here: the inputs not started go, one by
-      // one, to whichever is free first.
+      // one, to whichever is free first. One slow input does not stand for
+      // them; two of the latest, or two still out, do.
       const endsInMs = () => {
-        const now = Date.now(), each = typical(), busy = [...outSince.values()].map((from) => Math.max(0, each - (now - from)));
+        const now = Date.now(), each = Math.max(typical(), second(took.slice(-3)), second([...outSince.values()].map((from) => now - from))), busy = [...outSince.values()].map((from) => Math.max(0, each - (now - from)));
         while (busy.length < BATCH_CONCURRENCY) busy.push(0);
         for (let i = next, total = Math.min(prepared.length, batchMaxItems()); i < total; i++) { busy.sort((a, b) => a - b); busy[0] += each; }
         return maxOf(busy);
@@ -543,8 +539,12 @@ export function makeBatchHandler(deps = {}) {
       let sayDue = null;
       const dueNow = new Promise((done) => { sayDue = done; });
       const charge = async () => {
-        // An input still out could fail: it is heard first, while the payment can wait.
+        // An input still out could fail: it is heard first, while the payment
+        // can wait. One out for over a second, and twice the typical input,
+        // does not leave the free lanes idle: they run one more round, no more.
+        waitingOut = running.size > 0; startedWaiting = 0; waitingSince = Date.now();
         await Promise.race([Promise.all(running), dueNow]);
+        waitingOut = false;
         if (refusing || answered >= prepared.length) return;
         if (!due && (next >= prepared.length || !fits())) return;
         if (due && !onCourse()) {
@@ -608,6 +608,14 @@ export function makeBatchHandler(deps = {}) {
         while (next < total && !refusing && !stopped) {
           if (settleFirstWaiting(req) && answered && neverFits()) break;
           if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && (took.length >= enough || (pacedBy() > 0 && !laned)) && fits()))) tryCharge();
+          if (charging && waitingOut && startedWaiting < BATCH_CONCURRENCY) {
+            const after = () => Math.max(deps.joinAfterMs ?? JOIN_AFTER_MS, 2 * typical()), nap = Math.max(1, waitingSince + after() - Date.now());
+            let napping = null;
+            await Promise.race([charging, new Promise((done) => { napping = setTimeout(done, nap); })]);
+            clearTimeout(napping);
+            if (charging && waitingOut && startedWaiting < BATCH_CONCURRENCY && next < total && Date.now() - waitingSince >= after()) { startedWaiting++; await start(); }
+            continue;
+          }
           if (charging) { await charging; continue; }
           await start();
         }

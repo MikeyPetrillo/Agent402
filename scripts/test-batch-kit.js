@@ -464,6 +464,9 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     // Several do: the payment is not taken for a batch that cannot end in its time.
     const turnsSlow = await expiring(12, (k) => (k <= 3 ? 30 : 3_000), 7_500, 9_000);
     ok(turnsSlow.settledAt === null && turnsSlow.x.complete !== true, `quick inputs, then slow ones that cannot end in time: not charged (charged after ${turnsSlow.settledAt}, ${turnsSlow.x.complete ? "served" : turnsSlow.x.message})`);
+    // Nor do the free lanes sit idle while a slow input after quick ones is waited out.
+    const idleFrom = Date.now(), laneIdle = await expiring(20, (k) => (k <= 4 ? 20 : k === 5 ? 3_000 : 1_000), 60_000, 8_000), idleTook = Date.now() - idleFrom;
+    ok(laneIdle.x.complete === true && idleTook < 7_600, `quick inputs, then one slow among the rest: the free lanes keep running while it is waited out (${laneIdle.x.complete ? "served" : laneIdle.x.message} in ${idleTook} ms, charged after ${laneIdle.settledAt})`);
     const stillOut = await expiring(20, (k) => (k === 1 ? 30 : 4_000), 7_000, 14_000);
     ok(stillOut.settledAt === null && stillOut.x.complete !== true, `one quick input, then slow ones still out that cannot end in time: not charged (charged after ${stillOut.settledAt}, ${stillOut.x.complete ? "served" : stillOut.x.message})`);
     // One slow input among quick ones does not stand for those not started yet.
