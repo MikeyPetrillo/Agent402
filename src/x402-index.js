@@ -1634,7 +1634,7 @@ async function joinSubmissionWaitlist(origin, { replaces = null, registrant = nu
   const partyCheck = () => {
     if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
     if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
-    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`an origin on ${party} registered from this network already holds a place in the waiting line; one origin per domain from one network waits at a time. Register this one again after that one has been read.`, { domainWaiting: true });
+    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`another origin on ${party} already holds a place in the waiting line; one origin per domain waits at a time. Register this one again after that one has been read.`, { domainWaiting: true });
     const held = submissionWaitlist.heldByNet(net);
     if (held >= SUBMISSION_WAITLIST_PER_NETWORK) return notJoined(`registrations from this network already hold ${held} places in the waiting line, the most one network may hold. Register again after one of them has been read.`, { networkWaiting: true });
     return null;
@@ -1679,7 +1679,7 @@ async function submissionDoor(origin, { replaces = null, registrant = null } = {
   // ahead is admitted into the others on the next pass).
   if (free > submissionWaitlist.size) return null;
   // A quick tunnel is not queued: its hostname is gone long before its turn.
-  if (isEphemeralTunnelOrigin(origin)) return { reply: { listed: false, origin, error: `${free > 0 ? "the free submission slots go to the origins already waiting in line" : "submission list is full"} - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot usually frees up (a slot usually frees up ${days(RELEASE_AFTER_MS)} days after its origin's last successful probe)` } };
+  if (isEphemeralTunnelOrigin(origin)) return { reply: { listed: false, origin, error: `${free > 0 ? "the free submission slots go to the origins already waiting in line" : "submission list is full"} - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot frees up (a slot usually frees up ${days(RELEASE_AFTER_MS)} days after its origin's last successful probe)` } };
   return { reply: await joinSubmissionWaitlist(origin, { replaces, registrant }) };
 }
 /** After an admitted origin's read: listed, back in line (a read stopped on

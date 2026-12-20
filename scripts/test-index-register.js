@@ -293,7 +293,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   // One place per registrable domain.
   const sub1 = await registerOrigin("https://a.acme-dom.example", { crawl: live });
   const sub2 = await registerOrigin("https://b.acme-dom.example", { crawl: live });
-  ok(sub1.queued === true && sub2.queued === false && sub2.domainWaiting === true && /acme-dom\.example registered from this network already holds a place/.test(sub2.error), `domain: a second origin on one domain does not get a place (${sub2.error?.slice(0, 120)})`);
+  ok(sub1.queued === true && sub2.queued === false && sub2.domainWaiting === true && /another origin on acme-dom\.example already holds a place/.test(sub2.error), `domain: a second origin on one domain does not get a place (${sub2.error?.slice(0, 120)})`);
   // Shared hosting: each tenant is its own party.
   const t1 = await registerOrigin("https://one-tenant.vercel.app", { crawl: live });
   const t2 = await registerOrigin("https://two-tenant.vercel.app", { crawl: live });
