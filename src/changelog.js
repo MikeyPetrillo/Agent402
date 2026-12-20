@@ -104,6 +104,21 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-20",
+    title: "SQL check",
+    items: [
+      "Tools: `sql-guard` no longer passes a write whose range runs from midnight to the last minute of a day, since a column that keeps only a time reads that as every row: it answers a warning that says how to write the range.",
+    ],
+  },
+  {
+    date: "2026-12-20",
+    title: "Batch payments",
+    shownWhen: batchJobsEnabled,
+    items: [
+      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch from a wallet that has not paid the server before is charged before its inputs run while unpaid runs have reached the server's budget for them. If that batch then fails, the same payment sent again runs it free, or the charge is owed back.",
+    ],
+  },
+  {
     date: "2026-12-19",
     title: "Batch calls",
     shownWhen: batchJobsEnabled,

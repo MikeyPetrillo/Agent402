@@ -7,6 +7,16 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.9 - 2026-12-20
+
+### 2026-12-20 (SQL check)
+Tools:
+- `sql-guard` no longer passes a write whose range runs from midnight to the last minute of a day, since a column that keeps only a time reads that as every row: it answers a warning that says how to write the range.
+
+### 2026-12-20 (Batch payments)
+Payments:
+- On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch from a wallet that has not paid the server before is charged before its inputs run while unpaid runs have reached the server's budget for them. If that batch then fails, the same payment sent again runs it free, or the charge is owed back.
+
 ## v2.29.8 - 2026-12-19
 
 ### 2026-12-19 (Batch calls)

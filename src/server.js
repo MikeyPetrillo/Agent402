@@ -14687,6 +14687,10 @@ for (const tool of ALL_KIT) {
             else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
             else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            // A batch that failed after its inputs ran, at any status but a
+            // refused settlement (the settle breaker's own listener meters
+            // that one, and a resend), is added to the settle-first budget meter.
+            if (tool.slug === BATCH_SLUG && st >= 400 && st !== 402 && spentBeforeAnswer(req) && !settledFirstResendOf(req)) noteUnpaidRun(req);
           } catch { /* never break a response */ }
         });
       }

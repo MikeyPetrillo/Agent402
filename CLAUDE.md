@@ -728,7 +728,7 @@ in-process reader, these included, still reads the handler's 502 or 504 from `re
 **One exception, settle first** (`src/settle-first.js`; `GATEWAY_SETTLE_FIRST=off` removes it).
 Normal operation is unchanged: every buyer is served first and charged only on success. On the
 routes in `SETTLE_FIRST_SLUGS` (server.js: the `/v1` model and image routes, dub, web search and
-answer, image generation, speech, transcription and judgment, and the report products), an x402 `exact` payment is settled
+answer, image generation, speech, transcription and judgment, the report products, and the batch tool), an x402 `exact` payment is settled
 BEFORE the handler's upstream work when `gatewaySettleFirstPlan` names its buyer: per wallet,
 always, a wallet (per network) or one authorization holding `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX`
 (2) /v1 runs that did not settle, with no settled call since, caused by the buyer (insufficient funds,
@@ -740,7 +740,7 @@ and no paid sale on the books. The budget mode is on while the rolling 24-hour u
 runs that ended unsettled, whatever the cause (the upstream's own figure or the cost table's rate for the run, else its
 quote), plus the price at risk of never-settled wallets' runs served first and still in flight, is
 at or over `GATEWAY_SETTLE_FIRST_BUDGET_USD` (5), or the meter cannot be read, or
-`GATEWAY_SETTLE_FIRST=always`; it is one figure across replicas and restarts (Redis tally
+`GATEWAY_SETTLE_FIRST=always`; a batch that ends unpaid at any status adds the tool's price for each input that ran; it is one figure across replicas and restarts (Redis tally
 `sfm-cost`, window `sfm-risk`), and no figure is ever public. Nobody is refused by it and the amount
 is the one signed. The settlement is made at the run's settle point (`settleBeforeUpstream`, awaited
 by `fetchOpenRouter` and each kit's upstream call), after the handler's own checks, so a buyer's

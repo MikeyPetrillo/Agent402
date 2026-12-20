@@ -220,9 +220,9 @@ if (!process.argv[2]) {
 // charged for a failure, so the newest release never calls one of its failures
 // uncharged unless the item carries the settle-first sentence.
 {
-  const { SETTLE_FIRST_CATALOG_TOOLS, SETTLE_FIRST_REPORT_TOOLS, SETTLE_FIRST_SHARED_TOOLS } = await import("../src/settle-first-tools.js");
+  const { SETTLE_FIRST_BATCH_TOOLS, SETTLE_FIRST_CATALOG_TOOLS, SETTLE_FIRST_REPORT_TOOLS, SETTLE_FIRST_SHARED_TOOLS } = await import("../src/settle-first-tools.js");
   const { SETTLE_FIRST_MARK: mark } = await import("../src/settle-first-copy.js");
-  const slugs = new Set([...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_SHARED_TOOLS].map((t) => t.slug));
+  const slugs = new Set([...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_SHARED_TOOLS, ...SETTLE_FIRST_BATCH_TOOLS].map((t) => t.slug));
   const { CHANGELOG_ENTRIES: entries } = await import("../src/changelog.js");
   const newest = entries.filter((e) => e.date === entries[0].date).flatMap((e) => e.items);
   const callsUncharged = (t) => /\buncharged\b|\bnot charged\b/.test(t) && !t.includes(mark) && [...t.matchAll(/`([a-z0-9-]+)`/g)].some((m) => slugs.has(m[1]));

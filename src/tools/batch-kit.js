@@ -74,6 +74,10 @@
 // running is refused before the next one runs. A batch of several inputs also
 // starts only on a payment with BATCH_PAYMENT_LIFE_SECONDS of life, and
 // every batch ends by the moment its payment can last settle.
+// What a batch that ends unpaid ran is added to the settle-first budget meter
+// (src/settle-first-meter.js), at the tool's price for each input that ran;
+// while that budget is spent a wallet that never settled is charged before its
+// batch runs, and nobody is refused for it.
 //
 // WHAT IS HELD. Each answer's bytes are counted as it arrives and an answer
 // past the bound is dropped there, so a batch holds at most the bound plus
@@ -95,7 +99,8 @@ import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
 import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
-import { paymentExpiryBinds } from "../settle-first.js";
+import { paymentExpiryBinds, settleBeforeUpstream } from "../settle-first.js";
+import { noteRunUpstreamUsd } from "../settle-first-meter.js";
 import { paymentHeaderOf } from "../payer.js";
 import { decodePaymentHeader } from "../payment-header.js";
 import { stellarPaymentExpiresAt } from "../stellar-validity.js";
@@ -298,7 +303,11 @@ export function makeBatchHandler(deps = {}) {
     if (!enabled()) throw batchNotOffered();
     const { def, inputs, prepared, unitMicro, totalMicro, listMicro, discountBps } = readBatch(input, deps.refusalOf ? { refusalOf: deps.refusalOf } : {});
     const contract = (deps.contractEnabled || paidAnswerContractEnabled)() ? paidAnswerContractOf(def) : null;
-    const budgetMs = await runBudgetMs(req, inputs.length, deps);
+    let budgetMs = await runBudgetMs(req, inputs.length, deps);
+    // The settle point (src/settle-first.js): every check of ours is behind it,
+    // no input has run. A run not armed passes it at once.
+    const settling = settleBeforeUpstream(req);
+    if (settling) { await settling; budgetMs = await runBudgetMs(req, inputs.length, deps); }
     const runMs = Math.max(1, Math.floor(Math.min(deps.ceilingMs || BATCH_CEILING_MS, budgetMs ?? Infinity)));
     const endsAt = Date.now() + runMs;
     const answer = {
@@ -317,6 +326,7 @@ export function makeBatchHandler(deps = {}) {
       if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
       // From here this batch has done work a refusal leaves unpaid.
       markSpentBeforeAnswer(req);
+      noteRunUpstreamUsd(unitMicro / 1e6); // what this input adds to the budget meter if the batch ends unpaid
       try {
         const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }

@@ -1420,7 +1420,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     const sft = await import("../src/settle-first-tools.js");
     const { buildSkillTools } = await import("../src/tools/skill-runner.js");
     const armed = sft.settleFirstSlugs(sft.SETTLE_FIRST_GATEWAY_TOOLS);
-    const listed = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS];
+    const listed = [...sft.SETTLE_FIRST_GATEWAY_TOOLS, ...sft.SETTLE_FIRST_SHARED_TOOLS, ...sft.SETTLE_FIRST_CATALOG_TOOLS, ...sft.SETTLE_FIRST_REPORT_TOOLS, ...sft.SETTLE_FIRST_BATCH_TOOLS];
     const built = buildSkillTools({ getCatalog: () => ({}) });
     const packs = built.filter((p) => armed.has(p.slug));
     const read = [...listed, ...packs];
