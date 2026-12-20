@@ -61,7 +61,7 @@ import { TICKER_PACK_MODELS } from "../src/tools/ticker-pack-kit.js";
 import { TOKEN_BRIEF_MODELS } from "../src/tools/token-brief-kit.js";
 import { TOKEN_RISK_MODELS } from "../src/tools/token-risk-kit.js";
 import { requireUpstreamCosts } from "./lib/require-upstream-costs.js";
-import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, STALE_HIGH_WINDOW_DAYS, gradeOverWindow, describeHeld, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
+import { noteOwnedPrice, staleHighRows, describeStaleHigh, STALE_HIGH_TOLERANCE, STALE_HIGH_WINDOW_DAYS, gradeOverWindow, timeWindowPrices, describeHeld, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
 import { modelCostRows } from "../src/tools/llm-gateway-kit.js";
 import { PRIORITY_ENDPOINT_TAG, parseDirectPricing, listedNotCheaperAnywhere } from "../src/gateway-direct-pricebook.js";
 import { directUpstreamConfig } from "../src/gateway-direct-upstream.js";
@@ -368,7 +368,12 @@ async function endpointPrices(id) {
     if (!r.ok) return null;
     const eps = (await r.json())?.data?.endpoints;
     if (!Array.isArray(eps)) return null;
-    return eps.map((e) => ({ tag: String(e?.tag || ""), p: Number(e?.pricing?.prompt) * 1e6, c: Number(e?.pricing?.completion) * 1e6, o: overridesOf(e?.pricing), ctx: Number(e?.context_length), tools: (e?.supported_parameters || []).includes("tools") })).filter((e) => Number.isFinite(e.p) && Number.isFinite(e.c));
+    // An endpoint priced by the hour is one entry per price (`hours` marks the
+    // ones for other hours), so the verdict is the same at every hour.
+    return eps.flatMap((e) => [
+      { tag: String(e?.tag || ""), p: Number(e?.pricing?.prompt) * 1e6, c: Number(e?.pricing?.completion) * 1e6, o: overridesOf(e?.pricing), ctx: Number(e?.context_length), tools: (e?.supported_parameters || []).includes("tools") },
+      ...timeWindowPrices(e?.pricing).map((w) => ({ tag: String(e?.tag || ""), p: w.prompt, c: w.completion, o: [], ctx: Number(e?.context_length), hours: true })),
+    ]).filter((e) => Number.isFinite(e.p) && Number.isFinite(e.c));
   } catch { return null; }
 }
 const admitted = models.filter((m) => {
@@ -452,7 +457,7 @@ const admittedTokensFor = (tier, row, m, eps) => {
         // endpoint above it is left out upstream and bills nothing: the row is
         // graded for service there (meteredRowFit), against every non-priority
         // endpoint the model lists (the tier-wide bound is never sent on it).
-        const listed = (eps || []).filter((e) => !PRIORITY_TAG.test(e.tag));
+        const listed = (eps || []).filter((e) => !e.hours && !PRIORITY_TAG.test(e.tag));
         const v = meteredRowFit(table, (listed.length ? listed : prices).map((e) => ({ prompt: e.p, completion: e.c, tools: e.tools === true })));
         meteredGraded++;
         if (v.fit < v.routable) meteredLeftOut++;

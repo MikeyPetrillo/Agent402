@@ -138,6 +138,22 @@ export function describeStaleHigh(f) {
 // base rate, under what the upstream bills. Both functions below take prices
 // per 1M tokens and return names and token counts only.
 
+// ---- time-of-day prices ----------------------------------------------------
+// Some endpoints bill by the hour of the day (pricing.overrides entries with
+// utc_start/utc_end/utc_days and no prompt size), and the listed price is the
+// one of the hour it is read in. Graded on that alone, a row under the dear
+// hours failed in the morning and passed in the afternoon, every day (#2080).
+
+/** One endpoint's prices for its other hours, per 1M tokens: [{ prompt, completion }].
+ *  A unit a window does not name keeps the listed price. */
+export function timeWindowPrices(pricing) {
+  const list = Array.isArray(pricing?.overrides) ? pricing.overrides : [];
+  const unit = (o, k) => Number(o[k] ?? pricing[k]) * 1e6;
+  return list.filter((o) => o && typeof o === "object" && !(Number(o.min_prompt_tokens) > 0) && (o.utc_start !== undefined || o.utc_end !== undefined || o.utc_days !== undefined))
+    .map((o) => ({ prompt: unit(o, "prompt"), completion: unit(o, "completion") }))
+    .filter((o) => finiteNonNeg(o.prompt) && finiteNonNeg(o.completion));
+}
+
 /** One endpoint's long-context overrides, per 1M tokens: [{ minPromptTokens, prompt, completion }].
  *  A unit an override does not name is NaN (not overridden). */
 export function overridesOf(pricing) {

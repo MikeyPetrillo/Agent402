@@ -1284,7 +1284,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   rail whose readings replace only that network's rows (`scripts/test-settle-fallback.js`,
   `scripts/test-tool-failure-monitor.js`). An EVM row (and the price-floor row) reads low past
   its threshold and ok again only once back past it by `FACILITATOR_GAS_CLEAR_MARGIN` (default
-  0.2 of it), since the gas price moves the runway (`runwayStatus`). On Solana it reads each listed facilitator's fee
+  0.2 of it), since the gas price moves the runway (`runwayStatus`); a signer that
+  read ok reads low only after 30 minutes under it (`LOW_HOLD_MS`), or at once under half of it. On Solana it reads each listed facilitator's fee
   payers' SOL balance and counts the runway in settlements: the balance less a plain account's
   rent-exempt reserve, divided by `FACILITATOR_SVM_LAMPORTS_PER_SETTLEMENT` (default 20000:
   two 5,000-lamport signatures and a 10,000-lamport priority allowance). A row reads low under
