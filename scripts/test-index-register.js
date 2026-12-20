@@ -293,7 +293,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   // One place per registrable domain.
   const sub1 = await registerOrigin("https://a.acme-dom.example", { crawl: live });
   const sub2 = await registerOrigin("https://b.acme-dom.example", { crawl: live });
-  ok(sub1.queued === true && sub2.queued === false && sub2.domainWaiting === true && /acme-dom\.example already holds a place/.test(sub2.error), `domain: a second origin on one domain does not get a place (${sub2.error?.slice(0, 120)})`);
+  ok(sub1.queued === true && sub2.queued === false && sub2.domainWaiting === true && /acme-dom\.example registered from this network already holds a place/.test(sub2.error), `domain: a second origin on one domain does not get a place (${sub2.error?.slice(0, 120)})`);
   // Shared hosting: each tenant is its own party.
   const t1 = await registerOrigin("https://one-tenant.vercel.app", { crawl: live });
   const t2 = await registerOrigin("https://two-tenant.vercel.app", { crawl: live });
@@ -319,6 +319,57 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   adm = await admitWaitingOrigins({ crawl: live });
   rs = await adm.done;
   ok(rs.length === 1 && rs[0].listed === true && rs[0].succession != null, `succession: the admission checks the kept succession (${JSON.stringify(rs[0].succession || null).slice(0, 100)})`);
+
+  // SQUATTING (scripts from the security review): a junk path origin queued
+  // on a victim's domain from another network does not keep the victim's own
+  // origin out, and a reply never says "full" while a slot is free.
+  __testResetSubmitted();
+  __testSetSubmittedCap(1);
+  await registerOrigin("https://held.example", { crawl: live, registrant: "198.51.100.1" });
+  for (const v of ["victim-a.example", "victim-b.example", "victim-c.example"]) {
+    const o = validateOriginInput(`https://${v}/junk`, { allowPath: true }).origin;
+    ok((await registerOrigin(o, { crawl: live, registrant: "203.0.113.7" })).queued === true, `squat: the junk origin on ${v} queues`);
+  }
+  const victim = await registerOrigin("https://victim-a.example", { crawl: live, registrant: "192.0.2.10" });
+  ok(victim.queued === true && !victim.domainWaiting, `squat: the victim's own origin still gets a place from its own network (${String(victim.error).slice(0, 100)})`);
+  const victimApi = await registerOrigin("https://api.victim-a.example", { crawl: live, registrant: "192.0.2.10" });
+  ok(victimApi.queued === false && victimApi.domainWaiting === true, "squat: one place per domain per network still holds");
+  __testSetSubmittedCap(5); // 4 free, 4 waiting: the line ahead takes them
+  const ahead = await registerOrigin("https://victim-d.example", { crawl: live, registrant: "192.0.2.20" });
+  ok(ahead.queued === true && !/full/i.test(ahead.error) && /free submission slots go to the origins already waiting/.test(ahead.error), `squat: with slots free but taken by the line ahead, the reply does not say full (${String(ahead.error).slice(0, 90)})`);
+  __testSetSubmittedCap(20); // more free slots than origins waiting
+  const direct2 = await registerOrigin("https://victim-e.example", { crawl: live, registrant: "192.0.2.30" });
+  ok(direct2.listed === true, "squat: with more free slots than origins waiting, a newcomer is read and listed at once");
+  // A read cut by its deadline keeps its try the first time only.
+  __testResetSubmitted();
+  __testSetSubmittedCap(0);
+  await registerOrigin("https://slow-host.example", { crawl: live });
+  __testSetSubmittedCap(1);
+  const prevDeadline = process.env.INDEX_REGISTER_DEADLINE_MS;
+  process.env.INDEX_REGISTER_DEADLINE_MS = "60";
+  const sluggish = async (o) => { seen.push(o); await new Promise((r) => setTimeout(r, 120)); return { error: "timed out", history: [false] }; };
+  rs = await (await admitWaitingOrigins({ crawl: sluggish })).done;
+  const firstSlow = rs[0];
+  rs = await (await admitWaitingOrigins({ crawl: sluggish })).done;
+  if (prevDeadline === undefined) delete process.env.INDEX_REGISTER_DEADLINE_MS; else process.env.INDEX_REGISTER_DEADLINE_MS = prevDeadline;
+  ok(firstSlow?.requeued === true && firstSlow.tries === 0 && firstSlow.stops === 1 && rs[0]?.requeued === true && rs[0].tries === 0 && rs[0].stops === 2, `deadline: a read cut by its deadline counts as our side and keeps its try (${firstSlow?.tries}/${firstSlow?.stops}, ${rs[0]?.tries}/${rs[0]?.stops})`);
+  // N24: a host that stops every read on our side (Retry-After, deadline)
+  // keeps its try only SUBMISSION_WAITLIST_OUR_STOPS times; then each stop
+  // spends a try, so it leaves the line after a bounded number of reads.
+  {
+    const { SUBMISSION_WAITLIST_OUR_STOPS } = await import("../src/x402-index.js");
+    const retryAfter = async (o) => { seen.push(o); return { error: "held", registrationHeldFor: 60, heldBy: "seller-retry-after" }; };
+    let reads = 0, last;
+    for (let i = 0; i < 20; i++) {
+      const pass = await admitWaitingOrigins({ crawl: retryAfter });
+      const out = await pass.done;
+      if (!out.length) break;
+      reads++; last = out[0];
+      if (last.leftLine) break;
+    }
+    ok(last?.leftLine === true && last.tries === 3 && reads + 2 === SUBMISSION_WAITLIST_OUR_STOPS + 3, `N24: after the two deadline stops above, a host that answers every read with Retry-After leaves the line after ${reads + 2} reads in all (${SUBMISSION_WAITLIST_OUR_STOPS} stops kept, then 3 tries spent)`);
+    ok(submissionSlotStatus().waiting === 0, "N24: and its place is gone");
+  }
 
   // The bound: past it, the reply says the line is full too, and still no GitHub.
   __testResetSubmitted();

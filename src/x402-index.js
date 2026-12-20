@@ -1476,7 +1476,27 @@ const WAITLIST_ADMIT_CONCURRENCY = 2;
 // own key, so they never share an hour's allowance with another caller's.
 const WAITLIST_REGISTRANT = "waiting-line";
 const ADMISSION_READING = (origin) => ({ listed: false, pending: true, origin, status: "verifying", retryAfterSeconds: 60, note: "this origin's turn in the waiting line came and it is being read now. Check GET /api/index?seller=<origin> in a minute or two." });
-const submissionWaitlist = new Map(); // origin -> { at, tries, replaces?, net? }
+// Reads stopped on our side (held, not loaded, failed in our code, cut by
+// the deadline) an entry may take before the next one spends a try: a host
+// that makes every read stop that way is read at most ~twice the tries.
+export const SUBMISSION_WAITLIST_OUR_STOPS = 3;
+// The line, with counts kept beside it in step with every change (a join
+// checks its domain and network without walking the line).
+class WaitLine extends Map {
+  constructor() { super(); this.byPartyNet = new Map(); this.byNet = new Map(); }
+  #bump(k, v, d) {
+    const pk = `${waitPartyOf(k)} ${v.net || ""}`;
+    const n = (this.byPartyNet.get(pk) || 0) + d;
+    if (n > 0) this.byPartyNet.set(pk, n); else this.byPartyNet.delete(pk);
+    if (v.net) { const m = (this.byNet.get(v.net) || 0) + d; if (m > 0) this.byNet.set(v.net, m); else this.byNet.delete(v.net); }
+  }
+  set(k, v) { const prev = super.get(k); if (prev) this.#bump(k, prev, -1); super.set(k, v); this.#bump(k, v, 1); return this; }
+  delete(k) { const prev = super.get(k); if (prev === undefined) return false; this.#bump(k, prev, -1); return super.delete(k); }
+  clear() { this.byPartyNet.clear(); this.byNet.clear(); super.clear(); }
+  heldBy(party, net) { return this.byPartyNet.get(`${party} ${net || ""}`) || 0; }
+  heldByNet(net) { return net ? this.byNet.get(net) || 0 : 0; }
+}
+const submissionWaitlist = new WaitLine(); // origin -> { at, tries, stops?, replaces?, net? }
 // Origins taken from the line whose read is still out: they hold a slot.
 const waitlistAdmitting = new Map(); // origin -> entry
 let waitlistLoadStarted = false;
@@ -1492,6 +1512,8 @@ function waitEntry(v) {
   const e = { at, tries: Math.min(SUBMISSION_WAITLIST_TRIES, Math.max(0, Math.floor(Number(v.tries) || 0))) };
   if (typeof v.replaces === "string" && v.replaces.length <= 2048) e.replaces = v.replaces;
   if (typeof v.net === "string" && /^[0-9a-f]{16}$/.test(v.net)) e.net = v.net;
+  const stops = Math.min(SUBMISSION_WAITLIST_OUR_STOPS, Math.max(0, Math.floor(Number(v.stops) || 0)));
+  if (stops) e.stops = stops;
   return e;
 }
 const WAITLIST_ADAPTER = {
@@ -1519,8 +1541,14 @@ export function loadSubmissionWaitlist() {
 }
 /** The line as stored now (another container's joins and admissions folded
  *  in), before a place is reported or slots are given out. */
-async function refreshSubmissionWaitlist() {
+// A copy read within WAITLIST_REFRESH_MS is reused by the door (the admission
+// pass always reads afresh).
+const WAITLIST_REFRESH_MS = 5_000;
+let waitlistReadAt = 0;
+async function refreshSubmissionWaitlist({ force = false } = {}) {
   loadSubmissionWaitlist();
+  if (!force && Date.now() - waitlistReadAt < WAITLIST_REFRESH_MS) return;
+  waitlistReadAt = Date.now();
   try { await sideRefresh(SUBMISSION_WAITLIST_FILE); } catch { /* the line held here stands */ }
 }
 // Saves are coalesced: on the state database a save rewrites the line's whole
@@ -1574,13 +1602,16 @@ function waitlistPlace(origin) {
   return null;
 }
 const days = (ms) => Math.round(ms / 86_400_000);
+// Why a new origin is not read now: the list is full, or its free slots go to
+// the origins already waiting (never "full" while a slot is free).
+const waitlistWhy = () => (freeSubmissionSlots() > 0 ? "the free submission slots go to the origins already waiting in line" : "the submission list is full");
 const waitHostOf = (origin) => { try { return new URL(origin).hostname; } catch { return ""; } };
 const waitPartyOf = (origin) => { try { return operatorKey(origin); } catch { return waitHostOf(origin) || origin; } };
 function waitlistReply(origin, joined) {
   const e = submissionWaitlist.get(origin);
   const place = waitlistPlace(origin);
   const of = submissionWaitlist.size;
-  const msg = `the submission list is full, so this origin is waiting in line (place ${place} of ${of}). ` +
+  const msg = `${waitlistWhy()}, so this origin is waiting in line (place ${place} of ${of}). ` +
     `It will be read automatically when a slot frees up, and listed if a read verifies it; after ${SUBMISSION_WAITLIST_TRIES} reads that do not, it leaves the line and can register again. Registering again while it waits only reports its place. ` +
     (e?.replaces ? `Its succession to ${e.replaces} is kept with its place and is checked when it is listed. ` : "") +
     `A slot usually frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and a place in line is kept for ${days(SUBMISSION_WAITLIST_MAX_AGE_MS)} days.`;
@@ -1589,27 +1620,33 @@ function waitlistReply(origin, joined) {
 /** Join the line, or say plainly why this origin cannot. Nothing is read from
  *  the origin here; its host's addresses are looked up. */
 async function joinSubmissionWaitlist(origin, { replaces = null, registrant = null } = {}) {
-  const notJoined = (why, extra = {}) => ({ listed: false, queued: false, origin, ...extra, error: `the submission list is full, and ${why}` });
-  const lineFull = () => notJoined(`so is its waiting line (${SUBMISSION_WAITLIST_MAX} origins); nothing was recorded for this origin. Register again later: a slot frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and the line moves as slots free up.`, { waitlistFull: true });
+  const notJoined = (why, extra = {}) => ({ listed: false, queued: false, origin, ...extra, error: `${waitlistWhy()}, and ${why}` });
+  const lineFull = () => notJoined(`the waiting line is full too (${SUBMISSION_WAITLIST_MAX} origins); nothing was recorded for this origin. Register again later: a slot usually frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and the line moves as slots free up.`, { waitlistFull: true });
   if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) pruneSubmissionWaitlist();
   if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
+  // One place per domain per registrant network: a place taken on a domain
+  // from another network does not keep this one out (the per-network bound
+  // still limits what one network holds in all). Checked before the lookup,
+  // so a refused join costs none, and again after it (another registration
+  // may have joined meanwhile).
+  const party = waitPartyOf(origin);
+  const net = registrant ? netHash(registrant) : null;
+  const partyCheck = () => {
+    if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
+    if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
+    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`an origin on ${party} registered from this network already holds a place in the waiting line; one origin per domain from one network waits at a time. Register this one again after that one has been read.`, { domainWaiting: true });
+    const held = submissionWaitlist.heldByNet(net);
+    if (held >= SUBMISSION_WAITLIST_PER_NETWORK) return notJoined(`registrations from this network already hold ${held} places in the waiting line, the most one network may hold. Register again after one of them has been read.`, { networkWaiting: true });
+    return null;
+  };
+  const before = partyCheck();
+  if (before) return before;
   // The host must answer on public addresses (looked up, never fetched).
   let isPublic = false;
   try { const addrs = await waitlistResolve(waitHostOf(origin)); isPublic = Array.isArray(addrs) ? addrs.length > 0 : Boolean(addrs); } catch { isPublic = false; }
   if (!isPublic) return notJoined("this origin's host does not resolve to a public address (or could not be looked up just now), so it was not put in line. Register again once its DNS answers.", { notPublic: true });
-  // Checked after the lookup: another registration may have joined meanwhile.
-  if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
-  if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
-  const party = waitPartyOf(origin);
-  for (const [o] of submissionWaitlist) {
-    if (waitPartyOf(o) === party) return notJoined(`another origin on ${party} already holds a place in the waiting line (place ${waitlistPlace(o)}); one origin per domain waits at a time. Register this one again after that one has been read.`, { domainWaiting: true });
-  }
-  const net = registrant ? netHash(registrant) : null;
-  if (net) {
-    let held = 0;
-    for (const [, e] of submissionWaitlist) if (e.net === net) held++;
-    if (held >= SUBMISSION_WAITLIST_PER_NETWORK) return notJoined(`registrations from this network already hold ${held} places in the waiting line, the most one network may hold. Register again after one of them has been read.`, { networkWaiting: true });
-  }
+  const after = partyCheck();
+  if (after) return after;
   const e = { at: Date.now(), tries: 0 };
   if (replaces) e.replaces = replaces;
   if (net) e.net = net;
@@ -1621,8 +1658,8 @@ async function joinSubmissionWaitlist(origin, { replaces = null, registrant = nu
  * The door for an origin that would grow the submitted list. Returns
  * { reply } (answered without a read), { entry } (its turn in line came: read
  * it now as an admission), or null (a slot is free and nobody waits: read it).
- * Nobody passes the line: while it holds anyone, a newcomer joins it even
- * when a slot is momentarily free.
+ * Nobody passes the line: a newcomer is read at once only while the free
+ * slots outnumber the origins waiting; otherwise it joins the line.
  */
 async function submissionDoor(origin, { replaces = null, registrant = null } = {}) {
   await refreshSubmissionWaitlist();
@@ -1638,9 +1675,11 @@ async function submissionDoor(origin, { replaces = null, registrant = null } = {
     }
     return { reply: waitlistReply(origin, false) };
   }
-  if (free > 0 && submissionWaitlist.size === 0) return null;
+  // A slot for everyone already waiting and one more: read it now (the line
+  // ahead is admitted into the others on the next pass).
+  if (free > submissionWaitlist.size) return null;
   // A quick tunnel is not queued: its hostname is gone long before its turn.
-  if (isEphemeralTunnelOrigin(origin)) return { reply: { listed: false, origin, error: `submission list is full - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot frees up (a slot frees up ${days(RELEASE_AFTER_MS)} days after its origin's last successful probe)` } };
+  if (isEphemeralTunnelOrigin(origin)) return { reply: { listed: false, origin, error: `${free > 0 ? "the free submission slots go to the origins already waiting in line" : "submission list is full"} - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot usually frees up (a slot usually frees up ${days(RELEASE_AFTER_MS)} days after its origin's last successful probe)` } };
   return { reply: await joinSubmissionWaitlist(origin, { replaces, registrant }) };
 }
 /** After an admitted origin's read: listed, back in line (a read stopped on
@@ -1648,14 +1687,22 @@ async function submissionDoor(origin, { replaces = null, registrant = null } = {
  *  try), or out of the line after its last try. */
 function settleAdmission(origin, entry, out) {
   if (out?.listed || out?.removed || isRemovedOrigin(origin) || submittedSeeds.has(origin)) return out;
-  const ours = Boolean(out?.ours || out?.held || out?.notLoaded);
+  // A read stopped on our side (or cut by its deadline, which may be our
+  // load) keeps its try, up to SUBMISSION_WAITLIST_OUR_STOPS times; past
+  // that, a stop spends a try too, so a host that answers every read with
+  // Retry-After or never in time cannot hold its place for good.
+  const stopped = Boolean(out?.ours || out?.held || out?.notLoaded || out?.deadlineHit);
+  const stops = entry.stops || 0;
+  const ours = stopped && stops < SUBMISSION_WAITLIST_OUR_STOPS;
   const tries = ours ? entry.tries : entry.tries + 1;
   if (tries >= SUBMISSION_WAITLIST_TRIES) {
     return { ...out, tries, leftLine: true, error: `${out?.error || "not verified"} (read ${tries} times from the waiting line without verifying, so it has left the line; register again once it serves its x402 surface)` };
   }
-  submissionWaitlist.set(origin, { ...entry, tries });
+  const next = { ...entry, tries };
+  if (ours) next.stops = stops + 1;
+  submissionWaitlist.set(origin, next);
   persistSubmissionWaitlist();
-  return { ...out, tries, requeued: true };
+  return { ...out, tries, ...(next.stops ? { stops: next.stops } : {}), requeued: true };
 }
 /**
  * The admission pass (each crawl cycle, after the release): the oldest waiting
@@ -1667,7 +1714,7 @@ let admissionPassOut = false;
 export async function admitWaitingOrigins({ crawl } = {}) {
   // The last pass's reads are still out: this one waits for the next cycle.
   if (admissionPassOut) return { admitted: 0, skipped: true, waiting: submissionWaitlist.size, free: freeSubmissionSlots(), pruned: 0, done: Promise.resolve([]) };
-  await refreshSubmissionWaitlist();
+  await refreshSubmissionWaitlist({ force: true });
   const pruned = pruneSubmissionWaitlist();
   const free = freeSubmissionSlots();
   const picked = free ? waitlistInOrder().slice(0, free) : [];
@@ -1684,7 +1731,9 @@ export async function admitWaitingOrigins({ crawl } = {}) {
       let out;
       try {
         const replaces = e.replaces && !isRemovedOrigin(e.replaces) ? e.replaces : null;
-        out = await registerOrigin(o, { crawl, replaces, registrant: WAITLIST_REGISTRANT, waitlistAdmit: true });
+        const t0 = Date.now(), deadlineMs = registerDeadlineMs();
+        out = await registerOrigin(o, { crawl, replaces, registrant: WAITLIST_REGISTRANT, waitlistAdmit: true, deadlineMs });
+        if (!out?.listed && Date.now() - t0 >= deadlineMs) out = { ...out, deadlineHit: true };
       } catch (err) { out = { listed: false, ours: true, error: String(err?.message || err) }; }
       finally { waitlistAdmitting.delete(o); }
       results.push({ origin: o, ...settleAdmission(o, e, out) });
@@ -2821,7 +2870,7 @@ export function supersededOrigins(cacheMap = cache) {
 }
 
 /** Test hook: clear submitted-seed state between test cases. */
-export function __testResetSubmitted() { submittedSeeds.clear(); submissionWaitlist.clear(); waitlistAdmitting.clear(); admissionPassOut = false; successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
+export function __testResetSubmitted() { submittedSeeds.clear(); submissionWaitlist.clear(); waitlistAdmitting.clear(); admissionPassOut = false; waitlistReadAt = 0; successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
 
 /** Test hook: put entries in the crawl cache so cache-dependent paths can be driven. */
 export function __testSeedCache(entries = []) { for (const [o, e] of entries) cache.set(o, e); }
@@ -3290,6 +3339,7 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
       waitlistAdmitting.set(origin, door.entry);
       let out;
       try { out = await readNewOrigin(); } catch (e) { out = { listed: false, origin, ours: true, error: String(e?.message || e) }; } finally { waitlistAdmitting.delete(origin); }
+      if (!out?.listed && deadlineAt && Date.now() >= deadlineAt) out = { ...out, deadlineHit: true };
       return settleAdmission(origin, door.entry, out);
     }
   }
