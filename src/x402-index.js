@@ -1612,7 +1612,7 @@ function waitlistReply(origin, joined) {
   const place = waitlistPlace(origin);
   const of = submissionWaitlist.size;
   const msg = `${waitlistWhy()}, so this origin is waiting in line (place ${place} of ${of}). ` +
-    `It will be read automatically when a slot frees up, and listed if a read verifies it; after ${SUBMISSION_WAITLIST_TRIES} reads that do not, it leaves the line and can register again. Registering again while it waits only reports its place. ` +
+    `It will be read automatically when a slot frees up, and listed if a read verifies it; if its turns end without a read that verifies it, it leaves the line and can register again. Registering again while it waits only reports its place. ` +
     (e?.replaces ? `Its succession to ${e.replaces} is kept with its place and is checked when it is listed. ` : "") +
     `A slot usually frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and a place in line is kept for ${days(SUBMISSION_WAITLIST_MAX_AGE_MS)} days.`;
   return { listed: false, queued: true, origin, place, waiting: of, joinedAt: new Date(e.at).toISOString(), ...(e.tries ? { tries: e.tries } : {}), ...(e.replaces ? { replaces: e.replaces } : {}), ...(joined ? { joined: true } : {}), note: msg, error: `waiting in line: ${msg}` };

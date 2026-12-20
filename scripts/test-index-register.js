@@ -288,7 +288,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   // Wording: the reply says what happens and what it may not do.
   __testSetSubmittedCap(submissionSlotStatus().submitted);
   const words = await registerOrigin("https://q-jumper.example", { crawl: live });
-  ok(/read automatically when a slot frees up/.test(words.error) && /listed if a read verifies it/.test(words.error) && /after 3 reads that do not, it leaves the line/.test(words.error) && /only reports its place/.test(words.error), "line: the waiting notice says it is listed only if a read verifies it, and when it leaves the line");
+  ok(/read automatically when a slot frees up/.test(words.error) && /listed if a read verifies it/.test(words.error) && /if its turns end without a read that verifies it, it leaves the line/.test(words.error) && /only reports its place/.test(words.error), "line: the waiting notice says it is listed only if a read verifies it, and when it leaves the line");
 
   // One place per registrable domain.
   const sub1 = await registerOrigin("https://a.acme-dom.example", { crawl: live });
