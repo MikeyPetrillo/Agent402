@@ -258,12 +258,16 @@ try {
     for (let i = 0; i < 1; i++) pair.push(await crowd());
     const paidRuns = counts.settled - settled0;
     ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.map((x) => x.join(",")).join(" | ")})`);
-    // A batch refused uncharged for a slow first input is run whole from then on, paid for before it starts; its buyer is never blocked for it.
+    // A slow first input ends nobody's batch: it is served whole each time, charged once the others show that it fits.
     const slow = JSON.stringify({ slug: "onchain-sql-lean", inputs: [{ sql: "SELECT COUNT(*) AS slow_first FROM base.transactions LIMIT 1" }, ...sqlInputs(19)] });
     const slows = [];
-    for (let i = 0; i < 4; i++) { const b = await buy(slow, wallet(76)); slows.push(`${b.status} ${b.order.split(",").slice(0, 2).join("+")} ${b.order.split(",").filter((x) => x === "sql").length}`); }
-    const afterSlow = (await buy(good, wallet(76))).status;
-    ok(slows.join(", ") === "422 sql 1, 200 settle+sql 20, 200 settle+sql 20, 200 settle+sql 20" && afterSlow === 200, `a batch with a slow first input runs one query unpaid at most, then is charged before it starts and served (${slows.join(", ")}; then ${afterSlow})`);
+    for (let i = 0; i < 4; i++) { const b = await buy(slow, wallet(76)); const at = b.order.split(",").indexOf("settle"); slows.push(`${b.status} ${b.order.split(",").filter((x) => x === "sql").length} ${at > 0 && at < 20 ? "charged before the rest" : `settle at ${at}`}`); }
+    ok(slows.every((x, i) => x.startsWith("200 20 ") && (i || x.endsWith("charged before the rest"))), `a batch with a slow first input is served every time (${slows.join(", ")})`);
+    // And when one of its other inputs fails, it is uncharged, and its wallet meets the per-buyer bound on failing batches.
+    const slowBad = JSON.stringify({ slug: "onchain-sql-lean", inputs: [{ sql: "SELECT COUNT(*) AS slow_first FROM base.transactions LIMIT 1" }, { sql: "SELECT refused_column FROM base.transactions LIMIT 1" }, ...sqlInputs(18)] });
+    const bads = [];
+    for (let i = 0; i < 4; i++) { const b = await buy(slowBad, wallet(77)); bads.push(`${b.status}${b.order.includes("settle") ? " charged" : ""}`); }
+    ok(bads.join() === "422,422,422,429", `one whose inputs fail beside a slow first is not charged, and stops after three (${bads.join(", ")})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

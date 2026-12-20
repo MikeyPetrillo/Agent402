@@ -11,34 +11,25 @@ const KEYS_MAX = 5_000;
 const CONTROL = "batch-charge-first";
 const until = new Map(); // guard key -> when it lifts, oldest first
 
-function noteUntil(map, control, key, now) {
+/** This buyer's batches are charged first from now on, for CHARGE_FIRST_MS. */
+export function noteBatchChargeFirst(key, now = Date.now()) {
   if (!key) return;
-  map.delete(key);
-  map.set(key, now + CHARGE_FIRST_MS);
-  if (map.size > KEYS_MAX) map.delete(map.keys().next().value);
-  if (sharedLimitsEnabled()) void sharedWrite(control, shared.flagSet(control, key, now + CHARGE_FIRST_MS, { now })).catch(() => {});
+  until.delete(key);
+  until.set(key, now + CHARGE_FIRST_MS);
+  if (until.size > KEYS_MAX) until.delete(until.keys().next().value);
+  if (sharedLimitsEnabled()) void sharedWrite(CONTROL, shared.flagSet(CONTROL, key, now + CHARGE_FIRST_MS, { now })).catch(() => {});
 }
-// A store that does not answer leaves this process's own note standing.
-async function dueIn(map, control, key, now) {
+
+/** Is this buyer's next batch charged first? A store that does not answer
+ *  leaves this process's own note standing. */
+export async function batchChargeFirstDue(key, now = Date.now()) {
   if (!key) return false;
-  if ((map.get(key) || 0) > now) return true;
+  if ((until.get(key) || 0) > now) return true;
   if (!sharedLimitsEnabled()) return false;
   try {
-    const r = await shared.flagGet(control, key, { now });
-    if (!r.ok) { noteSharedLimitsDegraded(control, r); return false; }
+    const r = await shared.flagGet(CONTROL, key, { now });
+    if (!r.ok) { noteSharedLimitsDegraded(CONTROL, r); return false; }
     return r.until > now;
   } catch { return false; }
 }
-
-/** This buyer's batches are charged first from now on, for CHARGE_FIRST_MS. */
-export const noteBatchChargeFirst = (key, now = Date.now()) => noteUntil(until, CONTROL, key, now);
-/** Is this buyer's next batch charged first? */
-export const batchChargeFirstDue = (key, now = Date.now()) => dueIn(until, CONTROL, key, now);
-
-// A batch refused uncharged after its first input had run: the buyer's next
-// ones are charged before any input, so none runs unpaid again, and run whole.
-const UP_FRONT = "batch-charge-up-front";
-const upFront = new Map();
-export const noteBatchChargeUpFront = (key, now = Date.now()) => noteUntil(upFront, UP_FRONT, key, now);
-export const batchChargeUpFrontDue = (key, now = Date.now()) => dueIn(upFront, UP_FRONT, key, now);
-export function _batchChargeFirstResetForTest() { until.clear(); upFront.clear(); }
+export function _batchChargeFirstResetForTest() { until.clear(); }

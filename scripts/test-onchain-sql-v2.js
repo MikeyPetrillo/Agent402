@@ -313,19 +313,19 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
     armSettleFirst(req, { run: async () => { charged++; markSettledFirst(req, { result: {}, at: Date.now() }); } });
     const inputs = Array.from({ length: 20 }, (_, k) => ({ sql: `SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > ${k} LIMIT 1` }));
     return new Promise((done) => requestTimingMiddleware(() => "k")({ headers: {} }, new EventEmitter(), () => {
-      batch.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug, inputs }, req).then((x) => done({ x, charged }), (e) => done({ e, charged, ours: batch.batchRefusedByUs(req) }));
+      batch.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug, inputs }, req).then((x) => done({ x, charged }), (e) => done({ e, charged, ours: batch.batchRefusedByUs(req), counted: batch.batchInputsFailed(req) }));
     }));
   };
   globalThis.fetch = stubFetch; fresh(); kit._resetSqlPacerForTest(5, 1);
   data = async () => { await new Promise((r) => setTimeout(r, 900)); return J(200, DATA); };
   const slow = await run("onchain-sql-lean-v2", 7_000);
-  ok(slow.charged === 0 && slow.e?.statusCode === 422 && /^The first input took (0\.9|1(\.\d)?) s/.test(slow.e.message), `a slow query with a quick type read behind it is not taken for a quick input (${slow.e?.statusCode}, charged ${slow.charged}: ${String(slow.e?.message).slice(0, 40)})`);
+  ok(slow.charged === 0 && slow.e?.statusCode === 503, `a slow query with a quick type read behind it is not taken for a quick input (${slow.e?.statusCode}, charged ${slow.charged}: ${String(slow.e?.message).slice(0, 40)})`);
   // Two queries an input: what cannot be sent in time is refused before any charge, whether or not the pace was known.
   for (const known of [false, true]) {
     fresh(); kit._resetSqlPacerForTest(250, 1);
     if (known) await run("onchain-sql-lean", 9_000);
     const two = await run("onchain-sql-lean-v2", 9_000), n2 = sent.length;
-    ok(two.charged === 0 && two.ours && two.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(two.e.message), `an input that takes two queries is planned for as two (${two.e?.statusCode}, charged ${two.charged}, ${n2} sent)`);
+    ok(two.charged === 0 && two.counted && !two.ours && two.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(two.e.message), `an input that takes two queries is planned for as two (${two.e?.statusCode}, charged ${two.charged}, ${n2} sent)`);
   }
   // Control: one query an input at that rate is served.
   fresh(); kit._resetSqlPacerForTest(250, 1);
@@ -334,7 +334,7 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
   // Its slot comes 1.5 s on.
   fresh(); kit._resetSqlPacerForTest(1_500, 1); await kit.takeQuerySlot(1_000);
   const slot = await run("onchain-sql-lean", 6_000);
-  ok(slot.charged === 0 && slot.e?.statusCode === 503 && /^This server was busy/.test(slot.e.message), `what it waited for its slot is ours (${slot.e?.statusCode}: ${String(slot.e?.message).slice(0, 40)})`);
+  ok(slot.charged === 0 && slot.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(slot.e.message), `twenty queries 1.5 s apart never fit six seconds, and it says so (${slot.e?.statusCode}: ${String(slot.e?.message).slice(0, 40)})`);
   // Every place is taken for 1.5 s: before the query, then before its type read.
   const takeAll = async () => { const held = []; for (let p; (p = await kit.takeBuyerPlace(0));) held.push(p); return held; };
   const giveBack = (held) => setTimeout(() => held.forEach((p) => kit.releaseBuyerPlace(p)), 1_500);
@@ -351,7 +351,7 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
       return J(200, DATA);
     };
     const placed = await run(slug, 6_000);
-    ok(held.length > 0 && placed.charged === 0 && placed.e?.statusCode === 503 && /^This server was busy/.test(placed.e.message), `and so is what ${slug} waited for a place (${placed.e?.statusCode}: ${String(placed.e?.message).slice(0, 40)})`);
+    ok(held.length > 0 && placed.x?.complete === true && placed.charged <= 1, `a wait for a place does not end ${slug} that still fits (${placed.e?.statusCode}: ${String(placed.e?.message).slice(0, 40)})`);
   }
 }
 

@@ -107,7 +107,7 @@ const ENTRIES = [
     date: "2026-12-20",
     title: "Credits and start pages",
     items: [
-      "Site: /credits puts the steps for Claude and the packs first, with the terms of a purchase directly under them; the page after paying shows how to connect Claude above the key, and \"Copied\" only once the browser has copied it.",
+      "Site: On a server that sets `CREDITS_SALES=on` and `MCP_OAUTH=on`, /credits puts the steps for Claude and the packs first, with the terms of a purchase directly under them; the page after paying shows how to connect Claude above the key, and \"Copied\" only once the browser has copied it.",
       "Site: /start asks which app you use and opens its steps.",
       "Site: On a server that sets `CREDITS_SALES=on` and `MCP_OAUTH=on`, the purchase email says that Claude needs no key.",
     ],
@@ -124,8 +124,7 @@ const ENTRIES = [
     title: "Batch payments",
     shownWhen: batchJobsEnabled,
     items: [
-      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first input and before the rest when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.",
-      "Payments: On such a server, a batch refused uncharged after its first input had run has its buyer's batches in the next 30 minutes charged before their first input and run whole.",
+      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first input, once the rest clearly fits in its time, when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.",
       "Reliability: On a server that sets `BATCH_JOBS=on`, batches of several inputs to a tool whose queries are sent at a set pace take turns, and one that could not finish in its time is refused instead of started.",
     ],
   },
