@@ -13,7 +13,7 @@
   function claudeSteps() {
     if (!claude) return "";
     return '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
-      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect, enter the email you paid with, then type the six-digit code we send you.</li><li>Pick this balance, set the most it may spend in a day, then choose Allow.</li></ol>' +
+      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect, enter the email you paid with, then type the six-digit code we send you.</li><li>Pick this balance, set the most Claude may spend in a day, then choose Allow.</li></ol>' +
       '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start" target="_blank" rel="noopener">Another app</a></div>' +
       '<p class="note">No key is needed for this. Grok Build and Claude Code take this address too: <span class="mono mono-wrap">' + esc(connector) + '</span></p>';
   }

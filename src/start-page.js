@@ -120,7 +120,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
   // Codex and OpenCode get the free address, which never spends a balance.
-  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}), with your credits key set as ${CREDITS_KEY_ENV} in the environment of that entry.` : null;
+  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}), with your credits key set as ${CREDITS_KEY_ENV} in its environment.` : null;
   return [
     {
       // The free path names no payment word until its last line (pay), the

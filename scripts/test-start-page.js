@@ -267,6 +267,7 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   const claimedLine = js.split("\n").find((l) => l.includes("Key already claimed")) || "";
   ok(claimedLine.includes("claudeSteps()") && !/href="\/(start|tools|credits)"(?! target="_blank")[^>]*>(Another app|Browse tools|Buy more)/.test(js), "a later visit still shows the Claude steps, and no link beside the key replaces the page it is on");
   ok(plain(on).includes(START_FREE_PLAN_NOTE) && plain(on).includes(START_TEAM_NOTE) && !/never handle a key/.test(on), "the Claude box states the plan limits and does not say a key is never sent");
+  ok(on.indexOf("calls that buy from an outside seller, need a wallet instead") > on.indexOf('id="know-h"') && on.indexOf("need a wallet instead") < on.indexOf('id="pick"'), "what credits do not buy is said in Good to know, under the packs");
   const know = on.indexOf('id="know-h"');
   ok(know > on.indexOf('class="cr-packs"') && know < on.indexOf('id="pick"') && ["credits-inactive", "credits-promo-refund"].every((id) => on.indexOf(`id="${id}"`) > know && on.indexOf(`id="${id}"`) < on.indexOf('id="pick"')), "the terms of a purchase sit directly under the packs, before the picker");
   ok(["codex", "opencode"].every((id) => /AGENT402_CREDITS_KEY/.test(startApps(ORIGIN, { connector: true, creditsOnSale: true }).find((x) => x.id === id).note || "") && !startApps(ORIGIN).find((x) => x.id === id).note), "Codex and OpenCode say how to pay from credits, only while credits are on sale");

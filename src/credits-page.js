@@ -170,12 +170,11 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       <li id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</li>
       <li id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</li>${creditsPromoCodesOn() ? `
       <li id="credits-promo">${PROMO_CODE_NOTE}</li>` : ""}
-      <li>Credits are sold ${creditsUsePhrase()}.</li>
+      <li>Credits are sold ${creditsUsePhrase()}. Memory and usage calls, and calls that buy from an outside seller, need a wallet instead.</li>
     </ul>
   </section>` : ""}${picker}
   <section id="developers">
-    ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>
-    <p class="note">Memory and usage calls, and calls that buy from an outside seller, need a wallet.</p>` : ""}
+    ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
     <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code, with no wallet and no signature per call · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
@@ -228,6 +227,7 @@ export function dollarRange(ps) {
 // The card's text takes the card's width, from its left edge (the shared card
 // centers a short notice at 460px).
 const THANKS_CSS = `
+  #app{min-height:100vh}
   .status.status-left{text-align:left}
   .status.status-left p,.status p{max-width:none}
   .status .ml-code{margin:var(--sp-4) 0}
