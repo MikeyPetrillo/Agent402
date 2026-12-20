@@ -251,10 +251,10 @@ const USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   ok(hits.slice(0, 4).every((h) => h.reason === "blockhash-expired" && h.retry === "fresh-authorization") && hits[5].reason === "blockhash-expired", `the cluster's words for a stale blockhash are named blockhash-expired (${hits.map((h) => h.reason || "none").join(", ")})`);
   ok(hits[4].reason !== "blockhash-expired", "a simulation failure that names no blockhash is not");
   const h = hits[0];
-  ok(/fresh blockhash/.test(h.hint) && /Nothing was charged/.test(h.hint) && /Solana/.test(h.hint) && !/[\u2014\u2013]/.test(h.hint), `the hint says what a new attempt needs (${h.hint})`);
+  ok(/fresh blockhash/.test(h.hint) && /sent before, that attempt may have been charged/.test(h.hint) && !/Nothing was charged/.test(h.hint) && /Solana/.test(h.hint) && !/[\u2014\u2013]/.test(h.hint), `the hint says what a new attempt needs (${h.hint})`);
   ok(hintFor({ reason: "note: BlockhashNotFound", detail: "BlockhashNotFound", network: "eip155:8453", priceUsd: 0.01 }).reason !== "blockhash-expired", "the same words on an EVM payment are not read as a blockhash");
   ok(hintFor({ reason: "transaction_simulation_failed: InstructionError:[2 map[Custom:1]]", network: SOL, priceUsd: 0.01 }).reason === "insufficient-funds", "a funding refusal on Solana keeps its own class");
-  ok(REJECTION_REASONS.some((r) => r.reason === "blockhash-expired" && /blockhash/.test(r.means) && /Nothing was charged/.test(r.means)), "the class is in the published refusal table");
+  ok(REJECTION_REASONS.some((r) => r.reason === "blockhash-expired" && /blockhash/.test(r.means) && /sent before, that attempt may have been charged/.test(r.means)), "the class is in the published refusal table");
   // A settle refused for the same cause (the handler ran past the blockhash's
   // life): the settle hooks remember the hint under the payment's credential.
   _testResetForTest();

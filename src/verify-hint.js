@@ -237,6 +237,7 @@ const VERDICT_CODES = new Map(Object.entries({
   permit2_payment_too_early: WINDOW_NOT_OPEN,
   invalid_exact_evm_nonce_already_used: NONCE_USED,
   permit2_invalid_nonce: NONCE_USED,
+  duplicate_settlement: { retry: "fresh-authorization", hint: `This payment was already submitted for settlement. ${SENT_BEFORE}` },
   invalid_permit2_signature: PERMIT2_SIGNATURE,
   permit2_invalid_signature: PERMIT2_SIGNATURE,
   invalid_permit2_recipient_mismatch: PERMIT2_PAYEE,
@@ -299,7 +300,7 @@ export function svmStaleBlockhashHint() {
   return {
     reason: "blockhash-expired",
     retry: "fresh-authorization",
-    hint: "The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for 150 blocks after its blockhash, about 30 seconds at the current block time). Nothing was charged. Ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.",
+    hint: `The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for 150 blocks after its blockhash, about 30 seconds at the current block time). ${CHECK_FIRST} Then ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.`,
   };
 }
 
