@@ -7893,7 +7893,9 @@ operatorConsole.bindLate({ wishServedScore });
 //
 // /api/find stays catalog-only in its `results` by design - external rows are
 // /api/route's job - so this decides a HINT, never a result row. Best-effort:
-// if the router throws, a miss stays a miss.
+// a router query that did not finish, or that found nothing while the seller
+// index is still loading, answers null: no evidence of a missing tool, so the
+// caller records no wish for it.
 // Remembered per normalized query: the same phrasing recurs (agents retry,
 // scanners loop), and each answer costs a full external route query.
 const EXTERNAL_SERVES_TTL_MS = 10 * 60_000;
@@ -7910,7 +7912,10 @@ const externalServes = async (q, meter = null) => {
     // backlog turn (no onTurn: a miss's hint never holds /api/find past it).
     const { results } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter, signal: meter?.signal });
     val = (results || []).some((r) => r && r.seller);
-  } catch { return false; }
+  } catch { return null; } // not read (the query was given up or failed): neither served nor a miss
+  // Nothing found while the seller index is still loading is not read either,
+  // and is not remembered.
+  if (!val && !indexReadiness().ready) return null;
   if (externalServesMemo.size >= 2000) externalServesMemo.delete(externalServesMemo.keys().next().value);
   externalServesMemo.set(key, { at: Date.now(), val });
   return val;
@@ -7988,6 +7993,7 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   // address no held seller matches gets no block and takes the miss path.
   try { const block = sellerLookupBlock(q, { baseUrl: BASE_URL, miss: catalogMiss }); if (block) result.seller = block; } catch { /* a lookup is an extra; find answers regardless */ }
   if (catalogMiss) {
+    let served = false;
     if (result.relatedSellers) {
       // A seller-name match IS an answer - point at it instead of recording
       // a wish for demand the ecosystem already serves.
@@ -7996,7 +8002,7 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       // The rows are the nearest word matches to a seller's name, not answers.
       if (result.results?.length) markMissRows(result);
       result.hint = sellerHint(result.seller);
-    } else if (await externalServes(q, meter)) {
+    } else if ((served = await externalServes(q, meter))) {
       // ...and so is a CAPABILITY match. The seller bridge above only ever
       // matched a query against seller HOST LABELS (findRelatedSellers), so
       // "the ecosystem already serves this" was answerable for a query that
@@ -8017,7 +8023,8 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
         : "POST /api/wish with what you needed";
       const qStr = String(q ?? "").trim();
       // An operator's own search (a valid X-Operator-Token) is not demand.
-      if (qStr && !quiet) {
+      // Nor is a search the outside sellers could not be read for.
+      if (qStr && !quiet && served !== null) {
         try { recordWish({ need: qStr, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort; never break /api/find */ }
       }
     }

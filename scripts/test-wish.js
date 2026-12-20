@@ -11,7 +11,7 @@ import {
   recordWish, getWishesAggregate, WISH_THRESHOLD,
   clusterQualifies, QUALIFY_MIN_SPAN_MS, QUALIFY_MIN_CALLERS, WISH_SERVED_MIN_SCORE, callerHash, annotateServed, annotateServedAsync,
   __testSetFilePath, __testSetLineCap, __testState, __testReset, WISH_STALE_DAYS,
-  rotateWishes, wishRetentionDays, WISH_RETENTION_DEFAULT_DAYS, clusterHash,
+  rotateWishes, wishRetentionDays, WISH_RETENTION_DEFAULT_DAYS, clusterHash, needShape,
 } from "../src/wish.js";
 import { oursMs, OURS_READING } from "./lib/ours-clock.js";
 
@@ -188,6 +188,39 @@ function freshFile(tag) {
   ok(!rows[0].served && !rows[1].served, "no cluster is marked served: the annotation reports evidence, never a verdict");
 }
 
+// --- placeholders and one-word searches never qualify, and stay on the board ---
+{
+  for (const [text, want] of [
+    ["test", "placeholder"], ["sample_need", "placeholder"], ["sample need", "placeholder"], ["a benign test request", "placeholder"],
+    ["acmebrand", "one_word"], ["acme-brand", "one_word"], ["0x000000000000000000000000000000000000a402", "one_word"], ["sitio-r\u00e1pido", "one_word"],
+    ["sms test numbers", null], ["fetch a web page", null], ["test my webhook", null], ["\u5929\u6c17\u4e88\u5831\u3092\u53d6\u5f97\u3059\u308b", null], ["\u043f\u043e\u0433\u043e\u0434\u0430", null],
+  ]) ok(needShape(text) === want, `needShape("${text}") is ${want} (${needShape(text)})`);
+
+  const file = freshFile("not-demand");
+  const DAY = 86_400_000, now = Date.now();
+  const five = (need, sources, at) => [0, 1, 2, 3, 4].map((i) => JSON.stringify({ need, source: sources[i % sources.length], ts: at + i * DAY, caller: `c${i}` }));
+  const board = (at) => [...five("sample_need", ["mcp", "api"], at), ...five("acmebrand", ["find-miss"], at), ...five("notary", ["find-miss", "api"], at), ...five("repaint a garden fence", ["find-miss"], at)];
+  writeFileSync(file, board(now - 5 * DAY).join("\n") + "\n");
+  __testSetFilePath(file);
+  const agg = getWishesAggregate({ detailed: true });
+  const by = Object.fromEntries(agg.clusters.map((c) => [c.text, c]));
+  ok(by.sample_need?.qualified === false && by.sample_need.notDemand === "placeholder", "placeholder text is listed with its reason and not qualified");
+  ok(by.acmebrand?.qualified === false && by.acmebrand.notDemand === "one_word_search" && by.acmebrand.count === 5 && by.acmebrand.callers === 5, "a one-word search is listed and counted in full, with its reason, not qualified");
+  ok(by.notary?.qualified === true && by.notary.notDemand === null, "a single word somebody also asked for explicitly qualifies");
+  ok(by["repaint a garden fence"]?.qualified === true && by["repaint a garden fence"].notDemand === null, "a task phrase still qualifies on searches alone");
+  ok(getWishesAggregate().qualifiedClusters === 2, "the public beacon counts the same two");
+  // Rotated lines keep no text, so the two that are not demand are rolled up without callers.
+  writeFileSync(file, board(now - (WISH_RETENTION_DEFAULT_DAYS + 20) * DAY).join("\n") + "\n");
+  __testSetFilePath(file);
+  const before = getWishesAggregate();
+  await rotateWishes({ now });
+  const left = readFileSync(file, "utf8");
+  ok(before.qualifiedClusters === 2 && JSON.stringify(getWishesAggregate()) === JSON.stringify(before) && !/acmebrand|sample_need/.test(left), `rotation changes no published count and keeps no text (${before.qualifiedClusters})`);
+  await rotateWishes({ now: now + DAY });
+  __testSetFilePath(file);
+  ok(getWishesAggregate().qualifiedClusters === 2, "nor does a restart");
+}
+
 // --- qualification, end-to-end through recordWish + getWishesAggregate ---
 {
   // A single-source burst to the threshold in one sitting: recorded and
@@ -240,7 +273,7 @@ function freshFile(tag) {
   const agg = getWishesAggregate({ detailed: true });
   const row = agg.clusters[0];
   const keys = Object.keys(row).sort();
-  ok(JSON.stringify(keys) === JSON.stringify(["callers", "count", "firstSeen", "issueOpened", "lastSeen", "qualified", "sources", "text"]), `aggregate row has exactly the documented keys, no raw context (got ${keys.join(",")})`);
+  ok(JSON.stringify(keys) === JSON.stringify(["callers", "count", "firstSeen", "issueOpened", "lastSeen", "notDemand", "qualified", "sources", "text"]), `aggregate row has exactly the documented keys, no raw context (got ${keys.join(",")})`);
   ok(row.callers === 1 && !/10\.0\.5\.1/.test(JSON.stringify(agg)), "callers is a COUNT of day-scoped hashes; the address itself never reaches the board");
   ok(!("context" in row), "aggregate row never carries a raw context field");
   ok(row.text.includes("<script>") && !row.text.includes("&lt;"), `aggregate text is the raw text; a renderer escapes it (got ${row.text})`);

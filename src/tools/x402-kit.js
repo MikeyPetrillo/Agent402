@@ -923,9 +923,9 @@ export const X402_TOOLS = [
   {
     route: "GET /api/demand-radar", name: "agent demand radar", slug: "demand-radar", category: "research", price: "$0.05",
     description:
-      "What agents want that no one is serving yet: the paid intelligence layer over Agent402's agent-demand board, for x402 sellers deciding what to build next. Ranks the aggregated wish clusters (searches that found nothing + explicit tool requests) and adds the analysis the free aggregate beacon (/api/wishes, counts only) doesn't have: signalType classifies each cluster as 'explicit-request' (agents proactively asked, build it), 'discoverability' (dominated by find-misses, the capability may exist but ranking failed, so improve discovery before building), or 'mixed'; nearThreshold marks clusters within 2 signals of the build threshold (the strongest build signals), with gapToThreshold as the exact distance; obvious operator/CI test traffic is flagged noise:true, never silently dropped. Every row also carries the board's own qualification read: callers (distinct day-scoped callers), spanHours (first to last signal) and qualified:true when the cluster clears the bar the free /api/wishes counts (qualifyMinCallers distinct callers AND either two signal sources or qualifyMinSpanHours of span), a repeated submission from one caller never qualifies, however many times it asks. sort: 'count' (default) or 'recent' (by lastSeen); minCount filters low-signal noise; qualifiedOnly:true keeps only qualified clusters (qualifiedClusters in the envelope is the same count the free beacon reports). ?sort=count&limit=10",
+      "What agents want that no one is serving yet: the paid intelligence layer over Agent402's agent-demand board, for x402 sellers deciding what to build next. Ranks the aggregated wish clusters (searches that found nothing + explicit tool requests) and adds the analysis the free aggregate beacon (/api/wishes, counts only) doesn't have: signalType classifies each cluster as 'explicit-request' (agents proactively asked, build it), 'discoverability' (dominated by find-misses, the capability may exist but ranking failed, so improve discovery before building), or 'mixed'; nearThreshold marks clusters within 2 signals of the build threshold (the strongest build signals), with gapToThreshold as the exact distance; obvious operator/CI test traffic is flagged noise:true, never silently dropped. Every row also carries the board's own qualification read: callers (distinct day-scoped callers), spanHours (first to last signal) and qualified:true when the cluster clears the bar the free /api/wishes counts (qualifyMinCallers distinct callers AND either two signal sources or qualifyMinSpanHours of span), a repeated submission from one caller never qualifies, however many times it asks, and neither does a row with notDemand set: 'placeholder' (test text) or 'one_word_search' (one word callers only searched for, often a product or seller name). sort: 'count' (default) or 'recent' (by lastSeen); minCount filters low-signal noise; qualifiedOnly:true keeps only qualified clusters (qualifiedClusters in the envelope is the same count the free beacon reports). ?sort=count&limit=10",
     pageSummary:
-      "Ranked clusters of what agents asked for and no tool served yet, for sellers deciding what to build. Clusters aggregate searches that found nothing and explicit tool requests. Each carries signalType ('explicit-request', 'discoverability' when find-misses dominate, or 'mixed'), nearThreshold and gapToThreshold (distance to the build threshold), noise:true on operator or CI test traffic, and the board's qualification read: callers (distinct, day-scoped), spanHours and qualified. A repeated submission from one caller never qualifies. sort: 'count' (default) or 'recent'; minCount filters low counts; qualifiedOnly:true keeps qualified clusters. The free /api/wishes gives counts only. ?sort=count&limit=10",
+      "Ranked clusters of what agents asked for and no tool served yet, for sellers deciding what to build. Clusters aggregate searches that found nothing and explicit tool requests. Each carries signalType ('explicit-request', 'discoverability' when find-misses dominate, or 'mixed'), nearThreshold and gapToThreshold (distance to the build threshold), noise:true on operator or CI test traffic, and the board's qualification read: callers (distinct, day-scoped), spanHours and qualified. A repeated submission from one caller never qualifies, nor does test text or a one-word search (notDemand). sort: 'count' (default) or 'recent'; minCount filters low counts; qualifiedOnly:true keeps qualified clusters. The free /api/wishes gives counts only. ?sort=count&limit=10",
     tags: ["demand", "market-intelligence", "x402", "agents", "wishes", "research"],
     discovery: {
       input: { sort: "count", limit: 10, minCount: 1 },
@@ -946,7 +946,7 @@ export const X402_TOOLS = [
             text: "reverse geocode coordinates to street address",
             count: 4, sources: { api: 3, mcp: 1, "find-miss": 0 }, callers: 3,
             firstSeen: "2026-07-01T09:00:00.000Z", lastSeen: "2026-07-13T18:30:00.000Z", spanHours: 297.5,
-            qualified: true, signalType: "explicit-request", nearThreshold: true, gapToThreshold: 1, noise: false,
+            qualified: true, notDemand: null, signalType: "explicit-request", nearThreshold: true, gapToThreshold: 1, noise: false,
           }],
           generatedAt: "2026-07-14T00:00:05.000Z",
         },
@@ -1227,7 +1227,9 @@ export function computeDemandRadar(agg, input = {}) {
             : (1 - findMissShare) >= DOMINANCE ? "explicit-request"
               : "mixed";
       const text = String(c?.text || "");
-      const noise = NOISE_EXACT.has(text) || NOISE_MARKERS.some((m) => text.includes(m));
+      // The board's own reason a row is not read as a request (src/wish.js notDemandReason).
+      const notDemand = typeof c?.notDemand === "string" ? c.notDemand : null;
+      const noise = notDemand === "placeholder" || NOISE_EXACT.has(text) || NOISE_MARKERS.some((m) => text.includes(m));
       const callers = Number(c?.callers) || 0;
       const qualified = c?.qualified === true;
       if (qualified) qualifiedClusters++;
@@ -1242,6 +1244,7 @@ export function computeDemandRadar(agg, input = {}) {
         lastSeen: c?.lastSeen || null,
         spanHours,
         qualified,
+        notDemand,
         signalType,
         nearThreshold: threshold > 0 && count >= threshold - NEAR_BAND,
         gapToThreshold: threshold > 0 ? Math.max(threshold - count, 0) : null,

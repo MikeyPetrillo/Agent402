@@ -78,6 +78,7 @@ const agg = (clusters, over = {}) => ({
   ok(byText("probe-test 1752449000").noise === true, '"probe-test" marker → noise:true');
   ok(byText("stock quote launch check").noise === true, '"launch check" marker → noise:true');
   ok(byText("stock quotes for agents").noise === false, "real demand text → noise:false");
+  ok(byText("test").notDemand === null && computeDemandRadar(agg([{ ...cl("sample_need", 6, { mcp: 6 }), notDemand: "placeholder" }, { ...cl("acmebrand", 6, { "find-miss": 6 }), notDemand: "one_word_search" }])).radar.map((r) => `${r.text}:${r.notDemand}:${r.noise}`).sort().join() === "acmebrand:one_word_search:false,sample_need:placeholder:true", "the board's reason a row is not a request rides on the row, and placeholder text is noise");
   ok(byText("testing sms delivery").noise === false, 'word merely containing "test" is NOT flagged (exact-match only)');
   ok(out.radar.length === 5 && out.matchedClusters === 5, "noisy clusters are flagged but never dropped");
 }
