@@ -169,6 +169,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "tool-self-check": ["Tool self-check: paid tool failing"],
   "top-buyer-failures": ["topBuyerFailures: a top paying buyer is getting failed answers"],
   "transactional-email": ["Transactional email is not sending"],
+  "unpaid-batches": [],
   "unsettled-reports": ["unsettledReports: a burst of report runs were served and then did not settle"],
   "upstream-call-budget": ["Upstream call budget ELEVATED"],
   "upstream-ceiling": ["Upstream hard ceiling REACHED"],
