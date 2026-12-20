@@ -375,6 +375,26 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
   stellarReq.headers["payment-signature"] = Buffer.from(JSON.stringify({ x402Version: 2, accepted: { network: "stellar:pubnet" }, payload: { transaction: "AAAA" } })).toString("base64");
   await viaStellar({ slug: "quick-tool", inputs: inputs(2) }, stellarReq);
   ok(capped > 10_000 && capped <= 20_000, `a Stellar payment's expiry shortens the run as an EVM one does (${Math.round(capped)} ms of 30 s)`);
+  // Settled before its inputs: the payment's expiry no longer bounds the run, and the time settling took is off the caller's.
+  {
+    const { armSettleFirst, markSettledFirst } = await import("../src/settle-first.js");
+    const arm = (r, run) => { armSettleFirst(r, { run: async () => { await run(); markSettledFirst(r, { result: {}, at: Date.now() }); } }); return r; };
+    const slowSettle = arm(windowed(20_000, paidBy(300), { caller: true }), () => new Promise((d) => setTimeout(d, 1500)));
+    const wait0 = Date.now() + 20_000;
+    await run({ slug: "quick-tool", inputs: inputs(2) }, slowSettle);
+    const plain = capped;
+    await run({ slug: "quick-tool", inputs: inputs(2) }, windowed(20_000, paidBy(300), { caller: true }));
+    ok(capped - plain > 1_000 && wait0 > Date.now(), `the time a settlement takes comes off the caller's wait (${Math.round(plain)} ms left, ${Math.round(capped)} without it)`);
+    await run({ slug: "quick-tool", inputs: inputs(20) }, arm(paidBy(8), async () => {}));
+    ok(capped > 40_000, `a payment settled before its inputs run is not refused or cut for its expiry (${Math.round(capped)} ms)`);
+    let ran = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { ran++; return {}; } }, big } });
+    const refused = await rejects(run({ slug: "quick-tool", inputs: inputs(3) }, arm(paidBy(300), async () => { throw Object.assign(new Error("did not settle"), { statusCode: 402 }); })));
+    const invalid = []; const badReq = arm(paidBy(300), async () => { invalid.push(1); });
+    await rejects(run({ slug: "no-such-tool", inputs: inputs(3) }, badReq));
+    ok(refused?.statusCode === 402 && ran === 0 && invalid.length === 0, `a payment that does not settle runs no input, and a body the batch refuses is never charged (${refused?.statusCode}, ${ran} ran)`);
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { capped = runCeilingLeftMs(); return {}; } }, big } });
+  }
   // The answer bound: three of 6,000 bytes pass 14,000; no later input starts.
   runs = 0;
   const bounded = kit.makeBatchHandler({ enabled: () => true, maxAnswerBytes: 14_000 });
