@@ -146,10 +146,12 @@ let saved;
   const job = wf.jobs.refresh;
   ok(/workflow_run\.conclusion == 'success'/.test(job.if) && /head_branch == 'main'/.test(job.if) && /workflow_run\.event == 'push'/.test(job.if) && /head_repository\.full_name == github\.repository/.test(job.if) && /github\.ref == 'refs\/heads\/main'/.test(job.if), "only a successful push of this repository's main, or main by hand");
   ok(job.concurrency.group === "scan-listings-refresh" && job.concurrency["cancel-in-progress"] === false && !wf.concurrency, "one at a time, the group on the job");
-  ok(!/secrets\./.test(text) && Object.keys(wf.permissions).sort().join() === "contents,issues" && wf.permissions.contents === "read", "it holds no secret and least privilege");
+  ok(!/secrets\./.test(text) && JSON.stringify(wf.permissions) === '{"contents":"read"}' && !job.permissions && !/GH_TOKEN|github\.token/.test(JSON.stringify(job)), "it holds no secret, and the job that installs may write nothing");
+  const page = wf.jobs.page;
+  ok(page.permissions.issues === "write" && page.needs === "refresh" && /needs\.refresh\.result != 'skipped' && !inputs\.dry_run/.test(page.if) && !/npm /.test(JSON.stringify(page.steps)), "the page job installs nothing and does not run on a skipped or dry run");
   ok(job["timeout-minutes"] * 60_000 > 4 * WRITE_TIMEOUT_MS + 5 * 60_000, "the job outlasts the slowest run");
-  ok(/npm ci --ignore-scripts/.test(text) && (text.match(/node scripts\/check-issue\.js --title "\$TITLE"/g) || []).length === 1 && job.env.TITLE === "Scheduled check needs review: explorer-refresh", "installs run no scripts; one issue, one opener, a neutral title");
-  ok(/if \[ "\$CODE" = "2" \]; then node scripts\/check-issue\.js/.test(text) && /\[ -f out\/clean\.txt \] \|\| exit 0/.test(text), "the issue opens only on lost listings and closes only on a clean read");
+  ok(/npm ci --ignore-scripts/.test(text) && (text.match(/node scripts\/check-issue\.js --title "\$TITLE"/g) || []).length === 1 && page.env.TITLE === "Scheduled check needs review: explorer-refresh", "installs run no scripts; one issue, one opener, a neutral title");
+  ok(/if \[ "\$CODE" = "2" \]; then node scripts\/check-issue\.js/.test(text) && /\[ "\$CLEAN" = "1" \] \|\| exit 0/.test(text) && /\[ -f out\/clean\.txt \]; then echo "clean=1"/.test(text), "the issue opens only on lost listings and closes only on a clean read");
 }
 
 console.log(`\ntest-scan-listings-refresh: ${pass} passed, ${fail} failed`);

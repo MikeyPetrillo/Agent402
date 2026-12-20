@@ -844,7 +844,7 @@ try {
   }
   const claude = read("CLAUDE.md");
   ok(/`BAZAAR_MCP_KEEPALIVE`/.test(claude) && /bazaar-mcp-listings\.yml/.test(claude), "CLAUDE.md documents the workflow and its switch");
-  ok(/BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/bazaar-presence.yml")) && /names in its log each one that was listed and left, pages on one missing two checks in a row under its own issue \(fixed text, never the route issue\) whatever that switch says/.test(claude.replace(/\s*\n\s*/g, " ")), "the presence check gets the switch from the repo variable, and CLAUDE.md says the listings page under their own issue whatever it says");
+  ok(/BAZAAR_MCP_KEEPALIVE: \$\{\{ vars\.BAZAAR_MCP_KEEPALIVE \}\}/.test(read(".github/workflows/bazaar-presence.yml")) && /names in its log each one that was listed and left, pages on one missing two checks in a row and absent 24 hours under its own issue \(fixed text, never the route issue\) whatever that switch says/.test(claude.replace(/\s*\n\s*/g, " ")), "the presence check gets the switch from the repo variable, and CLAUDE.md says the listings page under their own issue whatever it says");
   {
     const wf = load(read(".github/workflows/bazaar-presence.yml"));
     const job = wf.jobs.presence;

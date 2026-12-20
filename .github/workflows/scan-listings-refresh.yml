@@ -28,9 +28,10 @@ on:
     workflows: ["Deploy to Railway"]
     types: [completed]
 
+# The job that installs packages may write nothing; the page job, which
+# installs nothing, holds issues: write.
 permissions:
   contents: read
-  issues: write
 
 jobs:
   refresh:
@@ -43,8 +44,9 @@ jobs:
     runs-on: ubuntu-24.04
     # Two writes of at most 10 minutes each (the challenge and the signed call), plus setup.
     timeout-minutes: 30
-    env:
-      TITLE: "Scheduled check needs review: explorer-refresh"
+    outputs:
+      code: ${{ steps.refresh.outputs.code }}
+      clean: ${{ steps.refresh.outputs.clean }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,6 +75,7 @@ jobs:
           node scripts/scan-listings-refresh.js
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ -f out/clean.txt ]; then echo "clean=1" >> "$GITHUB_OUTPUT"; fi
           # 2 is reported by its issue; 4 is a site that did not take it, asked again after the next deploy.
           if [ "$code" = "2" ]; then exit 0; fi
           if [ "$code" = "4" ]; then echo "::warning title=Listing not refreshed::A site did not take the refresh, or our catalog did not read whole. The next deploy asks again."; exit 0; fi
@@ -84,6 +87,22 @@ jobs:
         with:
           path: .scan-refresh
           key: scan-refresh-${{ github.run_id }}-${{ github.run_attempt }}
+
+  page:
+    needs: refresh
+    if: always() && needs.refresh.result != 'skipped' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      TITLE: "Scheduled check needs review: explorer-refresh"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
       # An open issue this check filed under a previous title gets the current
       # one, so the lookup below finds it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -93,13 +112,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/adopt-issue-titles.js
       - name: Open or close the one issue
-        if: always() && !inputs.dry_run
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          CODE: ${{ steps.refresh.outputs.code }}
+          CODE: ${{ needs.refresh.outputs.code }}
+          CLEAN: ${{ needs.refresh.outputs.clean }}
         run: |
           if [ "$CODE" = "2" ]; then node scripts/check-issue.js --title "$TITLE"; exit 0; fi
-          [ -f out/clean.txt ] || exit 0
+          [ "$CLEAN" = "1" ] || exit 0
           OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
           if [ -n "$OPEN" ]; then
             gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
