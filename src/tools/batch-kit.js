@@ -336,8 +336,8 @@ function leaveLane() {
   const w = lane.waiting.shift();
   if (w) { clearTimeout(w.timer); w.resolve(true); } else lane.held = false;
 }
-/** The time `items` inputs need at one query each, `gapMs` apart, under a ceiling. */
-export const paceNeedMs = (items, gapMs, ceilingMs) => Math.min(2 * items * gapMs, Math.max(paceLeastMs(items, gapMs), 0.85 * ceilingMs));
+/** The time `queries` sends need, `gapMs` apart, under a ceiling. */
+export const paceNeedMs = (queries, gapMs, ceilingMs) => Math.min(2 * queries * gapMs, Math.max(paceLeastMs(queries, gapMs), 0.85 * ceilingMs));
 /** The least they can take: what a batch with no other waiting is held to. */
 export const paceLeastMs = (queries, gapMs) => 1.1 * queries * gapMs;
 /** The hint of a 422 that names the inputs a tool refused while the batch ran. */
@@ -439,18 +439,19 @@ export function makeBatchHandler(deps = {}) {
     // Something of this batch ended: it keeps the lane for another stretch.
     const moved = () => { clearTimeout(stall); if (laned) { stall = setTimeout(leave, Math.max(0, Math.min(stallMs, holdUntil - Date.now()))); stall.unref?.(); } };
     const tooManyForPace = () => bad(`These ${inputs.length} inputs do not fit the time this call has, at the rate this tool's queries are sent.${notChargedHere()} ${settledBeforeRun(req) ? "Or send fewer inputs per batch, with a new payment." : "Send fewer inputs per batch."}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
+    const shortByUs = () => bad(`This server was busy for part of the time this call has, and too little is left to settle its payment and run the other ${prepared.length - 1} input(s); a batch is answered whole or not at all.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. Or send fewer inputs per batch.`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
     // Waits for the lane while the rest would still fit after it; else busy, uncharged.
-    const enterLane = async (items) => {
+    const enterLane = async (queries) => {
       const gap = paceOf.get(def.slug);
       if (!gap || laned) return;
       const left = endsAt - Date.now(), orFewer = `Or send fewer inputs per batch${settledBeforeRun(req) ? ", with a new payment" : ""}.`;
       // One input at most has run for a batch still to be charged first.
       const refuse = () => { if (!answered || settleFirstWaiting(req)) oursRefused(req); if (!answered) markResendRanNothing(req); };
       // No wait helps this one: it is too large for the time it has.
-      if (left < paceLeastMs(items, gap)) { refuse(); throw tooManyForPace(); }
-      const room = left - paceNeedMs(items, gap, deps.ceilingMs || BATCH_CEILING_MS);
+      if (left < paceLeastMs(queries, gap)) { refuse(); throw tooManyForPace(); }
+      const room = left - paceNeedMs(queries, gap, deps.ceilingMs || BATCH_CEILING_MS);
       laned = await takeLane(Math.max(0, room));
-      holdFor(items);
+      holdFor(queries);
       moved();
       if (!laned) refuse();
       if (!laned) throw bad(`Other batches are using this tool's query rate right now, so this one was not completed.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. ${orFewer}`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
@@ -470,7 +471,7 @@ export function makeBatchHandler(deps = {}) {
         // Our estimate, so it is not held against the buyer.
         oursRefused(req);
         // With our own waits back it would have fitted: we were busy.
-        if (endsAt - Date.now() + oursMs >= needMs) throw bad(`This server was busy for part of the time this call has, and too little is left to settle its payment and run the other ${prepared.length - 1} input(s); a batch is answered whole or not at all.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. Or send fewer inputs per batch.`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
+        if (endsAt - Date.now() + oursMs >= needMs) throw shortByUs();
         const took = Math.max(0.1, Math.round(tookMs / 100) / 10), why = endsAt - Date.now() < restMs
           ? `The first input took ${took} s, and at that speed the other ${prepared.length - 1} would not end in the time this call has`
           : `Too little of this call's time is left to settle its payment and run the other ${prepared.length - 1}`;
@@ -479,8 +480,9 @@ export function makeBatchHandler(deps = {}) {
       const gap = currentRequestScope()?.queryPaceMs;
       // The rest at what the first one took: an input can send more than one query.
       const restQueries = (prepared.length - 1) * Math.max(1, ourSends() - sentBefore);
-      if (first.ok && gap > 0 && endsAt - Date.now() < paceLeastMs(restQueries, gap)) { oursRefused(req); throw tooManyForPace(); }
-      if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(prepared.length - 1); }
+      const least = gap > 0 ? paceLeastMs(restQueries, gap) : 0;
+      if (first.ok && endsAt - Date.now() < least) { oursRefused(req); throw endsAt - Date.now() + oursMs >= least ? shortByUs() : tooManyForPace(); }
+      if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(restQueries); }
       if (first.ok) {
         const left = endsAt - Date.now();
         // The lane is kept while it settles, however long that takes: given up

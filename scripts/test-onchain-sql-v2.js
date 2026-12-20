@@ -313,7 +313,7 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
     armSettleFirst(req, { run: async () => { charged++; markSettledFirst(req, { result: {}, at: Date.now() }); } });
     const inputs = Array.from({ length: 20 }, (_, k) => ({ sql: `SELECT COUNT(*) AS txs FROM base.transactions WHERE block_number > ${k} LIMIT 1` }));
     return new Promise((done) => requestTimingMiddleware(() => "k")({ headers: {} }, new EventEmitter(), () => {
-      batch.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug, inputs }, req).then((x) => done({ x, charged }), (e) => done({ e, charged }));
+      batch.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug, inputs }, req).then((x) => done({ x, charged }), (e) => done({ e, charged, ours: batch.batchRefusedByUs(req) }));
     }));
   };
   globalThis.fetch = stubFetch; fresh(); kit._resetSqlPacerForTest(5, 1);
@@ -325,7 +325,7 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
     fresh(); kit._resetSqlPacerForTest(250, 1);
     if (known) await run("onchain-sql-lean", 9_000);
     const two = await run("onchain-sql-lean-v2", 9_000), n2 = sent.length;
-    ok(two.charged === 0 && two.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(two.e.message), `an input that takes two queries is planned for as two (${two.e?.statusCode}, charged ${two.charged}, ${n2} sent)`);
+    ok(two.charged === 0 && two.ours && two.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(two.e.message), `an input that takes two queries is planned for as two (${two.e?.statusCode}, charged ${two.charged}, ${n2} sent)`);
   }
   // Control: one query an input at that rate is served.
   fresh(); kit._resetSqlPacerForTest(250, 1);

@@ -447,6 +447,24 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 5; sc().querySends = (sc().querySends || 0) + (++sendTries === 1 ? 500 : 1); if (sendTries === 1) throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); return {}; } }, big } });
     const paidBefore = retriedPaid, sentTwice = await tries(20, 12_000).catch((e) => e);
     ok(sentTwice.complete === true && retriedPaid === paidBefore + 1, `an input tried again is counted by its last try's queries (${sentTwice.complete ? "served" : sentTwice.message})`);
+    {
+    // Short of time for two queries an input only because another batch held the turn: we were busy.
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "two-tool", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; await new Promise((d) => setTimeout(d, 20)); return {}; } }, big } });
+    let twoPaid = 0;
+    const goTwo = (n, settleMs) => scoped(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000 })({ slug: "two-tool", inputs: inputs(n) }, arm(paidBy(300), async () => { twoPaid++; await new Promise((d) => setTimeout(d, settleMs)); })));
+    const byItself = await goTwo(20, 0).catch((e) => e), holder = goTwo(2, 3_800);
+    await new Promise((d) => setTimeout(d, 100));
+    const behind = await rejects(goTwo(20, 0));
+    await holder;
+    ok(byItself.complete === true && twoPaid === 2 && behind?.statusCode === 503 && behind.retryAfter > 0 && /^This server was busy/.test(behind.message), `a batch that fits but for our own wait is told we were busy (${byItself.complete ? "served" : byItself.message}; ${behind?.statusCode} ${behind?.message?.slice(0, 40)})`);
+    // Its pace not yet known, a batch asks for the turn with both queries of each input counted.
+    const coldTwo = kit.configureBatch({ catalog: { quick: { ...quick, slug: "two-tool", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; await new Promise((d) => setTimeout(d, 20)); return {}; } }, cold: { ...quick, slug: "cold-two", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 200; sc().querySends = (sc().querySends || 0) + 2; return {}; } }, big } });
+    const holder2 = goTwo(2, 3_000), paidThen = twoPaid;
+    await new Promise((d) => setTimeout(d, 100));
+    const coldRun = await rejects(scoped(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000 })({ slug: "cold-two", inputs: inputs(20) }, arm(paidBy(300), async () => { twoPaid += 10; }))));
+    await holder2;
+    ok(coldTwo > 0 && coldRun?.statusCode === 503 && /^Other batches/.test(coldRun.message) && twoPaid === paidThen + 1, `and one whose pace was not known asks for the turn at two queries an input, uncharged (${coldRun?.statusCode} ${coldRun?.message?.slice(0, 40)}, ${twoPaid - paidThen} charged)`);
+    }
     // An input our limit refused beside one the clock cut off: ours, not the source's.
     let mixN = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { const n = ++mixN; if (n === 1) { await new Promise((d) => setTimeout(d, 30)); return {}; } if (n === 2) { await new Promise((d) => setTimeout(d, 60)); throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); } await new Promise((d) => setTimeout(d, 700)); throw new Error("cut off"); } }, big } });
@@ -509,6 +527,18 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     };
     const held = await afterSettle(false), hung = await afterSettle(true);
     ok(held.b >= held.lastA && hung.b < 2_000, `after a slow settlement a batch keeps its turn for its other inputs, and gives it up when they hang (${held.b} after ${held.lastA}; ${hung.b} ms)`);
+    // Its turn is held for both queries of each input after it is charged.
+    {
+      const began = [];
+      kit.configureBatch({ catalog: { quick: { ...quick, slug: "pair-tool", handler: async (x) => { began.push([x.who, Date.now()]); const c = currentRequestScope(); c.queryPaceMs = 100; c.querySends = (c.querySends || 0) + 2; await new Promise((d) => setTimeout(d, x.who === "a" ? 800 : 20)); return {}; } }, big } });
+      const go = (who, n) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 1_000 })({ slug: "pair-tool", inputs: inputs(n).map((x) => ({ ...x, who })) }, arm(paidBy(300), async () => {})));
+      await go("warm", 2);
+      const a = go("a", 10);
+      await new Promise((d) => setTimeout(d, 20));
+      await Promise.all([a, go("b", 2)]);
+      const b1 = began.find(([w]) => w === "b")[1], aN = began.findLast(([w]) => w === "a")[1];
+      ok(b1 >= aN + 700, `a charged batch of two queries an input keeps its turn to the end (${b1 - aN} ms after its last input began)`);
+    }
     // The note of buyers whose next batches are charged first.
     const note = await import("../src/batch-charge-first.js");
     note._batchChargeFirstResetForTest();
