@@ -14,11 +14,11 @@ Listings:
 - Our entries on x402scan and MPPScan are refreshed after a deploy when the catalog changed.
 
 Checks:
-- Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere, a missing network and an unreadable check still open one at once.
+- Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere and a check that cannot be read do not wait the 7 days.
 - The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.
 
 Operators:
-- One early mail is sent when a wallet is running low.
+- We get one early mail when a wallet of ours is running low.
 
 ### 2026-12-20 (Credits and start pages)
 Site:
@@ -35,7 +35,7 @@ Payments:
 - On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first input, once the rest clearly fits in its time, when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.
 
 Reliability:
-- On a server that sets `BATCH_JOBS=on`, batches of several inputs to a tool whose queries are sent at a set pace take turns, and one that could not finish in its time is refused instead of started.
+- On a server that sets `BATCH_JOBS=on`, batches of several inputs to a tool whose queries are sent at a set pace take turns, and one found not to fit in its time is refused early.
 
 ## v2.29.8 - 2026-12-19
 

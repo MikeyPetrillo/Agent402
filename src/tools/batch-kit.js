@@ -81,7 +81,7 @@
 // own (src/settle-first-meter.js BATCH_LANE), at the tool's price for each
 // input that answered, was refused or ran out the batch's time, not one the
 // source failed. While that budget is spent a wallet that never settled is
-// charged once its batch's first input has answered, before the rest run. Nobody
+// charged once its batch's first input has answered and the rest clearly fits in its time. Nobody
 // is refused for other buyers' unpaid runs.
 //
 // WHAT IS HELD. Each answer's bytes are counted as it arrives and an answer
@@ -358,14 +358,15 @@ export const batchCutShortByUs = (req) => Boolean(req && typeof req === "object"
 const refusedByUs = new WeakSet();
 const oursRefused = (req) => { if (req && typeof req === "object") refusedByUs.add(req); };
 /** Did this batch end on a limit of ours (our query rate, a busy pool, more
- *  inputs than that rate fits in its time, or that
+ *  inputs than that rate fits in its time before any ran, or that
  *  time itself) with no more than a first input run unpaid? The per-buyer
  *  guard does not count it. */
 export const batchRefusedByUs = (req) => Boolean(req && typeof req === "object" && refusedByUs.has(req));
 const inputsFailed = new WeakSet();
 const inputsFailedIn = (req) => { if (req && typeof req === "object") inputsFailed.add(req); };
 /** Did this batch end on its own inputs: one refused as it ran, answers too
- *  large together, or too slow with no limit of ours met? */
+ *  large together, too many for the pace once one had run, or too slow
+ *  with no limit of ours met? */
 export const batchInputsFailed = (req) => Boolean(req && typeof req === "object" && inputsFailed.has(req));
 
 export function makeBatchHandler(deps = {}) {

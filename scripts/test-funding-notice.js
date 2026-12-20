@@ -27,7 +27,7 @@ const deps = (st) => ({ enabled: () => true, send: async (m) => { if (up) mails.
   drain("base", NOW, 16); // 10 left, 6 a day, line 2: 1.3 days
   const sent = await sendFundingNotice({ now: NOW });
   ok(sent.join() === "base" && mails.length === 1 && mails[0].subject === "Agent402 wallet running low: base", `a wallet that turns low-soon is mailed, a steady one is not (${sent.join()})`);
-  ok(/Wallet "base": balance 10 USD\. At the current spend of 6 USD a day it reaches its low mark of 2 USD in about 1\.3 days\./.test(mails[0].text), `the mail names the wallet, its balance, line and days left (${mails[0].text.split("\n")[0]})`);
+  ok(/Wallet "base": balance 10 USD\. At the current spend of 6 USD a day it reaches its low mark of 2 USD\. Days left before then: about 1\.3\./.test(mails[0].text), `the mail names the wallet, its balance, line and days left (${mails[0].text.split("\n")[0]})`);
   ok((await sendFundingNotice({ now: NOW + 60_000 })).length === 0 && (await sendFundingNotice({ now: NOW + FUNDING_NOTICE_CHECK_MS })).length === 0 && mails.length === 1, "no second mail while it stays low-soon");
   __resetFundingNoticeForTest(deps(st));
   ok((await sendFundingNotice({ now: NOW + 2 * FUNDING_NOTICE_CHECK_MS })).length === 0, "nor from another container or after a restart: the mark is shared");

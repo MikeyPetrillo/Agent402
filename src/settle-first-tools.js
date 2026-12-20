@@ -52,7 +52,7 @@ export const REPORT_DEADLINE_SLUGS = new Set(SETTLE_FIRST_REPORT_TOOLS.map((t) =
  *  jobs are parked and resumed across calls), dub, redact-chat and image-describe, behind the chat gateway's settle point,
  *  and video-join, whose voiceover runs the speech tier's handler behind its settle point. */
 export const SETTLE_FIRST_SHARED_TOOLS = [...IMAGES_FAST_TOOLS.filter((t) => !PARKED_VIDEO_SLUGS.has(t.slug)), ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...VIDEO_JOIN_TOOLS];
-/** The batch tool: its handler settles once its first input has answered and before the rest run. */
+/** The batch tool: its handler settles once its first input has answered and the rest clearly fits in its time. */
 export const SETTLE_FIRST_BATCH_TOOLS = BATCH_TOOLS_ALL;
 /** Every /v1 model wire; server.js serves the enabled subset. */
 export const SETTLE_FIRST_GATEWAY_TOOLS = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES_TOOLS, ...LLM_GEMINI_TOOLS, ...LLM_RESPONSES_TOOLS];

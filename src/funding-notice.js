@@ -28,7 +28,7 @@ let deps = defaults(), doc = null, nextAt = 0, running = null;
 /** The mail for wallets running low: [{ key, balance, line, unit, daysLeft, spendPerDay }]. */
 export function fundingNoticeMail(wallets) {
   const n = (v) => Number(Number(v).toFixed(4)).toString();
-  const lines = wallets.map((w) => `Wallet "${w.key}": balance ${n(w.balance)} ${w.unit}. At the current spend of ${n(w.spendPerDay)} ${w.unit} a day it reaches its low mark of ${n(w.line)} ${w.unit} in about ${n(w.daysLeft)} days.`);
+  const lines = wallets.map((w) => `Wallet "${w.key}": balance ${n(w.balance)} ${w.unit}. At the current spend of ${n(w.spendPerDay)} ${w.unit} a day it reaches its low mark of ${n(w.line)} ${w.unit}. Days left before then: about ${n(w.daysLeft)}.`);
   const text = `${lines.join("\n\n")}\n\nNothing has stopped. Top it up by hand when you can; no other mail is sent for a wallet until it has recovered.\n`;
   return { subject: `Agent402 wallet running low: ${wallets.map((w) => w.key).join(", ")}`.slice(0, 150), text, html: `<p>${text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n\n/g, "</p><p>")}</p>` };
 }
