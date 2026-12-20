@@ -12,7 +12,8 @@
 // it may not (and an end's expression the same way: endForm): plain decimal text, a date with a four-digit year at most (and a time of
 // that day), a time inside the day, an interval of short counts, or text a number, date
 // or time type does not read. Any other spelling (0x, digits joined by _, a year BC or
-// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven.
+// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven. Nor is a range from
+// midnight to the day's last minute, unless a cast says its column holds dates too.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
@@ -182,8 +183,21 @@ const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
 // Two ends three hours or more further apart by their offsets than by their clocks: every
 // time of day on a column that keeps the time and its offset. (A clock change moves one by an hour.)
 const OFFSETS_APART = 180;
-const endOf = (node) => ({ at: numberOf(node), offset: offsetOf((castOf(node)?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "") });
-const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART);
+// A time column reads only the clock of a dated end, so midnight of one day to the last
+// minute of any day is its whole day; a date or timestamp cast says the column is not one.
+const LAST_MINUTE = 23 * 3600 + 59 * 60;
+function clockOf(text) {
+  const t = text.trim().replace(/\s+/g, " "), dated = DATED.exec(t);
+  if (dated) return dated[2] === undefined ? undefined : clockSeconds(dated[2]);
+  const timed = TIMED.exec(t);
+  return timed ? clockSeconds(timed[1], timed[2]) : undefined;
+}
+function endOf(node) {
+  const cast = castOf(node), text = (cast?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "";
+  return { at: numberOf(node), offset: offsetOf(text), clock: /^(?:date|timestamp(?:tz)?)$/.test(cast?.type ?? "") ? undefined : clockOf(text) };
+}
+const wholeDay = (lo, hi) => lo.clock === 0 && hi.clock >= LAST_MINUTE;
+const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART) && !wholeDay(lo, hi);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
 // The forms a range's end may take. Anything else (arithmetic over numbers, a
