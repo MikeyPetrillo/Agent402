@@ -39,7 +39,7 @@ const connectorBox = (baseUrl) => {
       <h2 id="claude-h">Using Claude?</h2>
       <p>Add Agent402, tap Connect and sign in with your email. You can buy credits right there, with no key to copy.</p>
       <p class="cr-small">Another app? Give it <span class="cr-addr">${esc(url)}</span> or <a href="/start">see the steps for your app</a>.</p>
-      <p class="cr-small">${esc(CLAUDE_PLAN_NOTE)}</p>
+      <p class="cr-small">${esc(START_FREE_PLAN_NOTE)}</p>
     </div>
     <a class="btn btn-primary" href="${esc(connectorInstallLink(url))}" rel="noopener">Add to Claude</a>
   </section>`;
@@ -86,7 +86,7 @@ export const CREDITS_CSS = `
   .cr-pack .err:empty{display:none}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
-  @media (max-width:600px){.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
+  @media (max-width:600px){.trust{gap:var(--sp-1) var(--sp-4)}.cr-claude{padding:var(--sp-4) var(--sp-4)}.cr-claude .btn{width:100%;justify-content:center}.cr-claude>div{flex-basis:100%}.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
 `;
 
 export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn(), query = {} } = {}) {
@@ -164,7 +164,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   ${salesEnabled ? `<section class="cr-know" aria-labelledby="know-h">
     <h2 id="know-h">Good to know</h2>
     <ul>
-      <li>You sign in with your email before you pay, and your bank may ask you to confirm the payment.</li>
+      ${connector ? `<li>${esc(START_TEAM_NOTE)} ${esc(CLAUDE_NAME_NOTICE)}</li>
+      ` : ""}<li>You sign in with your email before you pay, and your bank may ask you to confirm the payment.</li>
       <li>A balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)}. Ask for the unspent balance back from your <a href="${ACCOUNT_PATH}">balance page</a>: it goes to the payment method that paid.</li>
       <li id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</li>
       <li id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</li>${creditsPromoCodesOn() ? `
