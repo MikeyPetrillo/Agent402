@@ -9,7 +9,8 @@
 # fixed text and the run link, except a release above our pin, which waits 7
 # days (scripts/lib/lag-wait.js) in the run summary first; a source not measured three runs in a row does
 # too. A run that reads every source with every pin current and our stated
-# version newest closes it. Names and versions are in this job's log only.
+# version newest closes it. A published security advisory that names a pinned
+# version never waits: it opens the issue the day it is read. Names and versions are in this job's log only.
 # Public reads with this job's read-only token, no install, spends nothing.
 name: Protocol drift read (daily)
 

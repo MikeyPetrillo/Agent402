@@ -51,6 +51,10 @@ const payToSource = (t, net) => {
   const s = t.payToSourceByNetwork?.[net];
   return s === "live" || s === "origin" || s === "registry" ? s : isRegistry(t) ? "registry" : "origin";
 };
+/** The most networks a folded row holds. A fold reads what the rows before it
+ *  gathered, so without a bound a document that spells one route many ways,
+ *  each on networks of its own, costs the square of its rows. */
+export const MAX_FOLDED_NETWORKS = 64;
 const PAYEE_RANK = { registry: 0, origin: 1, live: 2 };
 
 // Fields that stand or fall together: the folded row takes each group whole
@@ -89,7 +93,7 @@ function foldTwo(own, other, lent = false) {
   // Price.
   const a = micro(own), b = lent ? null : micro(other);
   const live = (lent ? [own] : [own, other]).filter(liveQuote).sort((x, y) => (Number(y.quoteObservedAt) || 0) - (Number(x.quoteObservedAt) || 0))[0];
-  const from = live || (a != null || own.pricing !== undefined || b == null ? own : other);
+  const from = live || (a != null || (own.pricing !== undefined && !registry) || b == null ? own : other);
   takeGroup(out, PRICE_FIELDS, from);
   if (out.price === undefined) out.price = null;
   const paid = own.paid ?? other.paid;
@@ -108,13 +112,16 @@ function foldTwo(own, other, lent = false) {
   // the registry still records is one the seller has since left.
   const ownNets = Array.isArray(own.networks) ? own.networks : [], otherNets = Array.isArray(other.networks) ? other.networks : [];
   const ownRead = registry && ownNets.length > 0 && Number(own.networksVerifiedAt) > 0 && String(own.networksVerifiedMethod || "").toUpperCase() === verbOf(own);
-  const nets = ownRead ? ownNets : [...new Set([...ownNets, ...otherNets])];
+  const nets = (ownRead ? ownNets : [...new Set([...ownNets, ...otherNets])]).slice(0, MAX_FOLDED_NETWORKS);
   if (nets.length) out.networks = nets;
   const payTo = {}, sources = {};
+  let payees = 0;
   for (const t of [own, other]) {
     for (const [net, addr] of Object.entries(t.payToByNetwork || {})) {
-      const s = payToSource(t, net);
-      if (!Object.hasOwn(payTo, net) || PAYEE_RANK[s] > PAYEE_RANK[sources[net]]) { payTo[net] = addr; sources[net] = s; }
+      const s = payToSource(t, net), known = Object.hasOwn(payTo, net);
+      if (!known && payees >= MAX_FOLDED_NETWORKS) continue;
+      if (!known) payees++;
+      if (!known || PAYEE_RANK[s] > PAYEE_RANK[sources[net]]) { payTo[net] = addr; sources[net] = s; }
     }
   }
   if (Object.keys(payTo).length) { out.payToByNetwork = payTo; out.payToSourceByNetwork = sources; }
@@ -130,11 +137,11 @@ function foldTwo(own, other, lent = false) {
 /** The rows of one operation as listed: one row, or the rows as they came
  *  when they are different offers. */
 function foldGroup(rows, pricedElsewhere) {
-  const docs = [], offers = [];
+  const docs = [], offers = [], offerAt = new Map();
   for (const t of rows) {
     if (!isRegistry(t)) { docs.push(t); continue; }
-    const same = offers.findIndex((o) => micro(o) === micro(t) && wordsOf(o) === wordsOf(t));
-    if (same < 0) offers.push(t); else offers[same] = foldTwo(offers[same], t);
+    const offer = JSON.stringify([micro(t), wordsOf(t)]), same = offerAt.get(offer);
+    if (same === undefined) { offerAt.set(offer, offers.length); offers.push(t); } else offers[same] = foldTwo(offers[same], t);
   }
   let own = null;
   const apart = [];
@@ -185,7 +192,9 @@ export function foldOperationRows(tools) {
   const at = new Map(), gone = new Set(); // index -> the rows listed there
   for (const g of groups) {
     const rows = g.map((i) => tools[i]);
-    const kept = foldGroup(rows, pricedElsewhere);
+    // A row that cannot be read is left for the reader that contains it.
+    let kept;
+    try { kept = foldGroup(rows, pricedElsewhere); } catch { continue; }
     if (kept.length === rows.length) continue;
     at.set(g[0], kept);
     for (const i of g) gone.add(i);

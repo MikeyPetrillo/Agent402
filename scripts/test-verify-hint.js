@@ -473,8 +473,10 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["upto_facilitator_mismatch", "upto_facilitator_mismatch", "rebuild-payment", /extra\.facilitatorAddress/],
     ["some_new_facilitator_code", "some_new_facilitator_code", "fresh-authorization", /refused before settlement/],
   ]) {
+    // What a payment already taken gets when it is sent again never says nothing was charged.
+    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "transfer-reverted"]);
     const r = await refuse(reason);
-    ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && /othing was charged/.test(r.hint), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
+    ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && (RESENT.has(want) ? /sent before, that attempt may have been charged/.test(r.hint) && !/othing was charged/.test(r.hint) : /othing was charged/.test(r.hint)), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
   }
   // The chain refused the simulated transfer: the Permit2 approval is named as a cause, and the balance is read for the Permit2 payer.
   const covered = await refuse(REVERT, 5);

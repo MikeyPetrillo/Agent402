@@ -99,6 +99,17 @@ const reg = (x) => ({ seller: O, method: "POST", route: "/v1/a", name: "/v1/a", 
     const two = stored([doc({ route: `/v1/p/${pair[0]}`, price: "$0.01" }), doc({ route: `/v1/p/${pair[1]}`, price: "$0.50" })]);
     ok(two.length === 2 && two.map((t) => t.price).join() === "$0.01,$0.50", `and so it does spelled two ways, ${pair[0]} first (${two.map((t) => t.price)})`);
   }
+  // A document that spells one route in many ways, each on networks of its own, costs no more than its size.
+  {
+    const spell = (i) => "/v1/many" + [...Array(11)].map((_, b) => ((i >> b) & 1 ? `/:p${b}` : `/{p${b}}`)).join("");
+    const many = [...Array(2000)].map((_, i) => { const nets = [...Array(10)].map((_, n) => `eip155:${1_000_000 + i * 10 + n}`); return doc({ route: spell(i), networks: nets, payToByNetwork: Object.fromEntries(nets.map((x) => [x, W1])) }); });
+    const t0 = process.cpuUsage(), one = foldOperationRows(many), used = process.cpuUsage(t0);
+    const ms = (used.user + used.system) / 1000;
+    ok(one.length === 1 && one[0].networks.length === 64 && Object.keys(one[0].payToByNetwork).length === 64 && ms < 1_000, `2,000 spellings of one route on 20,000 networks fold in bounded work (${Math.round(ms)} ms, ${one[0].networks.length} networks kept)`);
+    const offers = [...Array(5000)].map((_, i) => reg({ route: "/mcp", description: `Tool ${i}.`, price: 0.01 }));
+    const t1 = process.cpuUsage(), kept = foldOperationRows(offers), took = process.cpuUsage(t1);
+    ok(kept.length === 5000 && (took.user + took.system) / 1000 < 250, `5,000 offers recorded on one endpoint are read once each (${Math.round((took.user + took.system) / 1000)} ms)`);
+  }
   const plain = [doc({}), doc({ route: "/v1/c" })];
   ok(foldOperationRows(plain) === plain, "a list with nothing to fold is answered as it is");
   const once = stored([reg({ methodInferred: true }), doc({ method: "POST" })]);

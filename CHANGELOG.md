@@ -27,7 +27,7 @@ Listings:
 - Our entries on x402scan and MPPScan are refreshed after a deploy when the catalog changed.
 
 Checks:
-- Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere and a check that cannot be read do not wait the 7 days.
+- Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere, a published security advisory on a payment package we pin, and a check that cannot be read do not wait the 7 days.
 - The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.
 
 Operators:

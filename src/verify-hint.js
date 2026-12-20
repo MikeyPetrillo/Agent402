@@ -219,9 +219,12 @@ const FUNDING_CLASSES = new Set(["insufficient-funds", "no-token-account"]);
 // never on prose. `reason` is ours where a published class
 // (src/payment-reject.js) says the same; without one the code is the reason.
 const SIGN_AGAIN = "Nothing was charged. Sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.";
-const WINDOW_PASSED = { reason: "authorization-expired", retry: "fresh-authorization", hint: `The payment's validity window has passed (an EIP-3009 validBefore, or a Permit2 deadline), or too little of it was left to settle in. ${SIGN_AGAIN}` };
+// Both are also what a payment that was already taken gets when it is sent
+// again, so neither says that nothing was charged.
+const SENT_BEFORE = "If this payment was sent before, that attempt may have been charged: check the wallet's transfers first. Then sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.";
+const WINDOW_PASSED = { reason: "authorization-expired", retry: "fresh-authorization", hint: `The payment's validity window has passed (an EIP-3009 validBefore, or a Permit2 deadline), or too little of it was left to settle in. ${SENT_BEFORE}` };
 const WINDOW_NOT_OPEN = { retry: "fresh-authorization", hint: `The payment is not valid yet: its validAfter is in the future. Check the signing machine's clock. ${SIGN_AGAIN}` };
-const NONCE_USED = { retry: "fresh-authorization", hint: `The payment's nonce was already used or cancelled on chain. ${SIGN_AGAIN}` };
+const NONCE_USED = { retry: "fresh-authorization", hint: `The payment's nonce was already used or cancelled on chain. ${SENT_BEFORE}` };
 const PERMIT2_SIGNATURE = { retry: "fresh-authorization", hint: `The Permit2 signature does not verify for the wallet the payment names. Sign the Permit2 typed data with that wallet, on the chain id of the accepts entry, with every signed field equal to the one sent. ${SIGN_AGAIN}` };
 const PERMIT2_PAYEE = { reason: "wrong-recipient", retry: "rebuild-payment", hint: `The Permit2 witness pays an address other than the payTo of the accepts entry. ${SIGN_AGAIN}` };
 const PERMIT2_SPENDER = { retry: "rebuild-payment", hint: `The Permit2 spender is not the x402 contract for this payment's scheme: upto and exact each have their own. ${SIGN_AGAIN}` };
@@ -414,7 +417,7 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     return {
       ...transferReverted,
       retry: "fresh-authorization",
-      hint: `The transfer of ${price} was refused in simulation${onChain}. For a Permit2 payment that is one of: the wallet has not approved the Permit2 contract for the asset, or approved less than this amount; it holds less of the asset than this; or the signed nonce was already used or its deadline has passed. Nothing was charged. Check the approval and the balance, then sign a NEW payment; re-sending this one will keep failing.`,
+      hint: `The transfer of ${price} was refused in simulation${onChain}. For a Permit2 payment that is one of: the wallet has not approved the Permit2 contract for the asset, or approved less than this amount; it holds less of the asset than this; or the signed nonce was already used or its deadline has passed. If this payment was sent before, that attempt may have been charged. Check the approval, the balance and the wallet's transfers, then sign a NEW payment; re-sending this one will keep failing.`,
     };
   }
   if (reverted && balanceUsd == null) {
@@ -424,7 +427,7 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     return {
       ...transferReverted,
       retry: "fresh-authorization",
-      hint: `The transfer of ${price} was refused in simulation${onChain}: either ${short} holds less of the asset than this call costs there, or the authorization's nonce was already spent or its validity window has passed. Nothing was charged. Check the wallet's balance of the asset in accepts on that network, then sign a NEW authorization; re-sending this one will keep failing.`,
+      hint: `The transfer of ${price} was refused in simulation${onChain}: either ${short} holds less of the asset than this call costs there, or the authorization's nonce was already spent or its validity window has passed. If this payment was sent before, that attempt may have been charged. Check the wallet's transfers and its balance of the asset in accepts on that network, then sign a NEW authorization; re-sending this one will keep failing.`,
     };
   }
   if (reverted) {

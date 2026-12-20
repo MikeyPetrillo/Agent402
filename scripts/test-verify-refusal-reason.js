@@ -101,7 +101,7 @@ const ALGO_PAYER = "A".repeat(58), ALGO_PAYTO = "B".repeat(58);
   // EVM off Base: the balance is not read, so the refusal never says the wallet covers the price.
   const REVERT = "invalid_payload: contract call failed: unable to call contract: execution reverted";
   const h = hintFor({ reason: REVERT, balanceUsd: null, priceUsd: 0.005, network: "eip155:137", payer: "0x00000000000000000000000000000000000000a1" });
-  ok(h.retry === "fresh-authorization" && !/covers/.test(h.hint) && /holds less of the asset than this call costs/.test(h.hint) && /\$0\.0050/.test(h.hint) && /Nothing was charged\./.test(h.hint), `EVM, balance unread: both readings, the amount, never "covers" (${h.hint})`);
+  ok(h.retry === "fresh-authorization" && !/covers/.test(h.hint) && /holds less of the asset than this call costs/.test(h.hint) && /\$0\.0050/.test(h.hint) && /sent before, that attempt may have been charged/.test(h.hint) && !/Nothing was charged/.test(h.hint), `EVM, balance unread: both readings, the amount, never "covers" (${h.hint})`);
   ok(/covers \$0\.0050/.test(hintFor({ reason: REVERT, balanceUsd: 1, priceUsd: 0.005, network: "eip155:8453", payer: "0x00000000000000000000000000000000000000a1" }).hint), "EVM on Base with a balance read that covers the price keeps its wording");
   const f = hintFor({ reason: "invalid_exact_evm_insufficient_balance", balanceUsd: null, priceUsd: 0.005, network: "eip155:137", payer: "0x00000000000000000000000000000000000000a1" });
   ok(f.reason === "insufficient-funds" && f.retry === "fund-wallet" && /holds less of the asset than this call costs \(\$0\.0050\) on Polygon\./.test(f.hint), `EVM, the facilitator's own balance code: insufficient-funds with the amount (${f.hint})`);

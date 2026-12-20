@@ -559,6 +559,19 @@ if (ONLY.includes("1")) {
     `the status counts runs armed by reason, payments settled first, payments that did not settle, charges owed and runs that never reached their settle point (${JSON.stringify(st)})`);
   const pub = await b.gatewaySettleFailuresStatus(), full = await b.gatewaySettleFailuresStatus({ full: true });
   await ok(Object.keys(pub).join() === "status" && full.settleFirst?.settled === 1 && !JSON.stringify(full.settleFirst).includes(NEW.slice(2, 12)), "the public word is the status alone; the operator view adds the counts, never a wallet");
+  {
+    // Unpaid batches alone, spread over the day, raise the word; work in flight does not.
+    meter._resetSettleFirstMeterForTest();
+    const now = Date.now(), lane = meter.BATCH_LANE, budget = meter.settleFirstBudgetUsd();
+    const held = meter.reserveAtRisk(budget, now, lane);
+    meter.noteUnsettledRunCost(budget * 0.6, now - 10 * 3_600_000, lane);
+    const under = (await b.gatewaySettleFailuresStatus({ now })).status;
+    held();
+    meter.noteUnsettledRunCost(budget * 0.4, now, lane);
+    const at = await b.gatewaySettleFailuresStatus({ now }), word = await b.gatewaySettleFailuresStatus({ now, full: true }), later = (await b.gatewaySettleFailuresStatus({ now: now + 25 * 3_600_000 })).status;
+    await ok(under === "ok" && at.status === "burst" && Object.keys(at).join() === "status" && word.unpaidBatchesReachedBudget === true && word.unsettledCostLastHourUsd === 0 && later === "ok", `unpaid batches that reach their own budget page the operator, and stop once the day has passed (${under}, ${at.status}, ${later})`);
+    meter._resetSettleFirstMeterForTest();
+  }
   await b._gatewaySettleBreakerReset();
   b.setGatewaySettleBreakerPaidSaleReaderForTest(null);
 

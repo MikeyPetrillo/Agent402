@@ -96,7 +96,7 @@ ok(packs.length >= 60, `the skill packs are built (${packs.length})`);
   ok(/holds less of the asset than this call costs \(\$0\.015\) on Algorand\./.test(h.hint) && /^The paying wallet /.test(h.hint) && !/9135|15000/.test(h.hint), "...the hint names the price and the rail, never the facilitator's figures");
   ok(REJECTION_REASONS.some((r) => r.reason === "insufficient-funds"), "...and the class is documented with the other refusal classes");
   const control = vh.hintFor({ reason: "invalid_payload: contract call failed: execution reverted", balanceUsd: null, priceUsd: 0.01, network: "eip155:8453", payer: "0x" + "cd".repeat(20) });
-  ok(control.reason === undefined && control.retry === "fresh-authorization", "control: a plain revert with no balance reading keeps its fresh-authorization hint and no class");
+  ok(control.reason === "transfer-reverted" && control.retry === "fresh-authorization", "control: a plain revert with no balance reading keeps its fresh-authorization hint and is never called unfunded");
   // An AVM credential carries no authorization.from: the hint is still recorded, under the credential itself.
   const payload = { x402Version: 2, scheme: "exact", network: ALGO, accepted: { scheme: "exact", network: ALGO, amount: "15000", asset: "31566704", payTo: PAYTO }, payload: { transaction: "AAAA" } };
   const noted = await vh.noteVerifyFailure({ paymentPayload: payload, network: ALGO, reason, priceUsd: 0.015, balanceReader: async () => { throw new Error("must not read Base for an Algorand credential"); } });

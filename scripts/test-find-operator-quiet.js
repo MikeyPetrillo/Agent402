@@ -77,7 +77,7 @@ try {
 // known, so the same public miss is answered and recorded by neither surface.
 // The first crawl starts 30 s after boot; this reads the board well before.
 {
-  const loading = await bootServer({ stores: "find-index-loading", env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: TOKEN, X402_INDEX_CRAWL: "on", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" } });
+  const loading = await bootServer({ stores: "find-index-loading", env: { FREE_MODE: "true", AGENT402_OPERATOR_TOKEN: TOKEN, X402_INDEX_CRAWL: "on", INDEX_FIRST_CRAWL_DELAY_MS: "9999999", MPP_INDEX_CRAWL: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off" } });
   try {
     const r = await (await fetch(`${loading.url}/api/find?q=${encodeURIComponent(MISS.none)}`)).json();
     ok(r.indexing === true && /POST \/api\/wish/.test(r.hint || ""), `a miss while the index loads is still answered, with the wish hint (${r.indexState}, ${r.hint})`);

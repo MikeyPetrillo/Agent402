@@ -62,7 +62,7 @@ const deps = (st) => ({ enabled: () => true, send: async (m) => { if (up) mails.
   __resetFundingNoticeForTest({ enabled: () => true, send: async () => { sends++; return true; }, doc: () => ({ update: async () => ({ ok: false }) }) });
   ok((await sendFundingNotice({ now: NOW })).length === 0 && sends === 1, "a store that does not answer sends nothing rather than a mail a minute");
 }
-ok(!/<script>/.test(fundingNoticeMail([{ key: "<script>", balance: 1, line: 1, unit: "USD", daysLeft: 1, spendPerDay: 1 }]).html), "the html is escaped");
+ok(!/<script>/i.test(fundingNoticeMail([{ key: "<script>", balance: 1, line: 1, unit: "USD", daysLeft: 1, spendPerDay: 1 }]).html), "the html is escaped");
 ok(/app\.get\("\/api\/gateway-status"[\s\S]{0,600}\n {2}void sendFundingNotice\(\);/.test(serverSource()), "a read of /api/gateway-status starts the look and does not wait for it");
 
 console.log(`\ntest-funding-notice: ${pass} passed, ${failed} failed`);

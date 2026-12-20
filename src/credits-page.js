@@ -227,7 +227,9 @@ export function dollarRange(ps) {
 // The card's text takes the card's width, from its left edge (the shared card
 // centers a short notice at 460px).
 const THANKS_CSS = `
-  #app{min-height:100vh}
+  /* Room is kept only while the key loads, so nothing under it jumps. */
+  #app:has(.spin){min-height:100vh}
+  #app:has(.spin)~.note{visibility:hidden}
   .status.status-left{text-align:left}
   .status.status-left p,.status p{max-width:none}
   .status .ml-code{margin:var(--sp-4) 0}

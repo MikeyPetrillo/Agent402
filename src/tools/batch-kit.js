@@ -81,8 +81,8 @@
 // own (src/settle-first-meter.js BATCH_LANE), at the tool's price for each
 // input that answered, was refused or ran out the batch's time, not one the
 // source failed. While that budget is spent a wallet that never settled is
-// charged once its batch's first input has answered and the rest clearly fits in its time. Nobody
-// is refused for other buyers' unpaid runs.
+// charged once its batch's first inputs have answered (one, or three for a
+// long batch) and the rest clearly fits in its time. Nobody is refused for other buyers' unpaid runs.
 //
 // WHAT IS HELD. Each answer's bytes are counted as it arrives and an answer
 // past the bound is dropped there, so a batch holds at most the bound plus
@@ -481,22 +481,28 @@ export function makeBatchHandler(deps = {}) {
       const sentAtStart = ourSends();
       let next = 0, due = false, sends = 1, charging = null, stopped = null, noLane = false;
       const took = []; // how long each answered input ran
-      // One answer says little of a long batch: three are heard before it is charged.
+      const outSince = new Map(); // input still out -> when it started
+      // One answer says little of a long batch: three are heard before it is
+      // charged. Its turn at a paced tool is taken from the first all the same.
       const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
       const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
       const start = () => {
         const i = next++, from = Date.now();
+        outSince.set(i, from);
         const p = withBudgetCeiling(leftMs(), () => runOne(prepared[i], i)).then((r) => {
           results[i] = r;
+          outSince.delete(i);
           if (!r.ok) return;
           // An input's own time: the first's is its last try, less what that try waited for our pace.
           took.push(i === 0 && !helped ? Math.max(0, Date.now() - triedAt - (ourWaits() - waitedBefore)) : Date.now() - from);
           // Likewise its queries; beside others, what each started input sent so far.
           sends = Math.max(1, i === 0 && !helped ? ourSends() - sentBefore : helped ? Math.ceil((ourSends() - sentAtStart) / next) : sends);
+          // Not charged yet, it keeps its turn for all the queries now known to come.
+          if (laned && took.length <= enough && settleFirstWaiting(req)) holdFor((prepared.length - next) * sends);
           chargeIfDue(); // the last inputs may all be out already
-        }).finally(() => { running.delete(p); moved(); });
+        }).finally(() => { running.delete(p); outSince.delete(i); moved(); });
         running.add(p);
         return p;
       };
@@ -508,10 +514,11 @@ export function makeBatchHandler(deps = {}) {
           && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + typical() + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
       };
       // The payment can wait no longer: is the batch, as it has gone so far,
-      // one that ends in its time? Inputs still out count as to be run.
+      // one that ends in its time? An input still out needs what is left of its own.
       const onCourse = () => {
-        const left = endsAt - Date.now(), rest = prepared.length - answered, gap = pacedBy();
-        return left >= Math.ceil(rest / BATCH_CONCURRENCY) * typical() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
+        const now = Date.now(), left = endsAt - now, gap = pacedBy();
+        const out = Math.max(0, ...[...outSince.values()].map((from) => typical() - (now - from)));
+        return left >= Math.ceil((prepared.length - next) / BATCH_CONCURRENCY) * typical() + out && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
       };
       let sayDue = null;
       const dueNow = new Promise((done) => { sayDue = done; });
@@ -536,6 +543,7 @@ export function makeBatchHandler(deps = {}) {
             due = true;
           }
         }
+        if (!due && took.length < enough) return; // it has its turn, and is charged later
         const left = endsAt - Date.now();
         // The lane is kept while it settles, however long that takes: given up
         // here, a batch already paid for could find the pace taken.
@@ -575,10 +583,11 @@ export function makeBatchHandler(deps = {}) {
         stopped = tooManyForPace();
         return true;
       };
+      const total = Math.min(prepared.length, batchMaxItems()); // readBatch refused more
       const worker = async () => {
-        while (next < prepared.length && !refusing && !stopped) {
+        while (next < total && !refusing && !stopped) {
           if (settleFirstWaiting(req) && answered && neverFits()) break;
-          if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && took.length >= enough && fits()))) tryCharge();
+          if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && (took.length >= enough || (pacedBy() > 0 && !laned)) && fits()))) tryCharge();
           if (charging) { await charging; continue; }
           await start();
         }
@@ -586,7 +595,7 @@ export function makeBatchHandler(deps = {}) {
       await Promise.all(Array.from({ length: BATCH_CONCURRENCY }, (_, i) => (i ? worker() : first.then(worker))));
       if (charging) await charging;
       if (stopped) throw stopped;
-      for (let i = next; i < prepared.length; i++) results[i] = { ok: false, notStarted: true, index: i };
+      for (let i = next; i < total; i++) results[i] = { ok: false, notStarted: true, index: i };
       if (pacedBy() > 0) paceOf.set(def.slug, pacedBy());
     } else {
       if (prepared.length > 1) await enterLane(prepared.length);

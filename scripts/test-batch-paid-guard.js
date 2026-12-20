@@ -186,6 +186,8 @@ try {
     const good = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(6) });
     const bad = JSON.stringify({ slug: "onchain-sql-lean", inputs: [...sqlInputs(19), { sql: "SELECT refused_column FROM base.transactions LIMIT 1" }] });
     const buy = async (body, from) => { const q = await offer(body); order = []; const cred = credential(q.accept, freshNonce(), from); const r = await pay(cred, body); return { cred, status: r.status, j: await r.json().catch(() => ({})), order: order.join() }; };
+    // Charged before the rest ran: after one answer for a short batch, after three for a long one.
+    const paidEarly = (order) => /^(sql,){1,5}settle/.test(order);
     const wallet = (n) => `0x${"0".repeat(36)}f${String(n).padStart(3, "0")}`;
     const meters = async () => { const s = (await (await fetch(`${B}/api/gateway-status`, { headers: { "X-Operator-Token": OPERATOR } })).json())?.settleFailures?.settleFirst; return { batch: s?.batchMeter?.unsettledUsd24h, run: s?.meter?.unsettledUsd24h }; };
     // What one purchase adds to the batch budget, in USD.
@@ -199,14 +201,14 @@ try {
     ok(unpaid.status === 402 && unpaid.order === "sql,sql,sql,sql,sql,sql,settle" && unpaid.added === 0.09, `a batch whose payment did not settle adds its six inputs once (${unpaid.status}; ${unpaid.added})`);
     ok(before.status === 200 && before.order === "sql,sql,sql,sql,sql,sql,settle", `under the budget a new wallet is served first and charged after (${before.status}; ${before.order})`);
     let first = null, n = 1;
-    for (; n <= 12 && !first; n++) { const r = await buy(bad, wallet(n)); if (r.order.startsWith("sql,settle")) first = r; else if (r.status !== 422) break; }
+    for (; n <= 12 && !first; n++) { const r = await buy(bad, wallet(n)); if (paidEarly(r.order)) first = r; else if (r.status !== 422) break; }
     ok(first && n > 2 && first.order.split(",").filter((x) => x === "settle").length === 1, `batches that end unpaid, each from a new wallet, reach the budget (after ${n - 2})`);
     ok(first?.status === 422 && first.j.charged === true && first.j.retry === "same-payment" && /a changed request needs a new payment/.test(first.j.error) && !/with the same payment/.test(first.j.error) && !/Nothing was charged/.test(JSON.stringify(first.j)), `a batch that fails after it was charged says so (${first?.status}, ${JSON.stringify(first?.j).slice(0, 1500)})`);
     ok((await meters()).run === 0, "unpaid batches leave the model and report budget untouched");
     const rerun = await adds(async () => { order = []; const r = await pay(first.cred, bad); return { status: r.status, j: await r.json().catch(() => ({})), order: order.join() }; });
     ok(rerun.status === 422 && !rerun.order.includes("settle") && rerun.added === 0.3, `the same request and payment again runs with no second charge, and is metered once (${rerun.status}; ${rerun.added})`);
     const repeat = [];
-    for (let i = 0; i < 5; i++) { const r = await buy(bad, wallet(70)); repeat.push(`${r.status}${r.order ? (r.order.startsWith("sql,settle") ? " charged first" : " ran") : ""}`); }
+    for (let i = 0; i < 5; i++) { const r = await buy(bad, wallet(70)); repeat.push(`${r.status}${r.order ? (paidEarly(r.order) ? " charged first" : " ran") : ""}`); }
     ok(repeat[0] === "422 charged first" && repeat.slice(3).every((x) => x === "429"), `a wallet charged first meets the same per-buyer bound on batches its inputs fail (${repeat.join(", ")})`);
     // The first free rerun (a client sends it by itself) is not counted; the second is.
     const again = async (cred) => { const r = await pay(cred, bad); await r.text(); return r.status; };
@@ -246,7 +248,7 @@ try {
     const armed0 = await armed();
     await step(cut);
     const armed1 = await armed(), last = await step(good), armed2 = await armed();
-    ok(steps.join(", ") === "200, 422, 422, 503, 200" && armed1 === armed0 && armed2 === armed0 + 1 && last.order.startsWith("sql,settle"), `a batch our own limit cut short is not counted toward the block, and the buyer's next one is charged first (${steps.join(", ")}; ${armed2 - armed0} charged first)`);
+    ok(steps.join(", ") === "200, 422, 422, 503, 200" && armed1 === armed0 && armed2 === armed0 + 1 && paidEarly(last.order), `a batch our own limit cut short is not counted toward the block, and the buyer's next one is charged first (${steps.join(", ")}; ${armed2 - armed0} charged first)`);
     const cuts = [];
     for (let i = 0; i < 4; i++) { const r = await buy(cut, wallet(75)); cuts.push(`${r.status}${r.j.charged ? " charged" : ""}`); }
     const still = await buy(good, wallet(75));

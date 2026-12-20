@@ -55,7 +55,8 @@ console.log("ecosystem-supply cap: all assertions passed");
 // walk while fresh; past the TTL the stale picture is served and a background
 // rebuild replaces it with the same figures a fresh pass gives. The first build
 // never holds the event loop: it yields between slices, and callers share it.
-__testSeedCache(entries.map((e, i) => [`https://seller-${i}.example`, e]));
+// Stored, a list holds one row per operation, so each tool here has a route of its own.
+__testSeedCache(entries.map((e, i) => [`https://seller-${i}.example`, { ...e, tools: e.tools.map((t, n) => ({ ...t, route: `${t.route}/${n}` })) }]));
 // One giant catalogue (heavier than one slice) so the build must yield inside it.
 // Unmatched text walks every rule, the slow path, so this build spans many slices.
 const giant = { tools: Array.from({ length: 100000 }, (_, i) => ({ name: `zz thing ${i}`, description: "a generic utility that does assorted tasks for users and agents with some long description text here", route: `/v1/x/${i}` })) };

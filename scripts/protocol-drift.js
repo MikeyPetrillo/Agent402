@@ -10,9 +10,11 @@
 //     its extensions and schemes folders;
 //   - the latest release of the MPP client library's repository;
 //   - the npm "latest" dist-tag of every x402 SDK package and the MPP library
-//     our package.json pins.
+//     our package.json pins;
+//   - the published security advisories that name one of those pins.
 //
-// It pages when an item is NEW since the last run: a spec version above ours
+// An advisory that names a pin pages at once, once per advisory: it never
+// waits. It pages when an item is NEW since the last run: a spec version above ours
 // not seen before, or an extension or scheme name the last run did not list
 // (on a first run with no state, names are a baseline). A release above our
 // pin only lags: it pages once our pin has been behind for 7 days
@@ -77,6 +79,8 @@ export function plan(pins) {
     { key: "x402-schemes", url: contentsUrl(X402_REPO, "specs/schemes"), kind: "dir" },
     { key: "mpp-library-release", url: `${GITHUB_API}/repos/${MPP_LIBRARY_REPO}/releases/latest`, kind: "release" },
   ];
+  const pinned = Object.entries(pins).sort().map(([n, v]) => `${n}@${v}`);
+  if (pinned.length) reads.push({ key: "advisories", url: `${GITHUB_API}/advisories?ecosystem=npm&per_page=100&affects=${encodeURIComponent(pinned.join(","))}`, kind: "advisories" });
   for (const name of Object.keys(pins).sort()) reads.push({ key: `npm:${name}`, url: npmUrl(name), kind: "npm" });
   return reads;
 }
@@ -86,6 +90,7 @@ export function valueOf(kind, text) {
   let doc;
   try { doc = JSON.parse(text); } catch { return null; }
   if (kind === "dir") return Array.isArray(doc) ? doc.map((e) => String(e?.name || "")).filter((n) => /^[\w.@-]{1,120}$/.test(n)).sort() : null;
+  if (kind === "advisories") return Array.isArray(doc) ? doc.filter((a) => !a?.withdrawn_at).map((a) => String(a?.ghsa_id || "")).filter((id) => /^GHSA(-[a-z0-9]{4}){3}$/.test(id)).sort() : null;
   if (kind === "release") return typeof doc?.tag_name === "string" && doc.tag_name.length <= 120 ? doc.tag_name : null;
   if (kind === "npm") { const v = doc?.["dist-tags"]?.latest; return typeof v === "string" && /^\d+\.\d+\.\d+[\w.+-]*$/.test(v) ? v : null; }
   return null;
@@ -125,6 +130,12 @@ export function compare({ pins, values, previous, now = Date.now() }) {
       const ahead = pin && compareVersions(value, pin) > 0;
       if (ahead) { lagging = true; behind.push({ key: `${key} ${pin}`, release: value, text: `${name}: release ${value} above our pin ${pin}` }); }
       lines.push(`${name}: pinned ${pin}, latest ${value}`);
+    } else if (key === "advisories") {
+      // Counted here, never named: `npm audit` names them to whoever works on it.
+      const before = new Set(Array.isArray(seen) ? seen : []), fresh = value.filter((id) => !before.has(id));
+      if (value.length) lagging = true;
+      if (fresh.length) findings.push(`${fresh.length} published security advisory(ies) name a pinned version: run npm audit`);
+      lines.push(`security advisories naming a pin: ${value.length}`);
     } else if (key === "x402-spec") {
       const v = specVersionOf(value);
       if (v > STATED_X402_VERSION) {

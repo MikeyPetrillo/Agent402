@@ -35,6 +35,7 @@ const stubOf = (w, down = new Set()) => {
     if (url.endsWith("/contents/specs")) return json(w.specs.map((name) => ({ name })));
     if (url.endsWith("/contents/specs/extensions")) return json(w.extensions.map((name) => ({ name })));
     if (url.endsWith("/contents/specs/schemes")) return json(w.schemes.map((name) => ({ name })));
+    if (url.includes("/advisories?")) return json((w.advisories || []).map((a) => ({ withdrawn_at: null, ...a })));
     if (url.endsWith("/releases/latest")) return json({ tag_name: w.release, body: "changes" });
     const m = /registry\.npmjs\.org\/(.+)$/.exec(url);
     const name = m && decodeURIComponent(m[1]);
@@ -55,7 +56,8 @@ const stubOf = (w, down = new Set()) => {
   ok(specVersionOf(world().specs) === 2 && specVersionOf(["x402-specification-v3.md", "x402-specification-v2.md"]) === 3 && specVersionOf(null) === 0, "the newest specification version is read from the file names");
   ok(STATED_X402_VERSION === 2, "we state x402 v2");
   const p = plan(PINS);
-  ok(p.length === 4 + Object.keys(PINS).length && p.every((r) => r.url.startsWith("https://")), "one read per source and per pinned package, all https");
+  ok(p.length === 5 + Object.keys(PINS).length && p.every((r) => r.url.startsWith("https://")), "one read per source and per pinned package, all https");
+  ok(p.some((r) => decodeURIComponent(r.url).endsWith("affects=@x402/core@2.34.0,@x402/evm@2.34.0,mppx@0.22.13")), "one advisory read names every pin at its version");
   ok(p.some((r) => r.url === "https://registry.npmjs.org/@x402%2fcore") && p.some((r) => r.url === "https://registry.npmjs.org/mppx"), "a scoped package is read under its encoded name, as npm's own client reads it");
   const hosts = new Map();
   for (const r of plan(real)) { const h = new URL(r.url).hostname; hosts.set(h, (hosts.get(h) || 0) + 1); }
@@ -89,6 +91,12 @@ const stubOf = (w, down = new Set()) => {
   ok((await day(8, blind.state)).decision === "page", "an unreadable day does not restart the wait");
   const lost = await day(3, null);
   ok(lost.decision === "none" && (await day(9, lost.state)).decision === "none" && (await day(10, lost.state)).decision === "page", "with no state the wait starts again: a lost cache hides a lag for one more 7 days at most");
+  // A security advisory that names a pin never waits.
+  const adv = world({ advisories: [{ ghsa_id: "GHSA-aaaa-bbbb-cccc" }, { ghsa_id: "GHSA-dddd-eeee-ffff", withdrawn_at: "2026-01-01T00:00:00Z" }] });
+  const a1 = await day(1, r1.state, adv), a2 = await day(2, a1.state, adv);
+  ok(a1.decision === "page" && a1.findings.length === 1 && /^1 published security advisory/.test(a1.findings[0]) && !a1.lines.concat(a1.findings).some((l) => /GHSA/.test(l)), `an advisory naming a pin pages the day it is read, a withdrawn one does not count, and no line names it (${a1.findings.join("; ")})`);
+  ok((await day(1, null, adv)).decision === "page", "so it does on a first run");
+  ok(a2.decision === "none" && (await day(3, a2.state, world())).decision === "close", "the same advisory does not page again, and the issue stays open until no pin is named");
   const ext = world({ extensions: ["bazaar.md", "payment-identifier.md", "sign-in-with-x.md"] });
   const r4 = await run({ pins: PINS, previous: r1.state, fetchImpl: stubOf(ext), now: 7, log: quiet });
   ok(r4.decision === "page" && r4.findings.length === 1 && /x402-extensions: new sign-in-with-x\.md/.test(r4.findings[0]), "a new extension name pages");
@@ -115,7 +123,7 @@ const stubOf = (w, down = new Set()) => {
   ok(ub.decision === "none" && Object.values(ub.state.sources).every((s) => s.unread === 1), "an answer that does not parse is not measured");
   let tokenSeen = 0;
   await run({ pins: PINS, previous: null, fetchImpl: async (url, init) => { if (init?.headers?.authorization === "Bearer t0k") { tokenSeen++; if (!urlMatches(url, "api.github.com", "/", { scheme: "https" })) tokenSeen += 100; } return stubOf(world())(url); }, token: "t0k", now: 16, log: quiet });
-  ok(tokenSeen === 4, `the job token goes to the GitHub API only (${tokenSeen})`);
+  ok(tokenSeen === 5, `the job token goes to the GitHub API only (${tokenSeen})`);
 }
 
 // ---- the workflow ------------------------------------------------------------------
