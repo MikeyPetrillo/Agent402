@@ -271,5 +271,17 @@ try {
   _setSqlPacerClockForTest(null);
 }
 
+// How long a query waits for its send slot: the usual reach, and as long as its budget holds once its run is paid for.
+{
+  const { slotWaitMs } = await import("../src/tools/cdp-kit.js");
+  const { withBudget } = await import("../src/upstream-deadline.js");
+  const { setPaidBeforeRunAmbient } = await import("../src/settle-first.js");
+  const unpaid = await withBudget(async () => slotWaitMs(), 40_000);
+  setPaidBeforeRunAmbient(() => true);
+  const paid = await withBudget(async () => slotWaitMs(), 40_000);
+  setPaidBeforeRunAmbient(null);
+  ok(unpaid < 11_000 && paid > 30_000 && paid < 40_000, `a run already paid for waits for its slot while its budget holds (${Math.round(paid)} ms, ${Math.round(unpaid)} unpaid)`);
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

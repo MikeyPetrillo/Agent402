@@ -423,7 +423,7 @@ export async function takeSqlSendSlot(maxWaitMs = sqlSlotWaitMs(sqlSendGap), now
   if (at > now) await pacerClock.sleep(at - now);
   return true;
 }
-function slotWaitMs() {
+export function slotWaitMs() {
   const budget = currentBudget();
   // A run already paid for waits its turn as long as its budget holds: refused
   // for our pace, it would be a charged failure.
