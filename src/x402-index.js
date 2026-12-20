@@ -224,6 +224,7 @@ import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegis
 
 import { REPO_URL } from "./repo-link.js";
 import { unescapeTemplateSegments } from "./template-path.js";
+import { foldOperationRows, operationRoute } from "./operation-rows.js";
 
 const LOCAL_SELLER = "self";
 // Unsubstituted OpenAPI path templates: "/stock/{symbol}", "/v1/x/{arg}".
@@ -1000,6 +1001,16 @@ function cleanSellerTool(t) {
   // non-string, no leading "/") is never stored, so nothing lists or routes it.
   if (t.route !== undefined && malformedRoute(typeof t.route === "number" ? String(t.route) : t.route)) return null;
   let out = cleanTextKeys(t, SELLER_TEXT_KEYS);
+  // A template an earlier build stored escaped, as every reader keys it now.
+  if (typeof t.route === "string" && t.route.includes("%7")) {
+    const q = t.route.indexOf("?"), path = q < 0 ? t.route : t.route.slice(0, q), read = unescapeTemplateSegments(path);
+    if (read !== path) {
+      out ||= { ...t };
+      out.route = read + (q < 0 ? "" : t.route.slice(q));
+      if (t.name === t.route || t.name === path) out.name = read;
+      if (t.slug === path.replace(/^\//, "").replace(/\//g, "-")) out.slug = read.replace(/^\//, "").replace(/\//g, "-");
+    }
+  }
   const camel = withCamelPriceKeys(out || t, true);
   if (camel !== (out || t)) out = camel;
   for (const k of SELLER_PRICE_KEYS) {
@@ -1191,7 +1202,10 @@ function cleanSellerEntry(v) {
         tools ||= v.tools.slice(0, i);
         if (c) tools.push(c);
       }
-      if (tools) out = { ...v, tools };
+      // One row per operation (src/operation-rows.js). A list cut at the cap
+      // is left as it is: one row fewer would read as a whole list.
+      const rows = v.toolsCapped === true ? (tools || v.tools) : foldOperationRows(tools || v.tools);
+      if (rows !== v.tools) out = { ...v, tools: rows };
     }
   }
   if (v.manifest && typeof v.manifest === "object") {
@@ -1868,8 +1882,7 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
     if (!t || typeof t.route !== "string") continue;
-    const r = pathOf(t.route);
-    t.declared = exact.has(r) || !templatesMatching(index, r).next().done;
+    t.declared = pathNamed(exact, index, t.route);
   }
   return tools;
 }
@@ -1886,9 +1899,21 @@ function* declaredPathsSteps(rows) {
     const r = pathOf(d?.route);
     if (!r) continue;
     exact.add(r);
-    if (r.includes("{")) templates.push(r);
+    // The path as operations are compared: a document that writes ":id" names
+    // the row kept under "{id}" (src/operation-rows.js), so one document's
+    // spelling never reads as the route being withdrawn by the other.
+    const c = operationRoute(r);
+    if (c !== r) exact.add(c);
+    if (c.includes("{")) templates.push(c);
   }
   return { exact, index: templateIndex(templates) };
+}
+/** Whether a route's path is one `declaredPathsSteps` read, in any spelling. */
+function pathNamed(exact, index, route) {
+  const r = pathOf(route);
+  if (exact.has(r) || !templatesMatching(index, r).next().done) return true;
+  const c = operationRoute(r);
+  return c !== r && (exact.has(c) || !templatesMatching(index, c).next().done);
 }
 
 // WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
@@ -1958,7 +1983,7 @@ function namedPathsMatcher(rows) {
 // The same matcher in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
 function* namedPathsMatcherSteps(rows) {
   const { exact, index } = yield* declaredPathsSteps(rows);
-  return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
+  return { exact, named: (route) => pathNamed(exact, index, route) };
 }
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
  *  manifest's matcher; `declaredNow` the matcher of every route this read's
@@ -5524,6 +5549,12 @@ function* dropUnvouchedNonProductRoutesSteps(tools = [], vouchedRoutes = [], rou
 // Throughout: an observed value beats a claimed one. A verb seen on an openapi
 // operation or a settled registry row is evidence; a manifest's silence is not.
 // The manifest still wins on description, which is the whole reason to read it.
+/** The networks `from` names that `row` does not hold. */
+function missingNetworks(row, from) {
+  if (!Array.isArray(from?.networks) || !from.networks.length) return [];
+  const have = new Set(Array.isArray(row?.networks) ? row.networks : []);
+  return from.networks.filter((n) => typeof n === "string" && n && !have.has(n));
+}
 export function mergeManifestIntoTools(manifestTools = [], existing = []) {
   if (!manifestTools.length) return existing.slice();
   // Group the seller's entries by pathname first, because how many they
@@ -5549,14 +5580,31 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
   // `describeOnly`: the entry names another verb than the row's (a priced
   // POST beside the row's free GET): the row takes the entry's words, never
   // its price, payment terms or request contract, which are that verb's.
-  const enrich = (hit, m, describeOnly = false) => {
+  // `sameVerb`: the entry names this very verb (or names none, on a path with
+  // one operation), and one row of it is on the path, so the entry's price
+  // speaks for this row:
+  //   - a row an OpenAPI left unannotated beside its priced operations reads
+  //     `paid: false`, which is the document's silence; the manifest's own
+  //     price for that verb is a statement, and it wins;
+  //   - a row a registry priced takes the seller's declared price, marked as
+  //     the OpenAPI merge marks it (priceConflict, both observations).
+  const enrich = (hit, m, describeOnly = false, sameVerb = false) => {
     if (!hit.name || hit.name === hit.route || String(hit.name).startsWith("/")) hit.name = m.name || hit.name;
     if (!hit.description) hit.description = m.description || "";
     if (describeOnly) {
       if ((!hit.slug || hit.slug === hit.route) && m.slug) hit.slug = m.slug;
       return;
     }
+    const declaredMicro = priceToMicroUsd(m.originDeclaredPrice), heldMicro = priceToMicroUsd(hit.price);
+    if (sameVerb && hit.paid === false && !hit.price && declaredMicro > 0) hit.paid = true;
     if (!hit.price && sellerNumText(m.price) !== undefined && m.price && hit.paid !== false) hit.price = m.price;
+    else if (sameVerb && hit.provenance === "bazaar" && hit.quoteSource === undefined && declaredMicro > 0
+        && heldMicro > 0 && heldMicro !== declaredMicro && !isPricedAboveZero(hit.originDeclaredPrice)) {
+      hit.price = microUsdToPrice(declaredMicro);
+      hit.priceConflict = true;
+      hit.priceResolvedFrom = "origin";
+      hit.priceObservations = { bazaar: microUsdToPrice(heldMicro), origin: microUsdToPrice(declaredMicro) };
+    }
     // The manifest's price is the origin's own declaration (see the stamp in
     // manifestRowsPassSteps), and it stays one when it reaches a row another
     // document already listed: a row priced from the manifest here without the
@@ -5573,9 +5621,14 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     // reported. A seller who documents their endpoint in OpenAPI AND declares
     // it in their manifest therefore ended up listed with `network: null`,
     // invisible to the router's chain match and to every per-chain market page.
-    // Blank-fill only: an observed live 402 outranks a manifest claim, so a row
-    // that already knows its chains keeps them.
-    if (!hit.networks?.length && m.networks?.length) hit.networks = [...m.networks];
+    // A chain the manifest adds to the ones a registry or an OpenAPI names is
+    // offered beside them. A live 402 outranks all three: what this verb's own
+    // read offered is put back by the carry-forward after this merge. Only a
+    // row known to come from a registry or a priced OpenAPI operation takes
+    // more; one that knows its chains from anywhere else keeps them.
+    const fromDocs = hit.provenance === "bazaar" || isPricedAboveZero(hit.originDeclaredPrice);
+    const more = hit.networks?.length && (Number(hit.networksVerifiedAt) > 0 || !fromDocs) ? [] : missingNetworks(hit, m);
+    if (more.length) hit.networks = [...(hit.networks || []), ...more];
     if (!Object.keys(hit.payToByNetwork || {}).length && Object.keys(m.payToByNetwork || {}).length) {
       hit.payToByNetwork = { ...m.payToByNetwork };
       // Explicit, because the hit may be a Bazaar row whose provenance would
@@ -5590,7 +5643,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       // address the origin's OpenAPI or live 402 gave the row is untouched.
       for (const [net, addr] of Object.entries(m.payToByNetwork || {})) {
         if (typeof addr !== "string" || !addr) continue;
-        if (hit.payToByNetwork?.[net] && payToSourceOf(hit, net) === "registry") setRowPayTo(hit, net, addr, "origin");
+        if (hit.payToByNetwork?.[net] ? payToSourceOf(hit, net) === "registry" : more.includes(net)) setRowPayTo(hit, net, addr, "origin");
       }
     }
     if (!hit.stellarPayTo && m.stellarPayTo) hit.stellarPayTo = m.stellarPayTo;
@@ -5626,7 +5679,8 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       const entryVerb = named && indices.some((i) => String(existing[i].method || "GET").toUpperCase() === named) ? named : null;
       for (const i of indices) {
         const rowVerb = String(existing[i].method || "GET").toUpperCase();
-        enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred);
+        enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred,
+          (rowVerb === entryVerb || (named === null && indices.length === 1)) && indices.filter((j) => String(existing[j].method || "GET").toUpperCase() === rowVerb).length === 1);
       }
       continue;
     }
@@ -5654,7 +5708,23 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     for (const e of entries) {
       // A defaulted verb that the observed row corrects is no longer inferred.
       const { methodInferred, ...rest } = e;
-      append.push({ ...rest, method: forceObserved || e.method || "GET", ...(methodInferred && !forceObserved ? { methodInferred: true } : {}) });
+      const row = { ...rest, method: forceObserved || e.method || "GET", ...(methodInferred && !forceObserved ? { methodInferred: true } : {}) };
+      // What the variants leave unsaid, the seller's OpenAPI operation on this
+      // verb still says: a price, chains and payees. A registry row says what
+      // one variant sold for, not which, so it lends nothing here.
+      const own = indices.map((i) => existing[i]).find((t) => t.provenance !== "bazaar" && String(t.method || "GET").toUpperCase() === row.method);
+      if (own) {
+        if (!row.price && !isPricedPerRequest(row) && isPricedAboveZero(own.originDeclaredPrice)) {
+          row.price = own.price; row.originDeclaredPrice = own.originDeclaredPrice;
+          if (own.paid !== undefined) row.paid = own.paid;
+        }
+        if (!row.networks?.length && own.networks?.length) row.networks = [...own.networks];
+        if (!Object.keys(row.payToByNetwork || {}).length && Object.keys(own.payToByNetwork || {}).length) {
+          row.payToByNetwork = { ...own.payToByNetwork };
+          row.payToSourceByNetwork = Object.fromEntries(Object.keys(own.payToByNetwork).map((net) => [net, payToSourceOf(own, net)]));
+        }
+      }
+      append.push(row);
     }
   }
   const out = existing.filter((_, i) => !replaced.has(i));
@@ -6277,6 +6347,8 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // checked again against this row's seller origin.
     ...(o.sellerDocsUrl !== undefined ? sellerDocsFieldOf({ externalDocs: { url: o.sellerDocsUrl } }, o.seller ?? b.seller) : {}),
     price,
+    // A chain the operation names that no payment has reached yet is offered too.
+    ...(missingNetworks(bazaar, o).length ? { networks: [...(bazaar.networks || []), ...missingNetworks(bazaar, o)] } : {}),
     // What the ORIGIN itself declared this crawl, kept separately so a later
     // stage cannot quietly overwrite the seller's own current number with an
     // older learned one, and so a re-probe can tell drift from agreement.
@@ -13653,6 +13725,7 @@ function sellerEyeRow(t, origin, source) {
     micro: priceToMicroUsd(t?.price) ?? null,
     perRequest: t?.pricing === PRICING_PER_REQUEST,
     paidFalse: t?.paid === false,
+    verbInferred: t?.methodInferred === true,
     networks: servedNetworks(t?.networks),
     docsUrl: t?.sellerDocsUrl !== undefined ? (sellerDocsUrlFor(t.sellerDocsUrl, origin) || null) : null,
     source,
@@ -13666,6 +13739,7 @@ function sellerEyeStoredRow(t) {
     route: typeof t?.route === "string" ? t.route : null,
     micro: priceToMicroUsd(t?.price) ?? null,
     live: t?.quoteSource === "live-402",
+    networksRead: Number(t?.networksVerifiedAt) > 0 && stampIsOwn(t),
     networks: servedNetworks(t?.networks),
     payToBase: typeof t?.payToByNetwork?.[BASE_CAIP2] === "string" ? t.payToByNetwork[BASE_CAIP2] : null,
     texts: [t?.name, t?.description].filter((x) => typeof x === "string"),
@@ -13679,9 +13753,10 @@ function sellerEyeStoredRow(t) {
  * crawl derived from its document (before any probe wrote into them), the
  * published examples from the crawl's memory, and the gone and withdrawn marks
  * from their store. The manifest's rows are derived again by the crawl's own
- * reader, in a crawl-lane turn, with the listing policy's two document rules
- * applied (the seller's free endpoints, the non-product paths no registry row
- * vouches for). `null` when the index holds no entry.
+ * reader, in a crawl-lane turn. Both documents' rows pass the listing policy's
+ * rules first (the seller's free endpoints, the service paths no registry row
+ * vouches for, testnet-only rows), so a route the listing leaves out on
+ * purpose is not read as missing. `null` when the index holds no entry.
  */
 const SELLER_EYE_STEP_ROWS = 1000;
 export async function sellerEyeEvidence(origin) {
@@ -13698,29 +13773,52 @@ export async function sellerEyeEvidence(origin) {
   };
   let manifest = null;
   try { manifest = await previousManifestDoc(v, origin); } catch { manifest = null; }
+  // The listing policy on one document's rows, as the crawl applies it: the
+  // seller's free endpoints, and the service paths (health, docs, login,
+  // webhooks) no registry row vouches for and no price sells, are not listed,
+  // nor is a row offered on testnets alone.
+  const registryRows = bazaarToolsByOrigin.get(origin) || [];
+  const sold = async (rows) => {
+    const walk = dropUnvouchedNonProductRoutesSteps(rows, registryRows, (t) => t?.route);
+    return rows.length + registryRows.length > FALLBACK_PASS_TURN_ROWS
+      ? crawlWalkLaned("eye-listed", { origin, doc: `${rows.length}-rows` }, walk) : runSteps(walk);
+  };
+  const listable = async (rows) => dropTestnetOnlyRows({ tools: await sold(dropDeclaredFreeEndpoints(rows, manifest)) }).entry.tools;
+  // A service path at a price of zero (a free sign-up) sells nothing: the
+  // listing may leave it out, so its absence is no finding (`optional`).
+  const docRows = async (rows, source) => {
+    const out = await mapLaned(rows, (t) => sellerEyeRow(t, origin, source));
+    const zero = [];
+    out.forEach((row, i) => { if (row.micro === 0) zero.push({ ...rows[i], price: null, paid: null, at: i }); });
+    if (zero.length) {
+      const kept = new Set((await sold(zero)).map((t) => t.at));
+      for (const { at } of zero) if (!kept.has(at)) out[at].optional = true;
+    }
+    return out;
+  };
   let manifestRows = null, manifestComplete = false;
   if (manifest && typeof manifest === "object" && !Array.isArray(manifest) && !manifest.synthesized) {
     await crawlLaneTurn();
     try {
       // A long catalogue is read in lane slices (crawlManifestRows); the passes after it take the turn its last slice ends in.
       const read = await crawlManifestRows(manifest, origin, {}, (fn) => fn());
-      const registryRoutes = (bazaarToolsByOrigin.get(origin) || []).map((t) => t?.route);
-      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(read, manifest), registryRoutes);
+      manifestRows = await listable(read);
       manifestComplete = manifestReadComplete(manifest);
     } catch { manifestRows = null; }
   }
-  if (manifestRows) manifestRows = await mapLaned(manifestRows, (t) => sellerEyeRow(t, origin, "manifest"));
+  if (manifestRows) manifestRows = await docRows(manifestRows, "manifest");
   let openapi = null;
   if (v.openapiSummary || Array.isArray(v.openapiTools) || Buffer.isBuffer(v.openapiPacked)) {
     try { openapi = await previousOpenapiRows(v, origin); } catch { openapi = null; }
   }
-  const openapiRows = openapi ? await mapLaned(openapi.tools, (t) => sellerEyeRow(t, origin, "openapi")) : null;
+  const openapiRows = openapi ? await docRows(await listable(openapi.tools), "openapi") : null;
   const examples = probeExampleMemo.merged(origin);
   const stored = await mapLaned(Array.isArray(v.tools) ? v.tools : [], sellerEyeStoredRow);
   return {
     manifestRows,
     manifestComplete,
     openapiRows,
+    registryRows: await mapLaned(registryRows, (t) => sellerEyeRow(t, origin, "registry")),
     openapiRoutes: openapi ? openapi.routes.map((r) => (typeof r === "string" ? r : r?.route)).filter((r) => typeof r === "string") : null,
     // Whether every document that may declare this seller's routes is held:
     // its manifest (the discovery path), and its OpenAPI when it has one.
