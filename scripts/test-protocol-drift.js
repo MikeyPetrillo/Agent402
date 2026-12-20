@@ -9,7 +9,7 @@ import "./lib/offline-stores.js"; // per-process and file backends whatever the 
 import { readFileSync } from "node:fs";
 import { urlMatches } from "./lib/url-host.js";
 import { load } from "js-yaml";
-import { run, plan, pinsOf, compareVersions, specVersionOf, STATED_X402_VERSION, PER_HOST_READS, TOTAL_READS } from "./protocol-drift.js";
+import { run, plan, pinsOf, installedOf, compareVersions, specVersionOf, STATED_X402_VERSION, PER_HOST_READS, TOTAL_READS } from "./protocol-drift.js";
 import { waitingSummary } from "./lib/lag-wait.js";
 import { cronMaxGapHours } from "./lib/keepalive-plan.js";
 
@@ -59,6 +59,8 @@ const stubOf = (w, down = new Set()) => {
   ok(p.length === 5 + Object.keys(PINS).length && p.every((r) => r.url.startsWith("https://")), "one read per source and per pinned package, all https");
   ok(p.some((r) => decodeURIComponent(r.url).endsWith("affects=@x402/core@2.34.0,@x402/evm@2.34.0,mppx@0.22.13")), "one advisory read names every pin at its version");
   ok(p.some((r) => r.url === "https://registry.npmjs.org/@x402%2fcore") && p.some((r) => r.url === "https://registry.npmjs.org/mppx"), "a scoped package is read under its encoded name, as npm's own client reads it");
+  const inst = installedOf(PINS, { packages: { "node_modules/mppx": { version: "0.22.14" }, "node_modules/@x402/core": { version: "not a version" } } });
+  ok(JSON.stringify(inst) === JSON.stringify({ "@x402/core": "2.34.0", "@x402/evm": "2.34.0", mppx: "0.22.14" }) && decodeURIComponent(plan(PINS, inst).find((r) => r.key === "advisories").url).includes("mppx@0.22.14"), "the advisory read asks about the installed versions, the pin where none is locked");
   const hosts = new Map();
   for (const r of plan(real)) { const h = new URL(r.url).hostname; hosts.set(h, (hosts.get(h) || 0) + 1); }
   ok([...hosts.values()].every((n) => n <= PER_HOST_READS) && plan(real).length <= TOTAL_READS, `the plan for our own pins fits the budget (${JSON.stringify([...hosts])})`);

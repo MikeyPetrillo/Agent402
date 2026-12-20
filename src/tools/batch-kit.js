@@ -487,7 +487,13 @@ export function makeBatchHandler(deps = {}) {
       const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
-      const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
+      // Never less than an input still out has already taken.
+      const typical = () => {
+        const now = Date.now(), seen = took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length;
+        return Math.max(seen, maxOf([0, ...outSince.values()].map((from) => (from ? now - from : 0))));
+      };
+      // What the inputs still out need to end: a charge waits for them, and no other input starts meanwhile.
+      const outNeedMs = () => { const now = Date.now(), each = typical(); return maxOf([0, ...[...outSince.values()].map((from) => each - (now - from))]); };
       const start = () => {
         const i = next++, from = Date.now();
         outSince.set(i, from);
@@ -508,7 +514,7 @@ export function makeBatchHandler(deps = {}) {
       };
       // Charged only once the inputs not yet started would end in the time left.
       const fits = () => {
-        const left = endsAt - Date.now(), rest = prepared.length - next, gap = pacedBy();
+        const left = endsAt - Date.now() - outNeedMs(), rest = prepared.length - next, gap = pacedBy();
         return left >= Math.max(SETTLE_ROOM_MS, (Math.ceil(rest / BATCH_CONCURRENCY) + 1) * CHARGE_MARGIN * typical())
           // An input can send more than one query, and the last one sent has to end too.
           && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + typical() + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
@@ -516,9 +522,8 @@ export function makeBatchHandler(deps = {}) {
       // The payment can wait no longer: is the batch, as it has gone so far,
       // one that ends in its time? An input still out needs what is left of its own.
       const onCourse = () => {
-        const now = Date.now(), left = endsAt - now, gap = pacedBy();
-        const out = Math.max(0, ...[...outSince.values()].map((from) => typical() - (now - from)));
-        return left >= Math.ceil((prepared.length - next) / BATCH_CONCURRENCY) * typical() + out && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
+        const left = endsAt - Date.now(), gap = pacedBy();
+        return left >= Math.ceil((prepared.length - next) / BATCH_CONCURRENCY) * typical() + outNeedMs() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
       };
       let sayDue = null;
       const dueNow = new Promise((done) => { sayDue = done; });

@@ -113,6 +113,11 @@ const reg = (x) => ({ seller: O, method: "POST", route: "/v1/a", name: "/v1/a", 
     ok(all.length === 1500 && (ran.user + ran.system) / 1000 < 600, `1,500 offers with long descriptions of one length are read once each, and a repeat is still one offer (${Math.round((ran.user + ran.system) / 1000)} ms)`);
     ok(kept.length === 5000 && (took.user + took.system) / 1000 < 250, `5,000 offers recorded on one endpoint are read once each (${Math.round((took.user + took.system) / 1000)} ms)`);
   }
+  for (const flip of [false, true]) {
+    const two = [doc({ route: "/v1/q/{id}", price: null, pricing: "per request" }), doc({ route: "/v1/q/:id", price: "$0.50" })];
+    const got = stored(flip ? two.reverse() : two);
+    ok(got.length === 2 && got.some((t) => t.price === "$0.50"), `a price beside a per-request row of the same route stays listed (${flip ? "price first" : "per request first"})`);
+  }
   const plain = [doc({}), doc({ route: "/v1/c" })];
   ok(foldOperationRows(plain) === plain, "a list with nothing to fold is answered as it is");
   const once = stored([reg({ methodInferred: true }), doc({ method: "POST" })]);

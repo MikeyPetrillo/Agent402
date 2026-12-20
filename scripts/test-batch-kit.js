@@ -437,6 +437,10 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(oneQuick.x.error === "batch_out_of_time" && slowPaid === 0, `one quick input among slow ones does not get the batch charged (${oneQuick.x.error}, ${slowPaid} charged)`);
     const quickFirst = await mixedRun(20, 7_500, (k) => (k === 0 ? 20 : 1_300));
     ok(quickFirst.x.error === "batch_out_of_time" && slowPaid === 0, `nor does a quick first input before slow ones (${quickFirst.x.error}, ${slowPaid} charged)`);
+    // Waiting for an input that has just started would cost a batch that fits its whole time: it runs on instead.
+    const slowFrom = Date.now(), quickThenSlow = await mixedRun(12, 16_400, (k) => (k === 0 ? 20 : 3_400));
+    const slowTook = Date.now() - slowFrom;
+    ok(quickThenSlow.x.complete === true && slowPaid <= 1 && slowTook < 15_500, `a quick first input before eleven slow ones that fit is served with no round lost (${slowTook} ms, ${quickThenSlow.x.complete ? "served" : quickThenSlow.x.message}, ${slowPaid} charged)`);
     // A payment that expires while slow inputs run is taken just before, when the batch is on course, and refused uncharged when it is not.
     const expiring = async (n, ms, windowMs, ceilingMs = 5_000) => {
       let settledAt = null, ran = 0; const t0 = Date.now();

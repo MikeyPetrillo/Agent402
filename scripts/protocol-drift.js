@@ -11,7 +11,8 @@
 //   - the latest release of the MPP client library's repository;
 //   - the npm "latest" dist-tag of every x402 SDK package and the MPP library
 //     our package.json pins;
-//   - the published security advisories that name one of those pins.
+//   - the published security advisories that name the installed version of one
+//     of those packages (package-lock.json).
 //
 // An advisory that names a pin pages at once, once per advisory: it never
 // waits. It pages when an item is NEW since the last run: a spec version above ours
@@ -57,6 +58,17 @@ export function pinsOf(pkg) {
   return out;
 }
 
+/** The version of each pin that is installed, from package-lock.json: a range
+ *  in package.json names only the lowest. The pin itself where the lock has none. */
+export function installedOf(pins, lock) {
+  const out = {};
+  for (const [name, pin] of Object.entries(pins)) {
+    const v = lock?.packages?.[`node_modules/${name}`]?.version;
+    out[name] = typeof v === "string" && /^\d+\.\d+\.\d+[\w.+-]*$/.test(v) ? v : pin;
+  }
+  return out;
+}
+
 /** -1, 0 or 1 comparing two x.y.z versions (a prerelease sorts below its release). */
 export function compareVersions(a, b) {
   const pa = String(a).split(/[-+]/)[0].split(".").map(Number), pb = String(b).split(/[-+]/)[0].split(".").map(Number);
@@ -72,14 +84,14 @@ const NPM_ACCEPT = "application/vnd.npm.install-v1+json; q=1.0, application/json
 const contentsUrl = (repo, path) => `${GITHUB_API}/repos/${repo}/contents/${path}`;
 
 /** The reads this run makes: [{ key, url, kind }]. */
-export function plan(pins) {
+export function plan(pins, installed = pins) {
   const reads = [
     { key: "x402-spec", url: contentsUrl(X402_REPO, "specs"), kind: "dir" },
     { key: "x402-extensions", url: contentsUrl(X402_REPO, "specs/extensions"), kind: "dir" },
     { key: "x402-schemes", url: contentsUrl(X402_REPO, "specs/schemes"), kind: "dir" },
     { key: "mpp-library-release", url: `${GITHUB_API}/repos/${MPP_LIBRARY_REPO}/releases/latest`, kind: "release" },
   ];
-  const pinned = Object.entries(pins).sort().map(([n, v]) => `${n}@${v}`);
+  const pinned = Object.entries(installed).sort().map(([n, v]) => `${n}@${v}`);
   if (pinned.length) reads.push({ key: "advisories", url: `${GITHUB_API}/advisories?ecosystem=npm&per_page=100&affects=${encodeURIComponent(pinned.join(","))}`, kind: "advisories" });
   for (const name of Object.keys(pins).sort()) reads.push({ key: `npm:${name}`, url: npmUrl(name), kind: "npm" });
   return reads;
@@ -172,10 +184,10 @@ export function compare({ pins, values, previous, now = Date.now() }) {
   return { state, findings, waiting, decision, lines };
 }
 
-export async function run({ pins, previous, fetchImpl = fetch, now = Date.now(), token = "", log = console.log } = {}) {
+export async function run({ pins, installed = pins, previous, fetchImpl = fetch, now = Date.now(), token = "", log = console.log } = {}) {
   const budget = createBudget({ perHost: PER_HOST_READS, total: TOTAL_READS });
   const values = {};
-  for (const r of plan(pins)) {
+  for (const r of plan(pins, installed)) {
     const gh = r.url.startsWith(GITHUB_API);
     const headers = gh ? { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", ...(token ? { authorization: `Bearer ${token}` } : {}) } : { accept: NPM_ACCEPT };
     const res = await boundedGet(r.url, { budget, fetchImpl, headers, maxBytes: r.kind === "npm" ? 8_000_000 : 1_000_000 });
@@ -194,7 +206,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const stateFile = arg("--state", ".protocol-drift/state.json");
   const outDir = arg("--out", "out");
   const pins = pinsOf(JSON.parse(readFileSync(new URL("package.json", ROOT), "utf8")));
-  const res = await run({ pins, previous: readState(stateFile), token: process.env.GITHUB_TOKEN || "" });
+  const installed = installedOf(pins, JSON.parse(readFileSync(new URL("package-lock.json", ROOT), "utf8")));
+  const res = await run({ pins, installed, previous: readState(stateFile), token: process.env.GITHUB_TOKEN || "" });
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "decision.txt"), `${res.decision}\n`);
   const waits = waitingSummary(res.waiting);

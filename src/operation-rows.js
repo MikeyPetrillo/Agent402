@@ -43,6 +43,8 @@ export function operationRoute(route) {
 const verbOf = (t) => String(t.method || "GET").toUpperCase();
 const isRegistry = (t) => t.provenance === "bazaar";
 const micro = (t) => priceToMicroUsd(t.price) ?? null;
+// What a document says of the price: the amount, that it varies by request, or nothing.
+const says = (t) => micro(t) ?? (t.pricing !== undefined ? "varies" : null);
 const priced = (t) => micro(t) > 0;
 // A price the seller's own 402 gave: one carried to fill a gap has no age.
 const liveQuote = (t) => t.quoteSource === "live-402" && priced(t) && Number(t.quoteObservedAt) > 0 && t.quoteCarriedForward !== true;
@@ -155,7 +157,7 @@ function foldGroup(rows, pricedElsewhere) {
     // operation. At two prices both stay listed, since neither is known to be
     // the one asked and a buyer should see both.
     if (!own) own = t;
-    else if (micro(own) === micro(t) || micro(own) == null || micro(t) == null) own = foldTwo(own, t);
+    else if (says(own) === says(t) || says(own) == null || says(t) == null) own = foldTwo(own, t);
     else apart.push(t);
   }
   if (own && !apart.length && offers.length === 1) {
