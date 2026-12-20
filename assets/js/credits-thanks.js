@@ -13,9 +13,9 @@
   function claudeSteps() {
     if (!claude) return "";
     return '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
-      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect and sign in with the email you just paid with.</li><li>Choose this balance and a daily cap, then Allow.</li></ol>' +
+      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect, enter the email you paid with, then type the six-digit code we send you.</li><li>Pick this balance, set the most it may spend in a day, then choose Allow.</li></ol>' +
       '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start" target="_blank" rel="noopener">Another app</a></div>' +
-      '<p class="note">No key is needed for this. Another app takes the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>.</p>';
+      '<p class="note">No key is needed for this. Grok Build and Claude Code take this address too: <span class="mono mono-wrap">' + esc(connector) + '</span></p>';
   }
   function render(s) {
     if (s.status === "minted") {
@@ -29,7 +29,14 @@
         '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
         '</div></div>';
       var b = document.getElementById("copy-key");
-      if (b) b.addEventListener("click", function () { try { navigator.clipboard.writeText(s.key); b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); } catch (e) {} });
+      if (b) b.addEventListener("click", function () {
+        // Says "Copied" only once the browser has copied it; else the key is selected to copy by hand.
+        function no() {
+          b.textContent = "Not copied: select the key above";
+          try { var r = document.createRange(); r.selectNodeContents(document.getElementById("key-box")); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
+        }
+        try { navigator.clipboard.writeText(s.key).then(function () { b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); }, no); } catch (e) { no(); }
+      });
       try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}
       // What to do with it (src/credits-start.js): runs name the key id, never the key.
       if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });

@@ -38,7 +38,7 @@ const connectorBox = (baseUrl) => {
     <div>
       <h2 id="claude-h">Using Claude?</h2>
       <p>Add Agent402, tap Connect and sign in with your email. You can buy credits right there, with no key to copy.</p>
-      <p class="cr-small">Another app? Give it <span class="cr-addr">${esc(url)}</span> or <a href="/start">see the steps for your app</a>.</p>
+      <p class="cr-small">Another app? <a href="/start">See the steps for your app</a>.</p>
       <p class="cr-small">${esc(START_FREE_PLAN_NOTE)}</p>
     </div>
     <a class="btn btn-primary" href="${esc(connectorInstallLink(url))}" rel="noopener">Add to Claude</a>
@@ -170,11 +170,12 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       <li id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</li>
       <li id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</li>${creditsPromoCodesOn() ? `
       <li id="credits-promo">${PROMO_CODE_NOTE}</li>` : ""}
-      <li>Credits are sold ${creditsUsePhrase()}. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.</li>
+      <li>Credits are sold ${creditsUsePhrase()}.</li>
     </ul>
   </section>` : ""}${picker}
   <section id="developers">
-    ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
+    ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>
+    <p class="note">Memory and usage calls, and calls that buy from an outside seller, need a wallet.</p>` : ""}
     <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code, with no wallet and no signature per call · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
@@ -240,7 +241,7 @@ export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConne
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
   <header class="page-head"><h1>Your credits</h1></header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
-  <noscript><p>This page needs JavaScript to show your key. The key is also emailed to you, and your balance is on your <a href="${ACCOUNT_PATH}">balance page</a>.</p></noscript>
+  <noscript><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
   ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
   ${startTemplate(start, { connector, primary: false })}

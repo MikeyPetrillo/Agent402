@@ -120,12 +120,12 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
   // Codex and OpenCode get the free address, which never spends a balance.
-  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}) with your credits key set as ${CREDITS_KEY_ENV}.` : null;
+  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}), with your credits key set as ${CREDITS_KEY_ENV} in the environment of that entry.` : null;
   return [
     {
       // The free path names no payment word until its last line (pay), the
       // one step where a person pays (scripts/test-phone-ux.js reads it).
-      id: START_PHONE_ID, name: "On your phone", copyName: "the connector address",
+      id: START_PHONE_ID, name: "Claude on your phone or the web", copyName: "the connector address",
       step: "In your browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue, then Confirm and add.",
       install: connectorInstallLink(url),
       plan: START_FREE_PLAN_NOTE,
@@ -142,7 +142,7 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
-    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url, open: true },
+    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url, note: connector ? "Then choose Connect and sign in with your email." : null, open: true },
     { id: "cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
     // Codex and OpenCode take the hosted address with no sign-in step, so
@@ -358,7 +358,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-6);text-wrap:wrap;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
     <nav class="st-choose" aria-labelledby="st-choose-h">
       <h2 id="st-choose-h" ${H2}>Which app do you use?</h2>
-      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.id === START_PHONE_ID ? "Claude on your phone or the web" : a.name)}</a></li>`).join("")}</ul>
+      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.name)}</a></li>`).join("")}</ul>
     </nav>
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
