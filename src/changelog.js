@@ -105,6 +105,16 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-20",
+    title: "Scheduled checks",
+    items: [
+      "Listings: Our entries on x402scan and MPPScan are refreshed after a deploy when the catalog changed.",
+      "Checks: Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere, a missing network and an unreadable check still open one at once.",
+      "Checks: The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.",
+      "Operators: One early mail is sent when a wallet is running low.",
+    ],
+  },
+  {
+    date: "2026-12-20",
     title: "Credits and start pages",
     items: [
       "Site: On a server that sets `CREDITS_SALES=on` and `MCP_OAUTH=on`, /credits puts the steps for Claude and the packs first, with the terms of a purchase directly under them; the page after paying shows how to connect Claude above the key, and \"Copied\" only once the browser has copied it.",
