@@ -976,7 +976,7 @@ await rm(dir, { recursive: true, force: true });
     inflightCover: "operator view only: the in-flight coverage counts behind coverageReads, which pages",
     privacyRepresentatives: "operator view only: a setup reading (which representative setting is unset or unreadable, src/privacy-representatives.js); an unset one prints nothing on /privacy and /dpa, so no call or page fails while it reads attention",
     blockingDomains: "operator view only, while BLOCKING_DOMAINS=on: counts of the record's waiting notes, notes dropped past PENDING_MAX and failed writes (src/blocking-domains.js); a lost note is one caller less toward a public list entry, never a call answered differently",
-    fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js)",
+    fundingRunway: "operator view only: a forecast from readings the low-water words already take, each of which pages on its own word (src/funding-runway.js); low-soon is mailed once to the operator (src/funding-notice.js)",
     operatorSignIn: "paged, as operatorGuessing beside it, by a private mail to the operator (src/operator-sign-in-watch.js sendOperatorNotice): a public issue would tell whoever holds a stolen credential that it was noticed",
     operatorLegacyToken: "operator view only: a rollout reading (the shared operator token is still accepted beside per-actor tokens, src/operator-actors.js); the operator turns it off with OPERATOR_LEGACY_TOKEN=off, and no call or page is answered differently while it reads attention",
   };

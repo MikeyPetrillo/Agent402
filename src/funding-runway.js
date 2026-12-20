@@ -41,7 +41,8 @@
 // not spend from are read by address in src/funding-watch.js and handed over
 // the same way (`watch:<label>`). The words ride the
 // operator view of /api/gateway-status only (`fundingRunway`), with the
-// figures; nothing here reaches a public surface.
+// figures, and low-soon is mailed once to the operator (src/funding-notice.js);
+// nothing here reaches a public surface.
 //
 // Words, per wallet and for the whole:
 //   ok        the trail is flat or rising, or the line is further off than N days
@@ -276,7 +277,7 @@ export async function fundingRunwayStatus({ now = Date.now(), days = runwayDays(
   const wallets = {};
   for (const [k, e] of trail) {
     if (isStale(e.samples, now)) { trail.delete(k); continue; } // no longer read: off the report
-    wallets[k] = { ...judge(e, now, days), line: e.line, unit: e.unit };
+    wallets[k] = { ...judge(e, now, days), balance: e.samples[e.samples.length - 1][1], line: e.line, unit: e.unit };
   }
   // A wallet a reader is set to read (`expect`: { key, line, unit }) and has
   // no reading of inside the window is on the report as unknown, not absent.

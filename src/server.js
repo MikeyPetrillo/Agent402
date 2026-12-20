@@ -885,6 +885,7 @@ import { upstreamBuyerStatus, upstreamBuyerEvmStatus, acknowledgeBuyerTrend } fr
 import { legendFor, noteUnexplained } from "./gateway-status-legend.js";
 import { fundingRunwayStatus } from "./funding-runway.js";
 import { noteWatchedFunding, watchedFundingWallets } from "./funding-watch.js";
+import { sendFundingNotice } from "./funding-notice.js";
 import { enabledEvmBuyerChains, evmBuyerChain, isEvmBuyerChain, evmAcceptDomainCheck } from "./evm-buyer-chains.js";
 import { CAPTCHA_TOOLS } from "./tools/captcha-kit.js";
 import { SQL_GUARD_TOOLS } from "./tools/sql-guard-kit.js";
@@ -5708,6 +5709,8 @@ app.get("/api/gateway-status", async (req, res) => {
   // The watched wallets' balance reads that are due (src/funding-watch.js):
   // started here, never awaited, a no-op with FUNDING_WATCH_ADDRESSES unset.
   noteWatchedFunding();
+  // One early mail to the operator per wallet running low (src/funding-notice.js); never awaited.
+  void sendFundingNotice();
   // Top-level fields stay the OpenRouter gateway status (heartbeat reads
   // .status); upstreamBuyer adds the x402 spending wallet's bucketed status
   // (src/upstream-buyer-status.js) - same alarm pattern, same

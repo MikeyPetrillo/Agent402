@@ -32,7 +32,8 @@
 //
 // Operator view only (`fundingRunway.wallets` on /api/gateway-status). A
 // watched wallet with no reading yet, or whose reads fail, reads "unknown"
-// there; no other wallet's word changes. Nothing is public and nothing pages.
+// there; no other wallet's word changes. Nothing is public; a wallet that
+// reads low-soon is mailed once to the operator (src/funding-notice.js).
 import { noteFundingReading, RUNWAY_SAMPLE_MS } from "./funding-runway.js";
 // A named import of the balance read only: the paying functions stay with
 // server.js (scripts/test-buyer-callers.js).

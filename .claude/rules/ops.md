@@ -348,8 +348,11 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   reading inside the window (a chain turned off, a key removed) leaves the report and the stored
   document, so its `unknown` never holds the whole word. The Stellar
   facilitator's line is `FACILITATOR_LOW_BALANCE_XLM` (default 1), the facilitator's own. Operator view only
-  (`fundingRunway` on `/api/gateway-status`, with the figures); it makes no chain read, pages
-  nothing, moves no money and leaves every alarm word as it was (`scripts/test-funding-runway.js`).
+  (`fundingRunway` on `/api/gateway-status`, with the figures); it makes no chain read, moves
+  no money and leaves every alarm word as it was (`scripts/test-funding-runway.js`).
+  A wallet that turns `low-soon` is mailed to the operator mailbox once, with its balance, line and days left, until it
+  reads `ok` again (`src/funding-notice.js`; our own site only, at most one look every 10 minutes, one mail across
+  containers, a failed send tried again; `scripts/test-funding-notice.js`). The top-up stays by hand.
   `FUNDING_WATCH_ADDRESSES` (`src/funding-watch.js`; unset = no reads) adds wallets the server does
   not spend from, the ones the scheduled paid checks spend from and only CI reads: a comma list of
   `label:chain:address:lineUsd` (chain `base` or `tempo`, at most 8), read by public address
