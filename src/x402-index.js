@@ -1561,7 +1561,7 @@ const WAITLIST_SAVE_DELAY_MS = 2_000;
 let waitlistSaveTimer = null;
 function persistSubmissionWaitlist({ now = false } = {}) {
   if (!now) {
-    if (!waitlistSaveTimer) { waitlistSaveTimer = setTimeout(() => persistSubmissionWaitlist({ now: true }), WAITLIST_SAVE_DELAY_MS); waitlistSaveTimer.unref?.(); }
+    if (!waitlistSaveTimer) { waitlistSaveTimer = setTimeout(contained("waitlist-save", () => persistSubmissionWaitlist({ now: true })), WAITLIST_SAVE_DELAY_MS); waitlistSaveTimer.unref?.(); }
     return;
   }
   if (waitlistSaveTimer) { clearTimeout(waitlistSaveTimer); waitlistSaveTimer = null; }
