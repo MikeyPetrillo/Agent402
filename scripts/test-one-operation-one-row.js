@@ -108,6 +108,9 @@ const reg = (x) => ({ seller: O, method: "POST", route: "/v1/a", name: "/v1/a", 
     ok(one.length === 1 && one[0].networks.length === 64 && Object.keys(one[0].payToByNetwork).length === 64 && ms < 1_000, `2,000 spellings of one route on 20,000 networks fold in bounded work (${Math.round(ms)} ms, ${one[0].networks.length} networks kept)`);
     const offers = [...Array(5000)].map((_, i) => reg({ route: "/mcp", description: `Tool ${i}.`, price: 0.01 }));
     const t1 = process.cpuUsage(), kept = foldOperationRows(offers), took = process.cpuUsage(t1);
+    const long = [...Array(1500)].map((_, i) => reg({ route: "/mcp", description: "x".repeat(17_000) + String(i).padStart(6, "0"), price: 0.01 }));
+    const t2 = process.cpuUsage(), all = foldOperationRows([...long, long[3]]), ran = process.cpuUsage(t2);
+    ok(all.length === 1500 && (ran.user + ran.system) / 1000 < 600, `1,500 offers with long descriptions of one length are read once each, and a repeat is still one offer (${Math.round((ran.user + ran.system) / 1000)} ms)`);
     ok(kept.length === 5000 && (took.user + took.system) / 1000 < 250, `5,000 offers recorded on one endpoint are read once each (${Math.round((took.user + took.system) / 1000)} ms)`);
   }
   const plain = [doc({}), doc({ route: "/v1/c" })];

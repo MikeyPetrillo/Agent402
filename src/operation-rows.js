@@ -22,6 +22,7 @@
 // 402, then the seller's declared price, then the registry's. A registry price
 // that differs is kept beside it as `priceConflict` with both observations, as
 // the OpenAPI merge does. No price is made up: it is always one of the rows'.
+import { createHash } from "node:crypto";
 import { priceToMicroUsd } from "./price-usd.js";
 
 const MAY_RESPELL = /%7[Bb]|\/:|\/(?:\?|$)/;
@@ -47,6 +48,9 @@ const priced = (t) => micro(t) > 0;
 const liveQuote = (t) => t.quoteSource === "live-402" && priced(t) && Number(t.quoteObservedAt) > 0 && t.quoteCarriedForward !== true;
 const empty = (v) => v === undefined || v === null || v === "" || (typeof v === "object" && (Array.isArray(v) ? v.length === 0 : Object.keys(v).length === 0));
 const wordsOf = (t) => String(t.description || "").trim();
+// Very long strings of one length can share a hash inside a Map, which then
+// compares them one by one: a long text is keyed by its digest.
+const wordsKey = (s) => (s.length > 1_000 ? `${s.length} ${createHash("sha256").update(s).digest("hex")}` : `: ${s}`);
 const named = (t) => typeof t.name === "string" && t.name !== "" && t.name !== t.route && !t.name.startsWith("/");
 const payToSource = (t, net) => {
   const s = t.payToSourceByNetwork?.[net];
@@ -141,7 +145,7 @@ function foldGroup(rows, pricedElsewhere) {
   const docs = [], offers = [], offerAt = new Map();
   for (const t of rows) {
     if (!isRegistry(t)) { docs.push(t); continue; }
-    const offer = JSON.stringify([micro(t), wordsOf(t)]), same = offerAt.get(offer);
+    const offer = `${micro(t)} ${wordsKey(wordsOf(t))}`, same = offerAt.get(offer);
     if (same === undefined) { offerAt.set(offer, offers.length); offers.push(t); } else offers[same] = foldTwo(offers[same], t);
   }
   let own = null;
