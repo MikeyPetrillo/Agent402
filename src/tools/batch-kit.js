@@ -386,6 +386,8 @@ export function makeBatchHandler(deps = {}) {
     let heldBytes = Buffer.byteLength(JSON.stringify(answer), "utf8"), tooLarge = false;
     // Any failure stops the batch: no further input is started after it.
     let refusing = false, hitOurs = false, answered = 0, laned = false;
+    const beganAt = Date.now();
+    let triedAt = beganAt; // the latest try of an input
     const runOne = async (one, index, tries = 0) => {
       if (refusing) return { ok: false, notStarted: true, index };
       if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
@@ -394,6 +396,7 @@ export function makeBatchHandler(deps = {}) {
       // What this input adds to the batch budget if the batch ends unpaid.
       const metered = () => noteRunUpstreamUsd(unitMicro / 1e6);
       try {
+        triedAt = Date.now();
         const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
         metered();
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
@@ -456,14 +459,17 @@ export function makeBatchHandler(deps = {}) {
       // THE SETTLE POINT (src/settle-first.js): after the first input answered,
       // as one call of the tool would be served. What would fail every input
       // (a limit of ours, a source that is down) is met before any payment.
-      const t0 = Date.now();
       const first = await withBudgetCeiling(leftMs(), () => runOne(prepared[0], 0));
       // Nor charged when the rest, as slow as the first, would not end in time.
-      const restMs = Math.ceil((prepared.length - 1) / BATCH_CONCURRENCY) * (Date.now() - t0);
-      if (first.ok && endsAt - Date.now() < Math.max(SETTLE_ROOM_MS, restMs)) {
+      // Its own time: from its last try's send, not our waits before that.
+      const ranAt = Math.max(triedAt, currentRequestScope()?.querySentAt || 0), tookMs = Math.max(0, Date.now() - ranAt);
+      const restMs = Math.ceil((prepared.length - 1) / BATCH_CONCURRENCY) * tookMs, needMs = Math.max(SETTLE_ROOM_MS, restMs);
+      if (first.ok && endsAt - Date.now() < needMs) {
         // Our estimate, so it is not held against the buyer.
         oursRefused(req);
-        const took = Math.max(0.1, Math.round((Date.now() - t0) / 100) / 10), why = endsAt - Date.now() < restMs
+        // With our own waits back it would have fitted: we were busy.
+        if (endsAt - Date.now() + (ranAt - beganAt) >= needMs) throw bad(`This server was busy for part of the time this call has, and the other ${prepared.length - 1} input(s) would not end in what is left; a batch is answered whole or not at all.${notChargedHere()} Retry in about ${LANE_RETRY_S} seconds. Or send fewer inputs per batch.`, 503, { hint: "busy", shed: true, attribution: "ours", retryAfter: LANE_RETRY_S });
+        const took = Math.max(0.1, Math.round(tookMs / 100) / 10), why = endsAt - Date.now() < restMs
           ? `The first input took ${took} s, and at that speed the other ${prepared.length - 1} would not end in the time this call has`
           : `Too little of this call's time is left to settle its payment and run the other ${prepared.length - 1}`;
         throw bad(`${why}; a batch is answered whole or not at all.${notChargedHere()} Send fewer inputs per batch.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
@@ -512,7 +518,8 @@ export function makeBatchHandler(deps = {}) {
       const retryAfter = failed.map((r) => r.error?.retryAfter).filter(Number.isInteger).sort((a, b) => b - a)[0];
       const unmet = failed.find((r) => r.error?.hint === CONTRACT_UNMET_HINT);
       const why = unmet ? ` inputs[${unmet.index}]: ${String(unmet.error.message).slice(0, 200)}.` : "";
-      const ours = failed.length > 0 && failed.every((r) => oursBusy(r.error));
+      // Our limit, with the batch's clock running out beside it, is ours too.
+      const ours = failed.some((r) => oursBusy(r.error)) && failed.every((r) => oursBusy(r.error) || r.error?.outOfTime);
       if (ours) endedByUs();
       throw bad(`${notDone.length} of ${inputs.length} input(s) could not be completed ${ours ? "because this server is busy" : "on the source's side"};${why} a batch is answered whole or not at all.${notChargedHere()} Retry later.`, worst === 429 ? 503 : worst >= 500 ? worst : 502, { attribution: ours ? "ours" : "upstream", ...(unmet ? { hint: CONTRACT_UNMET_HINT, missing: unmet.error.missing } : {}), ...(Number.isInteger(retryAfter) ? { retryAfter } : {}) });
     }

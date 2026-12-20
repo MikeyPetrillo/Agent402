@@ -835,6 +835,8 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
       if (buyerQuery && queries && queries.sent === 0) throw sqlBusyRefusal("The query service is taking this server's queries as fast as its rate limit allows; retry in a few seconds.");
       throw lastErr ?? bad(`Coinbase Developer Platform is busy right now - retry shortly.${notChargedHere()}`, 503);
     }
+    // When it was sent: what it waited before that is this server's time, not the query's.
+    if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.querySentAt = Date.now(); }
     // A buyer who left while its first query waited for its slot: nothing
     // could be delivered, so the query is not sent and the call ends 499,
     // which cancels settlement (as for a buyer gone before the call started).

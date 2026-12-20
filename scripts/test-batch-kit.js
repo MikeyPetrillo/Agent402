@@ -430,6 +430,16 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     cutAt = 0;
     const shortOne = await rejects(kit.makeBatchHandler({ enabled: () => true })({ slug: "quick-tool", inputs: inputs(1) }, arm(paidBy(5), async () => {})).then((x) => { if (x.complete) throw Object.assign(new Error("served"), { served: true }); }));
     ok(oneRun.complete && boundInRun === true && oneSettled === 0 && shortOne?.error === "batch_out_of_time", `a batch of one input due to be charged first is charged after it, inside its payment's life (${boundInRun}, ${shortOne?.statusCode})`);
+    // Time this server made the first input wait is not the input's: short of time for it, the batch is told we were busy.
+    const { runInScope: scoped } = await (async () => { const t = await import("../src/request-timing.js"), { EventEmitter: E } = await import("node:events"); return { runInScope: (fn) => new Promise((yes, no) => t.requestTimingMiddleware(() => "k")({ headers: {} }, new E(), () => { fn(t).then(yes, no); })) }; })();
+    const waitedFirst = (waitMs, ceilingMs) => { let first = true, paid = 0; kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); if (first) { first = false; await new Promise((d) => setTimeout(d, waitMs)); } sc().querySentAt = Date.now(); await new Promise((d) => setTimeout(d, 20)); return {}; } }, big } }); const r = arm(paidBy(300), async () => { paid++; }); return scoped(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug: "quick-tool", inputs: inputs(20) }, r)).then((x) => ({ x, paid, r }), (e) => ({ e, paid, r })); };
+    const servedLate = await waitedFirst(1_200, 7_500), toldBusy = await waitedFirst(1_200, 6_000);
+    ok(servedLate.x?.complete && servedLate.paid === 1 && toldBusy.e?.statusCode === 503 && toldBusy.e.hint === "busy" && /^This server was busy/.test(toldBusy.e.message) && toldBusy.paid === 0 && kit.batchRefusedByUs(toldBusy.r), `our own wait before the first input is not called its speed (${servedLate.x ? "served" : servedLate.e?.message}; ${toldBusy.e?.statusCode})`);
+    // An input our limit refused beside one the clock cut off: ours, not the source's.
+    let mixN = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { const n = ++mixN; if (n === 1) { await new Promise((d) => setTimeout(d, 30)); return {}; } if (n === 2) { await new Promise((d) => setTimeout(d, 60)); throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); } await new Promise((d) => setTimeout(d, 700)); throw new Error("cut off"); } }, big } });
+    const mixReq = paidBy(300), mix = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 500 })({ slug: "quick-tool", inputs: inputs(3) }, mixReq));
+    ok(mix?.statusCode === 503 && mix.attribution === "ours" && /this server is busy/.test(mix.message) && kit.batchCutShortByUs(mixReq), `our limit beside the batch's clock is said to be ours (${mix?.statusCode} ${mix?.attribution})`);
     // A tool sent at a pace of ours: charged batches run one at a time, and one that cannot fit is refused uncharged.
     const { requestTimingMiddleware, currentRequestScope } = await import("../src/request-timing.js");
     const { EventEmitter } = await import("node:events");
@@ -476,8 +486,9 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     // After a slow settlement the turn is held for the rest of the inputs, and given up when they hang.
     const afterSettle = async (hang) => {
       const began = [];
-      kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async (x) => { const n = began.push([x.who, Date.now()]); currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, hang && x.who === "a" && n > 1 ? 2_500 : 120)); return {}; } }, big } });
-      const go = (who, n, settleMs) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 300 })({ slug: "paced-tool", inputs: inputs(n).map((x) => ({ ...x, who })) }, arm(paidBy(300), () => new Promise((d) => setTimeout(d, settleMs)))));
+      kit.configureBatch({ catalog: { quick: { ...quick, slug: "settle-tool", handler: async (x) => { began.push([x.who, Date.now()]); const n = began.filter(([w]) => w === x.who).length; currentRequestScope().queryPaceMs = 100; await new Promise((d) => setTimeout(d, hang && x.who === "a" && n > 1 ? 2_500 : 120)); return {}; } }, big } });
+      const go = (who, n, settleMs) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 300 })({ slug: "settle-tool", inputs: inputs(n).map((x) => ({ ...x, who })) }, arm(paidBy(300), () => new Promise((d) => setTimeout(d, settleMs)))));
+      await go("warm", 2, 0); // the pace is known from here
       const t = Date.now(), a = go("a", hang ? 3 : 10, hang ? 700 : 3_000);
       await new Promise((d) => setTimeout(d, 20));
       const b = go("b", 2, 0);
