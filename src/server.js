@@ -1076,7 +1076,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -14194,7 +14194,7 @@ async function settleFirstPlanFor(req, res, def) {
   if (!kind) return null;
   let plan = null;
   const lane = def.slug === BATCH_SLUG ? BATCH_LANE : "run";
-  // A batch is served as before on a payment that cannot settle first.
+  // A batch's plan covers an exact payment and a Tempo pull.
   if (lane === BATCH_LANE && kind !== "exact" && !tempo) return null;
   try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
@@ -14644,7 +14644,7 @@ for (const tool of ALL_KIT) {
         // unsettled runs. The per-buyer bound below is the refusal.
         const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug) || !isExpensiveCompositeSlug(tool.slug);
         if (await compositeGuardBlocked(guardKey)) {
-          const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
+          const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle or is owed back, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
           e.statusCode = 429;
           // The block's own length: it lifts on its own by then.
           e.retryAfter = compositeGuardRetryAfterSeconds(guardKey);
@@ -14689,8 +14689,8 @@ for (const tool of ALL_KIT) {
             // ran nothing and was offered nothing for settlement either.
             const st = res.statusCode;
             // One exception: a batch charged first that its own inputs then
-            // failed (a 4xx after they ran) counts here as it does unpaid.
-            if (settledFirstOf(req) && tool.slug === BATCH_SLUG && st >= 400 && st < 500 && spentBeforeAnswer(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
+            // failed (its charge is owed back) counts here as it does unpaid.
+            if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             // A 200 whose run paid for a withheld answer left spend nobody paid.

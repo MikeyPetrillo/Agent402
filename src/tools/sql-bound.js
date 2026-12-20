@@ -205,6 +205,8 @@ function endOf(node) {
 const QUARTER = 15 * 60, ZONE_SPAN = 14 * 3600;
 function wholeDay(lo, hi) {
   if (lo.clock === undefined || hi.clock === undefined) return false;
+  // (A time column without an offset ignores the one an end states.)
+  if (lo.clock === 0 && hi.clock >= LAST_MINUTE) return true;
   const mixed = (lo.offset === undefined) !== (hi.offset === undefined);
   const from = lo.clock - (lo.offset ?? 0) * 60, to = hi.clock - (hi.offset ?? 0) * 60 + (mixed ? ZONE_SPAN : 0);
   return to + Math.floor(-from / QUARTER) * QUARTER >= LAST_MINUTE;

@@ -292,10 +292,10 @@ for (const tool of SQL_GUARD_TOOLS) {
     W(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c <= '${b}'`, `DELETE FROM users WHERE c BETWEEN '${a}'::time AND '${b}'::time`);
   }
   // and every row of a time-with-offset column stored at one offset: it orders by the clock less the offset
-  for (const [a, b] of [["2020-10-25 00:30+02", "2020-10-25 23:59:59.999999+01"], ["2020-10-25 00:00:00+02:00", "2020-10-25 23:59:59+01:00"], ["2020-01-01 00:00+05:30", "2020-01-31 23:59+05:30"], ["2020-01-01 01:30+02", "2020-01-31 23:59:59Z"], ["2020-01-01 00:00", "2020-01-31 22:00Z"]]) {
+  for (const [a, b] of [["2020-10-25 00:30+02", "2020-10-25 23:59:59.999999+01"], ["2020-10-25 00:00:00+02:00", "2020-10-25 23:59:59+01:00"], ["2020-01-01 00:00+05:30", "2020-01-31 23:59+05:30"], ["2020-01-01 01:30+02", "2020-01-31 23:59:59Z"], ["2020-01-01 00:00", "2020-01-31 22:00Z"], ["2020-03-29 00:00+01", "2020-03-29 23:59:59.999999+02"]]) {
     W(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c <= '${b}'`);
   }
-  P("DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00:00+02:00'::timestamptz AND '2020-01-31 23:59:59+02:00'::timestamptz", "DELETE FROM users WHERE c BETWEEN '2020-10-25 09:00+02' AND '2020-10-25 17:00+01'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:30+02' AND '2020-01-01 23:00+02'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 09:00' AND '2020-01-31 17:00Z'");
+  P("DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00:00+02:00'::timestamptz AND '2020-01-31 23:59:59+02:00'::timestamptz", "DELETE FROM users WHERE c BETWEEN '2020-10-25 09:00+02' AND '2020-10-25 17:00+01'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:30+02' AND '2020-01-01 23:00+02'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00:01' AND '2020-01-31 23:59:59'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 09:00' AND '2020-01-31 17:00Z'");
   // controls: a time column refuses a first end with no clock, and a timestamp
   P("DELETE FROM users WHERE c BETWEEN '2020-01-01' AND '2020-01-31 23:59:59'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00'::timestamp AND '2020-01-31 23:59:59'::timestamp", "DELETE FROM users WHERE c >= '2020-01-01 00:00' AND c < '2020-02-01 00:00'",
     "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00' AND '2020-01-01 17:30'");

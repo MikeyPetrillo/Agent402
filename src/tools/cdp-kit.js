@@ -39,6 +39,7 @@ import { ONCHAIN_SQL_SCHEMA, SCHEMA_UPDATED } from "./onchain-sql-schema.js";
 import { onchainSqlRefusal } from "./onchain-sql-reader.js";
 import { readWalletBalances } from "./wallet-balances-rpc.js";
 import { notChargedHere } from "../not-charged.js";
+import { paidBeforeRunHere } from "../settle-first.js";
 import { lightningAnyEnabled } from "../lightning-config.js";
 const SCHEMA_NOTE = "Table and column names with their types, as this service maintains them; on Base Sepolia the base tables are read under the base_sepolia. prefix.";
 
@@ -424,6 +425,9 @@ export async function takeSqlSendSlot(maxWaitMs = sqlSlotWaitMs(sqlSendGap), now
 }
 function slotWaitMs() {
   const budget = currentBudget();
+  // A run already paid for waits its turn as long as its budget holds: refused
+  // for our pace, it would be a charged failure.
+  if (budget && paidBeforeRunHere()) return budget.remaining() - OPTIONAL_READ_FLOOR_MS;
   const reach = sqlSlotWaitMs(sqlSendGap);
   return budget ? Math.min(reach, budget.remaining() - OPTIONAL_READ_FLOOR_MS) : reach;
 }
@@ -792,6 +796,8 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     if (path === SQL_QUERY_PATH && buyerQuery && queries && queries.sent === 0 && queries.callerGone?.()) {
       throw clientGoneError(`The connection closed before the query took its send slot, so it was not sent.${notChargedHere()}`);
     }
+    // The gap this run's queries are sent at, for a batch that asks how long its rest takes.
+    if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.queryPaceMs = sqlSendGap; }
     if (path === SQL_QUERY_PATH && !(await takeSqlSendSlot(own ? sqlSendGap : slotWaitMs()))) {
       if (own && queries.sent === 0) throw Object.assign(bad("Queries are waiting for the query service, so this server's own read is tried again later.", 429), { retryAfter: 5 });
       if (buyerQuery && queries && queries.sent === 0) throw sqlBusyRefusal("The query service is taking this server's queries as fast as its rate limit allows; retry in a few seconds.");

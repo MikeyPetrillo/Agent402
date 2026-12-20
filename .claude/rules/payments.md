@@ -385,7 +385,7 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   products (`EXPENSIVE_COMPOSITE_SLUGS` less `OWN_GLOBAL_BOUND_SLUGS`), settling at their first
   `fetchOpenRouter` call after their own checks and free source reads; the unsettled runs of both
   lists count toward the wallet's settle-first count and the budget meter like a `/v1` run's; and the
-  batch tool, settling once its first input has answered and before the rest run, with a budget book of its own, `BATCH_LANE`),
+  batch tool, settling once its first input has answered and before the rest run (so a later input's failure is charged and owed back), with a budget book of its own, `BATCH_LANE`),
   `settleFirstPlanFor` asks `gatewaySettleFirstPlan` (the settle
   breaker) for a verified x402 payment or a Tempo pull (`settleFirstPaymentKindOf`: never card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled

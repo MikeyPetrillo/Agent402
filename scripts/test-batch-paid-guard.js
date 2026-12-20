@@ -200,7 +200,7 @@ try {
     let first = null, n = 1;
     for (; n <= 12 && !first; n++) { const r = await buy(bad, wallet(n)); if (r.order.startsWith("sql,settle")) first = r; else if (r.status !== 422) break; }
     ok(first && n > 2 && first.order.split(",").filter((x) => x === "settle").length === 1, `batches that end unpaid, each from a new wallet, reach the budget (after ${n - 2})`);
-    ok(first?.status === 422 && first.j.charged === true && first.j.retry === "new-payment" && /a changed request needs a new payment/.test(first.j.error) && !/same payment/.test(JSON.stringify(first.j)) && !/Nothing was charged/.test(JSON.stringify(first.j)), `a batch that fails after it was charged says so (${first?.status}, ${JSON.stringify(first?.j).slice(0, 1500)})`);
+    ok(first?.status === 422 && first.j.charged === true && first.j.retry === "same-payment" && /a changed request needs a new payment/.test(first.j.error) && !/with the same payment/.test(first.j.error) && !/Nothing was charged/.test(JSON.stringify(first.j)), `a batch that fails after it was charged says so (${first?.status}, ${JSON.stringify(first?.j).slice(0, 1500)})`);
     ok((await meters()).run === 0, "unpaid batches leave the model and report budget untouched");
     const rerun = await adds(async () => { order = []; const r = await pay(first.cred, bad); return { status: r.status, j: await r.json().catch(() => ({})), order: order.join() }; });
     ok(rerun.status === 422 && !rerun.order.includes("settle") && rerun.added === 0.3, `the same request and payment again runs with no second charge, and is metered once (${rerun.status}; ${rerun.added})`);
@@ -211,9 +211,9 @@ try {
     ok(lost.status >= 500 && !lost.order.includes("settle") && counts.settled === s1 && /Nothing was charged/.test(JSON.stringify(lost.j)), `a source that is down charges nobody first (${lost.status}; ${lost.order})`);
     const twenty = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20) }), s2 = counts.settled;
     const q20 = await offer(twenty);
-    const together = await Promise.all([80, 81, 82].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); return { status: r.status, j: await r.json().catch(() => ({})) }; }));
+    const together = await Promise.all([80, 81, 82, 83, 84, 85].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); return { status: r.status, j: await r.json().catch(() => ({})) }; }));
     const served = together.filter((r) => r.status === 200).length;
-    ok(served >= 1 && counts.settled - s2 === served && together.every((r) => r.status === 200 || r.j.charged !== true), `batches sent together past our query pace: none is charged and then refused for it (${together.map((r) => `${r.status}${r.j.charged ? " charged" : ""}`).join(", ")}; ${counts.settled - s2} settled)`);
+    ok(served >= 1 && counts.settled - s2 === served && together.every((r) => r.status === 200 || (r.status === 503 && r.j.charged !== true && /Nothing was charged/.test(r.j.error))), `batches sent together past our query pace: none is charged and then refused for it (${together.map((r) => `${r.status}${r.j.charged ? " charged" : ""}`).join(", ")}; ${counts.settled - s2} settled)`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

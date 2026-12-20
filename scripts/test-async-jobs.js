@@ -257,6 +257,11 @@ try {
     const { PUSH_FAILURE_NOTE } = await import("../src/push-refusal-body.js");
     const pushed = failedRunSummary(502, { error: "x", transferClaimed: true, refundOwed: true });
     ok(pushed.includes(PUSH_FAILURE_NOTE) && !/nothing was charged|not charged/i.test(pushed), "a failed run paid with a claimed Tempo transfer says the transfer is owed, never that nothing was charged");
+    {
+      const { settledFirstFailureBody } = await import("../src/settle-first-body.js");
+      const said = ["batch-input-refused", "other"].map((hint) => failedRunSummary(422, JSON.parse(settledFirstFailureBody(JSON.stringify({ error: "x", hint })))));
+      ok(said.every((t) => /settled before the call/.test(t) && !/Tempo/.test(t)) && /changed request needs a new payment/.test(said[0]), "a payment settled before the run is described as that, whichever advice follows, never as a Tempo transfer");
+    }
     ok(failedRunSummary(502, { error: "x" }) === "The call ended with HTTP 502. Nothing was charged." && /did not run\. Nothing was charged\. The 402 is in error\.body\.$/.test(failedRunSummary(402, {})), "any other failed run, and a refused payment, says nothing was charged in the shared sentence");
     // The Tempo gate's own refusals nest their payment fields under
     // `details` (src/mpp-tempo.js): each shape as the gate writes it.

@@ -9,8 +9,8 @@
 // settle-first-failed). So once such a settlement succeeded the server
 // installs this wrapper on the response, and a JSON body of 400 or above goes
 // out with that sentence restated and the fields a client reads set:
-// `charged: true`, `refundOwed: true`, `retry: "same-payment"` ("new-payment" for a
-// batch whose own inputs must change; the same
+// `charged: true`, `refundOwed: true`, `retry: "same-payment"` (a batch whose
+// own inputs must change says so in its text; the same
 // request sent again with the same payment runs at no further charge and
 // voids the debt: src/idempotency.js), `payment` (the note), the settlement
 // `transaction` and, for an EVM transaction, `refundStatusUrl` (the free
@@ -30,7 +30,7 @@ export const SETTLED_FIRST_FAILURE_NOTE = `${NOTE_BODY}.`;
  *  fail the same way, and a changed one is another request. */
 const CHANGE_BODY = "This payment was settled before the call finished, so this failure is recorded as a refund owed to the paying wallet, and the amount is refunded after on-chain proof; a changed request needs a new payment";
 export const SETTLED_FIRST_CHANGE_NOTE = `${CHANGE_BODY}.`;
-const CHANGE_HINTS = new Set(["batch-input-refused", "batch-answer-too-large", "batch-out-of-time"]);
+const CHANGE_HINTS = new Set(["batch-input-refused", "batch-answer-too-large"]);
 const WORDS = Object.freeze({
   noteBody: NOTE_BODY,
   owed: `the payment settled before the call is ${OWED_REPAID}`,
@@ -61,7 +61,7 @@ export function settledFirstFailureBody(bodyText, { transaction = null, origin =
     for (const v of Object.values(body)) if (isPlainObject(v)) rewrite(v);
     const tx = typeof transaction === "string" && transaction ? transaction : null;
     const refundStatusUrl = tx ? refundStatusUrlOf(origin, tx) : null;
-    return JSON.stringify({ ...body, charged: true, refundOwed: true, retry: change ? "new-payment" : RETRY_SAME_PAYMENT, payment: change ? SETTLED_FIRST_CHANGE_NOTE : SETTLED_FIRST_FAILURE_NOTE, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) });
+    return JSON.stringify({ ...body, charged: true, refundOwed: true, retry: RETRY_SAME_PAYMENT, payment: change ? SETTLED_FIRST_CHANGE_NOTE : SETTLED_FIRST_FAILURE_NOTE, ...(tx ? { transaction: tx } : {}), ...(refundStatusUrl ? { refundStatusUrl } : {}) });
   } catch {
     return null;
   }

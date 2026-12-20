@@ -522,8 +522,8 @@ try {
   }
 }
 
-// The batch tool: a payment that can settle first does, before any input runs;
-// an upto one, which cannot, is served as it always was, never asked for another.
+// The batch tool: a payment that can settle first does, after the first input;
+// an upto one is served and settled after its run.
 {
   const BATCH = { method: "POST", path: "/api/batch", body: { slug: "sql-guard", inputs: [{ sql: "select 1" }, { sql: "select 2" }] } };
   rig = await bootPaidWires({ label: "settle-first-routes-i", env: () => ({ ...ENV, BATCH_JOBS: "on", GATEWAY_SETTLE_FIRST: "always", X402_UPTO_NETWORKS: "eip155:8453" }) });
@@ -536,7 +536,27 @@ try {
     const b = await fresh(BATCH);
     const upto = await rig.send(BATCH, await rig.credentialFor(b, BATCH, { scheme: "upto" }));
     const last = await armed();
-    await ok(upto.status === 200 && last?.exactRequired === 0 && last?.settled === 1, `batch: a new wallet's upto payment is served as before (${upto.status} ${upto.text?.slice(0, 120)})`);
+    await ok(upto.status === 200 && last?.exactRequired === 0 && last?.settled === 1, `batch: a new wallet's upto payment is served (${upto.status} ${upto.text?.slice(0, 120)})`);
+  } finally { await rig.stop(); }
+  // The model and report budget spent: a new batch buyer is still served first.
+  rig = await bootPaidWires({ label: "settle-first-routes-j", env: () => ({ ...ENV, BATCH_JOBS: "on", GATEWAY_SETTLE_FIRST_BUDGET_USD: "0.001" }) });
+  installUpstreams();
+  try {
+    const SEARCH = ROUTES[0].route, SMALL = { ...BATCH, body: { slug: "sql-guard", inputs: [{ sql: "select 1" }] } };
+    const view = async () => (await rig.operator("/api/gateway-status"))?.settleFailures?.settleFirst;
+    const broke = await fresh(SEARCH);
+    rig.st.settleAnswer = ({ id, network, payer }) => (id === broke.id ? { status: 200, body: { success: false, errorReason: "insufficient_funds", transaction: "", network, payer } } : null);
+    await rig.pay(broke, SEARCH);
+    rig.st.settleAnswer = null;
+    await sleep(200);
+    const spent = await view();
+    const b = await fresh(BATCH);
+    const r = await rig.pay(b, SMALL);
+    const two = await rig.pay(await fresh(BATCH), BATCH);
+    const still = await view();
+    await ok(spent?.meter?.budgetMode === "on" && spent?.batchMeter?.budgetMode === "off" && r.status === 200 && two.status === 200 && still?.settled === spent?.settled, `batch: the other routes' spent budget does not charge a new batch buyer first (${spent?.meter?.budgetMode}/${spent?.batchMeter?.budgetMode} ${r.status} ${two.status} ${still?.settled})`);
+    const c = await rig.pay(await fresh(SEARCH), SEARCH);
+    await ok(c.status === 200 && (await view())?.settled === (still?.settled ?? 0) + 1, `control: a new search buyer is charged first (${c.status})`);
   } finally { await rig.stop(); }
 }
 

@@ -95,7 +95,7 @@
     "src/tools/bundle-kit.js": "2026-12-18",
     "src/tools/calendar-kit.js": "2026-11-09",
     "src/tools/captcha-kit.js": "2026-12-17",
-    "src/tools/cdp-kit.js": "2026-12-17",
+    "src/tools/cdp-kit.js": "2026-12-19",
     "src/tools/chain-kit.js": "2026-12-17",
     "src/tools/chain-rpc-kit.js": "2026-12-17",
     "src/tools/child-env.js": "2026-11-10",
