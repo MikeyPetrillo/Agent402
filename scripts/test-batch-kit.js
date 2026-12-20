@@ -441,6 +441,19 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     await rejects(runBusy(2, arm(paidBy(300), async () => {})));
     ok(theirCalls === 4, `a source that keeps refusing is asked three times in all for an input (${theirCalls - 1})`);
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
+    // Answers too large together, and inputs too slow with no limit of ours met, are the batch's own doing; a wait on ours is not.
+    const marksOf = async (handler, over) => {
+      kit.configureBatch({ catalog: { quick: { ...quick, handler }, big } });
+      const r = arm(paidBy(300), async () => {}), e = await rejects(kit.makeBatchHandler({ enabled: () => true, busyWaitMs: 5, ...over })({ slug: "quick-tool", inputs: inputs(4) }, r));
+      return [e?.error, kit.batchInputsFailed(r), kit.batchRefusedByUs(r)].join(" ");
+    };
+    let nthSlow = 0;
+    const fatMark = await marksOf(async () => ({ t: "x".repeat(400) }), { maxAnswerBytes: 900 });
+    const slowMark = await marksOf(async () => { if (++nthSlow > 1) await new Promise((_, no) => setTimeout(no, 6_000, new Error("cut off"))); return {}; }, { ceilingMs: 5_400 });
+    let nthBusy = 0;
+    const oursSlow = await marksOf(async () => { nthBusy++; if (nthBusy === 2) throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); if (nthBusy > 2) await new Promise((_, no) => setTimeout(no, 6_000, new Error("cut off"))); return {}; }, { ceilingMs: 5_400 });
+    ok(fatMark === "batch_answer_too_large true false" && slowMark === "batch_out_of_time true false" && oursSlow === "batch_out_of_time false true", `what a charged batch ended on is told apart (${fatMark}; ${slowMark}; ${oursSlow})`);
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
     // A holder that stalls (a hung query, a slow settlement) gives the lane up, and a free rerun takes it.
     const lanes = (over) => (n, r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 150, ...over })({ slug: "paced-tool", inputs: inputs(n) }, r));
     const lateSettle = arm(paidBy(300), () => new Promise((d) => setTimeout(d, 3_000)));
