@@ -11,8 +11,8 @@ import { serverSource } from "./lib/server-source.js";
 import {
   FLAGSHIPS, STUDY_QUERIES, DEMAND_FIXED, RETIRED_QUERIES, WORST_CASE_MS, queryFromName, buildQueries, ourRoutes, isOurs, readReply, parseAck,
   decide, issueBody, linesFromBody, issueAction, getJson, measure, queryOfLine, keepUnmeasured,
-  coverage, reasonOf,
-} from "./bazaar-rank-monitor.js";
+  coverage, reasonOf, holdNew } from "./bazaar-rank-monitor.js";
+import { cronMaxGapHours } from "./lib/keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -186,6 +186,31 @@ ok(queryOfLine("- Absent: x (something else)") === "" && queryOfLine("hello") ==
   ok(issueAction(wk2, open3) === "update" && wk2.lines.length === 1 && wk2.lines[0].includes("unit convert") && !wk2.lines.some((l) => queryOfLine(l) === "twitter"), "a retired query's line is dropped and an unmeasured listed query's line stays");
   const open4 = issueBody(decide([row("twitter", false)]).lines, RUN);
   ok(issueAction(keepUnmeasured(decide(q3.map((q) => row(q.query, true))), open4), open4) === "close", "an issue held only by a retired query's line closes once the list is measured");
+}
+
+// ---- a new absence waits 7 days ---------------------------------------------
+{
+  const D = 86_400_000, T0 = Date.parse("2026-12-07T07:37:00Z");
+  const gone = decide([row("hash", false), row("base64", true)]);
+  const a = holdNew(gone, null, null, T0);
+  ok(issueAction(a.result, null) === "none" && a.waiting.length === 1 && a.waiting[0].key === "hash", "a query first read absent opens nothing and is named as waiting");
+  const b = holdNew(gone, null, a.state, T0 + 3 * D);
+  const c = holdNew(gone, null, b.state, T0 + 7 * D);
+  ok(issueAction(b.result, null) === "none" && issueAction(c.result, null) === "open" && c.result.lines.length === 1 && c.waiting.length === 0, "still absent after 7 days it opens the issue");
+  const unread = holdNew(decide([row("base64", true)]), null, a.state, T0 + 3 * D);
+  ok(holdNew(gone, null, unread.state, T0 + 7 * D).result.lines.length === 1, "a run that could not read the query keeps its time");
+  const blind = holdNew({ status: "unmeasured", lines: [], measured: new Set() }, null, a.state, T0 + 3 * D);
+  ok(holdNew(gone, null, blind.state, T0 + 7 * D).result.lines.length === 1, "a run that read nothing keeps it too");
+  const back = holdNew(decide([row("hash", true)]), null, a.state, T0 + 3 * D);
+  ok(holdNew(gone, null, back.state, T0 + 7 * D).result.lines.length === 0, "a query that came back starts over");
+  const lost = holdNew(gone, null, null, T0 + 5 * D);
+  ok(holdNew(gone, null, lost.state, T0 + 12 * D).result.lines.length === 1, "a lost state costs one more 7 days at most");
+  // With the issue open, its own line stays and a new one waits beside it.
+  const open = issueBody(gone.lines, RUN);
+  const two = holdNew(decide([row("hash", false), row("base64", false)]), open, null, T0);
+  ok(issueAction(two.result, open) === "none" && two.waiting.map((w) => w.key).join() === "base64", "an open issue keeps its line with the state lost, and a new absence waits");
+  const crons = [...readFileSync(new URL("../.github/workflows/bazaar-rank.yml", import.meta.url), "utf8").matchAll(/cron:\s*"([^"]+)"/g)].map((x) => x[1]);
+  ok(cronMaxGapHours(crons) <= 5 * 24, `the check runs often enough that its cache is never idle 7 days (${cronMaxGapHours(crons)} h)`);
 }
 
 // ---- fetch: retry 5xx and timeouts only -------------------------------------

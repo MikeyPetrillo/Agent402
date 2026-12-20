@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The weekly protocol drift read (scripts/protocol-drift.js) and its workflow,
-// offline with a stubbed fetch: a new release above our pin pages, the same
-// release the next week does not, a new extension or scheme name pages, a
+// The daily protocol drift read (scripts/protocol-drift.js) and its workflow,
+// offline with a stubbed fetch: a release above our pin pages after 7 days
+// and the same release only once, a new extension or scheme name pages, a
 // newer specification version pages, an unreadable source is "not measured"
 // and pages on the third run in a row, the read budget holds, and the
 // workflow is scheduled, never on a push, bounded and least-privilege.
@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { urlMatches } from "./lib/url-host.js";
 import { load } from "js-yaml";
 import { run, plan, pinsOf, compareVersions, specVersionOf, STATED_X402_VERSION, PER_HOST_READS, TOTAL_READS } from "./protocol-drift.js";
+import { waitingSummary } from "./lib/lag-wait.js";
+import { cronMaxGapHours } from "./lib/keepalive-plan.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -69,13 +71,24 @@ const stubOf = (w, down = new Set()) => {
   const r1 = await run({ pins: PINS, previous: r0.state, fetchImpl: stubOf(world()), now: 2, log: quiet });
   ok(r1.decision === "close", "the same reads the next week do not page");
   const newRel = world({ release: "mppx@0.22.14", npm: { "@x402/core": "2.34.0", "@x402/evm": "2.34.0", mppx: "0.22.14" } });
-  const r2 = await run({ pins: PINS, previous: r1.state, fetchImpl: stubOf(newRel), now: 3, log: quiet });
-  ok(r2.decision === "page" && r2.findings.some((f) => /^mppx: release 0\.22\.14 above our pin 0\.22\.13$/.test(f)) && r2.findings.some((f) => /^mpp-library-release: mppx@0\.22\.14/.test(f)), `a new release pages (${r2.findings.join("; ")})`);
-  const r3 = await run({ pins: PINS, previous: r2.state, fetchImpl: stubOf(newRel), now: 4, log: quiet });
-  ok(r3.decision === "none" && r3.findings.length === 0, "the same release the next week does not page again, and does not close while our pin lags");
-  ok((await run({ pins: { ...PINS, mppx: "0.22.14" }, previous: r3.state, fetchImpl: stubOf(newRel), now: 5, log: quiet })).decision === "close", "once our pin is raised the next run closes");
-  const firstLag = await run({ pins: PINS, previous: null, fetchImpl: stubOf(newRel), now: 6, log: quiet });
-  ok(firstLag.decision === "page", "with no state, a release above our pin pages (a lost cache never hides a lag)");
+  const D = 86_400_000;
+  const day = (n, previous, w = newRel, pins = PINS) => run({ pins, previous, fetchImpl: stubOf(w), now: n * D, log: quiet });
+  const r2 = await day(1, r1.state);
+  ok(r2.decision === "none" && r2.findings.length === 0 && r2.waiting.some((w) => w.text === "mppx: release 0.22.14 above our pin 0.22.13") && r2.waiting.some((w) => /^mpp-library-release: mppx@0\.22\.14/.test(w.text)), `a new release waits and is named, with no issue (${r2.waiting.map((w) => w.text).join("; ")})`);
+  ok(/mppx: release 0\.22\.14 above our pin 0\.22\.13 \(first read 1970-01-02\)/.test(waitingSummary(r2.waiting)), "the run summary names what waits and since when");
+  // A newer release on day 4 does not restart the wait.
+  const newer = world({ release: "mppx@0.22.15", npm: { "@x402/core": "2.34.0", "@x402/evm": "2.34.0", mppx: "0.22.15" } });
+  const r2b = await day(5, r2.state, newer);
+  const r3 = await day(8, r2b.state, newer);
+  ok(r2b.decision === "none" && r3.decision === "page" && r3.findings.some((f) => /^mppx: release 0\.22\.15 above our pin 0\.22\.13$/.test(f)), `our pin still behind after 7 days pages, whatever came out meanwhile (${r3.findings.join("; ")})`);
+  const r3b = await day(9, r3.state, newer);
+  ok(r3b.decision === "none" && r3b.findings.length === 0, "the same release the next day does not page again, and does not close while our pin lags");
+  ok((await day(10, r3b.state, newer, { ...PINS, mppx: "0.22.15" })).decision === "close", "once our pin is raised the next run closes");
+  ok((await day(10, r3b.state, newer, { ...PINS, mppx: "0.22.14" })).decision === "none", "a pin raised to an older release starts its own wait");
+  const blind = await run({ pins: PINS, previous: r2.state, fetchImpl: stubOf(newRel, new Set(["registry.npmjs.org/mppx", "releases/latest"])), now: 7 * D, log: quiet });
+  ok((await day(8, blind.state)).decision === "page", "an unreadable day does not restart the wait");
+  const lost = await day(3, null);
+  ok(lost.decision === "none" && (await day(9, lost.state)).decision === "none" && (await day(10, lost.state)).decision === "page", "with no state the wait starts again: a lost cache hides a lag for one more 7 days at most");
   const ext = world({ extensions: ["bazaar.md", "payment-identifier.md", "sign-in-with-x.md"] });
   const r4 = await run({ pins: PINS, previous: r1.state, fetchImpl: stubOf(ext), now: 7, log: quiet });
   ok(r4.decision === "page" && r4.findings.length === 1 && /x402-extensions: new sign-in-with-x\.md/.test(r4.findings[0]), "a new extension name pages");
@@ -109,6 +122,8 @@ const stubOf = (w, down = new Set()) => {
 {
   const wf = load(readFileSync(new URL("../.github/workflows/protocol-drift.yml", import.meta.url), "utf8"));
   ok(Array.isArray(wf.on?.schedule) && wf.on.schedule.length === 1 && !("push" in wf.on) && !("pull_request" in wf.on), "protocol-drift.yml runs on a schedule (and by hand), never on a push");
+  ok(cronMaxGapHours(wf.on.schedule.map((c) => c.cron)) <= 24, "it runs daily, so the cache that holds the 7-day wait never sits idle for the 7 days after which GitHub drops it");
+  ok(wf.jobs?.read?.steps?.some((x) => /cat out\/waiting\.md >> "\$GITHUB_STEP_SUMMARY"/.test(String(x.run || ""))), "what waits goes to the run summary");
   ok(wf.permissions?.contents === "read" && wf.permissions?.issues === "write" && Object.keys(wf.permissions).length === 2, "least privilege: contents read, issues write");
   const job = wf.jobs?.read;
   ok(job?.["timeout-minutes"] > 0 && job["timeout-minutes"] <= 15, "the job has a timeout");

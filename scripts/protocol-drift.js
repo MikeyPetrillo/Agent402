@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Protocol drift, once a week (read only).
+// Protocol drift, once a day (read only).
 //
 // A buyer once met a required x402 extension our router did not send; nothing
 // of ours watched the protocols for new extensions, schemes or releases. This
@@ -12,11 +12,14 @@
 //   - the npm "latest" dist-tag of every x402 SDK package and the MPP library
 //     our package.json pins.
 //
-// It pages when an item is NEW since the last run: a package whose latest
-// release is above our pin and differs from the release the last run saw, a
-// spec version above ours not seen before, or an extension or scheme name the
-// last run did not list (on a first run with no state, names are a baseline;
-// a release above our pin pages). A source that cannot be read is "not
+// It pages when an item is NEW since the last run: a spec version above ours
+// not seen before, or an extension or scheme name the last run did not list
+// (on a first run with no state, names are a baseline). A release above our
+// pin only lags: it pages once our pin has been behind for 7 days
+// (scripts/lib/lag-wait.js; newer releases meanwhile do not restart the
+// wait, a raised pin does), once per release, and is named in the run summary
+// until then. The run is daily so the cache that holds the wait is never idle
+// long enough for GitHub to drop it. A source that cannot be read is "not
 // measured"; three such runs in a row page. "close" when every source was
 // read, every pin equals its latest release and the spec version is ours.
 // Names and versions go to this job's log only; the issue carries the fixed
@@ -28,6 +31,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createBudget, boundedGet, readState, writeState, UNREAD_PAGE_AFTER } from "./lib/weekly-read.js";
 import { maxOf } from "./lib/spread-safe.js";
+import { lagWait, waitingSummary } from "./lib/lag-wait.js";
 
 // The x402 protocol version our 402s, docs and accept-output-schema state.
 export const STATED_X402_VERSION = 2;
@@ -90,11 +94,14 @@ export function valueOf(kind, text) {
 export const specVersionOf = (names) => Math.max(0, maxOf((names || []).map((n) => Number(/^x402-specification-v(\d+)\.md$/.exec(n)?.[1] || 0))));
 
 /**
- * reads: { key: value | null }. Returns { state, findings, decision, lines }.
+ * reads: { key: value | null }. Returns { state, findings, waiting, decision, lines }.
  */
 export function compare({ pins, values, previous, now = Date.now() }) {
   const prev = previous?.sources && typeof previous.sources === "object" ? previous.sources : null;
-  const state = { version: 1, at: now, sources: {} };
+  const state = { version: 1, at: now, sources: {}, lagSince: {}, paged: {} };
+  const behind = []; // [{ key, release, text }]: our pin behind a release
+  const prevLag = previous?.lagSince && typeof previous.lagSince === "object" ? previous.lagSince : {};
+  const prevPaged = previous?.paged && typeof previous.paged === "object" ? previous.paged : {};
   const findings = [];
   const lines = [];
   let pageUnread = false, allRead = true, lagging = false;
@@ -105,6 +112,9 @@ export function compare({ pins, values, previous, now = Date.now() }) {
       const unread = (p?.unread || 0) + 1;
       state.sources[key] = { value: p?.value ?? null, unread };
       lines.push(`${key}: not measured, ${unread} run(s) in a row`);
+      // An unreadable source neither ends nor restarts its wait.
+      for (const [k, v] of Object.entries(prevLag)) if (k.startsWith(`${key} `)) state.lagSince[k] = v;
+      for (const [k, v] of Object.entries(prevPaged)) if (k.startsWith(`${key} `)) state.paged[k] = v;
       if (unread >= UNREAD_PAGE_AFTER) pageUnread = true;
       continue;
     }
@@ -113,8 +123,7 @@ export function compare({ pins, values, previous, now = Date.now() }) {
     if (key.startsWith("npm:")) {
       const name = key.slice(4), pin = pins[name];
       const ahead = pin && compareVersions(value, pin) > 0;
-      if (ahead) lagging = true;
-      if (ahead && seen !== value) findings.push(`${name}: release ${value} above our pin ${pin}`);
+      if (ahead) { lagging = true; behind.push({ key: `${key} ${pin}`, release: value, text: `${name}: release ${value} above our pin ${pin}` }); }
       lines.push(`${name}: pinned ${pin}, latest ${value}`);
     } else if (key === "x402-spec") {
       const v = specVersionOf(value);
@@ -130,13 +139,26 @@ export function compare({ pins, values, previous, now = Date.now() }) {
       if (added.length) findings.push(`${key}: new ${added.join(", ")}`);
       lines.push(`${key}: ${value.length} name(s)${before ? `, ${added.length} new, ${removed.length} removed${removed.length ? ` (${removed.join(", ")})` : ""}` : ", baseline"}`);
     } else {
-      if (p && seen !== value) findings.push(`${key}: ${value} (last run ${seen ?? "none"})`);
+      // The library's release tag: our pin of the same package says whether we lag it.
+      const released = /^mppx@(\d+\.\d+\.\d+[\w.+-]*)$/.exec(String(value))?.[1];
+      if (released && pins.mppx) {
+        if (compareVersions(released, pins.mppx) > 0) { lagging = true; behind.push({ key: `${key} ${pins.mppx}`, release: value, text: `${key}: ${value} above our pin ${pins.mppx}` }); }
+      } else if (p && seen !== value) findings.push(`${key}: ${value} (last run ${seen ?? "none"})`);
       lines.push(`${key}: ${value}${p ? "" : " (baseline)"}`);
     }
   }
+  const lag = lagWait(prevLag, behind.map((b) => b.key), { now });
+  Object.assign(state.lagSince, lag.since);
+  for (const b of behind) {
+    if (!lag.due.includes(b.key)) continue;
+    state.paged[b.key] = b.release;
+    if (prevPaged[b.key] !== b.release) findings.push(b.text);
+  }
+  const waiting = lag.waiting.map((w) => ({ ...w, text: behind.find((b) => b.key === w.key).text }));
+  for (const w of waiting) lines.push(`  waiting since ${w.since}: ${w.text}`);
   for (const f of findings) lines.push(`  finding: ${f}`);
   const decision = findings.length || pageUnread ? "page" : allRead && !lagging ? "close" : "none";
-  return { state, findings, decision, lines };
+  return { state, findings, waiting, decision, lines };
 }
 
 export async function run({ pins, previous, fetchImpl = fetch, now = Date.now(), token = "", log = console.log } = {}) {
@@ -164,5 +186,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   const res = await run({ pins, previous: readState(stateFile), token: process.env.GITHUB_TOKEN || "" });
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "decision.txt"), `${res.decision}\n`);
+  const waits = waitingSummary(res.waiting);
+  if (waits) writeFileSync(join(outDir, "waiting.md"), waits);
   writeState(stateFile, res.state);
 }

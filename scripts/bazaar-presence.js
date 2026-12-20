@@ -183,6 +183,7 @@ import {
 import { validateOne } from "./bazaar-validate.js";
 import { mcpListingRoutes, mcpToolOfResource, mcpListingKey, mcpListingSlugOf, RETIRED_MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { offerFromPricing, staleCardRoutes } from "./lib/card-drift.js";
+import { lagWait } from "./lib/lag-wait.js";
 import { pushAll } from "./lib/spread-safe.js";
 
 export const DEFAULT_MAX_ROUTES = PRESENCE_MAX_ROUTES;
@@ -433,7 +434,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
     const page = streak >= unreadablePageAfter;
     return {
       readable: false, buy: [], refused: null, unbuyable: [], stale: [], staleBuy: [], cardPaging: [], cardAction: "none", aboveBuy: [], aboveRefused: null, aboveWaiting: [], aboveRefusedRoutes: [], aboveAsked: [], mcpBuy: [], mcpRefused: null, mcpHeld: [], mcpExempt: [], repeat: [], pendingFeed: [], exempt: [], newlyMissing: [], notYetListed: [], mcpMissing: [], mcpRepeat: [], mcpRetiredListed: [], mcpAction: "none", mcpKeepalive,
-      state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, absentSince: prevSince, stale: prevStale },
+      state: { missing: prevMissing, unreadable: streak, mcpSeen: prevSeen, mcpMissing: prevMcpMissing, mcpAbsentSince: prev?.mcpAbsentSince || {}, absentSince: prevSince, stale: prevStale },
       action: page && !openIssue ? "open" : "none", cause: page ? "unreadable" : null,
     };
   }
@@ -483,7 +484,10 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   // the listings); closed on a readable check with no repeat miss, never on
   // lost state while a listing is absent: that check holds the issue as is
   // and records no absent listing, so the next readable check decides.
-  const mcpAction = mcpRepeat.length ? (mcpOpenIssue ? "none" : "open") : !mcpOpenIssue ? "none" : lost && mcpAbsent.length ? "none" : "close";
+  // It opens once a repeat miss has been absent as long as a route must be.
+  const mcpLag = lagWait(prev?.mcpAbsentSince, mcpMissing.map((m) => m.key), { now, waitMs: pageAfterAbsentMs });
+  const mcpPaging = mcpRepeat.filter((m) => mcpLag.due.includes(m.key));
+  const mcpAction = mcpPaging.length && !mcpOpenIssue ? "open" : mcpRepeat.length ? "none" : !mcpOpenIssue ? "none" : lost && mcpAbsent.length ? "none" : "close";
   // A route not buyable here is named and remembered, never paged: a repeat
   // miss of one does not open or keep the issue.
   const unbuyable = missing.filter((m) => wasMissing(m) && notBuyableHere(m));
@@ -569,7 +573,7 @@ export function decide({ reading, prev, now = Date.now(), pendingFeed = new Map(
   const cardAction = cardPaging.length ? (cardOpenIssue ? "none" : "open") : !cardOpenIssue ? "none" : lost && staleNow.some((m) => m.cls === "amount") ? "none" : "close";
   const buy = [...low.buy, ...staleLow], refused = low.refused;
   // A held listing is not remembered as missing: the next check sees it as new and may buy it.
-  const state = { at: nowIso, missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), absentSince };
+  const state = { at: nowIso, missing: {}, unreadable: 0, mcpSeen: [...seen].sort(), mcpMissing: mcpMissing.filter((m) => !mcpHeld.includes(m)).map((m) => m.key).sort(), mcpAbsentSince: mcpLag.since, absentSince };
   for (const m of repeat) state.missing[m.key] = Object.hasOwn(prevMissing, m.key) ? prevMissing[m.key] : "listed";
   for (const m of exempt) state.missing[m.key] = m.why;
   for (const m of unbuyable) state.missing[m.key] = "lasting-effect";
@@ -645,7 +649,7 @@ export function issueBody(decision, runUrl = "") {
 export function mcpIssueBody(runUrl = "") {
   const run = runUrl && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(runUrl) ? `\n\nRun: ${runUrl}` : "";
   return [
-    "An MCP tool listing of ours (`MCP /mcp#<tool>`) that was seen in the Bazaar discovery listing was missing on two checks in a row (each check reads the listing in two full passes at least, and a listing counts as missing only when every pass lacks it).",
+    "An MCP tool listing of ours (`MCP /mcp#<tool>`) that was seen in the Bazaar discovery listing has been missing for a day or more (each check reads the listing in two full passes at least, and a listing counts as missing only when every pass lacks it).",
     "",
     "Every presence check's log names each missing MCP tool listing and its catalog slug. The presence check buys a listing once per absence, on the first check that finds it missing, through the connector (scripts/refresh-bazaar.js MODE=mcp), and never again while it stays missing. One still missing after that needs a hand pass: `gh workflow run bazaar-mcp-listings.yml --ref main -f slugs=<slug>` buys it, and that workflow's schedule does while the repo variable `BAZAAR_MCP_KEEPALIVE` is on. This issue closes on the next readable check with no MCP tool listing missing twice in a row.",
   ].join("\n") + run;

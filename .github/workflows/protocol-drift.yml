@@ -1,4 +1,4 @@
-# Protocol drift, every week (read only).
+# Protocol drift, every day (read only).
 #
 # scripts/protocol-drift.js reads the x402 specification folder (the newest
 # specification version, the extension and scheme names), the MPP client
@@ -6,15 +6,17 @@
 # package and the MPP library our package.json pins, and compares them with
 # our pins, the protocol version we state and the last run's reads (kept in
 # the Actions cache). Anything new opens or comments on ONE issue with the
-# fixed text and the run link; a source not measured three runs in a row does
+# fixed text and the run link, except a release above our pin, which waits 7
+# days (scripts/lib/lag-wait.js) in the run summary first; a source not measured three runs in a row does
 # too. A run that reads every source with every pin current and our stated
 # version newest closes it. Names and versions are in this job's log only.
 # Public reads with this job's read-only token, no install, spends nothing.
-name: Protocol drift read (weekly)
+name: Protocol drift read (daily)
 
 on:
   schedule:
-    - cron: "47 8 * * 2" # Tuesdays 08:47 UTC
+    # Daily: the cache that holds the 7-day wait is dropped after 7 idle days.
+    - cron: "47 8 * * *" # 08:47 UTC
   workflow_dispatch:
 
 permissions:
@@ -73,6 +75,7 @@ jobs:
           READ_OUTCOME: ${{ steps.read.outcome }}
         run: |
           DECISION=$(cat out/decision.txt 2>/dev/null || true)
+          if [ -f out/waiting.md ]; then cat out/waiting.md >> "$GITHUB_STEP_SUMMARY"; fi
           # A read step that did not finish pages: a broken check is never silent.
           if [ "$READ_OUTCOME" != "success" ]; then DECISION=page; fi
           OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')

@@ -16,7 +16,8 @@
 # ONE issue under a fixed title. It opens on a money finding (a price, a
 # network or a scheme a buyer or a spend policy would read differently) read
 # on two runs in a row, or on a surface not measured three runs in a row; copy
-# findings are only in this log. The previous run's state is kept in the
+# findings are only in this log. A price a copy lists above the live one waits 7
+# days (scripts/lib/lag-wait.js) and is named in the run summary meanwhile. The previous run's state is kept in the
 # Actions cache. A finding key in the repository variable OUTSIDE_LISTINGS_ACK
 # (comma list) never pages.
 name: Outside listings check (daily)
@@ -114,3 +115,4 @@ jobs:
             *) echo "No change to the issue ($ACTION)." ;;
           esac
           echo "Outside listings: ${ACTION:-unread}." >> "$GITHUB_STEP_SUMMARY"
+          if [ -f out/waiting.md ]; then cat out/waiting.md >> "$GITHUB_STEP_SUMMARY"; fi

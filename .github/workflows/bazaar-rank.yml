@@ -1,14 +1,15 @@
-# Checks our own listing in the Bazaar's search, every week.
+# Checks our own listing in the Bazaar's search, twice a week.
 #
 # scripts/bazaar-rank-monitor.js sends each of our 18 fixed queries (the
 # placement study's eight discovery queries, then ten chosen from our own
 # demand evidence) to the CDP discovery search and asks only
 # whether a route of ours comes back. Nothing about the search is printed,
-# published or kept: no position, no count, no other resource, no history
-# between runs.
+# published or kept: no position, no count, no other resource. Between runs
+# only the day each absent query of ours was first read absent is kept.
 #
 # ONE issue under a fixed title names, by query text only, each query of ours
-# that returns none of our routes. It opens when one appears, is edited and
+# that returns none of our routes. It opens when one has been absent for 7 days
+# (until then the run summary names it), is edited and
 # gets a comment only when that set changes, and closes when none is left. A
 # query in the repository variable BAZAAR_RANK_ACK (comma list) never pages. A
 # run that cannot read the search changes nothing and says "not measured this
@@ -20,6 +21,8 @@ name: Bazaar listing check (weekly)
 on:
   schedule:
     - cron: "37 7 * * 1" # Mondays 07:37 UTC
+    # Thursdays too: the cache that holds the 7-day wait is dropped after 7 idle days.
+    - cron: "37 7 * * 4"
   workflow_dispatch:
 
 permissions:
@@ -48,6 +51,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Restore when each absent query was first read absent
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bazaar-rank
+          key: bazaar-rank-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bazaar-rank-
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
       - name: Adopt an open issue filed under a previous title
@@ -66,9 +76,9 @@ jobs:
           OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
           if [ -n "$OPEN" ]; then
             gh issue view "$OPEN" --repo "$GITHUB_REPOSITORY" --json body --jq .body > open-issue.md
-            node scripts/bazaar-rank-monitor.js --issue-body open-issue.md --out out
+            node scripts/bazaar-rank-monitor.js --issue-body open-issue.md --state .bazaar-rank/state.json --out out
           else
-            node scripts/bazaar-rank-monitor.js --out out
+            node scripts/bazaar-rank-monitor.js --state .bazaar-rank/state.json --out out
           fi
           ACTION=$(cat out/action.txt)
           case "$ACTION" in
@@ -86,3 +96,11 @@ jobs:
           # How many queries were read, and the reason class (an HTTP status,
           # a timeout, a partial reply) for each one that was not.
           if [ -f out/coverage.md ]; then cat out/coverage.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f out/waiting.md ]; then cat out/waiting.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Keep the state for the next run
+        if: always() && hashFiles('.bazaar-rank/state.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .bazaar-rank
+          key: bazaar-rank-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks that our own listing answers our own queries, once a week.
+// Checks that our own listing answers our own queries, twice a week.
 //
 // For each of our queries, one GET to the CDP discovery search
 // (GET /v2/x402/discovery/search, unauthenticated, at most 20 resources)
@@ -22,15 +22,18 @@
 // host AND a path our /api/pricing lists), each query to present / absent /
 // unreadable, and only the names of OUR absent queries reach the one issue.
 // A query the search cannot answer is recorded in this run's own status as
-// not measured; it never pages. No history is kept between runs.
+// not measured; it never pages. An absence usually ends by itself, so a query
+// opens the issue only once it has been absent for 7 days (scripts/lib/lag-wait.js);
+// the one thing kept between runs is when each query of ours that is absent now
+// was first read absent.
 //
 // The pure parts (query list, ours check, reply reading, issue lines and the
 // issue action) are exported and tested by scripts/test-bazaar-rank-monitor.js;
-// main() is the thin fetcher the weekly workflow runs. Spends nothing, needs
+// main() is the thin fetcher the workflow runs. Spends nothing, needs
 // no key.
 //
-//   node scripts/bazaar-rank-monitor.js --issue-body open-issue.md --out out/
-//     writes out/status.txt ("measured" or "unmeasured"), out/action.txt
+//   node scripts/bazaar-rank-monitor.js --issue-body open-issue.md --state .bazaar-rank/state.json --out out/
+//     writes out/waiting.md (queries absent for less than 7 days), out/status.txt ("measured" or "unmeasured"), out/action.txt
 //     ("none", "open", "update" or "close"), out/body.md (the issue body) and
 //     out/coverage.md (for the job summary: how many queries were measured
 //     and the reason class that left each other one unmeasured).
@@ -38,6 +41,8 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { lagWait, waitingSummary } from "./lib/lag-wait.js";
+import { readState, writeState } from "./lib/weekly-read.js";
 
 export const SEARCH_URL = "https://api.cdp.coinbase.com/platform/v2/x402/discovery/search";
 export const SEARCH_LIMIT = 20; // the endpoint's maximum
@@ -212,9 +217,23 @@ export function keepUnmeasured(result, openBody, ack = new Set()) {
   return { ...result, lines: [...new Set([...result.lines, ...kept])].sort() };
 }
 
+// A query the open issue does not list yet waits 7 days from its first absent
+// reading. One this run did not measure keeps its time. Returns the result
+// with the waiting lines taken out, the new state and what waits.
+export function holdNew(result, openBody, state, now = Date.now()) {
+  const prev = state?.absentSince && typeof state.absentSince === "object" ? state.absentSince : {};
+  if (result.status !== "measured") return { result, state: { absentSince: prev }, waiting: [] };
+  const open = new Set(linesFromBody(openBody).map(queryOfLine));
+  const lag = lagWait(prev, result.lines.map(queryOfLine), { now });
+  const held = new Set(lag.waiting.map((w) => w.key).filter((q) => !open.has(q)));
+  const absentSince = { ...lag.since };
+  for (const [q, at] of Object.entries(prev)) if (!result.measured.has(q) && !Object.hasOwn(absentSince, q)) absentSince[q] = at;
+  return { result: { ...result, lines: result.lines.filter((l) => !held.has(queryOfLine(l))) }, state: { absentSince }, waiting: lag.waiting.filter((w) => held.has(w.key)) };
+}
+
 export function issueBody(lines, runUrl) {
   return [
-    "A weekly check of our own listing (scripts/bazaar-rank-monitor.js) found these queries of ours that return none of our routes in the discovery search. To stop a known one from opening this issue, add its query text to the repository variable BAZAAR_RANK_ACK (comma list). Closes when none is left.",
+    "A scheduled check of our own listing (scripts/bazaar-rank-monitor.js) found these queries of ours that have returned none of our routes in the discovery search for a week. To stop a known one from opening this issue, add its query text to the repository variable BAZAAR_RANK_ACK (comma list). Closes when none is left.",
     "",
     ...lines,
     "",
@@ -314,6 +333,11 @@ async function main() {
       result = keepUnmeasured(decide(rows, ack), openBody, ack);
     }
   } catch { /* our own catalog could not be read: unmeasured */ }
+  const stateFile = arg("--state");
+  const held = holdNew(result, openBody, stateFile ? readState(stateFile) : null);
+  result = held.result;
+  if (stateFile) writeState(stateFile, held.state);
+  writeFileSync(join(outDir, "waiting.md"), waitingSummary(held.waiting));
   const action = issueAction(result, openBody);
   writeFileSync(join(outDir, "status.txt"), result.status + "\n");
   writeFileSync(join(outDir, "action.txt"), action + "\n");

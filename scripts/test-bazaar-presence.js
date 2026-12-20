@@ -669,8 +669,14 @@ const dayOld = (keys) => Object.fromEntries(keys.map((k) => [k, new Date(Date.no
   ok(first.mcpBuy.map((m) => m.slug).join() === "weather-current" && !first.mcpRefused && first.buy.length === 0, "a listing seen and now missing from every pass is planned for one buy, apart from the routes");
   const onePass = decide({ reading: reading([noWeather, all], mcpPricing), prev: seen });
   ok(onePass.mcpBuy.length === 0 && onePass.mcpMissing.length === 0, "missing from one pass only: not planned");
-  const second = decide({ reading: r2(noWeather), prev: first.state });
-  ok(second.mcpBuy.length === 0 && second.mcpAction === "open", "still missing on the next check: not bought again, and its issue opens");
+  const soon = decide({ reading: r2(noWeather), prev: first.state });
+  ok(soon.mcpBuy.length === 0 && soon.mcpRepeat.length === 1 && soon.mcpAction === "none", "still missing on the next check: not bought again, no issue yet");
+  const unread = decide({ reading: null, prev: soon.state });
+  const second = decide({ reading: r2(noWeather), prev: unread.state, now: LATER });
+  ok(second.mcpBuy.length === 0 && second.mcpAction === "open", "still missing a day later, an unreadable check between: its issue opens");
+  const { mcpAbsentSince: _gone, ...older } = first.state;
+  const aged = decide({ reading: r2(noWeather), prev: older });
+  ok(aged.mcpAction === "none" && decide({ reading: r2(noWeather), prev: aged.state, now: LATER }).mcpAction === "open", "a state that holds no first-absent time starts it now and pages a day later");
   const back = decide({ reading: r2(all), prev: second.state, mcpOpenIssue: true });
   const gone = decide({ reading: r2(noWeather), prev: back.state });
   ok(back.mcpAction === "close" && gone.mcpBuy.map((m) => m.slug).join() === "weather-current", "seen listed again, then missing: bought once more");

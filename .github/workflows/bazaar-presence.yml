@@ -57,8 +57,8 @@
 # MCP tool listing and holds each signature to its listing's list price),
 # refused whole over the repo variable BAZAAR_PRESENCE_MCP_MAX_USD (unset: the
 # live listings' list prices together, one buy of each). ONE separate issue
-# under its own fixed title opens when one is missing on two readable checks
-# in a row, whether or not the scheduled MCP listings pass (repo variable
+# under its own fixed title opens when one missing on two readable checks in a
+# row has been absent for 24 hours, whether or not the scheduled MCP listings pass (repo variable
 # BAZAAR_MCP_KEEPALIVE) is on. Its text is fixed
 # and it is never edited while open; it closes on a readable check with no
 # listing missing twice in a row. The route issue never lists a listing.

@@ -311,6 +311,7 @@ const offerFor = (toolName, micros, over = {}) => ({
 {
   const pricing = PRICING;
   const httpKeys = pricing.endpoints.map((e) => e.path);
+  const DAY_ON = Date.now() + 25 * 3_600_000;
   const mcpKeys = Object.values(MCP_LISTING_TOOLS).map(mcpListingKey);
   const reading = (keys) => ({ pricing, passes: [{ keys: new Set(keys) }, { keys: new Set(keys) }] });
   ok(mcpCatalogRows(pricing).length === 6 && mcpCatalogRows(pricing)[0].key === "MCP /mcp#pdf.markdown" && mcpCatalogRows(pricing)[0].slug === "pdf-to-markdown", "the catalog's MCP listings are read as MCP /mcp#<tool>");
@@ -340,9 +341,11 @@ const offerFor = (toolName, micros, over = {}) => ({
     ok(lines1.some((l) => /^  missing MCP \/mcp#weather\.current \(catalog slug weather-current\)$/.test(l)) && lines1.some((l) => /^::warning::[^\n]*\/mcp#weather\.current/.test(l)) && lines1.some((l) => (sw ? /pass is on/ : /pass is off \(BAZAAR_MCP_KEEPALIVE\)/).test(l)),
       `${tag}: the log names the missing listing and its slug, warns, and says whether the scheduled pass runs (${lines1.filter((l) => /MCP/.test(l)).join(" | ")})`);
     ok(d.state.mcpSeen.includes("weather.current"), `${tag}: it stays remembered as seen`);
-    // Still missing: its own issue opens; the route issue does not.
-    const d2 = dec({ reading: reading(without), prev: d.state });
-    ok(d2.mcpRepeat.length === 1 && d2.mcpAction === "open" && d2.action === "none" && d2.repeat.length === 0 && d2.buy.length === 0 && d2.mcpBuy.length === 0, `${tag}: still missing on the next check: the MCP listing issue opens, the route issue does not, nothing bought`);
+    // Still missing on the next check: no issue yet. A day absent: its own issue opens; the route issue does not.
+    const soon = dec({ reading: reading(without), prev: d.state });
+    ok(soon.mcpRepeat.length === 1 && soon.mcpAction === "none" && soon.mcpBuy.length === 0, `${tag}: still missing on the next check: no issue until it has been absent a day`);
+    const d2 = dec({ reading: reading(without), prev: soon.state, now: DAY_ON });
+    ok(d2.mcpRepeat.length === 1 && d2.mcpAction === "open" && d2.action === "none" && d2.repeat.length === 0 && d2.buy.length === 0 && d2.mcpBuy.length === 0, `${tag}: still missing a day on: the MCP listing issue opens, the route issue does not, nothing bought`);
     ok(logLines(d2).some((l) => /^  still missing MCP \/mcp#weather\.current \(catalog slug weather-current\)$/.test(l)), `${tag}: the log names it as still missing`);
     // Open and still missing: never edited.
     const d3 = dec({ reading: reading(without), prev: d2.state, mcpOpenIssue: true });
@@ -359,15 +362,15 @@ const offerFor = (toolName, micros, over = {}) => ({
     ok(blind.state.mcpSeen.length === 6 && blind.state.mcpMissing.join() === "MCP /mcp#weather.current" && blind.mcpAction === "none", `${tag}: an unreadable check keeps the seen and missing listings`);
     // A route missing beside the absent listing is bought on the first miss;
     // it pages under the route issue alone once absent PAGE_AFTER_ABSENT_MS
-    // (24 hours), while the listing's own issue opens on its second check.
+    // (24 hours), as the listing's own issue does.
     const routeGone = [...httpKeys.filter((k) => k !== "/api/hash"), ...mcpKeys.filter((k) => k !== "/mcp#weather.current")];
     const T0 = Date.UTC(2026, 11, 1), H = 3_600_000;
-    const r1 = dec({ reading: reading(routeGone), prev: d.state, now: T0 });
+    const r1 = dec({ reading: reading(routeGone), prev: { ...d.state, mcpAbsentSince: { "MCP /mcp#weather.current": new Date(T0 - 23 * H).toISOString() } }, now: T0 });
     const r2 = dec({ reading: reading(routeGone), prev: r1.state, now: T0 + 2 * H });
     const r3 = dec({ reading: reading(routeGone), prev: r2.state, now: T0 + 25 * H });
     ok(r1.buy.map((b) => b.slug).join() === "hash" && r1.action === "none", `${tag}: a route missing beside the absent listing is bought on the first miss, no page`);
     ok(r2.repeat.map((m) => m.key).join() === "POST /api/hash" && r2.action === "none" && r2.mcpAction === "open",
-      `${tag}: two hours on, the route is still missing and does not page yet; the listing's own issue opens`);
+      `${tag}: two hours on, the route is still missing and does not page yet; the listing, absent a day by then, opens its own issue`);
     ok(r3.paging.map((m) => m.key).join() === "POST /api/hash" && r3.action === "open" && [...issueListedKeys(issueBody(r3))].join() === "POST /api/hash",
       `${tag}: a route missing beside the absent listing is bought, then pages in the route issue once absent a day, which never lists the listing`);
     // The route issue opened over a route closes when the route is back, the listing still absent.
@@ -379,8 +382,8 @@ const offerFor = (toolName, micros, over = {}) => ({
     const onlySearch = [...httpKeys, "/mcp#pdf.markdown"];
     let d = decide({ reading: reading(onlySearch), prev: { missing: {}, unreadable: 0 } });
     d = decide({ reading: reading(httpKeys), prev: d.state });
-    d = decide({ reading: reading(httpKeys), prev: d.state });
-    ok(d.mcpAction === "open" && d.mcpRepeat.map((m) => m.key).join() === "MCP /mcp#pdf.markdown", "only pdf.markdown was listed; it leaves twice: the MCP issue opens");
+    d = decide({ reading: reading(httpKeys), prev: d.state, now: DAY_ON });
+    ok(d.mcpAction === "open" && d.mcpRepeat.map((m) => m.key).join() === "MCP /mcp#pdf.markdown", "only pdf.markdown was listed; it stays away a day: the MCP issue opens");
     const lostHeld = decide({ reading: reading(httpKeys), prev: null, mcpOpenIssue: true });
     ok(lostHeld.mcpAction === "none" && lostHeld.mcpRepeat.length === 0 && lostHeld.mcpMissing.length === 0 && lostHeld.state.mcpSeen.length === 0 && lostHeld.state.mcpMissing.length === 0,
       `state lost with the MCP issue open: the issue is held for one check and no absent listing is recorded as seen or missing (seen ${lostHeld.state.mcpSeen.join()}, missing ${lostHeld.state.mcpMissing.join()})`);
@@ -396,7 +399,7 @@ const offerFor = (toolName, micros, over = {}) => ({
   // An older state that kept a listing in the route set still counts it as missing before.
   {
     const legacy = { missing: { "MCP /mcp#weather.current": "mcp listing" }, unreadable: 0, mcpSeen: [...Object.values(MCP_LISTING_TOOLS)].sort() };
-    const d = decide({ reading: reading([...httpKeys, ...mcpKeys.filter((k) => k !== "/mcp#weather.current")]), prev: legacy });
+    const d = decide({ reading: reading([...httpKeys, ...mcpKeys.filter((k) => k !== "/mcp#weather.current")]), prev: { ...legacy, mcpAbsentSince: { "MCP /mcp#weather.current": new Date(Date.now() - 25 * 3_600_000).toISOString() } } });
     ok(d.mcpRepeat.length === 1 && d.mcpAction === "open" && d.action === "none" && !Object.hasOwn(d.state.missing, "MCP /mcp#weather.current"), "an older state's listing entry counts as missing before, under the MCP issue only");
   }
   // A deliberate flagship change: the retired listings (RETIRED_MCP_LISTING_TOOLS)
@@ -440,6 +443,8 @@ const offerFor = (toolName, micros, over = {}) => ({
       await runPresence({ env, log: (l) => lines.push(l), fetchJson: fj });
       const first = { lines, state: JSON.parse(rf(state, "utf8")), gho: rf(gho, "utf8") };
       wf(gho, "");
+      // A day passes between the two checks.
+      wf(state, JSON.stringify({ ...first.state, mcpAbsentSince: Object.fromEntries(Object.keys(first.state.mcpAbsentSince).map((k) => [k, new Date(Date.now() - 25 * 3_600_000).toISOString()])) }));
       const lines2 = [];
       await runPresence({ env, log: (l) => lines2.push(l), fetchJson: fj });
       return { first, second: { lines: lines2, state: JSON.parse(rf(state, "utf8")), gho: rf(gho, "utf8") }, body: existsSync(`${out}/mcp-body.md`) ? rf(`${out}/mcp-body.md`, "utf8") : "" };
@@ -449,7 +454,7 @@ const offerFor = (toolName, micros, over = {}) => ({
       ok(r.first.state.mcpMissing.join() === "MCP /mcp#weather.current" && !Object.hasOwn(r.first.state.missing, "MCP /mcp#weather.current") && r.first.lines.some((l) => /^  missing MCP \/mcp#weather\.current/.test(l)) && /mcp_action=none/.test(r.first.gho) && /\naction=none/.test(`\n${r.first.gho}`),
         `run() BAZAAR_MCP_KEEPALIVE=${sw}: the absent listing is named in the log and remembered apart from the routes`);
       ok(/mcp_action=open/.test(r.second.gho) && /(^|\n)action=none/.test(r.second.gho) && r.second.lines.includes("MCP listing issue: open.") && r.body === mcpIssueBody(""),
-        `run() BAZAAR_MCP_KEEPALIVE=${sw}: on the second check the MCP listing issue opens with its fixed body, the route issue does not`);
+        `run() BAZAAR_MCP_KEEPALIVE=${sw}: a day later the MCP listing issue opens with its fixed body, the route issue does not`);
       const want = selectMcpListings(pricing, ["weather-current"]).routes[0];
       ok(/(^|\n)mcp_slugs=weather-current\n/.test(r.first.gho) && new RegExp(`(^|\\n)mcp_cap=${microsToUsd(want.micros)}\\n`).test(r.first.gho) && /(^|\n)mcp_slugs=\n/.test(r.second.gho) && /(^|\n)mcp_cap=\n/.test(r.second.gho),
         `run() BAZAAR_MCP_KEEPALIVE=${sw}: the first check writes the listing for one buy, capped at its list price; the second writes none (${r.first.gho.match(/mcp_\w+=.*/g)?.join(" ")})`);
