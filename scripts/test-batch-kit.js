@@ -476,19 +476,19 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const runInScope = (fn) => new Promise((yes, no) => requestTimingMiddleware(() => "k")({ headers: {} }, new EventEmitter(), () => { fn().then(yes, no); }));
     let atOnce = 0, most = 0, paidN = 0, sends = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { sends++; currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
-    const paced = (n, ceilingMs) => runInScope(() => { const r = arm(paidBy(300), async () => { paidN++; atOnce++; most = Math.max(most, atOnce); }); return kit.makeBatchHandler({ enabled: () => true, ceilingMs })({ slug: "paced-tool", inputs: inputs(n) }, r).finally(() => { atOnce--; }); });
+    const paced = (n, ceilingMs, over = {}) => runInScope(() => { const r = arm(paidBy(300), async () => { paidN++; atOnce++; most = Math.max(most, atOnce); }); return kit.makeBatchHandler({ enabled: () => true, ceilingMs, ...over })({ slug: "paced-tool", inputs: inputs(n) }, r).finally(() => { atOnce--; }); });
     await paced(2, 45_000);
     most = 0; atOnce = 0; paidN = 0;
     const trio = await Promise.all([1, 2, 3].map(() => paced(6, 45_000)));
     ok(trio.every((x) => x.complete) && paidN === 3 && most <= 1, `batches charged first on a paced tool run one at a time, all served (${paidN} charged, ${most} at once)`);
     sends = 0; paidN = 0;
-    const tight = await Promise.allSettled([1, 2].map(() => paced(20, 9_000)));
+    const tight = await Promise.allSettled([1, 2].map(() => paced(20, 9_000, { chargeSpareMs: 0 })));
     const refusedBusy = tight.filter((x) => x.status === "rejected").map((x) => x.reason);
     ok(refusedBusy.length === 1 && refusedBusy[0].statusCode === 503 && refusedBusy[0].hint === "busy" && refusedBusy[0].retryAfter > 0 && paidN === 1 && sends === 20, `one with no time left for its inputs at that pace is refused before any runs or is charged (${refusedBusy[0]?.statusCode}, ${paidN} charged, ${sends} sends)`);
     // A pace not known yet (the first batch after a start): learned from the first input, before any charge.
     let coldPaid = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "cold-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
-    const cold = await Promise.allSettled([1, 2].map(() => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 8_600 })({ slug: "cold-tool", inputs: inputs(20) }, arm(paidBy(300), async () => { coldPaid++; })))));
+    const cold = await Promise.allSettled([1, 2].map(() => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 8_600, chargeSpareMs: 0 })({ slug: "cold-tool", inputs: inputs(20) }, arm(paidBy(300), async () => { coldPaid++; })))));
     ok(coldPaid === 1 && cold.filter((x) => x.status === "rejected" && x.reason.hint === "busy").length === 1, `two at once before the pace is known: one is charged, the other refused uncharged (${coldPaid} charged)`);
     // A source's own refusals after the charge are tried twice more, no further.
     let theirCalls = 0;
@@ -587,7 +587,9 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(both.every((x) => x.complete) && mostRerun <= 3, `free reruns sent together take turns (${mostRerun} inputs at once)`);
     ok(/Other batches/.test(refusedBusy[0].message), "and is told other batches hold the rate");
     // With no other batch, only what the pace itself needs is asked; past that, waiting never helps.
-    const alone = await paced(20, 10_500), tooBig = await rejects(paced(20, 8_500));
+    const alone = await paced(20, 13_000), paidAlone = paidN, justFits = await rejects(paced(20, 10_500));
+    ok(justFits?.statusCode === 422 && paidN === paidAlone, `a batch that would fit only just is refused before any charge (${justFits?.statusCode}, ${paidN - paidAlone} charged)`);
+    const tooBig = await rejects(paced(20, 8_500));
     ok(alone.complete && tooBig?.error === "batch_out_of_time" && /Send fewer inputs/.test(tooBig.message) && !/Other batches|Retry in/.test(tooBig.message) && tooBig.retryAfter === undefined, `alone, a batch that fits its pace runs, and one too large for its time is told to send fewer inputs (${tooBig?.statusCode})`);
     const mark = {};
     busyAt(1); await rejects(runBusy(3, mark)); const busyCounted = !kit.batchRefusedByUs(mark);

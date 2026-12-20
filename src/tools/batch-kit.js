@@ -309,6 +309,8 @@ const BUSY_RETRIES = 5, SOURCE_RETRIES = 2, BUSY_WAIT_MS = 1_000;
 const oursBusy = (e) => e?.attribution !== "upstream" && (e?.shed === true || /^(?:source-)?busy$/.test(e?.hint || ""));
 // A batch is not charged first with less time than this left to settle and run the rest.
 const SETTLE_ROOM_MS = 5_000;
+// Kept free beside the pace before a batch is charged first: one that fits only just is not charged.
+const CHARGE_SPARE_MS = 3_000;
 // THE PACE LANE. A tool whose queries this server sends at a pace of its own
 // (src/tools/cdp-kit.js) cannot finish several large batches at once. So
 // batches run one at a time on such a tool once its pace is known, each started, or charged, only
@@ -480,7 +482,7 @@ export function makeBatchHandler(deps = {}) {
       const gap = currentRequestScope()?.queryPaceMs;
       // The rest at what the first one took: an input can send more than one query.
       const restQueries = (prepared.length - 1) * Math.max(1, ourSends() - sentBefore);
-      const least = gap > 0 ? paceLeastMs(restQueries, gap) : 0;
+      const least = gap > 0 ? paceLeastMs(restQueries, gap) + tookMs + (deps.chargeSpareMs ?? CHARGE_SPARE_MS) : 0; // the last one sent has to end too
       if (first.ok && endsAt - Date.now() < least) { oursRefused(req); throw endsAt - Date.now() + oursMs >= least ? shortByUs() : tooManyForPace(); }
       if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(restQueries); }
       if (first.ok) {
