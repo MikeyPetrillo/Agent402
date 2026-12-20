@@ -473,7 +473,7 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["invalid_permit2_spender", "invalid_permit2_spender", "rebuild-payment", /spender/],
     ["permit2_invalid_signature", "permit2_invalid_signature", "fresh-authorization", /Permit2 signature does not verify/],
     ["permit2_invalid_spender", "permit2_invalid_spender", "rebuild-payment", /spender/],
-    ["permit2_allowance_required", "permit2_allowance_required", "fresh-authorization", /Approve it first/],
+    ["permit2_allowance_required", "permit2_allowance_required", "fresh-authorization", /Approve it, then sign/],
     ["permit2_simulation_failed", "transfer-reverted", "fresh-authorization", /not approved the Permit2 contract/],
     ["duplicate_settlement", "duplicate_settlement", "fresh-authorization", /already submitted for settlement/],
     ["permit2_amount_mismatch", "permit2_amount_mismatch", "match-quoted-amount", /exactly that amount/],
@@ -482,7 +482,7 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["some_new_facilitator_code", "some_new_facilitator_code", "fresh-authorization", /refused before settlement/],
   ]) {
     // What a payment already taken gets when it is sent again never says nothing was charged.
-    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "duplicate_settlement", "transfer-reverted", "some_new_facilitator_code"]);
+    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "duplicate_settlement", "permit2_allowance_required", "transfer-reverted", "some_new_facilitator_code"]);
     const r = await refuse(reason);
     ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && (RESENT.has(want) ? /sent before, that attempt may have been charged/.test(r.hint) && !/othing was charged/.test(r.hint) : /othing was charged/.test(r.hint)), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
   }

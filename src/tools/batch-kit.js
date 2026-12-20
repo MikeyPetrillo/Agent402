@@ -320,6 +320,9 @@ const oursBusy = (e) => e?.attribution !== "upstream" && e?.columnTypesUnread !=
 const SETTLE_ROOM_MS = 5_000;
 // How much slower than the quickest so far the rest may be in that estimate.
 const CHARGE_MARGIN = 1.25;
+// The first input runs alone this long at most before others join it: a batch
+// that needs nearly all its time has none to lose.
+const JOIN_AFTER_MS = 1_000;
 // Kept free beside the pace before a batch is charged first: one that fits only just is not charged.
 const CHARGE_SPARE_MS = 3_000;
 // THE PACE LANE. A tool whose queries this server sends at a pace of its own
@@ -487,13 +490,11 @@ export function makeBatchHandler(deps = {}) {
       const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
-      // Never less than an input still out has already taken.
-      const typical = () => {
-        const now = Date.now(), seen = took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length;
-        return Math.max(seen, maxOf([0, ...outSince.values()].map((from) => (from ? now - from : 0))));
-      };
+      const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
+      // Before an early charge: never less than an input still out has already taken.
+      const cautious = () => { const now = Date.now(); return Math.max(typical(), maxOf([0, ...[...outSince.values()].map((from) => now - from)])); };
       // What the inputs still out need to end: a charge waits for them, and no other input starts meanwhile.
-      const outNeedMs = () => { const now = Date.now(), each = typical(); return maxOf([0, ...[...outSince.values()].map((from) => each - (now - from))]); };
+      const outNeedMs = (each) => { const now = Date.now(); return maxOf([0, ...[...outSince.values()].map((from) => each - (now - from))]); };
       const start = () => {
         const i = next++, from = Date.now();
         outSince.set(i, from);
@@ -512,18 +513,26 @@ export function makeBatchHandler(deps = {}) {
         running.add(p);
         return p;
       };
+      // How long the batch takes from here, each input at its typical time: the
+      // ones not started go, one by one, to whichever is free first.
+      const endsInMs = () => {
+        const now = Date.now(), each = typical(), busy = [...outSince.values()].map((from) => Math.max(0, each - (now - from)));
+        while (busy.length < BATCH_CONCURRENCY) busy.push(0);
+        for (let i = next; i < prepared.length; i++) { busy.sort((a, b) => a - b); busy[0] += each; }
+        return maxOf(busy);
+      };
       // Charged only once the inputs not yet started would end in the time left.
       const fits = () => {
-        const left = endsAt - Date.now() - outNeedMs(), rest = prepared.length - next, gap = pacedBy();
-        return left >= Math.max(SETTLE_ROOM_MS, (Math.ceil(rest / BATCH_CONCURRENCY) + 1) * CHARGE_MARGIN * typical())
+        const each = cautious(), left = endsAt - Date.now() - outNeedMs(each), rest = prepared.length - next, gap = pacedBy();
+        return left >= Math.max(SETTLE_ROOM_MS, (Math.ceil(rest / BATCH_CONCURRENCY) + 1) * CHARGE_MARGIN * each)
           // An input can send more than one query, and the last one sent has to end too.
-          && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + typical() + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
+          && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + each + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
       };
       // The payment can wait no longer: is the batch, as it has gone so far,
       // one that ends in its time? An input still out needs what is left of its own.
       const onCourse = () => {
         const left = endsAt - Date.now(), gap = pacedBy();
-        return left >= Math.ceil((prepared.length - next) / BATCH_CONCURRENCY) * typical() + outNeedMs() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
+        return left >= endsInMs() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
       };
       let sayDue = null;
       const dueNow = new Promise((done) => { sayDue = done; });
@@ -565,7 +574,7 @@ export function makeBatchHandler(deps = {}) {
       // until it clearly fits it runs as any batch not charged first does, and
       // is charged after its run when it never did.
       let helped = false, waitHelp = null;
-      const help = new Promise((done) => { waitHelp = setTimeout(() => { helped = true; done(); }, Math.max(1, leftMs() / (4 * Math.ceil(prepared.length / BATCH_CONCURRENCY)))); });
+      const help = new Promise((done) => { waitHelp = setTimeout(() => { helped = true; done(); }, Math.max(1, Math.min(deps.joinAfterMs ?? JOIN_AFTER_MS, leftMs() / (4 * Math.ceil(prepared.length / BATCH_CONCURRENCY))))); });
       const tryCharge = () => { charging = charge().catch((e) => { stopped = e; }).finally(() => { charging = null; }); };
       const chargeIfDue = () => { if (due && answered && !charging && !stopped && settleFirstWaiting(req)) tryCharge(); };
       // A payment about to expire is taken now if the batch is on course, and
