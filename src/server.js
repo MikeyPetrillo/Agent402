@@ -1076,7 +1076,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -14690,6 +14690,9 @@ for (const tool of ALL_KIT) {
             const st = res.statusCode;
             // One exception: a batch charged first that its own inputs then
             // failed (its charge is owed back) counts here as it does unpaid.
+            // A batch a limit of ours ended, and the free rerun of one already
+            // charged, count against nobody (its inputs still feed the batch budget).
+            const uncountedBatch = batchRefusedByUs(req) || (tool.slug === BATCH_SLUG && Boolean(settledFirstResendOf(req)));
             if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
@@ -14697,7 +14700,7 @@ for (const tool of ALL_KIT) {
             if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
             else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
-            else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            else if (!uncountedBatch && (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req)))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
             // What a batch that failed ran is added to the batch budget.
             if (unpaidBatchMetered({ slug: tool.slug, status: st, spent: spentBeforeAnswer(req) })) noteUnpaidRun(req);
           } catch { /* never break a response */ }

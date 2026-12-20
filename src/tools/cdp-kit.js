@@ -423,6 +423,26 @@ export async function takeSqlSendSlot(maxWaitMs = sqlSlotWaitMs(sqlSendGap), now
   if (at > now) await pacerClock.sleep(at - now);
   return true;
 }
+// A query already paid for may take a slot further off than the usual reach,
+// so few of them hold one at a time: the others wait here, and a caller who
+// has not paid yet still finds a slot within reach.
+export const PAID_SLOTS_AHEAD = 3;
+let paidAhead = 0;
+const paidWaiting = [];
+export async function takeQuerySlot(maxWaitMs = slotWaitMs(), paid = paidBeforeRunHere()) {
+  if (!paid) return takeSqlSendSlot(maxWaitMs);
+  const t0 = performance.now();
+  if (paidAhead < PAID_SLOTS_AHEAD) paidAhead++;
+  else if (!(maxWaitMs > 0) || !(await new Promise((resolve) => {
+    const w = { resolve, timer: setTimeout(() => { paidWaiting.splice(paidWaiting.indexOf(w), 1); resolve(false); }, maxWaitMs) };
+    paidWaiting.push(w);
+  }))) return false;
+  try { return await takeSqlSendSlot(maxWaitMs - (performance.now() - t0)); }
+  finally {
+    const next = paidWaiting.shift();
+    if (next) { clearTimeout(next.timer); next.resolve(true); } else paidAhead--;
+  }
+}
 export function slotWaitMs() {
   const budget = currentBudget();
   // A run already paid for waits its turn as long as its budget holds: refused
@@ -798,7 +818,7 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     }
     // The gap this run's queries are sent at, for a batch that asks how long its rest takes.
     if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.queryPaceMs = sqlSendGap; }
-    if (path === SQL_QUERY_PATH && !(await takeSqlSendSlot(own ? sqlSendGap : slotWaitMs()))) {
+    if (path === SQL_QUERY_PATH && !(await (own ? takeSqlSendSlot(sqlSendGap) : takeQuerySlot()))) {
       if (own && queries.sent === 0) throw Object.assign(bad("Queries are waiting for the query service, so this server's own read is tried again later.", 429), { retryAfter: 5 });
       if (buyerQuery && queries && queries.sent === 0) throw sqlBusyRefusal("The query service is taking this server's queries as fast as its rate limit allows; retry in a few seconds.");
       throw lastErr ?? bad(`Coinbase Developer Platform is busy right now - retry shortly.${notChargedHere()}`, 503);

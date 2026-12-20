@@ -430,6 +430,40 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const tight = await Promise.allSettled([1, 2].map(() => paced(20, 9_000)));
     const refusedBusy = tight.filter((x) => x.status === "rejected").map((x) => x.reason);
     ok(refusedBusy.length === 1 && refusedBusy[0].statusCode === 503 && refusedBusy[0].hint === "busy" && refusedBusy[0].retryAfter > 0 && paidN === 1 && sends === 20, `one with no time left for its inputs at that pace is refused before any runs or is charged (${refusedBusy[0]?.statusCode}, ${paidN} charged, ${sends} sends)`);
+    // A pace not known yet (the first batch after a start): learned from the first input, before any charge.
+    let coldPaid = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "cold-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
+    const cold = await Promise.allSettled([1, 2].map(() => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 8_600 })({ slug: "cold-tool", inputs: inputs(20) }, arm(paidBy(300), async () => { coldPaid++; })))));
+    ok(coldPaid === 1 && cold.filter((x) => x.status === "rejected" && x.reason.hint === "busy").length === 1, `two at once before the pace is known: one is charged, the other refused uncharged (${coldPaid} charged)`);
+    // A source's own refusals after the charge are tried twice more, no further.
+    let theirCalls = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { if (++theirCalls === 1) return {}; throw Object.assign(new Error("later"), { statusCode: 503, attribution: "upstream" }); } }, big } });
+    await rejects(runBusy(2, arm(paidBy(300), async () => {})));
+    ok(theirCalls === 4, `a source that keeps refusing is asked three times in all for an input (${theirCalls - 1})`);
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
+    // A holder that stalls (a hung query, a slow settlement) gives the lane up, and a free rerun takes it.
+    const lanes = (over) => (n, r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 150, ...over })({ slug: "paced-tool", inputs: inputs(n) }, r));
+    const lateSettle = arm(paidBy(300), () => new Promise((d) => setTimeout(d, 3_000)));
+    const t1 = Date.now(), slowRun = lanes({})(3, lateSettle), next = await lanes({})(3, arm(paidBy(300), async () => {})), nextMs = Date.now() - t1;
+    ok(next.complete && nextMs < 2_900 && (await slowRun).complete, `a batch whose settlement is slow gives its turn up, and is served once paid (${nextMs} ms)`);
+    let inRerun = 0, mostRerun = 0;
+    const { markSettledFirstResend } = await import("../src/settle-first.js");
+    const rerun = () => { const r = paidBy(300); markSettledFirstResend(r, { at: Date.now() }); return r; };
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; mostRerun = Math.max(mostRerun, ++inRerun); await new Promise((d) => setTimeout(d, 60)); inRerun--; return {}; } }, big } });
+    const paced2 = kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000 });
+    const both = await Promise.all([1, 2, 3].map(() => runInScope(() => paced2({ slug: "paced-tool", inputs: inputs(4) }, rerun()))));
+    ok(both.every((x) => x.complete) && mostRerun <= 3, `free reruns sent together take turns (${mostRerun} inputs at once)`);
+    ok(/Other batches/.test(refusedBusy[0].message), "and is told other batches hold the rate");
+    // With no other batch, only what the pace itself needs is asked; past that, waiting never helps.
+    const alone = await paced(20, 10_500), tooBig = await rejects(paced(20, 8_500));
+    ok(alone.complete && tooBig?.error === "batch_out_of_time" && /Send fewer inputs/.test(tooBig.message) && !/Other batches|Retry in/.test(tooBig.message) && tooBig.retryAfter === undefined, `alone, a batch that fits its pace runs, and one too large for its time is told to send fewer inputs (${tooBig?.statusCode})`);
+    const mark = {};
+    busyAt(1); await rejects(runBusy(3, mark)); const busyCounted = !kit.batchRefusedByUs(mark);
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { throw Object.assign(new Error("busy"), { statusCode: 503, hint: "source-busy", attribution: "upstream" }); } }, big } });
+    const theirs = {}, theirsE = await rejects(runBusy(1, theirs));
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { throw Object.assign(new Error("busy"), { statusCode: 503, hint: "source-busy", attribution: "ours" }); } }, big } });
+    const oursM = {}, oursE = await rejects(runBusy(1, oursM));
+    ok(busyCounted && theirsE.attribution === "upstream" && !kit.batchRefusedByUs(theirs) && oursE.attribution === "ours" && /this server is busy/.test(oursE.message) && kit.batchRefusedByUs(oursM), "a limit of ours is said to be ours and marked so the guard does not count it; a source's own is not");
     ok(kit.paceNeedMs(19, 625, 45_000) === 23_750 && kit.paceNeedMs(19, 1250, 45_000) === 38_250, "the time asked for leaves room for other buyers, and a full batch still fits at two replicas");
     let ran = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { ran++; return {}; } }, big } });

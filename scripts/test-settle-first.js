@@ -305,6 +305,12 @@ if (ONLY.includes("1")) {
     await ok(!m0.on && m0.why === "under-budget" && !m1.on && m2.on && m2.why === "budget" && !m3.on && m4.on && !m5.on && !m6.on,
       `the meter: off at $0, off at $4.99 unsettled, on with $0.02 more at risk, off when that run ends, on at $5.00 unsettled, off once the window rolls past the older cost (${[m0, m1, m2, m3, m4, m5, m6].map((m) => (m.on ? "on" : "off")).join(" ")})`);
     meter._resetSettleFirstMeterForTest();
+    // A batch served first is at risk in the batch book, never in the other.
+    const held = meter.admitServedFirst(meter.settleFirstBudgetUsd(), { now: t0, lane: meter.BATCH_LANE });
+    const batchOn = meter.settleFirstBudgetMode({ now: t0, lane: meter.BATCH_LANE }).on, runOn = meter.settleFirstBudgetMode({ now: t0 }).on;
+    held.release();
+    await ok(!held.on && batchOn && !runOn && !meter.settleFirstBudgetMode({ now: t0, lane: meter.BATCH_LANE }).on, "a batch served first is held at risk in the batch book alone, until it ends");
+    meter._resetSettleFirstMeterForTest();
     meter.noteUnsettledRunCost(5, t0);
     meter.noteUnsettledRunCost(-3, t0); meter.noteUnsettledRunCost(Number.NaN, t0); meter.noteUnsettledRunCost("9", t0);
     const st = meter.settleFirstMeterStatus({ now: t0 + 61_000 });

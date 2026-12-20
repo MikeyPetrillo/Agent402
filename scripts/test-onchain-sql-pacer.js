@@ -283,5 +283,17 @@ try {
   ok(unpaid < 11_000 && paid > 30_000 && paid < 40_000, `a run already paid for waits for its slot while its budget holds (${Math.round(paid)} ms, ${Math.round(unpaid)} unpaid)`);
 }
 
+// Paid queries wait outside the line past a few, so a caller who has not paid yet still finds a slot in reach.
+{
+  m._setSqlPacerClockForTest(null); m._resetSqlPacerForTest(60, 1);
+  const line = Promise.all(Array.from({ length: 12 }, () => m.takeQuerySlot(5_000, true)));
+  await new Promise((d) => setTimeout(d, 5));
+  const direct = await m.takeQuerySlot(60 * (m.PAID_SLOTS_AHEAD + 1), false);
+  const gaveUp = await m.takeQuerySlot(1, true);
+  ok(direct === true && gaveUp === false && (await line).every(Boolean), "twelve paid queries sent together leave a slot in reach of an unpaid one, and all are sent");
+  const again = await m.takeQuerySlot(1_000, true);
+  ok(again === true, "and their places are free again after");
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

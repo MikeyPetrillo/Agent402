@@ -756,7 +756,7 @@ never ended is reopened by the held-claim sweep. At most two resends per payment
 answered 402 `resend_limit_reached` with the refund status: nothing runs and nothing more is charged
 (`charged: true`, `refundOwed: true`: the one charge is owed back). A row of the class still owed is repaid by the
 human-run `refund.yml`, like every other owed row; nothing repays it on a schedule. An `upto` or Circle Gateway batched payment the
-plan names is answered the route's own 402 with the exact accepts first, uncharged (option A).
+plan names is answered the route's own 402 with the exact accepts first, uncharged (option A; the batch tool's plan covers exact payments and Tempo pulls).
 Never settled first: Tempo, card, credits, a first-call allowance grant. A new paid upstream call on
 a listed route goes behind a settle point, and a route joins the list only with a test that reads
 its settle call before its upstream call (`scripts/test-settle-first.js`). Public copy that says a

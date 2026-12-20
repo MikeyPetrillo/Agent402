@@ -214,6 +214,11 @@ try {
     const together = await Promise.all([80, 81, 82, 83, 84, 85].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); return { status: r.status, j: await r.json().catch(() => ({})) }; }));
     const served = together.filter((r) => r.status === 200).length;
     ok(served >= 1 && counts.settled - s2 === served && together.every((r) => r.status === 200 || (r.status === 503 && r.j.charged !== true && /Nothing was charged/.test(r.j.error))), `batches sent together past our query pace: none is charged and then refused for it (${together.map((r) => `${r.status}${r.j.charged ? " charged" : ""}`).join(", ")}; ${counts.settled - s2} settled)`);
+    // Good batches a limit of ours refused never block their buyer.
+    const crowd = async () => Promise.all([90, 91, 92, 93, 94].map(async (n) => { const r = await pay(credential(q20.accept, freshNonce(), wallet(n)), twenty); await r.text(); return r.status; }));
+    const seen = [];
+    for (let i = 0; i < 4; i++) seen.push(await crowd());
+    ok(seen.flat().filter((x) => x === 503).length >= 5 && !seen.flat().some((x) => x === 429), `buyers refused busy again and again are never blocked for it (${seen.map((x) => x.join(",")).join(" | ")})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

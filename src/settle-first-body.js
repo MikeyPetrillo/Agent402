@@ -23,7 +23,7 @@ import { rewriteNotCharged } from "./push-refusal-body.js";
 import { OWED_REPAID } from "./tempo-push-debts.js";
 import { refundStatusUrlOf, RETRY_SAME_PAYMENT } from "./payment-reject.js";
 
-const NOTE_BODY = "This payment was settled before the call ran, so this failure is recorded as a refund owed to the paying wallet; send the same request with the same payment again to have it run at no further charge, or the amount is refunded after on-chain proof";
+const NOTE_BODY = "This payment was settled before the call finished, so this failure is recorded as a refund owed to the paying wallet; send the same request with the same payment again to have it run at no further charge, or the amount is refunded after on-chain proof";
 /** The sentence a buyer reads in place of "not charged". */
 export const SETTLED_FIRST_FAILURE_NOTE = `${NOTE_BODY}.`;
 /** The note when the request itself must change: the same one sent again would
