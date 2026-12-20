@@ -435,6 +435,8 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     slowPaid = 0;
     const oneQuick = await mixedRun(20, 7_500, (k) => (k === 1 ? 20 : 1_300));
     ok(oneQuick.x.error === "batch_out_of_time" && slowPaid === 0, `one quick input among slow ones does not get the batch charged (${oneQuick.x.error}, ${slowPaid} charged)`);
+    const quickFirst = await mixedRun(20, 7_500, (k) => (k === 0 ? 20 : 1_300));
+    ok(quickFirst.x.error === "batch_out_of_time" && slowPaid === 0, `nor does a quick first input before slow ones (${quickFirst.x.error}, ${slowPaid} charged)`);
     // A payment that expires while slow inputs run is taken just before, when the batch is on course, and refused uncharged when it is not.
     const expiring = async (n, ms, windowMs, ceilingMs = 5_000) => {
       let settledAt = null, ran = 0; const t0 = Date.now();
@@ -448,12 +450,12 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(offCourse.x.error === "batch_out_of_time" && /payment expires/.test(offCourse.x.message) && offCourse.settledAt === null && offCourse.ran < 12 && kit.batchInputsFailed(offCourse.r), `one that would not end in its time stops there, uncharged (${offCourse.x.error}, ${offCourse.ran} ran)`);
     ok(lastOut.x.complete === true && lastOut.settledAt === 3 && noAnswer.x.complete === true && noAnswer.settledAt !== null, `with its last inputs still out, or its first not answered yet, it is charged in time too (${lastOut.x.complete ? "served" : lastOut.x.message}, ${noAnswer.x.complete ? "served" : noAnswer.x.message})`);
     ok(longLife.x.complete === true && longLife.settledAt === null, "control: a payment with time to spare is charged after the run");
-    // Only the first input takes two queries at a slow pace: the rest are counted at the one each must send.
-    { const { currentRequestScope: sc } = await import("../src/request-timing.js"); let k = 0, paid = 0;
-      kit.configureBatch({ catalog: { quick: { ...quick, slug: "first-two", handler: async () => { const n = k++ ? 1 : 2; sc().queryPaceMs = 100; sc().querySends = (sc().querySends || 0) + n; await new Promise((d) => setTimeout(d, 100)); return {}; } }, big } });
+    // Only the first inputs take two queries at a slow pace: the rest are counted at the one each must send.
+    for (const heavy of [1, 4, 8]) { const { currentRequestScope: sc } = await import("../src/request-timing.js"); let k = 0, paid = 0;
+      kit.configureBatch({ catalog: { quick: { ...quick, slug: "first-two", handler: async () => { const n = k++ < heavy ? 2 : 1; sc().queryPaceMs = 100; sc().querySends = (sc().querySends || 0) + n; await new Promise((d) => setTimeout(d, 100)); return {}; } }, big } });
       const { requestTimingMiddleware: mw } = await import("../src/request-timing.js"), { EventEmitter: E } = await import("node:events");
-      const x = await new Promise((yes) => mw(() => "k")({ headers: {} }, new E(), () => { kit.makeBatchHandler({ enabled: () => true, ceilingMs: 3_000 })({ slug: "first-two", inputs: inputs(20) }, arm(paidBy(300), async () => { paid++; })).then(yes, yes); }));
-      ok(x.complete === true && paid === 0, `a first input that takes two queries does not get the batch refused for the rest (${x.complete ? "served" : x.message})`); }
+      const x = await new Promise((yes) => mw(() => "k")({ headers: {} }, new E(), () => { kit.makeBatchHandler({ enabled: () => true, ceilingMs: 3_400 })({ slug: "first-two", inputs: inputs(20) }, arm(paidBy(300), async () => { paid++; })).then(yes, yes); }));
+      ok(x.complete === true && paid === 0, `${heavy} first input(s) of two queries do not get the batch refused for the rest (${x.complete ? "served" : x.message})`); }
     // One input is never charged first, so its payment's expiry still bounds the run.
     const { paymentExpiryBinds } = await import("../src/settle-first.js");
     let oneSettled = 0, boundInRun = null, cutAt = Infinity;

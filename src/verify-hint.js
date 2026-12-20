@@ -234,8 +234,11 @@ const VERDICT_CODES = new Map(Object.entries({
   invalid_exact_evm_nonce_already_used: NONCE_USED,
   permit2_invalid_nonce: NONCE_USED,
   invalid_permit2_signature: PERMIT2_SIGNATURE,
+  permit2_invalid_signature: PERMIT2_SIGNATURE,
   invalid_permit2_recipient_mismatch: PERMIT2_PAYEE,
+  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. Approve it first. ${SIGN_AGAIN}` },
   invalid_permit2_spender: PERMIT2_SPENDER,
+  permit2_invalid_spender: PERMIT2_SPENDER,
   permit2_amount_mismatch: { retry: "match-quoted-amount", hint: `The Permit2 permitted amount is not the amount of the accepts entry. Permit exactly that amount; on an upto entry it is the most the call can cost. ${SIGN_AGAIN}` },
   permit2_token_mismatch: { retry: "rebuild-payment", hint: `The Permit2 permitted token is not the asset of the accepts entry. ${SIGN_AGAIN}` },
   upto_facilitator_mismatch: { retry: "rebuild-payment", hint: `The facilitator does not sign with the address the upto witness names. Copy extra.facilitatorAddress from a fresh 402's accepts entry. ${SIGN_AGAIN}` },
@@ -368,10 +371,10 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     };
   }
   const cameUpShort = /underflow on subtracting|overspend|insufficient[ _](funds|balance)|not enough (funds|balance)|balance is not sufficient|Error\(Contract, ?#10\)/i.test(words);
-  const reverted = cameUpShort || /execution reverted|contract call failed|insufficient|balance/i.test(r);
+  const reverted = cameUpShort || /execution reverted|permit2_simulation_failed|contract call failed|insufficient|balance/i.test(r);
   // Named only when the text says the chain refused the transfer; which of the
   // causes below it was stays in the words.
-  const transferReverted = /execution reverted/i.test(r) ? { reason: "transfer-reverted" } : {};
+  const transferReverted = /execution reverted|permit2_simulation_failed/i.test(r) ? { reason: "transfer-reverted" } : {};
   // The facilitator simulated the transfer and the wallet came up short, said
   // in the facilitator's own words: an AVM simulation reports "underflow on
   // subtracting <price> from sender amount <held>". On Base the balance read
@@ -428,7 +431,7 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     return {
       ...transferReverted,
       retry: "fresh-authorization",
-      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain: its nonce was already spent or its validity window has passed. Never re-send a signed authorization; sign a fresh one for this request.`,
+      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain. The usual causes: its nonce was already spent or its validity window has passed. Never re-send a signed authorization; sign a fresh one for this request.`,
     };
   }
   if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: "The authorization's validity window has passed. Sign a fresh one." };

@@ -103,7 +103,8 @@ export function x402TestPage(baseUrl) {
 </section>
 
 <section class="xt-sec">
-  <h2 class="xt-h2">Every reason this server emits</h2>
+  <h2 class="xt-h2">The reasons this server names</h2>
+  <p>A refusal can also carry the facilitator's own code, such as <code>permit2_invalid_nonce</code>.</p>
   <div class="xt-tw">
     <table class="xt-table"><tbody>${rows}</tbody></table>
   </div>

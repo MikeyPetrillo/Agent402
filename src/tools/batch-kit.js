@@ -481,6 +481,8 @@ export function makeBatchHandler(deps = {}) {
       const sentAtStart = ourSends();
       let next = 0, due = false, sends = 1, charging = null, stopped = null, noLane = false;
       const took = []; // how long each answered input ran
+      // One answer says little of a long batch: three are heard before it is charged.
+      const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
       const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
@@ -563,12 +565,12 @@ export function makeBatchHandler(deps = {}) {
       await Promise.race([first, help]);
       clearTimeout(waitHelp);
       // More queries than the time left can send, whatever happens: an input not
-      // started is counted at one query, or at what most of at least three have sent.
+      // started is counted at one query, the least it can send.
       const neverFits = () => {
-        const gap = pacedBy(), sentSoFar = ourSends() - sentAtStart, least = took.length < 3 ? 1 : Math.max(1, Math.round(sentSoFar / next));
-        const shortMs = (prepared.length - next) * least * gap - (endsAt - Date.now());
+        const gap = pacedBy(), sentSoFar = ourSends() - sentAtStart;
+        const shortMs = (prepared.length - next) * gap - (endsAt - Date.now());
         if (!(gap > 0) || shortMs <= 0) return false;
-        if (((prepared.length - next) * least + sentSoFar) * gap < endsAt - beganAt) return false; // only our own wait made it late
+        if ((prepared.length - next + sentSoFar) * gap < endsAt - beganAt) return false; // only our own wait made it late
         inputsFailedIn(req);
         stopped = tooManyForPace();
         return true;
@@ -576,7 +578,7 @@ export function makeBatchHandler(deps = {}) {
       const worker = async () => {
         while (next < prepared.length && !refusing && !stopped) {
           if (settleFirstWaiting(req) && answered && neverFits()) break;
-          if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && fits()))) tryCharge();
+          if (settleFirstWaiting(req) && answered && !charging && (due || (!noLane && took.length >= enough && fits()))) tryCharge();
           if (charging) { await charging; continue; }
           await start();
         }

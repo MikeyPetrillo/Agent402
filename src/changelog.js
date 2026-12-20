@@ -107,12 +107,12 @@ const ENTRIES = [
     date: "2026-12-20",
     title: "Seller listings, refusals and the demand board",
     items: [
-      "Index: A route that a seller's documents spell in two ways, or that an outside registry also lists, is one row.",
-      "Index: When a registry and the seller disagree on a price, the listing shows the seller's price and marks the conflict.",
+      "Index: A route that a seller's documents spell in two ways at one price, or that an outside registry also lists, is one row, unless the registry records several offers on it.",
+      "Index: When a registry and the seller disagree on a price, the listing shows the seller's, with the price its live 402 asked first where one was read, and marks the conflict.",
       "Index: A route priced in the seller's manifest is no longer listed as free because its OpenAPI document gives no price.",
       "Payments: A refused payment carries the facilitator's own reason where it gives one, and a refused Permit2 payment says what to fix: the approval, balance, nonce, deadline, spender or amount.",
       "Payments: A new refusal reason, `transfer-reverted`: the transfer failed when it was simulated.",
-      "Tools: `demand-radar` rows carry `notDemand` for placeholder text and one-word searches, which stay listed and never count as demand; a search is not recorded as unmet when outside sellers could not be checked.",
+      "Tools: `demand-radar` rows carry `notDemand` for placeholder text and one-word searches, which stay listed and never qualify; a search is not recorded as unmet when outside sellers could not be checked.",
     ],
   },
   {

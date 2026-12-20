@@ -95,6 +95,10 @@ const reg = (x) => ({ seller: O, method: "POST", route: "/v1/a", name: "/v1/a", 
   const apart = [doc({ route: "/v1/a?plan=pro" }), doc({ route: "/v1/a?plan=basic" }), doc({}), doc({ method: "PUT" }), doc({ route: "/v1/b/{id}" }), doc({ route: "/v1/b/{slug}" })];
   ok(stored(apart).length === apart.length, "two queries, two verbs and two template names stay apart");
   ok(stored([doc({ description: "Small." }), doc({ description: "Large.", price: "$0.05" })]).length === 2, "one route given two prices in one spelling stays two offers");
+  for (const pair of [["{id}", ":id"], [":id", "{id}"]]) {
+    const two = stored([doc({ route: `/v1/p/${pair[0]}`, price: "$0.01" }), doc({ route: `/v1/p/${pair[1]}`, price: "$0.50" })]);
+    ok(two.length === 2 && two.map((t) => t.price).join() === "$0.01,$0.50", `and so it does spelled two ways, ${pair[0]} first (${two.map((t) => t.price)})`);
+  }
   const plain = [doc({}), doc({ route: "/v1/c" })];
   ok(foldOperationRows(plain) === plain, "a list with nothing to fold is answered as it is");
   const once = stored([reg({ methodInferred: true }), doc({ method: "POST" })]);

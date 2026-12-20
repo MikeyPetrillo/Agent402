@@ -139,10 +139,11 @@ function foldGroup(rows, pricedElsewhere) {
   let own = null;
   const apart = [];
   for (const t of docs) {
-    // The seller's two documents spell one route two ways: one operation. The
-    // same spelling twice at two prices is the seller's own two offers.
+    // The seller's two documents name one route, spelled alike or not: one
+    // operation. At two prices both stay listed, since neither is known to be
+    // the one asked and a buyer should see both.
     if (!own) own = t;
-    else if (own.route !== t.route || micro(own) === micro(t) || micro(own) == null || micro(t) == null) own = foldTwo(own, t);
+    else if (micro(own) === micro(t) || micro(own) == null || micro(t) == null) own = foldTwo(own, t);
     else apart.push(t);
   }
   if (own && !apart.length && offers.length === 1) {
