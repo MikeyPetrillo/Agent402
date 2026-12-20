@@ -473,7 +473,7 @@ export function makeBatchHandler(deps = {}) {
     if (settleFirstWaiting(req) && prepared.length > 1) {
       settleBy = await settleByOf(req, deps);
       await enterLane(prepared.length);
-      // THE SETTLE POINT (src/settle-first.js): after the first input answered,
+      // THE SETTLE POINT (src/settle-first.js): after the first inputs answered,
       // as one call of the tool would be served. What would fail every input
       // (a limit of ours, a source that is down) is met before any payment.
       results = new Array(prepared.length);

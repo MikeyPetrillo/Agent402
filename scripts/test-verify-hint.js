@@ -25,6 +25,12 @@ const short = hintFor({ reason: REVERT, balanceUsd: 0.002, priceUsd: 0.005, paye
 ok(short.retry === "lower-price-route" && short.wantsAffordable === true && /holds \$0\.0020/.test(short.hint), "a FUNDED wallet under the price is pointed at what it can afford, not told to top up");
 ok(/\/api\/pricing/.test(short.hint) && /\/api\/find/.test(short.hint), "and the hint names the two surfaces that answer 'what can I afford'");
 const stale = hintFor({ reason: REVERT, balanceUsd: 12.5, priceUsd: 0.005, payer: PAYER });
+{
+  // What sending a charged payment again gets, the balance read: told to look before paying twice.
+  const used = "invalid_payload: contract call failed: execution reverted: FiatTokenV2: authorization is used or canceled";
+  const again = [5, 0.001, null].map((balanceUsd) => hintFor({ reason: used, balanceUsd, priceUsd: 0.02, network: "eip155:8453", payer: "0x" + "ab".repeat(20) }).hint);
+  ok(again.every((h) => /sent before, that attempt may have been charged/.test(h) && !/othing was charged/.test(h)), `a used authorization is told an earlier attempt may have been charged, whatever the balance (${again.length})`);
+}
 ok(stale.retry === "fresh-authorization" && /nonce was already spent or its validity window has passed/.test(stale.hint) && /Never re-send/.test(stale.hint), "execution reverted with a funded wallet -> the authorization is stale: sign a fresh one");
 ok(hintFor({ reason: REVERT, balanceUsd: null, priceUsd: 0.005 }).retry === "fresh-authorization", "unreadable balance never claims the wallet is empty");
 ok(hintFor({ reason: "unsupported network eip155:1" , network: "eip155:1" }).retry === "other-network", "an unsupported network points at accepts");

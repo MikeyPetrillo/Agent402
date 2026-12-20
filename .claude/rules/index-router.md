@@ -775,8 +775,9 @@ Loaded when an index, discovery, router or buyer file is read.
   compares a query with its own entry. Do not mute a rule to get quiet: fix the index or the rule.
 - **One operation, one row** (`src/operation-rows.js`): `foldOperationRows` runs in `cleanSellerEntry`,
   where every entry is stored, so crawls, warm starts and pulls all hold one row per verb, route and
-  query, with every template spelling (`{id}`, `:id`, `%7Bid%7D`) read alike. The row keeps the seller's
-  spelling and words, every network and payee, the docs link and the settled history; its price is a
+  query, with every template spelling (`{id}`, `:id`, `%7Bid%7D`) read alike; a
+  route the seller's documents give two prices stays two rows. The row keeps the seller's
+  spelling and words, up to 64 networks and payees, the docs link and the settled history; its price is a
   live 402's, then the seller's, then the registry's (`priceConflict` keeps both). Several registry
   offers on one endpoint (`POST /mcp`) stay several rows, a free verb never takes a guessed verb's
   price, and a list cut at the tool cap is left as it is. `mergeManifestIntoTools` gives the manifest's

@@ -221,7 +221,8 @@ const FUNDING_CLASSES = new Set(["insufficient-funds", "no-token-account"]);
 const SIGN_AGAIN = "Nothing was charged. Sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.";
 // Both are also what a payment that was already taken gets when it is sent
 // again, so neither says that nothing was charged.
-const SENT_BEFORE = "If this payment was sent before, that attempt may have been charged: check the wallet's transfers first. Then sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.";
+const CHECK_FIRST = "If this payment was sent before, that attempt may have been charged: check the wallet's transfers first.";
+const SENT_BEFORE = `${CHECK_FIRST} Then sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.`;
 const WINDOW_PASSED = { reason: "authorization-expired", retry: "fresh-authorization", hint: `The payment's validity window has passed (an EIP-3009 validBefore, or a Permit2 deadline), or too little of it was left to settle in. ${SENT_BEFORE}` };
 const WINDOW_NOT_OPEN = { retry: "fresh-authorization", hint: `The payment is not valid yet: its validAfter is in the future. Check the signing machine's clock. ${SIGN_AGAIN}` };
 const NONCE_USED = { retry: "fresh-authorization", hint: `The payment's nonce was already used or cancelled on chain. ${SENT_BEFORE}` };
@@ -239,7 +240,7 @@ const VERDICT_CODES = new Map(Object.entries({
   invalid_permit2_signature: PERMIT2_SIGNATURE,
   permit2_invalid_signature: PERMIT2_SIGNATURE,
   invalid_permit2_recipient_mismatch: PERMIT2_PAYEE,
-  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. Approve it first. ${SIGN_AGAIN}` },
+  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. Approve it first, then sign a NEW payment against a fresh 402 from this route. Nothing was charged.` },
   invalid_permit2_spender: PERMIT2_SPENDER,
   permit2_invalid_spender: PERMIT2_SPENDER,
   permit2_amount_mismatch: { retry: "match-quoted-amount", hint: `The Permit2 permitted amount is not the amount of the accepts entry. Permit exactly that amount; on an upto entry it is the most the call can cost. ${SIGN_AGAIN}` },
@@ -406,7 +407,7 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
       reason: "insufficient-funds",
       retry: funded ? "lower-price-route" : "fund-wallet",
       wantsAffordable: funded,
-      hint: `${Short} holds $${balanceUsd.toFixed(4)} USDC on Base and this call costs ${price}. ${funded
+      hint: `${Short} holds $${balanceUsd.toFixed(4)} USDC on Base and this call costs ${price}. ${CHECK_FIRST} ${funded
         ? "Either fund the wallet and sign a NEW authorization, or call something this balance already covers - GET /api/pricing lists every route and its price, and /api/find?q=<task> ranks them."
         : "Fund the wallet (or pay on another network listed in accepts), then sign a NEW authorization; re-sending this one will keep failing."}`,
     };
@@ -434,11 +435,11 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     return {
       ...transferReverted,
       retry: "fresh-authorization",
-      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain. The usual causes: its nonce was already spent or its validity window has passed. Never re-send a signed authorization; sign a fresh one for this request.`,
+      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain. The usual causes: its nonce was already spent or its validity window has passed. ${CHECK_FIRST} Never re-send a signed authorization; sign a fresh one for this request.`,
     };
   }
-  if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: "The authorization's validity window has passed. Sign a fresh one." };
-  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: "That authorization nonce was already used. Sign a fresh one; a settled call is never re-charged." };
+  if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: `The authorization's validity window has passed. ${CHECK_FIRST} Then sign a fresh one.` };
+  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: `That authorization nonce was already used. ${CHECK_FIRST} Then sign a fresh one; a settled call is never re-charged.` };
   // A word naming the network itself as wrong, never "network" alone: an
   // error body can say "network" about anything.
   if (/unsupported|scheme|invalid[ _-]?network|network[ _-]?mismatch|wrong[ _-]?network/i.test(r)) return { retry: "other-network", hint: `Pay on a network listed in accepts${net ? ` (the header named ${net.slice(0, 80)})` : ""}.` };

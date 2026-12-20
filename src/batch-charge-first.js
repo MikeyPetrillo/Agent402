@@ -2,7 +2,7 @@
 // inputs unpaid and then met a limit of ours is not its buyer's doing. Where
 // its payment can be charged first (exact, a Tempo pull), the per-buyer guard
 // does not count it; nor is it run unpaid again and again: for CHARGE_FIRST_MS
-// the buyer's batches are charged after their first input (src/server.js
+// the buyer's batches are charged after their first inputs (src/server.js
 // settleFirstPlanFor). Any other payment is still counted. Shared across replicas where a Redis is set, else kept per process.
 import { shared, sharedLimitsEnabled, sharedWrite, noteSharedLimitsDegraded } from "./shared-limits.js";
 

@@ -11,12 +11,13 @@
 // an earlier build stored comes out right without a new read of the seller.
 //
 // What stays apart: another verb, another query ("?plan=pro" and
-// "?plan=starter" are two products), a template of another name, and several
+// "?plan=starter" are two products), a template of another name, a route the
+// seller's own documents give two prices, and several
 // tools sold on one endpoint (a registry that records one URL with several
 // prices or descriptions: POST /mcp), which no rule here may merge.
 //
 // The folded row keeps the seller's own spelling and words, the registry's
-// settlement history (`quality`, `provenance`), every network and payee, and
+// settlement history (`quality`, `provenance`), up to 64 networks and payees, and
 // the newest reading of each kind. Price, in the index's own order: a live
 // 402, then the seller's declared price, then the registry's. A registry price
 // that differs is kept beside it as `priceConflict` with both observations, as

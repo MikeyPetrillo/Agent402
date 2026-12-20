@@ -12,7 +12,7 @@ Older releases, v2.11.0 and earlier, are in
 ### 2026-12-20 (Seller listings, refusals and the demand board)
 Index:
 - A route that a seller's documents spell in two ways at one price, or that an outside registry also lists, is one row, unless the registry records several offers on it.
-- When a registry and the seller disagree on a price, the listing shows the seller's, with the price its live 402 asked first where one was read, and marks the conflict.
+- When a registry and the seller disagree on a price, the listing shows the seller's price (the one its live 402 asked, where that was read) and marks the conflict.
 - A route priced in the seller's manifest is no longer listed as free because its OpenAPI document gives no price.
 
 Payments:

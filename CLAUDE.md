@@ -625,7 +625,8 @@ registered no token opens a browser session (header automation unchanged); enrol
 - `protocol-drift.yml` reads daily the x402 specification folder, the MPP library's latest release and the npm
   latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a
   specification version above the one we state, a new extension or scheme name, or a pin of ours behind a release for
-  7 days (`scripts/lib/lag-wait.js`; the run summary names it meanwhile).
+  7 days (`scripts/lib/lag-wait.js`; the run summary names it meanwhile); a published security advisory
+  that names a pin pages the day it is read.
 - `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
   (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
   explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
