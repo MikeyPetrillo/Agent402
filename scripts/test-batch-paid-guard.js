@@ -258,12 +258,12 @@ try {
     for (let i = 0; i < 1; i++) pair.push(await crowd());
     const paidRuns = counts.settled - settled0;
     ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.map((x) => x.join(",")).join(" | ")})`);
-    // Refused before any charge for its own slow first input, a batch counts as one its inputs failed.
+    // A batch refused uncharged for a slow first input is run whole from then on, paid for before it starts; its buyer is never blocked for it.
     const slow = JSON.stringify({ slug: "onchain-sql-lean", inputs: [{ sql: "SELECT COUNT(*) AS slow_first FROM base.transactions LIMIT 1" }, ...sqlInputs(19)] });
     const slows = [];
-    for (let i = 0; i < 3; i++) { const b = await buy(slow, wallet(76)); slows.push(`${b.status} ${b.order} ${b.j.charged === true ? "charged" : b.j.error === undefined ? "" : /Nothing was charged/.test(JSON.stringify(b.j)) ? "uncharged" : "unsaid"}`); }
+    for (let i = 0; i < 4; i++) { const b = await buy(slow, wallet(76)); slows.push(`${b.status} ${b.order.split(",").slice(0, 2).join("+")} ${b.order.split(",").filter((x) => x === "sql").length}`); }
     const afterSlow = (await buy(good, wallet(76))).status;
-    ok(slows.every((x) => x === "422 sql uncharged") && afterSlow === 429, `batches refused for their own slow first input meet the same per-buyer bound (${slows.join(", ")}; then ${afterSlow})`);
+    ok(slows.join(", ") === "422 sql 1, 200 settle+sql 20, 200 settle+sql 20, 200 settle+sql 20" && afterSlow === 200, `a batch with a slow first input runs one query unpaid at most, then is charged before it starts and served (${slows.join(", ")}; then ${afterSlow})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

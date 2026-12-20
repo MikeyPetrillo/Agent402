@@ -107,7 +107,7 @@ import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardA
 import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
-import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
+import { batchChargeFirstDue, noteBatchChargeFirst, batchChargeUpFrontDue, noteBatchChargeUpFront } from "./batch-charge-first.js";
 import { BATCH_LANE, admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
 import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload, routeOffersUpto } from "./payments.js";
@@ -1077,7 +1077,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, batchCutShortByUs, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, batchCutShortByUs, batchRanThenRefused, SETTLE_UP_FRONT, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -14203,6 +14203,7 @@ async function settleFirstPlanFor(req, res, def) {
   let due = plan?.due || null;
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
+  if (guarded?.first && await batchChargeUpFrontDue(guarded.key)) due = { reason: SETTLE_UP_FRONT };
   if (!due && guarded?.first && await batchChargeFirstDue(guarded.key)) due = { reason: "batch-cut-short" };
   if (!due && plan?.neverSettled) {
     // Decided again with the figures as they stand now, and reserved in the
@@ -14707,6 +14708,7 @@ for (const tool of ALL_KIT) {
             const rerun = tool.slug === BATCH_SLUG ? settledFirstResendOf(req) : null;
             const cutShort = batchCutShortByUs(req) && batchBuyers.get(req)?.first === true;
             if (cutShort) noteBatchChargeFirst(guardKey);
+            if (batchRanThenRefused(req) && batchBuyers.get(req)?.first === true) noteBatchChargeUpFront(guardKey);
             const uncountedBatch = cutShort || batchRefusedByUs(req) || (rerun && (rerun.nth === 0 || !batchInputsFailed(req)));
             if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
