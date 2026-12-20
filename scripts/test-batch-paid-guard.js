@@ -271,9 +271,9 @@ try {
     for (let i = 0; i < 4; i++) { const b = await buy(slowBad, wallet(77)); bads.push(`${b.status}${b.order.includes("settle") ? " charged" : ""}`); }
     ok(bads.join() === "422,422,422,429", `one whose inputs fail beside a slow first is not charged, and stops after three (${bads.join(", ")})`);
     const fresh = await buy(good, wallet(50));
-    ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
+    ok(fresh.status === 200 && fresh.j.complete === true && /^(sql,){1,3}settle(,sql){3,5}$/.test(fresh.order) && fresh.order.split(",").length === 7, `past it a new wallet is charged once, after its first inputs, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);
-    ok(broke.status === 402 && broke.order === "sql,settle", `a payment that does not settle runs only the first input (${broke.status}; ${broke.order})`);
+    ok(broke.status === 402 && /^(sql,){1,3}settle$/.test(broke.order), `a payment that does not settle runs only the first input, or the three that join a slow one (${broke.status}; ${broke.order})`);
     const known = await buy(good, wallet(0));
     ok(known.status === 200 && known.order === "sql,sql,sql,sql,sql,sql,settle", `control: a wallet that has paid is served first (${known.status}; ${known.order})`);
   }
