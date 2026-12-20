@@ -95,6 +95,7 @@ export const PREVIOUS_TITLES = Object.freeze({
   "outbound-payments": ["Outbound payments reached a burst of NEW destinations"],
   "outside-graders": [],
   "outside-listings": [],
+  "explorer-refresh": [],
   "paid-canary": ["Paid-path canary FAILED"],
   "paid-canary-rail": ["Paid canary rail FAILED"],
   "payment-call-outcome": ["MPP paid-but-failed call"],
