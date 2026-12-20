@@ -110,6 +110,7 @@ const ENTRIES = [
       "Index: A route that a seller's documents spell in two ways at one price, or that an outside registry also lists, is one row, unless the registry records several offers on it.",
       "Index: When a registry and the seller disagree on a price, the listing shows the seller's price (the one its live 402 asked, where that was read) and marks the conflict.",
       "Index: A route priced in the seller's manifest is no longer listed as free because its OpenAPI document gives no price.",
+      "Index: When the self-serve listing is full, a newly registered origin waits in line and is read and listed automatically when a slot frees up; registering again reports its place in line.",
       "Payments: A refused payment carries the facilitator's own reason where it gives one, and a refused Permit2 payment says what to fix: the approval, balance, nonce, deadline, spender or amount.",
       "Payments: A new refusal reason, `transfer-reverted`: the transfer failed when it was simulated.",
       "Tools: `demand-radar` rows carry `notDemand` for placeholder text and one-word searches, which stay listed and never qualify; a search is not recorded as unmet when outside sellers could not be checked.",

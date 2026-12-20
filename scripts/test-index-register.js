@@ -181,10 +181,23 @@ const crawledBefore = crawled.length;
 r = await registerOrigin("https://cap-second.example", { crawl: capCrawl });
 ok(r.listed === false, "cap: new origin at cap is not listed");
 ok(typeof r.error === "string" && /full/i.test(r.error), "cap: error is an honest capacity message");
-ok(crawled.length === crawledBefore, "cap: rejected origin is never crawled");
+ok(crawled.length === crawledBefore, "cap: queued origin is not crawled at the door");
+// THE WAITING LINE. A full list used to answer "open a GitHub issue to get
+// seeded sooner", and sellers did exactly that. A new origin now waits in
+// line and is read when a slot frees up; nothing in this path names GitHub.
+ok(r.queued === true && r.place === 1 && r.waiting === 1 && r.joined === true, `cap: a new origin at cap joins the waiting line at place 1 (${JSON.stringify({ queued: r.queued, place: r.place, waiting: r.waiting })})`);
+ok(/waiting in line/.test(r.error) && /automatically/.test(r.error) && /nothing more to do/.test(r.error), "cap: the error field (old clients show it) reads as a waiting notice");
+ok(!/github/i.test(JSON.stringify(r)), "cap: no mention of GitHub in the queued reply");
 
 r = await registerOrigin("https://cap-second.example", { crawl: capCrawl });
-ok(r.listed === false, "cap: rejected origin stays rejected on retry (not persisted)");
+ok(r.listed === false && r.queued === true && r.place === 1 && !r.joined, "cap: registering again reports the same place and does not join twice");
+const r3 = await registerOrigin("https://cap-third-q.example", { crawl: capCrawl });
+ok(r3.queued === true && r3.place === 2 && r3.waiting === 2, `cap: the next origin waits behind it (place ${r3.place} of ${r3.waiting})`);
+{
+  const { submissionSlotStatus } = await import("../src/x402-index.js");
+  ok(submissionSlotStatus().waiting === 2, `the operator view counts the waiting line (${submissionSlotStatus().waiting})`);
+}
+ok(crawled.length === crawledBefore, "cap: no queued origin was read");
 
 r = await registerOrigin("https://cap-first.example", { crawl: capCrawl });
 ok(r.listed === true, "cap: an already-known origin still returns its state normally at cap");
@@ -204,6 +217,65 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   const { __testAdoptSubmitted } = await import("../src/x402-index.js");
   __testAdoptSubmitted("https://held-d.example");
   ok(submissionSlotStatus().submitted === 4, `another container's addition is held past the cap too (${submissionSlotStatus().submitted} held)`);
+}
+
+// --- the waiting line: removal, admission, bound -----------------------------
+{
+  const { submissionSlotStatus, admitWaitingOrigins, removeOrigin, restoreOrigin, SUBMISSION_WAITLIST_MAX } = await import("../src/x402-index.js");
+  __testResetSubmitted();
+  __testSetSubmittedCap(1);
+  const seen = [];
+  const live = async (o) => { seen.push(o); return { manifest: { name: "Q" }, tools: [{ slug: "a" }], error: null, history: [true] }; };
+  const dead = async (o) => { seen.push(o); return { error: "no manifest, no openapi, no bazaar entries", history: [false] }; };
+  ok((await registerOrigin("https://q-held.example", { crawl: live })).listed === true, "line: the only slot is taken");
+  const A = "https://q-a.example", B = "https://q-b.example", C = "https://q-c.example", GONE = "https://q-removed.example";
+  for (const o of [A, B, GONE, C]) { await registerOrigin(o, { crawl: live }); await new Promise((r) => setTimeout(r, 2)); }
+  ok(submissionSlotStatus().waiting === 4 && seen.length === 1, `line: four origins wait and none was read (${submissionSlotStatus().waiting} waiting, ${seen.length} read)`);
+  // A removed origin leaves the line and can never join it.
+  removeOrigin(GONE);
+  ok(submissionSlotStatus().waiting === 3, "line: removing an origin drops it from the waiting line");
+  const again = await registerOrigin(GONE, { crawl: live });
+  ok(again.removed === true && !again.queued && submissionSlotStatus().waiting === 3, "line: a removed origin is never queued");
+  ok((await registerOrigin(C, { crawl: live })).place === 3, "line: the places behind a removed origin move up");
+  restoreOrigin(GONE);
+  // A slot frees (the release, or a larger cap): the OLDEST waiting origin
+  // leaves the line and is read and listed, the rest keep their order.
+  __testSetSubmittedCap(2);
+  let adm = admitWaitingOrigins({ crawl: live });
+  ok(adm.admitted === 1 && adm.free === 1, `admit: one origin for one free slot (${adm.admitted}, ${adm.free})`);
+  let rs = await adm.done;
+  ok(rs.length === 1 && rs[0].origin === A && rs[0].listed === true && seen.at(-1) === A, `admit: the oldest waiting origin is read and listed first (${rs.map((x) => x.origin).join(",")})`);
+  ok(submissionSlotStatus().submitted === 2 && submissionSlotStatus().waiting === 2, "admit: it holds a slot and left the line");
+  ok((await registerOrigin(B, { crawl: live })).place === 1 && (await registerOrigin(C, { crawl: live })).place === 2, "admit: the next in line moves to place 1");
+  adm = admitWaitingOrigins({ crawl: live });
+  ok(adm.admitted === 0 && (await adm.done).length === 0, "admit: no free slot admits nobody");
+  // One that fails its read is simply not listed and leaves the line.
+  __testSetSubmittedCap(3);
+  adm = admitWaitingOrigins({ crawl: dead });
+  rs = await adm.done;
+  ok(rs.length === 1 && rs[0].origin === B && rs[0].listed === false && !rs[0].queued && submissionSlotStatus().waiting === 1, "admit: a waiting origin whose read fails is not listed and is not queued again");
+  ok(!/github/i.test(JSON.stringify(rs)), "admit: no mention of GitHub");
+  // A waiting origin that registers again while a slot is free is admitted normally.
+  const direct = await registerOrigin(C, { crawl: live });
+  ok(direct.listed === true && submissionSlotStatus().waiting === 0, "line: registering again with a free slot lists it and clears its place");
+  // The bound: past it, the reply says the line is full too, and still no GitHub.
+  __testResetSubmitted();
+  __testSetSubmittedCap(0);
+  for (let i = 0; i < SUBMISSION_WAITLIST_MAX; i++) await registerOrigin(`https://fill-${i}.example`, { crawl: live });
+  ok(submissionSlotStatus().waiting === SUBMISSION_WAITLIST_MAX, `bound: the line holds ${SUBMISSION_WAITLIST_MAX} origins (${submissionSlotStatus().waiting})`);
+  const over = await registerOrigin("https://one-too-many.example", { crawl: live });
+  ok(over.listed === false && over.queued === false && over.waitlistFull === true && /waiting line/.test(over.error) && /register again later/i.test(over.error), "bound: past it, the reply says the waiting line is full too");
+  ok(!/github/i.test(JSON.stringify(over)) && submissionSlotStatus().waiting === SUBMISSION_WAITLIST_MAX, "bound: nothing was recorded and GitHub is not mentioned");
+  // A quick tunnel is not queued, and is not told to open an issue either.
+  const tun = await registerOrigin("https://abc-def.trycloudflare.com", { crawl: live });
+  ok(tun.listed === false && !tun.queued && !/github/i.test(JSON.stringify(tun)), "tunnel: not queued, and no mention of GitHub");
+}
+// No reply path in the registration flow names GitHub.
+{
+  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const at = src.indexOf("async function registerOriginNow(");
+  const body = src.slice(at, src.indexOf("\n}\n", at));
+  ok(at > 0 && !/github/i.test(body), "registerOriginNow names no GitHub in any reply");
 }
 
 __testSetSubmittedCap(); // restore default for any tests that run after this file

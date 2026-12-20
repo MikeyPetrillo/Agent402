@@ -9971,6 +9971,9 @@ app.post("/api/index/register", async (req, res) => {
   // about one known origin must not use up the hour for new sellers. (The
   // per-IP count stands - that is the caller's own limit.)
   if (!replaces && result?.reverify && !result.reverify.documentsReread && !result.reverify.routesRechecked) regLimiter.giveBackGlobal(slot);
+  // A full list: the origin waits in line (or the line is full too). Nothing
+  // was fetched, so the global slot goes back for new sellers.
+  else if (result?.queued || result?.waitlistFull) regLimiter.giveBackGlobal(slot);
   const notice = result?.listed ? sellerAdRegisteredLine(BASE_URL) : null;
   res.json(notice ? { ...result, notice } : result);
 });

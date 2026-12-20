@@ -43,9 +43,13 @@
         detail = "";
       }
       out.style.color = j.listed ? "var(--ok)" : "var(--warn)";
+      // A full list: the origin waits in line and is listed automatically
+      // when a slot frees up, so this reads as a waiting notice.
       out.textContent = j.listed
         ? ("Listed - " + name + (detail ? " (" + detail + ")" : "") + ". " + note)
-        : ("Not listed: " + (j.error || "unknown error"));
+        : j.queued
+          ? ("Waiting in line" + (typeof j.place === "number" ? " (place " + j.place + (typeof j.waiting === "number" ? " of " + j.waiting : "") + ")" : "") + ": " + (j.note || "this origin will be read and listed automatically when a slot frees up; there is nothing more to do."))
+          : ("Not listed: " + (j.error || "unknown error"));
       // A line the server adds for a listed seller, when it has one.
       if (j.listed && typeof j.notice === "string") {
         var line = document.createElement("div");

@@ -735,7 +735,7 @@ async function registerMppOriginNow(origin, { verify, path, method } = {}) {
   const existing = cache.get(origin);
   if (existing?.verified) return { listed: true, origin, seller: await mppSellerSummaryScreened(existing) };
   if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap && !releaseOneMppSeed()) {
-    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(MPP_RELEASE_AFTER_MS / 86400000)} days after a listed origin's last successful probe; open a GitHub issue to get seeded sooner` };
+    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(MPP_RELEASE_AFTER_MS / 86400000)} days after a listed origin's last successful probe; register again after a slot frees up` };
   }
   const hint = validateProbeHint({ path, method });
   if (hint.error) return { listed: false, origin, error: hint.error };

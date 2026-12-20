@@ -1449,6 +1449,122 @@ function persistSubmittedSeeds() {
   } catch { /* best-effort — no volume in local/dev */ }
 }
 
+// --- the waiting line for a full submission list ----------------------------
+// A new origin that registers while the list is full waits in line instead of
+// being turned away: each crawl cycle, after the release pass, the oldest
+// waiting origins are read and listed, as many as there are free slots. The
+// line is shared between containers the way the submitted list is (one
+// document, merged per key): origin -> the time it joined, FIFO by that time.
+// Bounded in size and in age, so a line nobody drains cannot grow forever.
+export const SUBMISSION_WAITLIST_FILE = `${dirname(SUBMITTED_SEEDS_FILE)}/submission-waitlist.json`;
+export const SUBMISSION_WAITLIST_MAX = 2000;
+export const SUBMISSION_WAITLIST_MAX_AGE_MS = 60 * 86_400_000;
+// Origins read and listed at once per admission pass.
+const WAITLIST_ADMIT_CONCURRENCY = 2;
+const submissionWaitlist = new Map(); // origin -> joined at (ms)
+let waitlistLoadStarted = false;
+const WAITLIST_ADAPTER = {
+  entries: (b) => (b && typeof b === "object" && !Array.isArray(b) ? Object.entries(b) : [])
+    .map(([k, v]) => [k, Number(v)])
+    .filter(([k, v]) => typeof k === "string" && k && Number.isFinite(v) && v > 0),
+  body: (es) => Object.fromEntries(es),
+  local: () => [...submissionWaitlist],
+  // Another container's entry is held whatever the bound: a refused one would
+  // be written out of the row on the next merge (see SUBMITTED_ADAPTER).
+  set: (k, v) => { if (!isRemovedOrigin(k)) submissionWaitlist.set(k, v); },
+  del: (k) => { submissionWaitlist.delete(k); },
+};
+function applyStoredWaitlist(b) {
+  for (const [k, v] of WAITLIST_ADAPTER.entries(b)) WAITLIST_ADAPTER.set(k, v);
+}
+/** Read the stored line once (the crawler's boot, or the first door or pass that needs it). */
+export function loadSubmissionWaitlist() {
+  if (waitlistLoadStarted) return Promise.resolve();
+  waitlistLoadStarted = true;
+  const d = docFor(SUBMISSION_WAITLIST_FILE);
+  if (d.backend === "pg") return loadMerging(SUBMISSION_WAITLIST_FILE, { apply: applyStoredWaitlist, persist: persistSubmissionWaitlist, keyOf: ([k]) => k, adapter: WAITLIST_ADAPTER });
+  try { applyStoredWaitlist(d.loadSync(null)); } catch { /* absent file / no volume - in-memory only */ }
+  return Promise.resolve();
+}
+function persistSubmissionWaitlist() {
+  try {
+    sideMergeSave(SUBMISSION_WAITLIST_FILE, WAITLIST_ADAPTER);
+  } catch { /* best-effort - no volume in local/dev */ }
+}
+function dropFromWaitlist(origin) {
+  if (!submissionWaitlist.delete(origin)) return false;
+  noteDeleted(SUBMISSION_WAITLIST_FILE, origin);
+  return true;
+}
+/** Drop entries past the age bound, removed by the operator, or already on
+ *  the submitted list. Returns how many were dropped (persisted when any). */
+function pruneSubmissionWaitlist(now = Date.now()) {
+  let dropped = 0;
+  for (const [o, at] of [...submissionWaitlist]) {
+    if (now - at > SUBMISSION_WAITLIST_MAX_AGE_MS || isRemovedOrigin(o) || submittedSeeds.has(o)) { if (dropFromWaitlist(o)) dropped++; }
+  }
+  if (dropped) persistSubmissionWaitlist();
+  return dropped;
+}
+/** The line oldest first (ties in the order they joined here). */
+function waitlistInOrder() {
+  return [...submissionWaitlist].sort((a, b) => a[1] - b[1]);
+}
+function waitlistPlace(origin) {
+  const at = submissionWaitlist.get(origin);
+  if (at === undefined) return null;
+  let place = 1;
+  for (const [o, t] of waitlistInOrder()) { if (o === origin) break; if (t <= at) place++; }
+  return place;
+}
+const days = (ms) => Math.round(ms / 86_400_000);
+function waitlistReply(origin, joined) {
+  const place = waitlistPlace(origin);
+  const of = submissionWaitlist.size;
+  const msg = `the submission list is full, so this origin is waiting in line (place ${place} of ${of}). ` +
+    "It will be read and listed automatically when a slot frees up; there is nothing more to do. Registering again only reports its place. " +
+    `A slot frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and a place in line is kept for ${days(SUBMISSION_WAITLIST_MAX_AGE_MS)} days.`;
+  return { listed: false, queued: true, origin, place, waiting: of, joinedAt: new Date(submissionWaitlist.get(origin)).toISOString(), ...(joined ? { joined: true } : {}), note: msg, error: `waiting in line: ${msg}` };
+}
+/** The full-list door: join the line (or report the place held), or say the
+ *  line is full too. Nothing is read from the origin here. */
+function joinSubmissionWaitlist(origin) {
+  loadSubmissionWaitlist();
+  if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
+  if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) pruneSubmissionWaitlist();
+  if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) {
+    return { listed: false, queued: false, waitlistFull: true, origin, error: `the submission list is full and so is its waiting line (${SUBMISSION_WAITLIST_MAX} origins); nothing was recorded for this origin. Register again later: a slot frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and the line moves as slots free up.` };
+  }
+  submissionWaitlist.set(origin, Date.now());
+  persistSubmissionWaitlist();
+  return waitlistReply(origin, true);
+}
+/**
+ * The admission pass (each crawl cycle, after the release): the oldest waiting
+ * origins, up to the free slots, leave the line and are registered in the
+ * background, a few at a time. One that fails its read is not listed (it can
+ * register again). `done` settles when every admitted registration has.
+ */
+export function admitWaitingOrigins({ crawl } = {}) {
+  loadSubmissionWaitlist();
+  const pruned = pruneSubmissionWaitlist();
+  const free = Math.max(0, submittedSeedsCap - submittedSeeds.size);
+  const picked = free ? waitlistInOrder().slice(0, free).map(([o]) => o) : [];
+  for (const o of picked) dropFromWaitlist(o);
+  if (picked.length) persistSubmissionWaitlist();
+  const results = [];
+  let i = 0;
+  const worker = async () => {
+    for (let o = picked[i++]; o; o = picked[i++]) {
+      try { results.push({ origin: o, ...(await registerOrigin(o, { crawl, waitlistAdmit: true })) }); } catch (e) { results.push({ origin: o, listed: false, error: String(e?.message || e) }); }
+    }
+  };
+  const done = picked.length
+    ? Promise.all(Array.from({ length: Math.min(WAITLIST_ADMIT_CONCURRENCY, picked.length) }, worker)).then(() => results)
+    : Promise.resolve(results);
+  return { admitted: picked.length, waiting: submissionWaitlist.size, free, pruned, done };
+}
+
 // ---------------------------------------------------------------------------
 // SUCCESSION: an origin that has been replaced by another.
 //
@@ -2321,6 +2437,11 @@ function purgeOrigin(key) {
   const held = { cache: false, submitted: false, discovered: false, successions: 0 };
   const match = removalMatcher(key);
   for (const o of [...submittedSeeds]) if (match(o)) { submittedSeeds.delete(o); held.submitted = true; }
+  // A removed origin leaves the waiting line too (not counted in `held`: a
+  // place in line was never a listing).
+  let leftLine = false;
+  for (const o of [...submissionWaitlist.keys()]) if (match(o)) leftLine = dropFromWaitlist(o) || leftLine;
+  if (leftLine) persistSubmissionWaitlist();
   for (const o of [...discoveredSeeds]) if (match(o)) { discoveredSeeds.delete(o); held.discovered = true; }
   for (const o of [...cache.keys()]) if (match(o)) { cache.delete(o); held.cache = true; }
   for (const o of [...bazaarToolsByOrigin.keys()]) if (match(o)) bazaarToolsByOrigin.delete(o);
@@ -2566,7 +2687,7 @@ export function supersededOrigins(cacheMap = cache) {
 }
 
 /** Test hook: clear submitted-seed state between test cases. */
-export function __testResetSubmitted() { submittedSeeds.clear(); successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
+export function __testResetSubmitted() { submittedSeeds.clear(); submissionWaitlist.clear(); successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
 
 /** Test hook: put entries in the crawl cache so cache-dependent paths can be driven. */
 export function __testSeedCache(entries = []) { for (const [o, e] of entries) cache.set(o, e); }
@@ -2808,7 +2929,7 @@ const registerDeadlineMs = () => { const n = Number(process.env.INDEX_REGISTER_D
 const registrationsInFlight = new Map(); // origin + replaces -> the running verification
 const REGISTER_PENDING = Symbol("register-pending");
 const REGISTER_PENDING_NOTE = "verification of this origin is still running (its discovery lists resources that are slow to answer); the listing completes in the background when it finishes. Check GET /api/index?seller=<origin> in a minute or two; if the origin is not listed then, its x402 surface could not be verified, and registering again retries.";
-export async function registerOrigin(origin, { crawl, replaces = null, deadlineMs = registerDeadlineMs(), registrant = null } = {}) {
+export async function registerOrigin(origin, { crawl, replaces = null, deadlineMs = registerDeadlineMs(), registrant = null, waitlistAdmit = false } = {}) {
   if (isRemovedOrigin(origin) || (replaces && isRemovedOrigin(replaces))) return { listed: false, origin, removed: true, error: REMOVED_ORIGIN_ERROR };
   if (!removalsKnown()) return { listed: false, origin, notLoaded: true, error: REMOVALS_NOT_LOADED_ERROR };
   const key = `${origin} ${replaces || ""}`;
@@ -2817,7 +2938,7 @@ export async function registerOrigin(origin, { crawl, replaces = null, deadlineM
     const t0 = Date.now();
     // Its reads are counted for the registrant (src/seller-load.js), so one
     // caller's registrations never spend another's allowance on a host.
-    run = runAsRegistrant(registrant, () => unscheduledReads.run(true, () => registerOriginNow(origin, { crawl, replaces, deadlineAt: t0 + deadlineMs })));
+    run = runAsRegistrant(registrant, () => unscheduledReads.run(true, () => registerOriginNow(origin, { crawl, replaces, deadlineAt: t0 + deadlineMs, waitlistAdmit })));
     registrationsInFlight.set(key, run);
     run.then((r) => {
       const ms = Date.now() - t0;
@@ -2840,7 +2961,7 @@ function registrationHeld(origin, secs, heldBy = "registration-hour") {
   return { listed: false, origin, held: true, retryAfterSeconds: secs, error: `${why}; nothing was listed or changed, register again in ${secs} s` };
 }
 
-async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 0 } = {}) {
+async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 0, waitlistAdmit = false } = {}) {
   // Evaluated lazily: the claimant has to be in the cache before its payTo can
   // be compared, so this is re-read at each record site rather than up front.
   const checkSuccession = async () => {
@@ -2986,8 +3107,13 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
       return { listed: false, origin, error: "tunnel submissions are full - quick-tunnel hostnames change every session, so their share of submission slots is capped; register a stable hostname, or retry after tunnel slots free up (a tunnel slot is released 3 days after its last successful probe)" };
     }
   }
-  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap) {
-    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(RELEASE_AFTER_MS / 86400000)} days after its origin's last successful probe (${Math.round(SETTLED_RELEASE_AFTER_MS / 86400000)} for a seller that has settled payments, ${Math.round(TUNNEL_RELEASE_AFTER_MS / 86400000)} for a quick tunnel); open a GitHub issue to get seeded sooner` };
+  // A full list: a new origin waits in line (joinSubmissionWaitlist) and is
+  // read when a slot frees up. One the admission pass took from the line was
+  // given a free slot when it left, so it is read whatever came in meanwhile.
+  // A quick tunnel is not queued: its hostname is gone long before its turn.
+  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap && !waitlistAdmit) {
+    if (isEphemeralTunnelOrigin(origin)) return { listed: false, origin, error: `submission list is full - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot frees up (a slot frees up ${Math.round(RELEASE_AFTER_MS / 86400000)} days after its origin's last successful probe)` };
+    return joinSubmissionWaitlist(origin);
   }
   // One registrant sends a host at most an hour's ceiling of registration
   // reads (src/seller-load.js), whichever of its origins it registers: past it
@@ -3011,6 +3137,8 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
     submittedSeeds.add(origin);
     discoveredSeeds.add(origin);
     persistSubmittedSeeds();
+    // Listed: its place in line (when it held one) is given up.
+    if (dropFromWaitlist(origin)) persistSubmissionWaitlist();
     if (!cache.has(origin) && crawl) cache.set(origin, { ...v, fetchedAt: Date.now() });
     succession = await checkSuccession();
     recordSellerRegistrationSeen(origin, { settled: originHasSettled(origin), inheritFirstSeenFrom: succession?.ok ? replaces : null });
@@ -11035,9 +11163,23 @@ async function runCrawl() {
       : (okCounts.seen ? okCounts.ok / okCounts.seen : null);
     let release;
     try { release = releaseDeadSubmissions(fraction); } catch (e) { release = { released: 0, reason: `error: ${String(e?.message || e).slice(0, 120)}` }; }
+    // The waiting line moves into the slots free now (released above, or
+    // never filled); the reads run in the background, after this cycle.
+    let admitted = 0;
+    try {
+      const adm = admitWaitingOrigins();
+      admitted = adm.admitted;
+      if (adm.admitted || adm.waiting || adm.pruned) {
+        console.log(`[x402-index] waiting line: admitted ${adm.admitted} into ${adm.free} free slot(s), ${adm.waiting} still waiting${adm.pruned ? `, ${adm.pruned} dropped (expired, removed or already listed)` : ""}`);
+      }
+      adm.done.then((rs) => {
+        const listed = rs.filter((r) => r.listed).length;
+        if (rs.length) console.log(`[x402-index] waiting line: ${listed} of ${rs.length} admitted origin(s) listed`);
+      }, () => {});
+    } catch (e) { console.log(`[x402-index] waiting line pass failed: ${String(e?.message || e).slice(0, 160)}`); }
     const skippedBy = {};
     for (const why of skipped.values()) skippedBy[why] = (skippedBy[why] || 0) + 1;
-    lastCycleSummary = { at: new Date().toISOString(), cycle: crawlCycle, due: due.length, crawled: crawled.length, skipped: skippedBy, okFraction: fraction === null ? null : Number(fraction.toFixed(3)), oursShare: Number(oursShare.toFixed(3)), ourSide, rowsAdded, ...release };
+    lastCycleSummary = { at: new Date().toISOString(), cycle: crawlCycle, due: due.length, crawled: crawled.length, skipped: skippedBy, okFraction: fraction === null ? null : Number(fraction.toFixed(3)), oursShare: Number(oursShare.toFixed(3)), ourSide, rowsAdded, admitted, ...release };
     // One line per cycle (every ~30 min): the only way to tell from the log
     // whether the release ran, freed slots, or why it did not.
     console.log(`[x402-index] cycle ${crawlCycle}: probed ${crawled.length}${skipped.size ? ` (${skipped.size} waiting: ${Object.entries(skippedBy).map(([k, n]) => `${n} ${k}`).join(", ")})` : ""}, ok ${fraction === null ? "n/a" : (fraction * 100).toFixed(1) + "%"}, release ${release.released ? `freed ${release.released}` : `none (${release.reason})`}${rowsAdded ? `, ${rowsAdded} registration row(s) added` : ""}`);
@@ -11223,7 +11365,7 @@ function registeredOrigins() { return new Set(getSellerRegistrations().map((r) =
 export function submissionSlotStatus() {
   let tunnels = 0;
   for (const o of submittedSeeds) if (isEphemeralTunnelOrigin(o)) tunnels++;
-  return { submitted: submittedSeeds.size, cap: submittedSeedsCap, tunnels, tunnelCap: tunnelSubmissionCap(submittedSeedsCap), lastReleaseAt, lastCycle: lastCycleSummary };
+  return { submitted: submittedSeeds.size, cap: submittedSeedsCap, tunnels, tunnelCap: tunnelSubmissionCap(submittedSeedsCap), waiting: submissionWaitlist.size, lastReleaseAt, lastCycle: lastCycleSummary };
 }
 
 // Release submission slots held by origins that have been gone for a month.
@@ -12932,6 +13074,8 @@ export function startCrawler(opts = {}) {
   // bring a removed origin back before the block is in place.
   loadRemovedOrigins();
   loadSubmittedSeeds();
+  // The waiting line for a full submission list (admitted each cycle).
+  loadSubmissionWaitlist();
   // Successions survive a restart or they stop hiding the duplicate they were
   // recorded to hide, and the seller is listed twice again on the next boot.
   loadSuccessions();
