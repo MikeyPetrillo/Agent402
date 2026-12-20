@@ -320,6 +320,17 @@ ok(e1?.statusCode === 422 && /onchain-sql-lean sends one query/.test(e1.message)
   data = async () => { await new Promise((r) => setTimeout(r, 900)); return J(200, DATA); };
   const slow = await run("onchain-sql-lean-v2", 7_000);
   ok(slow.charged === 0 && slow.e?.statusCode === 422 && /^The first input took (0\.9|1(\.\d)?) s/.test(slow.e.message), `a slow query with a quick type read behind it is not taken for a quick input (${slow.e?.statusCode}, charged ${slow.charged}: ${String(slow.e?.message).slice(0, 40)})`);
+  // Two queries an input: what cannot be sent in time is refused before any charge, whether or not the pace was known.
+  for (const known of [false, true]) {
+    fresh(); kit._resetSqlPacerForTest(250, 1);
+    if (known) await run("onchain-sql-lean", 9_000);
+    const two = await run("onchain-sql-lean-v2", 9_000), n2 = sent.length;
+    ok(two.charged === 0 && two.e?.statusCode === 422 && /^These 20 inputs do not fit the time/.test(two.e.message), `an input that takes two queries is planned for as two (${two.e?.statusCode}, charged ${two.charged}, ${n2} sent)`);
+  }
+  // Control: one query an input at that rate is served.
+  fresh(); kit._resetSqlPacerForTest(250, 1);
+  const one = await run("onchain-sql-lean", 9_000);
+  ok(one.charged === 1 && one.x?.complete === true, `control: the same batch at one query an input is served (${one.x ? "served" : one.e?.message})`);
   // Its slot comes 1.5 s on.
   fresh(); kit._resetSqlPacerForTest(1_500, 1); await kit.takeQuerySlot(1_000);
   const slot = await run("onchain-sql-lean", 6_000);

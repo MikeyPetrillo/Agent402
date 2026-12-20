@@ -442,6 +442,11 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     await tries(1, 9_000); // the pace is known from here, so the next holds the lane and tries again
     const thirdTry = await rejects(tries(20, 8_300));
     ok(triesN === 3 && retriedPaid === 0 && thirdTry?.statusCode === 503, `an input tried again is timed by its last try (${thirdTry?.statusCode}, ${thirdTry?.message?.slice(0, 40)})`);
+    // Nor are the queries of an earlier try counted as what each input takes.
+    let sendTries = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { const { currentRequestScope: sc } = await import("../src/request-timing.js"); sc().queryPaceMs = 5; sc().querySends = (sc().querySends || 0) + (++sendTries === 1 ? 500 : 1); if (sendTries === 1) throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); return {}; } }, big } });
+    const paidBefore = retriedPaid, sentTwice = await tries(20, 12_000).catch((e) => e);
+    ok(sentTwice.complete === true && retriedPaid === paidBefore + 1, `an input tried again is counted by its last try's queries (${sentTwice.complete ? "served" : sentTwice.message})`);
     // An input our limit refused beside one the clock cut off: ours, not the source's.
     let mixN = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { const n = ++mixN; if (n === 1) { await new Promise((d) => setTimeout(d, 30)); return {}; } if (n === 2) { await new Promise((d) => setTimeout(d, 60)); throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); } await new Promise((d) => setTimeout(d, 700)); throw new Error("cut off"); } }, big } });

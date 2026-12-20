@@ -339,7 +339,7 @@ function leaveLane() {
 /** The time `items` inputs need at one query each, `gapMs` apart, under a ceiling. */
 export const paceNeedMs = (items, gapMs, ceilingMs) => Math.min(2 * items * gapMs, Math.max(paceLeastMs(items, gapMs), 0.85 * ceilingMs));
 /** The least they can take: what a batch with no other waiting is held to. */
-export const paceLeastMs = (items, gapMs) => 1.1 * items * gapMs;
+export const paceLeastMs = (queries, gapMs) => 1.1 * queries * gapMs;
 /** The hint of a 422 that names the inputs a tool refused while the batch ran. */
 export const BATCH_INPUT_REFUSED_HINT = "batch-input-refused";
 
@@ -388,7 +388,8 @@ export function makeBatchHandler(deps = {}) {
     let refusing = false, hitOurs = false, answered = 0, laned = false;
     const beganAt = Date.now();
     const ourWaits = () => currentRequestScope()?.queryWaitMs || 0; // src/tools/cdp-kit.js
-    let triedAt = beganAt, waitedBefore = 0; // the latest try of an input, and our waits before it
+    const ourSends = () => currentRequestScope()?.querySends || 0;
+    let triedAt = beganAt, waitedBefore = 0, sentBefore = 0; // the latest try of an input, our waits and queries before it
     const runOne = async (one, index, tries = 0) => {
       if (refusing) return { ok: false, notStarted: true, index };
       if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
@@ -397,7 +398,7 @@ export function makeBatchHandler(deps = {}) {
       // What this input adds to the batch budget if the batch ends unpaid.
       const metered = () => noteRunUpstreamUsd(unitMicro / 1e6);
       try {
-        triedAt = Date.now(); waitedBefore = ourWaits();
+        triedAt = Date.now(); waitedBefore = ourWaits(); sentBefore = ourSends();
         const value = await runAsStep(() => def.handler(structuredClone(one), itemRequestOf(req)));
         metered();
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
@@ -437,16 +438,16 @@ export function makeBatchHandler(deps = {}) {
     const holdFor = (items) => { holdUntil = Date.now() + Math.max(stallMs, 2 * items * (paceOf.get(def.slug) || 0)); };
     // Something of this batch ended: it keeps the lane for another stretch.
     const moved = () => { clearTimeout(stall); if (laned) { stall = setTimeout(leave, Math.max(0, Math.min(stallMs, holdUntil - Date.now()))); stall.unref?.(); } };
+    const tooManyForPace = () => bad(`These ${inputs.length} inputs do not fit the time this call has, at the rate this tool's queries are sent.${notChargedHere()} ${settledBeforeRun(req) ? "Or send fewer inputs per batch, with a new payment." : "Send fewer inputs per batch."}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
     // Waits for the lane while the rest would still fit after it; else busy, uncharged.
     const enterLane = async (items) => {
       const gap = paceOf.get(def.slug);
       if (!gap || laned) return;
-      const left = endsAt - Date.now(), fewer = settledBeforeRun(req) ? "Or send fewer inputs per batch, with a new payment." : "Send fewer inputs per batch.";
-      const orFewer = settledBeforeRun(req) ? fewer : "Or send fewer inputs per batch.";
+      const left = endsAt - Date.now(), orFewer = `Or send fewer inputs per batch${settledBeforeRun(req) ? ", with a new payment" : ""}.`;
       // One input at most has run for a batch still to be charged first.
       const refuse = () => { if (!answered || settleFirstWaiting(req)) oursRefused(req); if (!answered) markResendRanNothing(req); };
       // No wait helps this one: it is too large for the time it has.
-      if (left < paceLeastMs(items, gap)) { refuse(); throw bad(`These ${inputs.length} inputs do not fit the time this call has, at the rate this tool's queries are sent.${notChargedHere()} ${fewer}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" }); }
+      if (left < paceLeastMs(items, gap)) { refuse(); throw tooManyForPace(); }
       const room = left - paceNeedMs(items, gap, deps.ceilingMs || BATCH_CEILING_MS);
       laned = await takeLane(Math.max(0, room));
       holdFor(items);
@@ -476,6 +477,9 @@ export function makeBatchHandler(deps = {}) {
         throw bad(`${why}; a batch is answered whole or not at all.${notChargedHere()} Send fewer inputs per batch.`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       }
       const gap = currentRequestScope()?.queryPaceMs;
+      // The rest at what the first one took: an input can send more than one query.
+      const restQueries = (prepared.length - 1) * Math.max(1, ourSends() - sentBefore);
+      if (first.ok && gap > 0 && endsAt - Date.now() < paceLeastMs(restQueries, gap)) { oursRefused(req); throw tooManyForPace(); }
       if (gap > 0) { paceOf.set(def.slug, gap); if (first.ok) await enterLane(prepared.length - 1); }
       if (first.ok) {
         const left = endsAt - Date.now();
@@ -483,7 +487,7 @@ export function makeBatchHandler(deps = {}) {
         // here, a batch already paid for could find the pace taken.
         clearTimeout(stall);
         await settleBeforeUpstream(req);
-        holdFor(prepared.length - 1);
+        holdFor(restQueries);
         moved();
         // The time settling took is the caller's, not the inputs': their wait still binds.
         runMs = await msLeft(left);
