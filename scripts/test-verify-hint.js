@@ -473,7 +473,7 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["invalid_permit2_spender", "invalid_permit2_spender", "rebuild-payment", /spender/],
     ["permit2_invalid_signature", "permit2_invalid_signature", "fresh-authorization", /Permit2 signature does not verify/],
     ["permit2_invalid_spender", "permit2_invalid_spender", "rebuild-payment", /spender/],
-    ["permit2_allowance_required", "permit2_allowance_required", "fresh-authorization", /Approve it, then sign/],
+    ["permit2_allowance_required", "permit2_allowance_required", "fresh-authorization", /Approve the Permit2 contract for at least this amount, then sign/],
     ["permit2_simulation_failed", "transfer-reverted", "fresh-authorization", /not approved the Permit2 contract/],
     ["duplicate_settlement", "duplicate_settlement", "fresh-authorization", /already submitted for settlement/],
     ["permit2_amount_mismatch", "permit2_amount_mismatch", "match-quoted-amount", /exactly that amount/],

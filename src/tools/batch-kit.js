@@ -490,7 +490,13 @@ export function makeBatchHandler(deps = {}) {
       const enough = prepared.length > 2 * BATCH_CONCURRENCY ? 3 : 1;
       // What an input still to run is taken to need: the slowest seen until
       // three have answered, so one quick answer does not stand for the rest.
-      const typical = () => (took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length);
+      // One slow input does not stand for them; two of the latest, or two
+      // still out, do.
+      const second = (times) => [...times].sort((a, b) => b - a)[1] ?? 0;
+      const typical = () => {
+        const now = Date.now(), seen = took.length < 3 ? maxOf(took) : took.reduce((a, b) => a + b, 0) / took.length;
+        return Math.max(seen, second(took.slice(-3)), second([...outSince.values()].map((from) => now - from)));
+      };
       // Before an early charge: never less than an input still out has already taken.
       const cautious = () => { const now = Date.now(); return Math.max(typical(), maxOf([0, ...[...outSince.values()].map((from) => now - from)])); };
       // What the inputs still out need to end: a charge waits for them, and no other input starts meanwhile.
@@ -513,12 +519,12 @@ export function makeBatchHandler(deps = {}) {
         running.add(p);
         return p;
       };
-      // How long the batch takes from here, each input at its typical time: the
-      // ones not started go, one by one, to whichever is free first.
+      // How long the batch takes from here: the inputs not started go, one by
+      // one, to whichever is free first.
       const endsInMs = () => {
         const now = Date.now(), each = typical(), busy = [...outSince.values()].map((from) => Math.max(0, each - (now - from)));
         while (busy.length < BATCH_CONCURRENCY) busy.push(0);
-        for (let i = next; i < prepared.length; i++) { busy.sort((a, b) => a - b); busy[0] += each; }
+        for (let i = next, total = Math.min(prepared.length, batchMaxItems()); i < total; i++) { busy.sort((a, b) => a - b); busy[0] += each; }
         return maxOf(busy);
       };
       // Charged only once the inputs not yet started would end in the time left.

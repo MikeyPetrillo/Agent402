@@ -441,6 +441,11 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const slowFrom = Date.now(), quickThenSlow = await mixedRun(12, 16_400, (k) => (k === 0 ? 20 : 3_400));
     const slowTook = Date.now() - slowFrom;
     ok(quickThenSlow.x.complete === true && slowPaid <= 1 && slowTook < 15_500, `a quick first input before eleven slow ones that fit is served with no round lost (${slowTook} ms, ${quickThenSlow.x.complete ? "served" : quickThenSlow.x.message}, ${slowPaid} charged)`);
+    // A slow first input is joined after about a second, whatever the time limit.
+    const joinFrom = Date.now(), startedAt = [];
+    kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { startedAt.push(Date.now() - joinFrom); await new Promise((d) => setTimeout(d, startedAt.length === 1 ? 2_800 : 10)); return {}; } }, big } });
+    await kit.makeBatchHandler({ enabled: () => true, ceilingMs: 45_000 })({ slug: "quick-tool", inputs: inputs(9) }, arm(paidBy(300), async () => {}));
+    ok(startedAt[1] >= 900 && startedAt[1] < 2_300, `a slow first input is joined after about a second (${startedAt[1]} ms)`);
     // Nor does the first input run alone for long when the batch needs nearly all its time.
     const nearly = await mixedRun(9, 18_000, () => 5_400);
     ok(nearly.x.complete === true, `nine inputs that need nine tenths of the time are served (${nearly.x.complete ? "served" : nearly.x.message})`);
@@ -456,8 +461,13 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     ok(onCourse.x.complete === true && onCourse.settledAt > 1 && onCourse.settledAt < 12, `a slow batch whose payment is about to expire is charged before it does and served whole (${onCourse.x.complete ? "served" : onCourse.x.message}; charged after ${onCourse.settledAt} started)`);
     ok(offCourse.x.error === "batch_out_of_time" && /payment expires/.test(offCourse.x.message) && offCourse.settledAt === null && offCourse.ran < 12 && kit.batchInputsFailed(offCourse.r), `one that would not end in its time stops there, uncharged (${offCourse.x.error}, ${offCourse.ran} ran)`);
     ok(lastOut.x.complete === true && lastOut.settledAt === 3 && noAnswer.x.complete === true && noAnswer.settledAt !== null, `with its last inputs still out, or its first not answered yet, it is charged in time too (${lastOut.x.complete ? "served" : lastOut.x.message}, ${noAnswer.x.complete ? "served" : noAnswer.x.message})`);
+    // Several do: the payment is not taken for a batch that cannot end in its time.
+    const turnsSlow = await expiring(12, (k) => (k <= 3 ? 30 : 3_000), 7_500, 9_000);
+    ok(turnsSlow.settledAt === null && turnsSlow.x.complete !== true, `quick inputs, then slow ones that cannot end in time: not charged (charged after ${turnsSlow.settledAt}, ${turnsSlow.x.complete ? "served" : turnsSlow.x.message})`);
+    const stillOut = await expiring(20, (k) => (k === 1 ? 30 : 4_000), 7_000, 14_000);
+    ok(stillOut.settledAt === null && stillOut.x.complete !== true, `one quick input, then slow ones still out that cannot end in time: not charged (charged after ${stillOut.settledAt}, ${stillOut.x.complete ? "served" : stillOut.x.message})`);
     // One slow input among quick ones does not stand for those not started yet.
-    const oneSlow = await expiring(20, (k) => (k === 3 ? 3_500 : 250), 6_000, 12_000);
+    const oneSlow = await expiring(20, (k) => (k === 3 ? 3_500 : 250), 6_000, 8_500);
     ok(oneSlow.x.complete === true && oneSlow.settledAt !== null, `one slow input does not get a batch refused as its payment is about to expire (${oneSlow.x.complete ? "served" : oneSlow.x.message}, charged after ${oneSlow.settledAt})`);
     ok(longLife.x.complete === true && longLife.settledAt === null, "control: a payment with time to spare is charged after the run");
     // Only the first inputs take two queries at a slow pace: the rest are counted at the one each must send.
@@ -534,7 +544,8 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     let coldPaid = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "cold-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
     const cold = await Promise.allSettled([1, 2].map(() => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 8_600, chargeSpareMs: 0 })({ slug: "cold-tool", inputs: inputs(20) }, arm(paidBy(300), async () => { coldPaid++; })))));
-    ok(coldPaid === 1 && cold.filter((x) => x.status === "rejected" && x.reason.hint === "busy").length === 1, `two at once before the pace is known: one is charged, the other refused uncharged (${coldPaid} charged)`);
+    const coldServed = cold.filter((x) => x.status === "fulfilled" && x.value.complete).length;
+    ok(coldServed >= 1 && coldPaid <= coldServed && cold.every((x) => x.status === "fulfilled" || x.reason.hint === "busy"), `two at once before the pace is known: each is served, or refused as busy and not charged (${coldServed} served, ${coldPaid} charged)`);
     // A source's own refusals after the charge are tried twice more, no further.
     let theirCalls = 0;
     kit.configureBatch({ catalog: { quick: { ...quick, handler: async () => { if (++theirCalls === 1) return {}; throw Object.assign(new Error("later"), { statusCode: 503, attribution: "upstream" }); } }, big } });

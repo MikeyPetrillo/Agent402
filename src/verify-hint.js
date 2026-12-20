@@ -241,7 +241,7 @@ const VERDICT_CODES = new Map(Object.entries({
   invalid_permit2_signature: PERMIT2_SIGNATURE,
   permit2_invalid_signature: PERMIT2_SIGNATURE,
   invalid_permit2_recipient_mismatch: PERMIT2_PAYEE,
-  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. ${CHECK_FIRST} Approve it, then sign a NEW payment against a fresh 402 from this route.` },
+  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. ${CHECK_FIRST} Approve the Permit2 contract for at least this amount, then sign a NEW payment against a fresh 402 from this route.` },
   invalid_permit2_spender: PERMIT2_SPENDER,
   permit2_invalid_spender: PERMIT2_SPENDER,
   permit2_amount_mismatch: { retry: "match-quoted-amount", hint: `The Permit2 permitted amount is not the amount of the accepts entry. Permit exactly that amount; on an upto entry it is the most the call can cost. ${SIGN_AGAIN}` },
