@@ -119,6 +119,8 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
   const install = mcpInstallHints(baseUrl);
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
+  // Codex and OpenCode get the free address, which never spends a balance.
+  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}) with your credits key set as ${CREDITS_KEY_ENV}.` : null;
   return [
     {
       // The free path names no payment word until its last line (pay), the
@@ -140,13 +142,13 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
-    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
+    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url, open: true },
     { id: "cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
     // Codex and OpenCode take the hosted address with no sign-in step, so
     // their cards keep it whatever the credits connector says.
-    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted },
-    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402) },
+    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted, note: freeHere },
+    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402), note: freeHere },
   ];
 }
 
@@ -262,10 +264,11 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
           </div>
         </div>
         <p class="st-contact" style="margin:0;"><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" data-st-contact>Contact</a></p>
-      </div>` : `<details id="${esc(a.id)}" ${CARD}>
+      </div>` : `<details id="${esc(a.id)}" ${CARD}${a.open ? " open" : ""}>
         <summary><h3 ${H3}>${esc(a.name)}</h3></summary>
         <p ${P}>${stepHtml(a)}</p>
-        ${block(a.copy, `${a.name} setup`, blockStyle)}
+        ${block(a.copy, `${a.name} setup`, blockStyle)}${a.note ? `
+        <p style="color:var(--muted);font-size:var(--fs-sm);line-height:1.6;margin:var(--sp-3) 0 0;">${esc(a.note)}</p>` : ""}
       </details>`;
   // The phone steps on video, under the phone card: no autoplay and
   // preload="none", so nothing but the poster loads before a tap. The
@@ -355,7 +358,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-6);text-wrap:wrap;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
     <nav class="st-choose" aria-labelledby="st-choose-h">
       <h2 id="st-choose-h" ${H2}>Which app do you use?</h2>
-      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.id === START_PHONE_ID ? "Claude on the web or your phone" : a.name)}</a></li>`).join("")}</ul>
+      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.id === START_PHONE_ID ? "Claude on your phone or the web" : a.name)}</a></li>`).join("")}</ul>
     </nav>
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>

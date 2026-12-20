@@ -8,19 +8,24 @@
   var connector = app && app.getAttribute("data-connector");
   var install = app && app.getAttribute("data-install");
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  var claude = !!connector && /^https:\/\/claude\.ai\//.test(install || "");
+  // The way to connect with no key, shown with the key and again on a later visit.
+  function claudeSteps() {
+    if (!claude) return "";
+    return '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
+      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect and sign in with the email you just paid with.</li><li>Choose this balance and a daily cap, then Allow.</li></ol>' +
+      '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start" target="_blank" rel="noopener">Another app</a></div>' +
+      '<p class="note">No key is needed for this. Another app takes the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>.</p>';
+  }
   function render(s) {
     if (s.status === "minted") {
-      var claude = install && /^https:\/\/claude\.ai\//.test(install);
       app.innerHTML = '<div class="status status-left">' +
         '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + '</div>' +
-        (claude ? '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
-        '<ol class="th-steps"><li>Tap Add to Claude, then Continue, then Confirm and add.</li><li>Tap Connect and sign in with the email you just paid with.</li><li>Choose this balance and a daily cap, then Allow.</li></ol>' +
-        '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start">Another app</a></div>' +
-        '<p class="note">No key is needed for this. Another app takes the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>.</p>' : '') +
+        claudeSteps() +
         '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">' + (claude ? 'For your own code: your key, shown once' : 'Your key. Shown once.') + '</h2>' +
         '<p>Copy it now and keep it secret; we also emailed it to you. Use it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
         '<pre id="key-box" class="key-box">' + esc(s.key) + '</pre>' +
-        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools">Browse tools</a><a class="btn btn-secondary" href="/credits">Buy more</a></div>' +
+        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools" target="_blank" rel="noopener">Browse tools</a><a class="btn btn-secondary" href="/credits" target="_blank" rel="noopener">Buy more</a></div>' +
         '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
         '</div></div>';
       var b = document.getElementById("copy-key");
@@ -31,7 +36,7 @@
       return;
     }
     if (s.status === "claimed") {
-      app.innerHTML = '<div class="status"><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div>';
+      app.innerHTML = '<div class="status status-left">' + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
       return;
     }
     if (s.status === "tax_id_required") { app.innerHTML = '<div class="status"><h2>Purchase not issued</h2><p>This purchase was made while credits billed to the EU or the UK needed a VAT number, a rule that no longer applies. ' + (s.refunded ? 'It was refunded in full to the payment method that paid and no key was issued.' : 'No key was issued and it will be refunded to the payment method that paid.') + ' You can buy again now, with or without a VAT number.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }

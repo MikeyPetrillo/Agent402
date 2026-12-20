@@ -8,7 +8,8 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
-import { connectorInstallLink } from "./start-page.js";
+import { connectorInstallLink, START_FREE_PLAN_NOTE, START_TEAM_NOTE } from "./start-page.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
 // The how-it-works example is one real catalog route: its method, path, body
 // and the balance after one call are read from the catalog entry, so the
@@ -25,6 +26,9 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
   return { method, path, price, input, after };
 }
 
+/** What a Claude plan allows, and whose name it is. */
+export const CLAUDE_PLAN_NOTE = `${START_FREE_PLAN_NOTE} ${START_TEAM_NOTE} ${CLAUDE_NAME_NOTICE}`;
+
 /** The connector box, beside the packs: an app such as Claude signs in by email
  *  and pays from the balance, with no key to copy. Only while the connector is on. */
 const connectorBox = (baseUrl) => {
@@ -33,8 +37,9 @@ const connectorBox = (baseUrl) => {
   <section class="cr-claude" id="claude" aria-labelledby="claude-h">
     <div>
       <h2 id="claude-h">Using Claude?</h2>
-      <p>Add Agent402, tap Connect and sign in with your email. You can buy credits right there, and you never handle a key.</p>
+      <p>Add Agent402, tap Connect and sign in with your email. You can buy credits right there, with no key to copy.</p>
       <p class="cr-small">Another app? Give it <span class="cr-addr">${esc(url)}</span> or <a href="/start">see the steps for your app</a>.</p>
+      <p class="cr-small">${esc(CLAUDE_PLAN_NOTE)}</p>
     </div>
     <a class="btn btn-primary" href="${esc(connectorInstallLink(url))}" rel="noopener">Add to Claude</a>
   </section>`;
@@ -76,7 +81,7 @@ export const CREDITS_CSS = `
   .cr-usd{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .cr-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
   .cr-cov{margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}
-  .cr-buy .btn{white-space:nowrap}
+  .cr-buy .btn{white-space:nowrap;min-height:44px}
   .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
   .cr-pack .err:empty{display:none}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
@@ -146,16 +151,16 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <h1 class="ml-h1-display">${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     ${salesEnabled ? `<p class="cr-answer" id="credits-answer">Pay-per-call tools for AI agents, paid by credit card with no crypto needed.</p>
     ` : ""}<p class="lede">${salesEnabled
-      ? `Buy credits once by ${creditsPayPhrase()}. Each call is paid from your balance at list price, only when it succeeds.`
+      ? `Buy credits once by ${creditsPayPhrase()}, ${creditsUsePhrase()}: each call is paid from your balance at list price, only when it succeeds.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
     <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>${salesEnabled ? "" : `
     <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>`}
   </section>${salesEnabled && connector ? connectorBox(baseUrl) : ""}
   <section>
-    ${salesEnabled ? cards : `<div class="products">${closed}</div>`}
+    ${salesEnabled ? `<noscript><p>Buying a pack needs JavaScript.</p></noscript>${cards}` : `<div class="products">${closed}</div>`}
     ${salesEnabled && creditsPersonalUsOn() ? `<p class="note cr-who" id="credits-personal">${personalUseNote()}</p>` : ""}
     ${salesEnabled ? `<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="${ACCOUNT_PATH}">${esc(baseUrl)}${ACCOUNT_PATH}</a>.</p>` : ""}
-  </section>${picker}
+  </section>
   ${salesEnabled ? `<section class="cr-know" aria-labelledby="know-h">
     <h2 id="know-h">Good to know</h2>
     <ul>
@@ -166,7 +171,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
       <li id="credits-promo">${PROMO_CODE_NOTE}</li>` : ""}
       <li>Credits are sold ${creditsUsePhrase()}. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.</li>
     </ul>
-  </section>` : ""}
+  </section>` : ""}${picker}
   <section id="developers">
     ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
     <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code, with no wallet and no signature per call · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
@@ -234,13 +239,15 @@ export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConne
   ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
   <header class="page-head"><h1>Your credits</h1></header>
   <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
+  <noscript><p>This page needs JavaScript to show your key. The key is also emailed to you, and your balance is on your <a href="${ACCOUNT_PATH}">balance page</a>.</p></noscript>
+  ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
   ${startTemplate(start, { connector, primary: false })}
 </div>
 ${ledgerFooterCompact()}
 ${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="/js/credits-thanks.js"></script>`;
   return ledgerShell({
-    title: "Your credits key - Agent402",
+    title: "Your credits - Agent402",
     description: "Your Agent402 prepaid credits key.",
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS, body, robots: "noindex, nofollow",
   });

@@ -1,4 +1,4 @@
-// /credits behavior: the "What will your agent do?" picker answers as its
+// /credits behavior: the "Not sure which pack?" picker answers as its
 // boxes change (the same answer the server draws for the form with no script,
 // src/credits-coverage.js recommendPack), and a pack's button starts a Stripe
 // Checkout, signed in. External file (site CSP drops inline script).

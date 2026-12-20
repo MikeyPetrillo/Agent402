@@ -244,6 +244,12 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   const js = readFileSync(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
   ok(js.indexOf("Using Claude? Three steps.") > 0 && js.indexOf("Using Claude? Three steps.") < js.indexOf('id="key-box"') && /we also emailed it to you/.test(js), "the page after purchase shows the Claude steps before the key, and still shows the key");
   const startOn = startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true });
+  const claimedLine = js.split("\n").find((l) => l.includes("Key already claimed")) || "";
+  ok(claimedLine.includes("claudeSteps()") && !/href="\/(start|tools|credits)"(?! target="_blank")[^>]*>(Another app|Browse tools|Buy more)/.test(js), "a later visit still shows the Claude steps, and no link beside the key replaces the page it is on");
+  ok(plain(on).includes(START_FREE_PLAN_NOTE) && plain(on).includes(START_TEAM_NOTE) && !/never handle a key/.test(on), "the Claude box states the plan limits and does not say a key is never sent");
+  const know = on.indexOf('id="know-h"');
+  ok(know > on.indexOf('class="cr-packs"') && know < on.indexOf('id="pick"') && ["credits-inactive", "credits-promo-refund"].every((id) => on.indexOf(`id="${id}"`) > know && on.indexOf(`id="${id}"`) < on.indexOf('id="pick"')), "the terms of a purchase sit directly under the packs, before the picker");
+  ok(["codex", "opencode"].every((id) => /AGENT402_CREDITS_KEY/.test(startApps(ORIGIN, { connector: true, creditsOnSale: true }).find((x) => x.id === id).note || "") && !startApps(ORIGIN).find((x) => x.id === id).note), "Codex and OpenCode say how to pay from credits, only while credits are on sale");
   ok(startApps(ORIGIN, { connector: true }).every((x) => startOn.includes(`data-st-choose="${x.id}"`) && new RegExp(`<(div|details) id="${x.id}"`).test(startOn)), "/start asks which app, and every choice has its steps");
   const a = { keyId: "025c9fb4de8f", createdAt: "2026-11-23T10:00:00Z" }, b = { keyId: "7a1100aa9e01", createdAt: "2026-11-23T20:00:00Z" }, c = { keyId: "00aa11bb22cc", createdAt: "2026-10-01T00:00:00Z" };
   ok(balanceName(a, [a, c]) === "Balance bought Nov 23, 2026" && balanceName(a, [a, b]) === "Balance bought Nov 23, 2026 (de8f)" && balanceName(b, [a, b]) === "Balance bought Nov 23, 2026 (9e01)", "a balance is named by its purchase day, with the key id's last four only beside a same-day twin");
