@@ -211,7 +211,7 @@ const x402Header = (from) => b64({ x402Version: 2, accepted: { scheme: "exact", 
 // ---------------------------------------------------------------------------
 // 2. The real paid server.
 const OP = "refusals-test-operator-token-0123456789abcdef";
-const BAD_SIG = "0x" + "b1".repeat(20), NO_FUNDS = "0x" + "b2".repeat(20), SETTLE_FAILS = "0x" + "b3".repeat(20), CLEAN = "0x" + "c1".repeat(20);
+const BAD_SIG = "0x" + "b1".repeat(20), NO_FUNDS = "0x" + "b2".repeat(20), SETTLE_FAILS = "0x" + "b3".repeat(20), CLEAN = "0x" + "c1".repeat(20), REVERTS = "0x" + "b4".repeat(20), BAD_SIG_400 = "0x" + "b5".repeat(20);
 const fac = { settle: {} };
 const facilitator = createServer((req, res) => {
   let b = ""; req.on("data", (c) => { b += c; });
@@ -227,6 +227,8 @@ const facilitator = createServer((req, res) => {
     const payer = String(p.paymentPayload?.payload?.authorization?.from || "").toLowerCase();
     if (req.url === "/verify") {
       if (payer === BAD_SIG) return reply({ isValid: false, invalidReason: "invalid_exact_evm_payload_signature", payer });
+      if (payer === REVERTS) return reply({ isValid: false, invalidReason: "invalid_payload", invalidMessage: "contract call failed: unable to call contract: execution reverted", payer }, 400);
+      if (payer === BAD_SIG_400) return reply({ isValid: false, invalidReason: "invalid_exact_evm_payload_signature", invalidMessage: "signature does not match", payer }, 400);
       if (payer === NO_FUNDS) return reply({ isValid: false, invalidReason: "insufficient_funds", payer });
       return reply({ isValid: true, payer });
     }
@@ -299,6 +301,15 @@ try {
   const today = new Date().toISOString().slice(0, 10);
   const sum = all.j?.summary?.byDay?.find((d) => d.day === today);
   ok(sum && sum.total === 4 && Object.values(sum.byReason).reduce((a, n) => a + n, 0) === 4, `the summary counts today's four refusals by reason (${JSON.stringify(sum)})`);
+
+  // A facilitator that answers its verdict as HTTP 400 with words beside the
+  // code: the refusal is recorded under what it named, never "unclassified".
+  {
+    const st = [await pay(REVERTS), await pay(BAD_SIG_400)];
+    const got = (await read()).j?.rows || [];
+    ok(st.every((c) => c === 402) && got.some((x) => x.reason === "transfer-reverted" && x.count === 1) && got.find((x) => x.reason === "invalid_exact_evm_payload_signature")?.count === 2 && !got.some((x) => x.reason === "unclassified"),
+      `a verdict answered as HTTP 400 is recorded by name (${got.map((x) => `${x.reason}/${x.count}`).join(", ")})`);
+  }
 
   // An x402 header that does not decode: refused with the shape on the record
   // and a detail that says what to send; the same payment sent as raw JSON is

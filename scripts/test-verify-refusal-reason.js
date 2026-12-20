@@ -116,7 +116,7 @@ const ALGO_PAYER = "A".repeat(58), ALGO_PAYTO = "B".repeat(58);
   const none = hintFor({ reason: "invalid_exact_stellar_payload_simulation_failed", detail: "HostError: Error(Contract, #13) trustline entry is missing for account", balanceUsd: null, priceUsd: 0.005, network: STELLAR });
   ok(none.reason === "no-token-account" && none.retry === "fund-wallet" && /has no trustline for the asset on Stellar/.test(none.hint) && /\$0\.0050/.test(none.hint) && /Nothing was charged\./.test(none.hint), `Stellar, no trustline: no-token-account (${none.hint})`);
   const other = hintFor({ reason: "invalid_exact_stellar_payload_simulation_failed", detail: "HostError: Error(Auth, InvalidInput)", balanceUsd: null, priceUsd: 0.005, network: STELLAR });
-  ok(other.reason === undefined && other.retry === "fresh-authorization", "Stellar, another simulation failure is not called a funding refusal");
+  ok(other.reason === "invalid_exact_stellar_payload_simulation_failed" && other.retry === "fresh-authorization", "Stellar, another simulation failure is not called a funding refusal: it keeps the facilitator's code");
   ok(assetDecimalsFor(STELLAR) === 7 && assetDecimalsFor(SOL) === 6 && assetDecimalsFor("eip155:8453") === 6 && assetDecimalsFor({ toString: 1 }) === 6, "Stellar amounts are read at 7 decimals, the rest at 6");
 }
 {
@@ -303,7 +303,7 @@ const USDC_SOL = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   ok(hintFor({ reason: "amount 0 != required 1000", network: "eip155:8453", priceUsd: 0.001 }).reason !== "svm-transaction-layout", "the same words on an EVM payment are not read as a Solana layout");
   ok(hintFor({ reason: "transaction_simulation_failed: InstructionError:[2 map[Custom:1]]", network: SOL, priceUsd: 0.01 }).reason === "insufficient-funds", "a funding refusal on Solana keeps its class");
   ok(hintFor({ reason: "blockhash_not_found", network: SOL, priceUsd: 0.01 }).reason === "blockhash-expired", "a stale blockhash keeps its class");
-  ok(hintFor({ reason: "invalid_exact_svm_payload_transaction_simulation_failed", network: SOL, priceUsd: 0.01 }).reason === undefined, "a simulation failure naming no layout stays the generic answer");
+  ok(hintFor({ reason: "invalid_exact_svm_payload_transaction_simulation_failed", network: SOL, priceUsd: 0.01 }).reason === "invalid_exact_svm_payload_transaction_simulation_failed", "a simulation failure naming no layout keeps the facilitator's code and the generic words");
   ok(hintFor({ reason: "[CDP (Solana)] Facilitator verify failed (503): busy", network: SOL, priceUsd: 0.01 }).reason === "not-checked", "a facilitator's HTTP error is still not-checked");
   ok(hintFor({ reason: "amount 0 != required 1000", network: SOL, priceUsd: 0.001 }).hint.includes("1000 base units"), "the required amount is read from the refusal when the accepts amount is not passed");
   ok(REJECTION_REASONS.some((r) => r.reason === "svm-transaction-layout" && /Nothing was charged/.test(r.means) && /rebuild-payment/.test(r.means)), "the class is in the published refusal table");

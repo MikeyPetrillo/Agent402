@@ -437,5 +437,56 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
   }
 }
 
+// --- a refusal the facilitator named is never recorded "unclassified" ------
+// An upto payment carries permit2Authorization, and its codes had no class, so
+// each was recorded "unclassified" and answered with words about EIP-3009.
+{
+  _testResetForTest();
+  const { refusalReasonOf } = await import("../src/payment-refusals.js");
+  const { REJECTION_REASONS } = await import("../src/payment-reject.js");
+  const upto = (n) => ({ x402Version: 2, accepted: { scheme: "upto", network: "eip155:8453" }, payload: { signature: "0x" + String(n).padStart(130, "0"), permit2Authorization: { from: PAYER, nonce: String(n), deadline: "9999999999" } } });
+  let n = 0;
+  const refuse = async (reason, balance = null) => {
+    const p = upto(++n);
+    let asked = null;
+    await noteVerifyFailure({ paymentPayload: p, network: "eip155:8453", reason, priceUsd: 0.02, balanceReader: async (a) => { asked = a; return balance; } });
+    const req = { headers: { "payment-signature": toHeader(p) } };
+    const res = mkRes(402);
+    mw(req, res, () => {}); res.json({});
+    return { ...res.out, recorded: refusalReasonOf(req, res, "x402"), asked };
+  };
+  for (const [reason, want, retry, words] of [
+    ["permit2_deadline_expired", "authorization-expired", "fresh-authorization", /validity window has passed/],
+    ["permit2_not_yet_valid", "permit2_not_yet_valid", "fresh-authorization", /not valid yet/],
+    ["permit2_invalid_nonce", "permit2_invalid_nonce", "fresh-authorization", /nonce was already used/],
+    ["invalid_permit2_signature", "invalid_permit2_signature", "fresh-authorization", /Permit2 signature does not verify/],
+    ["invalid_permit2_signature: signature mismatch", "invalid_permit2_signature", "fresh-authorization", /Permit2 signature does not verify/],
+    ["[primary (base)] permit2_deadline_expired: deadline", "authorization-expired", "fresh-authorization", /validity window has passed/],
+    ["invalid_permit2_recipient_mismatch", "wrong-recipient", "rebuild-payment", /other than the payTo/],
+    ["invalid_permit2_spender", "invalid_permit2_spender", "rebuild-payment", /spender/],
+    ["permit2_amount_mismatch", "permit2_amount_mismatch", "match-quoted-amount", /exactly that amount/],
+    ["permit2_token_mismatch", "permit2_token_mismatch", "rebuild-payment", /not the asset/],
+    ["upto_facilitator_mismatch", "upto_facilitator_mismatch", "rebuild-payment", /extra\.facilitatorAddress/],
+    ["some_new_facilitator_code", "some_new_facilitator_code", "fresh-authorization", /refused before settlement/],
+  ]) {
+    const r = await refuse(reason);
+    ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && /othing was charged/.test(r.hint), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
+  }
+  // The chain refused the simulated transfer: the Permit2 approval is named as a cause, and the balance is read for the Permit2 payer.
+  const covered = await refuse(REVERT, 5);
+  ok(covered.recorded === "transfer-reverted" && /has not approved the Permit2 contract/.test(covered.hint) && covered.asked === PAYER.toLowerCase(), `a reverted upto transfer is transfer-reverted and names the approval (${covered.recorded}, ${covered.hint})`);
+  const short = await refuse(REVERT, 0.001);
+  ok(short.recorded === "insufficient-funds" && short.payerUsdcOnBase === 0.001, `a reverted upto transfer from a wallet read short of the price is insufficient-funds (${short.recorded})`);
+  ok(REJECTION_REASONS.some((x) => x.reason === "transfer-reverted"), "transfer-reverted is in the published list");
+  // Controls: prose names nothing, and a code inside prose is not a verdict.
+  for (const prose of ["verify rejected", "the facilitator said permit2_deadline_expired maybe", "Invalid Thing"]) {
+    const r = await refuse(prose);
+    ok(r.recorded === "unclassified" && r.reason === undefined, `prose stays unclassified: "${prose}" (${r.recorded})`);
+  }
+  const plain = hintFor({ reason: REVERT, balanceUsd: 5, priceUsd: 0.005, network: "eip155:8453", payer: PAYER });
+  ok(plain.reason === "transfer-reverted" && !/Permit2/.test(plain.hint), "an EIP-3009 payment's reverted transfer says nothing of Permit2");
+  _testResetForTest();
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
