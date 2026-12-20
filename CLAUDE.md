@@ -584,7 +584,7 @@ registered no token opens a browser session (header automation unchanged); enrol
   concurrency group; only a run on main buys. One issue records the listings a pass did not buy
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one
-  missing two checks in a row under its own issue (fixed text, never the route issue) whatever
+  missing two checks in a row and absent 24 hours under its own issue (fixed text, never the route issue) whatever
   that switch says, and buys one that was listed and left once per absence through MODE=mcp with
   an explicit list, refused whole over the repo variable `BAZAAR_PRESENCE_MCP_MAX_USD` (unset: the
   live listings' list prices together). The three presence buys run in the one job that holds
@@ -608,8 +608,8 @@ registered no token opens a browser session (header automation unchanged); enrol
   failure is stale-high waits for the next run and pages only when that one reads the same
   (`scripts/model-drift-page.js`; a missing or stale previous result pages); its output is
   redacted before the log and never reaches the issue (`scripts/test-model-drift-redaction.js`).
-- `bazaar-rank.yml` checks weekly that our own routes answer our main discovery queries
-  (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
+- `bazaar-rank.yml` checks twice a week that our own routes answer our main discovery queries
+  (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each query absent for 7 days; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
 - `listing-rank-record.yml` records daily where our routes come back for twenty buyer queries (`scripts/bazaar-rank-record.js`), sealed under the Actions secret `BAZAAR_RANK_RECORD_KEY`
@@ -621,9 +621,10 @@ registered no token opens a browser session (header automation unchanged); enrol
   (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
   twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
   cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
-- `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
-  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
-  above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
+- `protocol-drift.yml` reads daily the x402 specification folder, the MPP library's latest release and the npm
+  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a
+  specification version above the one we state, a new extension or scheme name, or a pin of ours behind a release for
+  7 days (`scripts/lib/lag-wait.js`; the run summary names it meanwhile).
 - `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
   (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
   explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
@@ -633,7 +634,7 @@ registered no token opens a browser session (header automation unchanged); enrol
   we no longer read named in a listing, `RETIRED_SOURCE_NAMES`), listing (a ClawHub scan of suspicious or
   malicious) or copy (logged only); one issue opens on a money, claim or listing finding read two runs in
   a row or a surface not measured three in a row,
-  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  never on a skipped one; a price listed above ours waits 7 days first (`scripts/lib/lag-wait.js`). A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
   surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
   key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - `ref-check.yml` reads the referral copies daily, unpaid, at most 80 reads (`scripts/ref-check.js`):
@@ -656,6 +657,11 @@ registered no token opens a browser session (header automation unchanged); enrol
 - `index402-sync.yml` reprices our 402 Index listings daily (`scripts/index402-sync.js`); its removals are a
   plan unless the repo variable `INDEX402_REMOVE` is `1` or the dispatch's `remove` input is set, at most
   `INDEX402_REMOVE_MAX` (default 100) a run (`.claude/rules/ops.md`).
+- `scan-listings-refresh.yml` asks x402scan and MPPScan, after each deploy of main, to read our `/openapi.json`
+  again (`scripts/scan-listings-refresh.js`): one free write per site per run at most, only when the catalog changed
+  or the copy shows a new difference, never a first registration. It signs a sign-in message with a wallet made for
+  the run and refuses a 402 that asks for a payment. One issue opens only when a refresh loses listings
+  (`scripts/test-scan-listings-refresh.js`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents

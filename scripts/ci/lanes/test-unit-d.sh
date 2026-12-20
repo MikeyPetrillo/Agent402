@@ -4,7 +4,7 @@
 # scripts/ci/run-step.sh defines `t` and evaluates the section, so each line runs
 # exactly as it would inside the step's own run block.
 
-# @step 1: Offline suites (308 scripts, one process each)
+# @step 1: Offline suites (309 scripts, one process each)
 # The example sweeps wait a browser-pool call out to the pool's own bound (offline)
 t node scripts/test-browser-call-budget.js
 # Buyer contact points by product: counts only, an unread store never reads empty, operator route on the app (offline)
@@ -60,6 +60,8 @@ t node scripts/test-charged-failure-leg.js
 t node scripts/test-scheduled-checks.js
 # 402 Index price sync (reprices only our own priced listings that drifted; other hosts, unpriced and unsold rows untouched - offline)
 t node scripts/test-index402-sync.js
+# Refresh of our x402scan and MPPScan entries after a deploy: when it writes, what it refuses to sign, one write a site (offline)
+t node scripts/test-scan-listings-refresh.js
 # Render deadline cancellation (R-09 — timed-out contexts close before the slot frees; live contexts never exceed the limit — offline)
 t node scripts/test-render-cancel.js
 # Stripe MPP settlement (stripe/charge cards via SPT — mint/binding/settlement-ordering, $0.50 min — offline)

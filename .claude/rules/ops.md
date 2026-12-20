@@ -921,7 +921,9 @@ Loaded when a state, loop, monitor, workflow or worker file is read.
   dispatch sets its `remove` input (a dry run never removes); `INDEX402_REMOVE_MAX` (default 100) bounds
   one run, and a plan longer than it removes nothing and fails the run, so a pricing read that lost a
   family of routes never empties the listings. Read a dry run's plan before setting the variable
-  (`scripts/test-index402-sync.js`).
+  (`scripts/test-index402-sync.js`). On the daily run a copy the index's importer wrote back above our
+  price opens its issue only after 7 days (exit 5 until then, `INDEX402_WAIT_STATE` in the Actions
+  cache); one below our price opens it at once.
 - **Seller's-eye acknowledgement:** `POST /__operator/seller-eye` (operator token) with
   `{"action":"acknowledge","seller":"<host>","note":"what was checked"}` acknowledges that one seller's
   current findings, so the seller's-eye word stops paging for them; a change in that seller's findings

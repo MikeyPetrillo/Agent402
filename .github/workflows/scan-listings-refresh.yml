@@ -1,0 +1,98 @@
+# Refreshes our own entries on x402scan and MPPScan after a deploy.
+#
+# Neither site re-reads a seller by itself, so a price, tool or network change
+# left its copy stale until someone registered us again by hand.
+# scripts/scan-listings-refresh.js asks each site, through its own free and
+# documented registration call, to read our /openapi.json again: at most one
+# write per site per run, only when the catalog changed since the last refresh
+# or the copy shows a new difference, and only where we are already listed.
+# The sign-in those calls ask for is signed by a wallet made for the run; no
+# secret is read, nothing is paid.
+#
+# A site that refuses or does not answer leaves a warning here and is asked
+# again after the next deploy; a copy that stays wrong is what
+# outside-listings.yml pages on. ONE issue under a fixed title opens only when
+# a refresh left a site listing clearly fewer of our resources than before, and
+# closes on a run that finds none short.
+name: Refresh explorer listings after a deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Read and plan only, write nothing"
+        type: boolean
+        default: false
+  # After a deploy, which is when a price or tool change goes live.
+  workflow_run:
+    workflows: ["Deploy to Railway"]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  refresh:
+    # On workflow_run: only a successful push run of this repository's main. By hand: from main only.
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository)
+    # On the job, so a skipped run never takes a waiting run's place.
+    concurrency:
+      group: scan-listings-refresh
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    # Two writes of at most 10 minutes each (the challenge and the signed call), plus setup.
+    timeout-minutes: 30
+    env:
+      TITLE: "Scheduled check needs review: explorer-refresh"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install (no scripts, no secrets)
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      # What the last refresh sent and left. Lost: one more refresh, no more.
+      - name: Restore the last refresh's record
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .scan-refresh
+          key: scan-refresh-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: scan-refresh-
+      - name: Refresh what is stale
+        id: refresh
+        env:
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          SCAN_REFRESH_STATE: .scan-refresh/state.json
+        run: |
+          set +e
+          node scripts/scan-listings-refresh.js
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # 2 is reported by its issue; 4 is a site that did not take it, asked again after the next deploy.
+          if [ "$code" = "2" ]; then exit 0; fi
+          if [ "$code" = "4" ]; then echo "::warning title=Listing not refreshed::A site did not take the refresh, or our catalog did not read whole. The next deploy asks again."; exit 0; fi
+          exit "$code"
+      - name: Keep the record for the next run
+        if: always() && hashFiles('.scan-refresh/state.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .scan-refresh
+          key: scan-refresh-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Open or close the one issue
+        if: always() && !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.refresh.outputs.code }}
+        run: |
+          if [ "$CODE" = "2" ]; then node scripts/check-issue.js --title "$TITLE"; exit 0; fi
+          [ -f out/clean.txt ] || exit 0
+          OPEN=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions")][0].number // empty')
+          if [ -n "$OPEN" ]; then
+            gh issue close "$OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
