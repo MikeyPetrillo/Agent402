@@ -385,7 +385,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
 }
 // No reply path in the registration flow names GitHub.
 {
-  const src = readFileSync(new URL("../src/x402-index.js", import.meta.url), "utf8");
+  const src = indexSource();
   const at = src.indexOf("async function registerOriginNow(");
   const body = src.slice(at, src.indexOf("\n}\n", at));
   ok(at > 0 && !/github/i.test(body), "registerOriginNow names no GitHub in any reply");
