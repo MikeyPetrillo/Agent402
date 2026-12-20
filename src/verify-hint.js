@@ -390,7 +390,7 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     return {
       reason: "insufficient-funds",
       retry: "fund-wallet",
-      hint: `${Short} holds less of the asset than this call costs (${price})${onChain}. Fund the wallet, or pay on another network listed in accepts, then sign a NEW authorization; re-sending this one will keep failing.`,
+      hint: `${Short} holds less of the asset than this call costs (${price})${onChain}. ${CHECK_FIRST} Fund the wallet, or pay on another network listed in accepts, then sign a NEW authorization; re-sending this one will keep failing.`,
     };
   }
   if (reverted && balanceUsd != null && (balanceUsd <= 0 || (Number.isFinite(priceUsd) && balanceUsd < priceUsd))) {
@@ -440,11 +440,11 @@ function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = fa
     };
   }
   if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: `The authorization's validity window has passed. ${CHECK_FIRST} Then sign a fresh one.` };
-  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: `That authorization nonce was already used. ${CHECK_FIRST} Then sign a fresh one; a settled call is never re-charged.` };
+  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: `That authorization nonce was already used. ${CHECK_FIRST} Then sign a fresh one: a new signature is a new charge.` };
   // A word naming the network itself as wrong, never "network" alone: an
   // error body can say "network" about anything.
   if (/unsupported|scheme|invalid[ _-]?network|network[ _-]?mismatch|wrong[ _-]?network/i.test(r)) return { retry: "other-network", hint: `Pay on a network listed in accepts${net ? ` (the header named ${net.slice(0, 80)})` : ""}.` };
-  return { retry: "fresh-authorization", hint: "The payment was refused before settlement. Sign a fresh authorization exactly matching one entry in accepts; nothing was charged." };
+  return { retry: "fresh-authorization", hint: `The payment was refused before settlement. ${CHECK_FIRST} Then sign a fresh authorization exactly matching one entry in accepts.` };
 }
 
 /** Called from the x402 verify hooks (thrown failure AND graceful

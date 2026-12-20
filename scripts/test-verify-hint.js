@@ -29,6 +29,7 @@ const stale = hintFor({ reason: REVERT, balanceUsd: 12.5, priceUsd: 0.005, payer
   // What sending a charged payment again gets, the balance read: told to look before paying twice.
   const used = "invalid_payload: contract call failed: execution reverted: FiatTokenV2: authorization is used or canceled";
   const again = [5, 0.001, null].map((balanceUsd) => hintFor({ reason: used, balanceUsd, priceUsd: 0.02, network: "eip155:8453", payer: "0x" + "ab".repeat(20) }).hint);
+  for (const [reason, network] of [["Transaction simulation failed: AlreadyProcessed", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"], ["transaction already in ledger", "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8="]]) again.push(hintFor({ reason, balanceUsd: null, priceUsd: 0.02, network, payer: null }).hint);
   ok(again.every((h) => /sent before, that attempt may have been charged/.test(h) && !/othing was charged/.test(h)), `a used authorization is told an earlier attempt may have been charged, whatever the balance (${again.length})`);
 }
 ok(stale.retry === "fresh-authorization" && /nonce was already spent or its validity window has passed/.test(stale.hint) && /Never re-send/.test(stale.hint), "execution reverted with a funded wallet -> the authorization is stale: sign a fresh one");
@@ -481,7 +482,7 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
     ["some_new_facilitator_code", "some_new_facilitator_code", "fresh-authorization", /refused before settlement/],
   ]) {
     // What a payment already taken gets when it is sent again never says nothing was charged.
-    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "duplicate_settlement", "transfer-reverted"]);
+    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "duplicate_settlement", "transfer-reverted", "some_new_facilitator_code"]);
     const r = await refuse(reason);
     ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && (RESENT.has(want) ? /sent before, that attempt may have been charged/.test(r.hint) && !/othing was charged/.test(r.hint) : /othing was charged/.test(r.hint)), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
   }
