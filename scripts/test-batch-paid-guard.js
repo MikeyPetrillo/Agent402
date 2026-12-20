@@ -207,6 +207,11 @@ try {
     const repeat = [];
     for (let i = 0; i < 5; i++) { const r = await buy(bad, wallet(70)); repeat.push(`${r.status}${r.order ? (r.order.startsWith("sql,settle") ? " charged first" : " ran") : ""}`); }
     ok(repeat[0] === "422 charged first" && repeat.slice(3).every((x) => x === "429"), `a wallet charged first meets the same per-buyer bound on batches its inputs fail (${repeat.join(", ")})`);
+    // The first free rerun (a client sends it by itself) is not counted; the second is.
+    const again = async (cred) => { const r = await pay(cred, bad); await r.text(); return r.status; };
+    const one = await buy(bad, wallet(71)), reruns = [await again(one.cred), await again(one.cred)];
+    const two = await buy(bad, wallet(71)), then = (await buy(good, wallet(71))).status;
+    ok(one.status === 422 && reruns.join() === "422,422" && two.status === 422 && then === 429, `a failed batch counts once, its first free rerun never, its second as one more (${[one.status, ...reruns, two.status, then].join(", ")})`);
     const s1 = counts.settled, lost = await adds(() => buy(down, wallet(61)));
     ok(lost.status >= 500 && !lost.order.includes("settle") && counts.settled === s1 && /Nothing was charged/.test(JSON.stringify(lost.j)), `a source that is down charges nobody first (${lost.status}; ${lost.order})`);
     const twenty = JSON.stringify({ slug: "onchain-sql-lean", inputs: sqlInputs(20) }), s2 = counts.settled;
@@ -219,6 +224,13 @@ try {
     const seen = [];
     for (let i = 0; i < 4; i++) seen.push(await crowd());
     ok(seen.flat().filter((x) => x === 503).length >= 5 && !seen.flat().some((x) => x === 429), `buyers refused busy again and again are never blocked for it (${seen.map((x) => x.join(",")).join(" | ")})`);
+    // Wallets that crowd each other after one sale run nothing for free: a batch refused busy has sent no query.
+    const ran = () => order.filter((x) => x === "sql").length;
+    order = []; const settled0 = counts.settled;
+    const pair = [];
+    for (let i = 0; i < 3; i++) pair.push(...await crowd());
+    const paidRuns = counts.settled - settled0;
+    ok(ran() <= 20 * paidRuns + 15, `a crowd refused busy leaves no unpaid queries behind (${ran()} sent, ${paidRuns} batches paid; ${pair.join(",")})`);
     const fresh = await buy(good, wallet(50));
     ok(fresh.status === 200 && fresh.j.complete === true && fresh.order === "sql,settle,sql,sql,sql,sql,sql", `past it a new wallet is charged once, after its first input, and served (${fresh.status}; ${fresh.order})`);
     const broke = await buy(good, `0x${"0".repeat(30)}dead000001`);

@@ -15,7 +15,7 @@ import { loopbackGrantOf } from "./mcp-loopback.js";
 import { MAX_SETTLED_VALIDITY_HOLD_MS, paymentReplayKey } from "./replay-guard.js";
 import { decodePaymentHeader } from "./payment-header.js";
 import { base64BytesOf } from "./base64-bytes.js";
-import { SETTLE_FIRST_MAX_RESENDS } from "./settle-first.js";
+import { SETTLE_FIRST_MAX_RESENDS, resendRanNothing } from "./settle-first.js";
 import { responseOn, responseOnce } from "./response-events.js";
 import { provenCallerKeysOf } from "./dispatch-caller.js";
 
@@ -548,7 +548,8 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
     if (!credit) { store.release(cKey).catch(() => {}); return inFlight(); }
     // THE RESEND BOUND (src/settle-first.js): the count is written before
     // the run, under the claim, so a run that never ends still counts; a
-    // resend that does not run (the server answered it) gives it back.
+    // resend that does not run (the server answered it, or a limit of ours
+    // refused it first: resendRanNothing) gives it back.
     const resends = Number.isInteger(credit.resends) && credit.resends > 0 ? credit.resends : 0;
     if (resends >= SETTLE_FIRST_MAX_RESENDS) {
       let spent = null;
@@ -585,7 +586,7 @@ export function createIdempotency({ isCatalogRoute, freeMode = false, store = wi
       // payment's idempotency key where one applies).
       const after = served
         ? Promise.resolve().then(() => store.set(cKey, { [CREDIT]: 1, spent: true, sig: credit.sig, tx: credit.tx }, 200, { ttlMs: CREDIT_TTL_MS })).catch(() => {})
-        : Promise.resolve();
+        : resendRanNothing(req) ? keepCount(resends).catch(() => {}) : Promise.resolve();
       after.then(() => store.release(cKey)).catch(() => {});
     });
     return false;

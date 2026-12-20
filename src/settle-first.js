@@ -372,6 +372,11 @@ export function markSettledFirstResend(req, info) {
 export function settledFirstResendOf(req) {
   return req && typeof req === "object" && Object.hasOwn(req, RESEND) ? req[RESEND] : null;
 }
+// A resend a limit of ours refused before anything ran: it is not one of the
+// two reruns its payment has (src/idempotency.js gives the count back).
+const RAN_NOTHING = new WeakSet();
+export function markResendRanNothing(req) { if (settledFirstResendOf(req)) RAN_NOTHING.add(req); }
+export const resendRanNothing = (req) => RAN_NOTHING.has(req);
 // What a resend's response end did to its held debt (server.js
 // settledFirstResend: the served renote, or the reopen), so a booking that
 // reads the row after it (a stream our own limit cut: the undelivered part)

@@ -295,5 +295,17 @@ try {
   ok(again === true, "and their places are free again after");
 }
 
+// Paid queries hold all places but two, so a crowd of them never takes the last; their turn still comes.
+{
+  const max = BUYER_QUERY_INFLIGHT_MAX, crowd = Array.from({ length: 20 }, () => m.takeBuyerPlace(5_000, true));
+  await new Promise((d) => setTimeout(d, 5));
+  const free = [await m.takeBuyerPlace(0, false), await m.takeBuyerPlace(0, false)], full = await m.takeBuyerPlace(0, false);
+  ok(_buyerQueriesInflightForTest() === max && free.every((p) => p === true) && full === false, `twenty paid queries at once leave two places to others (${max - 2} held)`);
+  free.forEach((p) => m.releaseBuyerPlace(p));
+  let seated = 0;
+  for (const p of crowd) { const place = await p; if (place) seated++; m.releaseBuyerPlace(place); }
+  ok(seated === 20 && _buyerQueriesInflightForTest() === 0, `and each of the twenty gets its place in turn (${seated})`);
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

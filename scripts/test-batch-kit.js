@@ -415,6 +415,9 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const slowE = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 7_000 })({ slug: "quick-tool", inputs: inputs(20) }, arm(paidBy(300), async () => { slowPaid++; })));
     const slowOk = await kit.makeBatchHandler({ enabled: () => true, ceilingMs: 7_000 })({ slug: "quick-tool", inputs: inputs(5) }, arm(paidBy(300), async () => { slowPaid++; }));
     ok(slowE?.error === "batch_out_of_time" && slowPaid === 1 && slowOk.complete, `a batch is charged first only when the rest, as slow as the first input, would end in time (${slowE?.error}, ${slowPaid} charged)`);
+    const slowReq = arm(paidBy(300), async () => { slowPaid++; });
+    const slowSaid = await rejects(kit.makeBatchHandler({ enabled: () => true, ceilingMs: 7_000 })({ slug: "quick-tool", inputs: inputs(20) }, slowReq));
+    ok(/first input took 1 second/.test(slowSaid?.message) && /Send fewer inputs/.test(slowSaid.message) && kit.batchRefusedByUs(slowReq) && slowPaid === 1, `refused on our own estimate, it says so and is not held against the buyer (${slowSaid?.message?.slice(0, 60)})`);
     // A tool sent at a pace of ours: charged batches run one at a time, and one that cannot fit is refused uncharged.
     const { requestTimingMiddleware, currentRequestScope } = await import("../src/request-timing.js");
     const { EventEmitter } = await import("node:events");
@@ -454,17 +457,38 @@ ok(!kit.batchJobsEnabled({}) && !kit.batchJobsEnabled({ BATCH_JOBS: "ON" }) && k
     const oursSlow = await marksOf(async () => { nthBusy++; if (nthBusy === 2) throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); if (nthBusy > 2) await new Promise((_, no) => setTimeout(no, 6_000, new Error("cut off"))); return {}; }, { ceilingMs: 5_400 });
     ok(fatMark === "batch_answer_too_large true false" && slowMark === "batch_out_of_time true false" && oursSlow === "batch_out_of_time false true", `what a charged batch ended on is told apart (${fatMark}; ${slowMark}; ${oursSlow})`);
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
-    // A holder that stalls (a hung query, a slow settlement) gives the lane up, and a free rerun takes it.
+    // Paid and waiting on a slow settlement, a batch keeps its turn; one whose input hangs gives it up.
     const lanes = (over) => (n, r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000, laneStallMs: 150, ...over })({ slug: "paced-tool", inputs: inputs(n) }, r));
-    const lateSettle = arm(paidBy(300), () => new Promise((d) => setTimeout(d, 3_000)));
-    const t1 = Date.now(), slowRun = lanes({})(3, lateSettle), next = await lanes({})(3, arm(paidBy(300), async () => {})), nextMs = Date.now() - t1;
-    ok(next.complete && nextMs < 2_900 && (await slowRun).complete, `a batch whose settlement is slow gives its turn up, and is served once paid (${nextMs} ms)`);
+    const t1 = Date.now(), slowRun = lanes({})(3, arm(paidBy(300), () => new Promise((d) => setTimeout(d, 2_000)))), next = await lanes({})(3, arm(paidBy(300), async () => {})), nextMs = Date.now() - t1;
+    ok(next.complete && nextMs >= 2_000 && (await slowRun).complete, `a batch whose settlement is slow keeps its turn, and both are served (${nextMs} ms)`);
+    let hungN = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, ++hungN === 1 ? 2_000 : 60)); return {}; } }, big } });
+    const t2 = Date.now(), hungRun = lanes({})(3, arm(paidBy(300), async () => {}));
+    await new Promise((d) => setTimeout(d, 20));
+    const past = await lanes({})(3, arm(paidBy(300), async () => {})), pastMs = Date.now() - t2;
+    ok(past.complete && pastMs < 1_800 && (await hungRun).complete, `a batch whose input hangs gives its turn up, and is served after (${pastMs} ms)`);
+    // A batch charged after its run waits its turn too: refused for it, it has run nothing; a busy input is tried again.
+    let postSends = 0;
+    kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { postSends++; currentRequestScope().queryPaceMs = 400; await new Promise((d) => setTimeout(d, 60)); return {}; } }, big } });
+    const post = (r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 9_000 })({ slug: "paced-tool", inputs: inputs(20) }, r));
+    const reqs = [paidBy(300), paidBy(300)], two = await Promise.allSettled(reqs.map(post));
+    ok(two.filter((x) => x.status === "fulfilled").length === 1 && postSends === 20 && two.findIndex((x) => x.status === "rejected") === 1 && kit.batchRefusedByUs(reqs[1]), `batches charged after their run take turns, and one refused has run nothing (${postSends} sends)`);
+    let busyN = 0;
+    const busyFrom = (from, to) => { busyN = 0; kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { busyN++; if (busyN >= from && busyN < to) throw Object.assign(new Error("busy"), { statusCode: 429, hint: "busy", shed: true }); return {}; } }, big } }); };
+    const small = (r) => runInScope(() => kit.makeBatchHandler({ enabled: () => true, busyWaitMs: 5 })({ slug: "paced-tool", inputs: inputs(4) }, r));
+    busyFrom(3, 5); const waited = await small(paidBy(300));
+    const spentOne = paidBy(300); busyFrom(2, 99); const ranSome = await rejects(small(spentOne));
+    const spentNone = paidBy(300); busyFrom(1, 99); await rejects(small(spentNone));
+    ok(waited.complete && ranSome?.attribution === "ours" && !kit.batchRefusedByUs(spentOne) && kit.batchRefusedByUs(spentNone), "one that met our limit after inputs had run unpaid is counted, one that ran nothing is not");
     let inRerun = 0, mostRerun = 0;
     const { markSettledFirstResend } = await import("../src/settle-first.js");
     const rerun = () => { const r = paidBy(300); markSettledFirstResend(r, { at: Date.now() }); return r; };
     kit.configureBatch({ catalog: { quick: { ...quick, slug: "paced-tool", handler: async () => { currentRequestScope().queryPaceMs = 400; mostRerun = Math.max(mostRerun, ++inRerun); await new Promise((d) => setTimeout(d, 60)); inRerun--; return {}; } }, big } });
     const paced2 = kit.makeBatchHandler({ enabled: () => true, ceilingMs: 12_000 });
     const both = await Promise.all([1, 2, 3].map(() => runInScope(() => paced2({ slug: "paced-tool", inputs: inputs(4) }, rerun()))));
+    const big2 = rerun(), bigE = await rejects(runInScope(() => kit.makeBatchHandler({ enabled: () => true, ceilingMs: 5_000 })({ slug: "paced-tool", inputs: inputs(20) }, big2)));
+    const { resendRanNothing } = await import("../src/settle-first.js");
+    ok(bigE?.statusCode === 422 && resendRanNothing(big2) && /with a new payment/.test(bigE.message), "a free rerun refused before anything ran is marked so, and told that fewer inputs need a new payment");
     ok(both.every((x) => x.complete) && mostRerun <= 3, `free reruns sent together take turns (${mostRerun} inputs at once)`);
     ok(/Other batches/.test(refusedBusy[0].message), "and is told other batches hold the rate");
     // With no other batch, only what the pace itself needs is asked; past that, waiting never helps.

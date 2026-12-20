@@ -12603,7 +12603,7 @@ async function settledFirstResend(req, credit) {
     } };
   }
   const note = isSettleFirstFailedRefund({ note: priorNote }) ? priorNote : typeof credit.note === "string" && isSettleFirstFailedRefund({ note: credit.note }) ? credit.note : settleFirstFailedNote(502);
-  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
+  markSettledFirstResend(req, { nth: credit.resends, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
   const onTempo = credit.wire === "mpp-tempo";
   if (onTempo) req.mppTempoSender = req.mppTempoLedgerPayer = credit.payer ?? null;
   // A resend is paid for already: a helper that reads no request sees it here.
@@ -14690,9 +14690,10 @@ for (const tool of ALL_KIT) {
             const st = res.statusCode;
             // One exception: a batch charged first that its own inputs then
             // failed (its charge is owed back) counts here as it does unpaid.
-            // A batch a limit of ours ended, and the free rerun of one already
-            // charged, count against nobody (its inputs still feed the batch budget).
-            const uncountedBatch = batchRefusedByUs(req) || (tool.slug === BATCH_SLUG && Boolean(settledFirstResendOf(req)));
+            // A batch a limit of ours ended before it ran anything unpaid, and the
+            // first free rerun of one already charged (clients send it by
+            // themselves), count against nobody; what ran feeds the batch budget.
+            const uncountedBatch = batchRefusedByUs(req) || (tool.slug === BATCH_SLUG && settledFirstResendOf(req)?.nth === 0);
             if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
             if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
