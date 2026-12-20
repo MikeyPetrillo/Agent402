@@ -15512,6 +15512,8 @@ startSellerEye({
   rows: (o, from, to) => sellerDetailRange(o, from, to, { only: true }),
   view: (detail) => sellerRecordAsServed(detail),
   binding: (o) => dispatchEvidence().binding.get(o) ?? null,
+  // A wallet the settlement scan read, paid or not (a verdict carried from an older scan is no read).
+  measured: (w) => { const all = getLeaderboardWalletEvidence(); return Object.hasOwn(all, w) && all[w]?.carried !== true; },
   mppSellers: () => mppIndexSnapshot().sellers || [],
   mppServed: (entry) => mppSellerForServe(entry),
   sliceUntil: () => backgroundSliceUntil(),
