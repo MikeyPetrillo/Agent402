@@ -105,6 +105,18 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-20",
+    title: "Seller listings, refusals and the demand board",
+    items: [
+      "Index: A route that a seller's documents spell in two ways, or that an outside registry also lists, is one row.",
+      "Index: When a registry and the seller disagree on a price, the listing shows the seller's price and marks the conflict.",
+      "Index: A route priced in the seller's manifest is no longer listed as free because its OpenAPI document gives no price.",
+      "Payments: A refused payment carries the facilitator's own reason where it gives one, and a refused Permit2 payment says what to fix: the approval, balance, nonce, deadline, spender or amount.",
+      "Payments: A new refusal reason, `transfer-reverted`: the transfer failed when it was simulated.",
+      "Tools: `demand-radar` rows carry `notDemand` for placeholder text and one-word searches, which stay listed and never count as demand; a search is not recorded as unmet when outside sellers could not be checked.",
+    ],
+  },
+  {
+    date: "2026-12-20",
     title: "Scheduled checks",
     items: [
       "Listings: Our entries on x402scan and MPPScan are refreshed after a deploy when the catalog changed.",
@@ -134,7 +146,7 @@ const ENTRIES = [
     title: "Batch payments",
     shownWhen: batchJobsEnabled,
     items: [
-      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first input, once the rest clearly fits in its time, when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.",
+      "Payments: On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first inputs, once the rest clearly fits in its time or just before the payment expires, when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.",
       "Reliability: On a server that sets `BATCH_JOBS=on`, batches of several inputs to a tool whose queries are sent at a set pace take turns, and one found not to fit in its time is refused early.",
     ],
   },
