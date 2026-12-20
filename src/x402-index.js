@@ -1634,7 +1634,7 @@ async function joinSubmissionWaitlist(origin, { replaces = null, registrant = nu
   const partyCheck = () => {
     if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
     if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
-    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`another origin on ${party} already holds a place in the waiting line; one origin per domain waits at a time. Register this one again after that one has been read.`, { domainWaiting: true });
+    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`another origin on ${party} already holds a place in the waiting line, so this one cannot join it now. Register this one again after that one has been read.`, { domainWaiting: true });
     const held = submissionWaitlist.heldByNet(net);
     if (held >= SUBMISSION_WAITLIST_PER_NETWORK) return notJoined(`registrations from this network already hold ${held} places in the waiting line, the most one network may hold. Register again after one of them has been read.`, { networkWaiting: true });
     return null;
@@ -1696,7 +1696,7 @@ function settleAdmission(origin, entry, out) {
   const ours = stopped && stops < SUBMISSION_WAITLIST_OUR_STOPS;
   const tries = ours ? entry.tries : entry.tries + 1;
   if (tries >= SUBMISSION_WAITLIST_TRIES) {
-    return { ...out, tries, leftLine: true, error: `${out?.error || "not verified"} (read ${tries} times from the waiting line without verifying, so it has left the line; register again once it serves its x402 surface)` };
+    return { ...out, tries, leftLine: true, error: `${out?.error || "not verified"} (its turns in the waiting line ended without a read that verified it, so it has left the line; register again once it serves its x402 surface)` };
   }
   const next = { ...entry, tries };
   if (ours) next.stops = stops + 1;
