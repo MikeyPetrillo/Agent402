@@ -325,6 +325,8 @@ const CHARGE_MARGIN = 1.25;
 const JOIN_AFTER_MS = 1_000;
 // Kept free beside the pace before a batch is charged first: one that fits only just is not charged.
 const CHARGE_SPARE_MS = 3_000;
+// What a settlement at the payment's last moment is given beside the run's own time.
+const SETTLE_SPARE_MS = 1_000;
 // THE PACE LANE. A tool whose queries this server sends at a pace of its own
 // (src/tools/cdp-kit.js) cannot finish several large batches at once. So
 // batches run one at a time on such a tool once its pace is known, each started, or charged, only
@@ -531,17 +533,20 @@ export function makeBatchHandler(deps = {}) {
           && (!(gap > 0) || left >= paceLeastMs(rest * sends, gap) + each + (deps.chargeSpareMs ?? CHARGE_SPARE_MS));
       };
       // The payment can wait no longer: is the batch, as it has gone so far,
-      // one that ends in its time? An input still out needs what is left of its own.
+      // one that ends in its time, with room for the settlement itself? An
+      // input still out needs what is left of its own.
       const onCourse = () => {
         const left = endsAt - Date.now(), gap = pacedBy();
-        return left >= endsInMs() && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
+        return left >= endsInMs() + (deps.settleSpareMs ?? SETTLE_SPARE_MS) && (!(gap > 0) || left >= paceLeastMs((prepared.length - next) * sends, gap));
       };
       let sayDue = null;
       const dueNow = new Promise((done) => { sayDue = done; });
       const charge = async () => {
         // An input still out could fail: it is heard first, while the payment
         // can wait. One out for over a second, and twice the typical input,
-        // does not leave the free lanes idle: they run one more round, no more.
+        // does not leave the free lanes idle: they run one more round, no more,
+        // and those are not waited for: like any later input, one that fails
+        // after the charge is owed back.
         waitingOut = running.size > 0; startedWaiting = 0; waitingSince = Date.now();
         await Promise.race([Promise.all(running), dueNow]);
         waitingOut = false;
