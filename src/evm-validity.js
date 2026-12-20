@@ -18,7 +18,8 @@
 //     after it, so its floor is the cap (240 s, which the slack cap below
 //     holds to what a stock client carries); image-gen-premium 35 to 46 s
 //     under a 75 s upstream cap since it renders the larger frame (75 s).
-// Every other route has no floor. Short windows are an honest pattern there -
+// Every other route has no floor here (a batch of several inputs has a short
+// one of its own, src/tools/batch-kit.js). Short windows are an honest pattern there -
 // this server's own router signs 30 s authorizations - and a fast handler
 // settles well inside them. A handler that pays an outside seller before the
 // buyer settles (route-execute's external leg, seller-payability) pays only

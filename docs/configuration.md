@@ -480,7 +480,7 @@ holds it.
 | `EVM_CHAIN_BOARDS_FILE` | File holding the other-chain settlement boards without a state database (default /data/evm-chain-boards.json). | `/data/evm-chain-boards.json` | `src/evm-chain-boards.js` |
 | `EVM_LOGS_ALCHEMY_FIRST` | EVM logs alchemy first. |  | `src/evm-logs-rpc.js` |
 | `EVM_RPC_8453` | EVM RPC endpoint 8453. |  | `src/referral-chain.js` |
-| `EVM_VALIDITY_FLOOR` | EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default. | `enforce` | `src/evm-validity.js` |
+| `EVM_VALIDITY_FLOOR` | EVM validity floor: unset or enforce refuses, before the run and uncharged (422), an EVM authorization signed too short for the route it pays; log only logs it; off turns the check off. A FREE_MODE server logs by default. On a server that takes payment, a batch call of several inputs has a short floor of its own, read from a Stellar payment too. | `enforce` | `src/evm-validity.js` |
 
 ## EXTERNAL
 
@@ -553,7 +553,7 @@ holds it.
 | --- | --- | --- | --- |
 | `FREE_ALERTS` | Free alerts. |  | `src/server.js` |
 | `FREE_ALERTS_SECRET` | Free alerts secret (a credential, set on the host). |  | `src/server.js` |
-| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 17 more |
+| `FREE_MODE` | true disables every payment gate (local development and tests only); identity-bound routes then have no verified payer. |  | `src/aws-marketplace-gate.js`, `src/changelog.js`, `src/connector-pay.js` and 18 more |
 
 ## FUNDING
 

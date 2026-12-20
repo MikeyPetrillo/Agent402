@@ -247,6 +247,8 @@ const srv = await bootServer({
     CDP_API_KEY_ID: "", CDP_API_KEY_SECRET: "", CDP_SQL_API_KEY_ID: "", CDP_SQL_API_KEY_SECRET: "", PAYAI_API_KEY_ID: "", PAYAI_API_KEY_SECRET: "", SOLVADOR_KEY: "", PAYMENT_SETTLE_FALLBACK: "",
     CIRCLE_FACILITATOR_API_KEY: "stub-key", ROBINHOOD_RELAYER_KEY: "", INK_RELAYER_KEY: "", FIRST_CALL_ALLOWANCE: "", GATEWAY_NANOPAYMENTS: "",
     MPP_SECRET_KEY: "", TEMPO_API_KEY: "", STRIPE_SECRET_KEY: "",
+    // Listed only when switched on, as production has it: its keep-alive input is bought here too.
+    BATCH_JOBS: "on",
     STELLAR_WALLET_ADDRESS: stellar.Keypair.random().publicKey(), STELLAR_FACILITATOR_URL: `${F}/fac/stellar`, STELLAR_FACILITATOR_KEY: "stub-key",
     STELLAR_HORIZON_URL: `${F}/horizon`, STELLAR_HORIZON_URLS: `${F}/horizon`, STELLAR_FALLBACK_FACILITATOR_URL: "", STELLAR_FALLBACK_FACILITATOR_KEY: "",
     ALGORAND_WALLET_ADDRESS: algosdk.generateAccount().addr.toString(), ALGORAND_FACILITATOR_URL: `${F}/fac/avm`, ALGORAND_ALGOD_URLS: `${F}/algod`,

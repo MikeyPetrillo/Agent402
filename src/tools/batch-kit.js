@@ -71,7 +71,13 @@
 // (markSpentBeforeAnswer, src/composite-spend-guard.js), and the dispatcher
 // puts batch under the composite spend guard's per-buyer bound
 // (isSpendGuardedSlug): a buyer whose batches keep ending unsettled after
-// running is refused before the next one runs.
+// running is refused before the next one runs. A batch of several inputs also
+// starts only on a payment with BATCH_PAYMENT_LIFE_SECONDS of life, and
+// every batch ends by the moment its payment can last settle.
+//
+// WHAT IS HELD. Each answer's bytes are counted as it arrives and an answer
+// past the bound is dropped there, so a batch holds at most the bound plus
+// the inputs in flight, and starts no further input.
 import { mapLimit } from "./map-limit.js";
 import { withBudgetCeiling } from "../upstream-deadline.js";
 import { notChargedHere, runAsStep } from "../not-charged.js";
@@ -88,6 +94,12 @@ import { preValidateInput } from "../handler-input.js";
 import { ownOriginOnlyRefusalOf } from "../own-origin-only.js";
 import { referralSlugSet } from "../referral-slugs.js";
 import { markSpentBeforeAnswer } from "../composite-spend-guard.js";
+import { evmCredentialBudgetMs, evmCredentialExpiry, evmValidityMode, EVM_VALIDITY_REFUSAL, SETTLE_RULE_SECONDS, SETTLE_MARGIN_SECONDS } from "../evm-validity.js";
+import { paymentExpiryBinds } from "../settle-first.js";
+import { paymentHeaderOf } from "../payer.js";
+import { decodePaymentHeader } from "../payment-header.js";
+import { stellarPaymentExpiresAt } from "../stellar-validity.js";
+import { markPaymentRefusal } from "../refusal-mark.js";
 import { paidAnswerContractEnabled, paidAnswerContractOf, unmetFields, CONTRACT_UNMET_STATUS, CONTRACT_UNMET_HINT } from "../paid-answer-contract.js";
 import { maxOf, minOf } from "../spread-safe.js";
 
@@ -99,6 +111,44 @@ export const BATCH_MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 /** The most inputs one call takes: BATCH_MAX_ITEMS (whole number, 1 to BATCH_ITEMS_CEILING), default 20. */
 export const BATCH_ITEMS_DEFAULT = 20;
 export const BATCH_ITEMS_CEILING = 100;
+/** Seconds of life, past the settlement's own, a payment signed for minutes
+ *  (an EVM authorization, a Stellar entry) must still have for a batch of
+ *  several inputs to start. One input runs as the tool's own route does. */
+export const BATCH_PAYMENT_LIFE_SECONDS = 15;
+/** A read cut by the batch's clock can report a few ms before this reads the time. */
+const CLOCK_SLACK_MS = 25;
+/** When the request's own payment expires (epoch ms), for the rails that sign
+ *  for minutes; null for any other payment, and once its money is taken. A
+ *  caller's deadline is never read here: it is not the payment's. */
+async function ownPaymentEndsAt(req, stellarExpiresAt) {
+  if (!paymentExpiryBinds(req)) return null;
+  const header = paymentHeaderOf(req);
+  if (!header) return null;
+  const evm = evmCredentialExpiry(header);
+  if (evm) return evm.expiresAt * 1000;
+  try { return await stellarExpiresAt(decodePaymentHeader(header)); } catch { return null; }
+}
+/** Milliseconds this batch may run before its payment can no longer settle or
+ *  its caller has gone (null: neither bounds it). Throws the 422 when the
+ *  payment is too near its expiry for several inputs, before any runs. */
+async function runBudgetMs(req, items, { stellarExpiresAt = stellarPaymentExpiresAt } = {}) {
+  if (process.env.FREE_MODE === "true") return null; // nothing is settled there
+  const allowance = (SETTLE_RULE_SECONDS + SETTLE_MARGIN_SECONDS) * 1000;
+  const ends = await ownPaymentEndsAt(req, stellarExpiresAt);
+  const own = ends == null ? null : ends - Date.now() - allowance;
+  if (own != null && items > 1 && own < BATCH_PAYMENT_LIFE_SECONDS * 1000) {
+    const mode = evmValidityMode(), life = BATCH_PAYMENT_LIFE_SECONDS + allowance / 1000;
+    const left = Math.max(0, Math.floor((own + allowance) / 1000));
+    if (mode !== "off") console.warn(`[evm-validity] ${mode === "enforce" ? "refused" : "would refuse"} ${BATCH_SLUG}: ${left} s of validity left, ${life} s needed`);
+    if (mode === "enforce") {
+      markPaymentRefusal(req, EVM_VALIDITY_REFUSAL);
+      throw bad(`The payment expires too soon: about ${left} s remain, and a batch of ${items} inputs needs about ${life} s to run and settle.${notChargedHere()} Nothing ran. Request a fresh 402 and sign a payment valid for 60 s or more.`, 422, { error: "payment_expires_before_run", hint: "payment-expires-before-run" });
+    }
+  }
+  // The presented windows (a short-lived payment's own, a caller's deadline) shorten the run and refuse nothing.
+  const presented = evmCredentialBudgetMs(req);
+  return own == null ? presented : Math.min(own, presented ?? Infinity);
+}
 const LIST_PRICE = "$0.001";
 /** The discount: BATCH_DISCOUNT_BPS basis points (0 to BATCH_DISCOUNT_BPS_CEILING, default 1000) off a call of at least BATCH_DISCOUNT_MIN_ITEMS inputs (2 to BATCH_ITEMS_CEILING, default 10). */
 export const BATCH_DISCOUNT_BPS_DEFAULT = 1000;
@@ -248,10 +298,23 @@ export function makeBatchHandler(deps = {}) {
     if (!enabled()) throw batchNotOffered();
     const { def, inputs, prepared, unitMicro, totalMicro, listMicro, discountBps } = readBatch(input, deps.refusalOf ? { refusalOf: deps.refusalOf } : {});
     const contract = (deps.contractEnabled || paidAnswerContractEnabled)() ? paidAnswerContractOf(def) : null;
+    const budgetMs = await runBudgetMs(req, inputs.length, deps);
+    const runMs = Math.max(1, Math.floor(Math.min(deps.ceilingMs || BATCH_CEILING_MS, budgetMs ?? Infinity)));
+    const endsAt = Date.now() + runMs;
+    const answer = {
+      slug: def.slug,
+      items: inputs.length,
+      complete: true,
+      pricing: { perItemUsd: usdOfMicro(unitMicro), items: inputs.length, listUsd: usdOfMicro(listMicro), discountBps, priceUsd: usdOfMicro(totalMicro), rule: discountBps ? "the tool's list price times the inputs, less the batch discount" : "the tool's list price times the inputs" },
+      results: [],
+    };
+    const maxBytes = deps.maxAnswerBytes || BATCH_MAX_ANSWER_BYTES;
+    let heldBytes = Buffer.byteLength(JSON.stringify(answer), "utf8"), tooLarge = false;
     // Any failure stops the batch: no further input is started after it.
     let refusing = false;
-    const results = await withBudgetCeiling(deps.ceilingMs || BATCH_CEILING_MS, () => mapLimit(prepared, BATCH_CONCURRENCY, async (one, index) => {
+    const results = await withBudgetCeiling(runMs, () => mapLimit(prepared, BATCH_CONCURRENCY, async (one, index) => {
       if (refusing) return { ok: false, notStarted: true, index };
+      if (Date.now() >= endsAt) { refusing = true; return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) }; }
       // From here this batch has done work a refusal leaves unpaid.
       markSpentBeforeAnswer(req);
       try {
@@ -259,12 +322,18 @@ export function makeBatchHandler(deps = {}) {
         if (value && typeof value === "object" && value.__binary) { refusing = true; return { ok: false, index, error: bad("the tool answered bytes", 502) }; }
         const missing = unmetFields(contract, value);
         if (missing.length) { refusing = true; return { ok: false, index, error: bad(`the answer did not hold what ${def.slug} promises before payment (${missing.join(", ")})`, CONTRACT_UNMET_STATUS, { hint: CONTRACT_UNMET_HINT, missing }) }; }
+        // Counted now, so answers that cannot be sent are never held.
+        heldBytes += Buffer.byteLength(JSON.stringify({ index, answer: value }), "utf8") + (index ? 1 : 0);
+        if (heldBytes > maxBytes) { refusing = tooLarge = true; return { ok: false, notStarted: true, index }; }
         return { ok: true, index, value };
       } catch (e) {
         refusing = true;
+        // Cut off by the batch's own clock, whatever the read said of it.
+        if (Date.now() >= endsAt - CLOCK_SLACK_MS) return { ok: false, index, error: bad("the batch ran out of time", 503, { outOfTime: true }) };
         return { ok: false, index, error: e };
       }
     }));
+    if (tooLarge) throw bad(`The answers to these ${inputs.length} inputs are larger than one batch answer holds; send fewer inputs per batch.${notChargedHere()}`, 422, { error: "batch_answer_too_large", hint: "batch-answer-too-large" });
     const notDone = results.filter((r) => !r.ok);
     if (notDone.length) {
       const failed = notDone.filter((r) => !r.notStarted);
@@ -275,22 +344,14 @@ export function makeBatchHandler(deps = {}) {
         const named = callers.slice(0, 10).map((r) => `inputs[${r.index}] (${String(r.error?.message || "refused").slice(0, 200)})`).join("; ");
         throw bad(`${callers.length} of ${inputs.length} input(s) could not be run: ${named}.${unstarted} Fix or remove them and send again; a batch is answered whole or not at all.${notChargedHere()}`, 422, { attribution: "caller", failedInputs: callers.map((r) => r.index) });
       }
+      if (failed.length && failed.every((r) => r.error?.outOfTime)) throw bad(`The batch ran out of time with ${notDone.length} of ${inputs.length} input(s) not answered; a batch is answered whole or not at all.${notChargedHere()} ${inputs.length > 1 ? "Send fewer inputs per batch." : `Call ${def.slug} directly.`}`, 422, { error: "batch_out_of_time", hint: "batch-out-of-time", attribution: "caller" });
       const worst = failed.map((r) => statusOf(r.error)).sort((a, b) => b - a)[0] || 503;
       const retryAfter = failed.map((r) => r.error?.retryAfter).filter(Number.isInteger).sort((a, b) => b - a)[0];
       const unmet = failed.find((r) => r.error?.hint === CONTRACT_UNMET_HINT);
       const why = unmet ? ` inputs[${unmet.index}]: ${String(unmet.error.message).slice(0, 200)}.` : "";
       throw bad(`${notDone.length} of ${inputs.length} input(s) could not be completed on the source's side;${why} a batch is answered whole or not at all.${notChargedHere()} Retry later.`, worst === 429 ? 503 : worst >= 500 ? worst : 502, { attribution: "upstream", ...(unmet ? { hint: CONTRACT_UNMET_HINT, missing: unmet.error.missing } : {}), ...(Number.isInteger(retryAfter) ? { retryAfter } : {}) });
     }
-    const answer = {
-      slug: def.slug,
-      items: inputs.length,
-      complete: true,
-      pricing: { perItemUsd: usdOfMicro(unitMicro), items: inputs.length, listUsd: usdOfMicro(listMicro), discountBps, priceUsd: usdOfMicro(totalMicro), rule: discountBps ? "the tool's list price times the inputs, less the batch discount" : "the tool's list price times the inputs" },
-      results: results.map((r) => ({ index: r.index, answer: r.value })),
-    };
-    if (Buffer.byteLength(JSON.stringify(answer), "utf8") > (deps.maxAnswerBytes || BATCH_MAX_ANSWER_BYTES)) {
-      throw bad(`The answers to these ${inputs.length} inputs are larger than one batch answer holds; send fewer inputs per batch.${notChargedHere()}`, 422, { error: "batch_answer_too_large" });
-    }
+    answer.results = results.map((r) => ({ index: r.index, answer: r.value }));
     return answer;
   };
 }
@@ -305,7 +366,7 @@ const def = {
   price: LIST_PRICE,
   quote: batchQuote,
   // One input, quoted at the list price: what the listing keep-alive buys.
-  fromInput: { slug: "token-count", inputs: [{ text: "Hello from Agent402!" }] },
+  fromInput: { slug: "dns", inputs: [{ name: "example.com", type: "A" }] },
   quoteBasis: (body) => { try { const r = readBatch(body); return { tool: r.def.slug, items: r.inputs.length, discountBps: r.discountBps }; } catch { return null; } },
   quoteFormula: "the named tool's list price times the number of inputs, less the batch discount on a large call",
   // The gates that check input before payment (src/handler-input.js
