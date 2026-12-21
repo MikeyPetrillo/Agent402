@@ -742,6 +742,7 @@ import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, warmFind, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
+import { notOfferedHint } from "./find-scope.js";
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
@@ -7996,6 +7997,13 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   // unchanged; a lookup is not demand, so it records no wish. A host or
   // address no held seller matches gets no block and takes the miss path.
   try { const block = sellerLookupBlock(q, { baseUrl: BASE_URL, miss: catalogMiss }); if (block) result.seller = block; } catch { /* a lookup is an extra; find answers regardless */ }
+  // A part of the task no tool here does (src/find-scope.js), beside rows
+  // that do the rest: the hint names it and the part alone is recorded as a
+  // need. A miss takes the paths below and records the whole query.
+  if (!catalogMiss && result.notOffered?.length) {
+    result.hint = notOfferedHint(result.notOffered, "POST /api/wish");
+    if (!quiet) for (const n of result.notOffered) try { recordWish({ need: n.need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
+  }
   if (catalogMiss) {
     let served = false;
     if (result.relatedSellers) {

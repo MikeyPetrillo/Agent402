@@ -279,6 +279,7 @@ const toolHit = {
     price: { type: "string", description: "List price, e.g. $0.001" },
     access: { type: "string", description: "free here vs wallet required" },
     description: { type: "string" },
+    covers: { type: "array", items: { type: "string" }, description: "catalog.search: the checks a multi-check tool runs, or a skill pack's steps" },
     inputSchema: { type: "object", description: "JSON Schema for the tool's params", additionalProperties: true },
     name: { type: "string" },
     example: { description: "Worked example input" },
@@ -291,6 +292,17 @@ const toolHit = {
         arguments: { type: "object", additionalProperties: true },
       },
     },
+  },
+};
+
+// A part of the task no tool here does yet (src/find-scope.js).
+const NOT_OFFERED_SCHEMA = {
+  type: "array",
+  description: "Present when a part of the task is not offered here yet: the rows answer the rest",
+  items: {
+    type: "object",
+    properties: { aspect: { type: "string" }, note: { type: "string" }, need: { type: "string" }, outsideSellers: { type: "string", description: "The router's search for this part among indexed outside sellers" } },
+    additionalProperties: true,
   },
 };
 
@@ -317,7 +329,8 @@ export const META_OUTPUT_SCHEMAS = {
       results: { type: "array", items: toolHit, description: "Matching catalog tools" },
       workflows: { type: "array", items: workflowHit, description: "Matching skill-pack workflows" },
       workflowsUsage: { type: "string" },
-      hint: { type: "string", description: "Shown when the match is weak - points at demand.request" },
+      hint: { type: "string", description: "Shown when the match is weak, or when a part of the task is not offered - points at demand.request" },
+      notOffered: NOT_OFFERED_SCHEMA,
       usage: { type: "string" },
       message: { type: "string", description: "Present when nothing matched" },
     },
@@ -333,6 +346,7 @@ export const META_OUTPUT_SCHEMAS = {
       workflowsUsage: { type: "string" },
       relatedSellers: { type: "array", items: { type: "object", additionalProperties: true } },
       plan: { type: "object", additionalProperties: true, description: "Present when the task names several steps: each step ranked by this free search (no model), with an estimated total and the paid decide upgrade" },
+      notOffered: NOT_OFFERED_SCHEMA,
       hint: { type: "string" },
       usage: { type: "string" },
       message: { type: "string" },
@@ -699,6 +713,11 @@ export function claudeCodeNpmCommand(env = {}) {
   return `claude mcp add agent402 -s user${flags} -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`;
 }
 
+/** What to do after changing the pinned version, in one sentence pair. */
+export function afterVersionChangeText() {
+  return `After changing the pinned version, run npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version once in a terminal before restarting the app, so its first start is not a download that can run past the app's start-up limit. Or install it once with npm i -g agent402-mcp@${AGENT402_MCP_VERSION} and use agent402-mcp as the command.`;
+}
+
 export function mcpInstallHints(baseUrl) {
   const hosted = `${baseUrl}/mcp`;
   return {
@@ -721,6 +740,12 @@ export function mcpInstallHints(baseUrl) {
       },
     },
     npm: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
+    // A changed pin's first start downloads the package, which can outlast a
+    // client's start-up limit: fetching it once beforehand, or installing it
+    // globally, means an app start never downloads anything.
+    warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
+    globalInstall: `npm i -g agent402-mcp@${AGENT402_MCP_VERSION}`,
+    afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,

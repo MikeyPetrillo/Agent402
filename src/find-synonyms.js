@@ -82,8 +82,9 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["tabular", "audit"], add: ["csv-lint"] },
   // Canonical JSON (sorted keys) is json-format's canonical mode.
   { when: ["canonicalize", "json"], add: ["json-format"] },
-  // Auditing a website is the domain audit.
-  { when: ["website", "audit"], add: ["domain-audit"] },
+  // Auditing a website is the domain audit, unless the query names a page
+  // check the launch and SEO tools make (their own words rank them).
+  { when: ["website", "audit"], add: ["domain-audit"], unless: ["seo", "launch", "speed", "performance", "lighthouse", "vitals", "links"] },
   { when: ["summarization"], add: ["summarize"] },
   { when: ["whale", "transfers"], add: ["asset-transfers"] },
   { when: ["cited", "answer"], add: ["answer"] },
@@ -152,7 +153,7 @@ export const FIND_SYNONYMS = Object.freeze([
   // Researching a topic is a cited web answer about it; "research" alone
   // keeps the research reports first.
   { when: ["research", "topic"], add: ["answer"] },
-].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add) })));
+].map((r) => Object.freeze({ when: Object.freeze(r.when), add: Object.freeze(r.add), ...(r.unless ? { unless: Object.freeze(r.unless) } : {}) })));
 
 /**
  * Append the catalog words the query's synonyms name. Mutates `terms`;
@@ -165,7 +166,7 @@ export function applySynonyms(terms) {
   const have = new Set(terms);
   const from = new Map();
   for (const rule of FIND_SYNONYMS) {
-    if (!rule.when.every((w) => have.has(w))) continue;
+    if (!rule.when.every((w) => have.has(w)) || (rule.unless && rule.unless.some((w) => have.has(w)))) continue;
     for (const a of rule.add) {
       if (!have.has(a)) { terms.push(a); have.add(a); }
       from.set(a, [...new Set([...(from.get(a) || []), ...rule.when])]);

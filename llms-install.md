@@ -183,6 +183,22 @@ card at `https://agent402.tools/reports`; the card price includes payment
 processing, so an agent paying per call pays less for the same report.
 `https://agent402.tools/api/pricing` has every current price.
 
+## Changing the pinned version
+
+After changing the pinned version, run this once in a terminal before
+restarting the app, so its first start is not a download that can run past
+the app's start-up limit:
+
+```bash
+npx -y agent402-mcp@0.23.8 --version
+```
+
+Or install it once and use `agent402-mcp` as the command:
+
+```bash
+npm i -g agent402-mcp@0.23.8
+```
+
 ## Verifying it works
 
 After install, ask the agent to run a free tool - e.g. "use agent402 to

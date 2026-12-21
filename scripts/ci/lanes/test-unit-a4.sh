@@ -124,6 +124,10 @@ t node scripts/test-svm-facilitator-split.js
 t node scripts/test-find.js
 # /api/find synonym table: every rule names a catalog word and ranks its tool (offline)
 t node scripts/test-find-synonyms.js
+# /api/find scope: a part of the task not offered is set aside and named, real words are not "corrected", website queries rank chain and API-spec tools last (booted, offline)
+t node scripts/test-find-scope.js
+# catalog.search row text: whole sentences, never cut mid-word, and covers for multi-check tools and skill packs (offline, then booted)
+t node scripts/test-search-summary.js
 # The search's meaning leg: the vector file and phrase table, wrong first answers that must stay fixed on all four search surfaces, honest no-match, words alone without the file (booted, offline)
 t node scripts/test-find-meaning.js
 # Reader searches find the article extractor through its aliases, on the real catalog (booted free-mode server)
