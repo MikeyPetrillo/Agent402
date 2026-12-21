@@ -1584,9 +1584,9 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
     for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
   for (const [x, y] of d(8, 8, "4")) for (const after of ["\n2026", "\n529 8057", "\n1999"]) ok(!post([`Card number:\n${x}\n${y}${after}`]).masked, `control kept as sent: a number that is no expiry or code after the digits (${JSON.stringify(after)}, ${x})`);
   {
-    const t0 = performance.now();
+    const t0 = oursMs();
     post([`Card number:\n41111111\n11111111\n123${" ".repeat(60000)}x`, `Card number:\n41111111\n11111111\n123${" \t".repeat(2400)}456`]);
-    ok(performance.now() - t0 < 500, `a card's next line with a long run of spaces is read in linear time (${Math.round(performance.now() - t0)} ms)`);
+    ok(oursMs() - t0 < 500, `a card's next line with a long run of spaces is read in linear time (${Math.round(oursMs() - t0)} ms)`);
   }
   for (const lab of ["Debit card:", "Discover card number:", "PAN:", "Card details:", "Credit card info:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
   // A real phrase among ordinary listed words before and after it.
@@ -1655,6 +1655,11 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       "thirds, two in one field": (c) => [`can you help ${c(0, 4)} and ${c(4, 8)}`, `${c(8, 12)} is that all`],
       "thirds, one word at one break": (c) => [`can you help ${c(0, 4)}`, `and ${c(4, 8)}`, `${c(8, 12)} is that all`],
       "5, 5 and 2, a name between": (c) => [c(0, 5), "Jane", c(5, 10), `${c(10, 12)} is that correct`],
+      "4, 4 and 4, a word inside the middle part": (c) => [`can you help ${c(0, 4)}`, `${c(4, 6)} um ${c(6, 8)}`, `${c(8, 12)} is that all`],
+      "4, 4 and 4, a word inside the last part": (c) => [c(0, 4), c(4, 8), `${c(8, 10)} and ${c(10, 12)} is that correct`],
+      "5, 5 and 2, a word before the last part": (c) => [c(0, 5), c(5, 10), `and ${c(10, 12)} is that correct`],
+      "8 and 4, a full name between": (c) => [c(0, 8), "Jane Roe", `${c(8, 12)} is that correct`],
+      "4 and 8, a full name between": (c) => [`restore my old account with ${c(0, 4)}`, "Jane Roe", c(4, 12)],
       "5, 5 and 2, one word at the first break": (c) => [c(0, 5), `and ${c(5, 10)}`, `${c(10, 12)} is that correct`],
     };
     for (const [name, make] of Object.entries(shapes)) {
@@ -1668,11 +1673,23 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       ok(lost === 0 && left === 0, `"${note}" between a phrase's parts (${cut} and ${12 - cut}) stays as sent, the parts masked (lost ${lost}, parts left ${left})`);
     }
   }
+  // An ordinary message beside a name field, among twelve listed words that
+  // are the other fields' whole text, stays as sent whatever their checksum.
+  {
+    let lost = 0;
+    for (let t = 0; t < 400; t++) {
+      const p = t % 2 ? realPhrase(16) : realPhrase(16).reverse(), v = { a: p.slice(0, 3).join(" "), name: "Jane Roe", b: p.slice(3, 6).join(" "), note: "hello there, see you", c: p.slice(6, 9).join(" "), d: p.slice(9).join(" ") };
+      const r = fi.screenPost({ fields: Object.keys(v).map((name) => ({ name, maxLength: 500, type: "text" })) }, v).fields;
+      if (r.note !== v.note || r.name !== v.name) lost++;
+    }
+    ok(lost === 0, `a name and a message among a phrase's parts stay as sent (400 posts; lost ${lost})`);
+  }
+  for (const lab of ["Debit account number:", "Direct debit account number:"]) for (const [x, y] of d(8, 8, "4")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
   // Hostile shape for the label reading: many short lines with colons.
   {
-    const t0 = performance.now();
+    const t0 = oursMs();
     post(Array.from({ length: 13 }, () => "a b:\n".repeat(1000)));
-    const ms = performance.now() - t0;
+    const ms = oursMs() - t0;
     ok(ms < 1000, `13 fields of 5000 characters of "a b:" lines are read in linear time (${Math.round(ms)} ms)`);
   }
   // A sentence's end inside the words between two listed ones ends a stretch.

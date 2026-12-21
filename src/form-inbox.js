@@ -268,7 +268,7 @@ const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
 // ("Card number:", "card #", "visa:"), and without a number word it is three
 // words at most ("My CC"), so a sentence that only mentions a card ("my card
 // was charged twice:", "I paid by Visa.") is no label.
-const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?: account)?(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?: account)?(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|account|(?:account\s*)?(?:number|num|no\.?|#))|\s*[:#=\-])|(?:debit|discover)\s*(?:card\s*)?(?:account\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?: account)?(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?: account)?(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|account|(?:account\s*)?(?:number|num|no\.?|#))|\s*[:#=\-])|(?:debit(?:\s*card(?:\s*account)?)?|discover(?:\s*card)?(?:\s*account)?)\s*(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
 // "PAN" only in capitals: "Frying pan", "Peter Pan"
 const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|NUMBER|[Nn]um|NUM|[Nn]o\.?|NO\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
 const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
@@ -744,7 +744,7 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
           if (even([...seq, gap]) && fillersFew(j - seq.length, j)) { seq.push(gap); size++; continue; }
           if (size < 2) { fits = false; break; }
           if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
-          if (gap === 1) breakWords.add(words[L[j] + 1].w); else breaksOne = false;
+          if (gap === 1 || (offs && fieldOf(L[j + 1]) - fieldOf(L[j]) > 1)) breakWords.add(words[L[j] + 1].w); else breaksOne = false;
           minPiece = Math.min(minPiece, size);
           pieces++; size = 1; seq = [];
         }
@@ -760,24 +760,23 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
         // or by single unlisted words of any kind ("... year um. wave ... uh.
         // legal ...") when the pieces are few and each three words or more
         minPiece = Math.min(minPiece, size);
-        // Over a post's fields joined, one break alone is a separator only
-        // when the words come from two fields, when it is a whole field of
-        // its own ("Jane"), or when it falls between two fields that give
-        // three words or more each: one word of an ordinary field between
-        // the parts ("hello there, see you") is none.
-        const oneBreak = () => {
-          const per = new Map();
-          for (const i of L) { const f = fieldOf(i); per.set(f, (per.get(f) || 0) + 1); }
-          if (per.size === 2) return true;
-          const b = L.findIndex((x, n) => n && x - L[n - 1] > 1);
-          const f = fieldOf(L[b] - 1);
-          if (f !== fieldOf(L[b - 1]) && f !== fieldOf(L[b])) return true;
-          const x = fieldOf(L[b - 1]), y = fieldOf(L[b]);
-          return x !== y && per.get(x) >= 3 && per.get(y) >= 3;
-        };
-        const sameSeparator = pieces > 1 && (pieces > 2 || !offs || oneBreak()) && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
+        const sumOk = (l) => (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(l.map((i) => words[i].w));
+        if (!fits || size < 2 || pieces > PIECES || !sumOk(L)) continue;
+        // Over a post's fields joined, a field with words of its own is an
+        // ordinary note ("hello there, see you"), and its words no part or
+        // separator, when the other fields are a whole phrase and nothing
+        // else.
+        const besideWhole = () => [...new Set(L.map(fieldOf))].some((q) => {
+          const rest = listed.slice(o0, o1 + 1).filter((i) => fieldOf(i) !== q);
+          if (rest.length !== W) return false;
+          const others = new Set(rest.map(fieldOf));
+          let n = 0, own = false;
+          words.forEach((x, i) => { const f = fieldOf(i); if (others.has(f)) n++; else if (f === q && !x.on) own = true; });
+          return own && n === W;
+        });
+        const sameSeparator = pieces > 1 && (!offs || !besideWhole()) && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
         if (fits && (inside || exactOnly.has(chain)) && !padded && !sameSeparator) fits = false;
-        if (fits && size >= 2 && pieces <= PIECES && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) {
+        if (fits) {
           // over a post's fields, each field's own words are masked, so an
           // ordinary field between the parts ("Jane Roe") stays as sent
           if (!offs) put(L[0], L[W - 1]);
