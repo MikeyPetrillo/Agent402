@@ -17,7 +17,9 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const NEED = "accessibility (WCAG) check of a web page";
 
 async function burst(label, extra) {
-  const child = spawn(process.execPath, ["--import", join(ROOT, "scripts", "lib", "count-route-queries.js"), join(ROOT, "src", "server.js")], {
+  // The crawl is switched on only to hold the index not ready: its first run
+  // is deferred past the test, and no request leaves loopback.
+  const child = spawn(process.execPath, ["--import", join(ROOT, "scripts", "lib", "loopback-only-preload.js"), "--import", join(ROOT, "scripts", "lib", "count-route-queries.js"), join(ROOT, "src", "server.js")], {
     env: { ...process.env, ...ownStoreEnv(`find-scope-wish-${label}`), FREE_MODE: "true", PORT: "0", CI: "1", ROUTER_WORKERS: "off", MONITOR_SCHEDULER: "off", FREE_ALERTS: "off", FOLLOWUPS: "off", MPP_INDEX_CRAWL: "off", ...extra },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -41,7 +43,7 @@ async function burst(label, extra) {
   }
 }
 
-const notReady = await burst("notready", { X402_INDEX_CRAWL: "on", INDEX_FIRST_CRAWL_DELAY_MS: "600000" });
+const notReady = await burst("notready", { X402_INDEX_CRAWL: "on", INDEX_FIRST_CRAWL_DELAY_MS: "999999999" });
 ok(notReady.indexing, "the first server's seller index is not ready");
 ok(notReady.answers.every((a) => a.notOffered?.[0]?.aspect === "accessibility" && !a.weakMatches), "every answer is served with the accessibility note");
 ok(notReady.needReads === 0, `no outside-seller read for the need while the index is not ready (${notReady.needReads} of 12)`);

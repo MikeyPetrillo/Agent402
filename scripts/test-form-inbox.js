@@ -1495,6 +1495,7 @@ let tsId = null;
   }
 }
 
+const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) => luhn(a + b));
 // Two evasions together, each masked alone: a card in two groups on two
 // lines of one field, and a phrase whose halves carry a filler word, split
 // across fields or with commas in the other half. Controls: a column of
@@ -1507,7 +1508,7 @@ let tsId = null;
     ["8 and 8 digits on two lines (CRLF)", ["my card\r\n41111111\r\n11111111\r\nexp 12/29"]],
     ["12 and 4 digits on two lines", ["411111111111\n1111"]],
     ["4 and 12 digits on two lines", ["4111\n111111111111"]],
-    ["8 and 8 digits, a blank line between", ["41111111\n\n11111111"]],
+    ["8 and 8 digits, a blank line between, a card named", ["card:\n41111111\n\n11111111"]],
   ]) ok(post(vals).masked && !post(vals).values.join("").replace(/\D/g, "").includes("4111111111111111"), `card split across two lines is masked: ${label}`);
   for (const [label, vals] of [
     ["filler half, comma half, one field", [`${w.slice(0, 6).join(" um ")} ${w.slice(6).join(" , ")}`]],
@@ -1515,6 +1516,34 @@ let tsId = null;
     ["filler half and comma half in two fields", [w.slice(0, 6).join(" um "), w.slice(6).join(" , ")]],
     ["'and' filler halves in two fields", [w.slice(0, 6).join(" and "), w.slice(6).join(" and ")]],
   ]) ok(!leaks(vals, w), `phrase with two evasions together is masked: ${label}`);
+  // Pairs that pass the card checksum and start like a card, so these
+  // controls fail if the two-line reading is too wide.
+  const luhn = (d) => { let sum = 0; for (let i = 0; i < d.length; i++) { let x = +d[d.length - 1 - i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } sum += x; } return sum % 10 === 0; };
+  const pairs = (a, b, lead, count) => { const out = []; for (let i = 0; out.length < count && i < 1e6; i++) { const h = createHash("sha256").update(`pair ${a} ${b} ${i}`).digest("hex").replace(/[a-f]/g, (c) => String(c.charCodeAt(0) % 10)); const x = lead + h.slice(0, a - 1), y = h.slice(a, a + b); if (luhn(x + y)) out.push([x, y]); } return out; };
+  const zipPhone = pairs(5, 10, "2", 3), phoneZip = pairs(10, 5, "4", 3), orders = pairs(8, 8, "3", 3);
+  const colOk = (() => { const col = pairs(8, 8, "5", 3).flat(); return col; })();
+  ok(cardDigitsOk(zipPhone, luhn) && cardDigitsOk(orders, luhn), "the controls' digit pairs pass the card checksum");
+  for (const [zip, phone] of zipPhone) ok(!post([`Jo Smith\n12 Oak St\nRaleigh, NC\n${zip}\n${phone}`]).masked, `control kept as sent: an address, a zip then a phone (${zip})`);
+  for (const [phone, zip] of phoneZip) ok(!post([`call ${phone}\n${zip}`]).masked, `control kept as sent: a phone then a zip (${zip})`);
+  for (const [a, b] of orders) ok(!post([`orders:\n${a}\n${b}`]).masked, `control kept as sent: two order numbers on two lines (${a})`);
+  ok(!post([`orders:\n${colOk.join("\n")}`]).masked, "control kept as sent: a column of six order numbers");
+  // A card over lines with other separators, in a value that names a card.
+  for (const v of ["card:\n4111 1111\n11111111", "card:\n41111111\n1111 1111", "card:\n4111-1111\n11111111", "card:\n411111\n111111\n1111", "card:\n41111\n11111\n111111", "card:\n41111111,\n11111111", "card:\n41111111.\n11111111", "card:\u202841111111\u202811111111", "card:\u008541111111\u008511111111"])
+    ok(post([v]).masked && !post([v]).values[0].replace(/\D/g, "").includes("4111111111111111"), `card over lines with other separators is masked: ${JSON.stringify(v)}`);
+  for (const [zip, phone] of zipPhone) ok(!post([`Business card:\nJo Smith\n${zip}\n${phone.slice(0, 3)}-${phone.slice(3, 6)}-${phone.slice(6)}`]).masked, `control kept as sent: a business card's zip and phone (${zip})`);
+  // A real phrase (it carries its checksum), split or padded two ways at once.
+  const realPhrase = (bytes) => { const ent = randomBytes(bytes), cs = (bytes * 8) / 32; let x = (BigInt("0x" + ent.toString("hex")) << BigInt(cs)) | BigInt(createHash("sha256").update(ent).digest()[0] >> (8 - cs)); const out = []; for (let i = 0; i < (bytes * 8 + cs) / 11; i++) { out.unshift(BIP39_ENGLISH[Number(x & 2047n)]); x >>= 11n; } return out; };
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), q = realPhrase(32), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const [label, vals, pw] of [
+      ["fillers that change in one half, the other plain, one field", [`${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`], p],
+      ["the same, two fields", [alt(p.slice(0, 6)), p.slice(6).join(" ")], p],
+      ["a filler half, then a labeled plain half", [p.slice(0, 6).join(" um "), `part two: ${p.slice(6).join(" ")}`], p],
+      ["a filler half, then a labeled filler half", [p.slice(0, 6).join(" um "), `rest: ${p.slice(6).join(" um ")}`], p],
+      ["thirds of four with one word between", [`${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")}`], p],
+      ["24 words, fillers that change in one half", [`${alt(q.slice(0, 12))} ${q.slice(12).join(" ")}`], q],
+    ]) ok(!leaks(vals, pw), `real phrase, two evasions together, masked: ${label}`);
+  }
   for (const [label, vals] of [
     ["a column of order numbers", ["orders:\n12345678\n87654321\n11223344"]],
     ["a shopping list with and", ["we need apples and pears and milk and bread and eggs, then call about the order today"]],

@@ -247,20 +247,37 @@ const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) 
 //     a card is written: a list of numbers ("218,96,189,78") is not read as one.
 // Each card's span [start, end) is pushed to `out`.
 const LOOSE_GAP_RE = /^[ .-]+$/;
-// Two groups on two lines ("41111111" then "11111111"): one or more line
-// breaks, spaces or tabs beside them, read only for a window of exactly two
-// groups (a column of numbers is not read as one card).
-const LINE_GAP_RE = /^[ \t]*(?:\r?\n[ \t]*)+$/;
+// Two groups on two lines ("4111" then "111111111111"): one or more line
+// breaks, spaces or tabs between them. Read only for the splits a 16-digit
+// card is written in, never inside a longer column of numbers (no group on
+// the line before or after), and 8 then 8 (the shape of two order numbers
+// or two dates) only in a value that names a card. A zip beside a phone
+// (5 and 10) is never read.
+const LINE_BREAK = "\\r\\n\\v\\f\\u0085\\u2028\\u2029";
+const LINE_GAP_RE = new RegExp(`^[ \\t]*(?:[${LINE_BREAK}][ \\t]*)+$`);
+// In a value that names a card, a card over two or more lines with other
+// separators too ("4111 1111" then "11111111", "41111111," then "11111111"):
+// any run of line breaks, spaces, tabs, dots, commas and dashes between
+// groups, so long as one is a line break. Never a zip on one line and a phone
+// on another (an address block that says "card" is still an address).
+const MIXED_GAP_RE = new RegExp(`^[ \\t.,\\-${LINE_BREAK}]+$`);
+const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
+const ZIP_LINE = (l) => (l.length === 1 && l[0] === 5) || (l.length === 2 && l[0] === 5 && l[1] === 4);
+const PHONE_LINE = (l) => { const t = l.reduce((a, b) => a + b, 0); return (t === 10 || t === 11 || t === 7) && l.every((x) => x <= 4 || x === t); };
+const LINE_CARD_CUE_RE = /(?<![a-z])(?:card|credit|debit|visa|mastercard|amex|discover|cc|exp|expiry|expires|cvv|cvc)(?![a-z])/i;
 const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
 const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
 function cardWindowSpans(v, groups, out) {
   const n = groups.length;
-  const loose = new Uint8Array(n), printed = new Uint8Array(n), line = new Uint8Array(n);
+  const loose = new Uint8Array(n), printed = new Uint8Array(n), line = new Uint8Array(n), mixed = new Uint8Array(n), brk = new Uint8Array(n);
+  let cue = null; // does the value name a card (read once, when needed)
   for (let i = 1; i < n; i++) {
     const raw = v.slice(groups[i - 1].end, groups[i].start);
     loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
     line[i] = LINE_GAP_RE.test(raw) ? 1 : 0;
+    mixed[i] = MIXED_GAP_RE.test(raw) ? 1 : 0;
+    brk[i] = mixed[i] && BREAK_RE.test(raw) ? 1 : 0;
     printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
   }
   const len = (i) => groups[i].digits.length;
@@ -283,7 +300,21 @@ function cardWindowSpans(v, groups, out) {
       }
     }
     // two groups on two lines
-    if (alone && s + 1 < n && line[s + 1] && len(s) + len(s + 1) >= 13 && len(s) + len(s + 1) <= 19) push(s, s + 1, g.digits + groups[s + 1].digits, false);
+    if (alone && s + 1 < n && line[s + 1] && !(s > 0 && line[s]) && !(s + 2 < n && line[s + 2])) {
+      const a = len(s), b = len(s + 1);
+      if ((a === 4 && b === 12) || (a === 12 && b === 4) || (a === 8 && b === 8 && (cue ??= LINE_CARD_CUE_RE.test(v)))) push(s, s + 1, g.digits + groups[s + 1].digits, false);
+    }
+    // mixed, over lines, in a value that names a card
+    if (alone && s + 1 < n && mixed[s + 1] && (cue ??= LINE_CARD_CUE_RE.test(v))) {
+      let d = g.digits, broke = false;
+      const lines = [[len(s)]];
+      for (let e = s + 1; e < n && mixed[e]; e++) {
+        d += groups[e].digits;
+        if (d.length > 19) break;
+        if (brk[e]) { broke = true; lines.push([len(e)]); } else lines[lines.length - 1].push(len(e));
+        if (broke && d.length >= 13 && !(lines.some(ZIP_LINE) && lines.some(PHONE_LINE))) push(s, e, d, false);
+      }
+    }
     // printed
     if (alone && len(s) === 4 && s + 2 < n && printed[s + 1] && printed[s + 2]) {
       const d3 = g.digits + groups[s + 1].digits + groups[s + 2].digits;
@@ -519,16 +550,27 @@ const PHRASE_SURE = 20;
 // Two runs of PHRASE_RUN_MIN or more with at most this many other words
 // between them ("six words and then six words") are read as one.
 const PHRASE_BREAK_MAX = 2;
+const LABEL_AFTER_RE = /^ ?:/;
 const BIP39_INDEX = new Map(BIP39_ENGLISH.map((w, i) => [w, i]));
 function phraseChecksumOk(words) { // twelve words: 128 bits and their 4-bit checksum
   let n = 0n;
   for (const w of words) n = (n << 11n) | BigInt(BIP39_INDEX.get(w));
   return createHash("sha256").update(Buffer.from((n >> 4n).toString(16).padStart(32, "0"), "hex")).digest()[0] >> 4 === Number(n & 15n);
 }
+// Any length's checksum: n words carry 11n bits, the last n/3 of them the
+// first bits of the SHA-256 of the rest (12 words: 4 bits; 24: 8).
+function phraseChecksumOkN(words) {
+  const n = words.length, cs = n / 3, entBits = 11 * n - cs;
+  let x = 0n;
+  for (const w of words) x = (x << 11n) | BigInt(BIP39_INDEX.get(w));
+  const ent = Buffer.from((x >> BigInt(cs)).toString(16).padStart(entBits / 4, "0"), "hex");
+  const h = BigInt("0x" + createHash("sha256").update(ent).digest("hex").slice(0, 2)) >> BigInt(8 - cs);
+  return h === (x & ((1n << BigInt(cs)) - 1n));
+}
 /** `fields`: `v` is a post's fields joined. The words between two listed ones
  *  can then be another field's own, so only one and the same word each time
  *  ("part 1: legal", "part 2: winner") is read past. */
-function phraseSpans(v, out, { fields = false } = {}) {
+function phraseSpans(v, out, { fields = false, offs = null } = {}) {
   const words = [];
   for (const m of v.matchAll(/[A-Za-z]+/g)) { const w = m[0].toLowerCase(); words.push({ w, start: m.index, end: m.index + m[0].length, on: BIP39_ENGLISH_SET.has(w) }); }
   const put = (a, b) => out.push([words[a].start, words[b].end, "recovery_phrase", "a wallet recovery phrase"]);
@@ -561,6 +603,43 @@ function phraseSpans(v, out, { fields = false } = {}) {
     // listed words of the two, counted once where they overlap
     const shared = y.a > x.b ? 0 : (y.step === 1 ? (x.step === 1 ? x.b - y.a + 1 : Math.floor((x.b - Math.max(y.a, x.a)) / 2) + 1) : Math.floor((x.b - y.a) / 2) + 1);
     if (x.n + y.n - shared >= 12) { put(x.a, x.b); put(y.a, y.b); }
+  }
+  // Twelve listed words that carry a phrase's own checksum, at most
+  // PHRASE_BREAK_MAX other words between any two, laid out in at most three
+  // even pieces (each three or more words with the same spacing: none or
+  // one word between every two), the way a phrase is split or padded ("w1 um
+  // w2 uh ...", then "w7 w8 ...", or thirds with "and" between). A word
+  // followed by a colon is a label ("part two:"), not a phrase word. Prose
+  // rarely takes this shape and almost never carries the checksum; only a
+  // stretch of listed words that stands apart (the words before and after it
+  // further away) and is no more than two words longer than a phrase is read,
+  // so a long list of words is never searched for a checksum by chance.
+  {
+    const listed = [];
+    words.forEach((x, i) => { if (x.on && !LABEL_AFTER_RE.test(v.slice(x.end, x.end + 3))) listed.push(i); });
+    const chains = [];
+    listed.forEach((i, k) => { if (k && i - listed[k - 1] - 1 <= PHRASE_BREAK_MAX) chains[chains.length - 1][1] = k; else chains.push([k, k]); });
+    for (const [c0, c1] of chains) for (const W of [12, 24]) for (let k = c0; c1 - c0 + 1 <= W + 2 && k + W - 1 <= c1; k++) {
+      const L = listed.slice(k, k + W);
+      let fits = true, pieces = 1, size = 1, spacing = null;
+      for (let j = 0; j < W - 1 && fits; j++) {
+        const gap = L[j + 1] - L[j] - 1;
+        if (gap > PHRASE_BREAK_MAX) { fits = false; break; }
+        if (size >= 2 && gap === spacing) { size++; continue; }
+        if (size === 1 && gap <= 1) { spacing = gap; size++; continue; }
+        // a break between pieces: the piece so far must be whole
+        if (size < 3) { fits = false; break; }
+        pieces++; size = 1; spacing = null;
+      }
+      // Read whole, a post's fields: every field the words come from gives
+      // three or more of them (an email box holding "test" is no part).
+      if (fits && offs) {
+        const per = new Map();
+        for (const i of L) { let f = 0; while (f + 1 < offs.length && offs[f + 1] <= words[i].start) f++; per.set(f, (per.get(f) || 0) + 1); }
+        if ([...per.values()].some((c) => c < 3)) fits = false;
+      }
+      if (fits && size >= 3 && pieces <= 3 && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) put(L[0], L[W - 1]);
+    }
   }
   // One run: nothing stands between any two.
   for (let step = 1; step <= (runs.length === 1 ? 1 : fields ? 2 : 3); step++) for (let from = 0; from < step; from++) {
@@ -907,7 +986,7 @@ function postSpans(values) {
     let o = 0;
     for (const v of values) { offs.push(o); o += v.length + sep.length; }
     const joined = values.join(sep), found = [];
-    if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true }); }
+    if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true, offs }); }
     walletKeySpans(joined, found);
     for (const [a, b, kind, what] of found) {
       const cut = [];

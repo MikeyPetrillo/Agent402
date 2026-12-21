@@ -56,7 +56,7 @@ export const NOT_OFFERED_ASPECTS = Object.freeze([
     strong: / (?:a11y|wcag)(?= )/,
     context: / (?:web|website|websites|site|sites|webpage|webpages|page|pages|app|apps|url|urls|html|pdf|pdfs|document|documents|audit|audits|check|checks|checker|test|tests|testing|scan|scanner|compliance|compliant|contrast|aria|screen readers?|ui|ux|frontend|seo|launch|lighthouse|ada)(?= )/,
     // A clear web word ("our office website") wins over a place word.
-    web: / (?:web|website|websites|site|sites|webpage|webpages|page|pages|app|apps|url|urls|html|pdf|pdfs|ui|frontend)(?= )/,
+    web: / (?:web|website|websites|webpage|webpages|page|pages|app|apps|url|urls|html|pdf|pdfs|ui|frontend)(?= )/,
     physical: / (?:wheelchair|wheelchairs|venue|venues|building|buildings|transit|station|stations|parking|hotel|hotels|restaurant|restaurants|ramp|ramps|elevator|elevators|airport|airports|campus|office|offices|bathroom|bathrooms|restroom|restrooms|park|parks|trail|trails|stadium|museum|museums)(?= )/,
     with: /(?<= )(?:accessible|inaccessible|(?:colou?r )?contrast(?: ratios?)?|aria(?: labels?| roles?)?|alt text|keyboard navigation|focus order|screen readers?|section 508)(?= )/g,
     // Another website check the query names beside it: only then is the

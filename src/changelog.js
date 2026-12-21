@@ -113,7 +113,15 @@ const ENTRIES = [
       "Search: \"website audit\" beside an SEO, launch or speed word ranks the SEO, launch or page-speed tools first instead of the domain security audit.",
       "Search: `catalog.search` and `catalog.find` descriptions end on a whole sentence or a whole word, never mid-word or on an abbreviation; launch-check lists its checks, and a skill pack its steps, in `covers`. `/api/find` keeps the full description.",
       "Install: The install hints and the install guides say what to do after changing the pinned version: run `npx -y agent402-mcp@<version> --version` once before restarting the app, or install it globally, so the first start is not a download that can outlast the app's start-up limit.",
-      "Forms: A card number written in two groups on two lines of one message, and a recovery phrase split in halves where a filler word sits between the words of one half (in one message or across two fields), are now masked before the post is stored, as each already was when written one of those ways alone.",
+      "Site: The five-alert limit on free email alerts counts one inbox however its address is spelled (a `+tag`, Gmail's dots), as the other per-address limits do.",
+    ],
+  },
+  {
+    date: "2026-12-21",
+    title: "Masking in form inboxes",
+    shownWhen: formInboxOffered,
+    items: [
+      "Tools: Form inboxes (on a server that sets `FORM_INBOX=on`) mask more split spellings before a post is stored: a card number over two or more lines of one message (with other separators too when the message names a card; never a zip and a phone), and a recovery phrase split or padded two ways at once (halves with filler words, a labeled second half in another field, thirds with a word between), as each already was when written one of those ways alone.",
     ],
   },
   {
