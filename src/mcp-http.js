@@ -2336,9 +2336,20 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             }
           } else if (weak && taskStr.trim() && !relatedSellers && !seller && !routeAcross && served !== null && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
+            // A part not offered is also recorded in our own words (one cluster).
+            for (const n of r.notOffered || []) try { recordWish({ need: n.need, source: "find-miss", ip }); } catch { /* best-effort */ }
           } else if (!weak && r.notOffered?.length && !quiet) {
-            // The rows do the rest; the part no tool here does is the need.
-            for (const n of r.notOffered) try { recordWish({ need: n.need, source: "find-miss", ip }); } catch { /* best-effort */ }
+            // The rows do the rest; the part no tool here does is the need,
+            // unless an indexed seller sells it or the sellers could not be read.
+            // The answer does not wait for that read.
+            const needs = r.notOffered.map((n) => n.need);
+            void (async () => {
+              for (const need of needs) {
+                let elsewhere = typeof externalServes === "function" ? null : false;
+                if (elsewhere === null) { try { elsewhere = await externalServes(need); } catch { elsewhere = null; } }
+                if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip }); } catch { /* best-effort */ }
+              }
+            })();
           }
           if (plan && !results.length && !r.packs?.length) {
             return mcpJsonResult({ task: taskStr, results: [], plan, usage: "Run each plan step with catalog.call { slug, params } in order." });

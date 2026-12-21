@@ -38,7 +38,7 @@ import * as inflightCover from "./inflight-cover.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
 import { IDEM_MAX_BODY_LABEL } from "./idempotency-limits.js";
 import { LATE_SETTLE_EXCEPTION, UNCONFIRMED_RECEIPT_EXCEPTION } from "./front-door.js";
-import { AGENT402_MCP_VERSION, afterVersionChangeText } from "./mcp-flagship.js";
+import { AGENT402_MCP_VERSION, afterVersionChangeCommands } from "./mcp-flagship.js";
 import { connectorWires } from "./connector-pay.js";
 import { OCR_LARGE_PIXELS } from "./tools/ocr-kit.js";
 import { asyncProfileOf } from "./slow-routes.js";
@@ -3526,9 +3526,9 @@ Paid tools from a wallet, through the stdio server:
 \`\`\`bash
 npx -y agent402-mcp@${AGENT402_MCP_VERSION} setup   # asks for the key once (hidden), stores it in the OS keychain
 claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}
+# After changing the pinned version, before restarting the app (the first start is then not a download):
+${afterVersionChangeCommands()}
 \`\`\`
-
-${afterVersionChangeText()}
 
 Or in \`.mcp.json\` at the project root:
 

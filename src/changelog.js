@@ -105,6 +105,18 @@ const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
     date: "2026-12-21",
+    title: "Search for several checks at once, and easier version changes",
+    items: [
+      "Search: A search that asks for several website checks, one of which no tool here does yet (an accessibility or WCAG check), is answered for the rest: the matching tools are no longer marked weak, and the answer names the missing part in `notOffered` with how to ask for it. An accessibility check asked for alone is a capability gap on search, routing and route-and-execute alike: no match unless a listing is named for it, with a `notOffered` note.",
+      "Search: \"contrast\" is no longer read as a typo for \"contract\", so a color-contrast search no longer lists smart-contract tools.",
+      "Search: A short search about a website or SEO that names no chain, payment or API word lists the blockchain, wallet, payment and API-spec tools after every other match.",
+      "Search: \"website audit\" beside an SEO, launch or speed word ranks the SEO, launch or page-speed tools first instead of the domain security audit.",
+      "Search: `catalog.search` and `catalog.find` descriptions end on a whole sentence or a whole word, never mid-word or on an abbreviation; launch-check lists its checks, and a skill pack its steps, in `covers`. `/api/find` keeps the full description.",
+      "Install: The install hints and the install guides say what to do after changing the pinned version: run `npx -y agent402-mcp@<version> --version` once before restarting the app, or install it globally, so the first start is not a download that can outlast the app's start-up limit.",
+    ],
+  },
+  {
+    date: "2026-12-21",
     title: "Fewer pauses after a crawl",
     items: [
       "Reliability: After a crawl changes many seller listings, the seller list that search, routing and the chain pages read is rebuilt in short steps while the previous list serves, so the server no longer pauses for a second or more to rebuild it inside one request.",

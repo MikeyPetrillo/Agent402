@@ -298,7 +298,7 @@ const toolHit = {
 // A part of the task no tool here does yet (src/find-scope.js).
 const NOT_OFFERED_SCHEMA = {
   type: "array",
-  description: "Present when a part of the task is not offered here yet: the rows answer the rest",
+  description: "Present when a part of the task is not offered here: the rows answer the rest",
   items: {
     type: "object",
     properties: { aspect: { type: "string" }, note: { type: "string" }, need: { type: "string" }, outsideSellers: { type: "string", description: "The router's search for this part among indexed outside sellers" } },
@@ -711,6 +711,11 @@ export function clipToolDescription(text, max = TOOL_DESCRIPTION_MAX) {
 export function claudeCodeNpmCommand(env = {}) {
   const flags = Object.entries(env).map(([k, v]) => ` -e ${k}=${v}`).join("");
   return `claude mcp add agent402 -s user${flags} -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`;
+}
+
+/** The same as two commands, for a guide's code block. */
+export function afterVersionChangeCommands() {
+  return `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version   # once, before restarting the app\nnpm i -g agent402-mcp@${AGENT402_MCP_VERSION}            # or install it once; the command is then agent402-mcp`;
 }
 
 /** What to do after changing the pinned version, in one sentence pair. */

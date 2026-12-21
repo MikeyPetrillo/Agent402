@@ -8002,7 +8002,19 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   // need. A miss takes the paths below and records the whole query.
   if (!catalogMiss && result.notOffered?.length) {
     result.hint = notOfferedHint(result.notOffered, "POST /api/wish");
-    if (!quiet) for (const n of result.notOffered) try { recordWish({ need: n.need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
+    // Not demand when an indexed seller already sells the part (the miss
+    // path's rule), nor when the outside sellers could not be read. The answer
+    // does not wait for that read: it decides a record, never a row.
+    if (!quiet) {
+      const needs = result.notOffered.map((n) => n.need);
+      void (async () => {
+        for (const need of needs) {
+          let elsewhere = null;
+          try { elsewhere = await externalServes(need); } catch { elsewhere = null; }
+          if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
+        }
+      })();
+    }
   }
   if (catalogMiss) {
     let served = false;
@@ -8038,6 +8050,9 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       // Nor is a search the outside sellers could not be read for.
       if (qStr && !quiet && served !== null) {
         try { recordWish({ need: qStr, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort; never break /api/find */ }
+        // A part not offered (src/find-scope.js) is also recorded in our own
+        // words, so its demand gathers in one cluster whatever the wording.
+        for (const n of result.notOffered || []) try { recordWish({ need: n.need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
       }
     }
   }

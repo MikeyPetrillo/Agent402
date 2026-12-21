@@ -38,6 +38,23 @@ ok(endsClean(s3, lc) && s3.length <= SEARCH_SUMMARY_MAX + 1, `launch-check never
 // "robots.txt" is not a sentence end.
 ok(!searchSummary(`${"x ".repeat(60)}robots.txt and more words here to go past the limit ${"y ".repeat(60)}`).endsWith("robots."), "a dot inside a word is not a sentence end");
 
+// An abbreviation is not a sentence end (amortization's "vs.", unemployment's "U.S.", brotli's "e.g.").
+for (const [abbr, rest] of [["vs.", "interest each month"], ["U.S.", "Bureau of Labor"], ["(e.g.", "large text)"], ["i.e.", "the default"], ["etc.", "and more"]]) {
+  const t = `${"A long opening sentence about what this tool reads and returns for a caller, with the principal".padEnd(150, " x")} ${abbr} ${rest} ${"word ".repeat(40).trim()}.`;
+  const out = searchSummary(t);
+  ok(!out.endsWith(abbr) && endsClean(out, t), `"${abbr}" does not end the summary (${out.slice(-24)})`);
+}
+{
+  const first = "Plain words that make a long enough first sentence for the row to keep it whole, with a few more words to pass the floor.";
+  ok(searchSummary(`${first} Then the next one ${"goes on ".repeat(20)}.`) === first, "control: a real sentence end still ends it");
+}
+
+{
+  const url = `Reads https://example.test/${"a".repeat(240)} and more`;
+  const out = searchSummary(url);
+  ok(out === "Reads…", `a long run with no space ends at the last space before it (${out.slice(0, 20)})`);
+}
+
 // covers: launch-check's ids are the ids the kit answers, in order.
 const kit = readFileSync(join(ROOT, "src", "tools", "launch-check-kit.js"), "utf8");
 const ids = [...kit.matchAll(/\b(?:add|text|record)\("([a-z0-9-]+)"/g)].map((m) => m[1]);

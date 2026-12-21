@@ -74,7 +74,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (116 scripts, one process each)
+# @step 2: Offline suites (118 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)

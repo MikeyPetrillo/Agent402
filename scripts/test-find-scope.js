@@ -26,13 +26,14 @@ ok(Object.isFrozen(NOT_OFFERED_ASPECTS) && NOT_OFFERED_ASPECTS.every((a) => a.id
   ok(a && a.rest === "website review audit before launch seo page speed" && a.restHasTask, `the rest is the other checks (${a?.rest})`);
   const b = notOfferedIn("accessibility WCAG check page color contrast broken links");
   ok(b && b.rest === "check page broken links" && b.restHasTask, `WCAG and color contrast are set aside with it (${b?.rest})`);
-  for (const q of ["accessibility check my website", "WCAG 2.1 AA compliance for my site", "is my page accessible to screen readers", "a11y audit"]) {
+  for (const q of ["accessibility check my website", "WCAG 2.1 AA compliance for my site", "a11y audit", "wcag contrast ratio between two colors", "accessibility audit of color palette"]) {
     const c = notOfferedIn(q);
     ok(c !== null && !c.restHasTask, `"${q}" asks for the aspect alone (${c?.rest})`);
   }
 }
 // Controls: nothing here names the aspect's core word.
-for (const q of ["image contrast adjustment", "compare contrast of two colors", "aria2 download manager", "website audit", "check page broken links", "accessible parking near me", ""]) {
+for (const q of ["image contrast adjustment", "compare contrast of two colors", "aria2 download manager", "website audit", "check page broken links", "accessible parking near me", "",
+  "screen reader text extraction from pdf", "section 508 compliance pdf", "is my page accessible to screen readers"]) {
   ok(notOfferedIn(q) === null, `control "${q}" names no aspect`);
 }
 {
@@ -60,9 +61,13 @@ for (const q of ["audit my smart contract", "check my website x402 paywall", "we
 {
   const t1 = ["website", "audit"]; applySynonyms(t1);
   ok(t1.includes("domain-audit"), "website audit still adds domain-audit");
-  for (const w of ["seo", "launch", "speed", "links"]) {
+  for (const w of ["seo", "launch", "speed"]) {
     const t = ["website", "audit", w]; applySynonyms(t);
     ok(!t.includes("domain-audit"), `website audit with "${w}" does not`);
+  }
+  for (const w of ["links", "performance", "headers"]) {
+    const t = ["website", "audit", w]; applySynonyms(t);
+    ok(t.includes("domain-audit"), `control: website audit with "${w}" still adds it (it keeps those queries served)`);
   }
 }
 
@@ -93,9 +98,18 @@ try {
   ok(b.results[0]?.slug === "html-links" && b.rarestTermCovered === true && !b.weakMatches, `the WCAG query's broken-link part leads (${b.results[0]?.slug})`);
   ok(!b.results.slice(0, 5).some((r) => r.slug === "html-frames"), "the animation-frames tool is not in its first five");
 
-  const c = await find("accessibility check my website");
-  ok(c.rarestTermCovered === false && (c.count === 0 || c.weakMatches === true), "asked for alone, accessibility stays a miss");
-  ok(c.notOffered?.[0]?.note === NOT_OFFERED_ASPECTS[0].sayAlone, "with the plain note that no checker is here yet");
+  for (const q of ["accessibility check my website", "wcag contrast ratio between two colors", "a11y audit"]) {
+    const c = await find(q);
+    ok(c.capabilityGap === "accessibility" && c.capabilityGapCovered === false && c.rarestTermCovered === false && (c.count === 0 || c.weakMatches === true), `asked for alone, "${q}" is the accessibility gap, a miss`);
+    ok(c.notOffered?.[0]?.note === NOT_OFFERED_ASPECTS[0].sayAlone, `"${q}" carries the plain note that no checker is here`);
+  }
+  // Served on main, served here: the controls the scope rules must not turn into misses.
+  for (const q of ["website audit broken links", "audit website links", "website performance audit", "wcag audit for my website and broken links", "website security headers audit",
+    "screen reader text extraction from pdf", "section 508 compliance pdf", "website uptime check", "check ssl certificate of my website", "audit the openapi spec of my site"]) {
+    const r = await find(q);
+    ok(r.rarestTermCovered === true && !r.weakMatches, `control "${q}" stays served (${r.results[0]?.slug})`);
+  }
+  for (const q of ["screen reader text extraction from pdf", "section 508 compliance pdf"]) ok(!("notOffered" in (await find(q))), `control "${q}" carries no notOffered note`);
 
   const d = await find("page color contrast broken links");
   ok(!d.corrected?.contrast, `contrast is not corrected (${JSON.stringify(d.corrected)})`);

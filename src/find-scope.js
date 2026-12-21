@@ -8,10 +8,13 @@
 //     A query that asks for several checks ("website review before launch:
 //     accessibility, seo, page speed") was read as a miss whole because no tool
 //     mentions the one word for the part we lack, and the right tools came back
-//     marked weak beside a hint that none of them does the task. The aspect's
-//     words are set aside, the rest is ranked and judged as its own query, and
-//     the answer names the missing part in `notOffered`. A query that asks for
-//     the aspect and nothing else stays a miss, with the same `notOffered` note.
+//     marked weak beside a hint that none of them does the task. When the query
+//     also names another check (`others`), the aspect's words are set aside, the
+//     rest is ranked and judged as its own query, and the answer names the
+//     missing part in `notOffered`. A query that asks for the aspect and no
+//     other check is the capability gap of the same name (src/capability-gaps.js,
+//     which /api/route and route-and-execute read too): a miss unless a row is
+//     named for it, with the same `notOffered` note.
 //
 //  2. NOT_TYPOS: real words the one-letter typo fixer must leave alone. The
 //     fixer replaces a word no tool mentions with the catalog word one edit
@@ -46,31 +49,55 @@ const GENERIC_WORDS = new Set([
 export const NOT_OFFERED_ASPECTS = Object.freeze([
   Object.freeze({
     id: "accessibility",
-    core: /(?<= )(?:accessibility|a11y|wcag(?: [0-9]+(?: [0-9]+)?)?|section 508|screen readers?)(?= )/g,
-    with: /(?<= )(?:accessible|inaccessible|(?:colou?r )?contrast(?: ratios?)?|aria(?: labels?| roles?)?|alt text|keyboard navigation|focus order)(?= )/g,
-    say: "No accessibility (WCAG) checker here yet. The rows cover the rest of the request.",
-    sayAlone: "No accessibility (WCAG) checker here yet.",
+    core: /(?<= )(?:accessibility|a11y|wcag(?: [0-9]+(?: [0-9]+)?)?)(?= )/g,
+    with: /(?<= )(?:accessible|inaccessible|(?:colou?r )?contrast(?: ratios?)?|aria(?: labels?| roles?)?|alt text|keyboard navigation|focus order|screen readers?|section 508)(?= )/g,
+    // Another website check the query names beside it: only then is the
+    // aspect one part of several.
+    others: / (?:seo|speed|pagespeed|performance|lighthouse|vitals|links?|launch|meta|metadata|sitemap|robots|headers|security|ssl|tls|certificate|https|redirects?|canonical|uptime|dns|spf|dmarc|favicon)(?= )/,
+    say: "No accessibility (WCAG) checker here. The rows cover the rest of the request.",
+    sayAlone: "No accessibility (WCAG) checker here.",
     need: "accessibility (WCAG) check of a web page",
   }),
 ]);
 
+/** Does the normalized text name the aspect's core word? */
+const namesCore = (a, text) => { a.core.lastIndex = 0; const hit = a.core.test(text); a.core.lastIndex = 0; return hit; };
+
 /** The aspects a query asks for, and the query with their words set aside.
- *  `restHasTask` is false when nothing but generic words is left. */
+ *  `restHasTask` is true only when the rest names another check of the
+ *  aspect's own list and holds a word that is not generic. */
 export function notOfferedIn(query) {
   let text = norm(query);
   const found = [];
+  let others = false;
   for (const a of NOT_OFFERED_ASPECTS) {
-    a.core.lastIndex = 0;
-    if (!a.core.test(text)) continue;
-    a.core.lastIndex = 0;
+    if (!namesCore(a, text)) continue;
     a.with.lastIndex = 0;
     text = ` ${text.replace(a.core, " ").replace(a.with, " ").replace(/ +/g, " ").trim()} `;
+    if (a.others.test(text)) others = true;
     found.push(a);
   }
   if (!found.length) return null;
   const rest = text.trim();
-  const restHasTask = rest.split(" ").some((w) => w && w.length > 1 && !GENERIC_WORDS.has(w));
+  const restHasTask = others && rest.split(" ").some((w) => w && w.length > 1 && !GENERIC_WORDS.has(w));
   return { aspects: found, rest, restHasTask };
+}
+
+/** The capability-gap reading (src/capability-gaps.js): the query names the
+ *  aspect and no other check beside it. `n` is the gap module's normalized
+ *  text (lower case, single spaces, a space at each end). */
+export function asksAspectAlone(id, n) {
+  const a = NOT_OFFERED_ASPECTS.find((x) => x.id === id);
+  if (!a || !namesCore(a, n)) return false;
+  a.with.lastIndex = 0;
+  const rest = ` ${n.replace(a.core, " ").replace(a.with, " ").replace(/ +/g, " ").trim()} `;
+  return !a.others.test(rest);
+}
+
+/** A row named for the aspect (slug or name, normalized as above). */
+export function namesAspect(id, n) {
+  const a = NOT_OFFERED_ASPECTS.find((x) => x.id === id);
+  return !!a && namesCore(a, n);
 }
 
 /** The answer's field for the aspects a query asked for. `outsideSellers`

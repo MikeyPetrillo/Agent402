@@ -8,6 +8,14 @@
 import { LAUNCH_CHECK_COVERS } from "./tools/launch-check-kit.js";
 
 export const SEARCH_SUMMARY_MAX = 200;
+const ABBREVIATIONS = new Set(["vs", "etc", "incl", "approx", "cf", "inc", "ltd", "co", "no", "fig", "est", "jr", "sr", "dr", "mr", "ms", "st"]);
+// Does the dot at `i` end an abbreviation: a known short word, or letters
+// each followed by a dot ("e.g.", "i.e.", "U.S.")?
+function abbreviationAt(text, i) {
+  if (text[i] !== ".") return false;
+  const word = text.slice(text.lastIndexOf(" ", i) + 1, i + 1).replace(/^[("']+/, "");
+  return /^(?:[a-z]\.){2,}$/i.test(word) || ABBREVIATIONS.has(word.slice(0, -1).toLowerCase());
+}
 // A cut that keeps less than this much of a sentence ends at a word instead.
 const SENTENCE_MIN = 100;
 
@@ -20,12 +28,15 @@ export function searchSummary(text, max = SEARCH_SUMMARY_MAX) {
   const head = t.slice(0, max + 1);
   // A sentence ends at ". ", "! " or "? " (an abbreviation like "e.g. " is
   // rare in tool descriptions and still ends on whole words).
+  // An abbreviation ("vs.", "e.g.", "U.S.") is not one.
   let end = -1;
-  for (const m of head.matchAll(/[.!?](?=\s)/g)) if (m.index < max) end = m.index;
+  for (const m of head.matchAll(/[.!?](?=\s)/g)) if (m.index < max && !abbreviationAt(head, m.index)) end = m.index;
   if (end + 1 >= SENTENCE_MIN) return t.slice(0, end + 1);
   const cut = head.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  return `${(space > SENTENCE_MIN ? cut.slice(0, space) : cut).replace(/[\s,;:(-]+$/, "")}…`;
+  // A long run with no space (a URL, a token) ends at the last space before
+  // it, so no word is ever cut.
+  return `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:(-]+$/, "")}…`;
 }
 
 /** What a multi-check tool or a skill pack covers, as short names; null for

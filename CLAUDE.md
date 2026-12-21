@@ -228,7 +228,8 @@ LLC: credit the entity, never a personal name.
 - `src/capability-gaps.js` (tasks the catalog does not do: one named list that `/api/find`,
   `/api/route` and route-and-execute read, so a query in a family is a miss unless a row is named
   for it; `.claude/rules/index-router.md`), `src/find-scope.js` (`/api/find`'s scope lists: a part of
-  a task not offered yet, set aside and named in `notOffered`; real words the typo fixer leaves alone;
+  a task not offered yet, set aside beside another check and named in `notOffered`, alone the
+  `accessibility` capability gap; real words the typo fixer leaves alone;
   chain and API-spec tools ranked last on a website query; `scripts/test-find-scope.js`),
   `src/search-summary.js` (catalog.search row text on whole sentences, and `covers`), `src/tools/sec-rate.js` (one pace for every request
   this process starts to the SEC's hosts), `src/tools/lookback-stats.js` (the statistics the

@@ -498,13 +498,14 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // A part of the task this catalog does not do yet (src/find-scope.js): its
   // words are set aside and the rest is ranked and judged as its own query,
   // so the tools for the other parts are not marked weak for it. Asked for
-  // alone, the query stays a miss. Either way the answer names the part.
+  // alone, it is a capability gap. Either way the answer names the part.
   const aspect = scope ? notOfferedIn(q) : null;
   if (aspect) {
     const opts = { k, baseUrl, powSlugs, opening, meaning, scope: false };
     if (aspect.restHasTask) return { ...findTools(catalog, aspect.rest, opts), query: q, notOffered: notOfferedField(aspect, { baseUrl }) };
-    const whole = findTools(catalog, q, opts);
-    return { ...whole, ...(whole.results?.length ? { rarestTermCovered: false } : {}), notOffered: notOfferedField(aspect, { alone: true, baseUrl }) };
+    // Asked for alone, it is the capability gap of the same name
+    // (src/capability-gaps.js), judged below like every other gap.
+    return { ...findTools(catalog, q, opts), notOffered: notOfferedField(aspect, { alone: true, baseUrl }) };
   }
   // Strip stopwords + 1-char tokens — they match thousands of tools and add noise
   // without signal. Keep the cap tight so each scoring pass is bounded.
@@ -810,7 +811,9 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // "solar" in their slug and outscore the front-door term on it.
   // A website question that names no chain, payment or API word ranks those
   // families below every other row (src/find-scope.js); null for other queries.
-  const offWeb = offWebScope(q);
+  const offWebOf = offWebScope(q);
+  const offWebMemo = offWebOf ? new Map() : null; // slug -> 0 or 1, read once per row
+  const offWeb = offWebOf ? (t) => { let v = offWebMemo.get(t.slug); if (v === undefined) { v = offWebOf(t); offWebMemo.set(t.slug, v); } return v; } : null;
   const isDoorTool = doorLeads ? (t) => (t.slug === doorLeads || (t.tags || []).some((tg) => String(tg).toLowerCase() === doorLeads) ? 1 : 0) : () => 0;
   let joined = null; // slug -> the two legs together, once there is a meaning
   let pinned = null; // the slug that keeps the first place whatever meaning says

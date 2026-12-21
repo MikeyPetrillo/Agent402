@@ -82,9 +82,11 @@ export const FIND_SYNONYMS = Object.freeze([
   { when: ["tabular", "audit"], add: ["csv-lint"] },
   // Canonical JSON (sorted keys) is json-format's canonical mode.
   { when: ["canonicalize", "json"], add: ["json-format"] },
-  // Auditing a website is the domain audit, unless the query names a page
-  // check the launch and SEO tools make (their own words rank them).
-  { when: ["website", "audit"], add: ["domain-audit"], unless: ["seo", "launch", "speed", "performance", "lighthouse", "vitals", "links"] },
+  // Auditing a website is the domain audit, unless the query names the SEO,
+  // launch or page-speed check (those tools' own words then rank them). Only
+  // those three: beside "links" or "performance" the domain audit is what
+  // keeps the query served.
+  { when: ["website", "audit"], add: ["domain-audit"], unless: ["seo", "launch", "speed"] },
   { when: ["summarization"], add: ["summarize"] },
   { when: ["whale", "transfers"], add: ["asset-transfers"] },
   { when: ["cited", "answer"], add: ["answer"] },
