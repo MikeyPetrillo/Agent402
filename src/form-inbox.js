@@ -268,11 +268,16 @@ const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
 // ("Card number:", "card #", "visa:"), and without a number word it is three
 // words at most ("My CC"), so a sentence that only mentions a card ("my card
 // was charged twice:", "I paid by Visa.") is no label.
-const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|number|num|no\.?|#))?\s*[:#=\-]|(?:debit|discover)\s*(?:card\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|number|num|no\.?|#)|\s*[:#=\-])|(?:debit|discover)\s*(?:card\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
 // "PAN" only in capitals: "Frying pan", "Peter Pan"
-const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|[Nn]um|[Nn]o\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
+const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|NUMBER|[Nn]um|NUM|[Nn]o\.?|NO\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
 const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
-const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial|sim|library|insurance|health|report|key|memory|sd|transit|transactions?|receipts?|bookings?|application|case|student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
+const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial|sim|library|insurance|health|report|key|memory|sd|transit|transactions?|receipts?|bookings?|application|case)(?![a-z])/i;
+// cards that are no payment cards ("Student card:", "Oyster card number:"),
+// unless the label also names a payment card ("Diners Club:", "Visa
+// rewards card:", "Student credit card:")
+const NON_PAYMENT_CARD_RE = /(?<![a-z])(?:student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
+const PAYMENT_WORD_RE = /(?<![a-z])(?:credit|debit|visa|mastercard|amex|diners|discover|jcb|unionpay|union pay|maestro|mir|rupay)(?![a-z])/i;
 const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
 // An expiry ("12/29", "12 2029", "1229") with or without its word, a code
 // of three digits, or of four after its word ("cvv 1234"). No two runs of
@@ -306,7 +311,7 @@ function labeledCardLines(v, start, end) {
       k = ps;
     }
   } else if (/[0-9]/.test(label)) return false;
-  if (label.length > 40 || !(CARD_LABEL_RE.test(label.trimEnd()) || PAN_LABEL_RE.test(label.trimEnd())) || NOT_CARD_LABEL_RE.test(label)) return false;
+  if (label.length > 40 || !(CARD_LABEL_RE.test(label.trimEnd()) || PAN_LABEL_RE.test(label.trimEnd())) || NOT_CARD_LABEL_RE.test(label) || (NON_PAYMENT_CARD_RE.test(label) && !PAYMENT_WORD_RE.test(label))) return false;
   if (!CARD_NUMBER_WORD_RE.test(label) && label.trim().split(/\s+/).length > 3) return false;
   // no other line of numbers just after (the label stands just before),
   // past blank lines; a line of the card's own code or expiry (3 digits, or
