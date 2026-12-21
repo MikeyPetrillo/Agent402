@@ -246,7 +246,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   // Nobody passes the line: with a slot free and origins waiting, a newcomer
   // joins the line instead of taking the slot.
   const jumper = await registerOrigin("https://q-jumper.example", { crawl: live });
-  ok(jumper.queued === true && jumper.place === 4 && !seen.includes("https://q-jumper.example"), `line: a newcomer does not take a free slot from the line (place ${jumper.place})`);
+  ok(jumper.queued === true && jumper.place === 4 && !seen.some((o) => o === "https://q-jumper.example"), `line: a newcomer does not take a free slot from the line (place ${jumper.place})`);
   let adm = await admitWaitingOrigins({ crawl: live });
   ok(adm.admitted === 1 && adm.free === 1, `admit: one origin for one free slot (${adm.admitted}, ${adm.free})`);
   let rs = await adm.done;
@@ -265,7 +265,7 @@ ok(r.listed === true, "cap: an already-known origin still returns its state norm
   ok(adm.admitted === 1 && second.admitted === 0 && second.skipped === true && submissionSlotStatus().admitting === 1, `admit: an admission still being read holds its slot (${adm.admitted}, ${second.admitted}, ${submissionSlotStatus().admitting})`);
   // Counted against the free slots: a newcomer still waits while the read is out.
   const newcomer = await registerOrigin("https://q-late.example", { crawl: live });
-  ok(newcomer.queued === true && !seen.includes("https://q-late.example"), "admit: a slot whose admission is being read is not free for a newcomer");
+  ok(newcomer.queued === true && !seen.some((o) => o === "https://q-late.example"), "admit: a slot whose admission is being read is not free for a newcomer");
   const during = await registerOrigin(B, { crawl: live });
   ok(during.pending === true && !during.listed, "admit: registering again while its admission read runs reports that it is being read");
   // A read stopped on our side (held back) keeps its place and its tries.
