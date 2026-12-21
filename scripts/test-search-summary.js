@@ -55,6 +55,12 @@ for (const [abbr, rest] of [["vs.", "interest each month"], ["U.S.", "Bureau of 
   ok(out === "Reads…", `a long run with no space ends at the last space before it (${out.slice(0, 20)})`);
 }
 
+{
+  const t = `${"word ".repeat(37)}tags, e.g. ${"x".repeat(220)} end.`;
+  const out = searchSummary(t);
+  ok(!/e\.g\.…$/.test(out) && out.endsWith("tags…"), `the word cut never ends on an abbreviation (${out.slice(-16)})`);
+}
+
 // covers: launch-check's ids are the ids the kit answers, in order.
 const kit = readFileSync(join(ROOT, "src", "tools", "launch-check-kit.js"), "utf8");
 const ids = [...kit.matchAll(/\b(?:add|text|record)\("([a-z0-9-]+)"/g)].map((m) => m[1]);

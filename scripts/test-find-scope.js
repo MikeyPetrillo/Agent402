@@ -33,7 +33,8 @@ ok(Object.isFrozen(NOT_OFFERED_ASPECTS) && NOT_OFFERED_ASPECTS.every((a) => a.id
 }
 // Controls: nothing here names the aspect's core word.
 for (const q of ["image contrast adjustment", "compare contrast of two colors", "aria2 download manager", "website audit", "check page broken links", "accessible parking near me", "",
-  "screen reader text extraction from pdf", "section 508 compliance pdf", "is my page accessible to screen readers"]) {
+  "screen reader text extraction from pdf", "section 508 compliance pdf", "is my page accessible to screen readers",
+  "wheelchair accessibility of venues", "accessibility of public transit stations", "accessibility"]) {
   ok(notOfferedIn(q) === null, `control "${q}" names no aspect`);
 }
 {
@@ -110,6 +111,13 @@ try {
     ok(r.rarestTermCovered === true && !r.weakMatches, `control "${q}" stays served (${r.results[0]?.slug})`);
   }
   for (const q of ["screen reader text extraction from pdf", "section 508 compliance pdf"]) ok(!("notOffered" in (await find(q))), `control "${q}" carries no notOffered note`);
+  // A query in a capability gap as written keeps the gap beside the aspect:
+  // its rest, in normalized words, loses the IP literal that put it there.
+  for (const q of ["where is 8.8.8.8 located? accessibility and dns", "which country is 1.1.1.1 in, accessibility and ssl", "where is 8.8.8.8 located? wcag and dns", "which country is 1.1.1.1 in, wcag and ssl"]) {
+    const r = await find(q);
+    ok(r.capabilityGap === "ip-geolocation" && r.capabilityGapCovered === false && r.rarestTermCovered === false, `"${q}" keeps the ip-geolocation gap (${r.capabilityGap})`);
+    if (/wcag/.test(q)) ok(r.notOffered?.[0]?.aspect === "accessibility", `"${q}" still names the accessibility part`);
+  }
 
   const d = await find("page color contrast broken links");
   ok(!d.corrected?.contrast, `contrast is not corrected (${JSON.stringify(d.corrected)})`);

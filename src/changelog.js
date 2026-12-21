@@ -107,7 +107,7 @@ const ENTRIES = [
     date: "2026-12-21",
     title: "Search for several checks at once, and easier version changes",
     items: [
-      "Search: A search that asks for several website checks, one of which no tool here does yet (an accessibility or WCAG check), is answered for the rest: the matching tools are no longer marked weak, and the answer names the missing part in `notOffered` with how to ask for it. An accessibility check asked for alone is a capability gap on search, routing and route-and-execute alike: no match unless a listing is named for it, with a `notOffered` note.",
+      "Search: A search that asks for several website checks, one of which no tool here does yet (an accessibility or WCAG check), is answered for the rest: the matching tools are no longer marked weak, and the answer names the missing part in `notOffered` with how to ask for it. An accessibility check asked for alone is a capability gap on search, routing and route-and-execute alike: no match unless a listing is named for it, with a `notOffered` note on search.",
       "Search: \"contrast\" is no longer read as a typo for \"contract\", so a color-contrast search no longer lists smart-contract tools.",
       "Search: A short search about a website or SEO that names no chain, payment or API word lists the blockchain, wallet, payment and API-spec tools after every other match.",
       "Search: \"website audit\" beside an SEO, launch or speed word ranks the SEO, launch or page-speed tools first instead of the domain security audit.",

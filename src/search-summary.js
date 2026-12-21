@@ -22,6 +22,15 @@ const SENTENCE_MIN = 100;
 /** The description shortened for a search row: whole when it fits, else up
  *  to the last sentence end inside the limit, else to the last whole word
  *  with "…". */
+// Drops trailing spaces and , ; : ( - in one backward pass (a regex
+// anchored at the end would rescan a long run of them from every start).
+const TRAIL = new Set([" ", "\t", "\n", "\r", ",", ";", ":", "(", "-"]);
+function trimEnd(text) {
+  let end = text.length;
+  while (end > 0 && (TRAIL.has(text[end - 1]) || /\s/.test(text[end - 1]))) end--;
+  return text.slice(0, end);
+}
+
 export function searchSummary(text, max = SEARCH_SUMMARY_MAX) {
   const t = String(text ?? "").trim();
   if (t.length <= max) return t;
@@ -36,7 +45,11 @@ export function searchSummary(text, max = SEARCH_SUMMARY_MAX) {
   const space = cut.lastIndexOf(" ");
   // A long run with no space (a URL, a token) ends at the last space before
   // it, so no word is ever cut.
-  return `${(space > 0 ? cut.slice(0, space) : cut).replace(/[\s,;:(-]+$/, "")}…`;
+  let kept = trimEnd(space > 0 ? cut.slice(0, space) : cut);
+  // Nor on an abbreviation: "e.g.…" drops the abbreviation.
+  const last = kept.lastIndexOf(" ");
+  if (last > 0 && abbreviationAt(kept, kept.length - 1)) kept = trimEnd(kept.slice(0, last));
+  return `${kept}…`;
 }
 
 /** What a multi-check tool or a skill pack covers, as short names; null for

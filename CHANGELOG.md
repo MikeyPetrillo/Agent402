@@ -11,7 +11,7 @@ Older releases, v2.11.0 and earlier, are in
 
 ### 2026-12-21 (Search for several checks at once, and easier version changes)
 Search:
-- A search that asks for several website checks, one of which no tool here does yet (an accessibility or WCAG check), is answered for the rest: the matching tools are no longer marked weak, and the answer names the missing part in `notOffered` with how to ask for it. An accessibility check asked for alone is a capability gap on search, routing and route-and-execute alike: no match unless a listing is named for it, with a `notOffered` note.
+- A search that asks for several website checks, one of which no tool here does yet (an accessibility or WCAG check), is answered for the rest: the matching tools are no longer marked weak, and the answer names the missing part in `notOffered` with how to ask for it. An accessibility check asked for alone is a capability gap on search, routing and route-and-execute alike: no match unless a listing is named for it, with a `notOffered` note on search.
 - "contrast" is no longer read as a typo for "contract", so a color-contrast search no longer lists smart-contract tools.
 - A short search about a website or SEO that names no chain, payment or API word lists the blockchain, wallet, payment and API-spec tools after every other match.
 - "website audit" beside an SEO, launch or speed word ranks the SEO, launch or page-speed tools first instead of the domain security audit.

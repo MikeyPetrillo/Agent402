@@ -670,7 +670,7 @@ export function setMcpCors(res) {
 /** A connector path: /mcp itself or below it (not /mcp-something). */
 export const isMcpPath = (path) => /^\/mcp(\/|$)/.test(String(path || ""));
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, needServedElsewhere = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -691,7 +691,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const keep = new Set(served.map((e) => e.slug));
     catalog = Object.fromEntries(Object.entries(catalog).filter(([, d]) => keep.has(d?.slug)));
     directoryServed = served.map((e) => ({ ...e, description: directoryDescription(e, e.def), inputSchema: directoryInputSchema(e, e.def) }));
-    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null;
+    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null; needServedElsewhere = null;
     profile = {
       ...profile,
       serverName: DIRECTORY_SERVER_NAME,
@@ -2345,8 +2345,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             const needs = r.notOffered.map((n) => n.need);
             void (async () => {
               for (const need of needs) {
-                let elsewhere = typeof externalServes === "function" ? null : false;
-                if (elsewhere === null) { try { elsewhere = await externalServes(need); } catch { elsewhere = null; } }
+                // A mount with no outside-seller read records nothing here.
+                if (typeof needServedElsewhere !== "function") return;
+                let elsewhere = null;
+                try { elsewhere = await needServedElsewhere(need); } catch { elsewhere = null; }
                 if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip }); } catch { /* best-effort */ }
               }
             })();

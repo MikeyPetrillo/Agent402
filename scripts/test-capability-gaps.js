@@ -923,7 +923,8 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
     ok(capabilityGap(q)?.id === "accessibility", `"${q}" asks for an accessibility check`);
   }
   for (const q of ["website review audit before launch accessibility seo page speed", "accessibility WCAG check page color contrast broken links", "wcag audit for my website and broken links",
-    "screen reader text extraction from pdf", "section 508 compliance pdf", "image contrast adjustment", "accessible parking near me", "website audit", "convert contrast"]) {
+    "screen reader text extraction from pdf", "section 508 compliance pdf", "image contrast adjustment", "accessible parking near me", "website audit", "convert contrast",
+    "wheelchair accessibility of venues", "accessibility of public transit stations", "check wheelchair accessibility of a hotel", "accessibility"]) {
     ok(capabilityGap(q)?.id !== "accessibility", `CONTROL "${q}" is not the accessibility family (${capabilityGap(q)?.id ?? "none"})`);
   }
   ok(gapNamedBy(A11Y, "wcag-check", "WCAG checker") && gapNamedBy(A11Y, "a11y-audit", "Audit") && gapNamedBy(A11Y, "page", "Accessibility report"), "a row named for accessibility covers it");

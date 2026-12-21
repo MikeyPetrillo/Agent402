@@ -7925,6 +7925,21 @@ const externalServes = async (q, meter = null) => {
   externalServesMemo.set(key, { at: Date.now(), val });
   return val;
 };
+// The same read for a part not offered (src/find-scope.js), run after a
+// served answer only to decide a wish record: none while the seller index is
+// not ready (no wish is recorded then anyway), and one read in flight per
+// need however many searches ask, so a burst of free searches starts at most
+// one route query per need (the memo above keeps it for its TTL).
+const needReadsInFlight = new Map(); // need -> Promise<boolean|null>
+const needServedElsewhere = (need) => {
+  if (!indexReadiness().ready) return Promise.resolve(null);
+  let p = needReadsInFlight.get(need);
+  if (!p) {
+    p = externalServes(need).catch(() => null).finally(() => needReadsInFlight.delete(need));
+    needReadsInFlight.set(need, p);
+  }
+  return p;
+};
 // Free multi-step sketch (src/plan-sketch.js): a task that names several steps
 // gets each step ranked by the same free lexical search, with no model call;
 // the judged plan with inputs filled in stays the paid decide tool.
@@ -8010,7 +8025,7 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       void (async () => {
         for (const need of needs) {
           let elsewhere = null;
-          try { elsewhere = await externalServes(need); } catch { elsewhere = null; }
+          try { elsewhere = await needServedElsewhere(need); } catch { elsewhere = null; }
           if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
         }
       })();
@@ -10997,6 +11012,7 @@ const mcpMountOpts = {
   isOwnTraffic: (req) => isSyntheticRequest(req) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req)),
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
+  needServedElsewhere: (need) => needServedElsewhere(need),
   isComputePayable,
   // Ads in catalog.search and catalog.find (src/sponsored-listing.js): read
   // per call, so nothing changes while SPONSORED_LISTINGS is off.

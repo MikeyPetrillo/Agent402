@@ -500,6 +500,11 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // so the tools for the other parts are not marked weak for it. Asked for
   // alone, it is a capability gap. Either way the answer names the part.
   const aspect = scope ? notOfferedIn(q) : null;
+  // A query in a capability gap as written (an IP literal read from the raw
+  // text, a date) keeps the gap's verdict: its rest, read in normalized
+  // words, could lose what put it there. It is ranked whole, with the note.
+  const rawGap = aspect?.restHasTask ? capabilityGap(q) : null;
+  if (aspect && rawGap) return { ...findTools(catalog, q, { k, baseUrl, powSlugs, opening, meaning, scope: false }), notOffered: notOfferedField(aspect, { baseUrl }) };
   if (aspect) {
     const opts = { k, baseUrl, powSlugs, opening, meaning, scope: false };
     if (aspect.restHasTask) return { ...findTools(catalog, aspect.rest, opts), query: q, notOffered: notOfferedField(aspect, { baseUrl }) };
