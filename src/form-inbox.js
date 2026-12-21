@@ -268,7 +268,7 @@ const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
 // ("Card number:", "card #", "visa:"), and without a number word it is three
 // words at most ("My CC"), so a sentence that only mentions a card ("my card
 // was charged twice:", "I paid by Visa.") is no label.
-const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?: account)?(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?: account)?(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|(?:account\s*)?(?:number|num|no\.?|#))|\s*[:#=\-])|(?:debit|discover)\s*(?:card\s*)?(?:account\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?: account)?(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?: account)?(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|account|(?:account\s*)?(?:number|num|no\.?|#))|\s*[:#=\-])|(?:debit|discover)\s*(?:card\s*)?(?:account\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
 // "PAN" only in capitals: "Frying pan", "Peter Pan"
 const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|NUMBER|[Nn]um|NUM|[Nn]o\.?|NO\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
 const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
@@ -276,8 +276,8 @@ const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|pho
 // cards that are no payment cards ("Student card:", "Oyster card number:"),
 // unless the label also names a payment card ("Diners Club:", "Visa
 // rewards card:", "Student credit card:")
-const NON_PAYMENT_CARD_RE = /(?<![a-z])(?:accounts?|gift|business|member|membership|health|transit|student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
-const PAYMENT_WORD_RE = /(?<![a-z])(?:cc|card account|credit|debit|visa|mastercard|amex|diners|discover|jcb|unionpay|union pay|maestro|mir|rupay)(?![a-z])/i;
+const NON_PAYMENT_CARD_RE = /(?<![a-z])(?:(?<!(?:card|cc) )accounts?|gift|business|member|membership|health|transit|student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
+const PAYMENT_WORD_RE = /(?<![a-z])(?:cc|credit|debit|visa|mastercard|amex|diners|discover|jcb|unionpay|union pay|maestro|mir|rupay)(?![a-z])/i;
 const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
 // An expiry ("12/29", "12 2029", "1229") with or without its word, a code
 // of three digits, or of four after its word ("cvv 1234"). No two runs of
@@ -760,12 +760,33 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
         // or by single unlisted words of any kind ("... year um. wave ... uh.
         // legal ...") when the pieces are few and each three words or more
         minPiece = Math.min(minPiece, size);
-        // (over a post's fields joined, two breaks or more: one word in an
-        // ordinary field between the parts, "hello there, see you", is no
-        // separator)
-        const sameSeparator = pieces > (offs ? 2 : 1) && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
+        // Over a post's fields joined, one break alone is a separator only
+        // when the words come from two fields, when it is a whole field of
+        // its own ("Jane"), or when it falls between two fields that give
+        // three words or more each: one word of an ordinary field between
+        // the parts ("hello there, see you") is none.
+        const oneBreak = () => {
+          const per = new Map();
+          for (const i of L) { const f = fieldOf(i); per.set(f, (per.get(f) || 0) + 1); }
+          if (per.size === 2) return true;
+          const b = L.findIndex((x, n) => n && x - L[n - 1] > 1);
+          const f = fieldOf(L[b] - 1);
+          if (f !== fieldOf(L[b - 1]) && f !== fieldOf(L[b])) return true;
+          const x = fieldOf(L[b - 1]), y = fieldOf(L[b]);
+          return x !== y && per.get(x) >= 3 && per.get(y) >= 3;
+        };
+        const sameSeparator = pieces > 1 && (pieces > 2 || !offs || oneBreak()) && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
         if (fits && (inside || exactOnly.has(chain)) && !padded && !sameSeparator) fits = false;
-        if (fits && size >= 2 && pieces <= PIECES && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) put(L[0], L[W - 1]);
+        if (fits && size >= 2 && pieces <= PIECES && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) {
+          // over a post's fields, each field's own words are masked, so an
+          // ordinary field between the parts ("Jane Roe") stays as sent
+          if (!offs) put(L[0], L[W - 1]);
+          else {
+            const own = new Map();
+            for (const i of L) { const f = fieldOf(i); if (own.has(f)) own.get(f)[1] = i; else own.set(f, [i, i]); }
+            for (const [a, b] of own.values()) put(a, b);
+          }
+        }
       }
     }
   }

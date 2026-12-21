@@ -1620,9 +1620,9 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
   // Snare and Devil on 7dc0e1a: PAN with a number word; a 13-15 digit card
   // in fours over two lines; a phrase split by different single words;
   // given names and non-payment cards are no labels.
-  for (const lab of ["PAN number:", "PAN no:", "PAN No.", "PAN NO:", "PAN NUMBER:", "Maestro:", "Maestro number", "Mir card:", "Diners Club:", "Diners Club card:", "Rewards credit card:", "Visa rewards card:", "Visa travel card number:", "Student credit card:", "Business credit card number:", "Business Visa card:", "Visa gift card number:", "Transit Visa card:", "Rewards CC number:", "Travel CC:", "Visa account number:", "Credit card account number:", "Debit card account number:", "Card account number:", "CC account number:", "Discover account number:", "Maestro account number:", "Visa card account number:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  for (const lab of ["PAN number:", "PAN no:", "PAN No.", "PAN NO:", "PAN NUMBER:", "Maestro:", "Maestro number", "Mir card:", "Diners Club:", "Diners Club card:", "Rewards credit card:", "Visa rewards card:", "Visa travel card number:", "Student credit card:", "Business credit card number:", "Business Visa card:", "Visa gift card number:", "Transit Visa card:", "Rewards CC number:", "Travel CC:", "Visa account number:", "Credit card account number:", "Debit card account number:", "Card account number:", "CC account number:", "Discover account number:", "Maestro account number:", "Maestro account:", "Mir account:", "Visa card account number:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
   for (const v of ["3782 8224\n6310 005", "3056 9309\n0259 04", "4222 2222\n2222 2"]) ok(post([`Card number:\n${v}`]).masked, `a 13-15 digit card in fours over two lines is masked (${v.split("\n")[0]})`);
-  for (const lab of ["Bank account number:", "Account number:", "Business account number:", "Gift card:", "Business card:", "Health card:", "Member card:", "Mir", "Maestro", "Student card:", "Oyster card number:", "Club card:", "Rewards card:", "Employee card:"])
+  for (const lab of ["Bank account number:", "Gift card account number:", "Student card account number:", "Rewards card account number:", "Account number:", "Business account number:", "Gift card:", "Business card:", "Health card:", "Member card:", "Mir", "Maestro", "Student card:", "Oyster card number:", "Club card:", "Rewards card:", "Employee card:"])
     for (const [x, y] of d(8, 8, "4")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
   for (let t = 0; t < 5; t++) {
     const p = realPhrase(16);
@@ -1642,6 +1642,31 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       if (r.fields.a === p.slice(0, 3).join(" ")) kept++;
     }
     ok(lost === 0 && kept === 0, `an ordinary field between a phrase's parts stays as sent, the parts masked (300 phrases; field lost ${lost}, parts kept ${kept})`);
+  }
+  // Snare and Devil on dbe196d: a phrase over a post's fields with one word at
+  // one break and ordinary words around it is masked; a short field between
+  // the parts stays as sent.
+  {
+    const run = (vals) => { const f = Object.fromEntries(vals.map((v, i) => [`f${i}`, v])); return Object.values(fi.screenPost({ fields: Object.keys(f).map((name) => ({ name, maxLength: 5000, type: "text" })) }, f).fields); };
+    const shapes = {
+      "8 and 4, a word before the second part": (c) => [c(0, 8), `and ${c(8, 12)} is that correct`],
+      "4 and 8, words before": (c) => [`restore my old account with ${c(0, 4)}`, `and ${c(4, 12)}`],
+      "10 and 2": (c) => [`restore my old account with ${c(0, 10)}`, `and ${c(10, 12)}`],
+      "thirds, two in one field": (c) => [`can you help ${c(0, 4)} and ${c(4, 8)}`, `${c(8, 12)} is that all`],
+      "thirds, one word at one break": (c) => [`can you help ${c(0, 4)}`, `and ${c(4, 8)}`, `${c(8, 12)} is that all`],
+      "5, 5 and 2, a name between": (c) => [c(0, 5), "Jane", c(5, 10), `${c(10, 12)} is that correct`],
+      "5, 5 and 2, one word at the first break": (c) => [c(0, 5), `and ${c(5, 10)}`, `${c(10, 12)} is that correct`],
+    };
+    for (const [name, make] of Object.entries(shapes)) {
+      let readable = 0;
+      for (let t = 0; t < 100; t++) { const p = realPhrase(16), out = run(make((x, y) => p.slice(x, y).join(" "))).join(" "); if (p.every((x) => new RegExp(`\\b${x}\\b`).test(out))) readable++; }
+      ok(readable === 0, `a phrase over fields is masked: ${name} (100 phrases; readable ${readable})`);
+    }
+    for (const note of ["Jane", "Jane Roe", "Jo Smith", "thanks", "yes", "no rush"]) for (const cut of [4, 6, 8]) {
+      let lost = 0, left = 0;
+      for (let t = 0; t < 40; t++) { const p = realPhrase(16), out = run([p.slice(0, cut).join(" "), note, p.slice(cut).join(" ")]); if (out[1] !== note) lost++; if (p.slice(0, cut).join(" ") === out[0]) left++; }
+      ok(lost === 0 && left === 0, `"${note}" between a phrase's parts (${cut} and ${12 - cut}) stays as sent, the parts masked (lost ${lost}, parts left ${left})`);
+    }
   }
   // Hostile shape for the label reading: many short lines with colons.
   {
