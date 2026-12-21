@@ -104,6 +104,13 @@ const WEBHOOK_PER_WALLET = priceWebhookMaxPerRegistrant();
 const onrampSessionOffered = () => onrampConfig() !== null;
 const ENTRIES = [
   {
+    date: "2026-12-21",
+    title: "Fewer pauses after a crawl",
+    items: [
+      "Reliability: After a crawl changes many seller listings, the seller list that search, routing and the chain pages read is rebuilt in short steps while the previous list serves, so the server no longer pauses for a second or more to rebuild it inside one request.",
+    ],
+  },
+  {
     date: "2026-12-20",
     title: "Seller listings, refusals and the demand board",
     items: [

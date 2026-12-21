@@ -7,6 +7,12 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.10 - 2026-12-21
+
+### 2026-12-21 (Fewer pauses after a crawl)
+Reliability:
+- After a crawl changes many seller listings, the seller list that search, routing and the chain pages read is rebuilt in short steps while the previous list serves, so the server no longer pauses for a second or more to rebuild it inside one request.
+
 ## v2.29.9 - 2026-12-20
 
 ### 2026-12-20 (Seller listings, refusals and the demand board)
