@@ -247,35 +247,61 @@ const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) 
 //     a card is written: a list of numbers ("218,96,189,78") is not read as one.
 // Each card's span [start, end) is pushed to `out`.
 const LOOSE_GAP_RE = /^[ .-]+$/;
-// Two groups on two lines ("4111" then "111111111111"): one or more line
-// breaks, spaces or tabs between them. Read only for the splits a 16-digit
-// card is written in, never inside a longer column of numbers (no group on
-// the line before or after), and 8 then 8 (the shape of two order numbers
-// or two dates) only in a value that names a card. A zip beside a phone
-// (5 and 10) is never read.
 const LINE_BREAK = "\\r\\n\\v\\f\\u0085\\u2028\\u2029";
-const LINE_GAP_RE = new RegExp(`^[ \\t]*(?:[${LINE_BREAK}][ \\t]*)+$`);
-// In a value that names a card, a card over two or more lines with other
-// separators too ("4111 1111" then "11111111", "41111111," then "11111111"):
-// any run of line breaks, spaces, tabs, dots, commas and dashes between
-// groups, so long as one is a line break. Never a zip on one line and a phone
-// on another (an address block that says "card" is still an address).
+// A card over two or more lines is read only under its own label: numbers
+// alone on their lines are as often a tracking number and a time, or two
+// order numbers, and masking those loses the visitor's message. Under a
+// label ("card:" then "4111 1111" then "11111111") it is read when all of
+// these hold, so an address, a phone list, dates or order numbers are not:
+//   - a card word labels the numbers, on the line above them or before them
+//     on their first line, and the label names nothing else a number can be
+//     (an order, a phone, a date, a zip, a gift or business card);
+//   - the numbers fill whole lines, with no other line of numbers just
+//     before or after them;
+//   - every group has a card's printed size (4, 5, 6, 8 or 12 digits), 16
+//     in all (15 for American Express), under an issued card prefix.
 const MIXED_GAP_RE = new RegExp(`^[ \\t.,\\-${LINE_BREAK}]+$`);
 const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
-const ZIP_LINE = (l) => (l.length === 1 && l[0] === 5) || (l.length === 2 && l[0] === 5 && l[1] === 4);
-const PHONE_LINE = (l) => { const t = l.reduce((a, b) => a + b, 0); return (t === 10 || t === 11 || t === 7) && l.every((x) => x <= 4 || x === t); };
-const LINE_CARD_CUE_RE = /(?<![a-z])(?:card|credit|debit|visa|mastercard|amex|discover|cc|exp|expiry|expires|cvv|cvc)(?![a-z])/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:card|cc|visa|mastercard|amex)(?![a-z])[^0-9]{0,24}$/i;
+const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial)(?![a-z])/i;
+const LINE_GROUP = new Set([4, 5, 6, 8, 12]);
+const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
+function issuedCardPrefix(d) {
+  const p4 = +d.slice(0, 4), p2 = +d.slice(0, 2);
+  if (d.length === 15) return p2 === 34 || p2 === 37;
+  return d[0] === "4" || (p2 >= 51 && p2 <= 55) || (p4 >= 2221 && p4 <= 2720) || p4 === 6011 || p2 === 65 || (p4 >= 6440 && p4 <= 6499) || (p4 >= 3528 && p4 <= 3589);
+}
+const lineStartAt = (v, i) => { let k = i; while (k > 0 && !BREAK_RE.test(v[k - 1])) k--; return k; };
+const lineEndAt = (v, i) => { let k = i; while (k < v.length && !BREAK_RE.test(v[k])) k++; return k; };
+function labeledCardLines(v, start, end) {
+  const ls = lineStartAt(v, start), le = lineEndAt(v, end);
+  if (!/^[\s.,]*$/.test(v.slice(end, le))) return false;
+  let label = v.slice(ls, start);
+  if (/^\s*$/.test(label)) {
+    // the label is the nearest line above with text
+    let k = ls;
+    for (;;) {
+      if (k === 0) return false;
+      const pe = k - 1, ps = lineStartAt(v, pe);
+      const text = v.slice(ps, pe);
+      if (/\S/.test(text)) { label = text; break; }
+      k = ps;
+    }
+  } else if (/[0-9]/.test(label)) return false;
+  if (label.length > 40 || !CARD_LABEL_RE.test(label.trimEnd()) || NOT_CARD_LABEL_RE.test(label)) return false;
+  // no other line of numbers just after (the label stands just before)
+  if (le < v.length) { const ns = le + 1, next = v.slice(ns, lineEndAt(v, ns)); if (ONLY_NUMBERS_RE.test(next)) return false; }
+  return true;
+}
 const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
 const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
 function cardWindowSpans(v, groups, out) {
   const n = groups.length;
-  const loose = new Uint8Array(n), printed = new Uint8Array(n), line = new Uint8Array(n), mixed = new Uint8Array(n), brk = new Uint8Array(n);
-  let cue = null; // does the value name a card (read once, when needed)
+  const loose = new Uint8Array(n), printed = new Uint8Array(n), mixed = new Uint8Array(n), brk = new Uint8Array(n);
   for (let i = 1; i < n; i++) {
     const raw = v.slice(groups[i - 1].end, groups[i].start);
     loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
-    line[i] = LINE_GAP_RE.test(raw) ? 1 : 0;
     mixed[i] = MIXED_GAP_RE.test(raw) ? 1 : 0;
     brk[i] = mixed[i] && BREAK_RE.test(raw) ? 1 : 0;
     printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
@@ -299,20 +325,14 @@ function cardWindowSpans(v, groups, out) {
         if (d.length >= 13 && e > s) push(s, e, d, false);
       }
     }
-    // two groups on two lines
-    if (alone && s + 1 < n && line[s + 1] && !(s > 0 && line[s]) && !(s + 2 < n && line[s + 2])) {
-      const a = len(s), b = len(s + 1);
-      if ((a === 4 && b === 12) || (a === 12 && b === 4) || (a === 8 && b === 8 && (cue ??= LINE_CARD_CUE_RE.test(v)))) push(s, s + 1, g.digits + groups[s + 1].digits, false);
-    }
-    // mixed, over lines, in a value that names a card
-    if (alone && s + 1 < n && mixed[s + 1] && (cue ??= LINE_CARD_CUE_RE.test(v))) {
+    // over lines, under a card label
+    if (alone && s + 1 < n && mixed[s + 1] && LINE_GROUP.has(len(s))) {
       let d = g.digits, broke = false;
-      const lines = [[len(s)]];
-      for (let e = s + 1; e < n && mixed[e]; e++) {
+      for (let e = s + 1; e < n && mixed[e] && LINE_GROUP.has(len(e)); e++) {
         d += groups[e].digits;
-        if (d.length > 19) break;
-        if (brk[e]) { broke = true; lines.push([len(e)]); } else lines[lines.length - 1].push(len(e));
-        if (broke && d.length >= 13 && !(lines.some(ZIP_LINE) && lines.some(PHONE_LINE))) push(s, e, d, false);
+        if (d.length > 16) break;
+        if (brk[e]) broke = true;
+        if (broke && (d.length === 16 || d.length === 15) && issuedCardPrefix(d) && labeledCardLines(v, g.start, groups[e].end)) push(s, e, d, false);
       }
     }
     // printed

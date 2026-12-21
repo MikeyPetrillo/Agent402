@@ -1506,8 +1506,8 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
   const leaks = (vals, pieces) => { const flat = post(vals).values.join(" | "); return pieces.every((x) => flat.includes(x)); };
   for (const [label, vals] of [
     ["8 and 8 digits on two lines (CRLF)", ["my card\r\n41111111\r\n11111111\r\nexp 12/29"]],
-    ["12 and 4 digits on two lines", ["411111111111\n1111"]],
-    ["4 and 12 digits on two lines", ["4111\n111111111111"]],
+    ["12 and 4 digits on two lines, under a label", ["Card number:\n411111111111\n1111"]],
+    ["4 and 12 digits on two lines, the label before them", ["visa: 4111\n111111111111"]],
     ["8 and 8 digits, a blank line between, a card named", ["card:\n41111111\n\n11111111"]],
   ]) ok(post(vals).masked && !post(vals).values.join("").replace(/\D/g, "").includes("4111111111111111"), `card split across two lines is masked: ${label}`);
   for (const [label, vals] of [
@@ -1544,7 +1544,20 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       ["24 words, fillers that change in one half", [`${alt(q.slice(0, 12))} ${q.slice(12).join(" ")}`], q],
     ]) ok(!leaks(vals, pw), `real phrase, two evasions together, masked: ${label}`);
   }
+  // A card word that labels something else, or numbers with no label: kept.
+  const d = (a, b, lead) => pairs(a, b, lead, 3);
+  for (const [x, y] of d(12, 4, "6")) ok(!post([`Tracking\n${x}\n${y}`]).masked, `control kept as sent: a tracking number and a time, no label (${x})`);
+  for (const [x, y] of d(8, 8, "4")) {
+    ok(!post([`Gift card orders:\n${x}\n${y}`]).masked, `control kept as sent: gift card order numbers (${x})`);
+    ok(!post([`Paid by credit card, orders:\n${x}\n${y}`]).masked, `control kept as sent: orders paid by card (${x})`);
+    ok(!post([`card:\n${x}\n${y}\n${x}`]).masked, `control kept as sent: a column of three numbers under a card label (${x})`);
+  }
+  for (const [zip, phone] of zipPhone) {
+    ok(!post([`cc:\n${phone.slice(0, 3)} ${phone.slice(3, 6)} ${phone.slice(6)}\n${zip}`]).masked, `control kept as sent: cc and a phone and a zip (${zip})`);
+    ok(!post([`Business card\nJo Smith\nTel ${phone}\nFax ${phone}`]).masked, `control kept as sent: a business card's phone and fax (${zip})`);
+  }
   for (const [label, vals] of [
+    ["credit card statement dates", ["Credit card statement dates:\n20261221\n20270121"]],
     ["a column of order numbers", ["orders:\n12345678\n87654321\n11223344"]],
     ["a shopping list with and", ["we need apples and pears and milk and bread and eggs, then call about the order today"]],
     ["two short lists in two fields", ["red and blue and green", "north and south and east and west"]],

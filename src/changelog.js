@@ -121,7 +121,7 @@ const ENTRIES = [
     title: "Masking in form inboxes",
     shownWhen: formInboxOffered,
     items: [
-      "Tools: Form inboxes (on a server that sets `FORM_INBOX=on`) mask more split spellings before a post is stored: a card number over two or more lines of one message (with other separators too when the message names a card; never a zip and a phone), and a recovery phrase split or padded two ways at once (halves with filler words, a labeled second half in another field, thirds with a word between), as each already was when written one of those ways alone.",
+      "Tools: Form inboxes (on a server that sets `FORM_INBOX=on`) mask more split spellings before a post is stored: a card number over two or more lines of one message under a card label (such as \"Card number:\"), spaces, dots, commas and dashes between its groups included, and a recovery phrase split or padded two ways at once (halves with filler words, a labeled second half in another field, thirds with a word between), as each already was when written one of those ways alone.",
     ],
   },
   {

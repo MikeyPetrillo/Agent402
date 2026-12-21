@@ -172,7 +172,7 @@ export function createFreeAlerts({ storePath = defaultStorePath(), probes = {}, 
       }
       return { ok: true, status: dup.status, kind, target: canon };
     }
-    if (mine.length >= MAX_PER_EMAIL) throw bad(`That address already has ${MAX_PER_EMAIL} alerts. Unsubscribe from one first, or subscribe to a monitor for unlimited targets.`, 409); // a cap that lifts only when an alert is removed: a conflict, not a rate limit (no Retry-After)
+    if (mine.length >= MAX_PER_EMAIL) throw bad(`That inbox already has ${MAX_PER_EMAIL} alerts (spellings of one address, such as a +tag, count together). Unsubscribe from one first, or subscribe to a monitor for unlimited targets.`, 409); // a cap that lifts only when an alert is removed: a conflict, not a rate limit (no Retry-After)
     if (Object.keys(store.alerts).length >= MAX_STORE) throw bad("Alerts are full right now. Please try again later.", 503);
     const id = `al_${randomBytes(9).toString("base64url")}`;
     const rec = { id, email: em, kind, target: canon, product: def.product, source: hdr(source, 80), status: "pending", createdAt: now(), baseline: null, lastCheckAt: null, lastNotifiedAt: null, notified: 0, failures: 0 };
