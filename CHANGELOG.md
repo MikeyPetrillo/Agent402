@@ -21,7 +21,7 @@ Install:
 - The install hints and the install guides say what to do after changing the pinned version: run `npx -y agent402-mcp@<version> --version` once before restarting the app, or install it globally, so the first start is not a download that can outlast the app's start-up limit.
 
 Payments:
-- An x402 payment whose signed `validBefore` or Permit2 deadline is written with leading zeros or in 0x form is held to the same payment-life check and run window as the plain number.
+- An x402 payment whose signed `validBefore` or Permit2 deadline is written with leading zeros is held to the same payment-life check and run window as the plain number.
 
 Site:
 - The five-alert limit on free email alerts counts one inbox however its address is spelled (a `+tag`, Gmail's dots), as the other per-address limits do.

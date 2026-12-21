@@ -1553,7 +1553,7 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
     ok(!post([`card:\n${x}\n${y}\n${x}`]).masked, `control kept as sent: a column of three numbers under a card label (${x})`);
   }
   // A sentence that mentions a card is no label (Devil, 2.29.11).
-  for (const lab of ["My card was charged twice:", "Card transactions:", "Paid by card, transaction numbers:", "Card on file. Bookings:", "Visa application numbers:", "Insurance card:", "cc: accounting", "Thanks for the card!", "My card was charged on:"])
+  for (const lab of ["I paid by Visa.", "Refunded to my card.", "Charged to my Amex.", "Thanks for the card", "Got a new card", "Here is a photo of the card", "I lost my card -", "My card was charged twice:", "Card transactions:", "Paid by card, transaction numbers:", "Card on file. Bookings:", "Visa application numbers:", "Insurance card:", "cc: accounting", "Thanks for the card!", "My card was charged on:"])
     for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
   for (const [x, y] of d(8, 8, "4")) ok(!post([`card:\n${x}\n${y}\n\n${x}`]).masked, `control kept as sent: a column under a card label, a blank line inside (${x})`);
   for (const v of ["Card number:\n41111111\n11111111\n123", "Card number:\n41111111\n11111111\n12/29", "Card #\n41111111\n11111111", "visa: 4111\n111111111111"])
@@ -1571,6 +1571,32 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       ["two and ten across fields", [p.slice(0, 2).join(" um "), p.slice(2).join(" uh ")]],
     ]) ok(!leaks(vals, p), `real phrase masked: ${label}`);
   }
+  // Every issuer the module knows, under a label; the card's expiry or code
+  // after it in ordinary spellings; the labels added beside "card".
+  const withLuhn = (body) => { for (let c = 0; c < 10; c++) if (luhn(body + c)) return body + c; return null; };
+  for (const pre of ["6222307418", "2200307418", "6052307418", "6759307418", "5090307418", "3652307418"]) {
+    const num = withLuhn(pre + "52963"), v = `Card number:\n${num.slice(0, 8)}\n${num.slice(8)}`;
+    ok(fi.issuerNumber(num) && post([v]).masked && !post([v]).values[0].includes(num.slice(8)), `a labeled card of every issued brand is masked (${pre.slice(0, 4)})`);
+  }
+  for (const after of ["\n12-29", "\n12 29", "\n12.29", "\n1229 123", " exp 12/29", " cvv 123", "\nexp 12/2029"])
+    ok(post([`Card number:\n41111111\n11111111${after}`]).masked, `a labeled card with its expiry or code after it is masked (${JSON.stringify(after)})`);
+  for (const lab of ["Debit:", "Discover:", "PAN:", "Card details:", "Credit card info:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  // A real phrase among ordinary listed words before and after it.
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    const x1 = `${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`;
+    for (const frame of [`Hello, ${x1}`, `${x1}\nThank you`, `I lost access to my wallet, phrase is ${x1} can you help me restore it`, `My wallet recovery words (do not share) ${x1} and my wallet is still empty`])
+      ok(!leaks([frame], p), `real padded phrase masked among ordinary words: ${frame.slice(0, 24)}`);
+  }
+  // Hostile shape for the label reading: many short lines with colons.
+  {
+    const t0 = performance.now();
+    post(Array.from({ length: 13 }, () => "a b:\n".repeat(1000)));
+    const ms = performance.now() - t0;
+    ok(ms < 1000, `13 fields of 5000 characters of "a b:" lines are read in linear time (${Math.round(ms)} ms)`);
+  }
+  // A sentence's end inside the words between two listed ones ends a stretch.
+  ok(!post(["We thank the many people who help keep the code open for the applications. While the work goes on, every user, sponsor and maintainer can help."]).masked, "control kept as sent: two sentences of ordinary prose");
   for (const [zip, phone] of zipPhone) {
     ok(!post([`cc:\n${phone.slice(0, 3)} ${phone.slice(3, 6)} ${phone.slice(6)}\n${zip}`]).masked, `control kept as sent: cc and a phone and a zip (${zip})`);
     ok(!post([`Business card\nJo Smith\nTel ${phone}\nFax ${phone}`]).masked, `control kept as sent: a business card's phone and fax (${zip})`);

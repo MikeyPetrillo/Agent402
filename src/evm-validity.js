@@ -117,9 +117,11 @@ export function runTimeNote(seconds, { windowSeconds = slowSyncWindowSeconds(), 
   return `Takes up to ${span} to answer: keep the connection open for at least ${s + 30} seconds, because a client that disconnects first loses the answer, or send the paid call with "Prefer: respond-async" to get a job link at once and collect the answer from it (on x402 the payment settles only on a delivered result).${settleFirstClause({ settlesFirst })}`;
 }
 
-// The number as a facilitator reads it (BigInt: leading zeros and a 0x form
-// are the same integer, and the signature covers the integer, so padding
-// costs the payer nothing): any uint256 spelling. A value past the largest
+// The number as a facilitator reads it: leading zeros spell the same
+// integer, and the signature covers the integer, so padding costs the payer
+// nothing. (The facilitators we use take decimal only and refuse a 0x value
+// as an invalid payload, uncharged; it is read here too, as the same
+// integer, so the floor never depends on that.) A value past the largest
 // safe integer is a deadline no run outlasts and is not read.
 const UINT_SPELLING = /^(?:\d{1,78}|0x[0-9a-fA-F]{1,64})$/;
 function uintValue(raw) {
