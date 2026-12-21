@@ -25,6 +25,13 @@ const short = hintFor({ reason: REVERT, balanceUsd: 0.002, priceUsd: 0.005, paye
 ok(short.retry === "lower-price-route" && short.wantsAffordable === true && /holds \$0\.0020/.test(short.hint), "a FUNDED wallet under the price is pointed at what it can afford, not told to top up");
 ok(/\/api\/pricing/.test(short.hint) && /\/api\/find/.test(short.hint), "and the hint names the two surfaces that answer 'what can I afford'");
 const stale = hintFor({ reason: REVERT, balanceUsd: 12.5, priceUsd: 0.005, payer: PAYER });
+{
+  // What sending a charged payment again gets, the balance read: told to look before paying twice.
+  const used = "invalid_payload: contract call failed: execution reverted: FiatTokenV2: authorization is used or canceled";
+  const again = [5, 0.001, null].map((balanceUsd) => hintFor({ reason: used, balanceUsd, priceUsd: 0.02, network: "eip155:8453", payer: "0x" + "ab".repeat(20) }).hint);
+  for (const [reason, network] of [["Transaction simulation failed: AlreadyProcessed", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"], ["transaction already in ledger", "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8="]]) again.push(hintFor({ reason, balanceUsd: null, priceUsd: 0.02, network, payer: null }).hint);
+  ok(again.every((h) => /sent before, that attempt may have been charged/.test(h) && !/othing was charged/.test(h)), `a used authorization is told an earlier attempt may have been charged, whatever the balance (${again.length})`);
+}
 ok(stale.retry === "fresh-authorization" && /nonce was already spent or its validity window has passed/.test(stale.hint) && /Never re-send/.test(stale.hint), "execution reverted with a funded wallet -> the authorization is stale: sign a fresh one");
 ok(hintFor({ reason: REVERT, balanceUsd: null, priceUsd: 0.005 }).retry === "fresh-authorization", "unreadable balance never claims the wallet is empty");
 ok(hintFor({ reason: "unsupported network eip155:1" , network: "eip155:1" }).retry === "other-network", "an unsupported network points at accepts");
@@ -435,6 +442,64 @@ ok(r5.out.hint === undefined, "no remembered failure for this credential -> no h
       if (!payer) ok(!/your wallet/.test(hint) && (/^The /.test(hint)), `${label}, no payer: the subject is the paying wallet, never "your wallet"`);
     }
   }
+}
+
+// --- a refusal the facilitator named is never recorded "unclassified" ------
+// An upto payment carries permit2Authorization, and its codes had no class, so
+// each was recorded "unclassified" and answered with words about EIP-3009.
+{
+  _testResetForTest();
+  const { refusalReasonOf } = await import("../src/payment-refusals.js");
+  const { REJECTION_REASONS } = await import("../src/payment-reject.js");
+  const upto = (n) => ({ x402Version: 2, accepted: { scheme: "upto", network: "eip155:8453" }, payload: { signature: "0x" + String(n).padStart(130, "0"), permit2Authorization: { from: PAYER, nonce: String(n), deadline: "9999999999" } } });
+  let n = 0;
+  const refuse = async (reason, balance = null) => {
+    const p = upto(++n);
+    let asked = null;
+    await noteVerifyFailure({ paymentPayload: p, network: "eip155:8453", reason, priceUsd: 0.02, balanceReader: async (a) => { asked = a; return balance; } });
+    const req = { headers: { "payment-signature": toHeader(p) } };
+    const res = mkRes(402);
+    mw(req, res, () => {}); res.json({});
+    return { ...res.out, recorded: refusalReasonOf(req, res, "x402"), asked };
+  };
+  for (const [reason, want, retry, words] of [
+    ["permit2_deadline_expired", "authorization-expired", "fresh-authorization", /validity window has passed/],
+    ["permit2_not_yet_valid", "permit2_not_yet_valid", "fresh-authorization", /not valid yet/],
+    ["permit2_invalid_nonce", "permit2_invalid_nonce", "fresh-authorization", /nonce was already used/],
+    ["invalid_permit2_signature", "invalid_permit2_signature", "fresh-authorization", /Permit2 signature does not verify/],
+    ["invalid_permit2_signature: signature mismatch", "invalid_permit2_signature", "fresh-authorization", /Permit2 signature does not verify/],
+    ["[primary (base)] permit2_deadline_expired: deadline", "authorization-expired", "fresh-authorization", /validity window has passed/],
+    ["invalid_permit2_recipient_mismatch", "wrong-recipient", "rebuild-payment", /other than the payTo/],
+    ["invalid_permit2_spender", "invalid_permit2_spender", "rebuild-payment", /spender/],
+    ["permit2_invalid_signature", "permit2_invalid_signature", "fresh-authorization", /Permit2 signature does not verify/],
+    ["permit2_invalid_spender", "permit2_invalid_spender", "rebuild-payment", /spender/],
+    ["permit2_allowance_required", "permit2_allowance_required", "fresh-authorization", /Approve the Permit2 contract for at least this amount, then sign/],
+    ["permit2_simulation_failed", "transfer-reverted", "fresh-authorization", /not approved the Permit2 contract/],
+    ["duplicate_settlement", "duplicate_settlement", "fresh-authorization", /already submitted for settlement/],
+    ["permit2_amount_mismatch", "permit2_amount_mismatch", "match-quoted-amount", /exactly that amount/],
+    ["permit2_token_mismatch", "permit2_token_mismatch", "rebuild-payment", /not the asset/],
+    ["upto_facilitator_mismatch", "upto_facilitator_mismatch", "rebuild-payment", /extra\.facilitatorAddress/],
+    ["some_new_facilitator_code", "some_new_facilitator_code", "fresh-authorization", /refused before settlement/],
+  ]) {
+    // What a payment already taken gets when it is sent again never says nothing was charged.
+    const RESENT = new Set(["authorization-expired", "permit2_invalid_nonce", "duplicate_settlement", "permit2_allowance_required", "transfer-reverted", "some_new_facilitator_code"]);
+    const r = await refuse(reason);
+    ok(r.recorded === want && r.reason === want && r.retry === retry && words.test(r.hint) && (RESENT.has(want) ? /sent before, that attempt may have been charged/.test(r.hint) && !/othing was charged/.test(r.hint) : /othing was charged/.test(r.hint)), `upto ${reason} -> ${want}, ${retry} (${r.recorded}/${r.retry}: ${String(r.hint).slice(0, 80)})`);
+  }
+  // The chain refused the simulated transfer: the Permit2 approval is named as a cause, and the balance is read for the Permit2 payer.
+  const covered = await refuse(REVERT, 5);
+  ok(covered.recorded === "transfer-reverted" && /has not approved the Permit2 contract/.test(covered.hint) && covered.asked === PAYER.toLowerCase(), `a reverted upto transfer is transfer-reverted and names the approval (${covered.recorded}, ${covered.hint})`);
+  const short = await refuse(REVERT, 0.001);
+  ok(short.recorded === "insufficient-funds" && short.payerUsdcOnBase === 0.001, `a reverted upto transfer from a wallet read short of the price is insufficient-funds (${short.recorded})`);
+  ok(REJECTION_REASONS.some((x) => x.reason === "transfer-reverted"), "transfer-reverted is in the published list");
+  // Controls: prose names nothing, and a code inside prose is not a verdict.
+  for (const prose of ["verify rejected", "the facilitator said permit2_deadline_expired maybe", "Invalid Thing"]) {
+    const r = await refuse(prose);
+    ok(r.recorded === "unclassified" && r.reason === undefined, `prose stays unclassified: "${prose}" (${r.recorded})`);
+  }
+  const plain = hintFor({ reason: REVERT, balanceUsd: 5, priceUsd: 0.005, network: "eip155:8453", payer: PAYER });
+  ok(plain.reason === "transfer-reverted" && !/Permit2/.test(plain.hint), "an EIP-3009 payment's reverted transfer says nothing of Permit2");
+  _testResetForTest();
 }
 
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);

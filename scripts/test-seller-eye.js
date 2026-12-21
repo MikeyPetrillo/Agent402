@@ -357,6 +357,62 @@ ok(corpus.length === 10, `ten reports in the corpus (${corpus.length})`);
   const bigMs = oursMs() - t0;
   ok(bigFound.length === 0 && bigMs < 100, `500 served rows against ${many} declared are read in ${bigMs.toFixed(1)} ms, clean`);
   ok(Object.keys(SELLER_EYE_RULES).every((r) => typeof SELLER_EYE_RULES[r] === "string" && SELLER_EYE_RULES[r].length > 20), "every rule carries its sentence");
+  // One endpoint, several offers: each registry row with its own price or words.
+  const d = (over = {}) => ({ method: "POST", route: "/v1/x", micro: 10000, perRequest: false, paidFalse: false, networks: [], docsUrl: null, source: "manifest", ...over });
+  const offer = (price, description) => row({ source: "registry", price, sellerProvided: { description } });
+  const dup = (rows, evidence = ev()) => checkSellerView({ view: view(rows), evidence }).filter((f) => f.rule === "route-duplicate").length;
+  ok(dup([offer(0.02, "One."), offer(0.03, "Two."), offer(0.03, "Three."), row()]) === 0, "CONTROL: several tools a registry records on one endpoint are no duplicates");
+  ok(!has(checkSellerView({ view: view([offer(0.02, "One."), offer(0.03, "Two."), row()]), evidence: ev() }), "price-differs"), "CONTROL: nor does each differ from the endpoint's own price");
+  ok(dup([offer(0.02, "One."), offer(0.02, "One."), offer(0.03, "Two.")]) === 1, "the same offer listed twice is a duplicate");
+  ok(dup([offer(0.014, "Watch."), row({ price: "$0.015" })]) === 1, "one route at a registry's price and at the seller's is a duplicate");
+  ok(dup([row({ route: "/v1/b/{id}" }), row({ route: "/v1/b/:id" })]) === 1 && dup([row({ route: "/v1/b/{id}" }), row({ route: "/v1/b/%7Bid%7D" })]) === 1, "two spellings of one template are a duplicate");
+  ok(dup([row({ route: "/v1/x?plan=a" }), row({ route: "/v1/x?plan=b" })]) === 0, "CONTROL: two queries are two products");
+  ok(dup([row(), row({ price: "$0.05" })]) === 1, "one route at two prices no single document states is a duplicate");
+  ok(dup([row(), row({ price: "$0.05" })], ev({ manifestRows: [d(), d({ micro: 50000 })] })) === 0, "CONTROL: two prices the seller's own document gives one route are two offers");
+  // Price: the entry for this query, then the path's; any of the seller's documents.
+  const priced = (rows, declared, more = {}) => has(checkSellerView({ view: view(rows), evidence: ev({ manifestRows: declared, ...more }) }), "price-differs");
+  const plans = [d({ route: "/v1/x?plan=a", micro: 20000 }), d({ route: "/v1/x?plan=b", micro: 30000 }), d()];
+  ok(!priced([row({ route: "/v1/x?plan=a", price: "$0.02" }), row({ route: "/v1/x?plan=b", price: "$0.03" }), row()], plans), "CONTROL: each query is compared with its own entry");
+  ok(priced([row({ route: "/v1/x?plan=a", price: "$0.03" })], plans), "and a query served at another query's price is flagged");
+  ok(!priced([row({ price: "$0.02" })], [d()], { openapiRows: [d({ micro: 20000, source: "openapi" })] }), "CONTROL: a price one of the seller's two documents states is the seller's");
+  ok(priced([row({ source: "registry", price: 0.05 })], [d()]), "a registry's price served over the seller's, with no conflict mark, is flagged");
+  ok(priced([row({ price: null, paid: false })], [d()]), "a route the seller prices, served free, is flagged");
+  // Borrowed: another verb's price on a verb the seller prices nowhere.
+  const lent = { manifestRows: [d(), d({ method: "GET", micro: null })] };
+  const get = row({ method: "GET" });
+  const borrowed = (evidence) => has(checkSellerView({ view: view([get, row()]), evidence: ev(evidence) }), "price-borrowed");
+  ok(borrowed(lent), "a price taken from another verb is flagged");
+  ok(!borrowed({ ...lent, registryRows: [d({ method: "GET", source: "registry" })] }), "CONTROL: not a price the registry records for this verb");
+  ok(borrowed({ ...lent, registryRows: [d({ method: "GET", micro: 20000, source: "registry" })] }), "but another price there does not excuse it");
+  ok(!borrowed({ manifestRows: [d({ verbInferred: true }), d({ method: "GET", micro: null })] }), "CONTROL: nor one from an entry that names no verb");
+  // Networks: what this verb's own live 402 offered is newer than the document.
+  const nets = ev({ manifestRows: [d({ networks: ["eip155:8453", "eip155:137"] })] });
+  const readRow = { method: "POST", route: "/v1/x", micro: 10000, live: false, networksRead: true, networks: ["eip155:8453"], payToBase: PAYTO, texts: [] };
+  ok(has(checkSellerView({ view: view([row()]), evidence: nets }), "network-missing"), "a declared network the row lacks is missing");
+  ok(!has(checkSellerView({ view: view([row()]), evidence: { ...nets, stored: [readRow] } }), "network-missing"), "CONTROL: not when the verb's live 402 did not offer it");
+  // Escapes: only what the readers would read back.
+  ok(!has(checkSellerView({ view: view([row({ route: "/v1/%7Bid%7D.json" })]), evidence: null }), "route-escaped-template"), "CONTROL: a part of a segment stays as the seller wrote it");
+  // The payee: one the settlement scan read and found unpaid was measured.
+  const mismatch = view([row({ routerDispatchByChain: { base: { detail: "evidence_payto_mismatch" } } })], { payToByNetwork: { "eip155:8453": PAYTO } });
+  const verdict = (measured) => has(checkSellerView({ view: mismatch, evidence: ev(), binding: { byWallet: new Map() }, measured }), "verdict-payto-unmeasured");
+  ok(verdict(() => false) && verdict(null), "a payee nothing measured is flagged");
+  ok(!verdict((w) => w === PAYTO.toLowerCase()), "CONTROL: a payee the scan read and found unpaid is not");
+}
+
+// The evidence holds only what the listing's own rules would list: service
+// paths, the seller's free endpoints and testnet-only rows are not missing.
+{
+  const o = seller("service-paths", (o) => ({ x402Version: 2, name: "Service", free_endpoints: ["/v1/sample"], resources: [
+    { resource: `${o}/v1/a`, method: "GET", description: "A.", price: "$0.01", accepts: acceptsAt("10000") },
+    { resource: `${o}/v1/register`, method: "POST", description: "Free sign-up.", price: "$0" },
+    { resource: `${o}/v1/test`, method: "GET", description: "Testnet.", price: "$0.01", accepts: acceptsAt("10000", "eip155:84532") },
+  ] }), () => ({ openapi: "3.0.0", info: { title: "S", version: "1" }, paths: Object.fromEntries([["/v1/a", "get"], ["/readyz", "get"], ["/health", "get"], ["/docs", "get"], ["/webhooks", "post"], ["/v1/sample", "get"], ["/v1/register", "post"]]
+    .map(([p, verb]) => [p, { [verb]: { summary: p, responses: { 200: { description: "ok" } }, ...(p === "/v1/a" ? { "x-payment-info": { price: "0.01" } } : {}) } }])) }));
+  await crawl(o);
+  const { found, view, evidence } = await eyeOf(o);
+  ok(view.tools.map((t) => t.route).join() === "/v1/a" && found.length === 0, `service paths the listing leaves out are not missing (${view.tools.map((t) => t.route)}; ${JSON.stringify(found)})`);
+  const lost = checkSellerView({ view: { ...view, tools: [] }, evidence });
+  ok(lost.some((f) => f.rule === "route-missing" && f.route === "/v1/a") && !lost.some((f) => f.route !== "/v1/a"), `and the paid route alone would be (${JSON.stringify(lost)})`);
 }
 
 // ---------------------------------------------------------------- 3. the pass

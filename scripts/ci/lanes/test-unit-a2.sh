@@ -57,7 +57,7 @@ t node scripts/test-memory-fnv1a.js
 # Security regressions (proto-pollution, input-DoS, 500-hardening)
 t node scripts/test-security.js
 
-# @step 2: Offline suites (6 scripts, one process each)
+# @step 2: Offline suites (7 scripts, one process each)
 # "Settlement reconciliation (facilitator said paid vs chain says landed — offline)"
 t node scripts/test-settlement-reconcile.js
 # "Tollbooth x402 middleware mode + MPP (real @x402/express settles after the handler; real mppx client buys over the MPP wire; stub facilitator — offline)"
@@ -67,6 +67,8 @@ t node scripts/test-buyer-balance-trend.js
 # "Spending-wallet chain words (five hanging RPCs read side by side under one deadline, unknown not a stall; offline)"
 t node scripts/test-upstream-buyer-status.js
 t node scripts/test-funding-runway.js
+# One early mail to the operator per wallet running low (offline)
+t node scripts/test-funding-notice.js
 # "Stepped sort equals the engine's sort (same comparisons, same order; offline)"
 t node scripts/test-timsort-steps.js
 

@@ -223,7 +223,8 @@ LLC: credit the entity, never a personal name.
   line and steps; the pack's full text stays the agent's copy), `src/tools/content-filter.js`
   (whether a provider's error is a content-filter verdict: the 422 `content_filtered` rule the video
   and image routes share), `src/funding-runway.js` (an early `low-soon` word for the spending and
-  fee wallets, from the readings the low-water alarms take; `.claude/rules/ops.md`).
+  fee wallets, from the readings the low-water alarms take; `src/funding-notice.js` mails it to the
+  operator once a wallet; `.claude/rules/ops.md`).
 - `src/capability-gaps.js` (tasks the catalog does not do: one named list that `/api/find`,
   `/api/route` and route-and-execute read, so a query in a family is a miss unless a row is named
   for it; `.claude/rules/index-router.md`), `src/tools/sec-rate.js` (one pace for every request
@@ -584,7 +585,7 @@ registered no token opens a browser session (header automation unchanged); enrol
   concurrency group; only a run on main buys. One issue records the listings a pass did not buy
   and closes when a run buys them (`scripts/mcp-listings-issue.js`). The presence check reads the
   listings (`/mcp#<tool>`), names in its log each one that was listed and left, pages on one
-  missing two checks in a row under its own issue (fixed text, never the route issue) whatever
+  missing two checks in a row and absent 24 hours under its own issue (fixed text, never the route issue) whatever
   that switch says, and buys one that was listed and left once per absence through MODE=mcp with
   an explicit list, refused whole over the repo variable `BAZAAR_PRESENCE_MCP_MAX_USD` (unset: the
   live listings' list prices together). The three presence buys run in the one job that holds
@@ -608,8 +609,8 @@ registered no token opens a browser session (header automation unchanged); enrol
   failure is stale-high waits for the next run and pages only when that one reads the same
   (`scripts/model-drift-page.js`; a missing or stale previous result pages); its output is
   redacted before the log and never reaches the issue (`scripts/test-model-drift-redaction.js`).
-- `bazaar-rank.yml` checks weekly that our own routes answer our main discovery queries
-  (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each absent query; a query
+- `bazaar-rank.yml` checks twice a week that our own routes answer our main discovery queries
+  (`scripts/bazaar-rank-monitor.js`) and keeps one issue open naming each query absent for 7 days; a query
   text in the repo variable `BAZAAR_RANK_ACK` (comma list, unset by default) does not page, and a
   week whose search cannot be read records "not measured" and never pages or closes the issue.
 - `listing-rank-record.yml` records daily where our routes come back for twenty buyer queries (`scripts/bazaar-rank-record.js`), sealed under the Actions secret `BAZAAR_RANK_RECORD_KEY`
@@ -621,9 +622,11 @@ registered no token opens a browser session (header automation unchanged); enrol
   (labels and addresses, never in a tracked file) says of our listing (`scripts/outside-graders.js`: two reads a host,
   twenty a run, no redirects) and pages one issue on a new warn or fail or a lower score against last week's
   cached items; unreadable three runs in a row pages; unset reads nothing (`scripts/test-outside-graders.js`).
-- `protocol-drift.yml` reads weekly the x402 specification folder, the MPP library's latest release and the npm
-  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a release
-  above our pin, a specification version above the one we state or a new extension or scheme name not seen last week.
+- `protocol-drift.yml` reads daily the x402 specification folder, the MPP library's latest release and the npm
+  latest of every pinned `@x402/*` package and `mppx` (`scripts/protocol-drift.js`), and pages one issue on a
+  specification version above the one we state, a new extension or scheme name, or a pin of ours behind a release for
+  7 days (`scripts/lib/lag-wait.js`; the run summary names it meanwhile); a published security advisory
+  that names a pin pages the day it is read.
 - `outside-listings.yml` reads, once a day, every outside copy of what we sell against live production
   (`scripts/outside-listings-check.js`: the AWS Marketplace listing's uploaded schema, the public
   explorers' and indexes' records for our host, the MCP Registry entry, npm versions, the pay skills
@@ -633,7 +636,7 @@ registered no token opens a browser session (header automation unchanged); enrol
   we no longer read named in a listing, `RETIRED_SOURCE_NAMES`), listing (a ClawHub scan of suspicious or
   malicious) or copy (logged only); one issue opens on a money, claim or listing finding read two runs in
   a row or a surface not measured three in a row,
-  never on a skipped one. A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
+  never on a skipped one; a price listed above ours waits 7 days first (`scripts/lib/lag-wait.js`). A key in the repo variable `OUTSIDE_LISTINGS_ACK` does not page. The AWS
   surface reads only with the Actions secrets `AWS_MARKETPLACE_READ_KEY_ID`/`_SECRET` (a DescribeEntity-only
   key, never the catalog write key) and the repo variable `AWS_MARKETPLACE_PRODUCT_ID`; unset, it is skipped.
 - `ref-check.yml` reads the referral copies daily, unpaid, at most 80 reads (`scripts/ref-check.js`):
@@ -656,6 +659,11 @@ registered no token opens a browser session (header automation unchanged); enrol
 - `index402-sync.yml` reprices our 402 Index listings daily (`scripts/index402-sync.js`); its removals are a
   plan unless the repo variable `INDEX402_REMOVE` is `1` or the dispatch's `remove` input is set, at most
   `INDEX402_REMOVE_MAX` (default 100) a run (`.claude/rules/ops.md`).
+- `scan-listings-refresh.yml` asks x402scan and MPPScan, after each deploy of main, to read our `/openapi.json`
+  again (`scripts/scan-listings-refresh.js`): one free write per site per run at most, only when the catalog changed
+  or the copy shows a new difference, never a first registration. It signs a sign-in message with a wallet made for
+  the run and refuses a 402 that asks for a payment. One issue opens only when a refresh loses listings
+  (`scripts/test-scan-listings-refresh.js`).
 - Other workflows gate on their own `.github/trigger-*` path filters, independent of deploy.yml.
 
 ## Splitting work across agents
@@ -728,7 +736,7 @@ in-process reader, these included, still reads the handler's 502 or 504 from `re
 **One exception, settle first** (`src/settle-first.js`; `GATEWAY_SETTLE_FIRST=off` removes it).
 Normal operation is unchanged: every buyer is served first and charged only on success. On the
 routes in `SETTLE_FIRST_SLUGS` (server.js: the `/v1` model and image routes, dub, web search and
-answer, image generation, speech, transcription and judgment, and the report products), an x402 `exact` payment is settled
+answer, image generation, speech, transcription and judgment, the report products, and the batch tool), an x402 `exact` payment is settled
 BEFORE the handler's upstream work when `gatewaySettleFirstPlan` names its buyer: per wallet,
 always, a wallet (per network) or one authorization holding `GATEWAY_SETTLE_FIRST_UNSETTLED_MAX`
 (2) /v1 runs that did not settle, with no settled call since, caused by the buyer (insufficient funds,
@@ -740,8 +748,8 @@ and no paid sale on the books. The budget mode is on while the rolling 24-hour u
 runs that ended unsettled, whatever the cause (the upstream's own figure or the cost table's rate for the run, else its
 quote), plus the price at risk of never-settled wallets' runs served first and still in flight, is
 at or over `GATEWAY_SETTLE_FIRST_BUDGET_USD` (5), or the meter cannot be read, or
-`GATEWAY_SETTLE_FIRST=always`; it is one figure across replicas and restarts (Redis tally
-`sfm-cost`, window `sfm-risk`), and no figure is ever public. Nobody is refused by it and the amount
+`GATEWAY_SETTLE_FIRST=always`; the batch tool has a figure of its own against the same amount (`BATCH_LANE`: an unpaid batch adds the tool's price for each input its source did not fail; and a batch settles once its first inputs have answered (at least one for a short batch, three for a long one) and the rest clearly fits in its time or just before the payment expires, so those inputs run ahead of the settlement, and a later input's failure follows it; a buyer whose unpaid batch a limit of ours cut short has its next ones charged so for 30 minutes instead of counted by the per-buyer guard, where its payment can be charged first (exact, a Tempo pull); any other payment is counted, `src/batch-charge-first.js`); each is one figure across replicas and restarts (Redis tally
+`sfm-cost`, window `sfm-risk`), and no figure is ever public. Nobody is refused for the figure (a batch can still be refused as busy or too large for its time, uncharged) and the amount
 is the one signed. The settlement is made at the run's settle point (`settleBeforeUpstream`, awaited
 by `fetchOpenRouter` and each kit's upstream call), after the handler's own checks, so a buyer's
 mistake is settled by nobody; a payment that does not settle there is answered the paywall's own
@@ -752,12 +760,12 @@ the failure body says `charged: true`, `retry: "same-payment"`, the `transaction
 body (a credit kept by `src/idempotency.js`) is run with no settlement: its debt is held void
 before the run (`voidOwedForServe`), kept void when served, owed again otherwise; a hold whose run
 never ended is reopened by the held-claim sweep. At most two resends per payment
-(`SETTLE_FIRST_MAX_RESENDS`), each one not served counted like an unsettled run; a third is
+(`SETTLE_FIRST_MAX_RESENDS`), each one not served counted like an unsettled run (one refused before anything ran is given back); a third is
 answered 402 `resend_limit_reached` with the refund status: nothing runs and nothing more is charged
 (`charged: true`, `refundOwed: true`: the one charge is owed back). A row of the class still owed is repaid by the
 human-run `refund.yml`, like every other owed row; nothing repays it on a schedule. An `upto` or Circle Gateway batched payment the
 plan names is answered the route's own 402 with the exact accepts first, uncharged (option A).
-Never settled first: Tempo, card, credits, a first-call allowance grant. A new paid upstream call on
+Never settled first: a Tempo push, card, credits, a first-call allowance grant. A new paid upstream call on
 a listed route goes behind a settle point, and a route joins the list only with a test that reads
 its settle call before its upstream call (`scripts/test-settle-first.js`). Public copy that says a
 failed call is not charged carries the shared sentence (`src/settle-first-copy.js`).
@@ -842,7 +850,7 @@ The direct inference upstream's daily spend alarm reads `DIRECT_UPSTREAM_DAILY_A
 (Railway; `0` or `off` turns it off; `src/direct-upstream-spend.js`): an alarm only, it never
 refuses, caps or reroutes a call.
 `BATCH_JOBS=on` (`src/tools/batch-kit.js`) lists `batch` (`POST /api/batch`: one fixed-price JSON tool on many inputs for
-one payment, quoted up front as the tool's list price times the inputs, answered whole or not charged); unset, it is unlisted and
+one payment, quoted up front as the tool's list price times the inputs, answered whole; a failed one is not charged, or is owed back when its payment settled first); unset, it is unlisted and
 answers a free 503. `BATCH_MAX_ITEMS` (default 20, at most 100) is the most inputs one call takes; a call of at least
 `BATCH_DISCOUNT_MIN_ITEMS` (default 10) inputs is quoted `BATCH_DISCOUNT_BPS` (default 1000) off each input, except a slug in
 `REFERRAL_SLUGS`, which is batched at list price.

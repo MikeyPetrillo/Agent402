@@ -250,6 +250,16 @@ export function sellerSettleableMs(req, { nowMs = Date.now() } = {}) {
   return ends == null ? ms : Math.min(ms ?? Infinity, ends - nowMs);
 }
 
+/** Until when this request's payment can settle (epoch ms) while its money is
+ *  still to be taken, an armed run included: its header's expiry and the
+ *  moments presented for the payment, never a caller's deadline. For a run
+ *  that chooses when it settles (src/tools/batch-kit.js). Null with none. */
+export function paymentSettleableUntil(req) {
+  const exp = evmCredentialExpiry(paymentHeaderOf(req));
+  const ends = Math.min(exp ? (exp.expiresAt - SETTLE_RULE_SECONDS) * 1000 : Infinity, ownMoment(req, RUN_WINDOW) ?? Infinity, ownMoment(req, PAYMENT_ENDS) ?? Infinity);
+  return ends === Infinity ? null : ends;
+}
+
 /** The presented window end (epoch ms) that still applies, or null. */
 export function runWindowEndsAt(req) {
   const ends = Math.min(ownMoment(req, CALLER_WINDOW) ?? Infinity, (paymentExpiryBinds(req) ? ownMoment(req, RUN_WINDOW) : null) ?? Infinity);

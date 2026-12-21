@@ -147,6 +147,10 @@ export function settleArmedHere() {
   return !!s && s.armed === true && !s.promise;
 }
 
+/** True while this request is armed and its settle point not reached: its
+ *  next settleBeforeUpstream(req) takes the payment. */
+export function settleFirstWaiting(req) { const s = stateOf(req); return !!s && s.armed === true && !s.promise; }
+
 /** Record the settlement this request's settle point made. */
 export function markSettledFirst(req, info) {
   const s = stateOf(req);
@@ -328,7 +332,8 @@ export function exactRequiredOf(req) {
 // refusing the wallet). A further resend of that payment runs nothing and is
 // charged nothing: it is answered with the debt's refund status (the debt
 // stays owed and is repaid after on-chain proof), and a fresh payment makes
-// the call. src/idempotency.js keeps the count with the payment's credit.
+// the call. src/idempotency.js keeps the count with the payment's credit; a
+// resend refused before anything ran (resendRanNothing) is not counted.
 export const SETTLE_FIRST_MAX_RESENDS = 2;
 const timesWord = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 /**
@@ -368,6 +373,11 @@ export function markSettledFirstResend(req, info) {
 export function settledFirstResendOf(req) {
   return req && typeof req === "object" && Object.hasOwn(req, RESEND) ? req[RESEND] : null;
 }
+// A resend a limit of ours refused before anything ran: it is not one of the
+// two reruns its payment has (src/idempotency.js gives the count back).
+const RAN_NOTHING = new WeakSet();
+export function markResendRanNothing(req) { if (settledFirstResendOf(req)) RAN_NOTHING.add(req); }
+export const resendRanNothing = (req) => RAN_NOTHING.has(req);
 // What a resend's response end did to its held debt (server.js
 // settledFirstResend: the served renote, or the reopen), so a booking that
 // reads the row after it (a stream our own limit cut: the undelivered part)

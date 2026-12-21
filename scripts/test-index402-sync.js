@@ -334,6 +334,31 @@ function runSync(port, env = {}) {
   ok(/REWRITTEN https:\/\/agent402\.tools\/api\/x-user-tweets: the index's own source carries \$0\.08, the catalog price is \$0\.09/.test(r.err), "the listing written back is named with both prices");
   ok(!/REWRITTEN .*\/api\/tts/.test(r.err) && !/REWRITTEN .*hold-me/.test(r.err) && /^1 imported listing/m.test(r.err), "a quoted route and a listing we registered are never flagged");
   await s.close();
+  // A copy above the catalog price waits 7 days, then exits 3; one below never waits.
+  {
+    const { mkdtempSync, readFileSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "idx-wait-"));
+    const file = join(dir, "state.json"), sum = join(dir, "summary.md");
+    const daily = async (price) => {
+      const st = await stubIndex();
+      st.store.get("a1").price_usd = price;
+      const out = await runSync(st.port, { INDEX402_FLAG_REWRITTEN: "1", INDEX402_WAIT_STATE: file, GITHUB_STEP_SUMMARY: sum });
+      const held = st.store.get("a1").price_usd;
+      await st.close();
+      return { code: out.code, held };
+    };
+    const w1 = await daily(0.1);
+    ok(w1.code === 5 && w1.held === 0.09 && /402 Index copy above the catalog price: .*x-user-tweets/.test(readFileSync(sum, "utf8")), `a copy written back above the catalog price is corrected, named in the summary and waits (exit ${w1.code})`);
+    const kept = JSON.parse(readFileSync(file, "utf8"));
+    const key = Object.keys(kept.since)[0];
+    writeFileSync(file, JSON.stringify({ since: { [key]: new Date(Date.now() - 7 * 86_400_000).toISOString() } }));
+    ok((await daily(0.1)).code === 3, "still written back after 7 days it exits 3");
+    ok((await daily(0.08)).code === 3 && Object.keys(JSON.parse(readFileSync(file, "utf8")).since).length === 0, "a copy below the catalog price exits 3 at once and keeps no wait");
+    writeFileSync(file, "{not json");
+    ok((await daily(0.1)).code === 5, "a damaged state starts the wait again");
+  }
   // With nothing imported off the catalog price the daily run passes.
   const s2 = await stubIndex();
   s2.store.get("a1").price_usd = 0.09;
@@ -405,6 +430,12 @@ else fs.appendFileSync(process.env.GH_STUB_LOG, JSON.stringify(a) + "\\n");
   ok(p.did("create", BACK) && !p.did("create", FAIL) && !p.calls.some((c) => c.join(" ").includes("stale_days")), "a listing written back opens its own issue, with the fixed text and no remedy in it");
   p = page(3, failOpen);
   ok(p.did("close") && p.calls.some((c) => c[1] === "close" && c[2] === "7") && p.did("create", BACK), "exit 3 means the sync worked: the sync issue closes and the written-back issue opens");
+  p = page(5, none);
+  ok(p.status === 0 && p.calls.length === 0, "a listing still waiting (exit 5) opens nothing");
+  p = page(5, backOpen([{ body: "Still needs review at x. Run: y state: clean", createdAt: ago(24) }]));
+  ok(p.calls.length === 0, "...and closes no written-back issue");
+  p = page(5, failOpen);
+  ok(p.calls.length === 1 && p.did("close"), "...but the sync worked: the sync issue closes");
   p = page(1, backOpen());
   ok(p.did("create", FAIL) && !p.did("close"), "a failed sync beside an open written-back issue opens the sync issue and leaves the other");
   p = page(0, backOpen());

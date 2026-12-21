@@ -12,6 +12,18 @@
 // loaded (window.gtag, assets/js/ga-loader.js); a view seen before consent is
 // sent once consent is granted, and nothing is ever queued past a "no".
 (function () {
+  // Choosing an app opens its steps (each app's card is a closed details).
+  function openCard() {
+    var d = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    if (d && d.tagName === "DETAILS") d.open = true;
+  }
+  window.addEventListener("hashchange", openCard);
+  document.addEventListener("click", function (e) {
+    var l = e.target && e.target.closest && e.target.closest("[data-st-choose]");
+    var d = l && document.getElementById(l.getAttribute("data-st-choose"));
+    if (d && d.tagName === "DETAILS") d.open = true;
+  });
+  openCard();
   var card = document.getElementById("phone");
   if (!card) return;
   var sent = {};

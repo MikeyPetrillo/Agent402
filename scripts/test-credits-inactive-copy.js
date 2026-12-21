@@ -62,7 +62,7 @@ const terms = termsPage("https://agent402.tools");
 ok(/Credits have no expiry date and carry no fees\. <span id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program, where the owner can claim it\.<\/span>/.test(terms), "/terms: the credits item carries the sentence, anchored #credits-inactive");
 for (const on of [true, false]) {
   const page = creditsPage("https://agent402.tools", on, {});
-  ok(/id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence under the trust row`);
+  ok(/id="credits-inactive">The paid share of a balance with no activity for several years may have to be paid to a state(&#39;|&#x27;|')s unclaimed property program/.test(page), `/credits (${on ? "on sale" : "not on sale"}) shows the sentence`);
   const said = (page.match(/unclaimed property program/g) || []).length;
   ok(said === 1 && !/nothing expires/i.test(page), `/credits (${on ? "on sale" : "not on sale"}) says the rule once and nowhere says nothing expires (${said})`);
 }

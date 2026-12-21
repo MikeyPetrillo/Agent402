@@ -50,6 +50,20 @@ ok(html.includes("synthora mesh 962 m2m"), "single-source spam is still visible 
 ok(html.includes("convert heic to png batch"), "qualified demand is visible");
 ok(html.includes("solidity auditor"), "below-threshold demand is visible");
 
+// --- placeholders and one-word searches are shown apart, with the reason ---
+{
+  const at = { firstSeen: "2026-07-15T10:00:00.000Z", lastSeen: "2026-07-18T10:00:00.000Z", qualified: false };
+  const page = operatorWishesPage(BASE, { ...aggregate, clusters: [
+    { text: "acmebrand", count: 9, sources: { "find-miss": 9 }, notDemand: "one_word_search", ...at },
+    ...aggregate.clusters,
+    { text: "sample_need", count: 6, sources: { mcp: 6 }, notDemand: "placeholder", ...at },
+  ] });
+  const [asked, apart] = page.split("Not read as requests</h2>");
+  ok(apart && apart.includes("acmebrand") && apart.includes("sample_need") && !asked.includes("acmebrand") && !asked.includes("sample_need") && asked.includes("convert heic to png batch"), "both sit in their own table, off the request table");
+  ok(apart.includes("may be a product or seller name") && apart.includes("placeholder text"), "each row says why");
+  ok(!html.includes("Not read as requests"), "a board with none has no such table");
+}
+
 // --- raw text is escaped where it is rendered ---
 ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;") && !html.includes("<script>alert") && !html.includes("<img src=x"), "hostile wish text renders as inert text");
 ok(html.includes("&amp;lt;kept&amp;gt;"), "an entity the buyer typed is shown as typed, not decoded");

@@ -18,6 +18,7 @@ import {
   run, decidePaging, sigv4Headers, budgetedFetch, railsNamed, BUDGETS, SURFACES, UNMEASURED_PAGE_AFTER, AWS_READ_SECRETS,
   PAYSH_BASES, CLAWHUB_PACKAGE, PAGING_KINDS, retiredSourceFindings, RETIRED_SOURCE_NAMES, barredSourceId,
 } from "./outside-listings-check.js";
+import { waitingSummary } from "./lib/lag-wait.js";
 import { MCP_LISTING_TOOLS } from "./lib/mcp-listings.js";
 import { isHost } from "./lib/url-host.js";
 import { RETIRED_RAILS, railKey } from "../src/rails.js";
@@ -196,7 +197,12 @@ let driftSummary, driftState;
 {
   const o = outside({ drift: true });
   const second = await run({ env: ENV(o, {}, NOW + 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 86400_000, prev: driftState });
-  ok(second.summary.action === "page" && second.summary.paging.repeatMoney.length === 14, `the same money, claim and listing findings on the next run page (${second.summary.action}, ${second.summary.paging.repeatMoney.length})`);
+  const all14 = driftSummary.surfaces.flatMap((x) => x.findings).filter((f) => PAGING_KINDS.has(f.kind));
+  const lags = all14.filter((f) => f.lag).map((f) => f.key).sort();
+  ok(all14.length === 14 && lags.join() === "index402:price:POST /api/extract,paysh:price:GET /api/t1,x402scan:price:GET /api/hash", `a price listed above live only lags; every other paging finding does not (${lags.join(", ")})`);
+  ok(second.summary.action === "page" && second.summary.paging.repeatMoney.length === 11 && !second.summary.paging.repeatMoney.some((k) => lags.includes(k)), `the same money, claim and listing findings on the next run page, except a price listed above live (${second.summary.action}, ${second.summary.paging.repeatMoney.length})`);
+  const week = await run({ env: ENV(o, {}, NOW + 7 * 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 7 * 86400_000, prev: second.state });
+  ok(week.summary.paging.repeatMoney.length === 14 && week.summary.paging.waiting.length === 0, `after 7 days all of them page (${week.summary.paging.repeatMoney.length})`);
   const acked = await run({ env: ENV(o, { OUTSIDE_LISTINGS_ACK: driftSummary.surfaces.flatMap((x) => x.findings).filter((f) => PAGING_KINDS.has(f.kind)).map((f) => f.key).join(",") }, NOW + 86400_000), fetchImpl: stub(o).fetchImpl, now: NOW + 86400_000, prev: driftState });
   ok(acked.summary.action === "close" && acked.summary.counts.acknowledged === 14, `acknowledged keys never page (${acked.summary.action})`);
   for (const kind of ["claim", "listing"]) {
@@ -221,6 +227,36 @@ let driftSummary, driftState;
   // A lost state (no previous run) never pages a money finding.
   const lost = await run({ env: ENV(o), fetchImpl: stub(o).fetchImpl, now: NOW, prev: null });
   ok(lost.summary.action === "hold", "with no previous state a money finding waits a run");
+}
+
+// ---- 3b. a lagging price alone: held 7 days, named meanwhile, never lost for good ------
+{
+  const D = 86400_000;
+  const lag = { surface: "x402scan", status: "measured", findings: [{ kind: "money", lag: true, key: "x402scan:price:GET /a", detail: "GET /a listed at $0.007; live $0.006" }] };
+  const at = (prev, day, r = lag) => decidePaging([r], prev, { now: NOW + day * D });
+  let d = at(null, 0);
+  const seen = [d.action];
+  for (let day = 1; day <= 7; day++) { d = at(d.state, day); seen.push(d.action); }
+  ok(seen.join() === "hold,hold,hold,hold,hold,hold,hold,page", `a price listed above live holds six days and pages on the seventh (${seen.join()})`);
+  const first = at(null, 0);
+  ok(/listed at \$0\.007/.test(waitingSummary(first.paging.waiting)) && waitingSummary([]) === "", "what waits is named for the run summary");
+  // Lost on day 3: the wait starts again and ends 7 days later, no later.
+  const lost = at(null, 3);
+  ok(at(lost.state, 9).action === "hold" && at(lost.state, 10).action === "page", "a lost state costs one more 7-day wait and no more");
+  for (const bad of [{ lagSince: "x" }, { lagSince: { "x402scan:price:GET /a": "not a date" } }, { lagSince: { "x402scan:price:GET /a": new Date(NOW + 99 * D).toISOString() } }, { lagSince: [1] }]) {
+    ok(at(at(bad, 0).state, 7).action === "page", `a damaged state starts one new wait (${JSON.stringify(bad).slice(0, 60)})`);
+  }
+  // Unreadable in between keeps the clock; settled in between ends it.
+  const blind = at(first.state, 5, { surface: "x402scan", status: "not-measured", findings: [] });
+  ok(at(blind.state, 7).action === "page", "a day the surface could not be read does not restart the wait");
+  const clean = at(first.state, 5, { surface: "x402scan", status: "measured", findings: [] });
+  ok(clean.action === "close" && at(clean.state, 7).action === "hold", "a price corrected in between ends the wait");
+  // The other direction overcharges the buyer against the listing: unchanged.
+  const o = outside();
+  o.x402scan.result.data.json[0].resources.find((x) => /\/api\/hash$/.test(x.resource)).metadata.price = "0.0001";
+  const r1 = await run({ env: ENV(o), fetchImpl: stub(o).fetchImpl, now: NOW });
+  const r2 = await run({ env: ENV(o, {}, NOW + D), fetchImpl: stub(o).fetchImpl, now: NOW + D, prev: r1.state });
+  ok(r2.summary.action === "page" && r2.summary.paging.repeatMoney.join() === "x402scan:price:GET /api/hash", `a price listed below live pages on its second read (${r2.summary.action})`);
 }
 
 // ---- 4. unreadable is not measured; three in a row pages -----------------------------
@@ -346,6 +382,7 @@ ok(RETIRED.length >= 3 && RETIRED.every((k) => !LIVE_NETWORKS.includes(k)), "the
   ok(!/npm (ci|install)|npx /.test(text), "the job installs nothing");
   ok(jobs[0].env.TITLE === "Scheduled check needs review: outside-listings" && /node scripts\/check-issue\.js --title "\$TITLE"/.test(text), "the one fixed title, filed through the one opener");
   ok(steps.some((s) => s.with?.path === ".bazaar-presence" && s.with?.["restore-keys"] === "bazaar-presence-" && /cache\/restore@/.test(s.uses)) && !steps.some((s) => s.with?.path === ".bazaar-presence" && /cache\/save@/.test(s.uses || "")), "the presence check's state is restored and never saved over");
+  ok(/cat out\/waiting\.md >> "\$GITHUB_STEP_SUMMARY"/.test(text), "what waits goes to the run summary");
   ok(steps.some((s) => s.with?.path === ".outside-listings" && /cache\/save@/.test(s.uses || "")), "this check's state is saved for the next run");
 }
 

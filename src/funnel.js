@@ -70,7 +70,9 @@ const CLASS_OF = Object.freeze({
 export function refusalClassOf(reason) {
   if (typeof reason !== "string" || !reason) return "noReason";
   if (Object.hasOwn(CLASS_OF, reason)) return CLASS_OF[reason];
-  return KNOWN_REASONS.has(reason) ? "verifyRefused" : "unclassified";
+  // A facilitator's own refusal code, kept as the reason when no class of ours
+  // says the same (src/verify-hint.js).
+  return KNOWN_REASONS.has(reason) || /^(?:invalid|permit2|upto|eip2612)_[a-z0-9_]+$/.test(reason) ? "verifyRefused" : "unclassified";
 }
 /** The stored per-reason key: a classifier word as is; any other gate code
  *  (an MPP problem, a credits or /ref reason, a gate's mark) in the store's

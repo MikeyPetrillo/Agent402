@@ -33,23 +33,25 @@ import { performance } from "node:perf_hooks";
 import { priceToMicroUsd } from "./price-usd.js";
 import { contained } from "./contained-turn.js";
 import { pushAll } from "./spread-safe.js";
+import { operationRoute } from "./operation-rows.js";
+import { unescapeTemplateSegments } from "./template-path.js";
 
 /** Rule -> the sentence the operator route prints beside its count. */
 export const SELLER_EYE_RULES = Object.freeze({
   "route-malformed": "a served route is not a path the seller could have written (no leading slash, white space, or an unparsed value such as [object Object])",
   "route-escaped-template": "a served route holds an escaped template segment (%7B...%7D) instead of the seller's {name}",
-  "route-duplicate": "two served rows describe one verb on one route (the same path once templates are read alike)",
+  "route-duplicate": "two served rows describe one operation (one verb, one route once templates are read alike, one query); several tools a registry records on one URL, each with its own price or words, are several offers",
   "route-missing": "a route the seller's own document declares is not served, and no gone or withdrawn mark, tool cap or listing rule explains it",
   "route-withdrawn-listed": "a served row carries a gone or withdrawn mark that takes it out of the listing",
   "declared-unbacked": "a served row says declared while none of the seller's held documents names its route",
-  "price-differs": "a served price differs from the price the seller's own document (or its own latest live 402) states for that verb",
+  "price-differs": "a served price is none of the prices the seller's own documents (or its own latest live 402) state for that verb",
   "price-borrowed": "a served row the seller prices nowhere carries the price the seller states for another verb on the same path",
   "pricing-per-request": "the seller declares the route priced per request and the served row reads as a fixed price",
   "network-missing": "a network the seller's own document names for a route is not among the served row's networks",
   "docs-dropped": "the seller's OpenAPI documentation link for a route is not served on an unflagged row",
   "text-garbage": "served text holds an unparsed value ([object Object], undefined, null, NaN) the seller's own text does not",
   "verdict-network-unknown": "a row reads network_unknown while the seller's document or its live 402 names networks",
-  "verdict-payto-unmeasured": "a row reads evidence_payto_mismatch while the wallet its live 402 names was never measured",
+  "verdict-payto-unmeasured": "a row reads evidence_payto_mismatch while the wallet its live 402 names was never measured (a wallet the settlement scan read and found unpaid is measured)",
   "paywall-example-unsent": "the paywall reading is probe_malformed from a request without the example the seller publishes for that route",
   "recheck-measured-without-verdict": "the reputation re-check reads measured while no paywall verdict was ever taken",
   "mpp-offers-differ": "an MPP seller's served payment offers differ from the challenge the MPP index read",
@@ -109,6 +111,38 @@ export class KeyIndex {
   }
   has(key) { return this.meeting(key).length > 0; }
 }
+const pathOnly = (route) => route.split("?")[0];
+/** The query of a route as written, "" without one. */
+const queryOf = (route) => { const i = String(route ?? "").indexOf("?"); return i < 0 ? "" : String(route).slice(i + 1); };
+/** The declared rows that speak for a served route, of those on its path: the
+ *  ones that name this very query, else the path with no query on one side or
+ *  the other, else a template it fits. Two queries are two products, and a
+ *  path the seller names itself is not its neighbor's "{id}". */
+function speaksFor(rows, key, query) {
+  const onKey = rows.filter((x) => x.key === key);
+  if (!onKey.length) return rows;
+  const exact = onKey.filter((x) => x.query === query);
+  return exact.length ? exact : onKey.filter((x) => !x.query || !query);
+}
+/** The distinct offers (price and words) among the registry's rows of one operation. */
+function registryOffers(rows) {
+  const out = new Set();
+  for (const s of rows || []) if (s.source === "registry") out.add(`${priceToMicroUsd(s.price) ?? null} ${s.sellerProvided?.description ?? s.description ?? ""}`);
+  return out;
+}
+/** How many of the rows served for one operation are one too many. Rows the
+ *  registry records on one URL at their own price or in their own words (the
+ *  tools of one MCP endpoint) are offers of their own, beside the endpoint's
+ *  own row; so are the prices one of the seller's documents itself gives one
+ *  route (`statedPrices`, how many). Two prices from two sources are not. */
+function extraRows(rows, statedPrices = 1) {
+  if (rows.length < 2) return 0;
+  const priceOf = (s) => priceToMicroUsd(s.price) ?? null;
+  const offers = registryOffers(rows), docs = rows.filter((s) => s.source !== "registry");
+  const prices = new Set(docs.map(priceOf));
+  const own = !docs.length ? 0 : new Set(docs.map((s) => s.route)).size === 1 && !prices.has(null) ? Math.min(prices.size, Math.max(1, statedPrices)) : 1;
+  return rows.length - Math.max(1, offers.size > 1 || own > 1 ? offers.size + own : 1);
+}
 const upper = (m) => (typeof m === "string" ? m.toUpperCase() : "");
 const garbageText = (v) => typeof v === "string" && (GARBAGE_TEXT.test(v) || GARBAGE_WHOLE.has(v.trim().toLowerCase()));
 function malformedRoute(route) {
@@ -127,10 +161,12 @@ function servedTexts(row) {
  * One seller's record (`view`: the ?seller= answer as served) against what the
  * crawl holds of its documents (`evidence`: sellerEyeEvidence's answer, or
  * null when nothing is held), with the router's settlement evidence for the
- * seller (`binding`, its `byWallet` Map, or null). Answers the mismatches as
+ * seller (`binding`, its `byWallet` Map, or null) and `measured(wallet)`,
+ * whether the settlement scan read that wallet (one it found unpaid holds no
+ * evidence in the binding). Answers the mismatches as
  * [{ rule, method, route }]. Pure: reads only its arguments.
  */
-export function checkSellerView({ view, evidence = null, binding = null } = {}) {
+export function checkSellerView({ view, evidence = null, binding = null, measured = null } = {}) {
   const out = [];
   const add = (rule, method = null, route = null) => out.push({ rule, method: method || null, route: typeof route === "string" ? route.slice(0, 200) : null });
   if (!view || typeof view !== "object") return out;
@@ -141,63 +177,83 @@ export function checkSellerView({ view, evidence = null, binding = null } = {}) 
   const stored = new Map();
   for (const r of ev?.stored || []) if (r && typeof r.route === "string") stored.set(`${upper(r.method)} ${r.route}`, r);
   // Declared rows by key, verb-exact first.
-  const declaredKeyed = declared.map((d) => ({ d, key: routeKey(d.route), method: upper(d.method) }));
+  const declaredKeyed = declared.map((d) => ({ d, key: routeKey(d.route), query: queryOf(d.route), method: upper(d.method) }));
   const declaredIdx = new KeyIndex();
   for (const x of declaredKeyed) declaredIdx.add(x.key, x);
   const declaredRouteIdx = new KeyIndex();
   if (ev) for (const k of [...declaredKeyed.map((x) => x.key), ...(ev.openapiRoutes || []).map(routeKey)]) declaredRouteIdx.add(k, k);
 
-  const seen = new Set();
+  // What the registries record, by verb and route: a price found there is the registry's own word.
+  const registryPrices = new Set((ev?.registryRows || []).map((r) => `${upper(r.method)} ${operationRoute(r.route)} ${r.micro}`));
+  const operations = new Map(); // verb, route and query -> the rows served for it
+  const operationOf = (s) => `${upper(s.method)} ${routeKey(operationRoute(s.route))}?${queryOf(s.route)}`;
+  for (const s of served) { const k = operationOf(s), rows = operations.get(k); if (rows) rows.push(s); else operations.set(k, [s]); }
   const servedIdx = new KeyIndex();
   for (const s of served) {
     const method = upper(s.method);
     const route = s.route;
     if (malformedRoute(route)) add("route-malformed", method, route);
-    if (typeof route === "string" && TEMPLATE_ESCAPED.test(route)) add("route-escaped-template", method, route);
+    if (typeof route === "string" && unescapeTemplateSegments(pathOnly(route)) !== pathOnly(route)) add("route-escaped-template", method, route);
     const key = routeKey(route);
     servedIdx.add(key, key);
     // The declared rows on this path (any verb), the verb's own first.
     const onPath = ev ? declaredIdx.meeting(key) : [];
-    const ownVerb = onPath.filter((x) => x.method === method);
-    const dupKey = `${method} ${key}`;
-    if (seen.has(dupKey)) add("route-duplicate", method, route); else seen.add(dupKey);
+    const query = queryOf(route);
+    const ownVerb = speaksFor(onPath.filter((x) => x.method === method), key, query);
+    // One of several offers a registry records on this endpoint: its price is its own.
+    const oneOffer = s.source === "registry" && registryOffers(operations.get(operationOf(s))).size > 1;
     const raw = typeof route === "string" ? stored.get(`${method} ${route}`) : null;
-    const own = raw ? raw.texts.join("\n") : "";
-    if (servedTexts(s).some((v) => garbageText(v) && !own.includes(v.trim()))) add("text-garbage", method, route);
+    const ownText = raw ? raw.texts.join("\n") : "";
+    if (servedTexts(s).some((v) => garbageText(v) && !ownText.includes(v.trim()))) add("text-garbage", method, route);
     if (!ev) continue;
     if (typeof route === "string" && typeof ev.leaves === "function" && ev.leaves(method, route, s.declared !== false)) add("route-withdrawn-listed", method, route);
     if (ev.documentsHeld && s.declared === true && !declaredRouteIdx.has(key)) add("declared-unbacked", method, route);
-    const d = ownVerb[0]?.d ?? null;
+    const own = ownVerb.map((x) => x.d);
     const servedMicro = priceToMicroUsd(s.price) ?? null;
-    if (d) {
-      if (d.perRequest) {
+    // Every price the seller states for this verb: its manifest may name the
+    // route bare and its OpenAPI price it, or the two may disagree.
+    // An entry for this very query that states no price leaves it to the path's.
+    let stated = new Set(own.map((x) => x.micro).filter((m) => m != null));
+    if (!stated.size && query) stated = new Set(onPath.filter((x) => x.method === method && x.key === key && !x.query && x.d.micro != null).map((x) => x.d.micro));
+    if (own.length) {
+      if (!stated.size && own.some((x) => x.perRequest)) {
         if (s.pricing !== "per-request") add("pricing-per-request", method, route);
-      } else if (s.priceConflict !== true) {
+      } else if (s.priceConflict !== true && !oneOffer) {
         // The seller's latest live 402 is its own newer word on this verb's
-        // price; otherwise its document is.
-        const expected = raw?.live ? raw.micro : d.micro;
-        if (expected != null && expected > 0 && servedMicro !== expected) add("price-differs", method, route);
+        // price; otherwise its documents are.
+        const expected = raw?.live ? new Set(raw.micro != null ? [raw.micro] : []) : stated;
+        if (expected.size && !expected.has(0) && !expected.has(servedMicro)) add("price-differs", method, route);
       }
-      if (d.networks.length) {
-        const have = new Set(Array.isArray(s.networks) ? s.networks : []);
-        if (d.networks.some((n) => !have.has(n))) add("network-missing", method, route);
-      }
+      const have = new Set(Array.isArray(s.networks) ? s.networks : []);
+      // A live 402 this verb gave is the seller's newer word on its chains.
+      if (!raw?.networksRead && own.some((x) => x.networks.some((n) => !have.has(n)))) add("network-missing", method, route);
     }
     // A documentation link any of the seller's documents gives this verb.
     if (!s.sellerDocsUrl && s.untrustedContent !== true && ownVerb.some((x) => x.d.docsUrl)) add("docs-dropped", method, route);
     // A price the seller states for another verb on this path, on a row whose
     // own verb the seller prices nowhere and no live 402 priced.
-    if (servedMicro != null && servedMicro > 0 && !raw?.live && !(d && (d.micro != null || d.perRequest))) {
-      const lender = onPath.find((x) => x.method !== method && x.d.micro === servedMicro);
-      if (lender && ownVerb.length) add("price-borrowed", method, route);
+    // Not a borrowed price: one the registry records for this verb, and one the
+    // seller gives a route without naming a verb (it speaks for every verb).
+    if (servedMicro != null && servedMicro > 0 && !raw?.live && !registryPrices.has(`${method} ${operationRoute(route)} ${servedMicro}`) && !stated.size && !own.some((x) => x.perRequest)) {
+      const lenders = speaksFor(onPath.filter((x) => x.method !== method), key, query).filter((x) => x.d.micro === servedMicro);
+      if (lenders.length && !lenders.some((x) => x.d.verbInferred) && ownVerb.length) add("price-borrowed", method, route);
     }
-    if (s.routerDispatchReason === "network_unknown" && ((d && d.networks.length) || (raw && raw.networks.length))) add("verdict-network-unknown", method, route);
+    if (s.routerDispatchReason === "network_unknown" && (own.some((x) => x.networks.length) || (raw && raw.networks.length))) add("verdict-network-unknown", method, route);
     const byChain = s.routerDispatchByChain && typeof s.routerDispatchByChain === "object" ? s.routerDispatchByChain : {};
     if (byChain.base?.detail === "evidence_payto_mismatch") {
       const live = String(raw?.payToBase || view.payToByNetwork?.["eip155:8453"] || "").toLowerCase();
       const wallets = binding?.byWallet instanceof Map ? [...binding.byWallet.keys()].map((w) => String(w).toLowerCase()) : [];
-      if (live && !wallets.includes(live)) add("verdict-payto-unmeasured", method, route);
+      if (live && !wallets.includes(live) && !(typeof measured === "function" && measured(live))) add("verdict-payto-unmeasured", method, route);
     }
+  }
+
+  const statedPricesOf = (s) => {
+    const want = operationOf(s);
+    return Math.max(0, ...[ev?.manifestRows, ev?.openapiRows].map((doc) => new Set((doc || []).filter((d) => d && d.micro != null && typeof d.route === "string" && operationOf(d) === want).map((d) => d.micro)).size));
+  };
+  for (const rows of operations.values()) {
+    if (rows.length < 2) continue;
+    for (let n = extraRows(rows, statedPricesOf(rows[0])); n > 0; n--) add("route-duplicate", upper(rows[rows.length - n].method), rows[rows.length - n].route);
   }
 
   if (ev) {
@@ -206,7 +262,7 @@ export function checkSellerView({ view, evidence = null, binding = null } = {}) 
     if (!view.toolsTruncated && !view.toolsCapped && !ev.redirected) {
       const reported = new Set();
       for (const { d, key, method } of declaredKeyed) {
-        if (servedIdx.has(key)) continue;
+        if (d.optional === true || servedIdx.has(key)) continue;
         if (typeof ev.leaves === "function" && ev.leaves(method, d.route, true)) continue;
         const k = `${method} ${key}`;
         if (reported.has(k)) continue;
@@ -263,6 +319,7 @@ const mutedFromEnv = () => new Set(String(process.env.SELLER_EYE_RULES_OFF || ""
  *   rows(origin, from, to)          { tools } of the detail's rows from..to (only)
  *   view(detail)                    the ?seller= answer as served for a detail
  *   binding(origin)                 the router's settlement evidence for the origin, or null
+ *   measured(wallet)                whether the settlement scan read that wallet (lower case)
  *   mppSellers()                    the MPP index's verified entries
  *   mppServed(entry)                one MPP seller as /api/mpp-index serves it
  *   sliceUntil()                    the end of this slice (performance.now() clock)
@@ -338,7 +395,7 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
             await tick();
           }
           const view = { ...(first || deps.view({ ...head, tools: [] })), tools };
-          const found = checkSellerView({ view, evidence, binding: deps.binding?.(origin) ?? null });
+          const found = checkSellerView({ view, evidence, binding: deps.binding?.(origin) ?? null, measured: deps.measured ?? null });
           record(origin, found, evidence ? { manifest: evidence.manifestRows !== null, openapi: evidence.openapiRows !== null } : null);
           sellers++;
         } catch (e) {

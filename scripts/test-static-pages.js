@@ -617,7 +617,7 @@ const MOVED = { "/use-cases": "/docs#examples", "/badges": "/docs#badges", "/com
 // error pages (the catch-all 404, a section's 404) carry the trail too.
 {
   const trailOf = (html) => { const m = /<nav class="(?:ml-ph-trail )?ml-crumb ml-crumb-nav" aria-label="Breadcrumb">([\s\S]*?)<\/nav>/.exec(html); return m ? m[1] : null; };
-  for (const [p, parent, h1] of [["/credits/thanks?session=cs_test_x", "/credits", "Your credits key"], ["/monitors/thanks?session=cs_test_x", "/monitors", "Your monitor subscription"]]) {
+  for (const [p, parent, h1] of [["/credits/thanks?session=cs_test_x", "/credits", "Your credits"], ["/monitors/thanks?session=cs_test_x", "/monitors", "Your monitor subscription"]]) {
     const res = await fetch(`${BASE}${p}`);
     const html = await res.text();
     const trail = trailOf(html);

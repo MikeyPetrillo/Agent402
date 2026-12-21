@@ -2310,8 +2310,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           const sellerFields = seller ? { seller, ...(relatedSellers || !weak ? {} : { hint: sellerHint(seller) }) } : null;
           if (seller && weak && !relatedSellers) for (const row of results) row.weak = true;
           let routeAcross = null;
+          // Null when the outside sellers could not be read: no wish is recorded then.
+          let served = false;
           if (weak && !plan && !relatedSellers && !seller && taskStr.trim() && typeof externalServes === "function") {
-            try { if (await externalServes(taskStr)) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { routeAcross = null; }
+            try { served = await externalServes(taskStr); if (served) routeAcross = `${baseUrl}/api/route?q=${encodeURIComponent(taskStr)}&include=external`; } catch { served = null; }
           }
           const routeFields = routeAcross ? { weakMatches: true, hint: ROUTE_ACROSS_HINT, routeAcross } : null;
           // A miss marks its rows as /api/find does, so a caller that reads only
@@ -2323,7 +2325,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               // An operator's own search (a valid X-Operator-Token) is not demand.
               if (!quiet) try { recordWish({ need: st.task, source: "find-miss", ip }); } catch { /* best-effort */ }
             }
-          } else if (weak && taskStr.trim() && !relatedSellers && !seller && !routeAcross && !quiet) {
+          } else if (weak && taskStr.trim() && !relatedSellers && !seller && !routeAcross && served !== null && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
           }
           if (plan && !results.length && !r.packs?.length) {

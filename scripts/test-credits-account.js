@@ -587,6 +587,25 @@ ok(/receipt/.test(rc.subject) && /Amount paid: \$20\.00/.test(rc.textbody) && /B
   const F = await cr.claim("cs_fbmail");
   await waitUntil(() => sent.some((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com"), { deadlineMs: 5000 });
   const km = sent.find((m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "fbmail@x.com")?.body || {};
+  // The connector on: the same email first tells a Claude user no key is needed.
+  {
+    const { claudeNoKeyNote } = await import("../src/credits.js");
+    const { creditsConnectorOn } = await import("../src/credits-sales.js");
+    const oauthWas = process.env.MCP_OAUTH;
+    const offWas = creditsConnectorOn();
+    process.env.MCP_OAUTH = "on";
+    try {
+      paid("cs_clmail", "credits-5", "pi_clmail", "clmail@x.com");
+      await cr.claim("cs_clmail");
+      const mine = (m) => m.body.subject === "Your Agent402 credits key" && m.body.to[0].email_address.address === "clmail@x.com";
+      await waitUntil(() => sent.some(mine), { deadlineMs: 5000 });
+      const on = sent.find(mine)?.body || {};
+      const text = String(on.textbody || ""), html = String(on.htmlbody || "");
+      const line = claudeNoKeyNote("https://agent402.tools");
+      ok(creditsConnectorOn() && text.includes(line) && text.indexOf(line) < text.indexOf("Your key (keep") && html.includes('<a href="https://agent402.tools/start#phone">') && html.indexOf("You do not need this key") < html.indexOf("Keep the key secret"), "connector on: the purchase email tells a Claude user, above the key, that no key is needed");
+    } finally { if (oauthWas === undefined) delete process.env.MCP_OAUTH; else process.env.MCP_OAUTH = oauthWas; }
+    ok(!offWas && !/You do not need this key/.test(`${km.textbody}${km.htmlbody}`), "connector off: the purchase email does not name it");
+  }
   const href = (String(km.htmlbody || "").match(/href="(mailto:[^"]*)"/) || [])[1] || "";
   ok(F.status === "minted" && href === `mailto:help@agent402.tools?subject=${encodeURIComponent(`Credits feedback, key ${F.keyId}`)}`, `the key email links feedback with the key id in the subject (${href})`);
   ok(!href.includes(F.key) && !href.includes("a402_") && !href.includes(hashKey(F.key)), "the key email's mailto never carries the key or its hash");

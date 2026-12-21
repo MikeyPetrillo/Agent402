@@ -107,7 +107,7 @@ export const LEAD_ACTION_LINKS = Object.freeze([
 ]);
 
 /** The connector sign-in, named only while creditsConnectorOn(). */
-export const CONNECTOR_SIGN_IN_LINE = "Buy credits, then add the connector to your AI app and sign in with the same email.";
+export const CONNECTOR_SIGN_IN_LINE = "Add the connector to your AI app, sign in with your email, and buy credits there or at the credits page.";
 
 /** The two front-door labels a first screen shows (the card one only while credits are on sale). */
 export const PAY_BY_CARD_DOOR = "Pay by card";

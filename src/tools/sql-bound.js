@@ -12,7 +12,8 @@
 // it may not (and an end's expression the same way: endForm): plain decimal text, a date with a four-digit year at most (and a time of
 // that day), a time inside the day, an interval of short counts, or text a number, date
 // or time type does not read. Any other spelling (0x, digits joined by _, a year BC or
-// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven.
+// past 9999, a Julian day, 00:00, 24:00, T2400, 12:00 AM) is not proven. Nor is a range from
+// midnight to the day's last minute, unless a cast says its column holds dates too.
 
 const VALUE_OPS = new Set(["+", "-", "*", "/", "||"]);
 const VALUE_FUNCTIONS = new Set(["now", "statement_timestamp", "transaction_timestamp", "lower", "upper", "btrim"]);
@@ -46,6 +47,7 @@ const HEX_TEXT = /^[0-9a-f]{12,}$/i;
 const otherType = (t) => OTHER_TYPE.test(t) || HEX_TEXT.test(t.replace(/[-.:]/g, ""));
 // The minutes a date and time stands off UTC, when it says: 2020-01-01 09:00+05:30.
 const OFFSET = /:\d\d(?:\.\d{1,6})? ?([+-])(\d{1,2})(?::?(\d{2}))?$/;
+const UTC_ZONE = /:\d\d(?:\.\d{1,6})? ?(?:z|utc|gmt)$/i;
 // Digits alone that a time column reads as either end of the day (hhmm, hhmmss).
 // (hhmmss with more than six decimals rounds, 235959.9999999 to the day's end.)
 const DAY_END_DIGITS = /^\s*(?:(?:0{4}|0{6}|24(?:00){1,2}|235960)(?:\.\d*)?|\d{6}\.\d{7,})\s*$/;
@@ -93,6 +95,7 @@ function clockSeconds(text, half) {
 }
 
 function offsetOf(text) {
+  if (UTC_ZONE.test(text)) return 0;
   const m = OFFSET.exec(text);
   return m ? Number(`${m[1]}1`) * (Number(m[2]) * 60 + Number(m[3] ?? 0)) : undefined;
 }
@@ -182,8 +185,33 @@ const insideInt2 = (lo, hi) => !(lo <= -32768 && hi >= 32767);
 // Two ends three hours or more further apart by their offsets than by their clocks: every
 // time of day on a column that keeps the time and its offset. (A clock change moves one by an hour.)
 const OFFSETS_APART = 180;
-const endOf = (node) => ({ at: numberOf(node), offset: offsetOf((castOf(node)?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "") });
-const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART);
+// A time column reads only the clock of a dated end, so midnight of one day to the last
+// minute of any day is its whole day; a date or timestamp cast says the column is not one.
+const LAST_MINUTE = 23 * 3600 + 59 * 60;
+function clockOf(text) {
+  const t = text.trim().replace(/\s+/g, " "), dated = DATED.exec(t);
+  if (dated) return dated[2] === undefined ? undefined : clockSeconds(dated[2]);
+  const timed = TIMED.exec(t);
+  return timed ? clockSeconds(timed[1], timed[2]) : undefined;
+}
+function endOf(node) {
+  const cast = castOf(node), text = (cast?.arg ?? node)?.A_Const?.sval?.sval?.trim() ?? "";
+  return { at: numberOf(node), offset: offsetOf(text), clock: /^(?:date|timestamp(?:tz)?)$/.test(cast?.type ?? "") ? undefined : clockOf(text) };
+}
+// A column that keeps a time and its offset orders by the clock less the offset, and its
+// rows may be stored at any offset (by quarter hours). So the range is every time of day
+// when, at some offset, it starts by midnight and ends in the last minute. An end that
+// states no offset is read in the session's zone: none when neither does, else any.
+const QUARTER = 15 * 60, ZONE_SPAN = 14 * 3600;
+function wholeDay(lo, hi) {
+  if (lo.clock === undefined || hi.clock === undefined) return false;
+  // (A time column without an offset ignores the one an end states.)
+  if (lo.clock === 0 && hi.clock >= LAST_MINUTE) return true;
+  const mixed = (lo.offset === undefined) !== (hi.offset === undefined);
+  const from = lo.clock - (lo.offset ?? 0) * 60, to = hi.clock - (hi.offset ?? 0) * 60 + (mixed ? ZONE_SPAN : 0);
+  return to + Math.floor(-from / QUARTER) * QUARTER >= LAST_MINUTE;
+}
+const closes = (lo, hi) => insideInt2(lo.at, hi.at) && !(lo.offset - hi.offset >= OFFSETS_APART) && !wholeDay(lo, hi);
 const RANGE_OPS = new Set(["<", ">", "<=", ">="]);
 const rangesOn = (x, table) => { const c = columnOf(x, table); return c && c !== "ctid" ? c : null; };
 // The forms a range's end may take. Anything else (arithmetic over numbers, a

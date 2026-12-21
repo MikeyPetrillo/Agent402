@@ -45,7 +45,9 @@
 // ours. A run after a deploy normally corrects every price that deploy
 // changed, so with INDEX402_FLAG_REWRITTEN=1 (the daily run) an imported
 // listing of a fixed-price route that is off the catalog price is corrected,
-// named, and the run exits 3 (exit 1 when something also failed): most likely
+// named, and the run exits 3 (exit 1 when something also failed), or 5 while
+// every such listing says MORE than the catalog price and INDEX402_WAIT_STATE
+// (a file kept between runs) holds it for less than 7 days: most likely
 // its source still carries an old price (or the run after the last deploy
 // did not complete). The remedy is a paid call to the route through the
 // importer's source (bazaar-keepalive.yml with slugs, stale_days=0 and
@@ -61,7 +63,8 @@
 // asked once more, a 429 after the wait its answer names, at most 65 s),
 // INDEX402_RUN_BUDGET_MS (default 780000: past it no further listing page is
 // read and no further write is started, what is left is named and the run
-// fails, so the run ends itself inside the job's limit), INDEX402_FLAG_REWRITTEN (above),
+// fails, so the run ends itself inside the job's limit), INDEX402_FLAG_REWRITTEN and
+// INDEX402_WAIT_STATE (above),
 // INDEX402_WAIT_SCALE (tests only: multiplies a 429's named wait),
 // INDEX402_REMOVE and INDEX402_REMOVE_MAX (above).
 // DRY_RUN=1 prints the plan and writes nothing.
@@ -76,7 +79,10 @@ import { pushAll } from "./lib/spread-safe.js";
 import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { mcpListingRoutes, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
-import { readFileSync } from "node:fs";
+import { readFileSync, appendFileSync } from "node:fs";
+import { readState, writeState } from "./lib/weekly-read.js";
+import { lagWait, waitingSummary } from "./lib/lag-wait.js";
+import { forPublicText } from "./lib/public-log.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 
 /** "$0.08" | 0.08 | "0.080" -> integer micro-dollars, or null. */
@@ -455,9 +461,22 @@ async function main() {
   const rewritten = process.env.INDEX402_FLAG_REWRITTEN === "1" ? rewrittenByImporter(updates) : [];
   for (const u of rewritten) console.error(`  REWRITTEN ${plain(u.url)}: the index's own source carries $${u.from}, the catalog price is $${u.to}`);
   if (rewritten.length) console.error(`${rewritten.length} imported listing(s) of a fixed-price route were off the catalog price on the daily run: most likely the importer's source still carries an old price for them (or the run after the last deploy did not complete). A paid call to the route through that source refreshes it (bazaar-keepalive.yml with slugs, stale_days=0 and max_price_usd and max_spend_usd at or above the route's price).`);
+  // A copy that says more than the catalog price overcharges nobody: it opens
+  // the issue (exit 3) only once written back for 7 days. One that says less
+  // than a buyer pays opens it at once.
+  let waits = false;
+  const stateFile = process.env.INDEX402_WAIT_STATE || "";
+  if (process.env.INDEX402_FLAG_REWRITTEN === "1" && stateFile) {
+    const over = rewritten.filter((u) => u.from > u.to);
+    const lag = lagWait(readState(stateFile)?.since, over.map((u) => u.url));
+    writeState(stateFile, { since: lag.since });
+    waits = rewritten.length > 0 && over.length === rewritten.length && !lag.due.length;
+    if (process.env.GITHUB_STEP_SUMMARY && waits) appendFileSync(process.env.GITHUB_STEP_SUMMARY, forPublicText(waitingSummary(lag.waiting.map((w) => ({ ...w, text: `402 Index copy above the catalog price: ${plain(w.key)}` })))));
+  }
   if (failed) process.exit(1);
-  if (rewritten.length) process.exit(3);
+  if (rewritten.length && !waits) process.exit(3);
   if (unavailable) process.exit(4);
+  if (waits) process.exit(5);
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;

@@ -230,7 +230,7 @@ try {
       // The first rows read like a real catalogue; the rest repeat one tool,
       // so their stored size understates their text the most (about 67x) and
       // a statement planned from stored sizes would return several MB.
-      const tools = k >= 8 ? Array.from({ length: 800 }, () => ({ ...same, slug: `s${k}` })) : Array.from({ length: 600 }, (_, i) => tool(i + k * 1000));
+      const tools = k >= 8 ? Array.from({ length: 800 }, (_, i) => ({ ...same, slug: `s${k}`, route: `${same.route}?n=${i}` })) : Array.from({ length: 600 }, (_, i) => tool(i + k * 1000));
       many.push([`https://seller-many-${String(k).padStart(2, "0")}.example`, entry(`/many${k}`, { fetchedAt: 1700000000300 + k, tools })]);
     }
     for (const [o, e] of many) await sdb.records.put(COLLECTION, o, e);

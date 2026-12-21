@@ -41,7 +41,10 @@
 // of suspicious or malicious, or no visible ClawHub record at all) or copy (a description, a count, a version, a
 // retired route still listed). Copy is only logged. A money, claim or listing
 // finding pages when the same finding was read on the run before too (state
-// in the Actions cache); a surface that cannot be read
+// in the Actions cache), except a price listed ABOVE the live one (lag: the
+// buyer pays less than the copy says), which pages only once it has been read
+// for 7 days (scripts/lib/lag-wait.js) and is named in the run summary until
+// then; the AWS schema is not one of these. A surface that cannot be read
 // is "not measured", which never pages until three runs in a row. A surface
 // with nothing configured to read it (the AWS read-only key) is "skipped" and
 // never pages. Every request is budgeted per surface (a count, a timeout, a
@@ -54,7 +57,7 @@
 //    AWS_MARKETPLACE_READ_KEY_ID, AWS_MARKETPLACE_READ_KEY_SECRET and
 //    AWS_MARKETPLACE_PRODUCT_ID: the aws surface, else it is skipped)
 // Writes out/summary.json (the JSON summary, also printed) and out/action.txt
-// (page, hold, close). No secret is printed; a key is never in a URL.
+// (page, hold, close), and out/waiting.md when something waits. No secret is printed; a key is never in a URL.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHash, createHmac } from "node:crypto";
 import { join, dirname } from "node:path";
@@ -63,6 +66,7 @@ import { RAILS, RETIRED_RAILS, railKey } from "../src/rails.js";
 import { retiredEntryFor } from "../src/retired-tools.js";
 import { mcpListingRoutes, mcpListingKey, mcpListingSlugOf, MCP_ENDPOINT_PATH } from "./lib/mcp-listings.js";
 import { pushAll } from "./lib/spread-safe.js";
+import { lagWait, waitingSummary } from "./lib/lag-wait.js";
 import { CLAWHUB_PACKAGE } from "./lib/clawhub-package.js";
 import { BARRED_UPSTREAMS, barredMentionPattern } from "../src/barred-upstreams.js";
 
@@ -265,7 +269,11 @@ export function retiredSourceFindings(surface, ...texts) {
   return RETIRED_SOURCE_NAMES.filter((r) => r.re.test(t)).map((r) => ({ surface, kind: "claim", key: `${surface}:retired-source:${r.id}`, detail: `the listing names ${r.id}, a data source our tools no longer read` }));
 }
 function priceFinding(surface, method, path, listedMicros, row) {
-  return { surface, kind: "money", key: `${surface}:price:${method} ${path}`, detail: `${method} ${path} listed at ${usd(listedMicros)}; live ${usd(row.fixed)}` };
+  return { surface, kind: "money", key: `${surface}:price:${method} ${path}`, detail: `${method} ${path} listed at ${usd(listedMicros)}; live ${usd(row.fixed)}`, ...lagOf(surface, listedMicros, row.fixed) };
+}
+/** A copy that lists more than the live price overcharges nobody: it waits. The AWS schema is ours to upload, so it does not settle by itself. */
+function lagOf(surface, listedMicros, liveMicros) {
+  return surface !== "aws" && listedMicros > liveMicros ? { lag: true } : {};
 }
 
 // ---- surfaces: compare (pure) -------------------------------------------------------
@@ -368,7 +376,7 @@ export function compareIndex402(services, live, host) {
       const tool = decodeURIComponent(u.hash.slice(1));
       const m = mcpPrices.get(mcpListingKey(tool));
       if (!m) { if (mcpListingSlugOf(tool) === null) out.push({ surface: "index402", kind: "copy", key: `index402:not-live:${MCP_ENDPOINT_PATH}#${tool}`, detail: `MCP listing ${tool} is listed; the connector does not sell it` }); continue; }
-      if (listed != null && m.micros > 0 && listed !== m.micros) out.push({ surface: "index402", kind: "money", key: `index402:price:MCP ${tool}`, detail: `MCP listing ${tool} at ${usd(listed)}; live ${usd(m.micros)}` });
+      if (listed != null && m.micros > 0 && listed !== m.micros) out.push({ surface: "index402", kind: "money", key: `index402:price:MCP ${tool}`, detail: `MCP listing ${tool} at ${usd(listed)}; live ${usd(m.micros)}`, ...lagOf("index402", listed, m.micros) });
       continue;
     }
     const row = live.byKey.get(`${method} ${u.pathname}`) || (live.byPath.get(u.pathname) || [])[0];
@@ -565,15 +573,17 @@ export const parseAck = (s) => new Set(String(s || "").split(",").map((x) => x.t
 /** Pure: this run's results and the previous run's state -> { action, paging, state }.
  *  page:  a money, claim or listing finding (PAGING_KINDS; not acknowledged)
  *         also read on the run before, or a
- *         surface not measured UNMEASURED_PAGE_AFTER runs in a row;
+ *         surface not measured UNMEASURED_PAGE_AFTER runs in a row; a lag
+ *         finding only once it has been read for 7 days (lagWait);
  *  hold:  no page, but a surface was not measured or a paging finding was
  *         read for the first time (an open issue stays as it is);
  *  close: every surface measured or skipped and no paging finding left to read. */
 export function decidePaging(results, prev, { ack = new Set(), now = Date.now(), pageAfter = UNMEASURED_PAGE_AFTER } = {}) {
   const prevMoney = prev?.money && typeof prev.money === "object" ? prev.money : {};
   const prevUnmeasured = prev?.unmeasured && typeof prev.unmeasured === "object" ? prev.unmeasured : {};
-  const state = { at: new Date(now).toISOString(), money: {}, unmeasured: {} };
-  const repeatMoney = [], streaks = [];
+  const state = { at: new Date(now).toISOString(), money: {}, unmeasured: {}, lagSince: {} };
+  const prevLag = prev?.lagSince && typeof prev.lagSince === "object" ? prev.lagSince : {};
+  const repeatMoney = [], streaks = [], waiting = [];
   let unmeasured = false, freshMoney = false;
   for (const r of results) {
     const before = Array.isArray(prevMoney[r.surface]) ? prevMoney[r.surface].filter((k) => typeof k === "string") : [];
@@ -584,6 +594,7 @@ export function decidePaging(results, prev, { ack = new Set(), now = Date.now(),
       // What this surface last read stays the record: a finding read again
       // after an unreadable run still counts as read on two runs.
       if (before.length) state.money[r.surface] = before;
+      for (const [k, v] of Object.entries(prevLag)) if (k.startsWith(`${r.surface}:`)) state.lagSince[k] = v;
       if (n >= pageAfter) streaks.push({ surface: r.surface, runs: n });
       continue;
     }
@@ -591,13 +602,18 @@ export function decidePaging(results, prev, { ack = new Set(), now = Date.now(),
     // one the earlier state files carry).
     const money = r.findings.filter((f) => PAGING_KINDS.has(f.kind)).map((f) => f.key).sort();
     if (money.length) state.money[r.surface] = money;
+    const lagging = new Map(r.findings.filter((f) => f.lag && PAGING_KINDS.has(f.kind) && !ack.has(f.key)).map((f) => [f.key, f.detail]));
+    const lag = lagWait(prevLag, [...lagging.keys()], { now });
+    Object.assign(state.lagSince, lag.since);
+    for (const w of lag.waiting) waiting.push({ ...w, text: lagging.get(w.key) });
+    pushAll(repeatMoney, lag.due);
     for (const k of money) {
-      if (ack.has(k)) continue;
+      if (ack.has(k) || lagging.has(k)) continue;
       if (before.includes(k)) repeatMoney.push(k); else freshMoney = true;
     }
   }
-  const action = repeatMoney.length || streaks.length ? "page" : unmeasured || freshMoney ? "hold" : "close";
-  return { action, paging: { repeatMoney, unmeasuredStreaks: streaks }, state };
+  const action = repeatMoney.length || streaks.length ? "page" : unmeasured || freshMoney || waiting.length ? "hold" : "close";
+  return { action, paging: { repeatMoney, unmeasuredStreaks: streaks, waiting }, state };
 }
 
 // ---- run ------------------------------------------------------------------------------------
@@ -648,6 +664,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   writeFileSync(join(outDir, "action.txt"), summary.action + "\n");
+  const waits = waitingSummary(summary.paging.waiting);
+  if (waits) writeFileSync(join(outDir, "waiting.md"), waits);
   if (stateFile) { mkdirSync(dirname(stateFile), { recursive: true }); writeFileSync(stateFile, JSON.stringify(state) + "\n"); }
   console.log(JSON.stringify(summary, null, 2));
   for (const r of summary.surfaces) {

@@ -9,7 +9,7 @@
 //     through the program, and its issue text names both directions.
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { noteOwnedPrice, staleHighRows, describeStaleHigh, overridesOf, longContextGaps, describeLongContext } from "./lib/cost-row-drift.js";
+import { noteOwnedPrice, staleHighRows, describeStaleHigh, overridesOf, longContextGaps, describeLongContext, timeWindowPrices } from "./lib/cost-row-drift.js";
 import { advertisedIds, advertisedExpiring } from "./lib/advertised-expiry.js";
 
 let pass = 0, fail = 0;
@@ -88,6 +88,11 @@ const redact = (text) => {
   const pricing = { prompt: "0.000001", completion: "0.000002", overrides: [{ min_prompt_tokens: 1000, prompt: "0.000002", completion: "0.000004" }, { min_prompt_tokens: 5000, prompt: "0.000003", completion: "0.000006" }] };
   const ov = overridesOf(pricing);
   ok(ov.length === 2 && ov[0].minPromptTokens === 1000 && Math.abs(ov[0].prompt - 2) < 1e-9 && Math.abs(ov[1].completion - 6) < 1e-9, "overridesOf reads min_prompt_tokens and both units per 1M tokens");
+  // Prices by the hour: every window's price, whatever hour the list is read in.
+  const byHour = { prompt: "0.000001", completion: "0.000002", overrides: [{ utc_start: 0, utc_end: 1400, prompt: "0.000002", completion: "0.000004" }, { utc_start: 1400, utc_end: 0, prompt: "0.000001", completion: "0.000002" }, { utc_days: ["sunday"], completion: "0.000003" }, { min_prompt_tokens: 1000, prompt: "0.000009" }] };
+  const tw = timeWindowPrices(byHour).map((w) => `${Math.round(w.prompt)}/${Math.round(w.completion)}`);
+  ok(tw.join() === "2/4,1/2,1/3" && overridesOf(byHour).length === 1, `time-of-day prices are read beside the listed one, a unit not named keeps it, a long-context override is not one (${tw.join()})`);
+  ok(timeWindowPrices({ prompt: "1" }).length === 0 && timeWindowPrices({ overrides: [{ utc_start: 0, prompt: "x" }, null] }).length === 0 && timeWindowPrices(null).length === 0, "a malformed window is dropped");
   ok(overridesOf({ prompt: "0.000001" }).length === 0 && overridesOf({ overrides: [{ prompt: "0.1" }] }).length === 0, "no overrides, or one without a threshold, reads as none");
   const tier = (aboveTokens, prompt, completion) => ({ aboveTokens, prompt, completion });
   const row = (tiers) => ({ prompt: 1, completion: 2, ...(tiers ? { tiers } : {}) }); // rows under "fake/"
@@ -199,6 +204,7 @@ ok(/const seen = gradeOverWindow\(previousHistory, owned, /.test(guard) && /stal
   const out = redact(line);
   ok(out === line && /\(held\)$/.test(out.trim()) && !out.includes("$"), `the held note carries the row key, unit and direction only and passes the redactor unchanged (${out.trim()})`);
 }
+ok(/\.\.\.timeWindowPrices\(e\?\.pricing\)\.map\(/.test(guard) && /\(eps \|\| \[\]\)\.filter\(\(e\) => !e\.hours &&/.test(guard), "the live check grades a row against an endpoint's price at every hour, and counts each endpoint once for metered service");
 ok(/longContextGaps\(table, overrides, admittedTokensFor\(/.test(guard) && /describeLongContext\(key, f\)/.test(guard) && /overridesOf\(e\?\.pricing\)/.test(guard) && /overridesOf\(m\.pricing\)/.test(guard), "the live guard grades long-context overrides (endpoints and headline) through the shared grader");
 
 console.log(`\ntest-model-drift-redaction: ${pass} passed, ${fail} failed`);

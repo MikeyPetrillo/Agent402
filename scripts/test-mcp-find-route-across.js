@@ -36,6 +36,8 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 const CATALOG = {};
 for (const t of [...SEARCH_TOOLS, ...KIT]) CATALOG[t.route] = t;
 
+const { getWishesAggregate } = await import("../src/wish.js");
+const onBoard = (q) => getWishesAggregate({ detailed: true, limit: 500 }).clusters.some((c) => c.text === q);
 const asked = [];
 const servedBy = new Set(["youtube video transcript", "send an sms"]);
 async function mount(externalServes) {
@@ -124,7 +126,19 @@ try {
     const r = await throwing.find("youtube video transcript");
     ok(!("routeAcross" in r) && /POST \/api\/wish/.test(String(r.hint || "")), `a failing outside check leaves the wish hint (${r.hint})`);
   }
+  // The outside sellers were not read, so the search is no evidence that no
+  // tool does this: it is not recorded as demand. A check that was read and
+  // found none is.
+  const unread = "knit me a woolen hat", read = "knit me a woolen glove";
+  await throwing.find(unread);
+  ok(!onBoard(unread), "a search whose outside check failed records no wish");
   await throwing.close();
+  for (const [answer, q, want] of [[null, unread, false], [false, read, true]]) {
+    const m = await mount(async () => answer);
+    await m.find(q);
+    ok(onBoard(q) === want, `an outside check that answers ${answer} ${want ? "records the miss" : "records no wish"}`);
+    await m.close();
+  }
   // A mount without the check (a scoped or test mount) keeps the wish hint.
   const bare = await mount(null);
   {

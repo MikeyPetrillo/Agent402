@@ -104,10 +104,11 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
-import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
+import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
-import { admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
+import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
+import { BATCH_LANE, admitServedFirst, noteUnsettledRunCost, runUpstreamUsdOf, bindRunScope } from "./settle-first-meter.js";
 import { installSettledFirstBody } from "./settle-first-body.js";
 import { settleFirstPaymentKindOf, settleVerifiedPaymentFirst, exactPaymentRequiredAnswer, blockedPayerFromPayload, routeOffersUpto } from "./payments.js";
 import { allowanceOf } from "./allowance-state.js";
@@ -884,6 +885,7 @@ import { upstreamBuyerStatus, upstreamBuyerEvmStatus, acknowledgeBuyerTrend } fr
 import { legendFor, noteUnexplained } from "./gateway-status-legend.js";
 import { fundingRunwayStatus } from "./funding-runway.js";
 import { noteWatchedFunding, watchedFundingWallets } from "./funding-watch.js";
+import { sendFundingNotice } from "./funding-notice.js";
 import { enabledEvmBuyerChains, evmBuyerChain, isEvmBuyerChain, evmAcceptDomainCheck } from "./evm-buyer-chains.js";
 import { CAPTCHA_TOOLS } from "./tools/captcha-kit.js";
 import { SQL_GUARD_TOOLS } from "./tools/sql-guard-kit.js";
@@ -1076,7 +1078,7 @@ import { configureFormInboxes, startFormInboxSweep, formInboxSweepWord } from ".
 import { mountFormInboxRoutes } from "./form-inbox-routes.js";
 const FORM_INBOX_TOOLS = formInboxToolsEnabled();
 // One tool on many inputs for one payment (src/tools/batch-kit.js); listed only with BATCH_JOBS=on.
-import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, BATCH_SLUG } from "./tools/batch-kit.js";
+import { batchToolsEnabled, batchJobsEnabled, batchNotOffered, configureBatch, unpaidBatchMetered, batchInputsFailed, batchRefusedByUs, batchCutShortByUs, BATCH_SLUG } from "./tools/batch-kit.js";
 const BATCH_TOOLS = batchToolsEnabled();
 import { startRailwayFlags } from "./feature-flags-railway.js";
 import { priceWebhooks, startPriceWebhooks, signingKeyOf as priceWebhookSigningKey, UNSUBSCRIBE_PATH as PRICE_WEBHOOK_UNSUBSCRIBE_PATH } from "./price-webhooks.js";
@@ -5707,6 +5709,8 @@ app.get("/api/gateway-status", async (req, res) => {
   // The watched wallets' balance reads that are due (src/funding-watch.js):
   // started here, never awaited, a no-op with FUNDING_WATCH_ADDRESSES unset.
   noteWatchedFunding();
+  // One early mail to the operator per wallet running low (src/funding-notice.js); never awaited.
+  void sendFundingNotice();
   // Top-level fields stay the OpenRouter gateway status (heartbeat reads
   // .status); upstreamBuyer adds the x402 spending wallet's bucketed status
   // (src/upstream-buyer-status.js) - same alarm pattern, same
@@ -6095,6 +6099,10 @@ app.get("/api/gateway-status", async (req, res) => {
     // COMPOSITE_GUARD_GLOBAL_PAUSE_MS after the count trips. An alarm only:
     // no request is refused for it. One word publicly; counts for the operator.
     unsettledReports: await compositeGuardAlarmStatus({ full }).catch(() => ({ status: "unknown" })),
+    // unpaidBatches reads ok / burst: the batches of the last 24 hours that ran
+    // and were not paid for reached their budget (src/settle-first-meter.js).
+    // An alarm only, one word on both views; the figures are in the operator's settleFailures.
+    unpaidBatches: await unpaidBatchesStatus().catch(() => ({ status: "unknown" })),
     // containedTurns reads ok / repeating: a scheduled turn under contained()
     // (src/contained-turn.js) threw in each of the last three or more
     // consecutive minutes; the names are on the operator view and the counts
@@ -7889,7 +7897,9 @@ operatorConsole.bindLate({ wishServedScore });
 //
 // /api/find stays catalog-only in its `results` by design - external rows are
 // /api/route's job - so this decides a HINT, never a result row. Best-effort:
-// if the router throws, a miss stays a miss.
+// a router query that did not finish, or that found nothing while the seller
+// index is still loading, answers null: no evidence of a missing tool, so the
+// caller records no wish for it.
 // Remembered per normalized query: the same phrasing recurs (agents retry,
 // scanners loop), and each answer costs a full external route query.
 const EXTERNAL_SERVES_TTL_MS = 10 * 60_000;
@@ -7906,7 +7916,10 @@ const externalServes = async (q, meter = null) => {
     // backlog turn (no onTurn: a miss's hint never holds /api/find past it).
     const { results } = await routeQueryAsync({ query: qStr, top: 3, include: "external", ...indexCtx() }, { onBusy: meter, signal: meter?.signal });
     val = (results || []).some((r) => r && r.seller);
-  } catch { return false; }
+  } catch { return null; } // not read (the query was given up or failed): neither served nor a miss
+  // Nothing found while the seller index is still loading is not read either,
+  // and is not remembered.
+  if (!val && !indexReadiness().ready) return null;
   if (externalServesMemo.size >= 2000) externalServesMemo.delete(externalServesMemo.keys().next().value);
   externalServesMemo.set(key, { at: Date.now(), val });
   return val;
@@ -7984,6 +7997,7 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   // address no held seller matches gets no block and takes the miss path.
   try { const block = sellerLookupBlock(q, { baseUrl: BASE_URL, miss: catalogMiss }); if (block) result.seller = block; } catch { /* a lookup is an extra; find answers regardless */ }
   if (catalogMiss) {
+    let served = false;
     if (result.relatedSellers) {
       // A seller-name match IS an answer - point at it instead of recording
       // a wish for demand the ecosystem already serves.
@@ -7992,7 +8006,7 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       // The rows are the nearest word matches to a seller's name, not answers.
       if (result.results?.length) markMissRows(result);
       result.hint = sellerHint(result.seller);
-    } else if (await externalServes(q, meter)) {
+    } else if ((served = await externalServes(q, meter))) {
       // ...and so is a CAPABILITY match. The seller bridge above only ever
       // matched a query against seller HOST LABELS (findRelatedSellers), so
       // "the ecosystem already serves this" was answerable for a query that
@@ -8013,7 +8027,8 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
         : "POST /api/wish with what you needed";
       const qStr = String(q ?? "").trim();
       // An operator's own search (a valid X-Operator-Token) is not demand.
-      if (qStr && !quiet) {
+      // Nor is a search the outside sellers could not be read for.
+      if (qStr && !quiet && served !== null) {
         try { recordWish({ need: qStr, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort; never break /api/find */ }
       }
     }
@@ -9956,6 +9971,10 @@ app.post("/api/index/register", async (req, res) => {
   // about one known origin must not use up the hour for new sellers. (The
   // per-IP count stands - that is the caller's own limit.)
   if (!replaces && result?.reverify && !result.reverify.documentsReread && !result.reverify.routesRechecked) regLimiter.giveBackGlobal(slot);
+  // A full list: the origin waits in line, or was told why it cannot (the
+  // line full, its domain or network already waiting, no public address).
+  // Nothing was fetched, so the global slot goes back for new sellers.
+  else if (typeof result?.queued === "boolean") regLimiter.giveBackGlobal(slot);
   const notice = result?.listed ? sellerAdRegisteredLine(BASE_URL) : null;
   res.json(notice ? { ...result, notice } : result);
 });
@@ -12603,7 +12622,7 @@ async function settledFirstResend(req, credit) {
     } };
   }
   const note = isSettleFirstFailedRefund({ note: priorNote }) ? priorNote : typeof credit.note === "string" && isSettleFirstFailedRefund({ note: credit.note }) ? credit.note : settleFirstFailedNote(502);
-  markSettledFirstResend(req, { tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
+  markSettledFirstResend(req, { nth: credit.resends, tx: credit.tx, network: credit.network ?? null, wire: credit.wire ?? null, held, note, receipt: typeof credit.receipt === "string" ? credit.receipt : null, payer: credit.payer ?? null });
   const onTempo = credit.wire === "mpp-tempo";
   if (onTempo) req.mppTempoSender = req.mppTempoLedgerPayer = credit.payer ?? null;
   // A resend is paid for already: a helper that reads no request sees it here.
@@ -14182,6 +14201,8 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
  * Refuses nothing else: an armed run whose payment settles is served.
  * Called after every admission that can refuse the call uncharged.
  */
+// A batch's guard key, and whether its payment could be charged first.
+const batchBuyers = new WeakMap();
 async function settleFirstPlanFor(req, res, def) {
   if (FREE_MODE || !def || !SETTLE_FIRST_SLUGS.has(def.slug) || !ownTrue(req, "__a402Dispatched")) return null;
   if (settledFirstResendOf(req)) return null;
@@ -14193,15 +14214,20 @@ async function settleFirstPlanFor(req, res, def) {
   const kind = tempo ? "tempo" : settleFirstPaymentKindOf(req);
   if (!kind) return null;
   let plan = null;
-  try { plan = await gatewaySettleFirstPlan(req); } catch { plan = null; }
+  const lane = def.slug === BATCH_SLUG ? BATCH_LANE : "run";
+  // A batch's plan covers an exact payment and a Tempo pull.
+  if (lane === BATCH_LANE && kind !== "exact" && !tempo) return null;
+  try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
+  const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
+  if (!due && guarded?.first && await batchChargeFirstDue(guarded.key)) due = { reason: "batch-cut-short" };
   if (!due && plan?.neverSettled) {
     // Decided again with the figures as they stand now, and reserved in the
     // same step, so runs admitted together each see the ones before them.
     let usd = 0;
     try { usd = quotedPriceUsd(def, req); } catch { usd = 0; }
-    const a = admitServedFirst(usd);
+    const a = admitServedFirst(usd, { lane });
     if (a.on) due = { reason: "never-settled", mode: a.why };
     else { if (!onResponseEnd(req, res, a.release)) a.release(); return null; }
   }
@@ -14263,14 +14289,19 @@ setPaidBeforeRunAmbient(() => scopePaidBeforeRun(currentRequestScope()));
 // served (src/settle-first.js THE RESEND BOUND) ran with no new payment and is
 // metered like any unsettled run.
 setUnsettledRunListener(noteUnpaidRun);
+const meteredRuns = new WeakSet(); // each run is metered once, whichever reader sees it first
 function noteUnpaidRun(req) {
-  if (settleFirstRefusalOf(req) || settledFirstOf(req)) return;
+  const batch = req.path === `/api/${BATCH_SLUG}`;
+  // (A batch ran its first input before its settle point, so a refusal there left that one unpaid.)
+  if ((settleFirstRefusalOf(req) && !batch) || settledFirstOf(req) || meteredRuns.has(req)) return;
+  meteredRuns.add(req);
   let usd = runUpstreamUsdOf(req);
-  if (!(usd > 0)) {
+  // A batch that noted nothing ran no input to an answer (its source failed).
+  if (!(usd > 0) && !batch) {
     const def = CATALOG[`${req.method} ${req.path}`];
     try { usd = def ? quotedPriceUsd(def, req) : 0; } catch { usd = 0; }
   }
-  noteUnsettledRunCost(usd);
+  noteUnsettledRunCost(usd, Date.now(), batch ? BATCH_LANE : "run");
 }
 /**
  * The settle point's work for an armed run. Resolves once the payment
@@ -14635,8 +14666,11 @@ for (const tool of ALL_KIT) {
         // never consulted here: no buyer is refused a run for other buyers'
         // unsettled runs. The per-buyer bound below is the refusal.
         const ownGlobalBound = OWN_GLOBAL_BOUND_SLUGS.has(tool.slug) || !isExpensiveCompositeSlug(tool.slug);
+        if (tool.slug === BATCH_SLUG) batchBuyers.set(req, { key: guardKey, first: settleFirstEnabled() && (Object.hasOwn(req, "mppTempoSettleFirst") ? Boolean(req.mppTempoSettleFirst) : settleFirstPaymentKindOf(req) === "exact") });
         if (await compositeGuardBlocked(guardKey)) {
-          const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
+          // A free rerun refused here ran nothing: it is not used up.
+          markResendRanNothing(req);
+          const e = new Error("Too many recent runs on this route from this buyer left upstream spend unpaid (a payment that did not settle or is owed back, or an outside seller's answer that was withheld); blocked briefly. The block lifts on its own.");
           e.statusCode = 429;
           // The block's own length: it lifts on its own by then.
           e.retryAfter = compositeGuardRetryAfterSeconds(guardKey);
@@ -14679,14 +14713,29 @@ for (const tool of ALL_KIT) {
             // A payment answered the route's own 402 before the run (a
             // short-lived payment that would expire first, src/rail-validity.js)
             // ran nothing and was offered nothing for settlement either.
-            if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const st = res.statusCode;
+            // One exception: a batch charged first that its own inputs then
+            // failed (its charge is owed back) counts here as it does unpaid.
+            // A batch a limit of ours ended counts against nobody; one that had
+            // run inputs unpaid has its buyer's next batches charged first
+            // instead (src/batch-charge-first.js), where its payment can be. Nor
+            // does the first free rerun of a charged batch (clients send it by
+            // themselves), or a later one its own inputs did not fail. What ran
+            // feeds the batch budget.
+            const rerun = tool.slug === BATCH_SLUG ? settledFirstResendOf(req) : null;
+            const cutShort = batchCutShortByUs(req) && batchBuyers.get(req)?.first === true;
+            if (cutShort) noteBatchChargeFirst(guardKey);
+            const uncountedBatch = cutShort || batchRefusedByUs(req) || (rerun && (rerun.nth === 0 || !batchInputsFailed(req)));
+            if (settledFirstOf(req) && batchInputsFailed(req)) return void recordCompositeSpendFailure(guardKey, { global: false });
+            if (settledFirstOf(req) || settleFirstRefusalOf(req) || exactRequiredOf(req)) return;
             const receipt402 = st === 402 ? decodeSettleReceipt(res.getHeader("PAYMENT-RESPONSE") || res.getHeader("X-PAYMENT-RESPONSE")) : null;
             // A 200 whose run paid for a withheld answer left spend nobody paid.
             if (st === 200 && (req.__externalSpends || []).some((h) => h?.withheld === true)) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
             else if (st === 200) recordCompositeSpendSuccess(guardKey);
             else if (st === 402 && (isGatewayPendingAnswer(req, receipt402) || isSettlementUnconfirmedReceipt(receipt402))) recordCompositeSpendFailure(null, { global: !ownGlobalBound });
-            else if (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            else if (!uncountedBatch && (st === 402 || st >= 500 || (st >= 400 && spentBeforeAnswer(req)))) recordCompositeSpendFailure(guardKey, { global: !ownGlobalBound });
+            // What a batch that failed ran is added to the batch budget.
+            if (unpaidBatchMetered({ slug: tool.slug, status: st, spent: spentBeforeAnswer(req) })) noteUnpaidRun(req);
           } catch { /* never break a response */ }
         });
       }
@@ -15471,6 +15520,8 @@ startSellerEye({
   rows: (o, from, to) => sellerDetailRange(o, from, to, { only: true }),
   view: (detail) => sellerRecordAsServed(detail),
   binding: (o) => dispatchEvidence().binding.get(o) ?? null,
+  // A wallet the settlement scan read, paid or not (a verdict carried from an older scan is no read).
+  measured: (w) => { const all = getLeaderboardWalletEvidence(); return Object.hasOwn(all, w) && all[w]?.carried !== true; },
   mppSellers: () => mppIndexSnapshot().sellers || [],
   mppServed: (entry) => mppSellerForServe(entry),
   sliceUntil: () => backgroundSliceUntil(),

@@ -487,11 +487,12 @@ const ctxOf = (pay) => ({ paymentPayload: pay.payload, requirements: pay.accepte
   // A Tempo run can also be paid at its settle point, before the run: the one
   // caller of that settlement plans none for a call that holds a grant, and the
   // dispatcher claims the grant before it asks for the plan. So the gate's
-  // `taken` is never set on a waived call.
+  // `taken` is never set on a waived call. One other line asks only whether
+  // there is such a settlement (the batch guard's note of the buyer).
   const serverSrc = serverSource();
   const planFn = serverSrc.slice(serverSrc.indexOf("async function settleFirstPlanFor("), serverSrc.indexOf("async function settleFirstPlanFor(") + 2500);
   const grantAt = planFn.indexOf('if (allowanceOf(req)?.state === "claimed" || allowanceServed(req)) return null;');
-  ok(grantAt > 0 && planFn.indexOf("req.mppTempoSettleFirst") > grantAt && (serverSrc.match(/req\.mppTempoSettleFirst/g) || []).length === 1, "a call holding a sponsored grant is never planned to settle before its run");
+  ok(grantAt > 0 && planFn.indexOf("req.mppTempoSettleFirst") > grantAt && (serverSrc.replace("Boolean(req.mppTempoSettleFirst)", "").match(/req\.mppTempoSettleFirst/g) || []).length === 1, "a call holding a sponsored grant is never planned to settle before its run");
   // The waiver is one plain alternative of the return (more may follow it,
   // each on its own line), never negated or and-ed away.
   ok(/function servedWithoutRun\(req, res\) \{[\s\S]{0,400}\|\| chargeWaived\(req\)\s*(?:;|\/\/|\|\|)/.test(creditsSrc), "the credits gate reads a waiver as a call that takes nothing (its hold released)");

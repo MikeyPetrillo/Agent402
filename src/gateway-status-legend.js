@@ -95,6 +95,7 @@ export const STATUS_FIELD_WORDS = Object.freeze({
   coverageReads: { status: ["ok", "degraded", "off", "unknown"], alert: SUSTAINED },
   fundingRunway: { status: ["ok", "low-soon", "low", "off", "unknown"] },
   unsettledReports: { status: ["ok", "burst", "unknown"] },
+  unpaidBatches: { status: ["ok", "burst", "unknown"] },
   containedTurns: { status: ["ok", "repeating", "unknown"] },
   boardRefresh: { status: ["ok", "held", "stalled", "off", "unknown"] },
   brokenListings: { status: ["ok", "widespread", "unknown"] },

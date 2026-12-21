@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // What a credits pack covers (src/credits-coverage.js): counted from the
 // catalog's list prices, named only from tools this server lists, serves and a
-// credits key pays for; the "What will your agent do?" picker on /credits (the
+// credits key pays for; the "Not sure which pack?" picker on /credits (the
 // server's answer for a form sent with no script equals the browser's,
 // assets/js/credits.js); a balance as calls left; the packs offered under the
 // balance cap; and the agent surfaces that carry the same lines.

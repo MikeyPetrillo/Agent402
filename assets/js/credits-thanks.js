@@ -6,27 +6,44 @@
   var app = document.getElementById("app");
   var id = app && app.getAttribute("data-session");
   var connector = app && app.getAttribute("data-connector");
+  var install = app && app.getAttribute("data-install");
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  var claude = !!connector && /^https:\/\/claude\.ai\//.test(install || "");
+  // The way to connect with no key, shown with the key and again on a later visit.
+  function claudeSteps() {
+    if (!claude) return "";
+    return '<h2 class="status-h1-near">Using Claude? Three steps.</h2>' +
+      '<ol class="th-steps"><li>Tap Add to Claude and confirm.</li><li>Tap Connect, enter the email you paid with, then type the six-digit code we send you.</li><li>Pick this balance, set the most Claude may spend in a day, then choose Allow.</li></ol>' +
+      '<div class="report-actions"><a class="btn btn-primary" href="' + esc(install) + '" target="_blank" rel="noopener">Add to Claude</a><a class="btn btn-secondary" href="/start" target="_blank" rel="noopener">Another app</a></div>' +
+      '<p class="note">No key is needed for this. Grok Build and Claude Code take this address too: <span class="mono mono-wrap">' + esc(connector) + '</span></p>';
+  }
   function render(s) {
     if (s.status === "minted") {
       app.innerHTML = '<div class="status status-left">' +
         '<div class="eyebrow">Credits loaded · $' + esc(s.balanceUsd) + '</div>' +
-        '<h2 class="status-h1-near">Your key. Shown once.</h2>' +
+        claudeSteps() +
+        '<div' + (claude ? ' class="th-key"' : '') + '><h2 class="status-h1-near">' + (claude ? 'For your own code: your key, shown once' : 'Your key. Shown once.') + '</h2>' +
         '<p>Copy it now and keep it secret; we also emailed it to you. Use it on any paid tool as <span class="mono">Authorization: Bearer &lt;key&gt;</span>.</p>' +
         '<pre id="key-box" class="key-box">' + esc(s.key) + '</pre>' +
-        '<div class="report-actions"><button class="btn btn-primary" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools">Browse tools</a><a class="btn btn-secondary" href="/credits">Buy more</a></div>' +
+        '<div class="report-actions"><button class="btn ' + (claude ? 'btn-secondary' : 'btn-primary') + '" id="copy-key">Copy key</button><a class="btn btn-secondary" href="/tools" target="_blank" rel="noopener">Browse tools</a><a class="btn btn-secondary" href="/credits" target="_blank" rel="noopener">Buy more</a></div>' +
         '<div class="ml-code ml-code-labeled ml-code-wrap" data-name="the balance call"><div class="ml-code-head"><span>Read your balance</span></div><pre>curl -H "Authorization: Bearer KEY" ' + esc(location.origin) + '/<wbr>api/<wbr>credits/<wbr>balance</pre></div>' +
-        (connector ? '<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span class="mono mono-wrap">' + esc(connector) + '</span>: it asks for this purchase email, then pays from this balance under a daily cap you set, with no key to paste.</p>' : '') +
-        '</div>';
+        '</div></div>';
       var b = document.getElementById("copy-key");
-      if (b) b.addEventListener("click", function () { try { navigator.clipboard.writeText(s.key); b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); } catch (e) {} });
+      if (b) b.addEventListener("click", function () {
+        // Says "Copied" only once the browser has copied it; else the key is selected to copy by hand.
+        function no() {
+          b.textContent = "Not copied: select the key above";
+          try { var r = document.createRange(); r.selectNodeContents(document.getElementById("key-box")); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } catch (e) {}
+        }
+        try { navigator.clipboard.writeText(s.key).then(function () { b.textContent = "Copied ✓"; setTimeout(function () { b.textContent = "Copy key"; }, 1500); }, no); } catch (e) { no(); }
+      });
       try { if (window.a402CodeBlocks) window.a402CodeBlocks(app); } catch (e) {}
       // What to do with it (src/credits-start.js): runs name the key id, never the key.
       if (window.a402CreditsStart && s.keyId) window.a402CreditsStart.mount(document.getElementById("start-here"), { keyId: s.keyId });
       return;
     }
     if (s.status === "claimed") {
-      app.innerHTML = '<div class="status"><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div>';
+      app.innerHTML = '<div class="status status-left">' + claudeSteps() + '<div' + (claude ? ' class="th-key"' : '') + '><h2>Key already claimed</h2><p>The key for this purchase was shown once and emailed to you (key id <span class="mono">' + esc(s.keyId || "") + '</span>, balance $' + esc(s.balanceUsd) + '). For safety it cannot be shown again.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Buy another pack</a></p></div></div>';
       return;
     }
     if (s.status === "tax_id_required") { app.innerHTML = '<div class="status"><h2>Purchase not issued</h2><p>This purchase was made while credits billed to the EU or the UK needed a VAT number, a rule that no longer applies. ' + (s.refunded ? 'It was refunded in full to the payment method that paid and no key was issued.' : 'No key was issued and it will be refunded to the payment method that paid.') + ' You can buy again now, with or without a VAT number.</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
@@ -36,7 +53,7 @@
     if (s.status === "over_limit") { app.innerHTML = '<div class="status"><h2>Daily purchase limit reached</h2><p>Credits are limited to $' + esc(s.limitUsd) + ' per buyer in any 24 hours. ' + (s.refunded ? 'This purchase was refunded in full to the payment method that paid and no key was issued.' : 'This purchase was not issued a key and will be refunded to the payment method that paid.') + '</p><p class="status-act"><a class="btn btn-secondary" href="/credits">Back to credits</a></p></div>'; return; }
     if (s.status === "unpaid") { app.innerHTML = '<div class="status"><h2>Payment not completed</h2><p><a href="/credits">Start over</a></p></div>'; return; }
     // A delayed payment still processing: say so and check again (never "start over").
-    if (s.status === "processing") { app.innerHTML = '<div class="status"><h2>Payment processing</h2><p>Your payment is still processing. This page checks again on its own, and we email your key once it is issued.</p></div>'; setTimeout(claim, 5000); return; }
+    if (s.status === "processing") { app.innerHTML = '<div class="status"><h2><span class="spin"></span>Payment processing</h2><p>Your payment is still processing. This page checks again on its own, and we email your key once it is issued.</p></div>'; setTimeout(claim, 5000); return; }
     app.innerHTML = '<div class="status"><h2>Purchase not found</h2><p><a href="/credits">Back to credits</a></p></div>';
   }
   if (!id) { render({ status: "not_found" }); return; }

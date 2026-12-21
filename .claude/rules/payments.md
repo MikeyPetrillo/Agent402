@@ -363,7 +363,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `burst`, from the `/v1` and the catalog consult alike; an alarm only. The address fallback key is
   the IPv6 /64 (`limiterKey`), as is the composite guard's; a card buyer refused at its count is not
   told about a wallet or a balance.
-  The `/v1` burst alarm otherwise counts distinct buyers, not
+  Unpaid batches that reach
+  `GATEWAY_SETTLE_FIRST_BUDGET_USD` over the last 24 hours set a word of their own, `unpaidBatches`, to `burst`. The `/v1` burst alarm otherwise counts distinct buyers, not
   failures. Only a refusal whose offer the next 402 withdraws (`isWithdrawnSubcentRefusal`)
   stays off the buyer's count, and it still feeds the `/v1` burst alarm, each one counted on
   its own; every other facilitator billing refusal (`src/payment-reject.js`) counts in both
@@ -384,7 +385,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   input checks and before its first paid upstream call; and `SETTLE_FIRST_REPORT_TOOLS`, the report
   products (`EXPENSIVE_COMPOSITE_SLUGS` less `OWN_GLOBAL_BOUND_SLUGS`), settling at their first
   `fetchOpenRouter` call after their own checks and free source reads; the unsettled runs of both
-  lists count toward the wallet's settle-first count and the budget meter like a `/v1` run's),
+  lists count toward the wallet's settle-first count and the budget meter like a `/v1` run's; and the
+  batch tool, settling once its first inputs have answered (at least one for a short batch, three for a long one) and the rest clearly fits in its time or just before the payment expires (so a later input's failure is charged and owed back), with a budget book of its own, `BATCH_LANE`, and a 30-minute note of buyers whose unpaid batch a limit of ours cut short, where the payment can be charged first, `src/batch-charge-first.js`),
   `settleFirstPlanFor` asks `gatewaySettleFirstPlan` (the settle
   breaker) for a verified x402 payment or a Tempo pull (`settleFirstPaymentKindOf`: never card, credits,
   proof-of-work, a trial, a first-call allowance grant, or the resend of a payment already settled
@@ -428,7 +430,8 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   runs it, and keeps the row void with the served note on a final 200 or reopens it under its class
   otherwise; the held-claim sweep (src/tempo-push-debts.js) reopens a hold whose run never ended.
   **The resend bound** (`SETTLE_FIRST_MAX_RESENDS`, 2): one payment runs again at most twice; the
-  credit keeps the count, written before each run under its claim. A resend that is not served is
+  credit keeps the count, written before each run under its claim (given back when a limit of ours
+  refused it before anything ran: `resendRanNothing`). A resend that is not served is
   counted like a run that did not settle (the wallet's settle-first count and the budget meter;
   never the wallet's refusing count or the alarms); a further resend runs nothing, is charged
   nothing more, and is answered 402 `resend_limit_reached` (`charged: true`, `refundOwed: true`
@@ -1282,7 +1285,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   rail whose readings replace only that network's rows (`scripts/test-settle-fallback.js`,
   `scripts/test-tool-failure-monitor.js`). An EVM row (and the price-floor row) reads low past
   its threshold and ok again only once back past it by `FACILITATOR_GAS_CLEAR_MARGIN` (default
-  0.2 of it), since the gas price moves the runway (`runwayStatus`). On Solana it reads each listed facilitator's fee
+  0.2 of it), since the gas price moves the runway (`runwayStatus`); a signer that
+  read ok reads low only after 30 minutes under it (`LOW_HOLD_MS`), or at once under half of it. On Solana it reads each listed facilitator's fee
   payers' SOL balance and counts the runway in settlements: the balance less a plain account's
   rent-exempt reserve, divided by `FACILITATOR_SVM_LAMPORTS_PER_SETTLEMENT` (default 20000:
   two 5,000-lamport signatures and a 10,000-lamport priority allowance). A row reads low under

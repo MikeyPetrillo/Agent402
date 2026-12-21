@@ -238,6 +238,7 @@ const realNow = Date.now;
 // paywall. The credit still binds the body it paid for: the same payment
 // under another body is not run on it and never replaces it.
 {
+  const { markSettledFirstResend, markResendRanNothing, SETTLE_FIRST_MAX_RESENDS } = await import("../src/settle-first.js");
   const local = createLocalIdempotencyStore({ maxEntries: 100 });
   const counts = { stringify: 0, resends: 0, runs: 0 };
   const TX = `0x${randomBytes(32).toString("hex")}`;
@@ -253,10 +254,11 @@ const realNow = Date.now;
   app.use(createIdempotency({
     isCatalogRoute: () => true, store: local,
     settledFirstCredit: (req) => (req.header("x-test-settled") === "1" ? { tx: TX, network: NET, note: "settle-first-failed" } : null),
-    onSettledFirstResend: async () => { counts.resends++; return { serve: true }; },
+    onSettledFirstResend: async (req) => { counts.resends++; markSettledFirstResend(req, { tx: TX }); return { serve: true }; },
   }));
   app.post("/v1/images/edits", (req, res) => {
     counts.runs++;
+    if (req.header("x-test-busy") === "1") { markResendRanNothing(req); return res.status(503).json({ error: "busy" }); }
     if (req.header("x-test-fail") === "1") return res.status(502).json({ error: "upstream_failed" });
     res.json({ ok: true });
   });
@@ -287,6 +289,14 @@ const realNow = Date.now;
     ok(await send(header, { q: "a" }) === 200 && counts.resends === 1, "the same payment and body is run again on its credit (another body's failure did not replace it)");
     await settle();
     ok(await send(header, { q: "a" }) === 200 && counts.resends === 1, "a spent credit is not run on again");
+    // A rerun a limit of ours refused before it ran anything is not one of the payment's reruns.
+    const h2 = enc(payloadOf({ nonce: newNonce(), validBefore: 9_999_999_999 }));
+    await send(h2, { q: "c" }, { "x-test-settled": "1", "x-test-fail": "1" }); await settle();
+    const busy = [];
+    for (let i = 0; i < SETTLE_FIRST_MAX_RESENDS + 2; i++) { busy.push(await send(h2, { q: "c" }, { "x-test-busy": "1" })); await settle(); }
+    const failed = [];
+    for (let i = 0; i < SETTLE_FIRST_MAX_RESENDS + 1; i++) { failed.push(await send(h2, { q: "c" }, { "x-test-fail": "1" })); await settle(); }
+    ok(busy.every((x) => x === 503) && failed.slice(0, -1).every((x) => x === 502) && failed.at(-1) === 402, `reruns refused busy are given back, and the bound still holds for those that ran (${busy.join(",")}; ${failed.join(",")})`);
   } finally { await new Promise((r) => srv.close(r)); local.stop?.(); }
 }
 

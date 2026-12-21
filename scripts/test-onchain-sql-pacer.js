@@ -271,5 +271,60 @@ try {
   _setSqlPacerClockForTest(null);
 }
 
+// How long a query waits for its send slot: the usual reach, and as long as its budget holds once its run is paid for.
+{
+  const { slotWaitMs } = await import("../src/tools/cdp-kit.js");
+  const { withBudget } = await import("../src/upstream-deadline.js");
+  const { setPaidBeforeRunAmbient } = await import("../src/settle-first.js");
+  const unpaid = await withBudget(async () => slotWaitMs(), 40_000);
+  setPaidBeforeRunAmbient(() => true);
+  const paid = await withBudget(async () => slotWaitMs(), 40_000);
+  setPaidBeforeRunAmbient(null);
+  ok(unpaid < 11_000 && paid > 30_000 && paid < 40_000, `a run already paid for waits for its slot while its budget holds (${Math.round(paid)} ms, ${Math.round(unpaid)} unpaid)`);
+}
+
+// Paid queries wait outside the line past a few, so a caller who has not paid yet still finds a slot in reach.
+{
+  m._setSqlPacerClockForTest(null); m._resetSqlPacerForTest(60, 1);
+  const line = Promise.all(Array.from({ length: 12 }, () => m.takeQuerySlot(5_000, true)));
+  await new Promise((d) => setTimeout(d, 5));
+  const direct = await m.takeQuerySlot(60 * (m.PAID_SLOTS_AHEAD + 1), false);
+  const gaveUp = await m.takeQuerySlot(1, true);
+  ok(direct === true && gaveUp === false && (await line).every(Boolean), "twelve paid queries sent together leave a slot in reach of an unpaid one, and all are sent");
+  const again = await m.takeQuerySlot(1_000, true);
+  ok(again === true, "and their places are free again after");
+}
+
+// Paid queries hold all places but two, so a crowd of them never takes the last; their turn still comes.
+{
+  const max = BUYER_QUERY_INFLIGHT_MAX, crowd = Array.from({ length: 20 }, () => m.takeBuyerPlace(5_000, true));
+  await new Promise((d) => setTimeout(d, 5));
+  const free = [await m.takeBuyerPlace(0, false), await m.takeBuyerPlace(0, false)], full = await m.takeBuyerPlace(0, false);
+  ok(_buyerQueriesInflightForTest() === max && free.every((p) => p === true) && full === false, `twenty paid queries at once leave two places to others (${max - 2} held)`);
+  free.forEach((p) => m.releaseBuyerPlace(p));
+  let seated = 0;
+  for (const p of crowd) { const place = await p; if (place) seated++; m.releaseBuyerPlace(place); }
+  ok(seated === 20 && _buyerQueriesInflightForTest() === 0, `and each of the twenty gets its place in turn (${seated})`);
+}
+
+// A paid query waiting for a paid place never holds up an unpaid one, and what a paid query waited is off its wait for a slot.
+{
+  const paid = await Promise.all(Array.from({ length: BUYER_QUERY_INFLIGHT_MAX - 2 }, () => m.takeBuyerPlace(0, true)));
+  const open = [await m.takeBuyerPlace(0, false), await m.takeBuyerPlace(0, false)];
+  const paidNext = m.takeBuyerPlace(5_000, true), unpaidNext = m.takeBuyerPlace(5_000, false);
+  m.releaseBuyerPlace(open[0]);
+  const first = await Promise.race([paidNext.then(() => "paid"), unpaidNext.then(() => "unpaid"), new Promise((d) => setTimeout(d, 200, "nobody"))]);
+  ok(first === "unpaid", `a place a paid query may not have goes to the unpaid one behind it (${first})`);
+  m.releaseBuyerPlace(open[1]); m.releaseBuyerPlace(await unpaidNext); m.releaseBuyerPlace(paid[0]); m.releaseBuyerPlace(await paidNext);
+  for (const p of paid.slice(1)) m.releaseBuyerPlace(p);
+  ok(_buyerQueriesInflightForTest() === 0, "and every place is given back");
+  m._setSqlPacerClockForTest(null); m._resetSqlPacerForTest(300, 1);
+  const line = Array.from({ length: m.PAID_SLOTS_AHEAD + 1 }, () => m.takeQuerySlot(5_000, true));
+  // Its place comes free after about 300 ms, its slot is about 900 ms further off.
+  const t = performance.now(), late = await m.takeQuerySlot(1_050, true), took = performance.now() - t;
+  ok(late === false && took > 200 && took < 1_050, `a paid query's wait for its place counts toward its limit (${Math.round(took)} ms)`);
+  await Promise.all(line);
+}
+
 console.log(`\n${failed ? "FAILED" : "OK"}: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

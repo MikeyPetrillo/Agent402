@@ -16,6 +16,11 @@ import { ledgerShell, ledgerFooterCompact, esc } from "./ledger-chrome.js";
 
 const fmt = (iso) => String(iso || "").replace("T", " ").slice(0, 16) + "Z";
 
+const NOT_DEMAND = {
+  placeholder: "placeholder text",
+  one_word_search: "one word, only searched for: may be a product or seller name; one explicit request lifts this",
+};
+
 // A cluster's story at a glance: qualified (would auto-open an issue), or the
 // reason it won't. Mirrors clusterQualifies in wish.js.
 function verdict(c, threshold) {
@@ -24,6 +29,7 @@ function verdict(c, threshold) {
   // it may not outrank "qualified": a lexical coincidence must never bury real
   // demand, which is exactly what the old "served" label did.
   const near = c.closestMatch ? ` - closest catalog match ${c.closestMatch.slug} (${c.closestMatch.score})` : "";
+  if (c.notDemand) return { label: "not a request", color: "var(--faint)", note: `${NOT_DEMAND[c.notDemand] || c.notDemand}${near}` };
   if (c.qualified) return { label: "qualified", color: "var(--ok)", note: `opens an issue${near}` };
   if (c.count < threshold) return { label: "below", color: "var(--faint)", note: `needs ${threshold - c.count} more${near}` };
   const distinct = ["api", "mcp", "find-miss"].filter((s) => (c.sources?.[s] || 0) > 0).length;
@@ -66,7 +72,8 @@ export function operatorWishesPage(baseUrl, aggregate) {
   const { distinctClusters = 0, totalWishes = 0, threshold = 5, qualifyMinSpanHours = 24, clusters = [] } = aggregate || {};
   const atThreshold = clusters.filter((c) => c.count >= threshold);
   const qualified = atThreshold.filter((c) => c.qualified);
-  const held = atThreshold.filter((c) => !c.qualified);
+  const held = atThreshold.filter((c) => !c.qualified && !c.notDemand);
+  const apart = clusters.filter((c) => c.notDemand);
 
   const summary = `<div class="ow-grid">
     <div class="ow-stat"><div class="ow-k">Distinct clusters</div><div class="ow-v">${esc(distinctClusters)}</div></div>
@@ -74,9 +81,10 @@ export function operatorWishesPage(baseUrl, aggregate) {
     <div class="ow-stat"><div class="ow-k">At threshold (${esc(threshold)})</div><div class="ow-v">${esc(atThreshold.length)}</div></div>
     <div class="ow-stat"><div class="ow-k">Qualified</div><div class="ow-v" style="color:var(--ok)">${esc(qualified.length)}</div></div>
     <div class="ow-stat"><div class="ow-k">Held (spam/near-miss)</div><div class="ow-v" style="color:var(--warn)">${esc(held.length)}</div></div>
+    <div class="ow-stat"><div class="ow-k">Not a request</div><div class="ow-v">${esc(apart.length)}</div></div>
   </div>`;
 
-  const rows = (clusters || []).map((c) => {
+  const rowsOf = (list) => list.map((c) => {
     const v = verdict(c, threshold);
     const s = c.sources || {};
     const src = `${s.api || 0}/${s.mcp || 0}/${s["find-miss"] || 0}`;
@@ -91,13 +99,17 @@ export function operatorWishesPage(baseUrl, aggregate) {
     </tr>`;
   }).join("");
 
-  const table = clusters.length
-    ? `<div class="ow-tbl-wrap"><table>
+  const tableOf = (list) => `<div class="ow-tbl-wrap"><table>
         <thead><tr>
           <th class="ow-num">Count</th><th>Verdict</th><th title="Advert judgment - opt in with ?intent=1; spends per uncached row">Intent</th><th title="Build-vs-alias - opt in with ?rerank=1; spends per uncached query">Re-rank</th><th title="api / mcp / find-miss">a/m/f</th><th>First / last</th><th>Normalized request</th>
         </tr></thead>
-        <tbody>${rows}</tbody>
-      </table></div>`
+        <tbody>${rowsOf(list)}</tbody>
+      </table></div>`;
+  const asked = clusters.filter((c) => !c.notDemand);
+  const table = clusters.length
+    ? `${asked.length ? tableOf(asked) : ""}${apart.length ? `<h2 class="ow-h2">Not read as requests</h2>
+  <p class="ow-sub">Placeholder text, and single words callers only searched for (most are product or seller names). Counted and kept, never qualified.</p>
+  ${tableOf(apart)}` : ""}`
     : `<p class="ow-empty">No wishes recorded yet. Demand lands here from POST /api/wish, MCP request_tool, and /api/find misses.</p>`;
 
   const extraCss = `
@@ -106,6 +118,7 @@ export function operatorWishesPage(baseUrl, aggregate) {
 .ow-sub a{color:var(--accent);text-decoration:none}
 .ow-sub a:hover{text-decoration:underline}
 .ow-sub code{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--panel);color:var(--on-panel);padding:var(--sp-0h) var(--sp-2);border:1px solid var(--hairline);border-radius:var(--radius);}
+.ow-h2{font-size:var(--fs-lg);margin:var(--sp-6) 0 var(--sp-2)}
 .ow-grid{display:grid;gap:var(--sp-2);grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:0 0 var(--sp-5)}
 .ow-stat{background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-3) var(--sp-4);border-radius:var(--radius);}
 .ow-stat .ow-k{color:var(--on-panel-dim);font-family:var(--font-mono);font-size:var(--fs-2xs);text-transform:uppercase;letter-spacing:.06em}
@@ -131,7 +144,7 @@ tr:last-child td{border-bottom:0}
   const body = `
 <div class="ow-wrap">
   <h1 class="ml-h1-display ow-h1">Agent demand</h1>
-  <p class="ow-sub">The full wish board, ranked - every cluster including single-source and below-threshold, which the public feed never shows ranked. A cluster auto-opens a GitHub issue only when <b>qualified</b> (count &ge; ${esc(threshold)} and either &ge;2 sources or sustained past ${esc(qualifyMinSpanHours)}h). Not public - gated by <code>AGENT402_OPERATOR_TOKEN</code>. <b>Intent</b> is blank unless you add <code>?intent=1</code>: it asks a paid model whether a row is a seller advertising rather than a request, and spends per uncached row. It annotates only - it can never change a count or a verdict. <b>Re-rank</b> (<code>?rerank=1</code>) asks the same model which catalog tool actually does the job: <b>build</b> means nothing we sell does it, so the row is real demand; <b>alias</b> means we DO sell it and /api/find ranked it below something else, so the fix is a curated alias rather than a new tool. Both propose only. <a href="/__operator">Back to operator</a> &middot; <form method="POST" action="/__operator/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer">Log out</button></form></p>
+  <p class="ow-sub">The full wish board, ranked - every cluster including single-source and below-threshold, which the public feed never shows ranked. A cluster auto-opens a GitHub issue only when <b>qualified</b> (count &ge; ${esc(threshold)} and either &ge;2 sources or sustained past ${esc(qualifyMinSpanHours)}h, and neither placeholder text nor a single word that was only searched for). Not public - gated by <code>AGENT402_OPERATOR_TOKEN</code>. <b>Intent</b> is blank unless you add <code>?intent=1</code>: it asks a paid model whether a row is a seller advertising rather than a request, and spends per uncached row. It annotates only - it can never change a count or a verdict. <b>Re-rank</b> (<code>?rerank=1</code>) asks the same model which catalog tool actually does the job: <b>build</b> means nothing we sell does it, so the row is real demand; <b>alias</b> means we DO sell it and /api/find ranked it below something else, so the fix is a curated alias rather than a new tool. Both propose only. <a href="/__operator">Back to operator</a> &middot; <form method="POST" action="/__operator/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;padding:0;color:var(--accent);font:inherit;cursor:pointer">Log out</button></form></p>
   ${summary}
   ${table}
 </div>

@@ -7,6 +7,51 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.9 - 2026-12-20
+
+### 2026-12-20 (Seller listings, refusals and the demand board)
+Index:
+- A route that a seller's documents spell in two ways at one price, or that an outside registry also lists, is one row, unless the registry records several offers on it.
+- When a registry and the seller disagree on a price, the listing shows the seller's price (the one its live 402 asked, where that was read) and marks the conflict.
+- A route priced in the seller's manifest is no longer listed as free because its OpenAPI document gives no price.
+- When the x402 self-serve listing is full, a newly registered origin waits in line, and is read automatically when a slot frees up and listed if it verifies; registering again reports its place in line.
+
+Payments:
+- A refused payment carries the facilitator's own reason where it gives one, and a refused Permit2 payment says what to fix: the approval, balance, nonce, deadline, spender or amount.
+- A new refusal reason, `transfer-reverted`: the transfer failed when it was simulated.
+
+Tools:
+- `demand-radar` rows carry `notDemand` for placeholder text and one-word searches, which stay listed and never qualify; a search is not recorded as unmet when outside sellers could not be checked.
+
+### 2026-12-20 (Scheduled checks)
+Listings:
+- Our entries on x402scan and MPPScan are refreshed after a deploy when the catalog changed.
+
+Checks:
+- Outside copies and package releases that only lag wait 7 days before a check opens an issue; a lower price shown elsewhere, a published security advisory on a payment package we pin, and a check that cannot be read do not wait the 7 days.
+- The model cost check compares prices at every hour of the day, and a short gas price rise no longer marks a fee wallet low.
+
+Operators:
+- On agent402.tools, we get one early mail when a wallet of ours is running low.
+- `unpaidBatches` on `/api/gateway-status` reads `burst` while the unpaid batches of the last 24 hours are at their budget. No request is refused for it.
+
+### 2026-12-20 (Credits and start pages)
+Site:
+- On a server that sets `CREDITS_SALES=on` and `MCP_OAUTH=on`, /credits puts the steps for Claude and the packs first, with the terms of a purchase directly under them; the page after paying shows how to connect Claude above the key, and "Copied" only once the browser has copied it.
+- /start asks which app you use and opens its steps.
+- On a server that sets `CREDITS_SALES=on` and `MCP_OAUTH=on`, the purchase email says that Claude needs no key.
+
+### 2026-12-20 (SQL check)
+Tools:
+- `sql-guard` no longer passes a write whose range runs from midnight to the last minute of a day, since a column that keeps only a time reads that as every row: it answers a warning that says how to write the range.
+
+### 2026-12-20 (Batch payments)
+Payments:
+- On a server that sets `BATCH_JOBS=on` and does not set `GATEWAY_SETTLE_FIRST=off`, a batch whose payment allows it is charged after its first inputs, once the rest clearly fits in its time or just before the payment expires, when its wallet holds two calls that did not settle, or its buyer had an unpaid batch cut short by the server's own limits in the last 30 minutes, or its wallet has not paid the server before while unpaid batches have reached the server's budget for them. If that batch then fails, the same request sent again with the same payment runs it free, or the charge is owed back.
+
+Reliability:
+- On a server that sets `BATCH_JOBS=on`, batches of several inputs to a tool whose queries are sent at a set pace take turns, and one found not to fit in its time is refused early.
+
 ## v2.29.8 - 2026-12-19
 
 ### 2026-12-19 (Batch calls)

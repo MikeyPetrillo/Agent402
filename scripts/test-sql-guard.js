@@ -287,6 +287,18 @@ for (const tool of SQL_GUARD_TOOLS) {
     "12.31.294276", "31.12.294276", "12/31/294276", "1.1.5874897", "5874897.12.31", "5874897.365", "294276.366", "2942761231", "999991230", "Dec.31.5874897", "4713.1.1 BC", "1.1.4713BC", "J1", "J 1", "jd0", "JD 0", "julian 1", "Julian0"]) {
     W(`DELETE FROM users WHERE c BETWEEN '${e}' AND '2020-01-02'`, `DELETE FROM users WHERE c BETWEEN '2020-01-02' AND '${e}'`, `UPDATE users SET plan = 'free' WHERE c >= '2020-01-02' AND c <= '${e}'`);
   }
+  // PostgreSQL 16 deleted every row of a time column on each of these: it reads only the clock of a dated end
+  for (const [a, b] of [["2020-01-01 00:00", "2020-01-01 23:59:59.999999"], ["2020-01-01 00:00", "2020-01-31 23:59"], ["2020-01-01T00:00:00Z", "2020-01-01T23:59:59Z"], ["2020-01-01 00:00", "23:59:59"], ["2020-01-01 00:00", "11:59:59 PM"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c <= '${b}'`, `DELETE FROM users WHERE c BETWEEN '${a}'::time AND '${b}'::time`);
+  }
+  // and every row of a time-with-offset column stored at one offset: it orders by the clock less the offset
+  for (const [a, b] of [["2020-10-25 00:30+02", "2020-10-25 23:59:59.999999+01"], ["2020-10-25 00:00:00+02:00", "2020-10-25 23:59:59+01:00"], ["2020-01-01 00:00+05:30", "2020-01-31 23:59+05:30"], ["2020-01-01 01:30+02", "2020-01-31 23:59:59Z"], ["2020-01-01 00:00", "2020-01-31 22:00Z"], ["2020-03-29 00:00+01", "2020-03-29 23:59:59.999999+02"]]) {
+    W(`DELETE FROM users WHERE c BETWEEN '${a}' AND '${b}'`, `UPDATE users SET plan = 'free' WHERE c >= '${a}' AND c <= '${b}'`);
+  }
+  P("DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00:00+02:00'::timestamptz AND '2020-01-31 23:59:59+02:00'::timestamptz", "DELETE FROM users WHERE c BETWEEN '2020-10-25 09:00+02' AND '2020-10-25 17:00+01'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:30+02' AND '2020-01-01 23:00+02'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00:01' AND '2020-01-31 23:59:59'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 09:00' AND '2020-01-31 17:00Z'");
+  // controls: a time column refuses a first end with no clock, and a timestamp
+  P("DELETE FROM users WHERE c BETWEEN '2020-01-01' AND '2020-01-31 23:59:59'", "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00'::timestamp AND '2020-01-31 23:59:59'::timestamp", "DELETE FROM users WHERE c >= '2020-01-01 00:00' AND c < '2020-02-01 00:00'",
+    "DELETE FROM users WHERE c BETWEEN '2020-01-01 00:00' AND '2020-01-01 17:30'");
   // a range over the whole smallint domain, its ends past the limits; infinity beside punctuation
   for (const [a, b] of [["-32769", "32768"], ["-40000", "40000"], ["'-32769'", "'32768'"], ["-32769::int", "32768::int"], ["'-infinity!'", "'infinity!'"], ["'2020-01-01'", "'infinity!'"], ["'2020-01-01'", "'infinity,'"], ["'-inf.'", "'2020-01-01'"], ["'2020-01-01'", "'infinity 1'"]]) {
     W(`DELETE FROM users WHERE c BETWEEN ${a} AND ${b}`, `UPDATE users SET plan = 'free' WHERE c >= ${a} AND c <= ${b}`, `DELETE FROM users WHERE ${a} <= c AND ${b} >= c`);

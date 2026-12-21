@@ -748,7 +748,7 @@ await check("settle demotion safety: an alternate's ambiguous failure stops the 
 // facilitatorFunds; enough failed reads read "low" too, never a silent ok.
 {
   const { createServer } = await import("node:http");
-  const { createRelayerGasCheck, signersFromSupported, runwayOf, gasCheckSettings, createFloorGasCheck, floorGasSettings } = await import("../src/facilitator-gas.js");
+  const { createRelayerGasCheck, signersFromSupported, runwayOf, gasCheckSettings, createFloorGasCheck, floorGasSettings, LOW_HOLD_MS } = await import("../src/facilitator-gas.js");
   const SIGNER = "0x" + "ab".repeat(20);
   const NET = "eip155:4663";
   const chain = { gasPrice: 20_000_000n, balance: 0n, down: false, supportedDown: false, noSigner: false, calls: [] };
@@ -822,7 +822,11 @@ await check("settle demotion safety: an alternate's ambiguous failure stops the 
       chain.balance = PER * 550n;
       assert.deepEqual(await word(), ["ok", "ok"], "above the floor from the start reads ok");
       chain.balance = PER * 499n;
-      assert.deepEqual(await word(), ["low", "low"], "under the floor reads low");
+      assert.deepEqual(await word(), ["ok", "ok"], "a first reading just under the floor is held: a gas price jump dips it for minutes");
+      c.t += LOW_HOLD_MS - 1;
+      assert.deepEqual(await word(), ["ok", "ok"], "still held a moment before the hold ends");
+      c.t += 1;
+      assert.deepEqual(await word(), ["low", "low"], "under the floor for the whole hold reads low");
       chain.balance = PER * 500n;
       assert.deepEqual(await word(), ["low", "low"], "back at the floor stays low");
       chain.balance = PER * 599n;
@@ -834,7 +838,22 @@ await check("settle demotion safety: an alternate's ambiguous failure stops the 
       chain.gasPrice = 20_000_000n; chain.balance = PER * 520n;
       assert.deepEqual(await word(), ["ok", "ok"], "once ok, a runway over the floor stays ok");
       chain.balance = PER * 499n;
-      assert.deepEqual(await word(), ["low", "low"], "and under the floor reads low again");
+      assert.deepEqual(await word(), ["ok", "ok"], "under the floor again: a new hold");
+      c.t += LOW_HOLD_MS / 2;
+      chain.balance = PER * 520n;
+      assert.deepEqual(await word(), ["ok", "ok"], "back over the floor inside the hold: it never read low");
+      chain.balance = PER * 499n;
+      c.t += LOW_HOLD_MS / 2;
+      assert.deepEqual(await word(), ["ok", "ok"], "and the dip before it does not count toward the next hold");
+      c.t += LOW_HOLD_MS;
+      assert.deepEqual(await word(), ["low", "low"], "and under the floor for the hold reads low again");
+      const fresh = createRelayerGasCheck({ urls: [FAC], network: NET, rpcUrl: RPC, settings: s2, now: c.now });
+      assert.equal((await fresh.check())[0].status, "low", "a process's first reading under the floor is low at once: a restart never reads a short signer ok");
+      chain.balance = PER * 550n;
+      const drop = createRelayerGasCheck({ urls: [FAC], network: NET, rpcUrl: RPC, settings: s2, now: c.now });
+      await drop.check();
+      chain.balance = PER * 249n;
+      assert.equal((await drop.check())[0].status, "low", "under half the floor it is low at once");
       chain.gasPrice = 20_000_000n;
     });
     await check("gas: one failed read keeps the last reading; repeated failures read unread (unknown), never low and never a silent ok", async () => {

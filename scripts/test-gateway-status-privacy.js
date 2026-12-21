@@ -103,6 +103,7 @@ ok(pubBody?.topBuyerFailures?.status === "off" && Object.keys(pubBody.topBuyerFa
 ok(pubBody?.onchainSqlBusy?.status === "off" && Object.keys(pubBody.onchainSqlBusy).join(",") === "status" && opBody?.onchainSqlBusy?.status === "off", `onchainSqlBusy publishes its word only, off in FREE_MODE (${JSON.stringify(pubBody?.onchainSqlBusy)})`);
 ok(["ok", "refusing"].includes(pubBody?.buyerRefusals?.status) && Object.keys(pubBody.buyerRefusals).join(",") === "status", `buyerRefusals publishes its word only (${JSON.stringify(pubBody?.buyerRefusals)})`);
 ok(typeof opBody?.buyerRefusals?.refusalsWindow === "number" && typeof opBody?.buyerRefusals?.refusals24h === "number", "the operator view of buyerRefusals carries the counts");
+ok([pubBody, opBody].every((x) => x?.unpaidBatches?.status === "ok" && Object.keys(x.unpaidBatches).join(",") === "status"), `unpaidBatches publishes its word only (${JSON.stringify(pubBody?.unpaidBatches)})`);
 for (const w of ["settleFailures", "unsettledReports"]) {
   ok(pubBody?.[w]?.status === "ok" && Object.keys(pubBody[w]).join(",") === "status", `${w} publishes its word only (${JSON.stringify(pubBody?.[w])})`);
   ok(opBody?.[w]?.status === "ok" && typeof opBody[w].threshold === "number" && typeof opBody[w].trips === "number", `the operator view of ${w} carries the counts (${JSON.stringify(opBody?.[w])})`);

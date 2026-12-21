@@ -35,6 +35,8 @@ const TITLES = {
   settleFailures: "Scheduled check needs review: settle-failures",
   // Report runs served and then unsettled (an alarm; nothing is refused for it).
   unsettledReports: "Scheduled check needs review: unsettled-reports",
+  // Batches run and not paid for over a day (an alarm; nothing is refused for it).
+  unpaidBatches: "Scheduled check needs review: unpaid-batches",
 };
 const titleOf = (field, word) => (field === "facilitatorFunds" && word === "low" ? TITLES.facilitatorGas : TITLES[field]);
 const fieldOf = (key) => (key === "facilitatorGas" ? "facilitatorFunds" : key);
@@ -117,7 +119,7 @@ try {
   // settleFailures (src/gateway-settle-breaker.js): burst pages one issue
   // naming the word and the operator read, ok closes it, and a word the step
   // does not know (the control beside the page) neither opens nor closes.
-  for (const F of ["settleFailures", "unsettledReports"]) await check(`${F} burst: one issue; ok closes it; another word does neither`, async () => {
+  for (const F of ["settleFailures", "unsettledReports", "unpaidBatches"]) await check(`${F} burst: one issue; ok closes it; another word does neither`, async () => {
     let r = await run({ gateway: { ...OK, [F]: { status: "burst" } }, op: OP });
     const c = created(r.calls);
     assert.deepEqual(c.map((x) => x.title), [TITLES[F]]);
@@ -389,7 +391,7 @@ try {
     assert.match(body, /toolFailures\.status=degraded/, "the body echoes only a known word");
     assert.match(body, /\/__operator\/tool-failures\.json/);
     assert.equal(j({ buyerRefusals: { status: "refusing" } })[TITLES.buyerRefusals], "bad");
-    for (const F of ["settleFailures", "unsettledReports"]) {
+    for (const F of ["settleFailures", "unsettledReports", "unpaidBatches"]) {
       assert.equal(j({ [F]: { status: "burst" } })[TITLES[F]], "bad");
       assert.equal(j({ [F]: { status: "paused" } })[TITLES[F]], "quiet", "a word the Worker does not know neither pages nor clears");
     }

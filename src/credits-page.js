@@ -1,6 +1,7 @@
 // Served pages for prepaid card credits: /credits (buy a pack, how to use the
 // key) and /credits/thanks (claims the key ONCE and shows it). Shared ledger
 // shell + REPORTS_CSS; external JS (site CSP drops inline script).
+import { STYLE_OPEN } from "./style-hash.js";
 import { sellablePacks } from "./credits.js";
 import { coverageJobs, packCoverage, coverageSentence, PACES, DEFAULT_PACE, LAST_AT_LEAST_DAYS, readPick, recommendPack, recommendParts } from "./credits-coverage.js";
 import { creditsBalanceMaxCents, creditsConnectorOn, CREDITS_CONNECTOR_PATH, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, creditsPromoCodesOn, PROMO_CODE_NOTE, creditsPayPhrase, creditsCryptoOn } from "./credits-sales.js";
@@ -8,6 +9,8 @@ import { ledgerShell, ledgerFooterCompact, esc, breadcrumbNav, HOME_CRUMB } from
 import { ACCOUNT_PATH } from "./credits-account.js";
 import { REPORTS_CSS } from "./human-reports-page.js";
 import { startTemplate, START_CSS } from "./credits-start.js";
+import { connectorInstallLink, START_FREE_PLAN_NOTE, START_TEAM_NOTE } from "./start-page.js";
+import { CLAUDE_NAME_NOTICE } from "./mark-notices.js";
 
 // The how-it-works example is one real catalog route: its method, path, body
 // and the balance after one call are read from the catalog entry, so the
@@ -24,13 +27,45 @@ export function creditsExample(catalog = {}, slug = "whois", startUsd = 20) {
   return { method, path, price, input, after };
 }
 
-/** The connector line: an MCP app (Claude, Grok Build) signs in by email and pays
- *  from the balance, with no key to paste. Only while the connector is on. */
-const connectorNote = (baseUrl) => `<p class="note">Using Claude, Grok Build or another MCP app? Give it the connector address <span style="font-family:var(--font-mono);overflow-wrap:anywhere;">${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}</span>: it asks for your purchase email, then pays from your balance under a daily cap you set, with no key to paste. Each app's setup is on <a href="/start">the start page</a>.</p>`;
+/** What a Claude plan allows, and whose name it is. */
+export const CLAUDE_PLAN_NOTE = `${START_FREE_PLAN_NOTE} ${START_TEAM_NOTE} ${CLAUDE_NAME_NOTICE}`;
+
+/** The connector box, beside the packs: an app such as Claude signs in by email
+ *  and pays from the balance, with no key to copy. Only while the connector is on. */
+const connectorBox = (baseUrl) => {
+  const url = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
+  return `
+  <section class="cr-claude" id="claude" aria-labelledby="claude-h">
+    <div>
+      <h2 id="claude-h">Using Claude?</h2>
+      <p>Add Agent402, tap Connect and sign in with your email. You can buy credits right there, with no key to copy.</p>
+      <p class="cr-small">Another app? <a href="/start">See the steps for your app</a>.</p>
+      <p class="cr-small">${esc(START_FREE_PLAN_NOTE)}</p>
+    </div>
+    <a class="btn btn-primary" href="${esc(connectorInstallLink(url))}" rel="noopener">Add to Claude</a>
+  </section>`;
+};
+
+/** The pack marked for a first purchase, while it is on sale. */
+export const FIRST_PACK = "credits-5";
 
 export const CREDITS_CSS = `
   .cr-answer{font-size:var(--fs-lg);line-height:1.5;color:var(--ink);font-weight:500;margin:0 0 var(--sp-3);max-width:var(--measure)}
-  .cr-pick{margin-top:var(--sp-2)}
+  .cr-claude{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sp-3h) var(--sp-5);padding:var(--sp-4h) var(--sp-5);margin:0 0 var(--sp-5);border:1px solid var(--accent);border-radius:var(--radius);background:var(--card)}
+  .cr-claude>div{flex:1 1 320px;min-width:0}
+  .cr-claude h2{font-weight:700;font-size:var(--fs-xl);margin:0 0 var(--sp-1);color:var(--ink)}
+  .cr-claude p{margin:0;font-size:var(--fs-base);line-height:1.55;color:var(--ink);max-width:var(--measure)}
+  .cr-claude .cr-small{margin-top:var(--sp-1);font-size:var(--fs-sm);color:var(--muted)}
+  .cr-claude .btn{min-height:48px}
+  .cr-addr{font-family:var(--font-mono);overflow-wrap:anywhere}
+  .cr-first{font-size:var(--fs-xs);font-weight:600;color:var(--accent);white-space:nowrap}
+  .cr-who{margin:var(--sp-3) 0 0}
+  .cr-pick-lead{margin:0 0 var(--sp-3h);color:var(--muted);font-size:var(--fs-base)}
+  .cr-know,#developers{margin-top:var(--sp-6)}
+  .cr-know h2,.cr-dev-h{font-weight:700;font-size:var(--fs-xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
+  .cr-know ul{margin:0;padding-left:var(--sp-4h);color:var(--muted);font-size:var(--fs-md);line-height:1.6;max-width:var(--measure)}
+  .cr-know li{margin:0 0 var(--sp-1)}
+  .cr-pick{margin-top:var(--sp-6)}
   .cr-pick h2{font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--ink)}
   .cr-pick fieldset{border:0;margin:0 0 var(--sp-3h);padding:0;min-width:0}
   .cr-pick legend{font-size:var(--fs-sm);font-weight:500;color:var(--ink);padding:0;margin:0 0 var(--sp-1)}
@@ -43,16 +78,16 @@ export const CREDITS_CSS = `
   .cr-pack{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:var(--sp-1) var(--sp-4h);padding:var(--sp-3h) var(--sp-4h);border-top:1px solid var(--hairline)}
   .cr-pack:first-child{border-top:0}
   .cr-pack.sel{box-shadow:inset 3px 0 0 var(--accent);background:var(--card-zebra)}
-  .cr-price{display:flex;align-items:baseline;gap:var(--sp-2);white-space:nowrap}
+  .cr-price{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--sp-2);white-space:nowrap}
   .cr-usd{font-family:var(--font-mono);font-size:var(--fs-2xl);color:var(--ink);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .cr-label{font-family:var(--font-mono);font-size:var(--fs-2xs);letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
   .cr-cov{margin:0;font-size:var(--fs-md);line-height:1.5;color:var(--muted)}
-  .cr-buy .btn{white-space:nowrap}
+  .cr-buy .btn{white-space:nowrap;min-height:44px}
   .cr-pack .err{grid-column:1/-1;margin:0;min-height:0}
   .cr-pack .err:empty{display:none}
   .cr-check{font-size:var(--fs-base);line-height:1.5;color:var(--ink);margin:var(--sp-4h) 0 0}
   .cr-check a{overflow-wrap:anywhere}
-  @media (max-width:600px){.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
+  @media (max-width:600px){.trust{gap:var(--sp-1) var(--sp-4)}.cr-claude{padding:var(--sp-4) var(--sp-4)}.cr-claude .btn{width:100%;justify-content:center}.cr-claude>div{flex-basis:100%}.cr-pack{grid-template-columns:minmax(0,1fr) auto;padding:var(--sp-3h)}.cr-cov{grid-column:1/-1;grid-row:2}}
 `;
 
 export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { connector = creditsConnectorOn(), query = {} } = {}) {
@@ -79,7 +114,7 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     const on = rec?.pack === k.id;
     return `
       <li class="cr-pack${on ? " sel" : ""}" id="pack-${esc(k.id)}" data-pack="${esc(k.id)}">
-        <div class="cr-price"><span class="cr-usd">$${k.usd}</span><span class="cr-label">${esc(k.label)}</span></div>
+        <div class="cr-price"><span class="cr-usd">$${k.usd}</span><span class="cr-label">${esc(k.label)}</span>${k.id === FIRST_PACK ? '<span class="cr-first">Good first pack</span>' : ""}</div>
         <p class="cr-cov">${cov ? esc(cov.charAt(0).toUpperCase() + cov.slice(1)) : ""}</p>
         <div class="cr-buy"><button class="btn ${on ? "btn-primary" : "btn-secondary"} btn-sm" type="button" data-pack-buy="${esc(k.id)}" aria-describedby="err-${esc(k.id)}">Buy $${k.usd}</button></div>
         <div class="err" id="err-${esc(k.id)}" aria-live="polite"></div>
@@ -89,7 +124,8 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
   const jobs = coverageJobs(catalog);
   const picker = salesEnabled && jobs.length && packList.length ? `
   <section class="cr-pick" id="pick" aria-labelledby="pick-h">
-    <h2 id="pick-h">What will your agent do?</h2>
+    <h2 id="pick-h">Not sure which pack?</h2>
+    <p class="cr-pick-lead">Pick what you want done and how often.</p>
     <form method="get" action="/credits#pick" id="pick-form" data-jobs="${esc(JSON.stringify(jobs.map((j) => ({ id: j.id, priceUsd: j.priceUsd }))))}" data-packs="${esc(JSON.stringify(packList.map((k) => ({ id: k.id, label: k.label, usd: k.usd }))))}" data-paces="${esc(JSON.stringify(PACES.map((x) => ({ id: x.id, perDay: x.perDay }))))}" data-days="${LAST_AT_LEAST_DAYS}">
       <fieldset><legend>Jobs</legend>
         <div class="cr-opts">${jobs.map((j) => `<label class="cr-opt"><input type="checkbox" name="jobs" value="${esc(j.id)}"${pick.jobs.includes(j.id) ? " checked" : ""}> ${esc(j.label)}</label>`).join("")}</div>
@@ -116,21 +152,31 @@ export function creditsPage(baseUrl, salesEnabled = false, catalog = {}, { conne
     <h1 class="ml-h1-display">${salesEnabled ? `One ${creditsCryptoOn() ? "balance" : "card"}, <em>500+ tools.</em>` : "Prepaid credits, <em>for keys already issued.</em>"}</h1>
     ${salesEnabled ? `<p class="cr-answer" id="credits-answer">Pay-per-call tools for AI agents, paid by credit card with no crypto needed.</p>
     ` : ""}<p class="lede">${salesEnabled
-      ? `Buy credits once by ${creditsPayPhrase()} and get a key, ${creditsUsePhrase()}: no wallet, no signature per call. Each paid call is debited at list price only when it succeeds, and the unspent balance is refunded on request to the payment method that paid. Wallet-scoped routes (memory, usage) and routes that buy from an outside seller take a wallet.`
+      ? `Buy credits once by ${creditsPayPhrase()}, ${creditsUsePhrase()}: each call is paid from your balance at list price, only when it succeeds.`
       : "This page is for holders of a key already issued. Send the key as a Bearer token on a paid route: it is debited per request at list price, only when the call succeeds. Wallet-scoped routes (memory, usage) need a wallet and refuse a key."}</p>
-    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>
-    <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>${salesEnabled ? `
-    <p class="note" id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</p>` : ""}${salesEnabled && creditsPersonalUsOn() ? `
-    <p class="note" id="credits-personal">${personalUseNote()}</p>` : ""}${salesEnabled && creditsPromoCodesOn() ? `
-    <p class="note" id="credits-promo">${PROMO_CODE_NOTE}</p>` : ""}
-  </section>${picker}
+    <div class="trust"><span><span class="dot"></span> Debited only on a successful call</span><span><span class="dot"></span> No expiry date</span>${salesEnabled ? '<span><span class="dot"></span> No fees</span><span><span class="dot"></span> Unspent balance refunded on request</span><span><span class="dot"></span> Secured by Stripe</span>' : ""}</div>${salesEnabled ? "" : `
+    <p class="note" id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</p>`}
+  </section>${salesEnabled && connector ? connectorBox(baseUrl) : ""}
   <section>
-    ${salesEnabled ? cards : `<div class="products">${closed}</div>`}
+    ${salesEnabled ? `<noscript><p>Buying a pack needs JavaScript.</p></noscript>${cards}` : `<div class="products">${closed}</div>`}
+    ${salesEnabled && creditsPersonalUsOn() ? `<p class="note cr-who" id="credits-personal">${personalUseNote()}</p>` : ""}
     ${salesEnabled ? `<p class="cr-check" id="credits-balance-line">Check your balance any time at <a href="${ACCOUNT_PATH}">${esc(baseUrl)}${ACCOUNT_PATH}</a>.</p>` : ""}
-    ${salesEnabled && connector ? connectorNote(baseUrl) : ""}
-    <p class="note">${salesEnabled ? `You sign in with your email before you pay, and your bank may ask you to confirm the payment · your key is shown once after paying and emailed to you · a balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)} · refund the unspent balance to the payment method that paid with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> and the key, or from your balance page · ` : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
   </section>
-  <section>
+  ${salesEnabled ? `<section class="cr-know" aria-labelledby="know-h">
+    <h2 id="know-h">Good to know</h2>
+    <ul>
+      ${connector ? `<li>${esc(START_TEAM_NOTE)} ${esc(CLAUDE_NAME_NOTICE)}</li>
+      ` : ""}<li>You sign in with your email before you pay, and your bank may ask you to confirm the payment.</li>
+      <li>A balance holds at most $${(creditsBalanceMaxCents() / 100).toFixed(0)}. Ask for the unspent balance back from your <a href="${ACCOUNT_PATH}">balance page</a>: it goes to the payment method that paid.</li>
+      <li id="credits-inactive">${CREDITS_INACTIVE_SENTENCE}</li>
+      <li id="credits-promo-refund">${PROMO_REFUND_SENTENCE}</li>${creditsPromoCodesOn() ? `
+      <li id="credits-promo">${PROMO_CODE_NOTE}</li>` : ""}
+      <li>Credits are sold ${creditsUsePhrase()}. Memory and usage calls, and calls that buy from an outside seller, need a wallet instead.</li>
+    </ul>
+  </section>` : ""}${picker}
+  <section id="developers">
+    ${salesEnabled ? `<h2 class="cr-dev-h">For developers</h2>` : ""}
+    <p class="note">${salesEnabled ? 'Your key is shown once after paying and emailed to you. It pays from your own code, with no wallet and no signature per call · ' : ""}keep it secret · balance at <span style="font-family:var(--font-mono);white-space:nowrap;">GET /api/credits/balance</span>${salesEnabled ? ' · refund with <span style="font-family:var(--font-mono);white-space:nowrap;">POST /api/credits/refund</span> · <a href="/credits/spend">see a key\'s spend, limits and activity</a>' : ""} · agents with a wallet pay per call over x402 / MPP</p>
     <div class="hm-obsidian" style="border-radius:var(--radius);background:var(--obsidian-bg);border:1px solid var(--obsidian-border);color:var(--on-panel);padding:var(--sp-5) var(--sp-6);">
       <div style="font-family:var(--font-mono);font-size:var(--fs-xs);letter-spacing:.18em;text-transform:uppercase;color:var(--on-panel-dim);margin-bottom:var(--sp-3);">How it works</div>
       <div class="ml-code ml-code-wrap" data-name="the calls" style="margin:0"><pre><span style="color:var(--on-panel-faint);"># a paid tool, any language - just the header</span>
@@ -182,24 +228,31 @@ export function dollarRange(ps) {
 // The card's text takes the card's width, from its left edge (the shared card
 // centers a short notice at 460px).
 const THANKS_CSS = `
+  /* Room is kept only while the key loads, so nothing under it jumps. */
+  #app:has(.spin){min-height:100vh}
+  #app:has(.spin)~.note{visibility:hidden}
   .status.status-left{text-align:left}
   .status.status-left p,.status p{max-width:none}
   .status .ml-code{margin:var(--sp-4) 0}
+  .th-steps{margin:0 0 var(--sp-4);padding-left:var(--sp-5);line-height:1.7;color:var(--ink)}
+  .th-key{margin-top:var(--sp-6);padding-top:var(--sp-5);border-top:1px solid var(--hairline)}
   @media (min-width:600px){.status .report-actions>*{flex:0 1 auto}}
 `;
 export function creditsThanksPage(sessionId, baseUrl, { connector = creditsConnectorOn(), start = [] } = {}) {
   const body = `
 <div class="wrap ml-col" style="padding-top:var(--head-top);">
-  ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your key", "/credits/thanks"]])}
-  <header class="page-head"><h1>Your credits key</h1></header>
-  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}"` : ""}><div class="status"><h2><span class="spin"></span>Minting your key…</h2><p>One moment.</p></div></div>
+  ${breadcrumbNav([HOME_CRUMB, ["Credits", "/credits"], ["Your credits", "/credits/thanks"]])}
+  <header class="page-head"><h1>Your credits</h1></header>
+  <div id="app" data-session="${esc(sessionId)}"${connector ? ` data-connector="${esc(baseUrl)}${CREDITS_CONNECTOR_PATH}" data-install="${esc(connectorInstallLink(`${baseUrl}${CREDITS_CONNECTOR_PATH}`))}"` : ""}><div class="status"><h2><span class="spin"></span>Loading your credits…</h2><p>One moment.</p></div></div>
+  <noscript>${STYLE_OPEN}#app{display:none}#app~.note{visibility:visible!important}</style><p>This page needs JavaScript to show your key. We also email it to you.</p></noscript>
+  ${connector ? `<p class="note">${esc(CLAUDE_PLAN_NOTE)}</p>` : ""}
   <div id="start-here"></div>
   ${startTemplate(start, { connector, primary: false })}
 </div>
 ${ledgerFooterCompact()}
 ${start.length ? `<script src="/js/credits-start.js"></script>` : ""}<script src="/js/credits-thanks.js"></script>`;
   return ledgerShell({
-    title: "Your credits key - Agent402",
+    title: "Your credits - Agent402",
     description: "Your Agent402 prepaid credits key.",
     canonical: `${baseUrl}/credits`, baseUrl, activePath: "/credits", extraCss: REPORTS_CSS + THANKS_CSS + START_CSS, body, robots: "noindex, nofollow",
   });

@@ -140,7 +140,7 @@ function faqOf(html) {
     const credits = await get("/credits");
     const answer = flat((credits.match(/<p class="[^"]*cr-answer"[^>]*>([\s\S]*?)<\/p>/) || [])[1] || "");
     ok(/^Pay-per-call tools for AI agents, paid by credit card with no crypto needed\.$/.test(answer) && credits.indexOf("cr-answer") < credits.indexOf('class="lede"'), `credits on: /credits says plainly, above the lede, that card credits need no crypto ("${answer}")`);
-    ok(/routes that buy from an outside seller take a wallet/.test(flat(credits)), "credits on: /credits keeps the scope (outside-seller routes take a wallet)");
+    ok(/calls that buy from an outside seller, need a wallet/.test(flat(credits)), "credits on: /credits keeps the scope (outside-seller routes take a wallet)");
     ok(/Pay-per-call tools for AI agents by card/.test(titleOf(credits)), `credits on: the /credits title carries the buyer's words ("${titleOf(credits)}")`);
   } finally {
     await srv.stop();

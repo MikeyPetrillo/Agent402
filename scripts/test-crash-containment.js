@@ -65,7 +65,7 @@ export const goodEntry = (origin) => entry(origin, [tool(origin)]);
 // text or a number), so the throw is planted inside computeToolStatics by its
 // test hook, for this slug only, and travels the real sentinel paths.
 export function staticsPoisonTool(origin) {
-  return tool(origin, { slug: "ocr-statics" });
+  return tool(origin, { slug: "ocr-statics", route: "/api/ocr-statics" });
 }
 export const staticsPoisonEntry = (origin) => entry(origin, [tool(origin, { slug: "ocr-statics-fine" }), staticsPoisonTool(origin)]);
 export const poisonEntry = (origin) => entry(origin, [tool(origin, { slug: "ocr-fine" }), poisonTool(origin)]);

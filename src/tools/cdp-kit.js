@@ -39,6 +39,7 @@ import { ONCHAIN_SQL_SCHEMA, SCHEMA_UPDATED } from "./onchain-sql-schema.js";
 import { onchainSqlRefusal } from "./onchain-sql-reader.js";
 import { readWalletBalances } from "./wallet-balances-rpc.js";
 import { notChargedHere } from "../not-charged.js";
+import { paidBeforeRunHere } from "../settle-first.js";
 import { lightningAnyEnabled } from "../lightning-config.js";
 const SCHEMA_NOTE = "Table and column names with their types, as this service maintains them; on Base Sepolia the base tables are read under the base_sepolia. prefix.";
 
@@ -315,22 +316,34 @@ export const BUYER_QUERY_INFLIGHT_DEFAULT = 8;
 export const BUYER_QUERY_INFLIGHT_MAX = intIn(process.env.ONCHAIN_SQL_INFLIGHT_MAX, BUYER_QUERY_INFLIGHT_DEFAULT, 1, 16);
 let buyerQueriesInflight = 0;
 export function _buyerQueriesInflightForTest() { return buyerQueriesInflight; }
-const placeWaiters = []; // first come first served: { resolve, timer }
-/** Takes an in-flight place, waiting up to maxWaitMs for one; false when none came. */
-function takeBuyerPlace(maxWaitMs) {
-  if (buyerQueriesInflight < BUYER_QUERY_INFLIGHT_MAX && placeWaiters.length === 0) { buyerQueriesInflight++; return Promise.resolve(true); }
+// Queries already paid for wait longer, so they hold at most all places but two
+// (one place where the cap is under three).
+const PAID_PLACES_MAX = Math.max(1, BUYER_QUERY_INFLIGHT_MAX - 2);
+let paidInflight = 0;
+const placeWaiters = []; // first come first served: { resolve, timer, paid }
+const PAID_PLACE = "paid";
+function seat(paid) { buyerQueriesInflight++; if (paid) paidInflight++; return paid ? PAID_PLACE : true; }
+const mayTake = (paid) => buyerQueriesInflight < BUYER_QUERY_INFLIGHT_MAX && !(paid && paidInflight >= PAID_PLACES_MAX);
+/** Takes an in-flight place, waiting up to maxWaitMs for one; false when none
+ *  came, else the place, to be given to releaseBuyerPlace. */
+export function takeBuyerPlace(maxWaitMs, paid = paidBeforeRunHere()) {
+  if (mayTake(paid) && !placeWaiters.some((w) => mayTake(w.paid))) return Promise.resolve(seat(paid));
   if (!(maxWaitMs > 0)) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const w = { resolve, timer: null };
+    const w = { resolve, timer: null, paid };
     w.timer = setTimeout(() => { const i = placeWaiters.indexOf(w); if (i >= 0) placeWaiters.splice(i, 1); resolve(false); }, maxWaitMs);
     placeWaiters.push(w);
   });
 }
-/** Gives a place back: to the first waiting query, else to the count. */
-function releaseBuyerPlace() {
-  const w = placeWaiters.shift();
-  if (w) { clearTimeout(w.timer); w.resolve(true); return; }
+/** Gives a place back, and hands it to the first waiting query that may have it. */
+export function releaseBuyerPlace(place) {
   buyerQueriesInflight--;
+  if (place === PAID_PLACE) paidInflight--;
+  const i = placeWaiters.findIndex((w) => mayTake(w.paid));
+  if (i < 0) return;
+  const [w] = placeWaiters.splice(i, 1);
+  clearTimeout(w.timer);
+  w.resolve(seat(w.paid));
 }
 
 // The send pacer: every query this server sends to the query service (a
@@ -422,8 +435,38 @@ export async function takeSqlSendSlot(maxWaitMs = sqlSlotWaitMs(sqlSendGap), now
   if (at > now) await pacerClock.sleep(at - now);
   return true;
 }
-function slotWaitMs() {
+// What a request waited for this server's own pace (a place, a slot), summed on
+// its scope: a batch that asks how slow an input is leaves it out.
+async function ourWait(waiting) {
+  const t0 = Date.now();
+  try { return await waiting; }
+  finally { const scope = currentRequestScope(); if (scope) scope.queryWaitMs = (scope.queryWaitMs || 0) + (Date.now() - t0); }
+}
+// A query already paid for may take a slot further off than the usual reach,
+// so few of them hold one at a time: the others wait here, and a caller who
+// has not paid yet still finds a slot within reach.
+export const PAID_SLOTS_AHEAD = 3;
+let paidAhead = 0;
+const paidWaiting = [];
+export async function takeQuerySlot(maxWaitMs = slotWaitMs(), paid = paidBeforeRunHere()) {
+  if (!paid) return takeSqlSendSlot(maxWaitMs);
+  const t0 = performance.now();
+  if (paidAhead < PAID_SLOTS_AHEAD) paidAhead++;
+  else if (!(maxWaitMs > 0) || !(await new Promise((resolve) => {
+    const w = { resolve, timer: setTimeout(() => { paidWaiting.splice(paidWaiting.indexOf(w), 1); resolve(false); }, maxWaitMs) };
+    paidWaiting.push(w);
+  }))) return false;
+  try { return await takeSqlSendSlot(maxWaitMs - (performance.now() - t0)); }
+  finally {
+    const next = paidWaiting.shift();
+    if (next) { clearTimeout(next.timer); next.resolve(true); } else paidAhead--;
+  }
+}
+export function slotWaitMs() {
   const budget = currentBudget();
+  // A run already paid for waits its turn as long as its budget holds: refused
+  // for our pace, it would be a charged failure.
+  if (budget && paidBeforeRunHere()) return budget.remaining() - OPTIONAL_READ_FLOOR_MS;
   const reach = sqlSlotWaitMs(sqlSendGap);
   return budget ? Math.min(reach, budget.remaining() - OPTIONAL_READ_FLOOR_MS) : reach;
 }
@@ -792,11 +835,15 @@ async function cdpFetch(method, path, body, { idempotent = method === "GET", buy
     if (path === SQL_QUERY_PATH && buyerQuery && queries && queries.sent === 0 && queries.callerGone?.()) {
       throw clientGoneError(`The connection closed before the query took its send slot, so it was not sent.${notChargedHere()}`);
     }
-    if (path === SQL_QUERY_PATH && !(await takeSqlSendSlot(own ? sqlSendGap : slotWaitMs()))) {
+    // The gap this run's queries are sent at, for a batch that asks how long its rest takes.
+    if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.queryPaceMs = sqlSendGap; }
+    if (path === SQL_QUERY_PATH && !(await (own ? takeSqlSendSlot(sqlSendGap) : ourWait(takeQuerySlot())))) {
       if (own && queries.sent === 0) throw Object.assign(bad("Queries are waiting for the query service, so this server's own read is tried again later.", 429), { retryAfter: 5 });
       if (buyerQuery && queries && queries.sent === 0) throw sqlBusyRefusal("The query service is taking this server's queries as fast as its rate limit allows; retry in a few seconds.");
       throw lastErr ?? bad(`Coinbase Developer Platform is busy right now - retry shortly.${notChargedHere()}`, 503);
     }
+    // Counted for the same batch: an input can take more than one.
+    if (path === SQL_QUERY_PATH && !own) { const scope = currentRequestScope(); if (scope) scope.querySends = (scope.querySends || 0) + 1; }
     // A buyer who left while its first query waited for its slot: nothing
     // could be delivered, so the query is not sent and the call ends 499,
     // which cancels settlement (as for a buyer gone before the call started).
@@ -1472,7 +1519,8 @@ function sqlRun(route) {
     const { sql, body } = sqlCallInput(input);
     let capped = cappedSql(sql);
     body.sql = capped.sql;
-    if (!call.own && !(await takeBuyerPlace(slotWaitMs()))) {
+    const place = call.own ? null : await takeBuyerPlace(slotWaitMs());
+    if (!call.own && !place) {
       throw sqlBusyRefusal(`The query service is answering ${BUYER_QUERY_INFLIGHT_MAX} queries from this server already; retry in a few seconds.`);
     }
     // One query budget for the call: the buyer's query, its retry, and
@@ -1566,7 +1614,7 @@ function sqlRun(route) {
         }
       }
     } finally {
-      if (!call.own) releaseBuyerPlace();
+      if (!call.own) releaseBuyerPlace(place);
       if (queries.sent > maxQueriesPerCall) maxQueriesPerCall = queries.sent;
     }
     const rows = res?.result ?? res?.rows ?? res?.data ?? res;
@@ -1608,7 +1656,8 @@ function sqlLeanRun(names = LEAN_V1) {
     body.sql = capped.capped ? capped.limitTo(SQL_LEAN_MAX_ROWS + 1) : capped.sql;
     const queries = call.queries;
     queries.max = 1;
-    if (!call.own && !(await takeBuyerPlace(slotWaitMs()))) {
+    const place = call.own ? null : await ourWait(takeBuyerPlace(slotWaitMs()));
+    if (!call.own && !place) {
       throw sqlBusyRefusal(`The query service is answering ${BUYER_QUERY_INFLIGHT_MAX} queries from this server already; retry in a few seconds.`);
     }
     let res;
@@ -1621,7 +1670,7 @@ function sqlLeanRun(names = LEAN_V1) {
       if (e?.queryBudgetSpent) throw leanRefusal("This query needs more than one send.", queries, names);
       throw e;
     } finally {
-      if (!call.own) releaseBuyerPlace();
+      if (!call.own) releaseBuyerPlace(place);
       if (queries.sent > maxQueriesPerCall) maxQueriesPerCall = queries.sent;
     }
     const rows = res?.result ?? res?.rows ?? res?.data ?? res;
@@ -1802,14 +1851,15 @@ async function sqlColumnTypes(sql, rows, call, { send }) {
   const budget = currentBudget();
   const ms = Math.floor(Math.min(SQL_TYPE_READ_MS, budget ? budget.remaining() - OPTIONAL_READ_FLOOR_MS : SQL_TYPE_READ_MS));
   if (!(ms >= 1000)) { call.typeRead = "late"; return null; }
-  if (!(await takeBuyerPlace(Math.min(ms, slotWaitMs())))) { call.typeRead = "late"; return null; }
+  const place = await ourWait(takeBuyerPlace(Math.min(ms, slotWaitMs())));
+  if (!place) { call.typeRead = "late"; return null; }
   let res;
   try {
     call.typeRead = "sent";
     res = await withBudget(() => cdpFetch("POST", SQL_QUERY_PATH, { sql: q, cache: { maxAgeMs: 900_000 } }, { idempotent: true, buyerQuery: true, attempts: 1, rewritten: true, queries }), ms);
   } catch { call.typeRead = "failed"; return null; }
   finally {
-    releaseBuyerPlace();
+    releaseBuyerPlace(place);
     if (queries.sent > maxQueriesPerCall) maxQueriesPerCall = queries.sent;
   }
   const row = (res?.result ?? res?.rows ?? res?.data ?? [])[0];

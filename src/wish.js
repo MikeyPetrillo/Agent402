@@ -122,7 +122,8 @@ export const WISH_STALE_DAYS = Number(process.env.WISH_STALE_DAYS) > 0 ? Number(
 // with its rolled-up history, so rotation changes no published number and
 // exposes nothing the board did not already show. Caller fingerprints are
 // day-scoped, so a rolled-up caller count and a live caller set never
-// overlap and their sum is exact.
+// overlap and their sum is exact. One exception: a cluster that is not demand
+// (notDemandReason) is rolled up without its callers.
 export const WISH_RETENTION_DEFAULT_DAYS = 180;
 export function wishRetentionDays(env = process.env) {
   const n = Number(String(env.WISH_RETENTION_DAYS ?? "").trim());
@@ -196,8 +197,42 @@ function mergedClusters() {
   return out;
 }
 
+// Text typed to try the form, word for word (spaces, underscores and hyphens
+// read alike). Whole text only: "sms test numbers" is a request.
+const PLACEHOLDER_TEXT = new Set([
+  "test", "tests", "testing", "test test", "test need", "test wish", "test request", "a benign test request",
+  "sample", "sample need", "sample text", "example", "example need", "placeholder", "your need here",
+  "foo", "foo bar", "foobar", "lorem ipsum", "asdf",
+]);
+/** What a cluster's text alone says: "placeholder" (filler typed to try the
+ *  form), "one_word" (no space in it: a product or seller name, an address, a
+ *  code fragment, or a topic), or null. A script written without spaces
+ *  between words is never read as one word. */
+export function needShape(key) {
+  const k = String(key || "");
+  if (PLACEHOLDER_TEXT.has(k.replace(/[\s_-]+/g, " ").trim())) return "placeholder";
+  return k && !/\s/.test(k) && !/(?!\p{Script=Latin})\p{L}/u.test(k) ? "one_word" : null;
+}
+/**
+ * Why a cluster is not read as a request for a tool, or null when it may be:
+ *   placeholder       filler text
+ *   one_word_search   one word that callers only ever searched for. Most are
+ *                     names somebody looked up, and nothing in the word says
+ *                     which are not, so it waits for one explicit request
+ *                     (POST /api/wish or the connector's demand.request).
+ * The cluster is recorded, counted and listed with this reason; it only never
+ * qualifies. The text decides, never a catalog match or its score.
+ */
+export function notDemandReason(key, c) {
+  const shape = needShape(key);
+  if (shape === "placeholder") return "placeholder";
+  return shape === "one_word" && !((c?.sources?.api || 0) + (c?.sources?.mcp || 0)) ? "one_word_search" : null;
+}
+const qualifies = (key, c) => clusterQualifies(c) && !notDemandReason(key, c);
+
 // Does a cluster's shape clear the anti-spam bar described above? Exported so
-// the wish-issues workflow's gate and the unit tests share one definition.
+// the unit tests read the same definition; the board and the wish-issues
+// workflow's gate also leave out what notDemandReason names.
 export function clusterQualifies(c) {
   if (!c || c.count < WISH_THRESHOLD) return false;
   const distinctSources = ["api", "mcp", "find-miss"].filter((s) => (c.sources?.[s] || 0) > 0).length;
@@ -729,7 +764,7 @@ export function getWishesAggregate({ limit = 200, detailed = false, staleDays, o
   if (!detailed) {
     // Public beacon: aggregates only. Expose how many clusters are hot enough
     // to matter, never WHICH — no text, no per-cluster counts, no timestamps.
-    return { ...base, qualifiedClusters: merged.filter(([, c]) => clusterQualifies(c)).length };
+    return { ...base, qualifiedClusters: merged.filter(([key, c]) => qualifies(key, c)).length };
   }
   const staleBefore = Date.now() - windowDays * 86_400_000;
   // Rolled-up clusters carry no text and are always older than the stale
@@ -756,7 +791,9 @@ export function getWishesAggregate({ limit = 200, detailed = false, staleDays, o
       issueOpened: !!c.issueOpened,
       // The gate the wish-issues workflow selects on. count >= threshold is
       // necessary but not sufficient — see clusterQualifies / QUALIFY_MIN_SPAN_MS.
-      qualified: clusterQualifies(c),
+      qualified: qualifies(key, c),
+      // Why the text is not read as a request for a tool (null when it may be).
+      notDemand: notDemandReason(key, c),
     }));
   // ATTRIBUTABLE VS NOT, because reading this board by count is misleading and
   // nothing said so. Measured on the live board 2026-09-21: 227 of 400 rows
@@ -801,6 +838,7 @@ const minPositive = (...xs) => { const v = xs.map(Number).filter((x) => x > 0); 
 function foldIntoRollup(base, recs) {
   const out = { ...base };
   const callersBy = new Map(); // hash -> Set of day-scoped callers among the folded lines
+  const keys = new Map(); // hash -> the folded lines' text, for this pass only
   // Earlier rollups first (summed), so a line folded below adds to them.
   for (const rec of recs) {
     if (rec?.type !== "rollup") continue;
@@ -833,6 +871,7 @@ function foldIntoRollup(base, recs) {
     const e = out[h] = { ...(out[h] || { count: 0, firstSeen: 0, lastSeen: 0, sources: { api: 0, mcp: 0, "find-miss": 0 }, callerCount: 0, issueOpened: false }) };
     e.sources = { ...e.sources, [src]: (e.sources?.[src] || 0) + 1 };
     e.count = (e.count || 0) + 1;
+    keys.set(h, key);
     if (ts && (!e.firstSeen || ts < e.firstSeen)) e.firstSeen = ts;
     if (ts > (e.lastSeen || 0)) e.lastSeen = ts;
     if (typeof rec.caller === "string" && rec.caller) {
@@ -840,7 +879,10 @@ function foldIntoRollup(base, recs) {
       set.add(rec.caller);
     }
   }
-  for (const [h, set] of callersBy) out[h].callerCount = (Number(out[h].callerCount) || 0) + set.size;
+  // Without its text a rolled-up cluster cannot be told from a request, so one
+  // that is not demand keeps no caller count: it stays unqualified, and nothing
+  // about the text is stored.
+  for (const [h, set] of callersBy) if (!notDemandReason(keys.get(h), out[h])) out[h].callerCount = (Number(out[h].callerCount) || 0) + set.size;
   return out;
 }
 /** A line to delete: a request older than the cutoff (or with no readable time), or an earlier rollup. */

@@ -305,6 +305,12 @@ if (ONLY.includes("1")) {
     await ok(!m0.on && m0.why === "under-budget" && !m1.on && m2.on && m2.why === "budget" && !m3.on && m4.on && !m5.on && !m6.on,
       `the meter: off at $0, off at $4.99 unsettled, on with $0.02 more at risk, off when that run ends, on at $5.00 unsettled, off once the window rolls past the older cost (${[m0, m1, m2, m3, m4, m5, m6].map((m) => (m.on ? "on" : "off")).join(" ")})`);
     meter._resetSettleFirstMeterForTest();
+    // A batch served first is at risk in the batch book, never in the other.
+    const held = meter.admitServedFirst(meter.settleFirstBudgetUsd(), { now: t0, lane: meter.BATCH_LANE });
+    const batchOn = meter.settleFirstBudgetMode({ now: t0, lane: meter.BATCH_LANE }).on, runOn = meter.settleFirstBudgetMode({ now: t0 }).on;
+    held.release();
+    await ok(!held.on && batchOn && !runOn && !meter.settleFirstBudgetMode({ now: t0, lane: meter.BATCH_LANE }).on, "a batch served first is held at risk in the batch book alone, until it ends");
+    meter._resetSettleFirstMeterForTest();
     meter.noteUnsettledRunCost(5, t0);
     meter.noteUnsettledRunCost(-3, t0); meter.noteUnsettledRunCost(Number.NaN, t0); meter.noteUnsettledRunCost("9", t0);
     const st = meter.settleFirstMeterStatus({ now: t0 + 61_000 });
@@ -553,6 +559,19 @@ if (ONLY.includes("1")) {
     `the status counts runs armed by reason, payments settled first, payments that did not settle, charges owed and runs that never reached their settle point (${JSON.stringify(st)})`);
   const pub = await b.gatewaySettleFailuresStatus(), full = await b.gatewaySettleFailuresStatus({ full: true });
   await ok(Object.keys(pub).join() === "status" && full.settleFirst?.settled === 1 && !JSON.stringify(full.settleFirst).includes(NEW.slice(2, 12)), "the public word is the status alone; the operator view adds the counts, never a wallet");
+  {
+    // Unpaid batches alone, spread over the day, raise the word; work in flight does not.
+    meter._resetSettleFirstMeterForTest();
+    const now = Date.now(), lane = meter.BATCH_LANE, budget = meter.settleFirstBudgetUsd();
+    const held = meter.reserveAtRisk(budget, now, lane);
+    meter.noteUnsettledRunCost(budget * 0.6, now - 10 * 3_600_000, lane);
+    const under = (await b.unpaidBatchesStatus({ now })).status;
+    held();
+    meter.noteUnsettledRunCost(budget * 0.4, now, lane);
+    const at = await b.unpaidBatchesStatus({ now }), other = (await b.gatewaySettleFailuresStatus({ now })).status, later = (await b.unpaidBatchesStatus({ now: now + 25 * 3_600_000 })).status;
+    await ok(under === "ok" && at.status === "burst" && Object.keys(at).join() === "status" && other === "ok" && later === "ok", `unpaid batches that reach their own budget raise a word of their own, never settleFailures, until the day has passed (${under}, ${at.status}, ${other}, ${later})`);
+    meter._resetSettleFirstMeterForTest();
+  }
   await b._gatewaySettleBreakerReset();
   b.setGatewaySettleBreakerPaidSaleReaderForTest(null);
 

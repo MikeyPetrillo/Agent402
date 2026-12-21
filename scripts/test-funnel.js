@@ -100,6 +100,7 @@ const sl = await import("../src/sales-ledger.js");
   };
   for (const [r, c] of Object.entries(want)) ok(fn.refusalClassOf(r) === c, `${r} -> ${c}`);
   ok(fn.refusalClassOf(null) === "noReason" && fn.refusalClassOf("") === "noReason", "no reason recorded -> noReason");
+  ok(fn.refusalClassOf("permit2_not_yet_valid") === "verifyRefused" && fn.refusalClassOf("transfer-reverted") === "verifyRefused", "a facilitator's own verify code, and a reverted transfer -> verifyRefused");
   ok(fn.refusalClassOf("something-new") === "unclassified", "a word outside the vocabulary -> unclassified");
   ok(fn.refusalReasonKey("insufficient-funds") === "insufficient-funds" && fn.refusalReasonKey("x<script>") === "other" && fn.refusalReasonKey(null) === "none", "the per-reason key is a vocabulary word, other or none");
   ok(fn.refusalReasonKey(`${"a".repeat(38)}._x`) === "a".repeat(38) && fn.refusalReasonKey("abc--") === "abc", "a key cut at 40 characters loses its trailing hyphens");

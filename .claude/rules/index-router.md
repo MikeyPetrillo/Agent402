@@ -27,6 +27,7 @@ paths:
   - "src/user-agents.js"
   - "src/operator-key.js"
   - "src/seller-eye.js"
+  - "src/operation-rows.js"
 ---
 
 # Seller index, router and route-execute
@@ -769,6 +770,18 @@ Loaded when an index, discovery, router or buyer file is read.
   seller and rule on `/__operator/seller-eye.json`; the word `sellerEye` reads attention when one
   seller's mismatches were found on two checks of it in a row, paged by the status Worker; a rule named
   in `SELLER_EYE_RULES_OFF` is counted and left out of the word (`scripts/test-seller-eye.js`).
+  The check holds a seller's documents to the listing's own rules (service paths, free endpoints and
+  testnet-only rows are not missing), reads several registry offers on one endpoint as several, and
+  compares a query with its own entry. Do not mute a rule to get quiet: fix the index or the rule.
+- **One operation, one row** (`src/operation-rows.js`): `foldOperationRows` runs in `cleanSellerEntry`,
+  where every entry is stored, so crawls, warm starts and pulls all hold one row per verb, route and
+  query, with every template spelling (`{id}`, `:id`, `%7Bid%7D`) read alike; a
+  route the seller's documents give two prices stays two rows. The row keeps the seller's
+  spelling and words, up to 64 networks and payees, the docs link and the settled history; its price is a
+  live 402's, then the seller's, then the registry's (`priceConflict` keeps both). Several registry
+  offers on one endpoint (`POST /mcp`) stay several rows, a free verb never takes a guessed verb's
+  price, and a list cut at the tool cap is left as it is. `mergeManifestIntoTools` gives the manifest's
+  own price, chains and payees to the row of its verb by the same order (`scripts/test-one-operation-one-row.js`).
 
 ## Algorand seller catalog
 - `ALGORAND_SELLERS_WARM` (default on; `off` skips the boot warm-up), `ALGORAND_SELLERS_MAX_PAGES` (default 80, at most 500 pages a listing), `ALGORAND_SELLERS_BG_BUILD_MAX_MS` (default 10 minutes for a background build), `ALGORAND_SELLERS_BG_READ_TIMEOUT_MS` (default 60 s a read), `ALGORAND_SELLERS_TTL_MS` (default 30 minutes). The timer rebuilds only when the router read the catalog since the last build started; each build logs the pages it read.

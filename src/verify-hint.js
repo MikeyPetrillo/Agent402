@@ -213,6 +213,51 @@ export const assetDecimalsFor = railDecimals;
 export { isNonDollarAsset } from "./non-dollar-assets.js";
 
 const FUNDING_CLASSES = new Set(["insufficient-funds", "no-token-account"]);
+
+// A facilitator's verdict in a code that means one thing: the words the buyer
+// reads for it. Matched on the code the reason is or opens with ("code: words"),
+// never on prose. `reason` is ours where a published class
+// (src/payment-reject.js) says the same; without one the code is the reason.
+const SIGN_AGAIN = "Nothing was charged. Sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.";
+// Both are also what a payment that was already taken gets when it is sent
+// again, so neither says that nothing was charged.
+const CHECK_FIRST = "If this payment was sent before, that attempt may have been charged: check the wallet's transfers first.";
+const SENT_BEFORE = `${CHECK_FIRST} Then sign a NEW payment against a fresh 402 from this route; re-sending this one will keep failing.`;
+const WINDOW_PASSED = { reason: "authorization-expired", retry: "fresh-authorization", hint: `The payment's validity window has passed (an EIP-3009 validBefore, or a Permit2 deadline), or too little of it was left to settle in. ${SENT_BEFORE}` };
+const WINDOW_NOT_OPEN = { retry: "fresh-authorization", hint: `The payment is not valid yet: its validAfter is in the future. Check the signing machine's clock. ${SIGN_AGAIN}` };
+const NONCE_USED = { retry: "fresh-authorization", hint: `The payment's nonce was already used or cancelled on chain. ${SENT_BEFORE}` };
+const PERMIT2_SIGNATURE = { retry: "fresh-authorization", hint: `The Permit2 signature does not verify for the wallet the payment names. Sign the Permit2 typed data with that wallet, on the chain id of the accepts entry, with every signed field equal to the one sent. ${SIGN_AGAIN}` };
+const PERMIT2_PAYEE = { reason: "wrong-recipient", retry: "rebuild-payment", hint: `The Permit2 witness pays an address other than the payTo of the accepts entry. ${SIGN_AGAIN}` };
+const PERMIT2_SPENDER = { retry: "rebuild-payment", hint: `The Permit2 spender is not the x402 contract for this payment's scheme: upto and exact each have their own. ${SIGN_AGAIN}` };
+const VERDICT_CODES = new Map(Object.entries({
+  invalid_exact_evm_payload_authorization_valid_before: WINDOW_PASSED,
+  permit2_deadline_expired: WINDOW_PASSED,
+  invalid_exact_evm_payload_authorization_valid_after: WINDOW_NOT_OPEN,
+  permit2_not_yet_valid: WINDOW_NOT_OPEN,
+  permit2_payment_too_early: WINDOW_NOT_OPEN,
+  invalid_exact_evm_nonce_already_used: NONCE_USED,
+  permit2_invalid_nonce: NONCE_USED,
+  duplicate_settlement: { retry: "fresh-authorization", hint: `This payment was already submitted for settlement. ${SENT_BEFORE}` },
+  invalid_permit2_signature: PERMIT2_SIGNATURE,
+  permit2_invalid_signature: PERMIT2_SIGNATURE,
+  invalid_permit2_recipient_mismatch: PERMIT2_PAYEE,
+  permit2_allowance_required: { retry: "fresh-authorization", hint: `The wallet has not approved the Permit2 contract for the asset, or approved less than this amount. ${CHECK_FIRST} Approve the Permit2 contract for at least this amount, then sign a NEW payment against a fresh 402 from this route.` },
+  invalid_permit2_spender: PERMIT2_SPENDER,
+  permit2_invalid_spender: PERMIT2_SPENDER,
+  permit2_amount_mismatch: { retry: "match-quoted-amount", hint: `The Permit2 permitted amount is not the amount of the accepts entry. Permit exactly that amount; on an upto entry it is the most the call can cost. ${SIGN_AGAIN}` },
+  permit2_token_mismatch: { retry: "rebuild-payment", hint: `The Permit2 permitted token is not the asset of the accepts entry. ${SIGN_AGAIN}` },
+  upto_facilitator_mismatch: { retry: "rebuild-payment", hint: `The facilitator does not sign with the address the upto witness names. Copy extra.facilitatorAddress from a fresh 402's accepts entry. ${SIGN_AGAIN}` },
+}));
+const LEADING_CODE = /^[a-z][a-z0-9]{0,31}(?:_[a-z0-9]{1,32}){1,10}(?=$|:)/;
+// The facilitator label this server puts before a thrown verify error ("[primary (base)] ").
+const FACILITATOR_LABEL = /^\[[^\]]{1,80}\] /;
+/** The facilitator's refusal code, when its reason is one or opens with one
+ *  ("invalid_payload: ..."), after our own label; null for prose. At most 80
+ *  characters. Pure. */
+export function refusalCodeOf(reason) {
+  const code = typeof reason === "string" ? LEADING_CODE.exec(reason.trim().slice(0, 400).replace(FACILITATOR_LABEL, ""))?.[0] : null;
+  return code && code.length <= 80 ? code : null;
+}
 /**
  * What the refused call needs, from OUR requirements (never the facilitator's
  * text): { network, asset, amount (base units), usd }. Null unless every
@@ -255,12 +300,19 @@ export function svmStaleBlockhashHint() {
   return {
     reason: "blockhash-expired",
     retry: "fresh-authorization",
-    hint: "The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for 150 blocks after its blockhash, about 30 seconds at the current block time). Nothing was charged. Ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.",
+    hint: `The transaction's recent blockhash was no longer valid on Solana when the payment was checked or settled (a Solana transaction lands only for 150 blocks after its blockhash, about 30 seconds at the current block time). ${CHECK_FIRST} Then ask the route for a fresh 402, build the transaction on a fresh blockhash, sign it and send the request again; re-sending this one will keep failing.`,
   };
 }
 
-/** The readable hint. Pure; exported for tests. */
-export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway = false, detail = "", svmPayer = null, payTo = null, amount = null }) {
+/** The readable hint. Pure; exported for tests. A hint with no class of ours
+ *  carries the facilitator's own code as its reason, when it gave one: it was
+ *  refused for something the facilitator named, so it is not "unclassified". */
+export function hintFor(args) {
+  const h = wordedHint(args);
+  const code = h.reason ? null : refusalCodeOf(args?.reason);
+  return code ? { ...h, reason: code } : h;
+}
+function wordedHint({ reason, balanceUsd, priceUsd, network, payer, gateway = false, permit2 = false, detail = "", svmPayer = null, payTo = null, amount = null }) {
   const r = typeof reason === "string" ? reason : "";
   const net = typeof network === "string" ? network : "";
   // Stellar and Algorand facilitators answer a failed simulation with one
@@ -289,6 +341,8 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
   // signature. Read before every other word.
   if (/^settlement_pending$/.test(r)) return { reason: "settlement-pending", retry: RETRY_SAME_PAYMENT, retryAfterSeconds: PENDING_RETRY_AFTER_SECONDS, hint: SETTLEMENT_PENDING_DETAIL };
   if (/^settlement_failed$/.test(r)) return { reason: "settlement-failed", retry: "fresh-authorization", hint: SETTLEMENT_FAILED_DETAIL };
+  const verdict = gateway ? null : VERDICT_CODES.get(refusalCodeOf(r));
+  if (verdict) return { ...verdict };
   const price = Number.isFinite(priceUsd) ? `$${priceUsd.toFixed(priceUsd < 0.01 ? 4 : 3)}` : "the listed price";
   // The wallet the hint is about: the payer the credential names, shortened,
   // or "the paying wallet" (capitalized where it opens a sentence).
@@ -322,7 +376,10 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
     };
   }
   const cameUpShort = /underflow on subtracting|overspend|insufficient[ _](funds|balance)|not enough (funds|balance)|balance is not sufficient|Error\(Contract, ?#10\)/i.test(words);
-  const reverted = cameUpShort || /execution reverted|contract call failed|insufficient|balance/i.test(r);
+  const reverted = cameUpShort || /execution reverted|permit2_simulation_failed|contract call failed|insufficient|balance/i.test(r);
+  // Named only when the text says the chain refused the transfer; which of the
+  // causes below it was stays in the words.
+  const transferReverted = /execution reverted|permit2_simulation_failed/i.test(r) ? { reason: "transfer-reverted" } : {};
   // The facilitator simulated the transfer and the wallet came up short, said
   // in the facilitator's own words: an AVM simulation reports "underflow on
   // subtracting <price> from sender amount <held>". On Base the balance read
@@ -333,7 +390,7 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
     return {
       reason: "insufficient-funds",
       retry: "fund-wallet",
-      hint: `${Short} holds less of the asset than this call costs (${price})${onChain}. Fund the wallet, or pay on another network listed in accepts, then sign a NEW authorization; re-sending this one will keep failing.`,
+      hint: `${Short} holds less of the asset than this call costs (${price})${onChain}. ${CHECK_FIRST} Fund the wallet, or pay on another network listed in accepts, then sign a NEW authorization; re-sending this one will keep failing.`,
     };
   }
   if (reverted && balanceUsd != null && (balanceUsd <= 0 || (Number.isFinite(priceUsd) && balanceUsd < priceUsd))) {
@@ -351,9 +408,18 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
       reason: "insufficient-funds",
       retry: funded ? "lower-price-route" : "fund-wallet",
       wantsAffordable: funded,
-      hint: `${Short} holds $${balanceUsd.toFixed(4)} USDC on Base and this call costs ${price}. ${funded
+      hint: `${Short} holds $${balanceUsd.toFixed(4)} USDC on Base and this call costs ${price}. ${CHECK_FIRST} ${funded
         ? "Either fund the wallet and sign a NEW authorization, or call something this balance already covers - GET /api/pricing lists every route and its price, and /api/find?q=<task> ranks them."
         : "Fund the wallet (or pay on another network listed in accepts), then sign a NEW authorization; re-sending this one will keep failing."}`,
+    };
+  }
+  // A Permit2 payment also moves nothing while the wallet has not approved the
+  // Permit2 contract for the asset, which neither sentence below would name.
+  if (reverted && permit2) {
+    return {
+      ...transferReverted,
+      retry: "fresh-authorization",
+      hint: `The transfer of ${price} was refused in simulation${onChain}. For a Permit2 payment that is one of: the wallet has not approved the Permit2 contract for the asset, or approved less than this amount; it holds less of the asset than this; or the signed nonce was already used or its deadline has passed. If this payment was sent before, that attempt may have been charged. Check the approval, the balance and the wallet's transfers, then sign a NEW payment; re-sending this one will keep failing.`,
     };
   }
   if (reverted && balanceUsd == null) {
@@ -361,22 +427,24 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
     // refusal is worded as the two things it can be, never as a wallet that
     // "covers" a price nobody checked.
     return {
+      ...transferReverted,
       retry: "fresh-authorization",
-      hint: `The transfer of ${price} was refused in simulation${onChain}: either ${short} holds less of the asset than this call costs there, or the authorization's nonce was already spent or its validity window has passed. Nothing was charged. Check the wallet's balance of the asset in accepts on that network, then sign a NEW authorization; re-sending this one will keep failing.`,
+      hint: `The transfer of ${price} was refused in simulation${onChain}: either ${short} holds less of the asset than this call costs there, or the authorization's nonce was already spent or its validity window has passed. If this payment was sent before, that attempt may have been charged. Check the wallet's transfers and its balance of the asset in accepts on that network, then sign a NEW authorization; re-sending this one will keep failing.`,
     };
   }
   if (reverted) {
     return {
+      ...transferReverted,
       retry: "fresh-authorization",
-      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain: its nonce was already spent or its validity window has passed. Never re-send a signed authorization; sign a fresh one for this request.`,
+      hint: `${Short} covers ${price}${onChain}, so the authorization itself was refused on-chain. The usual causes: its nonce was already spent or its validity window has passed. ${CHECK_FIRST} Never re-send a signed authorization; sign a fresh one for this request.`,
     };
   }
-  if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: "The authorization's validity window has passed. Sign a fresh one." };
-  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: "That authorization nonce was already used. Sign a fresh one; a settled call is never re-charged." };
+  if (/expired|validBefore|valid_before/i.test(r)) return { retry: "fresh-authorization", hint: `The authorization's validity window has passed. ${CHECK_FIRST} Then sign a fresh one.` };
+  if (/nonce|already used|replay/i.test(r)) return { retry: "fresh-authorization", hint: `That authorization nonce was already used. ${CHECK_FIRST} Then sign a fresh one: a new signature is a new charge.` };
   // A word naming the network itself as wrong, never "network" alone: an
   // error body can say "network" about anything.
   if (/unsupported|scheme|invalid[ _-]?network|network[ _-]?mismatch|wrong[ _-]?network/i.test(r)) return { retry: "other-network", hint: `Pay on a network listed in accepts${net ? ` (the header named ${net.slice(0, 80)})` : ""}.` };
-  return { retry: "fresh-authorization", hint: "The payment was refused before settlement. Sign a fresh authorization exactly matching one entry in accepts; nothing was charged." };
+  return { retry: "fresh-authorization", hint: `The payment was refused before settlement. ${CHECK_FIRST} Then sign a fresh authorization exactly matching one entry in accepts.` };
 }
 
 /** Called from the x402 verify hooks (thrown failure AND graceful
@@ -384,9 +452,11 @@ export function hintFor({ reason, balanceUsd, priceUsd, network, payer, gateway 
  *  the failed CREDENTIAL's key; `paymentPayload` is the decoded payload the
  *  paywall verified (`payer` alone is accepted for tests). */
 export async function noteVerifyFailure({ paymentPayload, payer, network, reason, priceUsd, detail = "", feePayer, requirements = null, now = Date.now, balanceReader = usdcBalanceOnBase }) {
-  const namedFrom = payer || paymentPayload?.payload?.authorization?.from;
+  const permit2 = paymentPayload?.payload?.permit2Authorization;
+  const namedFrom = payer || (permit2 ?? paymentPayload?.payload?.authorization)?.from;
   const rawFrom = typeof namedFrom === "string" ? namedFrom.toLowerCase() : "";
-  // An EVM credential names its payer (authorization.from); an AVM, SVM or
+  // An EVM credential names its payer (authorization.from, or
+  // permit2Authorization.from on an upto or Permit2 payment); an AVM, SVM or
   // Stellar one does not, and until 2026-10-12 that ended the hint here, so a
   // refusal on those rails stayed unexplained. The hint is keyed by the
   // credential, which every scheme has; only the Base balance read needs the
@@ -402,7 +472,7 @@ export async function noteVerifyFailure({ paymentPayload, payer, network, reason
   const isBase = !gateway && network === "eip155:8453" && !/^settlement_(pending|failed)$/.test(reason) && !notCheckedRefusal(reason);
   const balanceUsd = isBase && from ? await balanceReader(from) : null;
   const svmPayer = /^solana:/.test(network) ? fundingPayerOf(paymentPayload, { feePayer }) : null;
-  const h = hintFor({ reason, balanceUsd, priceUsd, network, payer: from, gateway, detail, svmPayer, payTo: requirements?.payTo, amount: requirements?.amount ?? null });
+  const h = hintFor({ reason, balanceUsd, priceUsd, network, payer: from, gateway, permit2: permit2 != null, detail, svmPayer, payTo: requirements?.payTo, amount: requirements?.amount ?? null });
   // A funding refusal says what the call needs, in fields (a Gateway
   // batched payment is paid from a deposit, not from the wallet's asset).
   const needs = !gateway && FUNDING_CLASSES.has(h.reason) ? needsOf(requirements) : null;

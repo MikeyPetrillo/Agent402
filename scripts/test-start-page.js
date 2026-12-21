@@ -33,7 +33,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { bootServer } from "./lib/boot-server.js";
 
-const { startPage, startApps, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
+const { startPage, startApps, connectorInstallLink, START_PATH, START_FIRST_PROMPT, START_PHONE_ID, START_TEAM_NOTE, START_FREE_PLAN_NOTE } = await import("../src/start-page.js");
 const { FREE_TIER_SLUGS } = await import("../src/free-tier.js");
 const { createHash } = await import("node:crypto");
 const { BASE_NO_GAS_SENTENCE, BASE_NO_GAS_SHORT, BASE_NO_GAS_PLAIN } = await import("../src/base-no-gas.js");
@@ -83,7 +83,7 @@ const creditsOnly = plain(startPage(ORIGIN, catalog, { credits: true, connector:
 const CONNECTOR_URL = `${ORIGIN}/mcp/credits`;
 
 const apps = startApps(ORIGIN);
-ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Grok Build (formerly Cursor),Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
+ok(apps.map((a) => a.name).join() === "Claude on your phone or the web,Claude desktop,Grok Build (formerly Cursor),Claude Code,Codex,OpenCode", `one step per app, in order (${apps.map((a) => a.name).join(", ")})`);
 {
   // The phone path, in both switch states, from the same list the page renders.
   const offHtml = startPage(ORIGIN, catalog, { credits: false, connector: false, storefront: false });
@@ -155,7 +155,7 @@ ok(apps.map((a) => a.name).join() === "On your phone,Claude desktop,Grok Build (
   ok(phoneOff?.prompt === START_FIRST_PROMPT.text && cardOf(offHtml).includes(START_FIRST_PROMPT.text) && cardOf(onHtml).includes(START_FIRST_PROMPT.text), "the phone card ends on the first prompt, in both states");
   ok(/<code id="st-connector-url">[^<]+<\/code><button type="button" class="btn btn-secondary st-copy" data-st-copy="st-connector-url"[^>]* hidden>Copy address<\/button>/.test(offHtml) && /data-name="the first prompt"/.test(offHtml), "the address has its own Copy address button (shown by script) and the prompt sits in a code block");
   const ld = JSON.parse(jsonLdBlocks(offHtml).find((j) => /"HowTo"/.test(j)));
-  const step = ld.step.find((x) => x.name === "On your phone");
+  const step = ld.step.find((x) => x.name === "Claude on your phone or the web");
   ok(step && step.text.includes(install.hostedUrl) && step.text.includes(START_FIRST_PROMPT.text) && !/credit/i.test(JSON.stringify(ld)), "the page's structured data carries the phone step and offers no credits with sales off");
   ok(/<p class="st-ask"[^>]*>Ask this to check the connection:<\/p>\s*<div class="ml-code[^"]*" data-name="the first prompt"/.test(offHtml) && phoneOff.promptLabel === "Ask this to check the connection:", "the prompt's label is its own line, directly above the prompt block");
   const { CONNECTOR_MENU_STEP } = await import("../src/start-page.js");
@@ -234,8 +234,44 @@ ok(allOn.includes(BASE_NO_GAS_PLAIN) && allOff.includes(BASE_NO_GAS_PLAIN) && !a
   const { balanceName } = await import("../src/credits-account-page.js");
   const on = creditsPage(ORIGIN, true, catalog, { connector: true });
   const off = creditsPage(ORIGIN, true, catalog, { connector: false });
-  ok(plain(on).includes(CONNECTOR_URL) && !plain(off).includes(CONNECTOR_URL), "/credits names the credits connector address only while the connector is on");
+  ok(on.includes(encodeURIComponent(CONNECTOR_URL)) && !off.includes(encodeURIComponent(CONNECTOR_URL)), "/credits links the credits connector only while the connector is on");
   ok(creditsThanksPage("cs_x", ORIGIN, { connector: true }).includes(`data-connector="${CONNECTOR_URL}"`) && !/data-connector=/.test(creditsThanksPage("cs_x", ORIGIN, { connector: false })), "the page after purchase carries the connector address only while it is on");
+  // Claude first: the box and its install link come before the packs, and the page after paying leads with it.
+  const link = connectorInstallLink(CONNECTOR_URL).replace(/&/g, "&amp;");
+  ok(on.includes(`href="${link}"`) && on.indexOf('id="claude"') < on.indexOf('class="cr-packs"') && on.indexOf('class="cr-packs"') < on.indexOf('id="pick"') && !off.includes('id="claude"'), "/credits: the Claude box, then the packs, then the picker; no box while the connector is off");
+  ok((on.match(/Good first pack/g) || []).length === 1 && /id="pack-credits-5"[\s\S]{0,260}Good first pack/.test(on), "/credits marks the $5 pack, and only it, as a good first pack");
+  ok(creditsThanksPage("cs_x", ORIGIN, { connector: true }).includes(`data-install="${link}"`) && !/data-install=/.test(creditsThanksPage("cs_x", ORIGIN, { connector: false })), "the page after purchase carries the install link only while the connector is on");
+  const js = readFileSync(new URL("../assets/js/credits-thanks.js", import.meta.url), "utf8");
+  ok(js.indexOf("Using Claude? Three steps.") > 0 && js.indexOf("Using Claude? Three steps.") < js.indexOf('id="key-box"') && /we also emailed it to you/.test(js), "the page after purchase shows the Claude steps before the key, and still shows the key");
+  const startOn = startPage(ORIGIN, catalog, { credits: true, connector: true, storefront: true });
+  // The thanks page's script, run on a stub page: "Copied" only once the browser has copied.
+  {
+    const run = async (write) => {
+      const button = { textContent: "Copy key", addEventListener(_t, fn) { this.tap = fn; } };
+      const app = { innerHTML: "", getAttribute: (n) => ({ "data-session": "s1", "data-connector": CONNECTOR_URL, "data-install": connectorInstallLink(CONNECTOR_URL) })[n] || "" };
+      const selected = [];
+      const document = { getElementById: (id) => (id === "app" ? app : id === "copy-key" ? button : { id }), createRange: () => ({ selectNodeContents: (n) => selected.push(n.id) }) };
+      const selection = { removeAllRanges() {}, addRange() {} };
+      const fetchStub = async () => ({ json: async () => ({ status: "minted", key: "stub-key", keyId: "k1", balanceUsd: "5.00" }) });
+      new Function("document", "window", "navigator", "location", "fetch", "getSelection", "setTimeout", js)(document, {}, { clipboard: { writeText: write } }, { origin: ORIGIN }, fetchStub, () => selection, () => 0);
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      button.tap();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+      return { html: app.innerHTML, label: button.textContent, selected };
+    };
+    const copied = await run(async () => {}), refused = await run(async () => { throw new Error("NotAllowed"); }), threw = await run(() => { throw new Error("gone"); });
+    ok(/^Copied/.test(copied.label) && !copied.selected.length, `a copied key says so (${copied.label})`);
+    ok([refused, threw].every((r) => /^Not copied/.test(r.label) && r.selected.join() === "key-box"), `a refused copy says so and selects the key (${refused.label})`);
+    ok(/enter the email you paid with, then type the six-digit code/.test(copied.html) && copied.html.indexOf("Add to Claude") < copied.html.indexOf("stub-key"), "the steps name the emailed code and come before the key");
+  }
+  const claimedLine = js.split("\n").find((l) => l.includes("Key already claimed")) || "";
+  ok(claimedLine.includes("claudeSteps()") && !/href="\/(start|tools|credits)"(?! target="_blank")[^>]*>(Another app|Browse tools|Buy more)/.test(js), "a later visit still shows the Claude steps, and no link beside the key replaces the page it is on");
+  ok(plain(on).includes(START_FREE_PLAN_NOTE) && plain(on).includes(START_TEAM_NOTE) && !/never handle a key/.test(on), "the Claude box states the plan limits and does not say a key is never sent");
+  ok(on.indexOf("calls that buy from an outside seller, need a wallet instead") > on.indexOf('id="know-h"') && on.indexOf("need a wallet instead") < on.indexOf('id="pick"'), "what credits do not buy is said in Good to know, under the packs");
+  const know = on.indexOf('id="know-h"');
+  ok(know > on.indexOf('class="cr-packs"') && know < on.indexOf('id="pick"') && ["credits-inactive", "credits-promo-refund"].every((id) => on.indexOf(`id="${id}"`) > know && on.indexOf(`id="${id}"`) < on.indexOf('id="pick"')), "the terms of a purchase sit directly under the packs, before the picker");
+  ok(["codex", "opencode"].every((id) => /AGENT402_CREDITS_KEY/.test(startApps(ORIGIN, { connector: true, creditsOnSale: true }).find((x) => x.id === id).note || "") && !startApps(ORIGIN).find((x) => x.id === id).note), "Codex and OpenCode say how to pay from credits, only while credits are on sale");
+  ok(startApps(ORIGIN, { connector: true }).every((x) => startOn.includes(`data-st-choose="${x.id}"`) && new RegExp(`<(div|details) id="${x.id}"`).test(startOn)), "/start asks which app, and every choice has its steps");
   const a = { keyId: "025c9fb4de8f", createdAt: "2026-11-23T10:00:00Z" }, b = { keyId: "7a1100aa9e01", createdAt: "2026-11-23T20:00:00Z" }, c = { keyId: "00aa11bb22cc", createdAt: "2026-10-01T00:00:00Z" };
   ok(balanceName(a, [a, c]) === "Balance bought Nov 23, 2026" && balanceName(a, [a, b]) === "Balance bought Nov 23, 2026 (de8f)" && balanceName(b, [a, b]) === "Balance bought Nov 23, 2026 (9e01)", "a balance is named by its purchase day, with the key id's last four only beside a same-day twin");
 }

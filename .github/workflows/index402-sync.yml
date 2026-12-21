@@ -39,6 +39,9 @@ on:
     workflows: ["Deploy to Railway"]
     types: [completed]
 
+env:
+  PUBLIC_LOG: "1"
+
 jobs:
   sync:
     # On workflow_run: only a successful push run of this repository's main.
@@ -60,8 +63,18 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # When each listing written back above the catalog price was first seen so.
+      - name: Restore the waiting listings
+        if: github.event_name == 'schedule' || inputs.scheduled
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .index402-wait
+          key: index402-wait-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: index402-wait-
       - name: Reprice drifted listings
         env:
+          INDEX402_WAIT_STATE: .index402-wait/state.json
           INDEX402_TOKEN: ${{ secrets.INDEX402_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
           # Removal: the dispatch input, else the standing repo variable (unset: plan only).
@@ -72,18 +85,27 @@ jobs:
           # name it and exit 3.
           INDEX402_FLAG_REWRITTEN: ${{ (github.event_name == 'schedule' || inputs.scheduled) && '1' || '0' }}
         # Exit 0: nothing left wrong. Exit 3: every read and write worked, and
-        # the daily run named a listing written back. Anything else: the sync
-        # itself failed.
+        # the daily run named a listing written back. Exit 5: the same, but every
+        # copy says more than the catalog price and has for under 7 days (the
+        # run summary names it). Anything else: the sync itself failed.
         id: sync
         run: |
           set +e
           node scripts/index402-sync.js
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          # Exit 3 is reported by its issue, not by a failed run each day.
+          if [ "$code" = "5" ]; then exit 0; fi # 3 is reported by its issue, 5 by the run summary; neither fails the run.
           if [ "$code" = "3" ]; then exit 0; fi
           if [ "$code" = "4" ]; then echo "::warning title=402 Index unavailable::The index did not answer (no answer, 429 or 5xx, asked twice); recorded as its outage, nothing of ours failed. The next run corrects what is left."; exit 0; fi
           exit "$code"
+
+      - name: Keep the waiting listings for the next daily run
+        if: always() && (github.event_name == 'schedule' || inputs.scheduled) && hashFiles('.index402-wait/state.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .index402-wait
+          key: index402-wait-${{ github.run_id }}-${{ github.run_attempt }}
 
       # An open issue this check filed under a previous title gets the current
       # one, so the lookups below find it (scripts/adopt-issue-titles.js).
@@ -138,13 +160,14 @@ jobs:
             fi
             exit 0
           fi
-          # 0 and 3: the index answered every read and write; its outage is over.
-          if { [ "$CODE" = "0" ] || [ "$CODE" = "3" ]; } && [ -n "$AVAIL_OPEN" ]; then
+          # 0, 3 and 5: the index answered every read and write; its outage is over.
+          if { [ "$CODE" = "5" ] || [ "$CODE" = "0" ] || [ "$CODE" = "3" ]; } && [ -n "$AVAIL_OPEN" ]; then
             gh issue close "$AVAIL_OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
 
-          # The sync itself: with 0 and 3 every read and write worked.
-          if [ "$CODE" = "0" ] || [ "$CODE" = "3" ]; then
+          # The sync itself: with 0, 3 and 5 every read and write worked. 5 neither
+          # opens nor closes the written-back issue below.
+          if [ "$CODE" = "0" ] || [ "$CODE" = "3" ] || [ "$CODE" = "5" ]; then
             if [ -n "$FAIL_OPEN" ]; then
               gh issue close "$FAIL_OPEN" --repo "$GITHUB_REPOSITORY" --comment "Closed by the scheduled check at $(date -u +%FT%TZ). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             fi

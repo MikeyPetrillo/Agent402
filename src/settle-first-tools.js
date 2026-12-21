@@ -31,6 +31,7 @@ import { TOKEN_BRIEF_TOOLS } from "./tools/token-brief-kit.js";
 import { TICKER_PACK_TOOLS } from "./tools/ticker-pack-kit.js";
 import { FILING_WATCH_TOOLS } from "./tools/filing-watch-kit.js";
 import { LINKEDIN_TOOLS } from "./tools/linkedin-article-kit.js";
+import { BATCH_TOOLS_ALL } from "./tools/batch-kit.js";
 import { EXPENSIVE_COMPOSITE_SLUGS, OWN_GLOBAL_BOUND_SLUGS } from "./composite-spend-guard.js";
 import { packRouteSlugs, packInherits } from "./pack-step-guards.js";
 
@@ -51,6 +52,8 @@ export const REPORT_DEADLINE_SLUGS = new Set(SETTLE_FIRST_REPORT_TOOLS.map((t) =
  *  jobs are parked and resumed across calls), dub, redact-chat and image-describe, behind the chat gateway's settle point,
  *  and video-join, whose voiceover runs the speech tier's handler behind its settle point. */
 export const SETTLE_FIRST_SHARED_TOOLS = [...IMAGES_FAST_TOOLS.filter((t) => !PARKED_VIDEO_SLUGS.has(t.slug)), ...DUB_TOOLS, ...REDACT_CHAT_TOOLS, ...IMAGE_DESCRIBE_TOOLS, ...VIDEO_JOIN_TOOLS];
+/** The batch tool: its handler settles once its first inputs have answered and the rest clearly fits in its time. */
+export const SETTLE_FIRST_BATCH_TOOLS = BATCH_TOOLS_ALL;
 /** Every /v1 model wire; server.js serves the enabled subset. */
 export const SETTLE_FIRST_GATEWAY_TOOLS = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES_TOOLS, ...LLM_GEMINI_TOOLS, ...LLM_RESPONSES_TOOLS];
 
@@ -60,7 +63,7 @@ export const SETTLE_FIRST_GATEWAY_TOOLS = [...LLM_GATEWAY_TOOLS, ...LLM_MESSAGES
  *  route is armed for a wallet the plan names, and the step's own settle point
  *  (reached through the armed request's scope) settles it before the upstream call. */
 export function settleFirstSlugs(gatewayToolsEnabled) {
-  const slugs = new Set([...gatewayToolsEnabled, ...SETTLE_FIRST_SHARED_TOOLS, ...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS].map((t) => t.slug));
+  const slugs = new Set([...gatewayToolsEnabled, ...SETTLE_FIRST_SHARED_TOOLS, ...SETTLE_FIRST_CATALOG_TOOLS, ...SETTLE_FIRST_REPORT_TOOLS, ...SETTLE_FIRST_BATCH_TOOLS].map((t) => t.slug));
   for (const pack of packRouteSlugs()) if (packInherits(pack, (step) => slugs.has(step))) slugs.add(pack);
   return slugs;
 }

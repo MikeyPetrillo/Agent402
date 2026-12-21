@@ -91,7 +91,7 @@ for (const { dir, collection } of RECORD_DIRS) {
 // boot that never ran it is expected, not a loss (the import happens then).
 const LAZY = {
   "leaderboard-funding.json": "read at the first seller scan", "leaderboard-history.json": "read by the trending tool", "tempo-transfers.json": "read at the first MPP leaderboard refresh",
-  "tweet-queue-state.json": "a read-only boot never imports its own file", "submitted-seeds.json": "fixed /data path, read by the crawler", "origin-successions.json": "fixed /data path, read by the crawler",
+  "tweet-queue-state.json": "a read-only boot never imports its own file", "submitted-seeds.json": "fixed /data path, read by the crawler", "origin-successions.json": "fixed /data path, read by the crawler", "submission-waitlist.json": "fixed /data path, read by the crawler",
   "removed-origins.json": "fixed /data path, read by the crawler", "x402-gone-routes.json": "fixed /data path, read by the crawler", "mpp-subscriptions.json": "needs the MPP subscriptions engine",
   "stripe-subscriptions.json.webhooks.json": "needs the Stripe engine", "monitor-runs.json": "needs the Stripe engine", "email-status.json": "read at the first send or status read",
 };

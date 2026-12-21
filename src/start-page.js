@@ -119,11 +119,13 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
   const install = mcpInstallHints(baseUrl);
   const credits = `${baseUrl}${CREDITS_CONNECTOR_PATH}`;
   const url = connector ? credits : install.hostedUrl;
+  // Codex and OpenCode get the free address, which never spends a balance.
+  const freeHere = creditsOnSale ? `This adds the free tools. To pay from credits, run the npm server instead (${install.npm}), with your credits key set as ${CREDITS_KEY_ENV} in its environment.` : null;
   return [
     {
       // The free path names no payment word until its last line (pay), the
       // one step where a person pays (scripts/test-phone-ux.js reads it).
-      id: START_PHONE_ID, name: "On your phone", copyName: "the connector address",
+      id: START_PHONE_ID, name: "Claude on your phone or the web", copyName: "the connector address",
       step: "In your browser, tap Add to Claude, sign in at claude.ai if asked, then choose Continue, then Confirm and add.",
       install: connectorInstallLink(url),
       plan: START_FREE_PLAN_NOTE,
@@ -140,13 +142,13 @@ export function startApps(baseUrl, { connector = false, creditsOnSale = false } 
       pay: connector ? null : "Paid tools are paid per call in USDC from a crypto wallet that you set up once on a computer.",
       spend: creditsOnSale ? `${START_SPEND_SENTENCE} ${SPEND_PATH}.` : null,
     },
-    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url },
+    { id: "claude-desktop", name: "Claude desktop", step: CONNECTOR_MENU_STEP, copy: url, note: connector ? "Then choose Connect and sign in with your email." : null, open: true },
     { id: "cursor", name: "Grok Build (formerly Cursor)", step: "In ~/.cursor/mcp.json, add this agent402 entry under mcpServers:", copy: entry(connector ? { url: credits } : install.cursorMcpJson.mcpServers.agent402) },
     { id: "claude-code", name: "Claude Code", step: "Run this in a terminal:", copy: connector ? install.claudeCodeHosted.replace(install.hostedUrl, credits) : install.claudeCodeHosted },
     // Codex and OpenCode take the hosted address with no sign-in step, so
     // their cards keep it whatever the credits connector says.
-    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted },
-    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402) },
+    { id: "codex", name: "Codex", step: "Run this in a terminal:", copy: install.codexHosted, note: freeHere },
+    { id: "opencode", name: "OpenCode", step: `In ${OPENCODE_CONFIG}, add this agent402 entry under mcp:`, copy: entry(install.opencodeJson.mcp.agent402), note: freeHere },
   ];
 }
 
@@ -262,11 +264,12 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
           </div>
         </div>
         <p class="st-contact" style="margin:0;"><a href="mailto:${esc(COMPANY_MAILBOXES.operator)}" data-st-contact>Contact</a></p>
-      </div>` : `<div id="${esc(a.id)}" ${CARD}>
-        <h3 ${H3}>${esc(a.name)}</h3>
+      </div>` : `<details id="${esc(a.id)}" ${CARD}${a.open ? " open" : ""}>
+        <summary><h3 ${H3}>${esc(a.name)}</h3></summary>
         <p ${P}>${stepHtml(a)}</p>
-        ${block(a.copy, `${a.name} setup`, blockStyle)}
-      </div>`;
+        ${block(a.copy, `${a.name} setup`, blockStyle)}${a.note ? `
+        <p style="color:var(--muted);font-size:var(--fs-sm);line-height:1.6;margin:var(--sp-3) 0 0;">${esc(a.note)}</p>` : ""}
+      </details>`;
   // The phone steps on video, under the phone card: no autoplay and
   // preload="none", so nothing but the poster loads before a tap. The
   // captions track is not marked default (a browser fetches a default track
@@ -353,6 +356,10 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
     <p class="ml-measure st-foryou" style="color:var(--ink);font-size:var(--fs-lg);line-height:1.55;margin:0 0 ${credits ? 16 : 32}px;text-wrap:wrap;">${esc(FOR_YOU_LINE)}</p>
 
     ${credits ? `<p class="ml-measure st-card-path" style="color:var(--ink);font-size:var(--fs-base);line-height:1.6;margin:0 0 var(--sp-6);text-wrap:wrap;"><strong>${esc(PAY_BY_CARD_DOOR)}.</strong> ${esc(viaCredits ? CONNECTOR_SIGN_IN_LINE : "Prepaid credits pay for most paid tools.")} <a href="/credits" ${A}>${viaCredits ? "Go to credits" : "Buy credits"}</a></p>` : ""}
+    <nav class="st-choose" aria-labelledby="st-choose-h">
+      <h2 id="st-choose-h" ${H2}>Which app do you use?</h2>
+      <ul>${apps.map((a) => `<li><a class="btn btn-secondary" href="#${esc(a.id)}" data-st-choose="${esc(a.id)}">${esc(a.name)}</a></li>`).join("")}</ul>
+    </nav>
     <div class="st-first">
       <p class="st-act" style="margin:0;"><a class="btn btn-primary" href="${esc(phone.install)}" rel="noopener" data-st-install>Add to Claude</a></p>
       ${phone.after ? `<p ${P}>${esc(phone.after)}</p>` : ""}
@@ -394,7 +401,7 @@ export function startPage(baseUrl, catalog = {}, { credits = creditsSalesEnabled
   // browser steps beside its app steps; the one-line terminal command has the
   // last row to itself, so no card is stretched to a taller neighbor. At phone
   // width everything stacks.
-  const extraCss = `main [id]{scroll-margin-top:90px}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
+  const extraCss = `main [id]{scroll-margin-top:90px}.st-choose{margin:0 0 var(--sp-7)}.st-choose ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--sp-2)}.st-choose .btn{min-height:44px}details.st-card{align-self:start}details.st-card>summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;min-height:44px;list-style:none}details.st-card>summary::-webkit-details-marker{display:none}details.st-card>summary::after{content:"+";font-family:var(--font-mono);font-size:var(--fs-lg);color:var(--muted)}details.st-card[open]>summary::after{content:"\\2212"}details.st-card>summary h3{margin:0!important}.st-card.ml-card{gap:0}main .ml-code-copy{min-height:44px;min-width:44px}.st-contact a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-size:var(--fs-base);text-decoration:underline;text-decoration-color:var(--accent);text-underline-offset:3px}.st-tok{white-space:nowrap}#${START_PHONE_ID},#${START_PHONE_ID}-video,#claude-code,#codex,#opencode{grid-column:1/-1}.st-video video{display:block;width:100%;max-width:280px;height:auto;border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card-zebra)}.st-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--sp-6)}@media (max-width:1100px){.st-cols{grid-template-columns:minmax(0,1fr)}.st-cols>div{max-width:var(--measure)}}`
     // The address and its copy button: one row, the button a 48px thumb
     // target that reads Copied after a copy; stacked full width on a phone.
     // The QR code is for a desktop screen, so a phone or a tablet (1100px and

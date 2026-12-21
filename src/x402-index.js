@@ -191,7 +191,8 @@ export async function refreshIndexSideStores() {
 export async function __sideStoresSettledForTest() { await Promise.all([...sideChains.values()].map((p) => p.catch(() => {}))); }
 import { timedSync } from "./boot-timing.js";
 import { esc } from "./ledger-chrome.js";
-import { safeFetch, probePublicUrl, OUR_EGRESS_CONNECT_CODES } from "./tools/fetch-guard.js";
+import { safeFetch, probePublicUrl, OUR_EGRESS_CONNECT_CODES, resolvePublicAddresses } from "./tools/fetch-guard.js";
+import { wideNetworkKey } from "./rate-limit.js";
 import { readTextCapped } from "./capped-body.js";
 import { parseRobots, robotsAllows } from "./tools/kit.js";
 import { partialFields, clampFields } from "./partial-answer.js";
@@ -224,6 +225,7 @@ import { recordSellerRegistrationSeen, getSellerRegistrations, deleteSellerRegis
 
 import { REPO_URL } from "./repo-link.js";
 import { unescapeTemplateSegments } from "./template-path.js";
+import { foldOperationRows, operationRoute } from "./operation-rows.js";
 
 const LOCAL_SELLER = "self";
 // Unsubstituted OpenAPI path templates: "/stock/{symbol}", "/v1/x/{arg}".
@@ -1000,6 +1002,16 @@ function cleanSellerTool(t) {
   // non-string, no leading "/") is never stored, so nothing lists or routes it.
   if (t.route !== undefined && malformedRoute(typeof t.route === "number" ? String(t.route) : t.route)) return null;
   let out = cleanTextKeys(t, SELLER_TEXT_KEYS);
+  // A template an earlier build stored escaped, as every reader keys it now.
+  if (typeof t.route === "string" && t.route.includes("%7")) {
+    const q = t.route.indexOf("?"), path = q < 0 ? t.route : t.route.slice(0, q), read = unescapeTemplateSegments(path);
+    if (read !== path) {
+      out ||= { ...t };
+      out.route = read + (q < 0 ? "" : t.route.slice(q));
+      if (t.name === t.route || t.name === path) out.name = read;
+      if (t.slug === path.replace(/^\//, "").replace(/\//g, "-")) out.slug = read.replace(/^\//, "").replace(/\//g, "-");
+    }
+  }
   const camel = withCamelPriceKeys(out || t, true);
   if (camel !== (out || t)) out = camel;
   for (const k of SELLER_PRICE_KEYS) {
@@ -1191,7 +1203,10 @@ function cleanSellerEntry(v) {
         tools ||= v.tools.slice(0, i);
         if (c) tools.push(c);
       }
-      if (tools) out = { ...v, tools };
+      // One row per operation (src/operation-rows.js). A list cut at the cap
+      // is left as it is: one row fewer would read as a whole list.
+      const rows = v.toolsCapped === true ? (tools || v.tools) : foldOperationRows(tools || v.tools);
+      if (rows !== v.tools) out = { ...v, tools: rows };
     }
   }
   if (v.manifest && typeof v.manifest === "object") {
@@ -1433,6 +1448,304 @@ function persistSubmittedSeeds() {
   try {
     sideMergeSave(SUBMITTED_SEEDS_FILE, SUBMITTED_ADAPTER);
   } catch { /* best-effort — no volume in local/dev */ }
+}
+
+// --- the waiting line for a full submission list ----------------------------
+// A new origin that registers while the list is full waits in line instead of
+// being turned away: each crawl cycle, after the release pass, the oldest
+// waiting origins are read and listed, as many as there are free slots. The
+// line is shared between containers the way the submitted list is (one
+// document, merged per key): origin -> { at: the time it joined, tries: reads
+// that did not verify it, replaces?: a succession kept with its place, net?:
+// a short hash of the registrant's network }, FIFO by `at`.
+// Bounded in size and in age, so a line nobody drains cannot grow forever,
+// and per party: one place per registrable domain (operatorKey) and a few per
+// registrant network, so one actor cannot fill it with subdomains or from one
+// block of addresses. A host must resolve to public addresses to join (nothing
+// is read from it until its turn).
+export const SUBMISSION_WAITLIST_FILE = `${dirname(SUBMITTED_SEEDS_FILE)}/submission-waitlist.json`;
+export const SUBMISSION_WAITLIST_MAX = 2000;
+export const SUBMISSION_WAITLIST_MAX_AGE_MS = 60 * 86_400_000;
+// Reads that did not verify an origin before it leaves the line (one per cycle).
+export const SUBMISSION_WAITLIST_TRIES = 3;
+// Waiting places one registrant network (/24 or /48, wideNetworkKey) may hold.
+export const SUBMISSION_WAITLIST_PER_NETWORK = 3;
+// Origins read at once per admission pass.
+const WAITLIST_ADMIT_CONCURRENCY = 2;
+// The registrant the admission reads are counted for (src/seller-load.js): its
+// own key, so they never share an hour's allowance with another caller's.
+const WAITLIST_REGISTRANT = "waiting-line";
+const ADMISSION_READING = (origin) => ({ listed: false, pending: true, origin, status: "verifying", retryAfterSeconds: 60, note: "this origin's turn in the waiting line came and it is being read now. Check GET /api/index?seller=<origin> in a minute or two." });
+// Reads stopped on our side (held, not loaded, failed in our code, cut by
+// the deadline) an entry may take before the next one spends a try: a host
+// that makes every read stop that way is read at most ~twice the tries.
+export const SUBMISSION_WAITLIST_OUR_STOPS = 3;
+// The line, with counts kept beside it in step with every change (a join
+// checks its domain and network without walking the line).
+class WaitLine extends Map {
+  constructor() { super(); this.byPartyNet = new Map(); this.byNet = new Map(); }
+  #bump(k, v, d) {
+    const pk = `${waitPartyOf(k)} ${v.net || ""}`;
+    const n = (this.byPartyNet.get(pk) || 0) + d;
+    if (n > 0) this.byPartyNet.set(pk, n); else this.byPartyNet.delete(pk);
+    if (v.net) { const m = (this.byNet.get(v.net) || 0) + d; if (m > 0) this.byNet.set(v.net, m); else this.byNet.delete(v.net); }
+  }
+  set(k, v) { const prev = super.get(k); if (prev) this.#bump(k, prev, -1); super.set(k, v); this.#bump(k, v, 1); return this; }
+  delete(k) { const prev = super.get(k); if (prev === undefined) return false; this.#bump(k, prev, -1); return super.delete(k); }
+  clear() { this.byPartyNet.clear(); this.byNet.clear(); super.clear(); }
+  heldBy(party, net) { return this.byPartyNet.get(`${party} ${net || ""}`) || 0; }
+  heldByNet(net) { return net ? this.byNet.get(net) || 0 : 0; }
+}
+const submissionWaitlist = new WaitLine(); // origin -> { at, tries, stops?, replaces?, net? }
+// Origins taken from the line whose read is still out: they hold a slot.
+const waitlistAdmitting = new Map(); // origin -> entry
+let waitlistLoadStarted = false;
+let waitlistResolve = (host) => resolvePublicAddresses(host, { via: null });
+/** Test hook: the public-address check a joining host must pass (or reset). */
+export function __testSetWaitlistResolver(fn) { waitlistResolve = fn || ((host) => resolvePublicAddresses(host, { via: null })); }
+const netHash = (registrant) => createHash("sha256").update(wideNetworkKey(String(registrant))).digest("hex").slice(0, 16);
+function waitEntry(v) {
+  if (typeof v === "number") v = { at: v };
+  if (!v || typeof v !== "object") return null;
+  const at = Number(v.at);
+  if (!Number.isFinite(at) || at <= 0) return null;
+  const e = { at, tries: Math.min(SUBMISSION_WAITLIST_TRIES, Math.max(0, Math.floor(Number(v.tries) || 0))) };
+  if (typeof v.replaces === "string" && v.replaces.length <= 2048) e.replaces = v.replaces;
+  if (typeof v.net === "string" && /^[0-9a-f]{16}$/.test(v.net)) e.net = v.net;
+  const stops = Math.min(SUBMISSION_WAITLIST_OUR_STOPS, Math.max(0, Math.floor(Number(v.stops) || 0)));
+  if (stops) e.stops = stops;
+  return e;
+}
+const WAITLIST_ADAPTER = {
+  entries: (b) => (b && typeof b === "object" && !Array.isArray(b) ? Object.entries(b) : [])
+    .map(([k, v]) => [k, waitEntry(v)])
+    .filter(([k, v]) => typeof k === "string" && k && v),
+  body: (es) => Object.fromEntries(es),
+  local: () => [...submissionWaitlist],
+  // Another container's entry is held whatever the bounds: a refused one would
+  // be written out of the row on the next merge (see SUBMITTED_ADAPTER).
+  set: (k, v) => { const e = waitEntry(v); if (e && !isRemovedOrigin(k)) submissionWaitlist.set(k, e); },
+  del: (k) => { submissionWaitlist.delete(k); },
+};
+function applyStoredWaitlist(b) {
+  for (const [k, v] of WAITLIST_ADAPTER.entries(b)) WAITLIST_ADAPTER.set(k, v);
+}
+/** Read the stored line once (the crawler's boot, or the first door or pass that needs it). */
+export function loadSubmissionWaitlist() {
+  if (waitlistLoadStarted) return Promise.resolve();
+  waitlistLoadStarted = true;
+  const d = docFor(SUBMISSION_WAITLIST_FILE);
+  if (d.backend === "pg") return loadMerging(SUBMISSION_WAITLIST_FILE, { apply: applyStoredWaitlist, persist: persistSubmissionWaitlist, keyOf: ([k]) => k, adapter: WAITLIST_ADAPTER });
+  try { applyStoredWaitlist(d.loadSync(null)); } catch { /* absent file / no volume - in-memory only */ }
+  return Promise.resolve();
+}
+/** The line as stored now (another container's joins and admissions folded
+ *  in), before a place is reported or slots are given out. */
+// A copy read within WAITLIST_REFRESH_MS is reused by the door (the admission
+// pass always reads afresh).
+const WAITLIST_REFRESH_MS = 5_000;
+let waitlistReadAt = 0;
+async function refreshSubmissionWaitlist({ force = false } = {}) {
+  loadSubmissionWaitlist();
+  if (!force && Date.now() - waitlistReadAt < WAITLIST_REFRESH_MS) return;
+  waitlistReadAt = Date.now();
+  try { await sideRefresh(SUBMISSION_WAITLIST_FILE); } catch { /* the line held here stands */ }
+}
+// Saves are coalesced: on the state database a save rewrites the line's whole
+// row (sideMergeSave merges per key, but into one JSON document), so a burst
+// of joins is written once WAITLIST_SAVE_DELAY_MS after the first of them. An
+// admission saves at once (`now`), so another container never reads an origin
+// as waiting after it left the line here. A process that stops inside the
+// delay loses only the joins of those seconds.
+const WAITLIST_SAVE_DELAY_MS = 2_000;
+let waitlistSaveTimer = null;
+function persistSubmissionWaitlist({ now = false } = {}) {
+  if (!now) {
+    if (!waitlistSaveTimer) { waitlistSaveTimer = setTimeout(contained("waitlist-save", () => persistSubmissionWaitlist({ now: true })), WAITLIST_SAVE_DELAY_MS); waitlistSaveTimer.unref?.(); }
+    return;
+  }
+  if (waitlistSaveTimer) { clearTimeout(waitlistSaveTimer); waitlistSaveTimer = null; }
+  try {
+    sideMergeSave(SUBMISSION_WAITLIST_FILE, WAITLIST_ADAPTER);
+  } catch { /* best-effort - no volume in local/dev */ }
+}
+/** Save now and wait for the write (an admission, before its lease ends). */
+async function flushSubmissionWaitlist() {
+  persistSubmissionWaitlist({ now: true });
+  await (sideChains.get(SUBMISSION_WAITLIST_FILE) || Promise.resolve()).catch(() => {});
+}
+function dropFromWaitlist(origin) {
+  if (!submissionWaitlist.delete(origin)) return false;
+  noteDeleted(SUBMISSION_WAITLIST_FILE, origin);
+  return true;
+}
+/** Drop entries past the age bound, removed by the operator, or already on
+ *  the submitted list. Returns how many were dropped (persisted when any). */
+function pruneSubmissionWaitlist(now = Date.now()) {
+  let dropped = 0;
+  for (const [o, e] of [...submissionWaitlist]) {
+    if (now - e.at > SUBMISSION_WAITLIST_MAX_AGE_MS || isRemovedOrigin(o) || submittedSeeds.has(o)) { if (dropFromWaitlist(o)) dropped++; }
+  }
+  if (dropped) persistSubmissionWaitlist();
+  return dropped;
+}
+/** Slots free for a new submission: the cap, less what is held and what the
+ *  line's admissions are still reading. */
+const freeSubmissionSlots = () => Math.max(0, submittedSeedsCap - submittedSeeds.size - waitlistAdmitting.size);
+/** The line oldest first (ties in the order they joined here). */
+function waitlistInOrder() {
+  return [...submissionWaitlist].sort((a, b) => a[1].at - b[1].at);
+}
+function waitlistPlace(origin) {
+  let place = 1;
+  for (const [o] of waitlistInOrder()) { if (o === origin) return place; place++; }
+  return null;
+}
+const days = (ms) => Math.round(ms / 86_400_000);
+// Why a new origin is not read now: the list is full, or its free slots go to
+// the origins already waiting (never "full" while a slot is free).
+const waitlistWhy = () => (freeSubmissionSlots() > 0 ? "the free submission slots go to the origins already waiting in line" : "the submission list is full");
+const waitHostOf = (origin) => { try { return new URL(origin).hostname; } catch { return ""; } };
+const waitPartyOf = (origin) => { try { return operatorKey(origin); } catch { return waitHostOf(origin) || origin; } };
+function waitlistReply(origin, joined) {
+  const e = submissionWaitlist.get(origin);
+  const place = waitlistPlace(origin);
+  const of = submissionWaitlist.size;
+  const msg = `${waitlistWhy()}, so this origin is waiting in line (place ${place} of ${of}). ` +
+    `It will be read automatically when a slot frees up, and listed if a read verifies it; if its turns end without a read that verifies it, it leaves the line and can register again. Registering again while it waits only reports its place. ` +
+    (e?.replaces ? `Its succession to ${e.replaces} is kept with its place and is checked when it is listed. ` : "") +
+    `A slot usually frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and a place in line is kept for ${days(SUBMISSION_WAITLIST_MAX_AGE_MS)} days.`;
+  return { listed: false, queued: true, origin, place, waiting: of, joinedAt: new Date(e.at).toISOString(), ...(e.tries ? { tries: e.tries } : {}), ...(e.replaces ? { replaces: e.replaces } : {}), ...(joined ? { joined: true } : {}), note: msg, error: `waiting in line: ${msg}` };
+}
+/** Join the line, or say plainly why this origin cannot. Nothing is read from
+ *  the origin here; its host's addresses are looked up. */
+async function joinSubmissionWaitlist(origin, { replaces = null, registrant = null } = {}) {
+  const notJoined = (why, extra = {}) => ({ listed: false, queued: false, origin, ...extra, error: `${waitlistWhy()}, and ${why}` });
+  const lineFull = () => notJoined(`the waiting line is full too (${SUBMISSION_WAITLIST_MAX} origins); nothing was recorded for this origin. Register again later: a slot usually frees up ${days(RELEASE_AFTER_MS)} days after a listed origin's last successful probe, and the line moves as slots free up.`, { waitlistFull: true });
+  if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) pruneSubmissionWaitlist();
+  if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
+  // One place per domain per registrant network: a place taken on a domain
+  // from another network does not keep this one out (the per-network bound
+  // still limits what one network holds in all). Checked before the lookup,
+  // so a refused join costs none, and again after it (another registration
+  // may have joined meanwhile).
+  const party = waitPartyOf(origin);
+  const net = registrant ? netHash(registrant) : null;
+  const partyCheck = () => {
+    if (submissionWaitlist.has(origin)) return waitlistReply(origin, false);
+    if (submissionWaitlist.size >= SUBMISSION_WAITLIST_MAX) return lineFull();
+    if (submissionWaitlist.heldBy(party, net) > 0) return notJoined(`another origin on ${party} already holds a place in the waiting line, so this one cannot join it now. Register this one again after that one has been read.`, { domainWaiting: true });
+    const held = submissionWaitlist.heldByNet(net);
+    if (held >= SUBMISSION_WAITLIST_PER_NETWORK) return notJoined(`registrations from this network already hold ${held} places in the waiting line, the most one network may hold. Register again after one of them has been read.`, { networkWaiting: true });
+    return null;
+  };
+  const before = partyCheck();
+  if (before) return before;
+  // The host must answer on public addresses (looked up, never fetched).
+  let isPublic = false;
+  try { const addrs = await waitlistResolve(waitHostOf(origin)); isPublic = Array.isArray(addrs) ? addrs.length > 0 : Boolean(addrs); } catch { isPublic = false; }
+  if (!isPublic) return notJoined("this origin's host does not resolve to a public address (or could not be looked up just now), so it was not put in line. Register again once its DNS answers.", { notPublic: true });
+  const after = partyCheck();
+  if (after) return after;
+  const e = { at: Date.now(), tries: 0 };
+  if (replaces) e.replaces = replaces;
+  if (net) e.net = net;
+  submissionWaitlist.set(origin, e);
+  persistSubmissionWaitlist();
+  return waitlistReply(origin, true);
+}
+/**
+ * The door for an origin that would grow the submitted list. Returns
+ * { reply } (answered without a read), { entry } (its turn in line came: read
+ * it now as an admission), or null (a slot is free and nobody waits: read it).
+ * Nobody passes the line: a newcomer is read at once only while the free
+ * slots outnumber the origins waiting; otherwise it joins the line.
+ */
+async function submissionDoor(origin, { replaces = null, registrant = null } = {}) {
+  await refreshSubmissionWaitlist();
+  pruneSubmissionWaitlist();
+  const free = freeSubmissionSlots();
+  const held = submissionWaitlist.get(origin);
+  if (held) {
+    const place = waitlistPlace(origin);
+    if (free > 0 && place <= free) {
+      dropFromWaitlist(origin);
+      persistSubmissionWaitlist({ now: true });
+      return { entry: held };
+    }
+    return { reply: waitlistReply(origin, false) };
+  }
+  // A slot for everyone already waiting and one more: read it now (the line
+  // ahead is admitted into the others on the next pass).
+  if (free > submissionWaitlist.size) return null;
+  // A quick tunnel is not queued: its hostname is gone long before its turn.
+  if (isEphemeralTunnelOrigin(origin)) return { reply: { listed: false, origin, error: `${free > 0 ? "the free submission slots go to the origins already waiting in line" : "submission list is full"} - a quick-tunnel origin is not kept waiting in line, since its hostname changes every session; register a stable hostname, or register again after a slot frees up (a slot usually frees up ${days(RELEASE_AFTER_MS)} days after its origin's last successful probe)` } };
+  return { reply: await joinSubmissionWaitlist(origin, { replaces, registrant }) };
+}
+/** After an admitted origin's read: listed, back in line (a read stopped on
+ *  our side keeps its place and try count; one that did not verify spends a
+ *  try), or out of the line after its last try. */
+function settleAdmission(origin, entry, out) {
+  if (out?.listed || out?.removed || isRemovedOrigin(origin) || submittedSeeds.has(origin)) return out;
+  // A read stopped on our side (or cut by its deadline, which may be our
+  // load) keeps its try, up to SUBMISSION_WAITLIST_OUR_STOPS times; past
+  // that, a stop spends a try too, so a host that answers every read with
+  // Retry-After or never in time cannot hold its place for good.
+  const stopped = Boolean(out?.ours || out?.held || out?.notLoaded || out?.deadlineHit);
+  const stops = entry.stops || 0;
+  const ours = stopped && stops < SUBMISSION_WAITLIST_OUR_STOPS;
+  const tries = ours ? entry.tries : entry.tries + 1;
+  if (tries >= SUBMISSION_WAITLIST_TRIES) {
+    return { ...out, tries, leftLine: true, error: `${out?.error || "not verified"} (its turns in the waiting line ended without a read that verified it, so it has left the line; register again once it serves its x402 surface)` };
+  }
+  const next = { ...entry, tries };
+  if (ours) next.stops = stops + 1;
+  submissionWaitlist.set(origin, next);
+  persistSubmissionWaitlist();
+  return { ...out, tries, ...(next.stops ? { stops: next.stops } : {}), requeued: true };
+}
+/**
+ * The admission pass (each crawl cycle, after the release): the oldest waiting
+ * origins, up to the free slots, leave the line and are read in the
+ * background, a few at a time; each holds its slot while its read is out.
+ * `done` settles when every admitted read has (with settleAdmission's result).
+ */
+let admissionPassOut = false;
+export async function admitWaitingOrigins({ crawl } = {}) {
+  // The last pass's reads are still out: this one waits for the next cycle.
+  if (admissionPassOut) return { admitted: 0, skipped: true, waiting: submissionWaitlist.size, free: freeSubmissionSlots(), pruned: 0, done: Promise.resolve([]) };
+  await refreshSubmissionWaitlist({ force: true });
+  const pruned = pruneSubmissionWaitlist();
+  const free = freeSubmissionSlots();
+  const picked = free ? waitlistInOrder().slice(0, free) : [];
+  for (const [o, e] of picked) { dropFromWaitlist(o); waitlistAdmitting.set(o, e); }
+  // Written before the pass returns, so before the crawl's lease (which the
+  // pass runs under) is let go: the next container to take it reads these
+  // origins as gone from the line.
+  if (picked.length) await flushSubmissionWaitlist();
+  const results = [];
+  let i = 0;
+  const worker = async () => {
+    for (let p = picked[i++]; p; p = picked[i++]) {
+      const [o, e] = p;
+      let out;
+      try {
+        const replaces = e.replaces && !isRemovedOrigin(e.replaces) ? e.replaces : null;
+        const t0 = Date.now(), deadlineMs = registerDeadlineMs();
+        out = await registerOrigin(o, { crawl, replaces, registrant: WAITLIST_REGISTRANT, waitlistAdmit: true, deadlineMs });
+        if (!out?.listed && Date.now() - t0 >= deadlineMs) out = { ...out, deadlineHit: true };
+      } catch (err) { out = { listed: false, ours: true, error: String(err?.message || err) }; }
+      finally { waitlistAdmitting.delete(o); }
+      results.push({ origin: o, ...settleAdmission(o, e, out) });
+    }
+  };
+  let done = Promise.resolve(results);
+  if (picked.length) {
+    admissionPassOut = true;
+    done = Promise.all(Array.from({ length: Math.min(WAITLIST_ADMIT_CONCURRENCY, picked.length) }, worker))
+      .then(() => results).finally(() => { admissionPassOut = false; });
+  }
+  return { admitted: picked.length, waiting: submissionWaitlist.size, free, pruned, done };
 }
 
 // ---------------------------------------------------------------------------
@@ -1868,8 +2181,7 @@ function* stampDeclaredSteps(tools, declaredRoutes = []) {
     if (i && i % FALLBACK_STEP_ROWS === 0) yield;
     const t = tools[i];
     if (!t || typeof t.route !== "string") continue;
-    const r = pathOf(t.route);
-    t.declared = exact.has(r) || !templatesMatching(index, r).next().done;
+    t.declared = pathNamed(exact, index, t.route);
   }
   return tools;
 }
@@ -1886,9 +2198,21 @@ function* declaredPathsSteps(rows) {
     const r = pathOf(d?.route);
     if (!r) continue;
     exact.add(r);
-    if (r.includes("{")) templates.push(r);
+    // The path as operations are compared: a document that writes ":id" names
+    // the row kept under "{id}" (src/operation-rows.js), so one document's
+    // spelling never reads as the route being withdrawn by the other.
+    const c = operationRoute(r);
+    if (c !== r) exact.add(c);
+    if (c.includes("{")) templates.push(c);
   }
   return { exact, index: templateIndex(templates) };
+}
+/** Whether a route's path is one `declaredPathsSteps` read, in any spelling. */
+function pathNamed(exact, index, route) {
+  const r = pathOf(route);
+  if (exact.has(r) || !templatesMatching(index, r).next().done) return true;
+  const c = operationRoute(r);
+  return c !== r && (exact.has(c) || !templatesMatching(index, c).next().done);
 }
 
 // WHAT A SELLER'S MANIFEST TAKES BACK. Every crawl rebuilds a seller's rows
@@ -1958,7 +2282,7 @@ function namedPathsMatcher(rows) {
 // The same matcher in steps of FALLBACK_STEP_ROWS rows, for the crawl's lane.
 function* namedPathsMatcherSteps(rows) {
   const { exact, index } = yield* declaredPathsSteps(rows);
-  return { exact, named: (route) => { const r = pathOf(route); return exact.has(r) || !templatesMatching(index, r).next().done; } };
+  return { exact, named: (route) => pathNamed(exact, index, route) };
 }
 /** Does this read take back the row `t` of the entry `prev`? `named` is the
  *  manifest's matcher; `declaredNow` the matcher of every route this read's
@@ -2296,6 +2620,11 @@ function purgeOrigin(key) {
   const held = { cache: false, submitted: false, discovered: false, successions: 0 };
   const match = removalMatcher(key);
   for (const o of [...submittedSeeds]) if (match(o)) { submittedSeeds.delete(o); held.submitted = true; }
+  // A removed origin leaves the waiting line too (not counted in `held`: a
+  // place in line was never a listing).
+  let leftLine = false;
+  for (const o of [...submissionWaitlist.keys()]) if (match(o)) leftLine = dropFromWaitlist(o) || leftLine;
+  if (leftLine) persistSubmissionWaitlist();
   for (const o of [...discoveredSeeds]) if (match(o)) { discoveredSeeds.delete(o); held.discovered = true; }
   for (const o of [...cache.keys()]) if (match(o)) { cache.delete(o); held.cache = true; }
   for (const o of [...bazaarToolsByOrigin.keys()]) if (match(o)) bazaarToolsByOrigin.delete(o);
@@ -2541,7 +2870,7 @@ export function supersededOrigins(cacheMap = cache) {
 }
 
 /** Test hook: clear submitted-seed state between test cases. */
-export function __testResetSubmitted() { submittedSeeds.clear(); successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
+export function __testResetSubmitted() { submittedSeeds.clear(); submissionWaitlist.clear(); waitlistAdmitting.clear(); admissionPassOut = false; waitlistReadAt = 0; successions.clear(); successionScanAt.clear(); cache.clear(); removedOrigins.clear(); }
 
 /** Test hook: put entries in the crawl cache so cache-dependent paths can be driven. */
 export function __testSeedCache(entries = []) { for (const [o, e] of entries) cache.set(o, e); }
@@ -2783,16 +3112,18 @@ const registerDeadlineMs = () => { const n = Number(process.env.INDEX_REGISTER_D
 const registrationsInFlight = new Map(); // origin + replaces -> the running verification
 const REGISTER_PENDING = Symbol("register-pending");
 const REGISTER_PENDING_NOTE = "verification of this origin is still running (its discovery lists resources that are slow to answer); the listing completes in the background when it finishes. Check GET /api/index?seller=<origin> in a minute or two; if the origin is not listed then, its x402 surface could not be verified, and registering again retries.";
-export async function registerOrigin(origin, { crawl, replaces = null, deadlineMs = registerDeadlineMs(), registrant = null } = {}) {
+export async function registerOrigin(origin, { crawl, replaces = null, deadlineMs = registerDeadlineMs(), registrant = null, waitlistAdmit = false } = {}) {
   if (isRemovedOrigin(origin) || (replaces && isRemovedOrigin(replaces))) return { listed: false, origin, removed: true, error: REMOVED_ORIGIN_ERROR };
   if (!removalsKnown()) return { listed: false, origin, notLoaded: true, error: REMOVALS_NOT_LOADED_ERROR };
+  // Its turn in the waiting line came and its read is out: answered at once.
+  if (!waitlistAdmit && waitlistAdmitting.has(origin)) return ADMISSION_READING(origin);
   const key = `${origin} ${replaces || ""}`;
   let run = registrationsInFlight.get(key);
   if (!run) {
     const t0 = Date.now();
     // Its reads are counted for the registrant (src/seller-load.js), so one
     // caller's registrations never spend another's allowance on a host.
-    run = runAsRegistrant(registrant, () => unscheduledReads.run(true, () => registerOriginNow(origin, { crawl, replaces, deadlineAt: t0 + deadlineMs })));
+    run = runAsRegistrant(registrant, () => unscheduledReads.run(true, () => registerOriginNow(origin, { crawl, replaces, deadlineAt: t0 + deadlineMs, waitlistAdmit, registrant })));
     registrationsInFlight.set(key, run);
     run.then((r) => {
       const ms = Date.now() - t0;
@@ -2800,6 +3131,9 @@ export async function registerOrigin(origin, { crawl, replaces = null, deadlineM
     }, (e) => console.warn(`[x402-index] registration of ${origin} failed: ${String(e?.message || e).slice(0, 160)}`))
       .finally(() => { if (registrationsInFlight.get(key) === run) registrationsInFlight.delete(key); });
   }
+  // An admission from the waiting line waits for the read itself: its slot
+  // stays held until the read settles (admitWaitingOrigins).
+  if (waitlistAdmit) return run;
   let timer;
   const deadline = new Promise((r) => { timer = setTimeout(() => r(REGISTER_PENDING), deadlineMs); }); // cleared on an answer; held so a caller awaiting it is answered
   const out = await Promise.race([run, deadline]).finally(() => clearTimeout(timer));
@@ -2815,7 +3149,7 @@ function registrationHeld(origin, secs, heldBy = "registration-hour") {
   return { listed: false, origin, held: true, retryAfterSeconds: secs, error: `${why}; nothing was listed or changed, register again in ${secs} s` };
 }
 
-async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 0 } = {}) {
+async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 0, waitlistAdmit = false, registrant = null } = {}) {
   // Evaluated lazily: the claimant has to be in the cache before its payTo can
   // be compared, so this is re-read at each record site rather than up front.
   const checkSuccession = async () => {
@@ -2961,37 +3295,55 @@ async function registerOriginNow(origin, { crawl, replaces = null, deadlineAt = 
       return { listed: false, origin, error: "tunnel submissions are full - quick-tunnel hostnames change every session, so their share of submission slots is capped; register a stable hostname, or retry after tunnel slots free up (a tunnel slot is released 3 days after its last successful probe)" };
     }
   }
-  if (!submittedSeeds.has(origin) && submittedSeeds.size >= submittedSeedsCap) {
-    return { listed: false, origin, error: `submission list is full - a slot frees up ${Math.round(RELEASE_AFTER_MS / 86400000)} days after its origin's last successful probe (${Math.round(SETTLED_RELEASE_AFTER_MS / 86400000)} for a seller that has settled payments, ${Math.round(TUNNEL_RELEASE_AFTER_MS / 86400000)} for a quick tunnel); open a GitHub issue to get seeded sooner` };
+  const readNewOrigin = async () => {
+    // One registrant sends a host at most an hour's ceiling of registration
+    // reads (src/seller-load.js), whichever of its origins it registers: past it
+    // that registrant is told when to retry, and nothing is sent.
+    const heldFor = await sellerLoad.registrationHeldFor(origin);
+    if (heldFor > 0) return registrationHeld(origin, heldFor);
+    const doCrawl = crawl || (async (o, opts) => {
+      const read = await crawlSeller(o, opts);
+      if (read?.heldBy && !cache.has(o)) return { error: read.error, registrationHeldFor: read.retryAfterSeconds || 60, heldBy: read.heldBy };
+      return cache.get(o) || (testnetOnlyOrigins.has(o) ? { error: TESTNET_ONLY_ERROR } : read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
+    });
+    let v;
+    // A first registration reads the paywall on its first crawl, as a re-registration does.
+    try { v = await doCrawl(origin, { deadlineAt, forcePaywall: true }); } catch (e) { v = { error: String(e?.message || e) }; }
+    if (v?.registrationHeldFor > 0) return registrationHeld(origin, v.registrationHeldFor, v.heldBy);
+    // Mainnet only: an entry whose every row is offered only on testnets is not
+    // listed (the store refuses it too; an injected crawler's entry is read here).
+    if (v && !v.error && Array.isArray(v.tools) && v.tools.length && v.tools.every(testnetOnlyRow)) v = { error: TESTNET_ONLY_ERROR };
+    // Injected test crawlers return the entry directly; the real path re-reads cache.
+    if (v && !v.error && (v.tools?.length || v.manifest)) {
+      submittedSeeds.add(origin);
+      discoveredSeeds.add(origin);
+      persistSubmittedSeeds();
+      // Listed: its place in line (when it held one) is given up.
+      if (dropFromWaitlist(origin)) persistSubmissionWaitlist();
+      if (!cache.has(origin) && crawl) cache.set(origin, { ...v, fetchedAt: Date.now() });
+      succession = await checkSuccession();
+      recordSellerRegistrationSeen(origin, { settled: originHasSettled(origin), inheritFirstSeenFrom: succession?.ok ? replaces : null });
+      return { listed: true, origin, seller: sellerSummary(origin, cache.get(origin) || v), ...(succession ? { succession } : {}) };
+    }
+    return { listed: false, origin, error: String(v?.error || "no x402 surface found (manifest, OpenAPI, or Bazaar entry)") };
+  };
+  // The waiting line (submissionDoor): a full list, or one with origins
+  // already waiting, answers a new origin with its place instead of a read.
+  // One whose turn came is read now and settled as an admission. One the
+  // admission pass took from the line was given its slot when it left.
+  if (!submittedSeeds.has(origin) && !waitlistAdmit) {
+    const door = await submissionDoor(origin, { replaces, registrant });
+    if (door?.reply) return door.reply;
+    if (door?.entry) {
+      if (!replaces && door.entry.replaces && !isRemovedOrigin(door.entry.replaces)) replaces = door.entry.replaces;
+      waitlistAdmitting.set(origin, door.entry);
+      let out;
+      try { out = await readNewOrigin(); } catch (e) { out = { listed: false, origin, ours: true, error: String(e?.message || e) }; } finally { waitlistAdmitting.delete(origin); }
+      if (!out?.listed && deadlineAt && Date.now() >= deadlineAt) out = { ...out, deadlineHit: true };
+      return settleAdmission(origin, door.entry, out);
+    }
   }
-  // One registrant sends a host at most an hour's ceiling of registration
-  // reads (src/seller-load.js), whichever of its origins it registers: past it
-  // that registrant is told when to retry, and nothing is sent.
-  const heldFor = await sellerLoad.registrationHeldFor(origin);
-  if (heldFor > 0) return registrationHeld(origin, heldFor);
-  const doCrawl = crawl || (async (o, opts) => {
-    const read = await crawlSeller(o, opts);
-    if (read?.heldBy && !cache.has(o)) return { error: read.error, registrationHeldFor: read.retryAfterSeconds || 60, heldBy: read.heldBy };
-    return cache.get(o) || (testnetOnlyOrigins.has(o) ? { error: TESTNET_ONLY_ERROR } : read?.landingHeld || read?.keptPrevious ? { error: read.error } : undefined);
-  });
-  let v;
-  // A first registration reads the paywall on its first crawl, as a re-registration does.
-  try { v = await doCrawl(origin, { deadlineAt, forcePaywall: true }); } catch (e) { v = { error: String(e?.message || e) }; }
-  if (v?.registrationHeldFor > 0) return registrationHeld(origin, v.registrationHeldFor, v.heldBy);
-  // Mainnet only: an entry whose every row is offered only on testnets is not
-  // listed (the store refuses it too; an injected crawler's entry is read here).
-  if (v && !v.error && Array.isArray(v.tools) && v.tools.length && v.tools.every(testnetOnlyRow)) v = { error: TESTNET_ONLY_ERROR };
-  // Injected test crawlers return the entry directly; the real path re-reads cache.
-  if (v && !v.error && (v.tools?.length || v.manifest)) {
-    submittedSeeds.add(origin);
-    discoveredSeeds.add(origin);
-    persistSubmittedSeeds();
-    if (!cache.has(origin) && crawl) cache.set(origin, { ...v, fetchedAt: Date.now() });
-    succession = await checkSuccession();
-    recordSellerRegistrationSeen(origin, { settled: originHasSettled(origin), inheritFirstSeenFrom: succession?.ok ? replaces : null });
-    return { listed: true, origin, seller: sellerSummary(origin, cache.get(origin) || v), ...(succession ? { succession } : {}) };
-  }
-  return { listed: false, origin, error: String(v?.error || "no x402 surface found (manifest, OpenAPI, or Bazaar entry)") };
+  return readNewOrigin();
 }
 
 // Has this origin's leaderboard row settled at least one payment? Joins on
@@ -5524,6 +5876,12 @@ function* dropUnvouchedNonProductRoutesSteps(tools = [], vouchedRoutes = [], rou
 // Throughout: an observed value beats a claimed one. A verb seen on an openapi
 // operation or a settled registry row is evidence; a manifest's silence is not.
 // The manifest still wins on description, which is the whole reason to read it.
+/** The networks `from` names that `row` does not hold. */
+function missingNetworks(row, from) {
+  if (!Array.isArray(from?.networks) || !from.networks.length) return [];
+  const have = new Set(Array.isArray(row?.networks) ? row.networks : []);
+  return from.networks.filter((n) => typeof n === "string" && n && !have.has(n));
+}
 export function mergeManifestIntoTools(manifestTools = [], existing = []) {
   if (!manifestTools.length) return existing.slice();
   // Group the seller's entries by pathname first, because how many they
@@ -5549,14 +5907,31 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
   // `describeOnly`: the entry names another verb than the row's (a priced
   // POST beside the row's free GET): the row takes the entry's words, never
   // its price, payment terms or request contract, which are that verb's.
-  const enrich = (hit, m, describeOnly = false) => {
+  // `sameVerb`: the entry names this very verb (or names none, on a path with
+  // one operation), and one row of it is on the path, so the entry's price
+  // speaks for this row:
+  //   - a row an OpenAPI left unannotated beside its priced operations reads
+  //     `paid: false`, which is the document's silence; the manifest's own
+  //     price for that verb is a statement, and it wins;
+  //   - a row a registry priced takes the seller's declared price, marked as
+  //     the OpenAPI merge marks it (priceConflict, both observations).
+  const enrich = (hit, m, describeOnly = false, sameVerb = false) => {
     if (!hit.name || hit.name === hit.route || String(hit.name).startsWith("/")) hit.name = m.name || hit.name;
     if (!hit.description) hit.description = m.description || "";
     if (describeOnly) {
       if ((!hit.slug || hit.slug === hit.route) && m.slug) hit.slug = m.slug;
       return;
     }
+    const declaredMicro = priceToMicroUsd(m.originDeclaredPrice), heldMicro = priceToMicroUsd(hit.price);
+    if (sameVerb && hit.paid === false && !hit.price && declaredMicro > 0) hit.paid = true;
     if (!hit.price && sellerNumText(m.price) !== undefined && m.price && hit.paid !== false) hit.price = m.price;
+    else if (sameVerb && hit.provenance === "bazaar" && hit.quoteSource === undefined && declaredMicro > 0
+        && heldMicro > 0 && heldMicro !== declaredMicro && !isPricedAboveZero(hit.originDeclaredPrice)) {
+      hit.price = microUsdToPrice(declaredMicro);
+      hit.priceConflict = true;
+      hit.priceResolvedFrom = "origin";
+      hit.priceObservations = { bazaar: microUsdToPrice(heldMicro), origin: microUsdToPrice(declaredMicro) };
+    }
     // The manifest's price is the origin's own declaration (see the stamp in
     // manifestRowsPassSteps), and it stays one when it reaches a row another
     // document already listed: a row priced from the manifest here without the
@@ -5573,9 +5948,14 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     // reported. A seller who documents their endpoint in OpenAPI AND declares
     // it in their manifest therefore ended up listed with `network: null`,
     // invisible to the router's chain match and to every per-chain market page.
-    // Blank-fill only: an observed live 402 outranks a manifest claim, so a row
-    // that already knows its chains keeps them.
-    if (!hit.networks?.length && m.networks?.length) hit.networks = [...m.networks];
+    // A chain the manifest adds to the ones a registry or an OpenAPI names is
+    // offered beside them. A live 402 outranks all three: what this verb's own
+    // read offered is put back by the carry-forward after this merge. Only a
+    // row known to come from a registry or a priced OpenAPI operation takes
+    // more; one that knows its chains from anywhere else keeps them.
+    const fromDocs = hit.provenance === "bazaar" || isPricedAboveZero(hit.originDeclaredPrice);
+    const more = hit.networks?.length && (Number(hit.networksVerifiedAt) > 0 || !fromDocs) ? [] : missingNetworks(hit, m);
+    if (more.length) hit.networks = [...(hit.networks || []), ...more];
     if (!Object.keys(hit.payToByNetwork || {}).length && Object.keys(m.payToByNetwork || {}).length) {
       hit.payToByNetwork = { ...m.payToByNetwork };
       // Explicit, because the hit may be a Bazaar row whose provenance would
@@ -5590,7 +5970,7 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       // address the origin's OpenAPI or live 402 gave the row is untouched.
       for (const [net, addr] of Object.entries(m.payToByNetwork || {})) {
         if (typeof addr !== "string" || !addr) continue;
-        if (hit.payToByNetwork?.[net] && payToSourceOf(hit, net) === "registry") setRowPayTo(hit, net, addr, "origin");
+        if (hit.payToByNetwork?.[net] ? payToSourceOf(hit, net) === "registry" : more.includes(net)) setRowPayTo(hit, net, addr, "origin");
       }
     }
     if (!hit.stellarPayTo && m.stellarPayTo) hit.stellarPayTo = m.stellarPayTo;
@@ -5626,7 +6006,8 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
       const entryVerb = named && indices.some((i) => String(existing[i].method || "GET").toUpperCase() === named) ? named : null;
       for (const i of indices) {
         const rowVerb = String(existing[i].method || "GET").toUpperCase();
-        enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred);
+        enrich(existing[i], e0, entryVerb != null && rowVerb !== entryVerb && !existing[i].methodInferred,
+          (rowVerb === entryVerb || (named === null && indices.length === 1)) && indices.filter((j) => String(existing[j].method || "GET").toUpperCase() === rowVerb).length === 1);
       }
       continue;
     }
@@ -5654,7 +6035,23 @@ export function mergeManifestIntoTools(manifestTools = [], existing = []) {
     for (const e of entries) {
       // A defaulted verb that the observed row corrects is no longer inferred.
       const { methodInferred, ...rest } = e;
-      append.push({ ...rest, method: forceObserved || e.method || "GET", ...(methodInferred && !forceObserved ? { methodInferred: true } : {}) });
+      const row = { ...rest, method: forceObserved || e.method || "GET", ...(methodInferred && !forceObserved ? { methodInferred: true } : {}) };
+      // What the variants leave unsaid, the seller's OpenAPI operation on this
+      // verb still says: a price, chains and payees. A registry row says what
+      // one variant sold for, not which, so it lends nothing here.
+      const own = indices.map((i) => existing[i]).find((t) => t.provenance !== "bazaar" && String(t.method || "GET").toUpperCase() === row.method);
+      if (own) {
+        if (!row.price && !isPricedPerRequest(row) && isPricedAboveZero(own.originDeclaredPrice)) {
+          row.price = own.price; row.originDeclaredPrice = own.originDeclaredPrice;
+          if (own.paid !== undefined) row.paid = own.paid;
+        }
+        if (!row.networks?.length && own.networks?.length) row.networks = [...own.networks];
+        if (!Object.keys(row.payToByNetwork || {}).length && Object.keys(own.payToByNetwork || {}).length) {
+          row.payToByNetwork = { ...own.payToByNetwork };
+          row.payToSourceByNetwork = Object.fromEntries(Object.keys(own.payToByNetwork).map((net) => [net, payToSourceOf(own, net)]));
+        }
+      }
+      append.push(row);
     }
   }
   const out = existing.filter((_, i) => !replaced.has(i));
@@ -6277,6 +6674,8 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // checked again against this row's seller origin.
     ...(o.sellerDocsUrl !== undefined ? sellerDocsFieldOf({ externalDocs: { url: o.sellerDocsUrl } }, o.seller ?? b.seller) : {}),
     price,
+    // A chain the operation names that no payment has reached yet is offered too.
+    ...(missingNetworks(bazaar, o).length ? { networks: [...(bazaar.networks || []), ...missingNetworks(bazaar, o)] } : {}),
     // What the ORIGIN itself declared this crawl, kept separately so a later
     // stage cannot quietly overwrite the seller's own current number with an
     // older learned one, and so a re-probe can tell drift from agreement.
@@ -10963,9 +11362,23 @@ async function runCrawl() {
       : (okCounts.seen ? okCounts.ok / okCounts.seen : null);
     let release;
     try { release = releaseDeadSubmissions(fraction); } catch (e) { release = { released: 0, reason: `error: ${String(e?.message || e).slice(0, 120)}` }; }
+    // The waiting line moves into the slots free now (released above, or
+    // never filled); the reads run in the background, after this cycle.
+    let admitted = 0;
+    try {
+      const adm = await admitWaitingOrigins();
+      admitted = adm.admitted;
+      if (adm.admitted || adm.waiting || adm.pruned) {
+        console.log(`[x402-index] waiting line: admitted ${adm.admitted} into ${adm.free} free slot(s), ${adm.waiting} still waiting${adm.pruned ? `, ${adm.pruned} dropped (expired, removed or already listed)` : ""}`);
+      }
+      adm.done.then((rs) => {
+        const listed = rs.filter((r) => r.listed).length;
+        if (rs.length) console.log(`[x402-index] waiting line: ${listed} of ${rs.length} admitted origin(s) listed`);
+      }, () => {});
+    } catch (e) { console.log(`[x402-index] waiting line pass failed: ${String(e?.message || e).slice(0, 160)}`); }
     const skippedBy = {};
     for (const why of skipped.values()) skippedBy[why] = (skippedBy[why] || 0) + 1;
-    lastCycleSummary = { at: new Date().toISOString(), cycle: crawlCycle, due: due.length, crawled: crawled.length, skipped: skippedBy, okFraction: fraction === null ? null : Number(fraction.toFixed(3)), oursShare: Number(oursShare.toFixed(3)), ourSide, rowsAdded, ...release };
+    lastCycleSummary = { at: new Date().toISOString(), cycle: crawlCycle, due: due.length, crawled: crawled.length, skipped: skippedBy, okFraction: fraction === null ? null : Number(fraction.toFixed(3)), oursShare: Number(oursShare.toFixed(3)), ourSide, rowsAdded, admitted, ...release };
     // One line per cycle (every ~30 min): the only way to tell from the log
     // whether the release ran, freed slots, or why it did not.
     console.log(`[x402-index] cycle ${crawlCycle}: probed ${crawled.length}${skipped.size ? ` (${skipped.size} waiting: ${Object.entries(skippedBy).map(([k, n]) => `${n} ${k}`).join(", ")})` : ""}, ok ${fraction === null ? "n/a" : (fraction * 100).toFixed(1) + "%"}, release ${release.released ? `freed ${release.released}` : `none (${release.reason})`}${rowsAdded ? `, ${rowsAdded} registration row(s) added` : ""}`);
@@ -11151,7 +11564,7 @@ function registeredOrigins() { return new Set(getSellerRegistrations().map((r) =
 export function submissionSlotStatus() {
   let tunnels = 0;
   for (const o of submittedSeeds) if (isEphemeralTunnelOrigin(o)) tunnels++;
-  return { submitted: submittedSeeds.size, cap: submittedSeedsCap, tunnels, tunnelCap: tunnelSubmissionCap(submittedSeedsCap), lastReleaseAt, lastCycle: lastCycleSummary };
+  return { submitted: submittedSeeds.size, cap: submittedSeedsCap, tunnels, tunnelCap: tunnelSubmissionCap(submittedSeedsCap), waiting: submissionWaitlist.size, admitting: waitlistAdmitting.size, lastReleaseAt, lastCycle: lastCycleSummary };
 }
 
 // Release submission slots held by origins that have been gone for a month.
@@ -12860,6 +13273,8 @@ export function startCrawler(opts = {}) {
   // bring a removed origin back before the block is in place.
   loadRemovedOrigins();
   loadSubmittedSeeds();
+  // The waiting line for a full submission list (admitted each cycle).
+  loadSubmissionWaitlist();
   // Successions survive a restart or they stop hiding the duplicate they were
   // recorded to hide, and the seller is listed twice again on the next boot.
   loadSuccessions();
@@ -13653,6 +14068,7 @@ function sellerEyeRow(t, origin, source) {
     micro: priceToMicroUsd(t?.price) ?? null,
     perRequest: t?.pricing === PRICING_PER_REQUEST,
     paidFalse: t?.paid === false,
+    verbInferred: t?.methodInferred === true,
     networks: servedNetworks(t?.networks),
     docsUrl: t?.sellerDocsUrl !== undefined ? (sellerDocsUrlFor(t.sellerDocsUrl, origin) || null) : null,
     source,
@@ -13666,6 +14082,7 @@ function sellerEyeStoredRow(t) {
     route: typeof t?.route === "string" ? t.route : null,
     micro: priceToMicroUsd(t?.price) ?? null,
     live: t?.quoteSource === "live-402",
+    networksRead: Number(t?.networksVerifiedAt) > 0 && stampIsOwn(t),
     networks: servedNetworks(t?.networks),
     payToBase: typeof t?.payToByNetwork?.[BASE_CAIP2] === "string" ? t.payToByNetwork[BASE_CAIP2] : null,
     texts: [t?.name, t?.description].filter((x) => typeof x === "string"),
@@ -13679,9 +14096,10 @@ function sellerEyeStoredRow(t) {
  * crawl derived from its document (before any probe wrote into them), the
  * published examples from the crawl's memory, and the gone and withdrawn marks
  * from their store. The manifest's rows are derived again by the crawl's own
- * reader, in a crawl-lane turn, with the listing policy's two document rules
- * applied (the seller's free endpoints, the non-product paths no registry row
- * vouches for). `null` when the index holds no entry.
+ * reader, in a crawl-lane turn. Both documents' rows pass the listing policy's
+ * rules first (the seller's free endpoints, the service paths no registry row
+ * vouches for, testnet-only rows), so a route the listing leaves out on
+ * purpose is not read as missing. `null` when the index holds no entry.
  */
 const SELLER_EYE_STEP_ROWS = 1000;
 export async function sellerEyeEvidence(origin) {
@@ -13698,29 +14116,52 @@ export async function sellerEyeEvidence(origin) {
   };
   let manifest = null;
   try { manifest = await previousManifestDoc(v, origin); } catch { manifest = null; }
+  // The listing policy on one document's rows, as the crawl applies it: the
+  // seller's free endpoints, and the service paths (health, docs, login,
+  // webhooks) no registry row vouches for and no price sells, are not listed,
+  // nor is a row offered on testnets alone.
+  const registryRows = bazaarToolsByOrigin.get(origin) || [];
+  const sold = async (rows) => {
+    const walk = dropUnvouchedNonProductRoutesSteps(rows, registryRows, (t) => t?.route);
+    return rows.length + registryRows.length > FALLBACK_PASS_TURN_ROWS
+      ? crawlWalkLaned("eye-listed", { origin, doc: `${rows.length}-rows` }, walk) : runSteps(walk);
+  };
+  const listable = async (rows) => dropTestnetOnlyRows({ tools: await sold(dropDeclaredFreeEndpoints(rows, manifest)) }).entry.tools;
+  // A service path at a price of zero (a free sign-up) sells nothing: the
+  // listing may leave it out, so its absence is no finding (`optional`).
+  const docRows = async (rows, source) => {
+    const out = await mapLaned(rows, (t) => sellerEyeRow(t, origin, source));
+    const zero = [];
+    out.forEach((row, i) => { if (row.micro === 0) zero.push({ ...rows[i], price: null, paid: null, at: i }); });
+    if (zero.length) {
+      const kept = new Set((await sold(zero)).map((t) => t.at));
+      for (const { at } of zero) if (!kept.has(at)) out[at].optional = true;
+    }
+    return out;
+  };
   let manifestRows = null, manifestComplete = false;
   if (manifest && typeof manifest === "object" && !Array.isArray(manifest) && !manifest.synthesized) {
     await crawlLaneTurn();
     try {
       // A long catalogue is read in lane slices (crawlManifestRows); the passes after it take the turn its last slice ends in.
       const read = await crawlManifestRows(manifest, origin, {}, (fn) => fn());
-      const registryRoutes = (bazaarToolsByOrigin.get(origin) || []).map((t) => t?.route);
-      manifestRows = dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(read, manifest), registryRoutes);
+      manifestRows = await listable(read);
       manifestComplete = manifestReadComplete(manifest);
     } catch { manifestRows = null; }
   }
-  if (manifestRows) manifestRows = await mapLaned(manifestRows, (t) => sellerEyeRow(t, origin, "manifest"));
+  if (manifestRows) manifestRows = await docRows(manifestRows, "manifest");
   let openapi = null;
   if (v.openapiSummary || Array.isArray(v.openapiTools) || Buffer.isBuffer(v.openapiPacked)) {
     try { openapi = await previousOpenapiRows(v, origin); } catch { openapi = null; }
   }
-  const openapiRows = openapi ? await mapLaned(openapi.tools, (t) => sellerEyeRow(t, origin, "openapi")) : null;
+  const openapiRows = openapi ? await docRows(await listable(openapi.tools), "openapi") : null;
   const examples = probeExampleMemo.merged(origin);
   const stored = await mapLaned(Array.isArray(v.tools) ? v.tools : [], sellerEyeStoredRow);
   return {
     manifestRows,
     manifestComplete,
     openapiRows,
+    registryRows: await mapLaned(registryRows, (t) => sellerEyeRow(t, origin, "registry")),
     openapiRoutes: openapi ? openapi.routes.map((r) => (typeof r === "string" ? r : r?.route)).filter((r) => typeof r === "string") : null,
     // Whether every document that may declare this seller's routes is held:
     // its manifest (the discovery path), and its OpenAPI when it has one.
