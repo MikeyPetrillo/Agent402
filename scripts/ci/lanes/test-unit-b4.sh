@@ -169,7 +169,7 @@ t node scripts/test-operator-seed.js
 # "MPP self-registration probe hint (optional path/method: validated, probed, kept only on success, persisted with the seed - offline)"
 t node scripts/test-mpp-index-hint.js
 
-# @step 3: Offline suites (205 scripts, one process each)
+# @step 3: Offline suites (206 scripts, one process each)
 # Tollbooth CLI settles x402 + MPP from env (real CLI process vs stub facilitator; mppx + @x402/fetch buys settle once each; misconfig fails closed)
 t node scripts/test-tollbooth-cli.js
 # Tollbooth init: one command writes a 0600 config (fresh secret and admin token, refusals for a payTo without a facilitator and a root listing) that boots with --config (bots 402, browsers proxied free, the environment wins); a listed gate serves /.well-known/x402, answers the index probe and router 402, and the index's manifest reader lists it (real CLI process vs stub facilitator)
@@ -295,6 +295,8 @@ t node scripts/test-readers-turns.js
 # The directory's sliced walk reads each origin's entry when it reaches it, so rows stored during a walk are screened once, not walked in their replaced form and screened again (offline)
 t node scripts/test-flatten-current-entry.js
 t node scripts/test-offload-stalls.js
+# The seller summaries after a crawl cycle: the reader's turn stays short, the rebuild runs in slices; deletions read at once; failing or overdue slices fall back to an in-line build (offline)
+t node scripts/test-routable-summaries-turns.js
 # A registry-fallback crawl of a 77k-row seller takes its whole-list passes across turns (offline)
 t node scripts/test-fallback-crawl-turn.js
 # A crawl cycle on a production-sized index (discovery, two full cycles, the MPP crawl) holds no turn long: one crawl's step per loop iteration, the route index's slices on time (offline)

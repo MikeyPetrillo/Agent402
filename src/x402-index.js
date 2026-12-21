@@ -13809,9 +13809,12 @@ function routableRebuildIsSmall() {
   }
   return true;
 }
-// Bounds on serving the last summaries: past ROUTABLE_SUMMARY_MAX_STALE_MS of
-// age, or once ROUTABLE_SUMMARY_MAX_FAILURES sliced builds in a row have
-// failed, a stale read rebuilds in its own call again, so a build that keeps
+// Bounds on serving the last summaries: once a sliced rebuild has been
+// pending or failing for ROUTABLE_SUMMARY_MAX_STALE_MS (counted from the
+// stale read that first started one, not from the last build: summaries
+// merely old after a quiet spell still rebuild in slices), or once
+// ROUTABLE_SUMMARY_MAX_FAILURES sliced builds in a row have failed, a stale
+// read rebuilds in its own call again, so a build that keeps
 // throwing surfaces to the reader (as before slicing) instead of leaving the
 // summaries stale for good. Each failure is counted under the
 // "routable-summaries" name (src/contained-turn.js), which the repeating-
@@ -13823,10 +13826,12 @@ const ROUTABLE_SUMMARY_MAX_FAILURES = 3;
 const ROUTABLE_SUMMARY_CHAIN_MS = 5_000;
 const ROUTABLE_SUMMARY_JOB = "routable-summaries";
 let routableSummaryFailures = 0; // sliced builds failed since the last good build
+let routableStaleSince = 0; // when a stale read first started a sliced rebuild that has not landed (0: none)
 let routableSummaryFault = null; // test seam: called as a build starts
 function storeRoutableSummaries(at, size, deletes, out, sliced) {
   routableSummaryMemo = { at, size, deletes, sliced, out: Object.freeze(out) };
   routableSummaryFailures = 0;
+  routableStaleSince = 0;
   noteContainedOk(ROUTABLE_SUMMARY_JOB);
   return routableSummaryMemo.out;
 }
@@ -13835,18 +13840,21 @@ export function routableSellerSummaries() {
   const now = Date.now();
   const memo = routableSummaryMemo;
   if (memo && memo.size === cache.size && now - memo.at < ROUTABLE_SUMMARY_TTL_MS) return routableSummariesServed(memo);
-  if (memo && routableSummaryBuild) return routableSummariesServed(memo);
+  const overdue = routableStaleSince > 0 && now - routableStaleSince >= ROUTABLE_SUMMARY_MAX_STALE_MS;
+  if (memo && routableSummaryBuild && !overdue) return routableSummariesServed(memo);
   // The first build has nothing to serve meanwhile: built here (the boot's
   // warm builds it in slices before any reader). So is a small rebuild, and
-  // one whose last summaries are too old or whose sliced builds keep failing
-  // (a throw reaches this reader).
-  const inLine = !memo || routableRebuildIsSmall() || now - memo.at >= ROUTABLE_SUMMARY_MAX_STALE_MS || routableSummaryFailures >= ROUTABLE_SUMMARY_MAX_FAILURES;
+  // one whose sliced rebuild is overdue or keeps failing (a throw reaches
+  // this reader).
+  const inLine = !memo || overdue || routableSummaryFailures >= ROUTABLE_SUMMARY_MAX_FAILURES || routableRebuildIsSmall();
   if (inLine) {
+    routableSummaryBuild = null; // an overdue build still running lands nowhere
     const deletes = cacheDeletes, size = cache.size;
     return storeRoutableSummaries(now, size, deletes, buildRoutableSellerSummaries(), false);
   }
   if (memo.sliced && now - memo.at < ROUTABLE_SUMMARY_CHAIN_MS) return routableSummariesServed(memo);
   const size = cache.size, deletes = cacheDeletes;
+  if (!routableStaleSince) routableStaleSince = now;
   const build = runAsJob(ROUTABLE_SUMMARY_JOB, async () => {
     await yieldToLoop(); // never in the reader's turn
     const out = await runSlicedAsync(routableSummarySteps());
@@ -13862,13 +13870,14 @@ export function routableSellerSummaries() {
   }).finally(() => { if (routableSummaryBuild === build) routableSummaryBuild = null; });
   return routableSummariesServed(memo);
 }
-export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; routableSummaryBuild = null; routableSummaryServed = null; routableSummaryFailures = 0; }
+export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; routableSummaryBuild = null; routableSummaryServed = null; routableSummaryFailures = 0; routableStaleSince = 0; }
 /** The sliced rebuild a stale read started, or null (tests). */
 export function _routableSummaryBuildForTest() { return routableSummaryBuild; }
-/** Test seams: a fault thrown as each build starts; the failure count; the memo's age moved back. */
+/** Test seams: a fault thrown as each build starts; the failure count; the memo's age, and the pending rebuild's, moved back. */
 export function __setRoutableSummaryFaultForTest(fn) { routableSummaryFault = typeof fn === "function" ? fn : null; }
 export function _routableSummaryFailuresForTest() { return routableSummaryFailures; }
 export function __ageRoutableSummaryMemoForTest(ms) { if (routableSummaryMemo) routableSummaryMemo = { ...routableSummaryMemo, at: routableSummaryMemo.at - ms }; }
+export function __ageRoutableStaleSinceForTest(ms) { if (routableStaleSince) routableStaleSince -= ms; }
 
 // The seller lookup the search surfaces read (src/seller-lookup.js): Maps over
 // every held seller (host, parent host, name, payTo), rebuilt in slices once

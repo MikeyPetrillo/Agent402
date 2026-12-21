@@ -16,8 +16,10 @@
 //   4. a small change is still read in the same call;
 //   5. sliced builds that keep failing are counted (the contained-turn word)
 //      and, after the third, a stale read rebuilds in line so the throw
-//      reaches the reader; summaries older than five minutes do too; and a
-//      sliced build that just landed is not chained at once.
+//      reaches the reader; so does one whose sliced rebuild has been pending
+//      or failing for five minutes, while summaries merely old after a quiet
+//      spell still rebuild in slices; and a sliced build that just landed is
+//      not chained at once.
 //
 //   node scripts/test-routable-summaries-turns.js
 process.env.X402_INDEX_CRAWL = "off";
@@ -137,13 +139,46 @@ x.__setRoutableSummaryFaultForTest(null);
 const healed = x.routableSellerSummaries();
 ok(healed.length === direct.length - 1 && x._routableSummaryFailuresForTest() === 0, "once the build works again the reader gets fresh summaries and the count clears");
 
-// Age: summaries over five minutes old are rebuilt in line, however much changed.
+// Age: summaries merely old (no rebuild pending) after a quiet spell still
+// rebuild in slices on a big change: the first read is never the 1.4 s turn.
 crawlCycle();
 await sleep(5);
 x.__ageRoutableSummaryMemoForTest(5 * 60_000 + 1000);
+const quiet0 = oursMs();
+const quietServed = x.routableSellerSummaries();
+const quietMs = oursMs() - quiet0;
+ok(!!x._routableSummaryBuildForTest?.() && quietServed.length > 0 && quietMs < readBound, `summaries over five minutes old, then a whole crawl cycle: the first read is served while the rebuild runs in slices (${quietMs.toFixed(1)} ms in the reader's call)`);
+await settle();
+
+// A sliced rebuild pending (here: failing) for five minutes is rebuilt in line.
+x.__setRoutableSummaryFaultForTest(() => { throw boom; });
+crawlCycle();
+await sleep(5);
+x.__ageRoutableSummaryMemoForTest(6000); // past the five seconds a landed build holds off the next
+x.routableSellerSummaries();
+await settle();
+ok(x._routableSummaryFailuresForTest() === 1, "one sliced rebuild failed; the summaries serve on");
+x.__setRoutableSummaryFaultForTest(null);
+x.__ageRoutableStaleSinceForTest(5 * 60_000 + 1000);
 const cycleNow = cycle;
 const aged = x.routableSellerSummaries();
-ok(!x._routableSummaryBuildForTest?.() && aged.find((s) => s.origin === "https://seller1.example")?.payToByNetwork?.["eip155:8453"] === "0x" + String(cycleNow).padStart(40, "a"), "summaries older than five minutes are rebuilt in the reader's call");
+ok(!x._routableSummaryBuildForTest?.() && x._routableSummaryFailuresForTest() === 0 && aged.find((s) => s.origin === "https://seller1.example")?.payToByNetwork?.["eip155:8453"] === "0x" + String(cycleNow).padStart(40, "a"), "a sliced rebuild pending or failing for five minutes is followed by one in the reader's call");
+
+// A sliced build still in flight five minutes after it started (one that
+// never finishes) is not waited on: the next read rebuilds in line.
+crawlCycle();
+await sleep(5);
+x.__ageRoutableSummaryMemoForTest(6000);
+x.routableSellerSummaries();
+const hung = x._routableSummaryBuildForTest?.();
+x.__ageRoutableStaleSinceForTest(5 * 60_000 + 1000);
+const cycleHung = cycle;
+const overdue = x.routableSellerSummaries();
+ok(!!hung && !x._routableSummaryBuildForTest?.() && overdue.find((s) => s.origin === "https://seller1.example")?.payToByNetwork?.["eip155:8453"] === "0x" + String(cycleHung).padStart(40, "a"), "a sliced build in flight for five minutes is not waited on: the next read rebuilds in its own call");
+if (hung) await hung.catch(() => {});
+await sleep(5);
+const afterHung = x.routableSellerSummaries();
+ok(afterHung.find((s) => s.origin === "https://seller1.example")?.payToByNetwork?.["eip155:8453"] === "0x" + String(cycleHung).padStart(40, "a"), "...and the abandoned build, when it lands, does not replace the in-line one");
 
 // Chaining: a sliced build that just landed is not followed at once.
 crawlCycle();
