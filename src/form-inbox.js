@@ -247,15 +247,20 @@ const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) 
 //     a card is written: a list of numbers ("218,96,189,78") is not read as one.
 // Each card's span [start, end) is pushed to `out`.
 const LOOSE_GAP_RE = /^[ .-]+$/;
+// Two groups on two lines ("41111111" then "11111111"): one or more line
+// breaks, spaces or tabs beside them, read only for a window of exactly two
+// groups (a column of numbers is not read as one card).
+const LINE_GAP_RE = /^[ \t]*(?:\r?\n[ \t]*)+$/;
 const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
 const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
 function cardWindowSpans(v, groups, out) {
   const n = groups.length;
-  const loose = new Uint8Array(n), printed = new Uint8Array(n);
+  const loose = new Uint8Array(n), printed = new Uint8Array(n), line = new Uint8Array(n);
   for (let i = 1; i < n; i++) {
     const raw = v.slice(groups[i - 1].end, groups[i].start);
     loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
+    line[i] = LINE_GAP_RE.test(raw) ? 1 : 0;
     printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
   }
   const len = (i) => groups[i].digits.length;
@@ -277,6 +282,8 @@ function cardWindowSpans(v, groups, out) {
         if (d.length >= 13 && e > s) push(s, e, d, false);
       }
     }
+    // two groups on two lines
+    if (alone && s + 1 < n && line[s + 1] && len(s) + len(s + 1) >= 13 && len(s) + len(s + 1) <= 19) push(s, s + 1, g.digits + groups[s + 1].digits, false);
     // printed
     if (alone && len(s) === 4 && s + 2 < n && printed[s + 1] && printed[s + 2]) {
       const d3 = g.digits + groups[s + 1].digits + groups[s + 2].digits;
@@ -531,6 +538,29 @@ function phraseSpans(v, out, { fields = false } = {}) {
   for (let k = 1; !fields && k < runs.length; k++) {
     const a = runs[k - 1], b = runs[k];
     if (b[0] - a[1] - 1 <= PHRASE_BREAK_MAX && Math.min(size(a), size(b)) >= PHRASE_RUN_MIN && size(a) + size(b) >= 12) { put(...a); put(...b); }
+  }
+  // Two halves when one or both carry a filler word, the same one between
+  // every two of its listed words ("abandon um ability um ..."), with no
+  // more than PHRASE_BREAK_MAX other words between the halves (none in a
+  // post read whole, where they can be another field's own): the two evasions
+  // the readings above take one at a time, together.
+  const segs = runs.filter((r) => size(r) >= PHRASE_RUN_MIN).map(([a, b]) => ({ a, b, step: 1, n: b - a + 1 }));
+  for (let i = 0; i < words.length;) {
+    if (!words[i].on) { i++; continue; }
+    let last = i, filler = null, n = 1;
+    while (last + 2 < words.length && words[last + 2].on && !words[last + 1].on && (filler === null || words[last + 1].w === filler)) { filler = words[last + 1].w; last += 2; n++; }
+    if (n >= PHRASE_RUN_MIN) segs.push({ a: i, b: last, step: 2, n });
+    i = n > 1 ? last : i + 1;
+  }
+  segs.sort((x, y) => x.a - y.a || y.b - x.b);
+  const gapMax = fields ? 0 : PHRASE_BREAK_MAX;
+  for (let k = 1; k < segs.length; k++) {
+    const x = segs[k - 1], y = segs[k];
+    if (x.step === 1 && y.step === 1) continue; // read above
+    if (y.a - x.b - 1 > gapMax || y.b <= x.b) continue;
+    // listed words of the two, counted once where they overlap
+    const shared = y.a > x.b ? 0 : (y.step === 1 ? (x.step === 1 ? x.b - y.a + 1 : Math.floor((x.b - Math.max(y.a, x.a)) / 2) + 1) : Math.floor((x.b - y.a) / 2) + 1);
+    if (x.n + y.n - shared >= 12) { put(x.a, x.b); put(y.a, y.b); }
   }
   // One run: nothing stands between any two.
   for (let step = 1; step <= (runs.length === 1 ? 1 : fields ? 2 : 3); step++) for (let from = 0; from < step; from++) {

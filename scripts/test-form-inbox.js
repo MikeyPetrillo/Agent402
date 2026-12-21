@@ -1495,5 +1495,33 @@ let tsId = null;
   }
 }
 
+// Two evasions together, each masked alone: a card in two groups on two
+// lines of one field, and a phrase whose halves carry a filler word, split
+// across fields or with commas in the other half. Controls: a column of
+// numbers, an ordinary list with "and", two short lists in two fields.
+{
+  const w = BIP39_ENGLISH.slice(0, 12);
+  const post = (vals) => fi.maskPost(vals, { names: vals.map((_, i) => `message${i}`) });
+  const leaks = (vals, pieces) => { const flat = post(vals).values.join(" | "); return pieces.every((x) => flat.includes(x)); };
+  for (const [label, vals] of [
+    ["8 and 8 digits on two lines (CRLF)", ["my card\r\n41111111\r\n11111111\r\nexp 12/29"]],
+    ["12 and 4 digits on two lines", ["411111111111\n1111"]],
+    ["4 and 12 digits on two lines", ["4111\n111111111111"]],
+    ["8 and 8 digits, a blank line between", ["41111111\n\n11111111"]],
+  ]) ok(post(vals).masked && !post(vals).values.join("").replace(/\D/g, "").includes("4111111111111111"), `card split across two lines is masked: ${label}`);
+  for (const [label, vals] of [
+    ["filler half, comma half, one field", [`${w.slice(0, 6).join(" um ")} ${w.slice(6).join(" , ")}`]],
+    ["filler halves in two fields", [w.slice(0, 6).join(" um "), w.slice(6).join(" um ")]],
+    ["filler half and comma half in two fields", [w.slice(0, 6).join(" um "), w.slice(6).join(" , ")]],
+    ["'and' filler halves in two fields", [w.slice(0, 6).join(" and "), w.slice(6).join(" and ")]],
+  ]) ok(!leaks(vals, w), `phrase with two evasions together is masked: ${label}`);
+  for (const [label, vals] of [
+    ["a column of order numbers", ["orders:\n12345678\n87654321\n11223344"]],
+    ["a shopping list with and", ["we need apples and pears and milk and bread and eggs, then call about the order today"]],
+    ["two short lists in two fields", ["red and blue and green", "north and south and east and west"]],
+    ["prose", ["Please call me about the order and the delivery, I am able to pay above the price if the address is right."]],
+  ]) ok(!post(vals).masked, `control kept as sent: ${label}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -20,6 +20,9 @@ Search:
 Install:
 - The install hints and the install guides say what to do after changing the pinned version: run `npx -y agent402-mcp@<version> --version` once before restarting the app, or install it globally, so the first start is not a download that can outlast the app's start-up limit.
 
+Forms:
+- A card number written in two groups on two lines of one message, and a recovery phrase split in halves where a filler word sits between the words of one half (in one message or across two fields), are now masked before the post is stored, as each already was when written one of those ways alone.
+
 ## v2.29.10 - 2026-12-21
 
 ### 2026-12-21 (Fewer pauses after a crawl)

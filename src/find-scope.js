@@ -55,6 +55,8 @@ export const NOT_OFFERED_ASPECTS = Object.freeze([
     // ("wheelchair accessibility of venues" is another question).
     strong: / (?:a11y|wcag)(?= )/,
     context: / (?:web|website|websites|site|sites|webpage|webpages|page|pages|app|apps|url|urls|html|pdf|pdfs|document|documents|audit|audits|check|checks|checker|test|tests|testing|scan|scanner|compliance|compliant|contrast|aria|screen readers?|ui|ux|frontend|seo|launch|lighthouse|ada)(?= )/,
+    // A clear web word ("our office website") wins over a place word.
+    web: / (?:web|website|websites|site|sites|webpage|webpages|page|pages|app|apps|url|urls|html|pdf|pdfs|ui|frontend)(?= )/,
     physical: / (?:wheelchair|wheelchairs|venue|venues|building|buildings|transit|station|stations|parking|hotel|hotels|restaurant|restaurants|ramp|ramps|elevator|elevators|airport|airports|campus|office|offices|bathroom|bathrooms|restroom|restrooms|park|parks|trail|trails|stadium|museum|museums)(?= )/,
     with: /(?<= )(?:accessible|inaccessible|(?:colou?r )?contrast(?: ratios?)?|aria(?: labels?| roles?)?|alt text|keyboard navigation|focus order|screen readers?|section 508)(?= )/g,
     // Another website check the query names beside it: only then is the
@@ -71,7 +73,7 @@ const namesCore = (a, text) => { a.core.lastIndex = 0; const hit = a.core.test(t
 /** Does the normalized query ask for the aspect: its core word, read in a
  *  web or check context (or a word that is the web's alone), never beside a
  *  physical place? */
-const asksFor = (a, text) => namesCore(a, text) && !a.physical.test(text) && (a.strong.test(text) || a.context.test(text));
+const asksFor = (a, text) => namesCore(a, text) && (a.web.test(text) || !a.physical.test(text)) && (a.strong.test(text) || a.context.test(text));
 
 /** The aspects a query asks for, and the query with their words set aside.
  *  `restHasTask` is true only when the rest names another check of the

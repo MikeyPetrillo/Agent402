@@ -111,6 +111,11 @@ try {
     ok(r.rarestTermCovered === true && !r.weakMatches, `control "${q}" stays served (${r.results[0]?.slug})`);
   }
   for (const q of ["screen reader text extraction from pdf", "section 508 compliance pdf"]) ok(!("notOffered" in (await find(q))), `control "${q}" carries no notOffered note`);
+  // A clear web word wins over a place word beside it.
+  for (const q of ["accessibility audit of our office website", "hotel website accessibility check"]) {
+    const r = await find(q);
+    ok(r.capabilityGap === "accessibility" && r.rarestTermCovered === false && r.notOffered?.[0]?.aspect === "accessibility", `"${q}" is the accessibility gap (${r.capabilityGap})`);
+  }
   // A query in a capability gap as written keeps the gap beside the aspect:
   // its rest, in normalized words, loses the IP literal that put it there.
   for (const q of ["where is 8.8.8.8 located? accessibility and dns", "which country is 1.1.1.1 in, accessibility and ssl", "where is 8.8.8.8 located? wcag and dns", "which country is 1.1.1.1 in, wcag and ssl"]) {

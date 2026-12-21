@@ -47,8 +47,7 @@ export function searchSummary(text, max = SEARCH_SUMMARY_MAX) {
   // it, so no word is ever cut.
   let kept = trimEnd(space > 0 ? cut.slice(0, space) : cut);
   // Nor on an abbreviation: "e.g.…" drops the abbreviation.
-  const last = kept.lastIndexOf(" ");
-  if (last > 0 && abbreviationAt(kept, kept.length - 1)) kept = trimEnd(kept.slice(0, last));
+  for (let last = kept.lastIndexOf(" "); last > 0 && abbreviationAt(kept, kept.length - 1); last = kept.lastIndexOf(" ")) kept = trimEnd(kept.slice(0, last));
   return `${kept}…`;
 }
 
