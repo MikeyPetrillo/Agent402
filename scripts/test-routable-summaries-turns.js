@@ -13,7 +13,11 @@
 //      same rows runs several times that;
 //   2. the rebuilt summaries equal a one-turn build of the same cache;
 //   3. an origin deleted while a stale memo serves is left out at once;
-//   4. a small change is still read in the same call.
+//   4. a small change is still read in the same call;
+//   5. sliced builds that keep failing are counted (the contained-turn word)
+//      and, after the third, a stale read rebuilds in line so the throw
+//      reaches the reader; summaries older than five minutes do too; and a
+//      sliced build that just landed is not chained at once.
 //
 //   node scripts/test-routable-summaries-turns.js
 process.env.X402_INDEX_CRAWL = "off";
@@ -107,6 +111,49 @@ cache.set(o3, { ...v3, tools: v3.tools.map((t, i) => (i === 0 ? { ...t, payToByN
 await sleep(5);
 const small = x.routableSellerSummaries();
 ok(small.find((s) => s.origin === o3)?.payToByNetwork?.["eip155:8453"] === "0x" + "b".repeat(40) && !x._routableSummaryBuildForTest?.(), "a one-row change is rebuilt in the reader's call, as before");
+
+// 5. Failures: counted, bounded, then surfaced.
+const ct = await import("../src/contained-turn.js");
+ct._resetContainedTurnsForTest({ log: () => {} });
+const boom = new Error("summaries fault");
+const settle = async () => { const b = x._routableSummaryBuildForTest?.(); if (b) await b.catch(() => {}); await sleep(5); };
+x.__setRoutableSummaryFaultForTest(() => { throw boom; });
+let servedDuringFaults = 0;
+for (let i = 0; i < 3; i++) {
+  crawlCycle();
+  await sleep(5);
+  const got = x.routableSellerSummaries(); // stale summaries, a failing build started
+  if (got.length > 0) servedDuringFaults++;
+  await settle();
+}
+ok(x._routableSummaryFailuresForTest() === 3 && servedDuringFaults === 3, `three failing sliced builds are counted while the last summaries serve (${x._routableSummaryFailuresForTest()} failures)`);
+{ const row = ct.containedTurnsSummary().byName["routable-summaries"]; ok(row?.count === 3 && row.throwingRuns === 3 && row.lastMessage === "summaries fault", `...each counted under routable-summaries by the contained-turn counter (${JSON.stringify(row)})`); }
+crawlCycle();
+await sleep(5);
+let threw = null;
+try { x.routableSellerSummaries(); } catch (e) { threw = e; }
+ok(threw === boom && !x._routableSummaryBuildForTest?.(), "after the third failure a stale read rebuilds in line, and the build's throw reaches the reader");
+x.__setRoutableSummaryFaultForTest(null);
+const healed = x.routableSellerSummaries();
+ok(healed.length === direct.length - 1 && x._routableSummaryFailuresForTest() === 0, "once the build works again the reader gets fresh summaries and the count clears");
+
+// Age: summaries over five minutes old are rebuilt in line, however much changed.
+crawlCycle();
+await sleep(5);
+x.__ageRoutableSummaryMemoForTest(5 * 60_000 + 1000);
+const cycleNow = cycle;
+const aged = x.routableSellerSummaries();
+ok(!x._routableSummaryBuildForTest?.() && aged.find((s) => s.origin === "https://seller1.example")?.payToByNetwork?.["eip155:8453"] === "0x" + String(cycleNow).padStart(40, "a"), "summaries older than five minutes are rebuilt in the reader's call");
+
+// Chaining: a sliced build that just landed is not followed at once.
+crawlCycle();
+await sleep(5);
+x.routableSellerSummaries();
+await settle();
+crawlCycle();
+await sleep(5);
+const held = x.routableSellerSummaries();
+ok(!x._routableSummaryBuildForTest?.() && held.length > 0, "a sliced build that landed under five seconds ago is not chained by the next stale read");
 
 console.log(`\ntest-routable-summaries-turns: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

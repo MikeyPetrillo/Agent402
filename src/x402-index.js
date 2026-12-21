@@ -520,7 +520,7 @@ import { sellerDocsUrlFor, sellerDocsFieldOf, storedSellerDocsField, SELLER_DOCS
 export { sellerDocsUrlFor, SELLER_DOCS_URL_MAX, SELLER_DOCS_URL_LEGEND };
 import { timSortSteps } from "./timsort-steps.js";
 import { registerMemoryStore, approxBytes } from "./memory-stores.js";
-import { contained } from "./contained-turn.js";
+import { contained, noteContainedThrow, noteContainedOk } from "./contained-turn.js";
 import { noteTurn, timeSpan, runAsJob } from "./active-jobs.js";
 import { createTurns, scheduleIndexWork, TURN_MAX_MS } from "./index-work-turns.js";
 import { acquireHeavy, runHeavy, heavyCheckpoint } from "./heavy-turns.js";
@@ -13809,6 +13809,27 @@ function routableRebuildIsSmall() {
   }
   return true;
 }
+// Bounds on serving the last summaries: past ROUTABLE_SUMMARY_MAX_STALE_MS of
+// age, or once ROUTABLE_SUMMARY_MAX_FAILURES sliced builds in a row have
+// failed, a stale read rebuilds in its own call again, so a build that keeps
+// throwing surfaces to the reader (as before slicing) instead of leaving the
+// summaries stale for good. Each failure is counted under the
+// "routable-summaries" name (src/contained-turn.js), which the repeating-
+// throws word reads. A sliced build that landed under
+// ROUTABLE_SUMMARY_CHAIN_MS ago is not followed at once by another when the
+// cache has moved on: the summaries serve as they are until then.
+const ROUTABLE_SUMMARY_MAX_STALE_MS = 5 * 60_000;
+const ROUTABLE_SUMMARY_MAX_FAILURES = 3;
+const ROUTABLE_SUMMARY_CHAIN_MS = 5_000;
+const ROUTABLE_SUMMARY_JOB = "routable-summaries";
+let routableSummaryFailures = 0; // sliced builds failed since the last good build
+let routableSummaryFault = null; // test seam: called as a build starts
+function storeRoutableSummaries(at, size, deletes, out, sliced) {
+  routableSummaryMemo = { at, size, deletes, sliced, out: Object.freeze(out) };
+  routableSummaryFailures = 0;
+  noteContainedOk(ROUTABLE_SUMMARY_JOB);
+  return routableSummaryMemo.out;
+}
 export function routableSellerSummaries() {
   if (!removalsKnown()) return Object.freeze([]); // fail closed until the removal list is read (not memoized)
   const now = Date.now();
@@ -13816,29 +13837,38 @@ export function routableSellerSummaries() {
   if (memo && memo.size === cache.size && now - memo.at < ROUTABLE_SUMMARY_TTL_MS) return routableSummariesServed(memo);
   if (memo && routableSummaryBuild) return routableSummariesServed(memo);
   // The first build has nothing to serve meanwhile: built here (the boot's
-  // warm builds it in slices before any reader). So is a small rebuild.
-  if (!memo || routableRebuildIsSmall()) {
-    const deletes = cacheDeletes;
-    const out = buildRoutableSellerSummaries();
-    routableSummaryMemo = { at: now, size: cache.size, deletes, out: Object.freeze(out) };
-    return routableSummaryMemo.out;
+  // warm builds it in slices before any reader). So is a small rebuild, and
+  // one whose last summaries are too old or whose sliced builds keep failing
+  // (a throw reaches this reader).
+  const inLine = !memo || routableRebuildIsSmall() || now - memo.at >= ROUTABLE_SUMMARY_MAX_STALE_MS || routableSummaryFailures >= ROUTABLE_SUMMARY_MAX_FAILURES;
+  if (inLine) {
+    const deletes = cacheDeletes, size = cache.size;
+    return storeRoutableSummaries(now, size, deletes, buildRoutableSellerSummaries(), false);
   }
+  if (memo.sliced && now - memo.at < ROUTABLE_SUMMARY_CHAIN_MS) return routableSummariesServed(memo);
   const size = cache.size, deletes = cacheDeletes;
-  const build = runAsJob("routable-summaries", async () => {
+  const build = runAsJob(ROUTABLE_SUMMARY_JOB, async () => {
     await yieldToLoop(); // never in the reader's turn
     const out = await runSlicedAsync(routableSummarySteps());
     // Stored even when the cache moved meanwhile: it is no older than what it
     // replaces, and the next read past a size change rebuilds from the kept rows.
-    if (routableSummaryBuild === build) routableSummaryMemo = { at: Date.now(), size, deletes, out: Object.freeze(out) };
+    if (routableSummaryBuild === build) storeRoutableSummaries(Date.now(), size, deletes, out, true);
   });
   routableSummaryBuild = build;
-  build.catch((e) => console.warn(`[index] seller summaries rebuild failed: ${String(e?.message || e).slice(0, 120)}`))
-    .finally(() => { if (routableSummaryBuild === build) routableSummaryBuild = null; });
+  build.catch((e) => {
+    if (routableSummaryBuild !== build) return;
+    routableSummaryFailures++;
+    noteContainedThrow(ROUTABLE_SUMMARY_JOB, e, { run: true });
+  }).finally(() => { if (routableSummaryBuild === build) routableSummaryBuild = null; });
   return routableSummariesServed(memo);
 }
-export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; routableSummaryBuild = null; routableSummaryServed = null; }
+export function __resetRoutableSummaryMemoForTest() { routableSummaryMemo = null; routableSummaryBuild = null; routableSummaryServed = null; routableSummaryFailures = 0; }
 /** The sliced rebuild a stale read started, or null (tests). */
 export function _routableSummaryBuildForTest() { return routableSummaryBuild; }
+/** Test seams: a fault thrown as each build starts; the failure count; the memo's age moved back. */
+export function __setRoutableSummaryFaultForTest(fn) { routableSummaryFault = typeof fn === "function" ? fn : null; }
+export function _routableSummaryFailuresForTest() { return routableSummaryFailures; }
+export function __ageRoutableSummaryMemoForTest(ms) { if (routableSummaryMemo) routableSummaryMemo = { ...routableSummaryMemo, at: routableSummaryMemo.at - ms }; }
 
 // The seller lookup the search surfaces read (src/seller-lookup.js): Maps over
 // every held seller (host, parent host, name, payTo), rebuilt in slices once
@@ -13909,9 +13939,10 @@ export async function warmRoutableSellerSummaries() {
   if (routableSummaryBuild) { await routableSummaryBuild.catch(() => {}); return; }
   const size = cache.size, deletes = cacheDeletes;
   const out = await runSlicedAsync(routableSummarySteps());
-  if (cache.size === size) routableSummaryMemo = { at: Date.now(), size, deletes, out: Object.freeze(out) };
+  if (cache.size === size) storeRoutableSummaries(Date.now(), size, deletes, out, false);
 }
 function* routableSummarySteps() {
+  if (routableSummaryFault) routableSummaryFault();
   const out = [];
   // The alias walk in steps too, so the sliced warm does not take it in one turn.
   const aliasOrigins = yield* computeAliasOriginsSteps(cache);
