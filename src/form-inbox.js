@@ -268,11 +268,11 @@ const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
 // ("Card number:", "card #", "visa:"), and without a number word it is three
 // words at most ("My CC"), so a sentence that only mentions a card ("my card
 // was charged twice:", "I paid by Visa.") is no label.
-const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|maestro|diners(?: club)?|mir|rupay)(?:\s*(?:number|num|no\.?|#))?|(?:debit|discover)\s*(?:card\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|number|num|no\.?|#))?\s*[:#=\-]|(?:debit|discover)\s*(?:card\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
 // "PAN" only in capitals: "Frying pan", "Peter Pan"
-const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?[:#=\-])?$/; // read on the trimmed label
+const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|[Nn]um|[Nn]o\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
 const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
-const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial|sim|library|insurance|health|report|key|memory|sd|transit|transactions?|receipts?|bookings?|application|case)(?![a-z])/i;
+const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial|sim|library|insurance|health|report|key|memory|sd|transit|transactions?|receipts?|bookings?|application|case|student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
 const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
 // An expiry ("12/29", "12 2029", "1229") with or without its word, a code
 // of three digits, or of four after its word ("cvv 1234"). No two runs of
@@ -357,8 +357,8 @@ function cardWindowSpans(v, groups, out) {
     // over lines, under a card label
     if (alone && s + 1 < n && mixed[s + 1] && len(s) >= 4) {
       let d = g.digits, broke = false;
-      // a last group of one to three digits ends a 17 to 19 digit card
-      for (let e = s + 1; e < n && mixed[e] && (len(e) >= 4 || d.length >= 16); e++) {
+      // a last group of one to three digits ends a card of 13 digits or more
+      for (let e = s + 1; e < n && mixed[e] && (len(e) >= 4 || d.length >= 12); e++) {
         d += groups[e].digits;
         if (d.length > 19) break;
         if (brk[e]) broke = true;
@@ -728,7 +728,7 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
         const inside = !(exact && k === c0);
         const L = listed.slice(k, k + W);
         let fits = true, pieces = 1, size = 1, seq = [], padded = false;
-        const breakWords = new Set(); let breaksOne = true;
+        const breakWords = new Set(); let breaksOne = true, minPiece = W;
         // a piece's gaps: all none (a run), all one or two (padding), or a
         // pattern of two that repeats ("w1 w2 um w3 w4 um ...")
         const fillersFew = (j0, j1) => { const f = new Set(); for (let j = j0; j <= j1; j++) for (let x = L[j] + 1; x < L[j + 1]; x++) f.add(words[x].w); return f.size <= FEW; };
@@ -740,6 +740,7 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
           if (size < 2) { fits = false; break; }
           if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
           if (gap === 1) breakWords.add(words[L[j] + 1].w); else breaksOne = false;
+          minPiece = Math.min(minPiece, size);
           pieces++; size = 1; seq = [];
         }
         if (fits && offs) {
@@ -751,7 +752,10 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
         // inside a longer stretch: a padded piece, or pieces split by one and
         // the same word each time ("w1 w2 w3 w4 and w5 ... and ..."): the
         // evasion's own sign, which the prose around it does not take
-        const sameSeparator = pieces > 1 && breaksOne && breakWords.size === 1;
+        // or by single unlisted words of any kind ("... year um. wave ... uh.
+        // legal ...") when the pieces are few and each three words or more
+        minPiece = Math.min(minPiece, size);
+        const sameSeparator = pieces > 1 && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
         if (fits && (inside || exactOnly.has(chain)) && !padded && !sameSeparator) fits = false;
         if (fits && size >= 2 && pieces <= PIECES && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) put(L[0], L[W - 1]);
       }

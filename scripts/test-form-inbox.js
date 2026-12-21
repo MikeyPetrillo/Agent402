@@ -1617,6 +1617,20 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
       `${p.slice(0, 4).join(" ")} and. ${p.slice(4, 8).join(" ")} and. ${p.slice(8).join(" ")}`,
     ]) ok(!leaks([v], p), `real phrase in short pieces or split by a sentence mark is masked: ${v.slice(0, 30)}`);
   }
+  // Snare and Devil on 7dc0e1a: PAN with a number word; a 13-15 digit card
+  // in fours over two lines; a phrase split by different single words;
+  // given names and non-payment cards are no labels.
+  for (const lab of ["PAN number:", "PAN no:", "PAN No.", "Maestro:", "Mir card:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  for (const v of ["3782 8224\n6310 005", "3056 9309\n0259 04", "4222 2222\n2222 2"]) ok(post([`Card number:\n${v}`]).masked, `a 13-15 digit card in fours over two lines is masked (${v.split("\n")[0]})`);
+  for (const lab of ["Mir", "Maestro", "Student card:", "Oyster card number:", "Club card:", "Rewards card:", "Employee card:"])
+    for (const [x, y] of d(8, 8, "4")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16);
+    for (const v of [
+      `${p.slice(0, 4).join(" ")} um. ${p.slice(4, 8).join(" ")} uh. ${p.slice(8).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} or ${p.slice(8).join(" ")} is that correct`,
+    ]) ok(!leaks([v], p), `real phrase split by different single words is masked: ${v.slice(0, 30)}`);
+  }
   // Hostile shape for the label reading: many short lines with colons.
   {
     const t0 = performance.now();
