@@ -1552,6 +1552,25 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
     ok(!post([`Paid by credit card, orders:\n${x}\n${y}`]).masked, `control kept as sent: orders paid by card (${x})`);
     ok(!post([`card:\n${x}\n${y}\n${x}`]).masked, `control kept as sent: a column of three numbers under a card label (${x})`);
   }
+  // A sentence that mentions a card is no label (Devil, 2.29.11).
+  for (const lab of ["My card was charged twice:", "Card transactions:", "Paid by card, transaction numbers:", "Card on file. Bookings:", "Visa application numbers:", "Insurance card:", "cc: accounting", "Thanks for the card!", "My card was charged on:"])
+    for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (const [x, y] of d(8, 8, "4")) ok(!post([`card:\n${x}\n${y}\n\n${x}`]).masked, `control kept as sent: a column under a card label, a blank line inside (${x})`);
+  for (const v of ["Card number:\n41111111\n11111111\n123", "Card number:\n41111111\n11111111\n12/29", "Card #\n41111111\n11111111", "visa: 4111\n111111111111"])
+    ok(post([v]).masked && !post([v]).values[0].replace(/\D/g, "").includes("4111111111111111"), `card under its label is masked, its code or expiry after it: ${JSON.stringify(v)}`);
+  // A real phrase among the words people write around one, or under a
+  // label of two listed words, padded unevenly or in four pieces.
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const [label, vals] of [
+      ["between 'Seed phrase' and 'Please help'", [`Seed phrase ${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}. Please help`]],
+      ["my first seed phrase is ...", [`My first seed phrase is ${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`]],
+      ["a second-half label of two listed words", [alt(p.slice(0, 6)), `Second half: ${p.slice(6).join(" ")}`]],
+      ["uneven padding", [p.map((x, i) => (i % 2 ? `${x} um` : x)).join(" ")]],
+      ["four pieces of three", [`${p.slice(0, 3).join(" ")} and ${p.slice(3, 6).join(" um ")} and ${p.slice(6, 9).join(" ")} and ${p.slice(9).join(" uh ")}`]],
+      ["two and ten across fields", [p.slice(0, 2).join(" um "), p.slice(2).join(" uh ")]],
+    ]) ok(!leaks(vals, p), `real phrase masked: ${label}`);
+  }
   for (const [zip, phone] of zipPhone) {
     ok(!post([`cc:\n${phone.slice(0, 3)} ${phone.slice(3, 6)} ${phone.slice(6)}\n${zip}`]).masked, `control kept as sent: cc and a phone and a zip (${zip})`);
     ok(!post([`Business card\nJo Smith\nTel ${phone}\nFax ${phone}`]).masked, `control kept as sent: a business card's phone and fax (${zip})`);
