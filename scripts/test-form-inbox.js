@@ -1580,13 +1580,42 @@ const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) =>
   }
   for (const after of ["\n12-29", "\n12 29", "\n12.29", "\n1229 123", " exp 12/29", " cvv 123", "\nexp 12/2029"])
     ok(post([`Card number:\n41111111\n11111111${after}`]).masked, `a labeled card with its expiry or code after it is masked (${JSON.stringify(after)})`);
-  for (const lab of ["Debit:", "Discover:", "PAN:", "Card details:", "Credit card info:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  for (const lab of ["Here are my visa details:", "Sending my visa info:", "Total debit:", "Credit/debit:", "Frying pan", "Peter Pan", "Discover:"])
+    for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (const [x, y] of d(8, 8, "4")) for (const after of ["\n2026", "\n529 8057", "\n1999"]) ok(!post([`Card number:\n${x}\n${y}${after}`]).masked, `control kept as sent: a number that is no expiry or code after the digits (${JSON.stringify(after)}, ${x})`);
+  {
+    const t0 = performance.now();
+    post([`Card number:\n41111111\n11111111\n123${" ".repeat(60000)}x`, `Card number:\n41111111\n11111111\n123${" \t".repeat(2400)}456`]);
+    ok(performance.now() - t0 < 500, `a card's next line with a long run of spaces is read in linear time (${Math.round(performance.now() - t0)} ms)`);
+  }
+  for (const lab of ["Debit card:", "Discover card number:", "PAN:", "Card details:", "Credit card info:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
   // A real phrase among ordinary listed words before and after it.
   for (let t = 0; t < 5; t++) {
     const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
     const x1 = `${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`;
     for (const frame of [`Hello, ${x1}`, `${x1}\nThank you`, `I lost access to my wallet, phrase is ${x1} can you help me restore it`, `My wallet recovery words (do not share) ${x1} and my wallet is still empty`])
       ok(!leaks([frame], p), `real padded phrase masked among ordinary words: ${frame.slice(0, 24)}`);
+  }
+  // Snare on 05b0ead: what may follow a labeled card, its brand names, a
+  // 19-digit card in any split; a phrase in short pieces split by one word,
+  // or with a sentence mark at the split, among ordinary words.
+  for (const after of [", 12/29", "; cvv 123", " valid thru 12/29", " exp date 12/29", " security code: 123", " (exp 12/29)", " - 12/29", " John Smith", " exp 12/29, cvv 123, zip 94107"])
+    ok(post([`Card number:\n41111111\n11111111${after}`]).masked, `a labeled card with ${JSON.stringify(after)} after it is masked`);
+  ok(!post(["Card number:\n41111111\n11111111 order 2026122101"]).masked, "control kept as sent: a long number after the digits under a card label");
+  for (const [lab, num] of [["JCB:", "3530111333300000"], ["Maestro:", withLuhn("675930741852963")], ["UnionPay:", withLuhn("622230741852963")]])
+    ok(post([`${lab}\n${num.slice(0, 8)}\n${num.slice(8)}`]).masked, `the brand label "${lab}" is read`);
+  {
+    const n19 = withLuhn("622202000000123456");
+    for (const [a, b] of [[6, 13], [12, 7], [8, 11]]) ok(post([`Card number:\n${n19.slice(0, a)}\n${n19.slice(a, a + b)}`]).masked, `a 19-digit card split ${a} and ${b} under a label is masked`);
+  }
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const v of [
+      `Can you restore my old account with ${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")} is that correct`,
+      `${alt(p.slice(0, 6))}. ${p.slice(6).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and. ${p.slice(4, 8).join(" ")} and. ${p.slice(8).join(" ")}`,
+    ]) ok(!leaks([v], p), `real phrase in short pieces or split by a sentence mark is masked: ${v.slice(0, 30)}`);
   }
   // Hostile shape for the label reading: many short lines with colons.
   {

@@ -258,8 +258,8 @@ const LINE_BREAK = "\\r\\n\\v\\f\\u0085\\u2028\\u2029";
 //     (an order, a phone, a date, a zip, a gift or business card);
 //   - the numbers fill whole lines, with no other line of numbers just
 //     before or after them;
-//   - every group has a card's printed size (4, 5, 6, 8 or 12 digits), and
-//     the digits are an issued card's number (prefix and length);
+//   - groups of four digits or more (a last one shorter on a 17 to 19 digit
+//     card), and the digits are an issued card's number (prefix and length);
 //   - after the card, only its expiry or code: "12/29", "12-29", "1229 123",
 //     "exp 12/29", "cvv 123", on its last line or the next.
 const MIXED_GAP_RE = new RegExp(`^[ \\t.,\\-${LINE_BREAK}]+$`);
@@ -268,14 +268,21 @@ const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
 // ("Card number:", "card #", "visa:"), and without a number word it is three
 // words at most ("My CC"), so a sentence that only mentions a card ("my card
 // was charged twice:", "I paid by Visa.") is no label.
-const CARD_LABEL_RE = /(?<![a-z])(?:card|cc|visa|mastercard|amex|debit|discover|pan)(?:\s*(?:number|num|no\.?|#|details|info))?\s*(?:is)?\s*[:#=\-]?\s*$/i;
-const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no|details|info)(?![a-z])|#/i;
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|maestro|diners(?: club)?|mir|rupay)(?:\s*(?:number|num|no\.?|#))?|(?:debit|discover)\s*(?:card\s*)?(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+// "PAN" only in capitals: "Frying pan", "Peter Pan"
+const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?[:#=\-])?$/; // read on the trimmed label
+const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
 const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|accounts?|gift|business|loyalty|member|membership|tracking|serial|sim|library|insurance|health|report|key|memory|sd|transit|transactions?|receipts?|bookings?|application|case)(?![a-z])/i;
-const LINE_GROUP = new Set([4, 5, 6, 8, 12]);
 const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
-const CARD_EXTRA = String.raw`(?:(?:exp\w*|valid|cvv2?|cvc2?|csc|code)\s*[:.#]?\s*)?(?:(?:0[1-9]|1[0-2])\s*[-./ ]\s*(?:\d{2}|20\d{2})|(?:0[1-9]|1[0-2])\d{2}|\d{3,4})`;
+// An expiry ("12/29", "12 2029", "1229") with or without its word, a code
+// of three digits, or of four after its word ("cvv 1234"). No two runs of
+// spaces stand side by side (the pattern stays linear on a long run).
+const CARD_DATE = String.raw`(?:0[1-9]|1[0-2])(?:\s*[-./]\s*|\s+)(?:20\d{2}|\d{2})|(?:0[1-9]|1[0-2])\d{2}`;
+const CARD_WORD = String.raw`(?:exp\w*|valid(?:\s+thru)?|cvv2?|cvc2?|csc|code)(?:\s*[:.#])?\s*`;
+const CARD_EXTRA = String.raw`(?:(?:${CARD_WORD})?(?:${CARD_DATE})|${CARD_WORD}\d{3,4}|\d{3})`;
 // what may follow a card under its label: its expiry and code, one or both
-const CARD_EXTRA_RE = new RegExp(`^\\s*[,;]?\\s*${CARD_EXTRA}(?:\\s*[,;]?\\s+${CARD_EXTRA})?\\s*[.,]?\\s*$`, "i");
+// read on a trimmed line
+const CARD_EXTRA_RE = new RegExp(`^[,;]?\\s*${CARD_EXTRA}(?:(?:\\s*[,;]\\s*|\\s+)${CARD_EXTRA})?[.,]?$`, "i");
 // The module's own issuer list (CARD_ISSUERS: every brand and its lengths).
 const issuedCardPrefix = (d) => issuerNumber(d);
 const lineStartAt = (v, i) => { let k = i; while (k > 0 && !BREAK_RE.test(v[k - 1])) k--; return k; };
@@ -283,7 +290,10 @@ const lineEndAt = (v, i) => { let k = i; while (k < v.length && !BREAK_RE.test(v
 function labeledCardLines(v, start, end) {
   const ls = lineStartAt(v, start), le = lineEndAt(v, end);
   const tail = v.slice(end, le);
-  if (!/^[\s.,]*$/.test(tail) && !(/^\s/.test(tail) && CARD_EXTRA_RE.test(tail))) return false;
+  // the card's last line may go on with anything that is no other long
+  // number (its expiry, code or holder: "11111111, valid thru 12/29"); the
+  // label, the issuer and the checksum already say it is a card
+  if (tail && (/^[\p{L}\p{N}]/u.test(tail) || /\d{6}/.test(tail))) return false;
   let label = v.slice(ls, start);
   if (/^\s*$/.test(label)) {
     // the label is the nearest line above with text
@@ -296,7 +306,7 @@ function labeledCardLines(v, start, end) {
       k = ps;
     }
   } else if (/[0-9]/.test(label)) return false;
-  if (label.length > 40 || !CARD_LABEL_RE.test(label.trimEnd()) || NOT_CARD_LABEL_RE.test(label)) return false;
+  if (label.length > 40 || !(CARD_LABEL_RE.test(label.trimEnd()) || PAN_LABEL_RE.test(label.trimEnd())) || NOT_CARD_LABEL_RE.test(label)) return false;
   if (!CARD_NUMBER_WORD_RE.test(label) && label.trim().split(/\s+/).length > 3) return false;
   // no other line of numbers just after (the label stands just before),
   // past blank lines; a line of the card's own code or expiry (3 digits, or
@@ -345,9 +355,10 @@ function cardWindowSpans(v, groups, out) {
       }
     }
     // over lines, under a card label
-    if (alone && s + 1 < n && mixed[s + 1] && LINE_GROUP.has(len(s))) {
+    if (alone && s + 1 < n && mixed[s + 1] && len(s) >= 4) {
       let d = g.digits, broke = false;
-      for (let e = s + 1; e < n && mixed[e] && LINE_GROUP.has(len(e)); e++) {
+      // a last group of one to three digits ends a 17 to 19 digit card
+      for (let e = s + 1; e < n && mixed[e] && (len(e) >= 4 || d.length >= 16); e++) {
         d += groups[e].digits;
         if (d.length > 19) break;
         if (brk[e]) broke = true;
@@ -684,22 +695,40 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
     // a sentence's end ends a stretch ("... yellow. Please help")
     listed.forEach((i, k) => { if (k && i - listed[k - 1] - 1 <= PHRASE_BREAK_MAX && !/(?:^|\p{L})[.!?](?:\s|$)/u.test(v.slice(words[listed[k - 1]].end, words[i].start))) chains[chains.length - 1][1] = k; else chains.push([k, k]); });
     // the words people write around a phrase ("my first seed phrase is",
-    // "please help") are trimmed from a stretch's ends, three at most each
+    // "please help") are trimmed from a stretch's ends, four at most each
     for (const c of chains) {
+      c.o = [c[0], c[1]];
       for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[0]]].w); t++) c[0]++;
       for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[1]]].w); t++) c[1]--;
     }
+    // and the same stretches read past sentence marks ("sausage. worth"),
+    // for a window of exactly a phrase's length only
+    const loose = [];
+    listed.forEach((i, k) => { if (k && i - listed[k - 1] - 1 <= PHRASE_BREAK_MAX) loose[loose.length - 1][1] = k; else loose.push([k, k]); });
+    for (const c of loose) {
+      c.o = [c[0], c[1]];
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[0]]].w); t++) c[0]++;
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[1]]].w); t++) c[1]--;
+    }
+    const exactOnly = new Set(), seen = new Set(chains.map((x) => `${x[0]},${x[1]}`));
+    for (const c of loose) if (!seen.has(`${c[0]},${c[1]}`) && (c[1] - c[0] + 1 === 12 || c[1] - c[0] + 1 === 24)) { chains.push(c); exactOnly.add(c); }
     const fieldOf = (i) => { let f = 0; while (offs && f + 1 < offs.length && offs[f + 1] <= words[i].start) f++; return f; };
-    for (const [c0, c1] of chains) for (const W of [12, 24]) {
-      // a stretch of exactly W words, or a window of W inside one up to
-      // twelve words longer when the window carries a padded piece (the
-      // evasion's own sign, which prose around it does not take)
-      const len = c1 - c0 + 1;
-      if (len < W || len > W + 12) continue;
-      for (let k = c0; k + W - 1 <= c1; k++) {
-        const inside = len > W;
+    for (const chain of chains) for (const W of [12, 24]) {
+      const [c0, c1] = chain, [o0, o1] = chain.o;
+      // a stretch of exactly W words once the words around it are trimmed,
+      // or a window of W anywhere in the stretch as written (trimming can
+      // take a phrase's own last word: "... pyramid kind") when the window
+      // carries a padded piece or one repeated separator (the evasion's own
+      // sign, which the prose around it does not take); a stretch more than
+      // twenty words past a phrase's length is not searched
+      const exact = c1 - c0 + 1 === W;
+      if (o1 - o0 + 1 < W || o1 - o0 + 1 > W + 20) continue;
+      if (exactOnly.has(chain) && !exact) continue;
+      for (let k = exactOnly.has(chain) ? c0 : o0; k + W - 1 <= (exactOnly.has(chain) ? c1 : o1); k++) {
+        const inside = !(exact && k === c0);
         const L = listed.slice(k, k + W);
         let fits = true, pieces = 1, size = 1, seq = [], padded = false;
+        const breakWords = new Set(); let breaksOne = true;
         // a piece's gaps: all none (a run), all one or two (padding), or a
         // pattern of two that repeats ("w1 w2 um w3 w4 um ...")
         const fillersFew = (j0, j1) => { const f = new Set(); for (let j = j0; j <= j1; j++) for (let x = L[j] + 1; x < L[j + 1]; x++) f.add(words[x].w); return f.size <= FEW; };
@@ -710,6 +739,7 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
           if (even([...seq, gap]) && fillersFew(j - seq.length, j)) { seq.push(gap); size++; continue; }
           if (size < 2) { fits = false; break; }
           if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
+          if (gap === 1) breakWords.add(words[L[j] + 1].w); else breaksOne = false;
           pieces++; size = 1; seq = [];
         }
         if (fits && offs) {
@@ -718,7 +748,11 @@ function phraseSpans(v, out, { fields = false, offs = null } = {}) {
           if ([...per.values()].some((c) => c < FIELD_MIN)) fits = false;
         }
         if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
-        if (fits && inside && !padded) fits = false;
+        // inside a longer stretch: a padded piece, or pieces split by one and
+        // the same word each time ("w1 w2 w3 w4 and w5 ... and ..."): the
+        // evasion's own sign, which the prose around it does not take
+        const sameSeparator = pieces > 1 && breaksOne && breakWords.size === 1;
+        if (fits && (inside || exactOnly.has(chain)) && !padded && !sameSeparator) fits = false;
         if (fits && size >= 2 && pieces <= PIECES && (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(L.map((i) => words[i].w))) put(L[0], L[W - 1]);
       }
     }
