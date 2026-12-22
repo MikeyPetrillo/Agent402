@@ -11,9 +11,9 @@ Older releases, v2.11.0 and earlier, are in
 
 ### 2026-12-22 (Moved sellers fold into one listing, and price ranges shown)
 Index:
-- A seller that moves to a new address with a permanent redirect is listed once, at the new address: its routes fold together by address even when the tool names changed, and the old address leaves search, routing and the tool directory. A recorded move is kept while the old site is only unreachable, and ends when its marker is taken down.
-- A route that declares a price range (`x-payment-info` with a minimum and a maximum) carries it as `declaredPriceRangeUsd`, and its page says it is quoted per request, with the highest price.
-- A re-check a seller asks for is read on the next crawl, also when its documents had not changed at the last one.
+- A seller that moves to a new address with a permanent redirect is listed once, at the new address: its routes fold together by address even when the tool names changed, and, once the new address lists all of its routes, the old one leaves search, routing and the tool directory. A recorded move is kept while the old site is only unreachable, and ends when its marker is taken down.
+- A route quoted per request whose OpenAPI declares a dollar range (`x-payment-info` with a minimum and a maximum) carries it as `declaredPriceRangeUsd`, and the tool directory says it is quoted per request, with the highest price.
+- A re-check a seller asks for no longer waits longer because its documents had not changed.
 
 API:
 - `/api/x402/seller-trust` counts distinct payers in `routerGate` and says whether they meet the router's minimum (`meetsPayerThreshold`).
@@ -21,7 +21,7 @@ API:
 - `sql-guard` warns on a `pg_` table or function in your own schema that it does not know, since PostgreSQL extensions use that prefix. If it is your own object, send `allow: ["unknown-pg-name"]` and the statement can pass.
 
 Payments:
-- After three runs within 15 minutes that ended because the x402 payment behind them expired first, that wallet's next `exact` payment on a route that can settle first is settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first.
+- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first.
 
 ## v2.29.12 - 2026-12-21
 

@@ -1040,7 +1040,7 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
     EMAIL_RE.lastIndex = 0;
     for (let m = EMAIL_RE.exec(text); m; m = EMAIL_RE.exec(text)) {
       budget.spend(m[0].length * 2 + 8);
-      if (/[0-9]$/.test(m[0])) continue; // a package and its version (lodash.merge@4.6.2), not a domain
+      if (/@v?[0-9]+(?:\.[0-9]+){1,2}$/.test(m[0])) continue; // a package and its version (lodash.merge@4.6.2), not a domain
       if (personalLocalPart(m[0].split("@")[0]) && wholeValue(m) && !echoed(m[0])) return done({ pattern: "personal_email" });
     }
   } catch (e) { return done(weakRow || (e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned)); }
