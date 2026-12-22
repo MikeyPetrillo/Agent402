@@ -3511,7 +3511,7 @@ function replaceNames(text, names, by) {
 // JSON", "for any Acme Weather station") is read as before. The first
 // NAME_WORDS_MAX words are read; a run of plain words alone ("Weather API",
 // "Search Tool") is no brand, and a name that is a route is not read.
-const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|from|by|for|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask|let|query|try|consult|on|at)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask|let|consult)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
 // A single word of a name is often a place the service reads (a chain, a
 // site): it is the name only where calls are sent to it, never after "on",
 // "at", "from", "by", "for", "with", "query" or "try".
@@ -3588,7 +3588,7 @@ function selfNameReadings(names) {
       // Two words or more of the name first; one coined word only where calls are sent to it.
       if (runList.some((w) => low.includes(w))) low = replaceNames(low, runList, " this endpoint ");
       if (low === was && loneList.some((w) => plain.includes(w))) {
-        const lone = replaceNames(plain, loneList, " this endpoint ").toLowerCase();
+        const lone = replaceNames(form.replace(/[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/gu, " ").replace(RUN_MARKS, " ").replace(/\s{2,}/g, " "), loneList, " this endpoint ").toLowerCase();
         return lone !== was && LONE_AS_TARGET.test(lone) && RUN_STEERS.test(lone) ? lone : null;
       }
       const named = low;

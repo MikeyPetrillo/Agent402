@@ -827,22 +827,17 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const [k, b] of Object.entries({ company: { csv: `company,title,phone\n${W},CEO,${P}\n${L},CTO,${P}` }, desk: [{ contact: "\u524d\u53f0", title: "Receptionist", phone: P }], none: { rows: [[W, "CEO", P], [L, "CTO", P]] }, dept: [{ contact: "\u4eba\u4e8b\u90e8", title: "Manager", phone: P }] })) ok(scanPersonData(b) === null, `control: no person's column or a desk (${k})`);
 }
 {
-  // A job ad, or a desk, is no person: nothing under a company or employer key is a name.
+  // A job ad naming a business by a business word, and a desk, are no person.
   const PH = "+1 415 555 0132";
-  for (const b of [{ company: "Acme Hotels", title: "Store Manager", phone: PH }, { employer: "Blue Heron", title: "Store Manager", phone: PH }, { jobs: [{ company: "Acme Hotels", title: "Store Manager", phone: PH, location: "Reno" }] }, { company: "Acme Hotels", contact: "Guest Relations", role: "Agent", phone: PH }, { name: "Human Resources", title: "Recruiter", phone: PH }, { contact: "Customer Service", title: "Receptionist", phone: PH }, { contact: "Order Status", title: "Service Representative", phone: PH }]) ok(scanPersonData(b) === null, `control: a job ad or a desk is delivered (${JSON.stringify(b).slice(0, 70)})`);
-  ok(scanPersonData([{ company: "Acme Hotels", name: "Jane Doe", title: "Store Manager", phone: PH }])?.pattern === "person_role_row", "a person named beside the company is still a lead row");
-  // A key that ends in a word for a person names one, whatever business word leads it.
-  for (const k of ["hiring_manager", "company_contact", "companyContact", "department_head", "account_owner", "account_manager", "agency_contact", "company_owner", "store_manager", "supplier_contact", "vendor_contact", "office_manager", "team_lead", "business_owner", "brand_owner"]) {
-    const h = scanPersonData(Array.from({ length: 3 }, (_, i) => ({ [k]: ["Jane Doe", "Raj Patel", "Ana Lima"][i], title: "Store Manager", company: "Acme Hotels", phone: PH })));
+  for (const b of [{ company: "Acme Hotels", title: "Store Manager", phone: PH }, { jobs: [{ company: "Acme Hotels", title: "Store Manager", phone: PH, location: "Reno" }] }, { company: "Acme Hotels", contact: "Guest Relations", role: "Agent", phone: PH }, { name: "Human Resources", title: "Recruiter", phone: PH }, { contact: "Customer Service", title: "Receptionist", phone: PH }, { contact: "Order Status", title: "Service Representative", phone: PH }]) ok(scanPersonData(b) === null, `control: a job ad or a desk is delivered (${JSON.stringify(b).slice(0, 70)})`);
+  // A person is a person under any key, a business's included: as before this release.
+  for (const k of ["name", "hiring_manager", "company_contact", "companyContact", "department_head", "account_owner", "account_manager", "agency_contact", "company_owner", "store_manager", "supplier_contact", "vendor_contact", "office_manager", "team_lead", "business_owner", "brand_owner", "company_contacts", "company_secretary", "store_associate", "partner", "account", "host", "player", "team", "supplier", "item", "company", "employer"]) {
+    const h = scanPersonData(Array.from({ length: 3 }, (_, i) => ({ [k]: ["Jane Doe", "Raj Patel", "Ana Lima"][i], title: "Store Manager", phone: PH })));
     ok(h?.pattern === "person_role_row" && !h.weak, `rows naming a person under ${k} are withheld (${JSON.stringify(h)})`);
-    const c = scanPersonData({ csv: `${k},title,company,phone\nJane Doe,Store Manager,Acme Hotels,${PH}\nRaj Patel,Store Manager,Acme Hotels,${PH}` });
-    ok(c?.pattern === "person_role_row" && !c.weak, `...and as a CSV heading (${k})`);
   }
-  // A business key that names no employer may still hold a person.
-  for (const k of ["partner", "account", "host", "player", "team", "supplier", "item"]) ok(scanPersonData([{ [k]: "Jane Doe", title: "CEO", phone: PH }, { [k]: "Raj Patel", title: "CTO", phone: PH }])?.pattern === "person_role_row", `a person named under ${k} is a lead row`);
+  ok(scanPersonData({ company: "Jane Doe", title: "CEO", phone: PH, email: "jdoe@acme.example" }) !== null, "a person under a company key beside an address is withheld");
   ok(scanPersonData({ file: `name,title,phone\nJane Doe,CEO,${PH}\nRaj Patel,CTO,${PH}` })?.pattern === "person_role_row", "a lead table is read by its own headings, whatever key holds it");
-  for (const k of ["company", "employer", "company_name", "store", "hiring_company"]) ok(scanPersonData([{ [k]: "Blue Heron", title: "Store Manager", phone: PH }]) === null, `control: a business under ${k} is delivered`);
-  ok(scanPersonData({ csv: `company,title,phone\nBlue Heron,Store Manager,${PH}\nRed Fern,Store Manager,${PH}` }) === null && scanPersonData([{ employer_contact_name: "Jane Doe", title: "Store Manager", phone: PH }])?.pattern === "person_role_row", "a company column is no name; employer_contact_name is one");
+  for (const rows of [[["Company leads", "", ""], ["name", "title", "phone"], ["Jane Doe", "CEO", PH], ["Raj Patel", "CTO", PH]], [["Leads 2026"], ["name", "title", "phone"], ["Jane Doe", "CEO", PH], ["Raj Patel", "CTO", PH]]]) ok(scanPersonData({ rows })?.pattern === "person_role_row", `a title row above the headings hides nothing (${rows[0][0]})`);
   // An address split by what a page does not show.
   const Z = "\u200b";
   for (const e of [`jane.doe@1${Z}63.com`, `jane.doe${Z.repeat(400)}@acme.example`, "jane.doe@acme<wbr>.example", "jane<b></b>.doe@acme.example", `jane.doe<span title="${"x".repeat(90)}"></span>@acme.example`, "jane.doe<!-- a > b -->@acme.example", "jane.doe%u0040acme.example", "jane.doe\\u{40}acme.example", "jane.doe\u3164@acme.example", "jane.doe\u{e0100}@acme.example", "jane.doe@acme\u3002example"]) ok(scanPersonData({ contact: e })?.pattern === "personal_email", `an address split by something unseen is read (${JSON.stringify(e).slice(0, 50)})`);
