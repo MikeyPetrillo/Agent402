@@ -1092,7 +1092,7 @@ ok(["src/guides.js", "src/seo.js", "src/pages.js", "src/learn.js", "src/skill-md
     "src/returning-wallet.js": "608dd5b31b28",
     "src/sanctions-screen.js": "b85694d37ee4",
     "src/search-landings.js": "1f5673d60270",
-    "src/server.js": "78a9651a38cf",
+    "src/server.js": "3d1874999773",
     "src/settle-compliance.js": "681d7db3bda8",
     "src/settlement-footnote.js": "96b8bfcfbd81",
     "src/stripe-unconfirmed-readback.js": "0d1626729a57",
