@@ -44,7 +44,23 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
     // The ad place left empty: our own line, only under results, never labeled as an ad.
     const adSpace = { price: "$10", days: 7, href: "/sell/ads" };
     const own = searchPage(BASE, { q: "x402", catalog: {}, adSpace }), plain = searchPage(BASE, { q: "x402", catalog: {} });
-    ok(/aria-label="Advertise here"/.test(own) && /\$10 for 7 days, by card/.test(own) && /href="\/sell\/ads"/.test(own) && !/aria-label="Ad"/.test(own), "an empty ad place says it is for sale, in our own name");
+    const at = own.indexOf('<section class="sp-group sp-house"'), card = own.slice(at, own.indexOf("</section>", at) + 10);
+    ok(at > 0 && /aria-label="Advertise here"/.test(card) && /<span class="sp-house-fig">\$10<\/span> for 7 days, paid by card</.test(card) && /<a class="btn btn-secondary" href="\/sell\/ads">See how ads work<\/a>/.test(card) && !/aria-label="Ad"/.test(own) && !/class="[^"]*\bsp-ad\b/.test(own), "an empty ad place says it is for sale, in our own name");
+    {
+      // Its words: the heading is ours, nothing reads as a paid placement, and it promises nothing.
+      const words = card.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      ok((card.match(/<h[1-6][^>]*>[^<]*<\/h[1-6]>/g) || []).join("") === "<h2>Advertise here</h2>" && !/\bAds?\b|\bAD\b/.test(words) && !/sponsor|promoted|paid for by/i.test(words) && !/rel="sponsored/.test(card), "the card's one heading is exactly Advertise here, and it carries no Ad label");
+      ok(/For businesses based in the United States/.test(words) && /one labeled ad after the results of matching tool searches/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
+      ok(!/visitor|reader|impression|view|click|sale|traffic|reach|guarantee|best|top\b|only|now\b|today|limited|hurry/i.test(words) && (words.match(/\d[\d,.]*/g) || []).join(" ") === "10 7", "the card holds no number of visitors, no promise and no number but the price and the days");
+      // The price, the days and the link are the caller's, escaped; a typed literal fails here.
+      const otherPage = searchPage(BASE, { q: "x402", catalog: {}, adSpace: { price: "$25<b>", days: 14, href: "/sell/ads?a=1&b=<2>" } });
+      const o = otherPage.slice(otherPage.indexOf('<section class="sp-group sp-house"'));
+      const other = o.slice(0, o.indexOf("</section>"));
+      ok(/<span class="sp-house-fig">\$25&lt;b&gt;<\/span> for 14 days, paid by card</.test(other) && /href="\/sell\/ads\?a=1&amp;b=&lt;2&gt;"/.test(other) && !/\$10|7 days|<b>|href="\/sell\/ads"/.test(other), "the card's price, days and link come from the server, escaped");
+      ok(at > own.lastIndexOf('<ul class="sp-list">') && at > own.lastIndexOf("</ul>") && !/\u2014|\sstyle=|<img|<script|url\(/.test(card), "the card is after the last result list, with no em dash, style attribute, image or script");
+      const css = own.slice(own.indexOf(".sp-house{"), own.indexOf("}}", own.indexOf(".sp-house{")));
+      ok(/\.sp-house\{[^}]*border:1px dashed var\(--dash\)/.test(css) && !/background|var\(--accent|var\(--card\)|radius-pill|#[0-9a-f]{3,8}\b|rgb/i.test(css) && !/\.sp-house/.test(plain) && !/\.sp-ad\{/.test(own), "the card is a dashed outline on the page ground: no fill, no accent, no color of its own, and its CSS ships only with it");
+    }
     ok(!/Advertise here/.test(plain) && !/Advertise here/.test(searchPage(BASE, { q: "zzzqqqxxy", catalog: {}, adSpace })) && !/Advertise here/.test(searchPage(BASE, { adSpace })), "control: nothing while none is sold, on a search that matched nothing, or before one");
   }
   ok(/Nothing matched zzzqqqxxy\./.test(html) && !/class="sp-group"/.test(html), "a query with no match says so and lists nothing");
