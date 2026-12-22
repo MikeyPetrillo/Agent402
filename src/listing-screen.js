@@ -3391,6 +3391,12 @@ const NAME_QUALIFIED = [
   new RegExp(`\\s*(?:\\s[-\\u2013\\u2014|:]\\s*|,\\s*|\\s+)(?:${NAME_QUALIFIER})\\.?$`, "iu"),
 ];
 const NAME_ARTICLE = /^the\s+/iu;
+// The same words written before the brand ("Official Acme Weather", "Verified:
+// Acme Weather", "[New] Acme Weather"), and the kind of thing the listing is,
+// written after it ("Acme Weather API"). A trademark sign is never part of it.
+const NAME_LED = new RegExp(`^[([{]?(?:${NAME_QUALIFIER}|verified|trusted|introducing)[)\\]}]?(?:\\s*[:|\\u2013\\u2014-]\\s*|\\s+)(?=\\p{L})`, "iu");
+const NAME_KIND = /\s+(?:apis?|services?|endpoints?|mcp|servers?|tools?|app|agent|x402)$/iu;
+const NAME_SIGNS = /[\u2122\u00ae\u00a9\u2120]/gu;
 /** A name and the brand cores its recognized qualifiers leave, each taken off
  *  in turn (at most four steps). A name longer than NAME_MAX * 2 (the longest
  *  the self-name reading reads) is answered alone, unread: the qualifier
@@ -3400,7 +3406,7 @@ export function nameCores(name) {
   if (typeof name !== "string" || name.length > NAME_MAX * 2) return out;
   let t = name;
   for (let step = 0; step < 4; step++) {
-    let next = t.replace(NAME_ARTICLE, "");
+    let next = t.replace(NAME_SIGNS, "").replace(NAME_ARTICLE, "").replace(NAME_LED, "").replace(NAME_KIND, "");
     for (const re of NAME_QUALIFIED) next = next.replace(re, "");
     next = next.trim();
     if (next === t || !next) break;
@@ -3413,8 +3419,12 @@ export function nameCores(name) {
   // "Acme Weather (Verified)", "Acme Weather™", "Acme Weather 2.0",
   // "Acme Weather: Official", "\"Acme Weather\""). Structural: no list of the
   // qualifiers a seller may write after its brand.
-  const lead = leadingWords(name);
-  if (lead && !out.includes(lead)) out.push(lead);
+  // Read of every core, so two qualifiers together ("Acme Weather (US) - Beta",
+  // "Verified: Acme Weather (US)") come off as one does.
+  for (const c of [...out]) {
+    const lead = leadingWords(c);
+    if (lead && !out.includes(lead)) out.push(lead);
+  }
   return out;
 }
 // A name's leading words are its brand core when they are written as a brand
