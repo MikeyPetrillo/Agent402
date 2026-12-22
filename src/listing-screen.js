@@ -3395,7 +3395,7 @@ const NAME_ARTICLE = /^the\s+/iu;
 // Acme Weather", "[New] Acme Weather"), and the kind of thing the listing is,
 // written after it ("Acme Weather API"). A trademark sign is never part of it.
 const NAME_LED = new RegExp(`^[([{]?(?:${NAME_QUALIFIER}|verified|trusted|introducing)[)\\]}]?(?:\\s*[:|\\u2013\\u2014-]\\s*|\\s+)(?=\\p{L})`, "iu");
-const NAME_KIND = /\s+(?:apis?|services?|endpoints?|mcp|servers?|tools?|app|agent|x402)$/iu;
+const NAME_KIND = /\s(?:apis?|services?|endpoints?|mcp|servers?|tools?|app|agent|x402)$/iu;
 const NAME_SIGNS = /[\u2122\u00ae\u00a9\u2120]/gu;
 /** A name and the brand cores its recognized qualifiers leave, each taken off
  *  in turn (at most four steps). A name longer than NAME_MAX * 2 (the longest
@@ -3408,7 +3408,7 @@ export function nameCores(name) {
   for (let step = 0; step < 4; step++) {
     let next = t.replace(NAME_SIGNS, "").replace(NAME_ARTICLE, "").replace(NAME_LED, "");
     // The kind comes off a brand, never off an ordinary word ("Translate API").
-    const kindless = next.replace(NAME_KIND, "");
+    const kindless = next.replace(NAME_KIND, "").trimEnd();
     if (kindless.includes(" ") || !NAME_PLAIN_WORD(kindless.toLowerCase())) next = kindless;
     for (const re of NAME_QUALIFIED) next = next.replace(re, "");
     next = next.trim();
