@@ -95,7 +95,7 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
     }
     {
       // Its CSS: shipped only with the card, on tokens, the label a 13px bold heading in the body face, nothing that shouts.
-      const css = outsidePage.slice(outsidePage.indexOf(".sp-ad{"), outsidePage.indexOf("}}", outsidePage.lastIndexOf(".sp-ad-note a{")) + 2);
+      const css = outsidePage.slice(outsidePage.indexOf(".sp-ad{"), outsidePage.indexOf("}}", outsidePage.lastIndexOf("@media (pointer:coarse){.sp-ad-body h3 a{")) + 2);
       const rule = (sel) => { const at = css.indexOf(sel + "{"); return at < 0 ? "" : css.slice(at, css.indexOf("}", at) + 1); };
       ok(css.length > 200 && !/\.sp-ad[\s{,.-]/.test(plainPage) && !/\.sp-house/.test(outsidePage), "the card's CSS ships only with the card, and the house card's does not ship with it");
       ok(/\.sp-ad\{border:1px solid var\(--hairline\);border-radius:var\(--radius\);background:var\(--card\);\}/.test(css) && !/#[0-9a-f]{3,8}\b|rgb|hsl|animation|transition|@keyframes|url\(|radius-pill|box-shadow|background:var\(--accent|!important/i.test(css), "a bounded card: a solid hairline on the raised surface at the surface radius; no color literal, accent fill, shadow, image or motion");
@@ -103,7 +103,8 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
       ok(/font-size:var\(--fs-sm\)/.test(rule(".sp-ad-note")) && /color:var\(--muted\)/.test(rule(".sp-ad-note")) && !/var\(--fs-(2xs|xs)\)|var\(--faint\)|opacity|display:none|visibility|clip|text-indent|font-size:0|max-height|line-clamp|text-overflow/.test(css), "the disclosure is 13px in the muted token; nothing in the card is under 13px, faint, dimmed, clipped or hidden");
       ok(/font-size:var\(--fs-lg\)/.test(rule(".sp-ad-body h3")) && /font-size:var\(--fs-lg\)/.test(outsidePage.match(/\.sp-list h3\{[^}]*\}/)?.[0] || "") && !/var\(--fs-(xl|2xl|3xl|4xl|5xl|hero)\)/.test(css), "the ad's name is the size of a result's title, and nothing in the card is larger");
       ok((css.match(/var\(--font-mono\)/g) || []).length === 1 && /font-family:var\(--font-mono\)/.test(rule(".sp-ad-fig")) && (css.match(/[{;]color:var\(--accent\)/g) || []).length === 1 && /[{;]color:var\(--accent\)/.test(rule(".sp-ad-fig")), "mono and the accent are set once, on our own catalog price figure");
-      ok(/@media \(pointer:coarse\)\{\.sp-ad-body h3 a,\.sp-ad-note a\{/.test(css), "both links get a touch target on a coarse pointer");
+      ok(css.includes("@media (pointer:coarse){.sp-ad-body h3 a{display:inline-flex;align-items:center;min-height:var(--tap-min);max-width:100%;overflow-wrap:anywhere;}}") && !/\.sp-ad-note a\{[^}]*(padding|margin|display|min-height)/.test(css), "on a coarse pointer the name link is a 44px box in its own space that wraps a long name; the link in the disclosure sentence keeps its line");
+      ok(!/margin[a-z-]*:(?:[^;}]*[\s(,])?-(?=[\d.]|var|calc)/.test(css) && /margin/.test(css), "no negative margin in the card's CSS: nothing is pulled over the line beside it");
     }
     ok(cardOf(page(null)) === "" && cardOf(page({ sponsored: [] })) === "" && cardOf(searchPage(BASE, { q: "hash text", catalog, sponsoredFor: () => { throw new Error("x"); } })) === "" && cardOf(searchPage(BASE, { q: "zzzqqqxxy", catalog, sponsoredFor: () => outsideAd })) === "" && cardOf(searchPage(BASE, { sponsoredFor: () => outsideAd })) === "" && /class="sp-group sp-house"/.test(page(null, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })) && !/sp-house/.test(page(outsideAd, { adSpace: { price: "$10", days: 7, href: "/sell/ads" } })), "control: no card with no ad, an empty or failed answer, no match or no query; the house card shows only when no ad does");
   }

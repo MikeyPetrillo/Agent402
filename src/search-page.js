@@ -124,7 +124,7 @@ const AD_CSS = `
 .sp-ad-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0;padding:var(--sp-3) var(--sp-5) var(--sp-3h);border-top:1px solid var(--hairline);overflow-wrap:break-word;}
 .sp-ad-note a{white-space:nowrap;}
 @media (max-width:640px){.sp-ad h2.sp-ad-label{padding:var(--sp-3) var(--sp-4);}.sp-ad-body{padding:var(--sp-4) var(--sp-4) var(--sp-4h);}.sp-ad-note{padding:var(--sp-3) var(--sp-4) var(--sp-3h);}}
-@media (pointer:coarse){.sp-ad-body h3 a,.sp-ad-note a{display:inline-block;padding:var(--sp-3) 0;margin:calc(-1 * var(--sp-3)) 0;}}
+@media (pointer:coarse){.sp-ad-body h3 a{display:inline-flex;align-items:center;min-height:var(--tap-min);max-width:100%;overflow-wrap:anywhere;}}
 `;
 function adCard(ad) {
   if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
