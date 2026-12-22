@@ -1455,8 +1455,10 @@ class ObservedMap extends GuardedMap {
 // only when they changed.
 let successionsVersion = 0;
 class VersionedMap extends Map {
-  set(k, v) { successionsVersion++; return super.set(k, v); }
-  delete(k) { const had = super.delete(k); if (had) successionsVersion++; return had; }
+  // The database-backed directory writes an origin's rows when the origin is
+  // marked, and a succession decides whether they are listed (movedAway).
+  set(k, v) { successionsVersion++; const moved = super.get(k)?.to !== v?.to; super.set(k, v); if (moved && listings) listingsChanged(k); return this; }
+  delete(k) { const had = super.delete(k); if (had) { successionsVersion++; if (listings) listingsChanged(k); } return had; }
   clear() { successionsVersion++; super.clear(); }
 }
 // Set of origins auto-discovered from public x402 registries (distinct from
@@ -4038,7 +4040,14 @@ function priceKnownProjection(t) {
 function perRequestProjection(t) {
   if (!isPricedPerRequest(t)) return {};
   const at = t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
-  return { pricing: PRICING_PER_REQUEST, ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}) };
+  const range = t.declaredPriceRange;
+  return {
+    pricing: PRICING_PER_REQUEST,
+    ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}),
+    // The lowest and highest price the seller's own OpenAPI says a request can
+    // cost. Shown, never read for ranking, routing or payment.
+    ...(Array.isArray(range) && range[0] > 0 && range[1] >= range[0] ? { declaredPriceRangeUsd: { min: microUsdToPrice(range[0]), max: microUsdToPrice(range[1]) } } : {}),
+  };
 }
 /** The route-execute tier for a row's price (routeExecuteHint), marked per
  *  request when the row is: the underlying figure is the latest quote. */
@@ -4047,7 +4056,7 @@ function executeViaOf(t) {
   if (!hint) return null;
   return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;
 }
-export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt.";
+export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares.";
 function isObservedFree(t, now = Date.now()) {
   const at = Number(t?.freeObservedAt || t?.quoteRetiredAt);
   return t?.quoteSource === "live-200" && Number.isFinite(at) && at > 0 && now - at < QUOTE_MAX_AGE_MS;
@@ -4956,6 +4965,7 @@ function* normaliseOpenapiToolsSteps(openapi, originUrl) {
           const micro = priceToMicroUsd(pay.price);
           return micro != null && micro > 0 ? { originDeclaredPrice: microUsdToPrice(micro) } : {};
         })(),
+        ...((range) => (range ? { declaredPriceRange: range } : {}))(declaredPriceRangeOf(op)),
         ...(pay.networks.length ? { networks: pay.networks } : {}),
         ...(Object.keys(pay.payToByNetwork).length ? { payToByNetwork: pay.payToByNetwork } : {}),
         // The operation's own documentation link (externalDocs.url), kept
@@ -6296,6 +6306,17 @@ const PAYMENT_ANNOTATION_KEYS = [
 const SCALAR_PRICE_KEYS = ["x-price", "x-x402-price", "x-x402-price-usdc", "x-price-usd", "x-price-usdc", "x-x402-price-usd"];
 const OBJECT_PAYMENT_KEYS = ["x-payment-info", "x-x402", "x-402", "x-payment", "x-x402-payment", "x-pricing", "x-payment-protocol"];
 const isScalar = (v) => typeof v === "number" || typeof v === "string";
+/** The dollar range an operation declares for a price that depends on the
+ *  request (`x-payment-info: { price: { mode: "dynamic", currency: "USD", min,
+ *  max } }`), as [min, max] in micro-dollars, or null. Dollars only, by name:
+ *  a range in anything else is not one we can size. */
+export function declaredPriceRangeOf(op) {
+  const p = op && typeof op === "object" && Object.hasOwn(op, "x-payment-info") ? op["x-payment-info"]?.price : null;
+  if (!p || typeof p !== "object" || p.mode !== "dynamic" || String(p.currency || "").toUpperCase() !== "USD") return null;
+  const micro = (x) => ((typeof x === "number" || (typeof x === "string" && /^\s*\d+(\.\d+)?\s*$/.test(x))) ? Math.round(Number(x) * 1e6) : NaN);
+  const min = micro(p.min), max = micro(p.max);
+  return min > 0 && max >= min && max < DOLLAR_READING_CEILING * 1e6 ? [min, max] : null;
+}
 export function openapiOperationPayment(op) {
   const first = openapiOperationPaymentOnce(op);
   if (first.price != null || first.paid === false || !op || typeof op !== "object") return first;
@@ -6805,6 +6826,7 @@ function* mergeOpenapiIntoBazaarSteps(openapiTools = [], bazaarTools = [], { all
     // checked again against this row's seller origin.
     ...(o.sellerDocsUrl !== undefined ? sellerDocsFieldOf({ externalDocs: { url: o.sellerDocsUrl } }, o.seller ?? b.seller) : {}),
     price,
+    ...(o.declaredPriceRange ? { declaredPriceRange: o.declaredPriceRange } : {}),
     // A chain the operation names that no payment has reached yet is offered too.
     ...(missingNetworks(bazaar, o).length ? { networks: [...(bazaar.networks || []), ...missingNetworks(bazaar, o)] } : {}),
     // What the ORIGIN itself declared this crawl, kept separately so a later
@@ -10941,6 +10963,13 @@ function* computeAliasOriginsSteps(cacheMap) {
   // set (index listing, remote pool, route query, seller roster) all honour it
   // without a second exclusion to keep in step.
   for (const o of supersededOrigins(cacheMap)) aliases.add(o);
+  // Two origins that point at each other: a redirect that leads back here folds
+  // nothing, so one of them always stays (a recorded succession still holds).
+  if (cacheMap === cache) for (const o of base) {
+    if (successions.has(o)) continue;
+    const v = cache.get(o), host = canonicalHostOf(v?.redirectedTo);
+    if (host && redirectComesBack(o, cache.get(`https://${host}`))) aliases.delete(o);
+  }
   return aliases;
 }
 function* computeAliasOriginsBaseSteps(entries) {
@@ -18150,7 +18179,24 @@ function movedAway(origin, v) {
   if (!to || to === v || to.error) return false;
   const home = canonicalHostOf(to.manifest?.homepage);
   if (home && home !== host) return false; // the new origin names another home (the fold's rule)
+  if (redirectComesBack(origin, to)) return false;
   return toolsAllAt(v.tools, to);
+}
+/** Does `to`, the entry `origin` redirects to, lead back to `origin` by its own
+ *  succession or redirect (or theirs, a few steps on)? Folding each side of
+ *  such a loop into the other would list neither. */
+const REDIRECT_CHAIN_MAX = 8;
+function redirectComesBack(origin, to) {
+  const own = canonicalHostOf(origin);
+  let at = to, host = canonicalHostOf(cache.get(origin)?.redirectedTo);
+  for (let i = 0; i < REDIRECT_CHAIN_MAX && at && host; i++) {
+    const next = canonicalHostOf(successions.get(`https://${host}`)?.to) || canonicalHostOf(at.redirectedTo);
+    if (!next || next === host) return false;
+    if (next === own) return true;
+    host = next;
+    at = cache.get(`https://${host}`);
+  }
+  return Boolean(at && host && (successions.get(`https://${host}`)?.to || at.redirectedTo)); // a chain this long is not one we followed to its end
 }
 /** The address a tool is listed at ("POST /v1/x"), or null. */
 function toolAddressOf(t) { return typeof t?.route === "string" && t.route ? `${String(t.method || "GET").toUpperCase()} ${t.route}` : null; }
@@ -18455,7 +18501,28 @@ async function listingRowsForOriginSliced(origin, sliceMs = LISTINGS_ROWS_SLICE_
 /** The warm load is over: no warm start is folding rows, and the state
  *  database's warm load (when this process started one) has landed. */
 const listingsWarmSettled = () => !warmStartInProgress && (!warmLoader || warmLoader.isLoaded());
+// host -> the origins whose documents permanently redirect to it, kept as
+// entries are marked: their rows are listed or not by the state of THAT host's
+// entry (movedAway), so a change there marks them too.
+const redirectersOf = new Map();
+const redirectHostOf = new Map(); // origin -> the host it is filed under
+function noteRedirecter(origin) {
+  const host = canonicalHostOf(cache.get(origin)?.redirectedTo);
+  const was = redirectHostOf.get(origin);
+  if (was === host || (!was && !host)) return;
+  if (was) { const s = redirectersOf.get(was); s?.delete(origin); if (!s?.size) redirectersOf.delete(was); redirectHostOf.delete(origin); }
+  if (host) { if (!redirectersOf.has(host)) redirectersOf.set(host, new Set()); redirectersOf.get(host).add(origin); redirectHostOf.set(origin, host); }
+}
+/** Mark every origin whose place in the directory rests on `origin`'s entry:
+ *  those that redirect to it and those it succeeded. A mark whose rows did
+ *  not change is a hash compare, not a write. */
+function markMovedTo(origin) {
+  for (const o of redirectersOf.get(canonicalHostOf(origin)) || []) if (o !== origin) listings.markDirty(o, { backfill: false });
+  for (const [from, rec] of successions) if (rec?.to === origin && cache.has(from)) listings.markDirty(from, { backfill: false });
+}
 function listingsChanged(origin) {
+  noteRedirecter(origin);
+  markMovedTo(origin);
   // Until the warm load lands, every origin it folds is part of the backfill:
   // the directory is partial until each one's first write lands.
   listings.markDirty(origin, { backfill: !listingsWarmSettled() });
@@ -18522,7 +18589,7 @@ export function configureListingsStore({ excludeOrigin = "", ourTools = null } =
     });
   }
   if (Array.isArray(ourTools)) listings.setOurs(ourTools);
-  for (const origin of cache.keys()) listings.markDirty(origin, { backfill: true });
+  for (const origin of cache.keys()) { noteRedirecter(origin); listings.markDirty(origin, { backfill: true }); }
   if (cache.size) scheduleListingsFlush();
   if (!listingsReconcileTimer) {
     // Stored origins the cache no longer holds are removed: first a few
