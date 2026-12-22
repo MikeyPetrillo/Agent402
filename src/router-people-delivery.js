@@ -325,7 +325,12 @@ const NAME_WORD_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // list carries. Every alternative is a plain word or phrase, so the test is
 // linear in the value.
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|chief|founder|cofounder|co-founder|owner|co-owner|coowner|proprietor|president|vp|svp|evp|avp|vice president|director|head of|manager|supervisor|foreman|lead|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|programmer|designer|scientist|researcher|counsel|attorney|lawyer|solicitor|paralegal|notary|secretary|treasurer|chairman|chairwoman|chairperson|chair|executive|specialist|coordinator|administrator|accountant|bookkeeper|controller|comptroller|auditor|actuary|broker|agent|realtor|underwriter|banker|trader|advisor|adviser|planner|economist|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|psychologist|veterinarian|teacher|professor|lecturer|instructor|tutor|dean|editor|writer|journalist|reporter|author|producer|photographer|buyer|merchandiser|technician|electrician|plumber|contractor|mechanic|carpenter|driver|chef|assistant|associate|clerk|receptionist|representative|rep|salesperson|salesman|saleswoman|intern|trainee|apprentice|employee|staff|superintendent|inspector|surveyor|pastor|mayor|senator|governor|councilmember|c-level|c-suite)(?:$|[^a-z])/i;
-const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support|service|care|relations|resources|inquiries|enquiries|reception|reservations|hotels?|restaurants?|cafe|clinic|hospital|school|store|shop|status|line|billing|questions|orders?|info|information|help|helpdesk)(?:$|[^a-z])/i;
+const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
+// A desk, not a person: every word is a desk's ("Customer Service", "Order
+// Status", "Guest Relations"). A person whose last name is one of these words
+// ("Robert Service") is still a person: the first name is no desk word.
+const DESK_WORDS = new Set("customer customers client clients guest guests patient patients member members human general main front help technical tech press media public investor billing order orders account accounts service services care relations resources status line questions inquiries enquiries desk office reception reservations bookings support information info box sales team department".split(" "));
+const deskValue = (core) => { const w = core.toLowerCase().split(/[^a-z]+/).filter(Boolean); return w.length > 1 && w.every((x) => DESK_WORDS.has(x)); };
 // A name in a script with no capitals (Chinese, Japanese, Korean, Arabic,
 // Hebrew, the Indic scripts, Thai): nothing in its shape says a person, so it
 // is one only under a key that names a person, and never with a business word.
@@ -378,7 +383,7 @@ function lettersCore(x) {
 export function personNameValue(x) {
   if (typeof x !== "string") return false;
   const core = titleCased(lettersCore(normValue(x)));
-  return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core);
+  return core.length <= 80 && PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core) && !deskValue(core);
 }
 // A value written in capitals (no lowercase letter) read in title case; any
 // other value as it is. Values of at most 80 characters only.
@@ -424,23 +429,23 @@ const INLINE_TAG_RE = /<(?:!--(?:[^-]|-(?!->)){0,200}--|\/?(?:wbr|b|i|u|em|stron
 // A dot as East Asian text writes it, which a browser reads as the dot of a host name.
 const WIDE_DOT_RE = /[\u3002\uff61\u2024]/g;
 const AT_BEFORE = 1200, AT_AFTER = 800;
-function bareAddresses(s) {
+function bareAddresses(s, tags = true) {
   let out = "", from = 0;
   for (let at = s.indexOf("@"); at >= 0;) {
     const a = Math.max(from, at - AT_BEFORE);
     let b = Math.min(s.length, at + AT_AFTER), next = s.indexOf("@", at + 1);
     while (next >= 0 && next - AT_BEFORE <= b) { b = Math.min(s.length, next + AT_AFTER); next = s.indexOf("@", next + 1); }
-    out += s.slice(from, a) + s.slice(a, b).replace(INLINE_TAG_RE, "").replace(NOTHING_RE, "").replace(WIDE_DOT_RE, ".");
+    out += s.slice(from, a) + (tags ? s.slice(a, b).replace(INLINE_TAG_RE, "") : s.slice(a, b)).replace(NOTHING_RE, "").replace(WIDE_DOT_RE, ".");
     from = b; at = next;
   }
   return out + s.slice(from);
 }
 const HIDES_RE = /[\p{Default_Ignorable_Code_Point}\u2800\u3002\uff61\u2024<]/u;
-export function unhidden(s) {
-  const t = decoded(s);
-  return t.indexOf("@") >= 0 && HIDES_RE.test(t) ? bareAddresses(t) : t;
+export function unhidden(s, { tags = true } = {}) {
+  const t = decoded(s, tags);
+  return t.indexOf("@") >= 0 && HIDES_RE.test(t) ? bareAddresses(t, tags) : t;
 }
-function decoded(s) {
+function decoded(s, tags = true) {
   if (!HIDDEN_RE.test(s)) return s;
   for (let i = 0; i < UNHIDE_ROUNDS; i++) {
     let t = s;
@@ -449,7 +454,7 @@ function decoded(s) {
     if (/\\|%u/.test(t)) t = t.replace(TEXT_ESCAPE_RE, (_, h, g) => String.fromCharCode(parseInt(h || g, 16)));
     if (t.indexOf("=40") >= 0) t = t.replace(MAIL_ESCAPE_RE, "@");
     t = t.replace(WIDE_RE, (c) => { const n = c.charCodeAt(0); return n === 0xfe52 ? "." : n === 0xfe6b ? "@" : String.fromCharCode(n - 0xfee0); }).replace(UNSEEN_RE, "");
-    if (t.indexOf("<") >= 0 && t.indexOf("@") >= 0) t = t.replace(TAG_AT_RE, "");
+    if (tags && t.indexOf("<") >= 0 && t.indexOf("@") >= 0) t = t.replace(TAG_AT_RE, "");
     if (t === s) break;
     s = t;
   }
@@ -910,6 +915,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   // a name; `sent` reads whether the router sent it.
   const nameAtom = (raw, sent, { words: singleWords = true } = {}) => {
     if (raw.length > 80 || raw.length < 2) return false;
+    if (deskValue(raw)) return false;
     const core = titleCased(raw);
     if (PERSON_NAME_RE.test(core) && !COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: core.split(" ").filter((w) => !w.endsWith(".")), sent: sent() }); return true; }
     if (LAST_FIRST_RE.test(core)) { const [l, f] = core.split(", "); if (!COMPANY_WORD_RE.test(core) && !JOB_VALUE_RE.test(core)) { setName({ at, group, src, words: [f, l], sent: sent() }); return true; } }
@@ -962,7 +968,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
-      v = unhidden(v);
+      // The cells are split with the tags in place (a card of spans is one cell a span); the text pass reads the addresses with them gone.
+      v = unhidden(v, { tags: false });
       if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { gap = 0; if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { if (++gap > 1) spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
@@ -1059,6 +1066,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     for (let i = keys.length - 1; i >= 0; i--) {
       const k = keys[i];
       budget.spend(k.length + 1);
+      if (byColumn && byColumn.cols.includes(k)) continue; // read as rows above
       stack.push([k, v[k], businessKey(k), own, phoneKey(k), bylineKey(k) ? ++marks : by, beside && Array.isArray(v[k]) && Array.isArray(v[k][0]) ? beside : null]);
     }
   }
