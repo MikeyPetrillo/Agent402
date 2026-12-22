@@ -102,6 +102,13 @@ try {
     slowMs = 0;
     const paid = rs.filter((r) => r.status === 200).length;
     await ok(paid >= 8 - CUT_RUNS_MAX && rig.outcomesOf(w).settled === paid, `eight short payments at once: at most ${CUT_RUNS_MAX} run unpaid, the rest are paid first and served (${rs.map((r) => r.status)} ${JSON.stringify(rig.outcomesOf(w))})`);
+    // A payment that lives a little longer than a run may take is at risk too.
+    const m = await funded("evm"), mAt = rig.st.events.length;
+    slowMs = 3_000;
+    const ms = await Promise.all(Array.from({ length: 8 }, () => rig.pay(m, CHAT, { validForSeconds: 45 })));
+    slowMs = 0;
+    const order = orderOf(m, mAt), firstSettle = order.indexOf("settle");
+    await ok(ms.every((r) => r.status === 200) && firstSettle >= 0 && firstSettle <= CUT_RUNS_MAX && rig.outcomesOf(m).settled === 8, `eight payments signed 45 s ahead: all served, and past ${CUT_RUNS_MAX} each is paid before its run (${ms.map((r) => r.status)} ${order.slice(0, 6)})`);
     // The same number on payments with an ordinary life: served first, as ever.
     const o = await funded("evm"), at = rig.st.events.length;
     slowMs = 1_000;

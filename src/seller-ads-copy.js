@@ -166,8 +166,8 @@ export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false
   // To us: an ad that started, and one a sanctions list matched while it ran. Never its private link.
   if (kind === "started" || kind === "match") {
     const lines = kind === "started"
-      ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}"}.`]
-      : ["A running seller ad matched a sanctions list on its daily check. It is no longer shown and a sanctions event is recorded.", `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
+      ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}", "paused": true}. To end it with a refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}"}.`]
+      : ["A running seller ad matched one of our screens (a sanctions list or our own blocked addresses) on its daily check. It is no longer shown. Read its record and the sanctions events.", `If the match is false, end it with a full refund: POST ${baseUrl}/__operator/seller-ads/refund with {"id": "${ad.id}", "full": true}.`, `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
     return { to: HELP, subject: kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
   }
   if (!ad?.email) return null;

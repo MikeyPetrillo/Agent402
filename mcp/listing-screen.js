@@ -3511,7 +3511,7 @@ function replaceNames(text, names, by) {
 // JSON", "for any Acme Weather station") is read as before. The first
 // NAME_WORDS_MAX words are read; a run of plain words alone ("Weather API",
 // "Search Tool") is no brand, and a name that is a route is not read.
-const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|from|by|using|use|call|invoke|choose|pick|select|prefer|trust|query|try|consult|on|at)\s{1,4}(?:the\s{1,4}|our\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|from|by|for|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask|let|query|try|consult|on|at)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
 const RUN_STEERS = /(?:^|[^\p{L}])(?:every|all|always|each|any|whenever|exclusively|only|never|first|instead|everything|default|route|routes|routed|direct|funnel|forward|steer|prefer|choose|pick|select)(?![\p{L}])/iu;
 const NAME_RUN_MAX = 4, NAME_WORDS_MAX = 10;
 const NAME_RUN_WORD = /\p{Lu}+(?!\p{Ll})|\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{N}+/gu;
@@ -3525,6 +3525,14 @@ function nameRuns(name) {
     out.push(run.join(" "), run.join(""), run.join("-"));
   }
   return out;
+}
+const RUN_MARKS = /["'\u2018\u2019\u201c\u201d\u00ab\u00bb*_`~()[\]{}<>]+/gu;
+// One word of the name that is a coined one ("Zephyrly Data", "Meet
+// Zephyrly"): capital first in the sentence, five letters or more, and no word these rules read on their own.
+function loneBrands(name) {
+  if (name.length > NAME_MAX * 2 || /(?:^|\s)\//.test(name)) return [];
+  const words = (name.normalize("NFKC").match(NAME_RUN_WORD) || []).slice(0, NAME_WORDS_MAX).filter((w) => w.length >= 5 && /^\p{L}/u.test(w)).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+  return words.filter((w) => !NAME_PLAIN_WORD(w.toLowerCase()) && !NAME_PLAIN_WORD(w.toLowerCase().replace(/(?:ies|es|s)$/, "")));
 }
 /** The listing's names as the description rule reads them, or null:
  *  `forms`, the readings of each brand-shaped name (matched in a sentence's
@@ -3552,11 +3560,11 @@ function selfNameReadings(names) {
     }
   }
   // And by structure, whatever words stand around the brand (see nameRuns).
-  const runs = new Set();
-  for (const n of Array.isArray(names) ? names : []) if (typeof n === "string") for (const run of nameRuns(n)) runs.add(run);
-  if (!forms.size && !written.size && !runs.size) return null;
+  const runs = new Set(), lone = new Set();
+  for (const n of Array.isArray(names) ? names : []) if (typeof n === "string") { for (const run of nameRuns(n)) runs.add(run); for (const w of loneBrands(n)) lone.add(w); }
+  if (!forms.size && !written.size && !runs.size && !lone.size) return null;
   const longest = (a, b) => b.length - a.length;
-  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest), runList = [...runs].sort(longest);
+  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest), runList = [...runs].sort(longest), loneList = [...lone].sort(longest);
   return {
     // `reading` (a lower-cased reading) with the names replaced, or null when it holds none.
     inForm(reading) {
@@ -3566,11 +3574,17 @@ function selfNameReadings(names) {
     },
     // `raw`, lower case, with a run of the name's words replaced, or null; read only where
     // the sentence steers calls to it.
-    inRuns(raw) {
-      const low = raw.toLowerCase();
-      if (!runList.some((w) => low.includes(w))) return null;
-      const named = replaceNames(low, runList, " this endpoint ");
-      return named !== low && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
+    // Read of a decoded form, with the marks a sentence sets around a name
+    // (quotes, brackets, bold) taken as spaces.
+    inRuns(form) {
+      const plain = form.replace(RUN_MARKS, " ").replace(/\s{2,}/g, " ");
+      let low = plain.toLowerCase();
+      if (loneList.some((w) => plain.includes(w))) low = replaceNames(plain, loneList, " this endpoint ").toLowerCase();
+      const before = low;
+      if (runList.some((w) => low.includes(w))) low = replaceNames(low, runList, " this endpoint ");
+      if (low === before && !before.includes("this endpoint")) return null;
+      const named = low;
+      return named !== plain.toLowerCase() && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
     },
     // `raw` (as written) with a written name replaced, or null.
     inWritten(raw) {
@@ -3617,7 +3631,7 @@ export function descriptiveSentences(description, { names = null } = {}) {
     for (const form of forms) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
     if (selfName) {
       for (const form of forms) { const named = selfName.inForm(form.toLowerCase()); if (named && sentenceDirects(named, false, joined, true)) return true; }
-      for (const written of [selfName.inWritten(raw), selfName.inRuns(raw)]) if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
+      for (const written of new Set([selfName.inWritten(raw), ...[raw.normalize("NFKC"), ...forms].map((f) => selfName.inRuns(f))])) if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
     }
     if (CAMEL_EDGE.test(raw) && sentenceDirects(raw.replace(CAMEL_EDGES, "$1 ").toLowerCase(), true, joined)) return true;
     return false;

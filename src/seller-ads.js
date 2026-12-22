@@ -336,7 +336,6 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (outcome === "started") {
       try { await recordSale({ priceUsd: cents / 100, tx: pi, billing: s.customer_details?.address || null, email: ad.email }); } catch { /* accounting never stops an ad */ }
       await mail("receipt", ad).catch(() => false);
-      await mail("started", ad).catch(() => false); // to us: a person looks at each new ad
       return { status: "active", id };
     }
     if (outcome === "blocked") {
@@ -515,6 +514,11 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
     if (JSON.stringify(trial) !== before) await update((ads) => { mails.length = 0; plan(ads, mails); return true; });
     for (const a of Object.values(cache.ads)) if (a.refunds?.some((r) => ["due", "pending", "failed"].includes(r.state))) await sendRefunds(a.id);
     for (const [a, refund] of mails) await mail("ended", a, { refund, breach: false }).catch(() => false);
+    // To us: each ad that started, and each a list matched while it ran. Tried every pass until the mail is taken.
+    for (const a of Object.values(cache.ads)) for (const [kind, due] of [["started", Boolean(a.paidAt) && !a.toldStarted], ["match", a.check?.listed === true && Boolean(a.paidAt) && !a.toldMatch]]) {
+      if (!due || !(await mail(kind, a).catch(() => false))) continue;
+      await update((ads) => { const x = at(ads, a.id); if (!x) return SKIP_UPDATE; x[kind === "started" ? "toldStarted" : "toldMatch"] = iso(t); return x; });
+    }
     if (!off) for (const a of Object.values(cache.ads)) {
       if (a.status !== "active" || t - ms(a.check?.tried || a.check?.at) < (a.check?.ok ? RECHECK_OK_MS : RECHECK_FAILED_MS)) continue;
       // One server takes the re-check: the others read it as tried.
@@ -526,7 +530,6 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       // A match found while the ad runs is a record for a person's review, once.
       if (v.listed && a.check?.listed !== true) {
         await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", rail: "stripe", country: a.country, route: "seller ad", via: "seller-ad-daily", paymentRef: a.pi || a.id, detail: `seller ad ${a.id} for ${a.host}, ${a.legalName}: a name or payee matches the list; no longer shown` })).catch(() => null);
-        await mail("match", a).catch(() => false);
       }
       if (!v.ok) log(`[seller-ads] ${a.id}: not shown, its daily check failed (${v.failures.map((f) => f.check).join(", ")})`);
     }

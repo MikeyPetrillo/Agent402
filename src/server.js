@@ -14295,18 +14295,17 @@ function cutRunBuyerOf(req, def) {
   const payer = key && payerOfKey(key);
   return payer && price > 0 ? { key: `x402:${payer}`, price } : null;
 }
-// Runs still going on a payment with little life left when they started, by
+// Runs still going on a payment that may end before its run does, by
 // wallet: started together, none has been counted yet, so each is held to what
 // the ones before it put at risk. This process's own; a stock client signs far
 // longer than this.
-const CUT_RUN_SHORT_LIFE_MS = 30_000;
 // A payment signed for this long outlives a run, and is served whatever its
 // wallet's cut runs (a stock client signs for five minutes).
 const CUT_RUN_LONG_LIFE_MS = 240_000;
 const shortLifeRuns = new Map(); // wallet -> micro-dollars in flight
 function shortLifeAtRisk(req, res, { key, price }) {
   const before = shortLifeRuns.get(key) || 0;
-  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() > CUT_RUN_SHORT_LIFE_MS) return before;
+  if ((paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS) return before;
   let held = true;
   const release = () => {
     if (!held) return;
@@ -14320,11 +14319,16 @@ function shortLifeAtRisk(req, res, { key, price }) {
 }
 /** Note how a paid run ended: cut by its payment's life, paid after its work,
  *  or failed after it was paid for. */
-function watchCutRun(req, res, { key, price }) {
+function watchCutRun(req, res, def, { key, price }) {
   onSettleOutcome(req, res, () => {
     const st = res.statusCode, first = settledFirstOf(req);
     if (st >= 500 && first) void x402CutRuns.failed(key, price).catch(() => {});
-    else if (st === 200 && !first) void x402CutRuns.paid(key, price).catch(() => {});
+    else if (st === 200 && !first) {
+      // What was taken, not what was quoted: an upto or metered call can settle for far less.
+      let took = 0;
+      try { took = Math.min(price, Math.round(settledPriceUsd(def, req, res) * 1e6)); } catch { took = 0; }
+      if (took > 0) void x402CutRuns.paid(key, took).catch(() => {});
+    }
     else if (st >= 500 && !settleFirstRefusalOf(req) && res.locals.shed !== true && (paymentWindowEnded(req) || (paymentSettleableUntil(req) ?? Infinity) - Date.now() <= PAYMENT_CUT_WINDOW_MS)) {
       void x402CutRuns.cut(key, price).catch(() => {});
       noteUnpaidRun(req);
@@ -14352,7 +14356,7 @@ async function settleFirstPlanFor(req, res, def) {
   // The same for an x402 payment, whose own life ended its wallet's runs.
   const cut = tempo || lane === BATCH_LANE ? null : cutRunBuyerOf(req, def);
   if (cut) {
-    watchCutRun(req, res, cut);
+    watchCutRun(req, res, def, cut);
     const atRisk = shortLifeAtRisk(req, res, cut);
     // An exact payment is only settled earlier, so runs still going count for it
     // too. A payment that cannot settle first is refused, so only cut runs count,
@@ -14412,7 +14416,7 @@ function exactPaymentRequiredBody(def, kind, reason = null) {
     tool: def.slug,
     charged: false,
     retry: "exact-payment",
-    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). An ${kind === "upto" ? "upto" : "Circle Gateway batched"} payment is not accepted from this wallet on this route ${reason === "cut-runs" ? `for up to ${Math.round(CUT_RUN_WINDOW_MS / 60_000)} minutes, because its recent runs ended when their payments expired; one signed to stay valid for 5 minutes is accepted now` : "until one of its payments settles"}. Nothing was charged.`,
+    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). ${kind === "upto" ? "An upto" : "A Circle Gateway batched"} payment is not accepted from this wallet on this route ${reason === "cut-runs" ? `for up to ${Math.round(CUT_RUN_WINDOW_MS / 60_000)} minutes, because its recent runs ended when their payments expired${kind === "upto" ? "; an upto payment signed to stay valid for 5 minutes is accepted now" : ""}` : "until one of its payments settles"}. Nothing was charged.`,
   };
 }
 // The ambient request of a settle point: the armed request of the scope the

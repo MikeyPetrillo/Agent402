@@ -54,7 +54,7 @@ function rig(over = {}) {
     recordSale: (s) => { w.sales.push(s); },
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
     termsDate: () => "2027-01-02",
-    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (m) (kind === "started" || kind === "match" ? w.notes : w.mails).push({ kind, ...m }); return true; },
+    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (w.mailDown) return false; if (m) (kind === "started" || kind === "match" ? w.notes : w.mails).push({ kind, ...m }); return true; },
     ...over,
   });
   w.ads = w.make();
@@ -308,6 +308,8 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
     ok(e?.statusCode === 400 && /based in the United States for now/.test(e.message), `an order from ${over.country} is refused at the form, not left to wait`);
   }
   const ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  w.mailDown = true; await w.ads.tick(); ok(w.notes.length === 0, "while the mail is away the note is not lost");
+  w.mailDown = false; await w.ads.tick(); await w.ads.tick();
   const n = w.notes[0];
   ok(w.notes.length === 1 && n.kind === "started" && n.to !== ad.email && n.text.includes(ad.id) && n.text.includes(order(1).text) && !n.text.includes(ad.token), "an ad that starts tells us once, with what to look at and never its private link");
   w.names = [{ name: order(1).legalName.toUpperCase() }]; w.t += 25 * 3_600_000;

@@ -121,7 +121,7 @@ function adCard(ad) {
 
 // The place left empty: our own line that it is for sale, never labeled as a
 // seller's ad, on this page only (an API or MCP answer carries none).
-const houseCard = (o) => `<section class="sp-group sp-ad" aria-label="Advertise here"><h2>Advertise here</h2><p class="sp-ad-note">Run a paid service for agents? One labeled ad can appear after the results of a matching tool search: ${esc(o.price)} for ${esc(o.days)} days, by card. <a href="${esc(o.href)}">See how it works</a></p></section>`;
+const houseCard = (o) => `<section class="sp-group sp-ad" aria-label="Advertise here"><h2>Advertise here</h2><p class="sp-ad-note">Run a paid service for agents? A business based in the United States can place one labeled ad after the results of matching tool searches: ${esc(o.price)} for ${esc(o.days)} days, by card. <a href="${esc(o.href)}">See how it works</a></p></section>`;
 
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}

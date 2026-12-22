@@ -160,7 +160,7 @@ const DIRECT_FIELD_RE = /["']([A-Za-z0-9 _-]*?)(direct[ _-]?(?:phone|dial|line|e
 // inside a word: "whatsapp" names a person's own channel, not an app's.
 const BUSINESS_WORDS = new Set(("company business org organization organisation firm brand product vendor supplier partner account store shop venue "
   + "office dept department team site domain app file project event place city street school bank fund model plan item tool service host server "
-  + "repo package player club agency group hq main general support reception frontdesk switchboard corporate corp headquarters").split(" "));
+  + "repo package employer hiring player club agency group hq main general support reception frontdesk switchboard corporate corp headquarters").split(" "));
 // The key's words: its first 200 characters, split at separators and at a
 // lowercase-to-capital step, lowercased (two linear replaces and a split).
 function keyWords(k) {
@@ -325,7 +325,7 @@ const NAME_WORD_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // list carries. Every alternative is a plain word or phrase, so the test is
 // linear in the value.
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|chief|founder|cofounder|co-founder|owner|co-owner|coowner|proprietor|president|vp|svp|evp|avp|vice president|director|head of|manager|supervisor|foreman|lead|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|programmer|designer|scientist|researcher|counsel|attorney|lawyer|solicitor|paralegal|notary|secretary|treasurer|chairman|chairwoman|chairperson|chair|executive|specialist|coordinator|administrator|accountant|bookkeeper|controller|comptroller|auditor|actuary|broker|agent|realtor|underwriter|banker|trader|advisor|adviser|planner|economist|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|psychologist|veterinarian|teacher|professor|lecturer|instructor|tutor|dean|editor|writer|journalist|reporter|author|producer|photographer|buyer|merchandiser|technician|electrician|plumber|contractor|mechanic|carpenter|driver|chef|assistant|associate|clerk|receptionist|representative|rep|salesperson|salesman|saleswoman|intern|trainee|apprentice|employee|staff|superintendent|inspector|surveyor|pastor|mayor|senator|governor|councilmember|c-level|c-suite)(?:$|[^a-z])/i;
-const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
+const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support|service|care|relations|resources|inquiries|enquiries|reception|reservations|hotels?|restaurants?|cafe|clinic|hospital|school|store|shop|status|line|billing|questions|orders?|info|information|help|helpdesk)(?:$|[^a-z])/i;
 // A name in a script with no capitals (Chinese, Japanese, Korean, Arabic,
 // Hebrew, the Indic scripts, Thai): nothing in its shape says a person, so it
 // is one only under a key that names a person, and never with a business word.
@@ -409,7 +409,7 @@ const HIDDEN_RE = /[&%\\=<\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u20
 const ESCAPE_RE = /%(25(?=[0-9a-fA-F]{2})|2[36bBdDeEfF]|3[0-9bB]|40|4[1-9a-fA-F]|5[0-9aAfF]|6[1-9a-fA-F]|7[0-9aA])/g;
 // The UTF-8 percent escapes of the same full-width forms and unseen characters.
 const WIDE_ESCAPE_RE = /%(?:c2%ad|cd%8f|e2%80%8[b-f]|e2%81%a[0-9a-f]|ef%b8%8[0-9a-f]|ef%bb%bf|ef%b9%(?:92|ab)|ef%bc%(?:8e|[a-b][0-9a-f])|ef%bd%[89][0-9a-f])/gi;
-const TEXT_ESCAPE_RE = /\\(?:u00|x)([2-7][0-9a-fA-F])/g;
+const TEXT_ESCAPE_RE = /(?:\\(?:u00|x)|%u00)([2-7][0-9a-fA-F])|\\u\{0{0,4}([2-7][0-9a-fA-F])\}/g;
 const MAIL_ESCAPE_RE = /(?<=[a-z0-9])=40(?=[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,4}\.[a-z]{2,24}(?![a-z0-9=&]))/gi;
 const WIDE_RE = /[\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/g;
 // Between two digits an unseen character stays: figures typeset so are read by
@@ -417,13 +417,36 @@ const WIDE_RE = /[\ufe52\ufe6b\uff0e\uff20-\uff3a\uff3f\uff41-\uff5a]/g;
 const UNSEEN = "[\\u00ad\\u034f\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\ufe00-\\ufe0f\\ufeff]";
 const UNSEEN_RE = new RegExp(`(?<![0-9]|${UNSEEN})${UNSEEN}{1,64}|${UNSEEN}(?![0-9]|${UNSEEN})`, "g");
 const TAG_AT_RE = /(?:<(?:!--[^<>]{0,80}--|\/?[a-z][^<>@]{0,80})>){1,4}(?=@)|(?<=@)(?:<(?:!--[^<>]{0,80}--|\/?[a-z][^<>@]{0,80})>){1,4}/gi;
+// Around an "@" every character that shows nothing and every inline tag goes,
+// digits or not. Each stretch of the text is read once, whatever its "@"s.
+const NOTHING_RE = /[\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+const INLINE_TAG_RE = /<(?:!--(?:[^-]|-(?!->)){0,200}--|\/?(?:wbr|b|i|u|em|strong|span|font|small|mark|code)(?:\s[^<>@]{0,300})?\/?)>/gi;
+// A dot as East Asian text writes it, which a browser reads as the dot of a host name.
+const WIDE_DOT_RE = /[\u3002\uff61\u2024]/g;
+const AT_BEFORE = 1200, AT_AFTER = 800;
+function bareAddresses(s) {
+  let out = "", from = 0;
+  for (let at = s.indexOf("@"); at >= 0;) {
+    const a = Math.max(from, at - AT_BEFORE);
+    let b = Math.min(s.length, at + AT_AFTER), next = s.indexOf("@", at + 1);
+    while (next >= 0 && next - AT_BEFORE <= b) { b = Math.min(s.length, next + AT_AFTER); next = s.indexOf("@", next + 1); }
+    out += s.slice(from, a) + s.slice(a, b).replace(INLINE_TAG_RE, "").replace(NOTHING_RE, "").replace(WIDE_DOT_RE, ".");
+    from = b; at = next;
+  }
+  return out + s.slice(from);
+}
+const HIDES_RE = /[\p{Default_Ignorable_Code_Point}\u2800\u3002\uff61\u2024<]/u;
 export function unhidden(s) {
+  const t = decoded(s);
+  return t.indexOf("@") >= 0 && HIDES_RE.test(t) ? bareAddresses(t) : t;
+}
+function decoded(s) {
   if (!HIDDEN_RE.test(s)) return s;
   for (let i = 0; i < UNHIDE_ROUNDS; i++) {
     let t = s;
     if (t.indexOf("%") >= 0) t = t.replace(WIDE_ESCAPE_RE, (m) => { try { return decodeURIComponent(m); } catch { return m; } }).replace(ESCAPE_RE, (_, h) => String.fromCharCode(parseInt(h, 16)));
     if (t.indexOf("&") >= 0) t = decodeEntities(t);
-    if (t.indexOf("\\") >= 0) t = t.replace(TEXT_ESCAPE_RE, (_, h) => String.fromCharCode(parseInt(h, 16)));
+    if (/\\|%u/.test(t)) t = t.replace(TEXT_ESCAPE_RE, (_, h, g) => String.fromCharCode(parseInt(h || g, 16)));
     if (t.indexOf("=40") >= 0) t = t.replace(MAIL_ESCAPE_RE, "@");
     t = t.replace(WIDE_RE, (c) => { const n = c.charCodeAt(0); return n === 0xfe52 ? "." : n === 0xfe6b ? "@" : String.fromCharCode(n - 0xfee0); }).replace(UNSEEN_RE, "");
     if (t.indexOf("<") >= 0 && t.indexOf("@") >= 0) t = t.replace(TAG_AT_RE, "");
@@ -636,6 +659,7 @@ function cellsOf(s, budget) {
         if (close > 0) {
           end(i);
           const tag = s.slice(i, close);
+          if (/^<\/tr\b/i.test(tag)) out.push(LINE);
           if (/@|%40/.test(tag)) { budget.spend(tag.length * 2); for (const m of tag.matchAll(TAG_ADDRESS)) out.push(`${m[1]}@${m[2]}`); }
           start = close + 1; i = close; continue;
         }
@@ -762,13 +786,29 @@ function rowOf(lead, c, text, budget, echoed) {
 const unquoted = (x) => { const t = x.trim(); return t.length > 1 && (t[0] === '"' || t[0] === "'") && t[t.length - 1] === t[0] ? t.slice(1, -1) : t; };
 // A table's headings, when one of them names a person; read only to tell which
 // column a name in a script with no capitals stands in.
-const HEADINGS_MAX = 64;
+const HEADINGS_MAX = 256, HEADING_ROWS = 6;
+const headText = (x) => (typeof x === "string" ? x : x && typeof x === "object" && !Array.isArray(x) ? [x.field, x.name, x.key, x.header, x.label, x.title].find((y) => typeof y === "string") ?? "" : "");
 function headings(row, budget) {
   if (!Array.isArray(row) || row.length < 2 || row.length > HEADINGS_MAX) return null;
-  if (!row.every((x) => typeof x === "string" && x.length <= 60)) return null;
   budget.spend(row.length * ATOM_UNITS);
-  const heads = row.map(unquoted);
+  const heads = row.map((x) => { const t = headText(x); return t.length <= 60 ? unquoted(t) : ""; });
   return heads.some((h) => roleKey(ROLE_NAME_KEY_RE, h)) ? heads : null;
+}
+
+/** The headings among the first rows of a table given as arrays, or null. */
+function headingRowOf(v, budget) {
+  if (v.length < 2) return null;
+  for (let i = 0; i < Math.min(v.length - 1, HEADING_ROWS); i++) { const h = Array.isArray(v[i]) ? headings(v[i], budget) : null; if (h) return h; }
+  return null;
+}
+/** A table given by columns ({ name: [...], title: [...], phone: [...] }) as its rows, or null. */
+function columnsAsRows(v, keys, budget) {
+  const cols = keys.filter((k) => Array.isArray(v[k]) && v[k].length > 0 && v[k].length <= ROLE_RECORD_NODES_MAX && typeof v[k][0] !== "object");
+  if (cols.length < 2 || cols.length > HEADINGS_MAX || !cols.some((k) => v[k].length === v[cols[0]].length && roleKey(ROLE_NAME_KEY_RE, k))) return null;
+  const n = v[cols[0]].length;
+  if (!cols.every((k) => v[k].length === n)) return null;
+  budget.spend(n * cols.length);
+  return { cols, rows: Array.from({ length: n }, (_, i) => cols.map((k) => v[k][i])) };
 }
 
 /** What an answer holds of a person read through its structure: `row` when
@@ -892,7 +932,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     budget.spend(ATOM_UNITS + s.length * 4);
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
-    if (nameAtom(core, sentOf)) { check(); return strong(); }
+    // A value under a key naming a business (company, employer) is never a person's name.
+    if (!businessKey && nameAtom(core, sentOf)) { check(); return strong(); }
     const nameKey = colKey ?? keyOf;
     if (nameKey != null && core.length <= 80) {
       const bareName = colKey == null ? s : unquoted(s);
@@ -938,6 +979,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       let to = cells.indexOf(LINE); if (to < 0) to = cells.length;
       src = lineSrc(to);
       if (table) heads = headings(cells.slice(0, to), budget);
+      let line = 0, headLine = heads ? 0 : -1;
       const outerCol = colKey;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i];
@@ -946,9 +988,11 @@ function readStructure(body, echoed, out, onOverflow, budget) {
           group = ++groups;
           from = i + 1; to = cells.indexOf(LINE, from); if (to < 0) to = cells.length;
           src = lineSrc(to);
+          line++;
+          if (table && !heads && line < HEADING_ROWS && (heads = headings(cells.slice(from, to), budget))) headLine = line;
           continue;
         }
-        colKey = heads && from > 0 && to - from === heads.length ? heads[i - from] : outerCol;
+        colKey = heads && line > headLine && to - from === heads.length ? heads[i - from] : outerCol;
         const prev = i > from && typeof cells[i - 1] === "string" ? cells[i - 1] : "";
         const hint = { keyed: underPhone, area: prev.length <= 12 && AREA_RE.test(prev) ? prev : null };
         if (valueAtom(c, businessKey, hint)) return true;
@@ -988,7 +1032,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       const own = ++groups;
       // Rows given as arrays: the first row's headings, or the ones beside them.
       const isRow = Array.isArray(cols) && !Array.isArray(v[0]);
-      const heads = isRow ? null : (v.length > 1 && Array.isArray(v[0]) && Array.isArray(v[1]) ? headings(v[0], budget) : null) || (Array.isArray(cols) ? cols : null);
+      const heads = isRow ? null : headingRowOf(v, budget) || (Array.isArray(cols) ? cols : null);
       for (let i = Math.min(v.length, ROLE_RECORD_NODES_MAX) - 1; i >= 0; i--) stack.push([null, v[i], biz, own, tel, by, isRow ? (v.length === cols.length ? cols[i] : null) : Array.isArray(v[i]) ? heads : null]);
       continue;
     }
@@ -1008,6 +1052,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
       if (named && hasJob && !(nameSent && jobSent)) out.record = true;
     }
     const own = ++groups;
+    const byColumn = columnsAsRows(v, keys, budget);
+    if (byColumn) for (let i = byColumn.rows.length - 1; i >= 0; i--) stack.push([null, byColumn.rows[i], biz, own, tel, by, byColumn.cols]);
     // A table's headings in a list of their own beside its rows.
     let beside = null;
     for (let i = 0; i < keys.length && i < 32 && !beside; i++) if (Array.isArray(v[keys[i]]) && !Array.isArray(v[keys[i]][0])) beside = headings(v[keys[i]], budget);
