@@ -196,12 +196,14 @@ export const TEMPO_SCRIPT_CURRENCIES = Object.freeze([
   "0x20C000000000000000000000b9537d11c60E8b50", // USDC.e
   "0x20c0000000000000000000000000000000000000", // PathUSD
 ]);
-export function tempoCappedChargeOptions({ autoSwap = false, maxAmount = TEMPO_SCRIPT_MAX_AMOUNT } = {}) {
+/** Tempo OUSD: paid only by the leg that names it, never by default. */
+export const TEMPO_SCRIPT_OUSD = "0x20c0000000000000000000006a37DA5C996874BE";
+export function tempoCappedChargeOptions({ autoSwap = false, maxAmount = TEMPO_SCRIPT_MAX_AMOUNT, currencies = TEMPO_SCRIPT_CURRENCIES } = {}) {
   const decimals = 6;
   const [whole, frac = ""] = String(maxAmount).split(".");
   const maxAtomic = BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0");
   return {
-    currencies: [...TEMPO_SCRIPT_CURRENCIES], decimals, maxAmount,
+    currencies: [...currencies], decimals, maxAmount,
     ...(autoSwap ? { autoSwap: { maxAmountIn: maxAtomic } } : {}),
   };
 }

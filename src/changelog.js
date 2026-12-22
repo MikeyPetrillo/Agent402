@@ -5,7 +5,7 @@ import { stockToolServed } from "./tools/stock-provider.js";
 import { OFFER_SWEEP_FIRST_MS, OFFER_SWEEP_INTERVAL_MS } from "./mpp-subscription-retention.js";
 import { READBACK_FIRST_MS, READBACK_INTERVAL_MS, READBACK_PENDING_INTERVAL_MS } from "./card-refund-readback.js";
 import { DEFAULT_WITHHELD_USER_AGENT_PREFIXES, mppOfferGateEnabled } from "./mpp-offer-gate.js";
-import { mppMethodsSummary, visaCliMppSentence } from "./mpp-offers.js";
+import { mppMethodsSummary, tempoOffersOusd } from "./mpp-offers.js";
 import { creditsSalesEnabled, creditsConnectorOn, creditsPersonalUsOn, creditsPromoCodesOn, creditsPersonalAllOn, creditsCryptoOn } from "./credits-sales.js";
 import { awsListingNamed } from "./aws-presence.js";
 import { mediaMeterEnabled, meterEnabled } from "./gateway-meter.js";
@@ -63,7 +63,7 @@ const svmStructureRefuses = () => svmStructureMode() === "refuse";
 // The OUSD entry: shown while this server's Tempo challenges include OUSD
 // (src/mpp-offers.js reads the same list for its Visa CLI sentence).
 export const stockHistoryShown = () => stockToolServed("stock-history");
-export const tempoOusdShown = () => Boolean(visaCliMppSentence());
+export const tempoOusdShown = () => tempoOffersOusd();
 
 // The offer gate entry: shown while this server sends MPP challenges and the
 // gate is on (src/mpp-offer-gate.js).

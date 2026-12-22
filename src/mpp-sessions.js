@@ -93,7 +93,7 @@ import { tempo } from "mppx/server";
 import { Session } from "mppx/tempo";
 import { mppProblem, markMppProblem, sendMppProblem, PROBLEM_CONTENT_TYPE } from "./mpp-problem.js";
 import { createSessionStore, sessionStoreMode } from "./mpp-session-store.js";
-import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS } from "./tempo-currencies.js";
+import { resolveTempoCurrency, tempoTokenLabel, TEMPO_PATH_USD_ADDRESS, TEMPO_OUSD_ADDRESS } from "./tempo-currencies.js";
 import { FEE_MANAGER_USER_TOKENS_ABI, TEMPO_FEE_MANAGER_ADDRESS, selfPaidFeeToken } from "./tempo-sponsor-fee-token.js";
 import { usdToBaseUnits, usdToTokenDecimalString, baseUnitsToDecimalString } from "./base-units.js";
 import { relayPayerScreen } from "./payer-screen-rails.js";
@@ -149,9 +149,12 @@ export function mppSessionConfig(env = process.env) {
   };
 }
 function recipientOf(env = process.env) { return env.TEMPO_RECIPIENT_ADDRESS || env.WALLET_ADDRESS || ""; }
+// OUSD is taken for single charges only: a session's deposit, vouchers, close
+// and refund have never been run in it, so no session offers it.
 function currenciesOf(env = process.env) {
   const raw = String(env.TEMPO_CURRENCY || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return [...new Set((raw.length ? raw : [TEMPO_PATH_USD_ADDRESS]).map(resolveTempoCurrency))];
+  const list = [...new Set(raw.map(resolveTempoCurrency))].filter((a) => a.toLowerCase() !== TEMPO_OUSD_ADDRESS.toLowerCase());
+  return list.length ? list : [TEMPO_PATH_USD_ADDRESS];
 }
 /** The currencies a session offer names, as their labels (pathUSD, USDC.e);
  *  read by /status's session rail row. */

@@ -24,7 +24,7 @@ import "../src/tls-distrust-boot.js"; // refuse TLS chains through a distrusted 
 import { legRefusalVerdict } from "./canary-refusal-classify.js";
 import { JEV_PINNED } from "../src/jev-model.js";
 import { disableVendorSpendControls } from "../src/x402-spend-controls.js";
-import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions } from "./lib/buyer-guard.js";
+import { assertOwnPaidTarget, guardCappedSigning, capFromEnv, KNOWN_EVM_NETWORKS, tempoCappedChargeOptions, TEMPO_SCRIPT_OUSD } from "./lib/buyer-guard.js";
 import { isSponsorshipRowEvidence, sponsorshipRowMonth, sponsorshipRowUpdatedAt } from "../src/avm-sponsorship.js";
 import { BNB_CAIP2, bnbToken } from "../src/bnb-rail.js";
 import { PUBLICNODE_RPCS } from "../src/rpc-terms.js";
@@ -1693,6 +1693,17 @@ async function main() {
         } else {
           console.log(`\nOK    mpp-tempo   /api/uuid  → settled over Tempo's native relay (Authorization: Payment, payer ${account.address})${ref ? `\n      Payment-Receipt tx: https://explore.tempo.xyz/tx/${ref}` : ""}`);
           noteRail("mpp-tempo", true);
+          // OUSD, while the live 402 offers it: one more $0.001 buy, paid in
+          // OUSD the burner holds (no swap), so that token is checked daily too.
+          const ousdCh = MppChallenge.fromHeadersList(new Headers({ "WWW-Authenticate": wwwAuth })).find((c) => c.method === "tempo" && c.intent === "charge" && String(c.request?.currency || "").toLowerCase() === TEMPO_SCRIPT_OUSD.toLowerCase());
+          if (ousdCh) {
+            const ousdClient = MppClientNS.create({ methods: [mppTempo.charge({ account, ...tempoCappedChargeOptions({ currencies: [TEMPO_SCRIPT_OUSD] }) })], polyfill: false });
+            const cred = await mintTempoCredential(async () => ousdClient.createCredential(new Response(null, { status: 402, headers: { "WWW-Authenticate": MppChallenge.serialize(ousdCh) } })));
+            const res = await fetch(url, { headers: { ...heartbeatHeaders(), Authorization: cred } });
+            const answer = await res.json().catch(() => ({}));
+            if (res.status === 200 && Array.isArray(answer.uuids) && res.headers.get("payment-receipt")) console.log("\nOK    mpp-tempo   /api/uuid  → settled in OUSD");
+            else { railFail("mpp-tempo", `the OUSD payment did not settle: HTTP ${res.status} ${JSON.stringify(answer).slice(0, 120)}`); return; }
+          }
           // VOLUME (2026-08-19): after the rail is proven by the settle above,
           // buy the same $0.001 route TEMPO_CANARY_TX_COUNT-1 more times (DEFAULT
           // 1 = the graded settle only; volume moved to tempo-volume.yml, ~1,000/
