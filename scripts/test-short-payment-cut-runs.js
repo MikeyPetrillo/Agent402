@@ -128,6 +128,20 @@ try {
     const from = rig.st.events.length, r = await rig.pay(w, CHAT);
     await ok(r.status === 200 && orderOf(w, from)[0] === "upstream", `off: a wallet with cut runs is still served first and settled after (${r.status} ${orderOf(w, from)})`);
   }
+  // A wallet that has paid here, many calls at once on Solana while the model
+  // fails: none is charged for a run it never gets, round after round.
+  await rig.stop();
+  rig = await bootPaidWires({ label: "short-payment-cut-runs-outage", env: () => ({ REFUND_OWED_NOTICE_MINUTES: "0" }) });
+  rig.st.llmHook = hook;
+  {
+    const w = await funded("svm");
+    const paid = await rig.pay(w, CHAT);
+    broken = true;
+    const st = [];
+    for (let k = 0; k < 2; k++) st.push(...(await Promise.all(Array.from({ length: 12 }, () => rig.pay(w, CHAT)))).map((r) => r.status));
+    broken = false;
+    await ok(paid.status === 200 && st.every((x) => x >= 500) && rig.outcomesOf(w).attempts === 1, `svm: a wallet that has paid, 12 calls at once twice while the model fails: none is charged (${JSON.stringify(rig.outcomesOf(w))})`);
+  }
 } finally {
   slowMs = 0; broken = false; clearInterval(rounds);
   await rig.stop();

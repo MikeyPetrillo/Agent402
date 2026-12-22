@@ -24,7 +24,7 @@ Search:
 - While the seller index is catching up, for example after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.
 
 Payments:
-- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. The same applies when a wallet starts several runs at once on payments that expire within four minutes, as Solana payments do. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.
+- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. The same applies when a wallet that has not paid here before starts several runs at once on payments that expire within four minutes, as Solana payments do. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.
 
 Packages:
 - agent402-mcp 0.23.9 ships the site's current listing-text rules.

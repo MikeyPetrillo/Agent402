@@ -637,7 +637,7 @@ import { createTaskStore, taskDataDir } from "./mcp-tasks.js";
 import { admitCoveredRun, readTokenBalance, readAuthorizationUsed, inflightCoverStatus, coverageReadsVerdict } from "./inflight-cover.js";
 import { answerHeadersGuard, setAnswerHeader } from "./answer-headers.js";
 import { routeRunSeconds } from "./challenge-life.js";
-import { setPaidRecordLedger, paidRecordProven } from "./paid-record.js";
+import { setPaidRecordLedger, paidRecordProven, hasPaidRecord } from "./paid-record.js";
 import { paymentReplayKeyAsync, consumedHoldFor, createReplayGuard, replayGuardStoreStatus } from "./replay-guard.js";
 import { statusPage, statusSnapshot } from "./status.js";
 import { recordProbes, statusStoreFlush } from "./status-store.js";
@@ -14293,7 +14293,7 @@ function cutRunBuyerOf(req, def) {
   try { price = Math.round(quotedPriceUsd(def, req) * 1e6); } catch { price = 0; }
   // One count for a wallet, whichever network it pays on.
   const payer = key && payerOfKey(key);
-  return payer && price > 0 ? { key: `x402:${payer}`, price } : null;
+  return payer && price > 0 ? { key: `x402:${payer}`, price, payer } : null;
 }
 // Runs still going on a payment that may end before its run does, by
 // wallet: started together, none has been counted yet, so each is held to what
@@ -14361,9 +14361,11 @@ async function settleFirstPlanFor(req, res, def) {
     const atRisk = shortLifeAtRisk(req, res, cut);
     // An exact payment is only settled earlier, so runs still going count for it
     // too. A payment that cannot settle first is refused, so only cut runs count,
-    // and only while it is itself signed for less than a run may take.
+    // and only while it is itself signed for less than a run may take. A wallet
+    // that has paid here is not charged first for its runs still going alone:
+    // while a model fails, that would charge it for run after run it never gets.
     const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS;
-    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk : 0)) due = { reason: "cut-runs" }; } catch { due = null; } }
+    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk : 0, { alone: !hasPaidRecord(cut.payer) })) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;

@@ -70,7 +70,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   // any other pair answers the empty record. st.keyReadDelayMs delays it
   // (st.keyReadDelayFor(pair), when set, per pair).
   const chainKeys = new Set();
-  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
+  const st = { pushReceipts: new Map(), keyReadDelayMs: 0, keyReadDelayFor: null, keyReads: 0, codeReads: 0, codeReadDelayMs: 0, tempoCodes: new Map(), verifyDelayMs: 0, verifyFunds: false, settleDelayMs: 250, readDelayMs: 0, readDelayFor: null, llmDelayMs: 0, llmStatus: 0, llmInFlight: 0, llmPeak: 0, images: 0, captures: 0, expired: 0, stripeCapture: "decline", verifies: 0, settleAttempts: 0, settled: 0, refused: 0, completions: 0, reads: 0, byAccount: new Map() };
   // What reached the stubs, in order: { t: "settle", id } when a settle call
   // arrives and { t: "upstream", path } when a model call does, so a test
   // can read which came first. st.settleAnswer (when set) answers a settle
@@ -253,7 +253,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     const p = paymentOf(fam, j);
     const payer = p ? p.id.slice(p.id.indexOf(":") + 1) : "";
     const network = j?.paymentRequirements?.network || j?.paymentPayload?.accepted?.network || BASE;
-    if (kind === "verify") { st.verifies++; if (st.verifyDelayMs) await sleep(st.verifyDelayMs); return reply(200, { isValid: true, payer }); }
+    if (kind === "verify") { st.verifies++; if (st.verifyDelayMs) await sleep(st.verifyDelayMs); if (st.verifyFunds && p && acct(p.id).balance < p.amount) return reply(200, { isValid: false, invalidReason: "insufficient_funds", payer }); return reply(200, { isValid: true, payer }); }
     if (!p) return reply(200, { success: false, errorReason: "invalid_payload", transaction: "", network, payer });
     st.events.push({ t: "settle", id: p.id, at: Date.now() });
     if (typeof st.settleAnswer === "function") {
