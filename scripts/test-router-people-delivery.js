@@ -850,6 +850,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   // A table's heading wherever it stands.
   const W = "\u738b\u5c0f\u660e", W2 = "\u674e\u96f7", T = "+86 138 0013 8000";
   for (const [k, b] of Object.entries({ titled: { csv: `Leads 2026\nname,title,phone\n${W},CEO,${T}\n${W2},CTO,${T}` }, titleRow: { rows: [["Leads 2026"], ["name", "title", "phone"], [W, "CEO", T], [W2, "CTO", T]] }, number: { rows: [["name", "title", "phone", 1], [W, "CEO", T, 2]] }, objects: { columns: [{ field: "name" }, { field: "title" }, { field: "phone" }], data: [[W, "CEO", T]] }, byColumn: { name: [W, W2], title: ["CEO", "CTO"], phone: [T, T] }, html: { t: `<table><tr><th>name</th><th>title</th><th>phone</th></tr><tr><td>${W}</td><td>CEO</td><td>${T}</td></tr></table>` } })) ok(scanPersonData(b)?.pattern === "person_role_row", `a lead table with uncased names is withheld (${k})`);
+  ok(scanPersonData({ contact: ["Jane Doe", "CEO", T], employee: ["Raj Patel", "CTO", T] })?.pattern === "person_role_row", "one array a person, under person keys, is read as records");
   for (const [k, b] of Object.entries({ cities: { city: ["\u6771\u4eac", "\u5927\u962a"], title: ["CEO", "CTO"], phone: [T, T] }, prices: { name: ["a", "b"], price: [1, 2] } })) ok(scanPersonData(b) === null, `control: columns that name no person (${k})`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);

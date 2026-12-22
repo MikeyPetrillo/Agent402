@@ -809,7 +809,9 @@ function headingRowOf(v, budget) {
 /** A table given by columns ({ name: [...], title: [...], phone: [...] }) as its rows, or null. */
 function columnsAsRows(v, keys, budget) {
   const cols = keys.filter((k) => Array.isArray(v[k]) && v[k].length > 0 && v[k].length <= ROLE_RECORD_NODES_MAX && typeof v[k][0] !== "object");
-  if (cols.length < 2 || cols.length > HEADINGS_MAX || !cols.some((k) => v[k].length === v[cols[0]].length && roleKey(ROLE_NAME_KEY_RE, k))) return null;
+  // A table by columns names a person in one column and a job or a phone in another; arrays under
+  // person keys alone (one array a person) are records, read as before.
+  if (cols.length < 2 || cols.length > HEADINGS_MAX || !cols.some((k) => roleKey(ROLE_NAME_KEY_RE, k)) || !cols.some((k) => roleKey(ROLE_JOB_KEY_RE, k) || phoneKey(k))) return null;
   const n = v[cols[0]].length;
   if (!cols.every((k) => v[k].length === n)) return null;
   budget.spend(n * cols.length);
