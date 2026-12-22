@@ -138,7 +138,7 @@ try {
     const paid = await rig.pay(w, CHAT);
     broken = true;
     const st = [];
-    for (let k = 0; k < 2; k++) st.push(...(await Promise.all(Array.from({ length: 12 }, () => rig.pay(w, CHAT)))).map((r) => r.status));
+    for (let k = 0; k < 2; k++) for (const r of await Promise.all(Array.from({ length: 12 }, () => rig.pay(w, CHAT)))) st.push(r.status);
     broken = false;
     await ok(paid.status === 200 && st.every((x) => x >= 500) && rig.outcomesOf(w).attempts === 1, `svm: a wallet that has paid, 12 calls at once twice while the model fails: none is charged (${JSON.stringify(rig.outcomesOf(w))})`);
   }
