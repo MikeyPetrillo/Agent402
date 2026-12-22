@@ -742,6 +742,7 @@ import { runSelfCheck, createSelfCheckRoute } from "./selfcheck.js";
 import { installEgressMeter, egressReport, setEgressOutcomeObserver } from "./egress-meter.js";
 import { acpFeed, acpManifest } from "./acp.js";
 import { findTools, warmFind, findRelatedSellers, markWeakMatches, markMissRows, FIND_TOP_MAX } from "./find.js";
+import { notOfferedHint } from "./find-scope.js";
 import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponsoredOptOut, sponsorableRefusal, parseCampaign, claimSponsoredFirstCall, finishSponsoredFirstCall, sponsoredReport, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH } from "./sponsored-listing.js";
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
@@ -7924,6 +7925,21 @@ const externalServes = async (q, meter = null) => {
   externalServesMemo.set(key, { at: Date.now(), val });
   return val;
 };
+// The same read for a part not offered (src/find-scope.js), run after a
+// served answer only to decide a wish record: none while the seller index is
+// not ready (no wish is recorded then anyway), and one read in flight per
+// need however many searches ask, so a burst of free searches starts at most
+// one route query per need (the memo above keeps it for its TTL).
+const needReadsInFlight = new Map(); // need -> Promise<boolean|null>
+const needServedElsewhere = (need) => {
+  if (!indexReadiness().ready) return Promise.resolve(null);
+  let p = needReadsInFlight.get(need);
+  if (!p) {
+    p = externalServes(need).catch(() => null).finally(() => needReadsInFlight.delete(need));
+    needReadsInFlight.set(need, p);
+  }
+  return p;
+};
 // Free multi-step sketch (src/plan-sketch.js): a task that names several steps
 // gets each step ranked by the same free lexical search, with no model call;
 // the judged plan with inputs filled in stays the paid decide tool.
@@ -7996,6 +8012,25 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
   // unchanged; a lookup is not demand, so it records no wish. A host or
   // address no held seller matches gets no block and takes the miss path.
   try { const block = sellerLookupBlock(q, { baseUrl: BASE_URL, miss: catalogMiss }); if (block) result.seller = block; } catch { /* a lookup is an extra; find answers regardless */ }
+  // A part of the task no tool here does (src/find-scope.js), beside rows
+  // that do the rest: the hint names it and the part alone is recorded as a
+  // need. A miss takes the paths below and records the whole query.
+  if (!catalogMiss && result.notOffered?.length) {
+    result.hint = notOfferedHint(result.notOffered, "POST /api/wish");
+    // Not demand when an indexed seller already sells the part (the miss
+    // path's rule), nor when the outside sellers could not be read. The answer
+    // does not wait for that read: it decides a record, never a row.
+    if (!quiet) {
+      const needs = result.notOffered.map((n) => n.need);
+      void (async () => {
+        for (const need of needs) {
+          let elsewhere = null;
+          try { elsewhere = await needServedElsewhere(need); } catch { elsewhere = null; }
+          if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
+        }
+      })();
+    }
+  }
   if (catalogMiss) {
     let served = false;
     if (result.relatedSellers) {
@@ -8030,6 +8065,9 @@ const computeFind = async (q, k, meter = null, ip = null, { quiet = false } = {}
       // Nor is a search the outside sellers could not be read for.
       if (qStr && !quiet && served !== null) {
         try { recordWish({ need: qStr, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort; never break /api/find */ }
+        // A part not offered (src/find-scope.js) is also recorded in our own
+        // words, so its demand gathers in one cluster whatever the wording.
+        for (const n of result.notOffered || []) try { recordWish({ need: n.need, source: "find-miss", ip: ip || "?" }); } catch { /* best-effort */ }
       }
     }
   }
@@ -10974,6 +11012,7 @@ const mcpMountOpts = {
   isOwnTraffic: (req) => isSyntheticRequest(req) || (req.headers["x-operator-token"] !== undefined && operatorElevated(req)),
   // catalog.find's capability bridge: the same outside-seller check /api/find runs.
   externalServes: (task) => externalServes(task),
+  needServedElsewhere: (need) => needServedElsewhere(need),
   isComputePayable,
   // Ads in catalog.search and catalog.find (src/sponsored-listing.js): read
   // per call, so nothing changes while SPONSORED_LISTINGS is off.

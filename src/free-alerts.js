@@ -22,6 +22,7 @@ import { dataRoot } from "./data-root.js";
 import { monitorSalesEnabled } from "./wind-down.js";
 import { createHmac, randomBytes } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
+import { mailboxKey } from "./mailbox-key.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createJsonDocument, SKIP_UPDATE } from "./json-document.js";
@@ -152,8 +153,12 @@ export function createFreeAlerts({ storePath = defaultStorePath(), probes = {}, 
     if (kind === "recall" && hostnameShapedToken(canon)) throw bad("Enter a drug, food, brand or device name, not a web address; put a space after a period in a name (St. Ives).");
     if (PG && !(await refresh())) throw bad("Alerts are unavailable right now. Please try again in a few minutes.", 503);
     sweep();
-    const mine = Object.values(store.alerts).filter((a) => a.email === em && (a.status === "active" || a.status === "pending"));
-    const dup = mine.find((a) => a.kind === kind && a.target === canon);
+    // The cap counts one inbox however it is spelled ("+tag", Gmail dots:
+    // src/mailbox-key.js); a repeat is the same address as typed.
+    const box = mailboxKey(em);
+    const live = (a) => a.status === "active" || a.status === "pending";
+    const mine = Object.values(store.alerts).filter((a) => live(a) && mailboxKey(a.email) === box);
+    const dup = mine.find((a) => a.email === em && a.kind === kind && a.target === canon);
     if (dup) {
       // A lost confirmation is the common case; a stranger's address hammered
       // through this form is the abuse case. Resend at most every 10 minutes
@@ -167,7 +172,7 @@ export function createFreeAlerts({ storePath = defaultStorePath(), probes = {}, 
       }
       return { ok: true, status: dup.status, kind, target: canon };
     }
-    if (mine.length >= MAX_PER_EMAIL) throw bad(`That address already has ${MAX_PER_EMAIL} alerts. Unsubscribe from one first, or subscribe to a monitor for unlimited targets.`, 409); // a cap that lifts only when an alert is removed: a conflict, not a rate limit (no Retry-After)
+    if (mine.length >= MAX_PER_EMAIL) throw bad(`That inbox already has ${MAX_PER_EMAIL} alerts (spellings of one address, such as a +tag, count together). Unsubscribe from one first, or subscribe to a monitor for unlimited targets.`, 409); // a cap that lifts only when an alert is removed: a conflict, not a rate limit (no Retry-After)
     if (Object.keys(store.alerts).length >= MAX_STORE) throw bad("Alerts are full right now. Please try again later.", 503);
     const id = `al_${randomBytes(9).toString("base64url")}`;
     const rec = { id, email: em, kind, target: canon, product: def.product, source: hdr(source, 80), status: "pending", createdAt: now(), baseline: null, lastCheckAt: null, lastNotifiedAt: null, notified: 0, failures: 0 };

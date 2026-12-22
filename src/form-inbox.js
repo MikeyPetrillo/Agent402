@@ -247,15 +247,97 @@ const cardDigits = (d) => d.length >= 13 && d.length <= 19 && (/^[2-6]/.test(d) 
 //     a card is written: a list of numbers ("218,96,189,78") is not read as one.
 // Each card's span [start, end) is pushed to `out`.
 const LOOSE_GAP_RE = /^[ .-]+$/;
+const LINE_BREAK = "\\r\\n\\v\\f\\u0085\\u2028\\u2029";
+// A card over two or more lines is read only under its own label: numbers
+// alone on their lines are as often a tracking number and a time, or two
+// order numbers, and masking those loses the visitor's message. Under a
+// label ("card:" then "4111 1111" then "11111111") it is read when all of
+// these hold, so an address, a phone list, dates or order numbers are not:
+//   - a card word labels the numbers, on the line above them or before them
+//     on their first line, and the label names nothing else a number can be
+//     (an order, a phone, a date, a zip, a gift or business card);
+//   - the numbers fill whole lines, with no other line of numbers just
+//     before or after them;
+//   - groups of four digits or more (a last one shorter on a 17 to 19 digit
+//     card), and the digits are an issued card's number (prefix and length);
+//   - after the card, only its expiry or code: "12/29", "12-29", "1229 123",
+//     "exp 12/29", "cvv 123", on its last line or the next.
+const MIXED_GAP_RE = new RegExp(`^[ \\t.,\\-${LINE_BREAK}]+$`);
+const BREAK_RE = new RegExp(`[${LINE_BREAK}]`);
+// The label ends at the card word, a number word and a colon at most
+// ("Card number:", "card #", "visa:"), and without a number word it is three
+// words at most ("My CC"), so a sentence that only mentions a card ("my card
+// was charged twice:", "I paid by Visa.") is no label.
+const CARD_LABEL_RE = /(?<![a-z])(?:(?:card|cc)(?: account)?(?:\s*(?:number|num|no\.?|#|details|info))?|(?:visa|mastercard|amex|jcb|unionpay|union pay|diners(?: club)?|rupay)(?: account)?(?:\s*(?:number|num|no\.?|#))?|(?:maestro|mir)(?:\s*(?:card|account|(?:account\s*)?(?:number|num|no\.?|#))|\s*[:#=\-])|(?:debit(?:\s*card(?:\s*account)?)?|discover(?:\s*card)?(?:\s*account)?)\s*(?:number|num|no\.?|#)|(?:debit|discover)\s+card)\s*(?:is)?\s*[:#=\-]?\s*$/i;
+// "PAN" only in capitals: "Frying pan", "Peter Pan"
+const PAN_LABEL_RE = /(?<![A-Za-z])PAN(?: ?(?:[Nn]umber|NUMBER|[Nn]um|NUM|[Nn]o\.?|NO\.?|#))?(?: ?[:#=\-])?$/; // read on the trimmed label
+const CARD_NUMBER_WORD_RE = /(?<![a-z])(?:number|num|no)(?![a-z])|#|(?<![a-z])(?:card|cc)\s*(?:details|info)/i;
+const NOT_CARD_LABEL_RE = /(?<![a-z])(?:orders?|invoices?|ref|reference|ids?|phones?|tel|telephone|fax|mobile|cell|dates?|statements?|zip|postcode|postal|pin|loyalty|tracking|serial|sim|library|insurance|report|key|memory|sd|transactions?|receipts?|bookings?|application|case)(?![a-z])/i;
+// cards that are no payment cards ("Student card:", "Oyster card number:"),
+// unless the label also names a payment card ("Diners Club:", "Visa
+// rewards card:", "Student credit card:")
+const NON_PAYMENT_CARD_RE = /(?<![a-z])(?:(?<!(?:card|cc) )accounts?|gift|business|member|membership|health|transit|student|oyster|club|rewards?|employee|staff|badge|access|parking|metro|bus|travel|hotel|room|discount|points|ration|voter|aadhaar)(?![a-z])/i;
+const PAYMENT_WORD_RE = /(?<![a-z])(?:cc|credit|debit|visa|mastercard|amex|diners|discover|jcb|unionpay|union pay|maestro|mir|rupay)(?![a-z])/i;
+const ONLY_NUMBERS_RE = /^[\s.,\-]*[0-9][0-9\s.,\-]*$/;
+// An expiry ("12/29", "12 2029", "1229") with or without its word, a code
+// of three digits, or of four after its word ("cvv 1234"). No two runs of
+// spaces stand side by side (the pattern stays linear on a long run).
+const CARD_DATE = String.raw`(?:0[1-9]|1[0-2])(?:\s*[-./]\s*|\s+)(?:20\d{2}|\d{2})|(?:0[1-9]|1[0-2])\d{2}`;
+const CARD_WORD = String.raw`(?:exp\w*|valid(?:\s+thru)?|cvv2?|cvc2?|csc|code)(?:\s*[:.#])?\s*`;
+const CARD_EXTRA = String.raw`(?:(?:${CARD_WORD})?(?:${CARD_DATE})|${CARD_WORD}\d{3,4}|\d{3})`;
+// what may follow a card under its label: its expiry and code, one or both
+// read on a trimmed line
+const CARD_EXTRA_RE = new RegExp(`^[,;]?\\s*${CARD_EXTRA}(?:(?:\\s*[,;]\\s*|\\s+)${CARD_EXTRA})?[.,]?$`, "i");
+// The module's own issuer list (CARD_ISSUERS: every brand and its lengths).
+const issuedCardPrefix = (d) => issuerNumber(d);
+const lineStartAt = (v, i) => { let k = i; while (k > 0 && !BREAK_RE.test(v[k - 1])) k--; return k; };
+const lineEndAt = (v, i) => { let k = i; while (k < v.length && !BREAK_RE.test(v[k])) k++; return k; };
+function labeledCardLines(v, start, end) {
+  const ls = lineStartAt(v, start), le = lineEndAt(v, end);
+  const tail = v.slice(end, le);
+  // the card's last line may go on with anything that is no other long
+  // number (its expiry, code or holder: "11111111, valid thru 12/29"); the
+  // label, the issuer and the checksum already say it is a card
+  if (tail && (/^[\p{L}\p{N}]/u.test(tail) || /\d{6}/.test(tail))) return false;
+  let label = v.slice(ls, start);
+  if (/^\s*$/.test(label)) {
+    // the label is the nearest line above with text
+    let k = ls;
+    for (;;) {
+      if (k === 0) return false;
+      const pe = k - 1, ps = lineStartAt(v, pe);
+      const text = v.slice(ps, pe);
+      if (/\S/.test(text)) { label = text; break; }
+      k = ps;
+    }
+  } else if (/[0-9]/.test(label)) return false;
+  if (label.length > 40 || !(CARD_LABEL_RE.test(label.trimEnd()) || PAN_LABEL_RE.test(label.trimEnd())) || NOT_CARD_LABEL_RE.test(label) || (NON_PAYMENT_CARD_RE.test(label) && !PAYMENT_WORD_RE.test(label))) return false;
+  if (!CARD_NUMBER_WORD_RE.test(label) && label.trim().split(/\s+/).length > 3) return false;
+  // no other line of numbers just after (the label stands just before),
+  // past blank lines; a line of the card's own code or expiry (3 digits, or
+  // 4 that read as a month and year) is no other number
+  for (let ns = le + 1; ns <= v.length && le < v.length;) {
+    const ne = lineEndAt(v, ns), next = v.slice(ns, ne);
+    if (/\S/.test(next)) {
+      const t = next.trim();
+      if (ONLY_NUMBERS_RE.test(next) && !CARD_EXTRA_RE.test(t)) return false;
+      break;
+    }
+    ns = ne + 1;
+  }
+  return true;
+}
 const PRINTED_GAP_RE = /^[^\p{L}\p{N}]{1,3}$/u;
 const PRINTED_GROUP = new Set([1, 2, 4]);
 const cardLead = (g) => g.digits[0] === "8" || (g.digits[0] >= "2" && g.digits[0] <= "6");
 function cardWindowSpans(v, groups, out) {
   const n = groups.length;
-  const loose = new Uint8Array(n), printed = new Uint8Array(n);
+  const loose = new Uint8Array(n), printed = new Uint8Array(n), mixed = new Uint8Array(n), brk = new Uint8Array(n);
   for (let i = 1; i < n; i++) {
     const raw = v.slice(groups[i - 1].end, groups[i].start);
     loose[i] = LOOSE_GAP_RE.test(raw) ? 1 : 0;
+    mixed[i] = MIXED_GAP_RE.test(raw) ? 1 : 0;
+    brk[i] = mixed[i] && BREAK_RE.test(raw) ? 1 : 0;
     printed[i] = PRINTED_GAP_RE.test(raw) ? 1 : 0;
   }
   const len = (i) => groups[i].digits.length;
@@ -275,6 +357,17 @@ function cardWindowSpans(v, groups, out) {
         d += groups[e].digits;
         if (d.length > 19) break;
         if (d.length >= 13 && e > s) push(s, e, d, false);
+      }
+    }
+    // over lines, under a card label
+    if (alone && s + 1 < n && mixed[s + 1] && len(s) >= 4) {
+      let d = g.digits, broke = false;
+      // a last group of one to three digits ends a card of 13 digits or more
+      for (let e = s + 1; e < n && mixed[e] && (len(e) >= 4 || d.length >= 12); e++) {
+        d += groups[e].digits;
+        if (d.length > 19) break;
+        if (brk[e]) broke = true;
+        if (broke && d.length >= 13 && issuedCardPrefix(d) && labeledCardLines(v, g.start, groups[e].end)) push(s, e, d, false);
       }
     }
     // printed
@@ -512,16 +605,30 @@ const PHRASE_SURE = 20;
 // Two runs of PHRASE_RUN_MIN or more with at most this many other words
 // between them ("six words and then six words") are read as one.
 const PHRASE_BREAK_MAX = 2;
+const LABEL_AFTER_RE = /^ ?:/;
+const PHRASE_CONTEXT = new Set(["seed", "phrase", "recovery", "mnemonic", "word", "wallet", "secret", "backup", "first", "second", "last", "half", "part", "rest", "two", "one", "please", "help", "thank", "here", "my", "words",
+  // greetings and closings around a message
+  "hello", "hi", "hey", "dear", "team", "you", "best", "kind", "regards", "cheers", "thanks", "sir", "all", "good", "morning", "evening", "sincerely", "love", "again", "much", "very", "so", "what", "that", "this", "it", "is", "are", "was", "these", "below", "above"]);
 const BIP39_INDEX = new Map(BIP39_ENGLISH.map((w, i) => [w, i]));
 function phraseChecksumOk(words) { // twelve words: 128 bits and their 4-bit checksum
   let n = 0n;
   for (const w of words) n = (n << 11n) | BigInt(BIP39_INDEX.get(w));
   return createHash("sha256").update(Buffer.from((n >> 4n).toString(16).padStart(32, "0"), "hex")).digest()[0] >> 4 === Number(n & 15n);
 }
+// Any length's checksum: n words carry 11n bits, the last n/3 of them the
+// first bits of the SHA-256 of the rest (12 words: 4 bits; 24: 8).
+function phraseChecksumOkN(words) {
+  const n = words.length, cs = n / 3, entBits = 11 * n - cs;
+  let x = 0n;
+  for (const w of words) x = (x << 11n) | BigInt(BIP39_INDEX.get(w));
+  const ent = Buffer.from((x >> BigInt(cs)).toString(16).padStart(entBits / 4, "0"), "hex");
+  const h = BigInt("0x" + createHash("sha256").update(ent).digest("hex").slice(0, 2)) >> BigInt(8 - cs);
+  return h === (x & ((1n << BigInt(cs)) - 1n));
+}
 /** `fields`: `v` is a post's fields joined. The words between two listed ones
  *  can then be another field's own, so only one and the same word each time
  *  ("part 1: legal", "part 2: winner") is read past. */
-function phraseSpans(v, out, { fields = false } = {}) {
+function phraseSpans(v, out, { fields = false, offs = null } = {}) {
   const words = [];
   for (const m of v.matchAll(/[A-Za-z]+/g)) { const w = m[0].toLowerCase(); words.push({ w, start: m.index, end: m.index + m[0].length, on: BIP39_ENGLISH_SET.has(w) }); }
   const put = (a, b) => out.push([words[a].start, words[b].end, "recovery_phrase", "a wallet recovery phrase"]);
@@ -531,6 +638,156 @@ function phraseSpans(v, out, { fields = false } = {}) {
   for (let k = 1; !fields && k < runs.length; k++) {
     const a = runs[k - 1], b = runs[k];
     if (b[0] - a[1] - 1 <= PHRASE_BREAK_MAX && Math.min(size(a), size(b)) >= PHRASE_RUN_MIN && size(a) + size(b) >= 12) { put(...a); put(...b); }
+  }
+  // Two halves when one or both carry a filler word, the same one between
+  // every two of its listed words ("abandon um ability um ..."), with no
+  // more than PHRASE_BREAK_MAX other words between the halves (none in a
+  // post read whole, where they can be another field's own): the two evasions
+  // the readings above take one at a time, together.
+  const segs = runs.filter((r) => size(r) >= PHRASE_RUN_MIN).map(([a, b]) => ({ a, b, step: 1, n: b - a + 1 }));
+  for (let i = 0; i < words.length;) {
+    if (!words[i].on) { i++; continue; }
+    let last = i, filler = null, n = 1;
+    while (last + 2 < words.length && words[last + 2].on && !words[last + 1].on && (filler === null || words[last + 1].w === filler)) { filler = words[last + 1].w; last += 2; n++; }
+    if (n >= PHRASE_RUN_MIN) segs.push({ a: i, b: last, step: 2, n });
+    i = n > 1 ? last : i + 1;
+  }
+  segs.sort((x, y) => x.a - y.a || y.b - x.b);
+  const gapMax = fields ? 0 : PHRASE_BREAK_MAX;
+  for (let k = 1; k < segs.length; k++) {
+    const x = segs[k - 1], y = segs[k];
+    if (x.step === 1 && y.step === 1) continue; // read above
+    if (y.a - x.b - 1 > gapMax || y.b <= x.b) continue;
+    // listed words of the two, counted once where they overlap
+    const shared = y.a > x.b ? 0 : (y.step === 1 ? (x.step === 1 ? x.b - y.a + 1 : Math.floor((x.b - Math.max(y.a, x.a)) / 2) + 1) : Math.floor((x.b - y.a) / 2) + 1);
+    if (x.n + y.n - shared >= 12) { put(x.a, x.b); put(y.a, y.b); }
+  }
+  // Twelve (or 24) listed words that carry a phrase's own checksum, at most
+  // PHRASE_BREAK_MAX other words between any two, in at most four even
+  // pieces: a run (nothing between), padding (one or two words between every
+  // two) or a pattern of two that repeats ("w1 w2 um w3 w4 um"), a padded
+  // piece's fillers one or two words used again and again ("um", "uh"), as
+  // a phrase is split or padded. Prose rarely takes this shape and almost
+  // never carries the checksum, and only a stretch of listed words no longer
+  // than a phrase is read (a sentence's end ends a stretch; the words people
+  // write around a phrase, "my first seed phrase is", are trimmed from its
+  // ends), so a long list is never searched for a checksum by chance. The
+  // words of a label (up to three between a line or field start and a colon
+  // or a spaced dash: "second half:") are not phrase words. Read whole, a
+  // post's fields each give two or more of the words.
+  {
+    const PIECES = 4, FIELD_MIN = 2, LABEL_WORDS = 3, FEW = 2;
+    const label = new Uint8Array(words.length);
+    const starts = new Set([0]);
+    if (offs) for (const o of offs) starts.add(o);
+    for (const m of v.matchAll(/[\r\n\u2028\u2029\u0085]/g)) starts.add(m.index + 1);
+    const sortedStarts = [...starts].sort((a, b) => a - b);
+    const startBefore = new Uint8Array(words.length);
+    { let si = 0; for (let j = 0; j < words.length; j++) { const lo = j ? words[j - 1].end : -1; while (si < sortedStarts.length && sortedStarts[si] <= lo) si++; if (si < sortedStarts.length && sortedStarts[si] <= words[j].start) startBefore[j] = 1; } }
+    let wp = -1;
+    for (const m of v.matchAll(/ ?[:\uFF1A]| [-\u2013\u2014] /g)) {
+      while (wp + 1 < words.length && words[wp + 1].end <= m.index) wp++;
+      let j = wp;
+      const lastEnd = j >= 0 ? words[j].end : -1;
+      if (j < 0 || /\S/.test(v.slice(lastEnd, m.index).replace(/^ ?/, ""))) continue;
+      const take = [];
+      while (j >= 0 && take.length < LABEL_WORDS) { take.push(j); const ws = words[j].start; const back = v.slice(j ? words[j - 1].end : 0, ws); if (startBefore[j] || /[.!?]/.test(back)) { take.push(-1); break; } j--; }
+      if (take.includes(-1) || j < 0) for (const t of take) if (t >= 0) label[t] = 1;
+    }
+    const listed = [];
+    words.forEach((x, i) => { if (x.on && !label[i]) listed.push(i); });
+    const chains = [];
+    // a sentence's end ends a stretch ("... yellow. Please help")
+    listed.forEach((i, k) => { if (k && i - listed[k - 1] - 1 <= PHRASE_BREAK_MAX && !/(?:^|\p{L})[.!?](?:\s|$)/u.test(v.slice(words[listed[k - 1]].end, words[i].start))) chains[chains.length - 1][1] = k; else chains.push([k, k]); });
+    // the words people write around a phrase ("my first seed phrase is",
+    // "please help") are trimmed from a stretch's ends, four at most each
+    for (const c of chains) {
+      c.o = [c[0], c[1]];
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[0]]].w); t++) c[0]++;
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[1]]].w); t++) c[1]--;
+    }
+    // and the same stretches read past sentence marks ("sausage. worth"),
+    // for a window of exactly a phrase's length only
+    const loose = [];
+    listed.forEach((i, k) => { if (k && i - listed[k - 1] - 1 <= PHRASE_BREAK_MAX) loose[loose.length - 1][1] = k; else loose.push([k, k]); });
+    for (const c of loose) {
+      c.o = [c[0], c[1]];
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[0]]].w); t++) c[0]++;
+      for (let t = 0; t < 4 && c[1] - c[0] >= 12 && PHRASE_CONTEXT.has(words[listed[c[1]]].w); t++) c[1]--;
+    }
+    const exactOnly = new Set(), seen = new Set(chains.map((x) => `${x[0]},${x[1]}`));
+    for (const c of loose) if (!seen.has(`${c[0]},${c[1]}`) && (c[1] - c[0] + 1 === 12 || c[1] - c[0] + 1 === 24)) { chains.push(c); exactOnly.add(c); }
+    const fieldOf = (i) => { let f = 0; while (offs && f + 1 < offs.length && offs[f + 1] <= words[i].start) f++; return f; };
+    for (const chain of chains) for (const W of [12, 24]) {
+      const [c0, c1] = chain, [o0, o1] = chain.o;
+      // a stretch of exactly W words once the words around it are trimmed,
+      // or a window of W anywhere in the stretch as written (trimming can
+      // take a phrase's own last word: "... pyramid kind") when the window
+      // carries a padded piece or one repeated separator (the evasion's own
+      // sign, which the prose around it does not take); a stretch more than
+      // twenty words past a phrase's length is not searched
+      const exact = c1 - c0 + 1 === W;
+      if (o1 - o0 + 1 < W || o1 - o0 + 1 > W + 20) continue;
+      if (exactOnly.has(chain) && !exact) continue;
+      for (let k = exactOnly.has(chain) ? c0 : o0; k + W - 1 <= (exactOnly.has(chain) ? c1 : o1); k++) {
+        const inside = !(exact && k === c0);
+        const L = listed.slice(k, k + W);
+        let fits = true, pieces = 1, size = 1, seq = [], padded = false;
+        const breakWords = new Set(); let breaksOne = true, minPiece = W;
+        // a piece's gaps: all none (a run), all one or two (padding), or a
+        // pattern of two that repeats ("w1 w2 um w3 w4 um ...")
+        const fillersFew = (j0, j1) => { const f = new Set(); for (let j = j0; j <= j1; j++) for (let x = L[j] + 1; x < L[j + 1]; x++) f.add(words[x].w); return f.size <= FEW; };
+        const even = (g) => g.every((x) => x === 0) || g.every((x) => x >= 1) || g.every((x, i) => i < 2 || x === g[i - 2]);
+        for (let j = 0; j < W - 1 && fits; j++) {
+          const gap = L[j + 1] - L[j] - 1;
+          if (gap > PHRASE_BREAK_MAX) { fits = false; break; }
+          if (even([...seq, gap]) && fillersFew(j - seq.length, j)) { seq.push(gap); size++; continue; }
+          if (size < 2) { fits = false; break; }
+          if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
+          if (gap === 1 || (offs && fieldOf(L[j + 1]) - fieldOf(L[j]) > 1)) breakWords.add(words[L[j] + 1].w); else breaksOne = false;
+          minPiece = Math.min(minPiece, size);
+          pieces++; size = 1; seq = [];
+        }
+        if (fits && offs) {
+          const per = new Map();
+          for (const i of L) { const f = fieldOf(i); per.set(f, (per.get(f) || 0) + 1); }
+          if ([...per.values()].some((c) => c < FIELD_MIN)) fits = false;
+        }
+        if (size >= 5 && seq.every((x) => x >= 1)) padded = true;
+        // inside a longer stretch: a padded piece, or pieces split by one and
+        // the same word each time ("w1 w2 w3 w4 and w5 ... and ..."): the
+        // evasion's own sign, which the prose around it does not take
+        // or by single unlisted words of any kind ("... year um. wave ... uh.
+        // legal ...") when the pieces are few and each three words or more
+        minPiece = Math.min(minPiece, size);
+        const sumOk = (l) => (W === 12 ? phraseChecksumOk : phraseChecksumOkN)(l.map((i) => words[i].w));
+        if (!fits || size < 2 || pieces > PIECES || !sumOk(L)) continue;
+        // Over a post's fields joined, a field with words of its own is an
+        // ordinary note ("hello there, see you"), and its words no part or
+        // separator, when the other fields are a whole phrase and nothing
+        // else.
+        const besideWhole = () => [...new Set(L.map(fieldOf))].some((q) => {
+          const rest = listed.slice(o0, o1 + 1).filter((i) => fieldOf(i) !== q);
+          if (rest.length !== W) return false;
+          const others = new Set(rest.map(fieldOf));
+          let n = 0, own = false;
+          words.forEach((x, i) => { const f = fieldOf(i); if (others.has(f)) n++; else if (f === q && !x.on) own = true; });
+          return own && n === W;
+        });
+        const sameSeparator = pieces > 1 && (!offs || !besideWhole()) && breaksOne && (breakWords.size === 1 || (pieces <= PIECES && minPiece >= 3));
+        if (fits && (inside || exactOnly.has(chain)) && !padded && !sameSeparator) fits = false;
+        if (fits) {
+          // over a post's fields, each field's own words are masked, so an
+          // ordinary field between the parts ("Jane Roe") stays as sent
+          if (!offs) put(L[0], L[W - 1]);
+          else {
+            const own = new Map();
+            for (const i of L) { const f = fieldOf(i); if (own.has(f)) own.get(f)[1] = i; else own.set(f, [i, i]); }
+            for (const [a, b] of own.values()) put(a, b);
+          }
+        }
+      }
+    }
   }
   // One run: nothing stands between any two.
   for (let step = 1; step <= (runs.length === 1 ? 1 : fields ? 2 : 3); step++) for (let from = 0; from < step; from++) {
@@ -877,7 +1134,7 @@ function postSpans(values) {
     let o = 0;
     for (const v of values) { offs.push(o); o += v.length + sep.length; }
     const joined = values.join(sep), found = [];
-    if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true }); }
+    if (sep) { armorSpans(joined, found); phraseSpans(joined, found, { fields: true, offs }); }
     walletKeySpans(joined, found);
     for (const [a, b, kind, what] of found) {
       const cut = [];

@@ -12,6 +12,7 @@ import { toolList } from "./pages.js";
 import { queryTerms, singularCandidates, versionTerms, arithmeticAsk, TERM_FALSE_FRIENDS } from "./query-terms.js";
 import { phraseAliasHits, boundedPhraseNames, DIRECTED_NAMES } from "./phrase-aliases.js";
 import { applySynonyms, FIND_OPERATION_WORDS, FIND_OPERATION_SAME } from "./find-synonyms.js";
+import { notOfferedIn, notOfferedField, NOT_TYPOS, offWebScope } from "./find-scope.js";
 import { withoutAttributions } from "./data-attribution.js";
 import { taskKeyNouns } from "./find-key-noun.js";
 import { meaningScores, warmMeaning } from "./find-meaning.js";
@@ -491,9 +492,26 @@ const MEANING_RELATED = 0.3;
 const MEANING_JOIN = 0.45;
 const MEANING_JOIN_MAX = 15;
 
-export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, opening = true, meaning = true } = {}) {
+export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, opening = true, meaning = true, scope = true } = {}) {
   // Cap the query length so a pathological input can't drive unbounded work.
   const q = String(query || "").slice(0, 500);
+  // A part of the task this catalog does not do yet (src/find-scope.js): its
+  // words are set aside and the rest is ranked and judged as its own query,
+  // so the tools for the other parts are not marked weak for it. Asked for
+  // alone, it is a capability gap. Either way the answer names the part.
+  const aspect = scope ? notOfferedIn(q) : null;
+  // A query in a capability gap as written (an IP literal read from the raw
+  // text, a date) keeps the gap's verdict: its rest, read in normalized
+  // words, could lose what put it there. It is ranked whole, with the note.
+  const rawGap = aspect?.restHasTask ? capabilityGap(q) : null;
+  if (aspect && rawGap) return { ...findTools(catalog, q, { k, baseUrl, powSlugs, opening, meaning, scope: false }), notOffered: notOfferedField(aspect, { baseUrl }) };
+  if (aspect) {
+    const opts = { k, baseUrl, powSlugs, opening, meaning, scope: false };
+    if (aspect.restHasTask) return { ...findTools(catalog, aspect.rest, opts), query: q, notOffered: notOfferedField(aspect, { baseUrl }) };
+    // Asked for alone, it is the capability gap of the same name
+    // (src/capability-gaps.js), judged below like every other gap.
+    return { ...findTools(catalog, q, opts), notOffered: notOfferedField(aspect, { alone: true, baseUrl }) };
+  }
   // Strip stopwords + 1-char tokens — they match thousands of tools and add noise
   // without signal. Keep the cap tight so each scoring pass is bounded.
   // Unicode-aware (src/query-terms.js): CJK runs become bigrams + the run;
@@ -680,7 +698,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   const corrected = {};
   for (let i = 0; i < terms.length; i++) {
     const term = terms[i];
-    if (term.length < 6 || !/^[a-z]+$/.test(term) || nameForm.has(term)) continue;
+    if (term.length < 6 || !/^[a-z]+$/.test(term) || nameForm.has(term) || NOT_TYPOS.has(term)) continue;
     if (all.some((e) => e.slug.includes(term) || e.hay.includes(term))) continue;
     const fix = closestCatalogWord(term, catalogVocabulary(all));
     if (fix) { corrected[term] = fix; terms[i] = fix; }
@@ -796,6 +814,11 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
   // A world question whose words a tool only grazes is the web tool's: "how do
   // solar panels work" names no solar tool's job, though two of them carry
   // "solar" in their slug and outscore the front-door term on it.
+  // A website question that names no chain, payment or API word ranks those
+  // families below every other row (src/find-scope.js); null for other queries.
+  const offWebOf = offWebScope(q);
+  const offWebMemo = offWebOf ? new Map() : null; // slug -> 0 or 1, read once per row
+  const offWeb = offWebOf ? (t) => { let v = offWebMemo.get(t.slug); if (v === undefined) { v = offWebOf(t); offWebMemo.set(t.slug, v); } return v; } : null;
   const isDoorTool = doorLeads ? (t) => (t.slug === doorLeads || (t.tags || []).some((tg) => String(tg).toLowerCase() === doorLeads) ? 1 : 0) : () => 0;
   let joined = null; // slug -> the two legs together, once there is a meaning
   let pinned = null; // the slug that keeps the first place whatever meaning says
@@ -803,6 +826,7 @@ export function findTools(catalog, query, { k = 5, baseUrl = "", powSlugs, openi
     b[3] - a[3] ||
     isDoorTool(b[1]) - isDoorTool(a[1]) ||
     (reversed(a[1]) ? 1 : 0) - (reversed(b[1]) ? 1 : 0) ||
+    (offWeb ? offWeb(a[1]) - offWeb(b[1]) : 0) ||
     (pinned ? (b[1].slug === pinned ? 1 : 0) - (a[1].slug === pinned ? 1 : 0) : 0) ||
     (joined ? joined.get(b[1].slug) - joined.get(a[1].slug) : 0) ||
     b[0] - a[0] ||

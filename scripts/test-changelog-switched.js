@@ -63,6 +63,8 @@ const SWITCHED = [
   // Burned-in captions on video-join (src/tools/video-join-kit.js): off unless VIDEO_JOIN_BURN=on.
   // Form inboxes (src/form-inbox-switch.js): the switch with its key, sold only while credits are on sale.
   { route: "form-inbox", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off", "yes", "ON", "closing"] },
+  // The same switch for the 2026-12-21 masking entry, which names form inboxes in words, not by the slug.
+  { route: "mask more split spellings", env: "FORM_INBOX", on: "on", fn: formInboxOffered, also: { FORM_INBOX_KEY: "cd".repeat(32), CREDITS_SALES: "on" }, offs: [undefined, "", "off"] },
   { route: "into the picture", env: "VIDEO_JOIN_BURN", on: "on", fn: burnEnabled, offs: [undefined, "", "off", "yes"] },
   // Batch calls (src/tools/batch-kit.js): off unless BATCH_JOBS=on exactly.
   { route: "BATCH_JOBS", env: "BATCH_JOBS", on: "on", fn: batchJobsEnabled, offs: [undefined, "", "off", "yes", "ON"] },

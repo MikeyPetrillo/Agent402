@@ -74,7 +74,7 @@ t node services/lightning-wallet/test.js
 # The wallet SDK and seed live in the wallet service only: no SDK in the root manifest or lockfile, none named under src/, the main image's context leaves the service out, the service pins the SDK exactly and builds from its lockfile (offline)
 t node scripts/test-lightning-wallet-isolation.js
 
-# @step 2: Offline suites (116 scripts, one process each)
+# @step 2: Offline suites (119 scripts, one process each)
 # images-fast kit (offline)
 t node scripts/test-images-fast-kit.js
 # Cheaper retry for regenerated clips: reused, other-payer, expired, other-prompt and forged tokens quoted list; the valid token's control; settle claims once (offline)
@@ -124,6 +124,12 @@ t node scripts/test-svm-facilitator-split.js
 t node scripts/test-find.js
 # /api/find synonym table: every rule names a catalog word and ranks its tool (offline)
 t node scripts/test-find-synonyms.js
+# /api/find scope: a part of the task not offered is set aside and named, real words are not "corrected", website queries rank chain and API-spec tools last (booted, offline)
+t node scripts/test-find-scope.js
+# catalog.search row text: whole sentences, never cut mid-word, and covers for multi-check tools and skill packs (offline, then booted)
+t node scripts/test-search-summary.js
+# The outside-seller read behind a part not offered: none while the index is not ready, one in flight per need (booted twice, offline)
+t node scripts/test-find-scope-wish-reads.js
 # The search's meaning leg: the vector file and phrase table, wrong first answers that must stay fixed on all four search surfaces, honest no-match, words alone without the file (booted, offline)
 t node scripts/test-find-meaning.js
 # Reader searches find the article extractor through its aliases, on the real catalog (booted free-mode server)

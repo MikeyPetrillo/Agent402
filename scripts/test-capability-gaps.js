@@ -913,5 +913,26 @@ for (const s of [`where is ${"a ".repeat(240)}ip`, `${"where is ".repeat(60)}ip 
   }
 }
 
+// ---- accessibility: an accessibility (WCAG) check asked for alone ----
+// Beside another website check the query is not in the family: /api/find sets
+// that part aside and answers the rest (src/find-scope.js, scripts/test-find-scope.js).
+{
+  const A11Y = CAPABILITY_GAPS.find((g) => g.id === "accessibility");
+  ok(!!A11Y && A11Y.handOff === undefined, "the accessibility family is listed and is not hand-off only");
+  for (const q of ["accessibility check my website", "wcag contrast ratio between two colors", "a11y audit", "WCAG 2.1 AA compliance for my site", "keyboard navigation accessibility test of my web app", "accessibility audit of color palette"]) {
+    ok(capabilityGap(q)?.id === "accessibility", `"${q}" asks for an accessibility check`);
+  }
+  for (const q of ["website review audit before launch accessibility seo page speed", "accessibility WCAG check page color contrast broken links", "wcag audit for my website and broken links",
+    "screen reader text extraction from pdf", "section 508 compliance pdf", "image contrast adjustment", "accessible parking near me", "website audit", "convert contrast",
+    "wheelchair accessibility of venues", "ada accessibility of restaurants", "accessibility of public transit stations", "check wheelchair accessibility of a hotel", "accessibility"]) {
+    ok(capabilityGap(q)?.id !== "accessibility", `CONTROL "${q}" is not the accessibility family (${capabilityGap(q)?.id ?? "none"})`);
+  }
+  ok(gapNamedBy(A11Y, "wcag-check", "WCAG checker") && gapNamedBy(A11Y, "a11y-audit", "Audit") && gapNamedBy(A11Y, "page", "Accessibility report"), "a row named for accessibility covers it");
+  ok(!gapNamedBy(A11Y, "launch-check", "Website launch check") && !gapNamedBy(A11Y, "color", "Color convert and contrast"), "CONTROL a row named for something else does not");
+  const t0 = oursMs();
+  for (const s of [`${"accessibility ".repeat(40)}`, `${"wcag 2 1 ".repeat(55)}`, `accessibility ${"seo ".repeat(120)}`]) capabilityGap(s);
+  ok(oursMs() - t0 < 50, "hostile accessibility text is read in bounded time");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -185,7 +185,7 @@ export function privacyPage(baseUrl) {
 <div class="pv-wrap ml-col">
 <section>
 <h1 class="ml-h1-display pv-h1">Privacy policy</h1>
-<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
+<p class="pv-updated">Agent402 (agent402.tools), last updated 2026-12-21.</p>
 <!--lg-top-->
 </section>
 
@@ -244,7 +244,8 @@ so every claim below is verifiable in code.</p>
     a second settlement; not on identity-bound routes such as memory, on routes with a lasting effect,
     or for streamed calls) are cached for up to ${Math.round(IDEM_TTL_MS / 60000)} minutes;</li>
     <li>a search on <code>/api/find</code>, <code>/.well-known/search</code> or the connector's <code>catalog.find</code> that finds no
-    matching tool, and a request sent to <code>/api/wish</code>, is kept as text on our demand board
+    matching tool, the name of a part of a task no tool here does when a search asks for it (in our words, never yours),
+    and a request sent to <code>/api/wish</code>, is kept as text on our demand board
     together with a hash of your IP address combined with the day (never the address itself); an entry
     leaves the board after ${WISH_STALE_DAYS} days without a repeat, and each request's text and hash are
     deleted ${wishRetentionDays()} days after it was sent, leaving only its counts, kept under a keyed hash

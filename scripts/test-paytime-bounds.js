@@ -134,6 +134,10 @@ const hangUp = (url, { method = "GET", headers = {}, body = null, abortAfterMs =
   ok(evmCredentialExpiry(eip(1234567890))?.expiresAt === 1234567890 && evmCredentialExpiry(eip(1))?.form === "eip3009", "an EIP-3009 authorization's validBefore is read");
   ok(evmCredentialExpiry(permit2(1234567890))?.form === "permit2" && evmCredentialExpiry(permit2(1234567890)).expiresAt === 1234567890, "a Permit2 authorization's deadline is read (upto, exact over Permit2)");
   ok(evmCredentialExpiry(v1(42))?.expiresAt === 42, "an x402 v1 payload is read too");
+  // The integer a facilitator reads (BigInt), whatever its spelling: a
+  // zero-padded or 0x validBefore is the same deadline, not an unread one.
+  ok(evmCredentialExpiry(eip("0".repeat(20) + "1234567890"))?.expiresAt === 1234567890 && evmCredentialExpiry(eip("0x499602d2"))?.expiresAt === 1234567890 && evmCredentialExpiry(permit2("000001234567890"))?.expiresAt === 1234567890, "a zero-padded or 0x validBefore or deadline is read as its integer");
+  ok(evmCredentialExpiry(eip("1".repeat(79))) === null && evmCredentialExpiry(eip("12e9")) === null && evmCredentialExpiry(eip("-5")) === null && evmCredentialExpiry(eip(String(2n ** 255n))) === null, "a value no uint256 spells, or one past any run, is not read");
   ok(evmCredentialExpiry(b64({ x402Version: 2, accepted: { network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp" }, payload: { transaction: "AAAA" } })) === null && evmCredentialExpiry(b64({ accepted: { network: "algorand:x" }, payload: { paymentGroup: [] } })) === null, "Solana and Algorand payloads are not EVM authorizations");
   ok(evmCredentialExpiry("not base64 json") === null && evmCredentialExpiry("") === null && evmCredentialExpiry(eip("1e9")) === null && evmCredentialExpiry(eip("-5")) === null, "garbage, an empty header and a non-integer validBefore read as nothing");
 

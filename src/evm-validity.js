@@ -117,7 +117,19 @@ export function runTimeNote(seconds, { windowSeconds = slowSyncWindowSeconds(), 
   return `Takes up to ${span} to answer: keep the connection open for at least ${s + 30} seconds, because a client that disconnects first loses the answer, or send the paid call with "Prefer: respond-async" to get a job link at once and collect the answer from it (on x402 the payment settles only on a delivered result).${settleFirstClause({ settlesFirst })}`;
 }
 
-const UINT = /^\d{1,20}$/;
+// The number as a facilitator reads it: leading zeros spell the same
+// integer, and the signature covers the integer, so padding costs the payer
+// nothing. (The facilitators we use take decimal only and refuse a 0x value
+// as an invalid payload, uncharged; it is read here too, as the same
+// integer, so the floor never depends on that.) A value past the largest
+// safe integer is a deadline no run outlasts and is not read.
+const UINT_SPELLING = /^(?:\d{1,78}|0x[0-9a-fA-F]{1,64})$/;
+function uintValue(raw) {
+  const text = String(raw ?? "");
+  if (!UINT_SPELLING.test(text)) return null;
+  const n = BigInt(text);
+  return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : null;
+}
 
 /**
  * The expiry the buyer signed, from an x402 payment header value: an EIP-3009
@@ -139,9 +151,9 @@ export function evmCredentialExpiry(headerValue) {
   let raw = null, form = null;
   if (inner.authorization && typeof inner.authorization === "object") { raw = inner.authorization.validBefore; form = "eip3009"; }
   else if (inner.permit2Authorization && typeof inner.permit2Authorization === "object") { raw = inner.permit2Authorization.deadline; form = "permit2"; }
-  if (form === null || !UINT.test(String(raw ?? ""))) return null;
-  const expiresAt = Number(raw);
-  if (!Number.isSafeInteger(expiresAt)) return null;
+  if (form === null) return null;
+  const expiresAt = uintValue(raw);
+  if (expiresAt === null) return null;
   // The window our accept names. A v2 payment's accept is matched field for
   // field against our offer before this runs; an older payment's is not, so
   // what it echoes there is the buyer's own word and is not read (null: the

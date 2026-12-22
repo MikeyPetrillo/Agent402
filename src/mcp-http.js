@@ -76,6 +76,8 @@ import { directoryChargedByUse } from "./directory-price.js";
 import { mppFlagshipRows, mppFlagshipOffersPhrase } from "./mpp-flagship.js";
 import { stripeEnabled } from "./mpp-stripe.js";
 import { findTools, findRelatedSellers } from "./find.js";
+import { notOfferedHint } from "./find-scope.js";
+import { searchSummary, searchCovers } from "./search-summary.js";
 import { buildPlanSketch } from "./plan-sketch.js";
 import { partialFields, clampFields } from "./partial-answer.js";
 import { boundAnswer, withAnswerBound, mcpMaxAnswerBytes } from "./mcp-answer-bound.js";
@@ -668,7 +670,7 @@ export function setMcpCors(res) {
 /** A connector path: /mcp itself or below it (not /mcp-something). */
 export const isMcpPath = (path) => /^\/mcp(\/|$)/.test(String(path || ""));
 
-export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
+export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = () => {}, onPaidCutoff = () => {}, getLeaderboard = null, getMppLeaderboard = null, mppLoopback = null, x402Loopback = null, creditsLoopback = null, creditsJobs = null, creditsAccountOf = null, payWires = null, decideFeedback = null, taskStore = null, taskStoreDir = null, path = "/mcp", profile = null, maxToolInputElements = MCP_MAX_TOOL_INPUT_ELEMENTS, serverCardAliases = [], offerCacheMax = OFFER_CACHE_MAX, quietMiss = () => false, externalServes = null, needServedElsewhere = null, onRoutingAnswer = () => {}, isOwnTraffic = () => false, sponsoredFor = null }) {
   // The wires this mount takes in the call. `payWires` is the boot's own
   // account (src/connector-pay.js connectorWires, the source the pages read):
   // a wire it denies has no loopback here, so the capability advertisement,
@@ -689,7 +691,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
     const keep = new Set(served.map((e) => e.slug));
     catalog = Object.fromEntries(Object.entries(catalog).filter(([, d]) => keep.has(d?.slug)));
     directoryServed = served.map((e) => ({ ...e, description: directoryDescription(e, e.def), inputSchema: directoryInputSchema(e, e.def) }));
-    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null;
+    mppLoopback = null; x402Loopback = null; sponsoredFor = null; decideFeedback = null; getLeaderboard = null; getMppLeaderboard = null; externalServes = null; needServedElsewhere = null;
     profile = {
       ...profile,
       serverName: DIRECTORY_SERVER_NAME,
@@ -833,7 +835,10 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
   /** A catalog description as this caller reads it: an app signed in to
    *  credits gets it without the wallet's pay sentences. */
   const describedFor = (text, signedIn) => (signedIn ? creditsDescription(text) : String(text ?? ""));
-  const clip200 = (t) => (t.length > 200 ? `${t.slice(0, 200)}…` : t);
+  // A search row's description ends on a whole sentence (src/search-summary.js).
+  const rowSummary = (t) => searchSummary(t);
+  const packSteps = new Map(SKILL_PACKS.map((p) => [p.slug, p.toolSlugs]));
+  const coversField = (def) => { const c = searchCovers(def, packSteps); return c ? { covers: c } : {}; };
   const longCallNote = payX402
     ? `a tool whose run can outlast this connector's blocking wait (${Math.round(PAID_LOOPBACK_TIMEOUT_MS / 1000)} s) is not paid here over x402: ${payMpp ? "pay it here over MPP as an MCP task, or call" : "call"} its HTTP route with Prefer: respond-async`
     : "";
@@ -950,11 +955,13 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
       // Credits are offered only where the credits gate would pay: a wallet-identity
       // route or one that buys from an outside seller is a wallet payment only.
       access: signedIn ? signedInAccess(def, free) : free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
-      description: clip200(describedFor(def.description, signedIn)),
+      description: rowSummary(describedFor(def.description, signedIn)),
+      // The checks or steps a multi-check tool or skill pack runs.
+      ...coversField(def),
       inputSchema: schemaOf(def),
       ...(weak ? { weak: true } : {}),
     }));
-    return { rows, weak, matched: found.matched ?? rows.length };
+    return { rows, weak, matched: found.matched ?? rows.length, notOffered: found.notOffered || null };
   }
 
   // `x402`: the result this text rides on carries an x402 PaymentRequired;
@@ -2183,7 +2190,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
           // surfaces emit in server.js; env-gated no-op without PostHog.
           capturePostHogDiscovery({ surface: "mcp:catalog.search" });
           const q = String(args.query ?? "").trim();
-          const { rows: results, weak, matched } = searchTools(q, args.limit, Boolean(grant));
+          const { rows: results, weak, matched, notOffered } = searchTools(q, args.limit, Boolean(grant));
           // Multi-tool workflows that match the same query — surface them so an
           // agent asking "audit a domain" sees the whole security-audit pack
           // (callable in ONE payment via skill-<slug>, or step-by-step via
@@ -2226,13 +2233,15 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             ...clampFields(args.limit, SEARCH_LIMIT_MAX, "limit"),
             ...(workflows.length ? { workflows, workflowsUsage: "One call: catalog.call { slug: 'skill-' + workflows[i].slug, params: { …promptArgs } } (or POST workflows[i].route) runs every step for the single price in workflows[i].price. To orchestrate the steps yourself instead: prompts/get { name: workflows[i].promptName, arguments: { …promptArgs } } - that bills each underlying tool separately." } : {}),
             ...(weak ? { weakMatches: true } : {}),
-            ...(seller ? { seller, ...(weak ? { hint: sellerHint(seller) } : {}) } : weak ? { hint: WISH_HINT_TEXT } : {}),
+            // A part of the task no tool here does (src/find-scope.js).
+            ...(notOffered ? { notOffered } : {}),
+            ...(seller ? { seller, ...(weak ? { hint: sellerHint(seller) } : {}) } : weak ? { hint: WISH_HINT_TEXT } : notOffered ? { hint: notOfferedHint(notOffered, "demand.request") } : {}),
             usage: 'catalog.call {"slug": …, "params": …}',
             ...(adFields(q, results.map((r) => r.slug), weak || Boolean(seller), (row, def) => ({
               slug: def.slug,
               price: def.price,
               access: grant ? signedInAccess(def, tools.get(def.slug)?.free) : tools.get(def.slug)?.free ? "free here (rate-limited)" : creditsConnectorPays(def) ? `paid (USDC via x402 / MPP - agent402-mcp with AGENT_KEY, or a prepaid credits key${creditsKeyQualifier()} as AGENT402_CREDITS_KEY)` : "paid (USDC via x402 / MPP from a wallet - agent402-mcp with AGENT_KEY; credits do not pay for this tool)",
-              description: clip200(describedFor(def.description, Boolean(grant))),
+              description: rowSummary(describedFor(def.description, Boolean(grant))),
               inputSchema: schemaOf(def),
             })) || {}),
           });
@@ -2272,7 +2281,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             example: t.example,
             required: Array.isArray(t.required) ? t.required : [],
             inputSchema: t.inputSchema,
-            description: clip200(describedFor(t.description, Boolean(grant))),
+            description: rowSummary(describedFor(t.description, Boolean(grant))),
             ...(t.reversed ? { reversed: true } : {}),
             // What a successful answer holds (src/paid-answer-contract.js; on a listed tool while its switch is on).
             ...paidAnswerContractField(tools.get(t.slug)?.def, { baseUrl }),
@@ -2327,6 +2336,22 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             }
           } else if (weak && taskStr.trim() && !relatedSellers && !seller && !routeAcross && served !== null && !quiet) {
             try { recordWish({ need: taskStr.trim(), source: "find-miss", ip }); } catch { /* best-effort */ }
+            // A part not offered is also recorded in our own words (one cluster).
+            for (const n of r.notOffered || []) try { recordWish({ need: n.need, source: "find-miss", ip }); } catch { /* best-effort */ }
+          } else if (!weak && r.notOffered?.length && !quiet) {
+            // The rows do the rest; the part no tool here does is the need,
+            // unless an indexed seller sells it or the sellers could not be read.
+            // The answer does not wait for that read.
+            const needs = r.notOffered.map((n) => n.need);
+            void (async () => {
+              for (const need of needs) {
+                // A mount with no outside-seller read records nothing here.
+                if (typeof needServedElsewhere !== "function") return;
+                let elsewhere = null;
+                try { elsewhere = await needServedElsewhere(need); } catch { elsewhere = null; }
+                if (elsewhere === false) try { recordWish({ need, source: "find-miss", ip }); } catch { /* best-effort */ }
+              }
+            })();
           }
           if (plan && !results.length && !r.packs?.length) {
             return mcpJsonResult({ task: taskStr, results: [], plan, usage: "Run each plan step with catalog.call { slug, params } in order." });
@@ -2361,7 +2386,8 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
             // The stated conversion direction and whether any tool serves it (src/find.js).
             ...(r.direction ? { direction: r.direction } : {}),
             ...(weak && !plan ? { weakMatches: true } : {}),
-            ...(routeFields || sellerFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : {})),
+            ...(r.notOffered?.length ? { notOffered: r.notOffered } : {}),
+            ...(routeFields || sellerFields || (weak && !relatedSellers && !plan ? { hint: WISH_HINT_TEXT } : !weak && r.notOffered?.length ? { hint: notOfferedHint(r.notOffered, "demand.request") } : {})),
             usage: grant ? "Run catalog.call with the chosen {slug, params}. Paid tools are paid from credits." : `Run catalog.call with the chosen {slug, params}. Free results execute here; paid tools are ${inCallWires ? `payable here, in the call, over ${inCallWires}, or` : "paid"} via the agent402-mcp npm server (a wallet, or a prepaid credits key${creditsKeyQualifier()}).`,
             ...(adFields(taskStr, results.map((x) => x.slug), weak || Boolean(plan || relatedSellers || seller || routeAcross), (row, def) => ({
               slug: def.slug,
@@ -2369,7 +2395,7 @@ export function mountMcp(app, catalog, { baseUrl, isComputePayable, onServed = (
               access: tools.get(def.slug)?.free ? "free here (rate-limited)" : grant && creditsConnectorPays(def) ? "paid from credits: catalog.call runs it" : grant ? "not payable from credits" : "wallet required (USDC via x402 - use the agent402-mcp npm server)",
               callWith: { name: META_MCP_NAMES.call_tool, arguments: { slug: def.slug, params: row?.example ?? {} } },
               inputSchema: row?.inputSchema,
-              description: clip200(describedFor(def.description, Boolean(grant))),
+              description: rowSummary(describedFor(def.description, Boolean(grant))),
             })) || {}),
           });
         }

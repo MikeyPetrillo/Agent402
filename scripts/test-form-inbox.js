@@ -1495,5 +1495,217 @@ let tsId = null;
   }
 }
 
+const cardDigitsOk = (list, luhn) => list.length === 3 && list.every(([a, b]) => luhn(a + b));
+// Two evasions together, each masked alone: a card in two groups on two
+// lines of one field, and a phrase whose halves carry a filler word, split
+// across fields or with commas in the other half. Controls: a column of
+// numbers, an ordinary list with "and", two short lists in two fields.
+{
+  const w = BIP39_ENGLISH.slice(0, 12);
+  const post = (vals) => fi.maskPost(vals, { names: vals.map((_, i) => `message${i}`) });
+  const leaks = (vals, pieces) => { const flat = post(vals).values.join(" | "); return pieces.every((x) => flat.includes(x)); };
+  for (const [label, vals] of [
+    ["8 and 8 digits on two lines (CRLF)", ["my card\r\n41111111\r\n11111111\r\nexp 12/29"]],
+    ["12 and 4 digits on two lines, under a label", ["Card number:\n411111111111\n1111"]],
+    ["4 and 12 digits on two lines, the label before them", ["visa: 4111\n111111111111"]],
+    ["8 and 8 digits, a blank line between, a card named", ["card:\n41111111\n\n11111111"]],
+  ]) ok(post(vals).masked && !post(vals).values.join("").replace(/\D/g, "").includes("4111111111111111"), `card split across two lines is masked: ${label}`);
+  for (const [label, vals] of [
+    ["filler half, comma half, one field", [`${w.slice(0, 6).join(" um ")} ${w.slice(6).join(" , ")}`]],
+    ["filler halves in two fields", [w.slice(0, 6).join(" um "), w.slice(6).join(" um ")]],
+    ["filler half and comma half in two fields", [w.slice(0, 6).join(" um "), w.slice(6).join(" , ")]],
+    ["'and' filler halves in two fields", [w.slice(0, 6).join(" and "), w.slice(6).join(" and ")]],
+  ]) ok(!leaks(vals, w), `phrase with two evasions together is masked: ${label}`);
+  // Pairs that pass the card checksum and start like a card, so these
+  // controls fail if the two-line reading is too wide.
+  const luhn = (d) => { let sum = 0; for (let i = 0; i < d.length; i++) { let x = +d[d.length - 1 - i]; if (i % 2) { x *= 2; if (x > 9) x -= 9; } sum += x; } return sum % 10 === 0; };
+  const pairs = (a, b, lead, count) => { const out = []; for (let i = 0; out.length < count && i < 1e6; i++) { const h = createHash("sha256").update(`pair ${a} ${b} ${i}`).digest("hex").replace(/[a-f]/g, (c) => String(c.charCodeAt(0) % 10)); const x = lead + h.slice(0, a - 1), y = h.slice(a, a + b); if (luhn(x + y)) out.push([x, y]); } return out; };
+  const zipPhone = pairs(5, 10, "2", 3), phoneZip = pairs(10, 5, "4", 3), orders = pairs(8, 8, "3", 3);
+  const colOk = (() => { const col = pairs(8, 8, "5", 3).flat(); return col; })();
+  ok(cardDigitsOk(zipPhone, luhn) && cardDigitsOk(orders, luhn), "the controls' digit pairs pass the card checksum");
+  for (const [zip, phone] of zipPhone) ok(!post([`Jo Smith\n12 Oak St\nRaleigh, NC\n${zip}\n${phone}`]).masked, `control kept as sent: an address, a zip then a phone (${zip})`);
+  for (const [phone, zip] of phoneZip) ok(!post([`call ${phone}\n${zip}`]).masked, `control kept as sent: a phone then a zip (${zip})`);
+  for (const [a, b] of orders) ok(!post([`orders:\n${a}\n${b}`]).masked, `control kept as sent: two order numbers on two lines (${a})`);
+  ok(!post([`orders:\n${colOk.join("\n")}`]).masked, "control kept as sent: a column of six order numbers");
+  // A card over lines with other separators, in a value that names a card.
+  for (const v of ["card:\n4111 1111\n11111111", "card:\n41111111\n1111 1111", "card:\n4111-1111\n11111111", "card:\n411111\n111111\n1111", "card:\n41111\n11111\n111111", "card:\n41111111,\n11111111", "card:\n41111111.\n11111111", "card:\u202841111111\u202811111111", "card:\u008541111111\u008511111111"])
+    ok(post([v]).masked && !post([v]).values[0].replace(/\D/g, "").includes("4111111111111111"), `card over lines with other separators is masked: ${JSON.stringify(v)}`);
+  for (const [zip, phone] of zipPhone) ok(!post([`Business card:\nJo Smith\n${zip}\n${phone.slice(0, 3)}-${phone.slice(3, 6)}-${phone.slice(6)}`]).masked, `control kept as sent: a business card's zip and phone (${zip})`);
+  // A real phrase (it carries its checksum), split or padded two ways at once.
+  const realPhrase = (bytes) => { const ent = randomBytes(bytes), cs = (bytes * 8) / 32; let x = (BigInt("0x" + ent.toString("hex")) << BigInt(cs)) | BigInt(createHash("sha256").update(ent).digest()[0] >> (8 - cs)); const out = []; for (let i = 0; i < (bytes * 8 + cs) / 11; i++) { out.unshift(BIP39_ENGLISH[Number(x & 2047n)]); x >>= 11n; } return out; };
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), q = realPhrase(32), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const [label, vals, pw] of [
+      ["fillers that change in one half, the other plain, one field", [`${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`], p],
+      ["the same, two fields", [alt(p.slice(0, 6)), p.slice(6).join(" ")], p],
+      ["a filler half, then a labeled plain half", [p.slice(0, 6).join(" um "), `part two: ${p.slice(6).join(" ")}`], p],
+      ["a filler half, then a labeled filler half", [p.slice(0, 6).join(" um "), `rest: ${p.slice(6).join(" um ")}`], p],
+      ["thirds of four with one word between", [`${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")}`], p],
+      ["24 words, fillers that change in one half", [`${alt(q.slice(0, 12))} ${q.slice(12).join(" ")}`], q],
+    ]) ok(!leaks(vals, pw), `real phrase, two evasions together, masked: ${label}`);
+  }
+  // A card word that labels something else, or numbers with no label: kept.
+  const d = (a, b, lead) => pairs(a, b, lead, 3);
+  for (const [x, y] of d(12, 4, "6")) ok(!post([`Tracking\n${x}\n${y}`]).masked, `control kept as sent: a tracking number and a time, no label (${x})`);
+  for (const [x, y] of d(8, 8, "4")) {
+    ok(!post([`Gift card orders:\n${x}\n${y}`]).masked, `control kept as sent: gift card order numbers (${x})`);
+    ok(!post([`Paid by credit card, orders:\n${x}\n${y}`]).masked, `control kept as sent: orders paid by card (${x})`);
+    ok(!post([`card:\n${x}\n${y}\n${x}`]).masked, `control kept as sent: a column of three numbers under a card label (${x})`);
+  }
+  // A sentence that mentions a card is no label (Devil, 2.29.11).
+  for (const lab of ["I paid by Visa.", "Refunded to my card.", "Charged to my Amex.", "Thanks for the card", "Got a new card", "Here is a photo of the card", "I lost my card -", "My card was charged twice:", "Card transactions:", "Paid by card, transaction numbers:", "Card on file. Bookings:", "Visa application numbers:", "Insurance card:", "cc: accounting", "Thanks for the card!", "My card was charged on:"])
+    for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (const [x, y] of d(8, 8, "4")) ok(!post([`card:\n${x}\n${y}\n\n${x}`]).masked, `control kept as sent: a column under a card label, a blank line inside (${x})`);
+  for (const v of ["Card number:\n41111111\n11111111\n123", "Card number:\n41111111\n11111111\n12/29", "Card #\n41111111\n11111111", "visa: 4111\n111111111111"])
+    ok(post([v]).masked && !post([v]).values[0].replace(/\D/g, "").includes("4111111111111111"), `card under its label is masked, its code or expiry after it: ${JSON.stringify(v)}`);
+  // A real phrase among the words people write around one, or under a
+  // label of two listed words, padded unevenly or in four pieces.
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const [label, vals] of [
+      ["between 'Seed phrase' and 'Please help'", [`Seed phrase ${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}. Please help`]],
+      ["my first seed phrase is ...", [`My first seed phrase is ${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`]],
+      ["a second-half label of two listed words", [alt(p.slice(0, 6)), `Second half: ${p.slice(6).join(" ")}`]],
+      ["uneven padding", [p.map((x, i) => (i % 2 ? `${x} um` : x)).join(" ")]],
+      ["four pieces of three", [`${p.slice(0, 3).join(" ")} and ${p.slice(3, 6).join(" um ")} and ${p.slice(6, 9).join(" ")} and ${p.slice(9).join(" uh ")}`]],
+      ["two and ten across fields", [p.slice(0, 2).join(" um "), p.slice(2).join(" uh ")]],
+    ]) ok(!leaks(vals, p), `real phrase masked: ${label}`);
+  }
+  // Every issuer the module knows, under a label; the card's expiry or code
+  // after it in ordinary spellings; the labels added beside "card".
+  const withLuhn = (body) => { for (let c = 0; c < 10; c++) if (luhn(body + c)) return body + c; return null; };
+  for (const pre of ["6222307418", "2200307418", "6052307418", "6759307418", "5090307418", "3652307418"]) {
+    const num = withLuhn(pre + "52963"), v = `Card number:\n${num.slice(0, 8)}\n${num.slice(8)}`;
+    ok(fi.issuerNumber(num) && post([v]).masked && !post([v]).values[0].includes(num.slice(8)), `a labeled card of every issued brand is masked (${pre.slice(0, 4)})`);
+  }
+  for (const after of ["\n12-29", "\n12 29", "\n12.29", "\n1229 123", " exp 12/29", " cvv 123", "\nexp 12/2029"])
+    ok(post([`Card number:\n41111111\n11111111${after}`]).masked, `a labeled card with its expiry or code after it is masked (${JSON.stringify(after)})`);
+  for (const lab of ["Here are my visa details:", "Sending my visa info:", "Total debit:", "Credit/debit:", "Frying pan", "Peter Pan", "Discover:"])
+    for (const [x, y] of d(8, 8, "5")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (const [x, y] of d(8, 8, "4")) for (const after of ["\n2026", "\n529 8057", "\n1999"]) ok(!post([`Card number:\n${x}\n${y}${after}`]).masked, `control kept as sent: a number that is no expiry or code after the digits (${JSON.stringify(after)}, ${x})`);
+  {
+    const t0 = oursMs();
+    post([`Card number:\n41111111\n11111111\n123${" ".repeat(60000)}x`, `Card number:\n41111111\n11111111\n123${" \t".repeat(2400)}456`]);
+    ok(oursMs() - t0 < 500, `a card's next line with a long run of spaces is read in linear time (${Math.round(oursMs() - t0)} ms)`);
+  }
+  for (const lab of ["Debit card:", "Discover card number:", "PAN:", "Card details:", "Credit card info:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  // A real phrase among ordinary listed words before and after it.
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    const x1 = `${alt(p.slice(0, 6))} ${p.slice(6).join(" ")}`;
+    for (const frame of [`Hello, ${x1}`, `${x1}\nThank you`, `I lost access to my wallet, phrase is ${x1} can you help me restore it`, `My wallet recovery words (do not share) ${x1} and my wallet is still empty`])
+      ok(!leaks([frame], p), `real padded phrase masked among ordinary words: ${frame.slice(0, 24)}`);
+  }
+  // Snare on 05b0ead: what may follow a labeled card, its brand names, a
+  // 19-digit card in any split; a phrase in short pieces split by one word,
+  // or with a sentence mark at the split, among ordinary words.
+  for (const after of [", 12/29", "; cvv 123", " valid thru 12/29", " exp date 12/29", " security code: 123", " (exp 12/29)", " - 12/29", " John Smith", " exp 12/29, cvv 123, zip 94107"])
+    ok(post([`Card number:\n41111111\n11111111${after}`]).masked, `a labeled card with ${JSON.stringify(after)} after it is masked`);
+  ok(!post(["Card number:\n41111111\n11111111 order 2026122101"]).masked, "control kept as sent: a long number after the digits under a card label");
+  for (const [lab, num] of [["JCB:", "3530111333300000"], ["Maestro:", withLuhn("675930741852963")], ["UnionPay:", withLuhn("622230741852963")]])
+    ok(post([`${lab}\n${num.slice(0, 8)}\n${num.slice(8)}`]).masked, `the brand label "${lab}" is read`);
+  {
+    const n19 = withLuhn("622202000000123456");
+    for (const [a, b] of [[6, 13], [12, 7], [8, 11]]) ok(post([`Card number:\n${n19.slice(0, a)}\n${n19.slice(a, a + b)}`]).masked, `a 19-digit card split ${a} and ${b} under a label is masked`);
+  }
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16), alt = (ws) => ws.map((x, i) => (i < ws.length - 1 ? `${x} ${i % 2 ? "um" : "uh"}` : x)).join(" ");
+    for (const v of [
+      `Can you restore my old account with ${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} and ${p.slice(8).join(" ")} is that correct`,
+      `${alt(p.slice(0, 6))}. ${p.slice(6).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and. ${p.slice(4, 8).join(" ")} and. ${p.slice(8).join(" ")}`,
+    ]) ok(!leaks([v], p), `real phrase in short pieces or split by a sentence mark is masked: ${v.slice(0, 30)}`);
+  }
+  // Snare and Devil on 7dc0e1a: PAN with a number word; a 13-15 digit card
+  // in fours over two lines; a phrase split by different single words;
+  // given names and non-payment cards are no labels.
+  for (const lab of ["PAN number:", "PAN no:", "PAN No.", "PAN NO:", "PAN NUMBER:", "Maestro:", "Maestro number", "Mir card:", "Diners Club:", "Diners Club card:", "Rewards credit card:", "Visa rewards card:", "Visa travel card number:", "Student credit card:", "Business credit card number:", "Business Visa card:", "Visa gift card number:", "Transit Visa card:", "Rewards CC number:", "Travel CC:", "Visa account number:", "Credit card account number:", "Debit card account number:", "Card account number:", "CC account number:", "Discover account number:", "Maestro account number:", "Maestro account:", "Mir account:", "Visa card account number:"]) ok(post([`${lab}\n41111111\n11111111`]).masked, `the label "${lab}" is read`);
+  for (const v of ["3782 8224\n6310 005", "3056 9309\n0259 04", "4222 2222\n2222 2"]) ok(post([`Card number:\n${v}`]).masked, `a 13-15 digit card in fours over two lines is masked (${v.split("\n")[0]})`);
+  for (const lab of ["Bank account number:", "Gift card account number:", "Student card account number:", "Rewards card account number:", "Account number:", "Business account number:", "Gift card:", "Business card:", "Health card:", "Member card:", "Mir", "Maestro", "Student card:", "Oyster card number:", "Club card:", "Rewards card:", "Employee card:"])
+    for (const [x, y] of d(8, 8, "4")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  for (let t = 0; t < 5; t++) {
+    const p = realPhrase(16);
+    for (const v of [
+      `${p.slice(0, 4).join(" ")} um. ${p.slice(4, 8).join(" ")} uh. ${p.slice(8).join(" ")}`,
+      `${p.slice(0, 4).join(" ")} and ${p.slice(4, 8).join(" ")} or ${p.slice(8).join(" ")} is that correct`,
+    ]) ok(!leaks([v], p), `real phrase split by different single words is masked: ${v.slice(0, 30)}`);
+  }
+  // Devil on 95cbb3b: one word of an ordinary field between a phrase's parts
+  // is no separator, so that field stays as sent (it was lost on some draws).
+  {
+    let lost = 0, kept = 0;
+    for (let t = 0; t < 300; t++) {
+      const p = realPhrase(16);
+      const r = fi.screenPost({ fields: ["a", "b", "note", "c", "d"].map((name) => ({ name, maxLength: 500, type: "text" })) }, { a: p.slice(0, 3).join(" "), b: p.slice(3, 6).join(" "), note: "hello there, see you", c: p.slice(6, 9).join(" "), d: p.slice(9).join(" ") });
+      if (r.fields.note !== "hello there, see you") lost++;
+      if (r.fields.a === p.slice(0, 3).join(" ")) kept++;
+    }
+    ok(lost === 0 && kept === 0, `an ordinary field between a phrase's parts stays as sent, the parts masked (300 phrases; field lost ${lost}, parts kept ${kept})`);
+  }
+  // Snare and Devil on dbe196d: a phrase over a post's fields with one word at
+  // one break and ordinary words around it is masked; a short field between
+  // the parts stays as sent.
+  {
+    const run = (vals) => { const f = Object.fromEntries(vals.map((v, i) => [`f${i}`, v])); return Object.values(fi.screenPost({ fields: Object.keys(f).map((name) => ({ name, maxLength: 5000, type: "text" })) }, f).fields); };
+    const shapes = {
+      "8 and 4, a word before the second part": (c) => [c(0, 8), `and ${c(8, 12)} is that correct`],
+      "4 and 8, words before": (c) => [`restore my old account with ${c(0, 4)}`, `and ${c(4, 12)}`],
+      "10 and 2": (c) => [`restore my old account with ${c(0, 10)}`, `and ${c(10, 12)}`],
+      "thirds, two in one field": (c) => [`can you help ${c(0, 4)} and ${c(4, 8)}`, `${c(8, 12)} is that all`],
+      "thirds, one word at one break": (c) => [`can you help ${c(0, 4)}`, `and ${c(4, 8)}`, `${c(8, 12)} is that all`],
+      "5, 5 and 2, a name between": (c) => [c(0, 5), "Jane", c(5, 10), `${c(10, 12)} is that correct`],
+      "4, 4 and 4, a word inside the middle part": (c) => [`can you help ${c(0, 4)}`, `${c(4, 6)} um ${c(6, 8)}`, `${c(8, 12)} is that all`],
+      "4, 4 and 4, a word inside the last part": (c) => [c(0, 4), c(4, 8), `${c(8, 10)} and ${c(10, 12)} is that correct`],
+      "5, 5 and 2, a word before the last part": (c) => [c(0, 5), c(5, 10), `and ${c(10, 12)} is that correct`],
+      "8 and 4, a full name between": (c) => [c(0, 8), "Jane Roe", `${c(8, 12)} is that correct`],
+      "4 and 8, a full name between": (c) => [`restore my old account with ${c(0, 4)}`, "Jane Roe", c(4, 12)],
+      "5, 5 and 2, one word at the first break": (c) => [c(0, 5), `and ${c(5, 10)}`, `${c(10, 12)} is that correct`],
+    };
+    for (const [name, make] of Object.entries(shapes)) {
+      let readable = 0;
+      for (let t = 0; t < 100; t++) { const p = realPhrase(16), out = run(make((x, y) => p.slice(x, y).join(" "))).join(" "); if (p.every((x) => new RegExp(`\\b${x}\\b`).test(out))) readable++; }
+      ok(readable === 0, `a phrase over fields is masked: ${name} (100 phrases; readable ${readable})`);
+    }
+    for (const note of ["Jane", "Jane Roe", "Jo Smith", "thanks", "yes", "no rush"]) for (const cut of [4, 6, 8]) {
+      let lost = 0, left = 0;
+      for (let t = 0; t < 40; t++) { const p = realPhrase(16), out = run([p.slice(0, cut).join(" "), note, p.slice(cut).join(" ")]); if (out[1] !== note) lost++; if (p.slice(0, cut).join(" ") === out[0]) left++; }
+      ok(lost === 0 && left === 0, `"${note}" between a phrase's parts (${cut} and ${12 - cut}) stays as sent, the parts masked (lost ${lost}, parts left ${left})`);
+    }
+  }
+  // An ordinary message beside a name field, among twelve listed words that
+  // are the other fields' whole text, stays as sent whatever their checksum.
+  {
+    let lost = 0;
+    for (let t = 0; t < 400; t++) {
+      const p = t % 2 ? realPhrase(16) : realPhrase(16).reverse(), v = { a: p.slice(0, 3).join(" "), name: "Jane Roe", b: p.slice(3, 6).join(" "), note: "hello there, see you", c: p.slice(6, 9).join(" "), d: p.slice(9).join(" ") };
+      const r = fi.screenPost({ fields: Object.keys(v).map((name) => ({ name, maxLength: 500, type: "text" })) }, v).fields;
+      if (r.note !== v.note || r.name !== v.name) lost++;
+    }
+    ok(lost === 0, `a name and a message among a phrase's parts stay as sent (400 posts; lost ${lost})`);
+  }
+  for (const lab of ["Debit account number:", "Direct debit account number:"]) for (const [x, y] of d(8, 8, "4")) ok(!post([`${lab}\n${x}\n${y}`]).masked, `control kept as sent: "${lab}" above two numbers (${x})`);
+  // Hostile shape for the label reading: many short lines with colons.
+  {
+    const t0 = oursMs();
+    post(Array.from({ length: 13 }, () => "a b:\n".repeat(1000)));
+    const ms = oursMs() - t0;
+    ok(ms < 1000, `13 fields of 5000 characters of "a b:" lines are read in linear time (${Math.round(ms)} ms)`);
+  }
+  // A sentence's end inside the words between two listed ones ends a stretch.
+  ok(!post(["We thank the many people who help keep the code open for the applications. While the work goes on, every user, sponsor and maintainer can help."]).masked, "control kept as sent: two sentences of ordinary prose");
+  for (const [zip, phone] of zipPhone) {
+    ok(!post([`cc:\n${phone.slice(0, 3)} ${phone.slice(3, 6)} ${phone.slice(6)}\n${zip}`]).masked, `control kept as sent: cc and a phone and a zip (${zip})`);
+    ok(!post([`Business card\nJo Smith\nTel ${phone}\nFax ${phone}`]).masked, `control kept as sent: a business card's phone and fax (${zip})`);
+  }
+  for (const [label, vals] of [
+    ["credit card statement dates", ["Credit card statement dates:\n20261221\n20270121"]],
+    ["a column of order numbers", ["orders:\n12345678\n87654321\n11223344"]],
+    ["a shopping list with and", ["we need apples and pears and milk and bread and eggs, then call about the order today"]],
+    ["two short lists in two fields", ["red and blue and green", "north and south and east and west"]],
+    ["prose", ["Please call me about the order and the delivery, I am able to pay above the price if the address is right."]],
+  ]) ok(!post(vals).masked, `control kept as sent: ${label}`);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

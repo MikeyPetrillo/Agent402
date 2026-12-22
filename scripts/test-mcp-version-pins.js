@@ -124,5 +124,22 @@ ok(typed.length === 0, `no src/ module types an agent402-* package version${type
   const blank = ["CDP_KEY_ID", "CDP_KEY_SECRET", "MPP_SECRET_KEY", "X_BEARER_TOKEN", "BRAVE_API_KEY", "RAILWAY_API_TOKEN"];
   ok(blank.every((k) => k in (step.env || {}) && String(step.env[k] ?? "") === ""), "the step blanks the job's keys");
 }
+// After a version change: the warm-up and global-install commands, pinned, on
+// every surface that says what to do (the install hints server.describe serves,
+// the agent-hosts guide, llms-install.md).
+{
+  const { mcpInstallHints, afterVersionChangeText, afterVersionChangeCommands } = await import("../src/mcp-flagship.js");
+  const warm = `npx -y agent402-mcp@${SITE_MCP_VERSION} --version`, global = `npm i -g agent402-mcp@${SITE_MCP_VERSION}`;
+  const hints = mcpInstallHints("https://example.test");
+  ok(hints.warmCache === warm && hints.globalInstall === global, "the install hints carry the pinned warm-up and global-install commands");
+  ok(hints.afterVersionChange === afterVersionChangeText() && afterVersionChangeText().includes(warm) && afterVersionChangeText().includes(global), "the install hints say what to do after a version change");
+  ok(afterVersionChangeCommands().includes(warm) && afterVersionChangeCommands().includes(global), "the guide's commands are the pinned ones");
+  const guides = readFileSync(fileURLToPath(new URL("../src/guides.js", import.meta.url)), "utf8");
+  const claudeCode = guides.slice(guides.indexOf("## Claude Code"), guides.indexOf("## Grok Build (formerly Cursor)"));
+  ok(claudeCode.includes("# After changing the pinned version") && claudeCode.includes("${afterVersionChangeCommands()}"), "the agent-hosts guide's Claude Code block prints them");
+  const install = readFileSync(fileURLToPath(new URL("../llms-install.md", import.meta.url)), "utf8");
+  ok(/## Changing the pinned version/.test(install) && install.includes(warm) && install.includes(global), "llms-install.md has the section with both pinned commands");
+}
+
 console.log(`\n${fail ? "FAILED" : "OK"}: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

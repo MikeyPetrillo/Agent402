@@ -61,6 +61,11 @@ async function readPage(url, run) {
   return { text, title, meta, links };
 }
 
+/** Every check id launchChecks can answer, in its order: what catalog.search
+ *  lists as this tool's `covers` (src/search-summary.js).
+ *  scripts/test-search-summary.js holds it equal to the ids below. */
+export const LAUNCH_CHECK_COVERS = Object.freeze(["answers", "https-redirect", "www-pair", "certificate", "robots-txt", "sitemap", "indexable", "canonical", "test-leftovers", "title", "description", "phone-layout", "share-card", "icon", "spf", "dmarc"]);
+
 /** The checks, from what the reads found. Pure, for the test. */
 export function launchChecks({ url, head, http, twin, tls, robots, robotsFile = null, sitemap, mail, page }) {
   const host = hostOf(url);

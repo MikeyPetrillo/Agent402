@@ -17,6 +17,7 @@
 
 import { stockToolServed, stockQuoteEnabled } from "./tools/stock-provider.js";
 import { segmentWords, routeExcludedCategory } from "./route-category.js";
+import { asksAspectAlone, namesAspect } from "./find-scope.js";
 
 const TEXT_MAX = 500;
 // Lowercase, every run of other characters one space, padded with a space at
@@ -657,6 +658,17 @@ export const CAPABILITY_GAPS = Object.freeze([
     asks: asksParcelStatus,
     covers: (n) => PARCEL_NAMED_RES.some((re) => re.test(n)),
     onRequest: LINK_ONLY,
+  }),
+  Object.freeze({
+    // An accessibility (WCAG) check asked for alone: no tool here makes one.
+    // Beside another website check ("accessibility, seo and page speed")
+    // the query is not in the family: /api/find sets the part aside and
+    // answers the rest (src/find-scope.js, the same word lists).
+    id: "accessibility",
+    label: "an accessibility (WCAG) check",
+    terms: Object.freeze(["accessibility", "wcag"]),
+    asks: (n) => asksAspectAlone("accessibility", n),
+    covers: (n) => namesAspect("accessibility", n),
   }),
 ]);
 
