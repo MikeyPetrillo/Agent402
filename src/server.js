@@ -14297,8 +14297,9 @@ function cutRunBuyerOf(req, def) {
 }
 // Runs still going on a payment that may end before its run does, by
 // wallet: started together, none has been counted yet, so each is held to what
-// the ones before it put at risk. This process's own; a stock client signs far
-// longer than this.
+// the ones before it put at risk, by price. This process's own. An EVM client
+// signs for five minutes; a Solana payment, and an Algorand one on its default
+// window, live for less than a run may take.
 // A payment signed for this long outlives a run, and is served whatever its
 // wallet's cut runs (a stock client signs for five minutes).
 const CUT_RUN_LONG_LIFE_MS = 240_000;

@@ -316,6 +316,8 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   await w.ads.tick(); w.t += 25 * 3_600_000; await w.ads.tick();
   const st = await w.ads.status(ad.id, ad.token);
   ok(ask(w) === null && st.showing === false && st.inReview === true && w.events.filter((x) => x.kind === "seller-ad-match" && x.via === "seller-ad-daily").length === 1 && w.notes.filter((x) => x.kind === "match").length === 1, `a match found while it runs hides the ad, records one sanctions event and tells us once (${JSON.stringify([st.showing, st.inReview, w.events.length, w.notes.length])})`);
+  w.names = [{ name: "SOMEONE ELSE" }]; w.t += 25 * 3_600_000; await w.ads.tick(); w.t += 2 * 3_600_000; await w.ads.tick();
+  ok(ask(w) === null && (await w.ads.status(ad.id, ad.token)).inReview === true, "an ad a list matched stays hidden after the match is gone, until a person ends it");
 }
 
 // ---- Pauses, the switch, disputes, the daily check, retention ----

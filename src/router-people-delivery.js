@@ -169,6 +169,22 @@ function keyWords(k) {
 // One lowercase word or number (most keys): looked up as it is, no split.
 const ONE_WORD_KEY_RE = /^[a-z0-9]{1,40}$/;
 const businessKey = (k) => (ONE_WORD_KEY_RE.test(k) ? BUSINESS_WORDS.has(k) : keyWords(k).some((w) => BUSINESS_WORDS.has(w)));
+// A key whose last word names a person (hiring_manager, company_contact,
+// account_owner): its value may be a person's name whatever business word
+// comes before. company, employer and company_name end in none.
+const PERSON_END_WORDS = new Set("contact manager owner head lead director officer rep representative recruiter founder cofounder ceo cto cfo coo president chair chairman executive exec principal partner person people employee member staff admin administrator supervisor buyer agent author".split(" "));
+const personEnd = (k) => { if (k == null) return false; const w = keyWords(String(k)).filter(Boolean); if (w[w.length - 1] === "name") w.pop(); return w.length > 1 && PERSON_END_WORDS.has(w[w.length - 1]); };
+// A key that names an employer (company, employer, hiring_company): a value
+// under it is a business's name, never a person's, unless the key ends in a
+// word for a person (company_contact). Any other business key (partner, host,
+// team, account) may still hold a person's name. Read once per key.
+const EMPLOYER_WORDS = new Set("company companies employer employers organization organisation org firm business brand hiring store shop agency".split(" "));
+let employerKeyOf = null, employerIs = false;
+function employerKey(k) {
+  if (k == null) return false;
+  if (k !== employerKeyOf) { employerKeyOf = k; employerIs = String(k).length <= 80 && keyWords(String(k)).some((w) => EMPLOYER_WORDS.has(w)) && !personEnd(k); }
+  return employerIs;
+}
 const LINKEDIN_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/i;
 const LINKEDIN_ALL_RE = /linkedin\.com\/in\/[A-Za-z0-9_%-]{2,100}/gi;
 
@@ -792,7 +808,7 @@ function headings(row, budget) {
   if (!Array.isArray(row) || row.length < 2 || row.length > HEADINGS_MAX) return null;
   budget.spend(row.length * ATOM_UNITS);
   const heads = row.map((x) => { const t = headText(x); return t.length <= 60 ? unquoted(t) : ""; });
-  return heads.some((h) => roleKey(ROLE_NAME_KEY_RE, h)) ? heads : null;
+  return heads.some((h) => roleKey(ROLE_NAME_KEY_RE, h) || employerKey(h)) ? heads : null;
 }
 
 /** The headings among the first rows of a table given as arrays, or null. */
@@ -933,14 +949,14 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     // A value under a key naming a business (company, employer) is never a person's name.
-    if (!businessKey && nameAtom(core, sentOf)) { check(); return strong(); }
+    if (!employerKey(colKey ?? keyOf) && nameAtom(core, sentOf)) { check(); return strong(); }
     const nameKey = colKey ?? keyOf;
     if (nameKey != null && core.length <= 80) {
       const bareName = colKey == null ? s : unquoted(s);
       if (uncasedNameValue(bareName) && roleKey(ROLE_NAME_KEY_RE, nameKey)) { setName({ at, group, src, words: normValue(bareName).split(/[ \u3000\u30fb\u00b7]/), sent: sentOf(), uncased: true }); check(); return strong(); }
     }
     if (core.length <= 80 && (JOB_VALUE_RE.test(core) || UNCASED_JOB_RE.test(core))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
-    if (!businessKey) {
+    if (!businessKey || colKey != null) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
       if (c) { contact = { at, group, src, kind: c.kind, local: c.local || null, mailbox, soft: !!c.soft, sent: c.address ? echoed(c.address) : sentOf() }; check(); }

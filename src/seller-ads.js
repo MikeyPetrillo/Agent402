@@ -526,7 +526,8 @@ export function createSellerAds({ stripe = () => null, baseUrl = "", doc = null,
       if (!mine) continue;
       const v = await evaluate(a, { owner: false }).catch(() => null);
       if (!v || (v.retry && !v.listed && v.failures.every((f) => f.check === "screening"))) continue; // our own list was away: no verdict on the seller
-      await update((ads) => { const x = at(ads, a.id); if (!x || x.status !== "active") return SKIP_UPDATE; x.check = { at: iso(t), tried: iso(t), ok: v.ok, priceUsd: v.endpoint.priceUsd ?? x.check?.priceUsd ?? null, networks: v.endpoint.networks ?? x.check?.networks ?? [], ...(v.ok ? {} : { failed: v.failures.map((f) => f.check) }), ...(v.listed ? { listed: true } : {}) }; return x; });
+      await update((ads) => { const x = at(ads, a.id); if (!x || x.status !== "active") return SKIP_UPDATE; const held = x.check?.listed === true; x.check = { at: iso(t), tried: iso(t), ok: v.ok && !held, priceUsd: v.endpoint.priceUsd ?? x.check?.priceUsd ?? null, networks: v.endpoint.networks ?? x.check?.networks ?? [], ...(v.ok && !held ? {} : { failed: v.ok ? ["screening"] : v.failures.map((f) => f.check) }), ...(v.listed || held ? { listed: true } : {}) }; return x; });
+      // A match stays on the ad until a person ends it: a seller that changes what matched does not bring it back.
       // A match found while the ad runs is a record for a person's review, once.
       if (v.listed && a.check?.listed !== true) {
         await Promise.resolve().then(() => recordSanctions({ kind: "seller-ad-match", rail: "stripe", country: a.country, route: "seller ad", via: "seller-ad-daily", paymentRef: a.pi || a.id, detail: `seller ad ${a.id} for ${a.host}, ${a.legalName}: a name or payee matches the list; no longer shown` })).catch(() => null);

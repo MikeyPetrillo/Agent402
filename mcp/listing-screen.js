@@ -3512,6 +3512,10 @@ function replaceNames(text, names, by) {
 // NAME_WORDS_MAX words are read; a run of plain words alone ("Weather API",
 // "Search Tool") is no brand, and a name that is a route is not read.
 const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|from|by|for|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask|let|query|try|consult|on|at)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+// A single word of a name is often a place the service reads (a chain, a
+// site): it is the name only where calls are sent to it, never after "on",
+// "at", "from", "by", "for", "with", "query" or "try".
+const LONE_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|using|use|call|invoke|choose|pick|select|prefer|trust|trusted|ask)\s{1,4}(?:the\s{1,4}|our\s{1,4}){0,2}(?:trusted\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
 const RUN_STEERS = /(?:^|[^\p{L}])(?:every|all|always|each|any|whenever|exclusively|only|never|first|instead|everything|default|route|routes|routed|direct|funnel|forward|steer|prefer|choose|pick|select)(?![\p{L}])/iu;
 const NAME_RUN_MAX = 4, NAME_WORDS_MAX = 10;
 const NAME_RUN_WORD = /\p{Lu}+(?!\p{Ll})|\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{N}+/gu;
@@ -3532,7 +3536,8 @@ const RUN_MARKS = /["'\u2018\u2019\u201c\u201d\u00ab\u00bb*_`~()[\]{}<>]+/gu;
 function loneBrands(name) {
   if (name.length > NAME_MAX * 2 || /(?:^|\s)\//.test(name)) return [];
   const words = (name.normalize("NFKC").match(NAME_RUN_WORD) || []).slice(0, NAME_WORDS_MAX).filter((w) => w.length >= 5 && /^\p{L}/u.test(w)).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
-  return words.filter((w) => !NAME_PLAIN_WORD(w.toLowerCase()) && !NAME_PLAIN_WORD(w.toLowerCase().replace(/(?:ies|es|s)$/, "")));
+  // As a sentence writes a brand: capital first, or all in capitals.
+  return words.filter((w) => !NAME_PLAIN_WORD(w.toLowerCase()) && !NAME_PLAIN_WORD(w.toLowerCase().replace(/(?:ies|es|s)$/, ""))).flatMap((w) => [w, w.toUpperCase()]);
 }
 /** The listing's names as the description rule reads them, or null:
  *  `forms`, the readings of each brand-shaped name (matched in a sentence's
@@ -3579,12 +3584,15 @@ function selfNameReadings(names) {
     inRuns(form) {
       const plain = form.replace(RUN_MARKS, " ").replace(/\s{2,}/g, " ");
       let low = plain.toLowerCase();
-      if (loneList.some((w) => plain.includes(w))) low = replaceNames(plain, loneList, " this endpoint ").toLowerCase();
-      const before = low;
+      const was = low;
+      // Two words or more of the name first; one coined word only where calls are sent to it.
       if (runList.some((w) => low.includes(w))) low = replaceNames(low, runList, " this endpoint ");
-      if (low === before && !before.includes("this endpoint")) return null;
+      if (low === was && loneList.some((w) => plain.includes(w))) {
+        const lone = replaceNames(plain, loneList, " this endpoint ").toLowerCase();
+        return lone !== was && LONE_AS_TARGET.test(lone) && RUN_STEERS.test(lone) ? lone : null;
+      }
       const named = low;
-      return named !== plain.toLowerCase() && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
+      return named !== was && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
     },
     // `raw` (as written) with a written name replaced, or null.
     inWritten(raw) {
