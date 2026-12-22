@@ -106,6 +106,29 @@ seed("https://rival.example", "https://rival.example", ["url-to-markdown-fast"])
   ok(perSeller["https://rival.example"] >= 1, "rival gets a slot instead of the operator's duplicate");
 }
 
+// ---- 7b. a permanent redirect folds by address, whatever the tools are called ----
+// The old host's rows came from a registry (named by path), the primary's from
+// its OpenAPI (named by operationId): one seller, listed twice (2026-12-21).
+cache.clear();
+seed("https://new.example", "https://new.example", ["a", "b", "c"]);
+seed("https://old.example", "https://old.example", ["a", "b"]);
+for (const t of cache.get("https://new.example").tools) t.slug = `op-${t.slug}`;
+{
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "control: with no redirect, a different name keeps the host listed");
+  const old = cache.get("https://old.example");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example" });
+  const aliases = computeAliasOrigins(cache);
+  ok(aliases.has("https://old.example") && !aliases.has("https://new.example"), "a redirected host whose tools sit at the primary's addresses is folded");
+  const sellers = routeQuery({ query: "url to markdown", top: 10, include: "external", ...ctx }).results.map((x) => x.seller);
+  ok(sellers.includes("https://new.example") && !sellers.includes("https://old.example"), "and only the primary produces route rows");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: [...old.tools, tool("https://old.example", "only-here")] });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "a redirected host with a tool the primary lacks stays listed");
+  cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: old.tools.map((t) => ({ ...t, method: "GET" })) });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "the same path under another verb is not the same address");
+  cache.set("https://old.example", { ...old, manifest: { name: "seller", homepage: "https://new.example" } });
+  ok(!computeAliasOrigins(cache).has("https://old.example"), "a homepage field alone still needs the names");
+}
+
 // ---- 8 and 9. generated deployment hostnames (*.up.railway.app) ----
 // A healthy, self-canonical origin whose tools are all paid on Base mainnet
 // to `wallet`; each tool is the shared `tool` fixture with a price and payee.

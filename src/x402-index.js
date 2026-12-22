@@ -10960,6 +10960,15 @@ function* computeAliasOriginsBaseSteps(entries) {
     if (!m) { m = new Set((v.tools || []).map((t) => t.slug)); slugSetMemo.set(v, m); }
     return m;
   };
+  // The addresses an entry lists ("POST /v1/x"). Built only for a primary some
+  // other host permanently redirects to, once per pass.
+  const addressSets = new Map();
+  const addressOf = (t) => (typeof t?.route === "string" && t.route ? `${String(t.method || "GET").toUpperCase()} ${t.route}` : null);
+  const addressSet = (v) => {
+    let m = addressSets.get(v);
+    if (!m) { m = new Set((v?.tools || []).map(addressOf).filter(Boolean)); addressSets.set(v, m); }
+    return m;
+  };
   const aliases = new Set();
   for (const [origin, v] of entries) {
     if (++walked % ALIAS_YIELD_ENTRIES === 0) yield;
@@ -10979,6 +10988,15 @@ function* computeAliasOriginsBaseSteps(entries) {
     const theirs = slugSet(primary.v);
     let subset = true;
     for (const s of mine) if (!theirs.has(s)) { subset = false; break; }
+    // Under a permanent redirect the old host's tools are the primary's at the
+    // same address, whatever each is called: the old host's rows may come from
+    // a registry (named by their path) and the primary's from its OpenAPI
+    // (named by operationId), and a name mismatch kept both listed. A homepage
+    // field alone is a claim, so it still needs the names.
+    if (!subset && canonicalHostOf(v?.redirectedTo) === homeHost) {
+      const at = addressSet(primary.v);
+      subset = v.tools.every((t) => theirs.has(t.slug) || at.has(addressOf(t)));
+    }
     if (subset) aliases.add(origin);
   }
   // One service on a durable domain and again on a generated deployment host
