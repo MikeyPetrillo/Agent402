@@ -118,6 +118,13 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
   await idx.registerOrigin(O).catch(() => null);
   ok(fetchedFrom(O) === n, "a second registration inside the cooldown re-reads nothing");
   ok((await turn(O)) === "unchanged", "and the back-off stands: the origin is not read on the next cycle");
+  {
+    // A re-check request promises the next cycle (POST /api/reputation/recheck),
+    // so it sets our own back-off aside (a seller's waited 21 h, 2026-12-21).
+    const before = fetchedFrom(O);
+    ok((await idx.__crawlScheduledForTest(O, { asked: true })) === null && fetchedFrom(O) > before, "a requested re-check is read on its next turn, back-off or not");
+    ok((await turn(O)) === "unchanged", "and the back-off still holds the turns nobody asked for");
+  }
   // Past the cooldown a registration re-reads and puts it back on the cycle.
   idx.__resetForcedCrawlForTest();
   await idx.registerOrigin(O).catch(() => null);

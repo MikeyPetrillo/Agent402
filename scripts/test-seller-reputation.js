@@ -321,6 +321,7 @@ const unlabeled = (t) => String(t).split(LABEL).join("");
   ok(originsDueThisCycle(many, 0, 4, { slowWaiting: (o) => o === target, prefer: (o) => o === target }).every((o) => o !== target), "a slow origin's own wait still holds for a requested read");
   const idx = indexSource();
   ok(/const rechecks = await recheckWantedFor\(\);/.test(idx) && /const ourSide = await closeOurSideVerdict\(oursShare\);\n\s+if \(ourSide\.broad\) \{ try \{ await ourSideIssueHook\(Date\.now\(\), ourSide\);/.test(idx), "runCrawl reads the requested origins and reports a broad failure on our side with its verdict");
+  ok(/crawlScheduled\(origin, outcome, \{ asked: Boolean\(prefer\?\.\(origin\)\) \}\)/.test(idx), "a requested origin's turn sets our own unchanged back-off aside");
   const srvSrc = serverSource();
   ok(/setCrawlRecheckSource\(\(\) => pendingRecheckOrigins\(\)\);/.test(srvSrc) && /setOurSideIssueHook\(\(at, evidence\) => noteOurSideIssue\(at, evidence\)\);/.test(srvSrc) && /setOurSideControl\(\(\) => readOurSideControl\(ourSideControlUrls\(\{ baseUrl: BASE_URL \}\)\)\);/.test(srvSrc), "the server wires the hooks and the control read where reputation starts");
   // The shared meta document: a broad failure is recorded once per day, a

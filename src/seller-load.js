@@ -831,8 +831,11 @@ export function createSellerLoad({
      *  "landing" when its documents are read from another operator's host
      *  (`landsOn`) whose landed allowance is spent, "unchanged" for a
      *  back-off) or null, and `intervalMs` the back-off the origin is on (0 on
-     *  the normal cycle). Never throws, and an unreadable state crawls. */
-    async crawlPlan(origin, { landsOn = null, lane = "x402" } = {}) {
+     *  the normal cycle). `asked`: a re-check request is waiting for this read
+     *  (POST /api/reputation/recheck promises the next cycle), so the back-off
+     *  is ours to set aside; a Retry-After, a spent day and a slow origin's
+     *  interval still hold it. Never throws, and an unreadable state crawls. */
+    async crawlPlan(origin, { landsOn = null, lane = "x402", asked = false } = {}) {
       try {
         if (this.slowWaiting(origin, lane)) { counts.skipped.slow++; return { skip: "slow", intervalMs: 0 }; }
         const held = await this.hold(origin);
@@ -841,7 +844,7 @@ export function createSellerLoad({
           if (await this.landingSpent(to, origin)) { counts.skipped.landing++; return { skip: "landing", intervalMs: 0 }; }
         }
         const due = await this.revisitDue(origin);
-        if (!due.due) { counts.skipped.unchanged++; return { skip: "unchanged", intervalMs: due.intervalMs }; }
+        if (!due.due && !asked) { counts.skipped.unchanged++; return { skip: "unchanged", intervalMs: due.intervalMs }; }
         return { skip: null, intervalMs: due.intervalMs };
       } catch { return { skip: null, intervalMs: 0 }; }
     },

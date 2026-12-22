@@ -9126,7 +9126,7 @@ function noteLandingHeld(origin, host) {
  *  served was not parsed). "landing": its documents are read from another
  *  operator's host whose landed allowance for the day is spent. Either way the
  *  entry stays as the last completed read left it. */
-async function crawlScheduled(origin, outcome = { ours: false }) {
+async function crawlScheduled(origin, outcome = { ours: false }, { asked = false } = {}) {
   // A document of this origin was not parsed on its last read (KeptPrevious):
   // its scheduled turns pass under the same word with no request until the
   // parser's memory of that document ends (crawlParseRecallMs), rather than
@@ -9138,7 +9138,7 @@ async function crawlScheduled(origin, outcome = { ours: false }) {
   const keptWait = keptPreviousWait(origin);
   if (keptWait) { if (keptWait !== KEEP_PREVIOUS.ended) noteTurnNotRead(origin); return keptWait; }
   const landsOn = [cache.get(origin)?.redirectedTo, landingHeldOn.get(origin)].filter(Boolean);
-  const plan = await sellerLoad.crawlPlan(origin, { landsOn });
+  const plan = await sellerLoad.crawlPlan(origin, { landsOn, asked });
   if (plan.skip) { noteTurnNotRead(origin); return plan.skip; }
   landingHeldOn.delete(origin);
   sellerLoad.noteSlowRead(origin, "x402");
@@ -9211,7 +9211,7 @@ function noteTurnNotRead(origin, at = Date.now()) {
   turnNotReadAt.set(origin, at);
   while (turnNotReadAt.size > LANDING_HELD_CAP) turnNotReadAt.delete(turnNotReadAt.keys().next().value);
 }
-export async function __crawlScheduledForTest(originUrl) { return crawlScheduled(originUrl); }
+export async function __crawlScheduledForTest(originUrl, opts) { return crawlScheduled(originUrl, undefined, opts); }
 /** Test seam: when an origin's scheduled turn last passed for a limit of ours (null when never). */
 export function __turnNotReadAtForTest(originUrl) { return turnNotReadAt.get(originUrl) ?? null; }
 /** Test seam: one whole crawl cycle (no lease), and the summary it logged. */
@@ -11474,7 +11474,7 @@ async function runCrawl() {
     const oursByOrigin = new Map();
     const takeTurn = async (origin) => {
       const outcome = { ours: false };
-      const skip = await crawlScheduled(origin, outcome);
+      const skip = await crawlScheduled(origin, outcome, { asked: Boolean(prefer?.(origin)) });
       if (skip) skipped.set(origin, skip); else oursByOrigin.set(origin, outcome.ours);
     };
     // Origins that share one landing host's allowance are read one after
