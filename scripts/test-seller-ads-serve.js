@@ -77,6 +77,7 @@ async function surfaces(srv) {
 
 // ---- Off ----
 const t = Date.now();
+const { SELLER_AD_CENTS: PRICE } = await import("../src/sponsored-switch.js");
 const running = { id: "ad_0123456789ab", token: "T".repeat(43), status: "active", createdAt: new Date(t).toISOString(), seller: "parcel-quotes.test", url: "https://api.parcel-quotes.test/v1/quote", origin: "https://api.parcel-quotes.test", host: "api.parcel-quotes.test", method: "POST", name: "Json Csv Converter", text: "Converts JSON files to CSV, nested fields flattened into columns.", legalName: "Parcel Quotes, Inc.", country: "US", email: "pay@parcel-quotes.test", sessions: {}, refunds: [], paidAt: new Date(t).toISOString(), startsAt: new Date(t).toISOString(), endsAt: new Date(t + 5 * 86_400_000).toISOString(), pi: "pi_x", paidCents: 1000, check: { at: new Date(t).toISOString(), ok: true, priceUsd: 0.01, networks: ["eip155:8453"] } };
 let plain;
 {
@@ -118,8 +119,8 @@ try {
   ok(c.status === 422 && JSON.parse(c.body).failures.map((f) => f.check).join() === "site" && stripe.created.length === 0, `without the record: not proven, and Stripe is never asked (${c.status} ${c.body.slice(0, 200)})`);
   writeFileSync(SITE, JSON.stringify({ txt: { "api.parcel-quotes.test": [o.proof.record] } }));
   c = await s.post("/api/seller-ads/checkout", { key: o.key });
-  ok(c.status === 200 && JSON.parse(c.body).url === "https://pay.test/1" && stripe.created[0]?.get("line_items[0][price_data][unit_amount]") === "1000", `with it, the card checkout opens at $10 (${c.status} ${c.body.slice(0, 200)})`);
-  Object.assign(stripe.sessions.get("cs_test_1"), { payment_status: "paid", amount_total: 1000, payment_intent: "pi_stub_1", customer_details: { address: { country: "US", postal_code: "27601" } } });
+  ok(c.status === 200 && JSON.parse(c.body).url === "https://pay.test/1" && stripe.created[0]?.get("line_items[0][price_data][unit_amount]") === String(PRICE), `with it, the card checkout opens at $10 (${c.status} ${c.body.slice(0, 200)})`);
+  Object.assign(stripe.sessions.get("cs_test_1"), { payment_status: "paid", amount_total: PRICE, payment_intent: "pi_stub_1", customer_details: { address: { country: "US", postal_code: "27601" } } });
   const hook = (id, type, object) => { const payload = JSON.stringify({ id, object: "event", type, data: { object } }); return s.post("/api/stripe/webhook", payload, { "stripe-signature": Stripe.webhooks.generateTestHeaderString({ payload, secret: WH }) }); };
   const hooks = await Promise.all([hook("evt_1", "checkout.session.completed", stripe.sessions.get("cs_test_1")), hook("evt_2", "checkout.session.completed", stripe.sessions.get("cs_test_1"))]);
   let rep = JSON.parse((await s.get("/__operator/seller-ads.json", op)).body);
@@ -151,7 +152,7 @@ try {
   ok((await s.post("/__operator/seller-ads/pause", { id: o.id, paused: false }, op)).status === 200 && "sponsored" in JSON.parse((await s.find()).body), "let run on, it shows");
   ok((await s.post("/__operator/seller-ads/end", { id: o.id }, op)).status === 400, "end with no refund asks for the breach by name");
   const r = await s.post("/__operator/seller-ads/refund", { id: o.id }, op);
-  ok(r.status === 200 && JSON.parse(r.body).refundUsd === 10 && stripe.refunds.length === 1 && stripe.refunds[0].payment_intent === "pi_stub_1" && (await s.find()).body === plain.find, "refund: the ad ends, its unused days go back to the card");
+  ok(r.status === 200 && JSON.parse(r.body).refundUsd === PRICE / 100 && stripe.refunds.length === 1 && stripe.refunds[0].payment_intent === "pi_stub_1" && (await s.find()).body === plain.find, "refund: the ad ends, its unused days go back to the card");
   ok((await hook("evt_3", "checkout.session.completed", stripe.sessions.get("cs_test_1"))).status === 200 && stripe.refunds.length === 1, "the payment delivered again after the end changes nothing");
 } finally { await srv.stop(); stub.close(); rmSync(TMP, { recursive: true, force: true }); }
 

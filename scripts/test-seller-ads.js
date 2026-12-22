@@ -23,6 +23,8 @@ const DAY = 86_400_000, MIN = 60_000;
 const PAYTO = "0x1111111111111111111111111111111111111111", LISTED = "0x2222222222222222222222222222222222222222";
 const accepts = (over = {}) => [{ scheme: "exact", network: "eip155:8453", amount: "10000", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: PAYTO, maxTimeoutSeconds: 60, extra: { name: "USD Coin", version: "2" }, ...over }];
 const answer402 = (a = accepts(), description = "Shipping quote") => new Response(JSON.stringify({ x402Version: 2, resource: { url: "https://x.test", description }, accepts: a }), { status: 402, headers: { "content-type": "application/json" } });
+const { SELLER_AD_CENTS: PRICE } = await import("../src/sponsored-switch.js");
+const FIVE_SEVENTHS = Math.ceil(PRICE * 5 / 7);
 const order = (n = 1, over = {}) => ({ url: `https://api.seller${n}.test/v1/quote`, method: "POST", name: "Parcel Quotes", text: "Shipping quotes for a parcel from several carriers, by size, weight and postal code.", legalName: `Seller ${n}, Inc.`, country: "US", email: `pay@seller${n}.test`, agree: true, ...over });
 
 function rig(over = {}) {
@@ -59,7 +61,7 @@ function rig(over = {}) {
   });
   w.ads = w.make();
   w.prove = (ad) => w.dns.add(`${new URL(ad.origin).hostname} ${ad.record}`);
-  w.pay = (id, { country = "US", cents = 1000, pi = `pi_${id}` } = {}) => Object.assign(w.sessions.get(id), { payment_status: "paid", amount_total: cents, payment_intent: pi, customer_details: { address: { country, postal_code: "27601" } } });
+  w.pay = (id, { country = "US", cents = PRICE, pi = `pi_${id}` } = {}) => Object.assign(w.sessions.get(id), { payment_status: "paid", amount_total: cents, payment_intent: pi, customer_details: { address: { country, postal_code: "27601" } } });
   w.get = async (id) => (await w.ads.report()).ads.find((a) => a.id === id);
   /** Order, prove, check out and pay: the running ad. */
   w.run = async (n, o = {}) => { const ad = await w.ads.create(order(n, o)); w.prove(ad); const c = await w.ads.checkout(ad.id, ad.token); if (!c.url) throw new Error(JSON.stringify(c)); const sid = [...w.sessions.keys()].at(-1); w.pay(sid); await w.ads.claim(sid); return { ...ad, sid }; };
@@ -81,7 +83,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   r = await w.ads.checkout(ad.id, ad.token);
   const p = w.calls[0][1];
   ok(r.url === "https://pay.test/1" && w.calls.length === 1, "the owner document proves the site, and the checkout opens once every check passes");
-  ok(p.mode === "payment" && p.line_items[0].price_data.unit_amount === 1000 && p.line_items[0].quantity === 1 && p.line_items[0].price_data.tax_behavior === "inclusive" && p.allowed_payment_method_types.join() === "card" && p.metadata.seller_ad === ad.id && p.consent_collection.terms_of_service === "required", "the checkout: $10 once, tax included, by card only, with the terms to accept");
+  ok(p.mode === "payment" && p.line_items[0].price_data.unit_amount === PRICE && p.line_items[0].quantity === 1 && p.line_items[0].price_data.tax_behavior === "inclusive" && p.allowed_payment_method_types.join() === "card" && p.metadata.seller_ad === ad.id && p.consent_collection.terms_of_service === "required", "the checkout: $10 once, tax included, by card only, with the terms to accept");
   ok(p.expires_at * 1000 - w.t >= 30 * MIN && p.expires_at * 1000 - w.t < HOLD_MS && !JSON.stringify(p).includes(ad.token), "it expires before the place's hold does, and carries no private token");
   ok((await w.ads.checkout(ad.id, ad.token)).url === r.url && w.calls.length === 1, "asking again answers the same open checkout, never a second one");
   ok((await w.ads.claim("cs_test_1")).status === "unpaid" && ask(w) === null, "an unpaid session starts nothing");
@@ -90,8 +92,8 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   await w.ads.claim("cs_test_1");
   ok(twice.every((x) => x.status === "active") && w.sales.length === 1 && w.mails.length === 1 && w.refunds.length === 0, "a payment delivered four times starts one ad: one sale booked, one receipt, no refund");
   const got = await w.get(ad.id);
-  ok(Date.parse(got.endsAt) - Date.parse(got.startsAt) === 7 * DAY && got.paidCents === 1000 && !("token" in got) && !JSON.stringify(await w.ads.report()).includes(ad.token), "it runs 7 days from payment, and the operator's list never holds the private token");
-  ok(/\$10\.00/.test(w.mails[0].text) && w.mails[0].text.includes(`/sell/manage#${ad.id}.${ad.token}`) && /Nothing renews/.test(w.mails[0].text) && w.mails[0].to === "pay@seller1.test", "the receipt names the price, the dates and the private page");
+  ok(Date.parse(got.endsAt) - Date.parse(got.startsAt) === 7 * DAY && got.paidCents === PRICE && !("token" in got) && !JSON.stringify(await w.ads.report()).includes(ad.token), "it runs 7 days from payment, and the operator's list never holds the private token");
+  ok(w.mails[0].text.includes(`$${(PRICE / 100).toFixed(2)}`) && w.mails[0].text.includes(`/sell/manage#${ad.id}.${ad.token}`) && /Nothing renews/.test(w.mails[0].text) && w.mails[0].to === "pay@seller1.test", "the receipt names the price, the dates and the private page");
 
   const env = ask(w), row = env.sponsored[0];
   ok(env.sponsored.length === 1 && row.sponsored === true && row.label === "Ad" && row.sponsor.domain === "api.seller1.test" && /^Ad: the business behind api\.seller1\.test paid Agent402/.test(row.disclosure), "the ad: one row, labeled, naming who paid by its verified host");
@@ -220,7 +222,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   const c = await w.ads.checkout(late.id, late.token); w.pay([...w.sessions.keys()].at(-1)); await w.ads.claim([...w.sessions.keys()].at(-1));
   w.pay(sid); await w.ads.claim(sid); await w.ads.claim(sid);
   const lost = await w.get(ad.id);
-  ok(Boolean(c.url) && lost.status === "refused" && lost.reason === "no_place" && w.refunds.length === 1 && w.refunds[0].amount === 1000 && w.refunds[0].payment_intent === `pi_${sid}`, "a payment after its place was released and taken is refunded in full, once");
+  ok(Boolean(c.url) && lost.status === "refused" && lost.reason === "no_place" && w.refunds.length === 1 && w.refunds[0].amount === PRICE && w.refunds[0].payment_intent === `pi_${sid}`, "a payment after its place was released and taken is refunded in full, once");
   ok(/whole payment is being refunded/.test(w.mails.at(-1).text) && w.sales.length === 6, "its seller is told, and no sale is booked for it");
   ok(boardOf({}, w.t, 5).full === false, "control: an empty board is not full");
 }
@@ -255,12 +257,12 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
 {
   for (const [label, pay, reason, events] of [["a card billed in another country", { country: "CA" }, "country", 0], ["a card billed in a country under sanctions", { country: "IR" }, "region", 1], ["another amount", { cents: 500 }, "amount", 0]]) {
     const w = rig(), ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1", pay); await w.ads.claim("cs_test_1");
-    ok((await w.get(ad.id)).reason === reason && w.refunds.length === 1 && w.refunds[0].amount === (pay.cents || 1000) && ask(w) === null && w.events.length === events, `${label}: no ad, refunded in full`);
+    ok((await w.get(ad.id)).reason === reason && w.refunds.length === 1 && w.refunds[0].amount === (pay.cents || PRICE) && ask(w) === null && w.events.length === events, `${label}: no ad, refunded in full`);
   }
   const w = rig(), ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1", { country: "CU" }); await w.ads.claim("cs_test_1"); await w.ads.tick();
   ok((await w.get(ad.id)).reason === "blocked" && w.refunds.length === 0 && w.events[0].kind === "blocked-payment", "a card billed in a country under a blocking program: held and recorded, not refunded");
   const x = rig(); x.sessions.set("cs_test_9", { id: "cs_test_9", mode: "payment", metadata: { seller_ad: "ad_aaaaaaaaaaaa" }, currency: "usd" }); x.pay("cs_test_9"); await x.ads.claim("cs_test_9"); await x.ads.claim("cs_test_9");
-  ok(x.refunds.length === 1 && x.refunds[0].amount === 1000, "a payment for an order already deleted is refunded in full, once");
+  ok(x.refunds.length === 1 && x.refunds[0].amount === PRICE, "a payment for an order already deleted is refunded in full, once");
   const down = rig(); ok((await thrown(() => down.ads.claim("cs_test_404")))?.retryEvent === true, "a session Stripe cannot answer for asks for the event again");
 }
 
@@ -270,15 +272,15 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   w.t += 2 * DAY + 60 * MIN;
   ok(unusedRefund(await w.get(a.id), w.t).days === 5, "2 days and an hour in, 5 days are unused (the day in progress counts)");
   const r = await w.ads.end(a.id);
-  ok(r.refund.cents === 715 && w.refunds.length === 1 && w.refunds[0].amount === 715 && w.refunds[0].payment_intent === "pi_cs_test_1" && ask(w) === null, "ended for no breach: 5/7 of $10, rounded up, goes back to the card and the ad stops");
-  ok(/\$7\.15 to your card for 5 unused days of 7/.test(w.mails.at(-1).text), "the seller is told the amount and the days");
+  ok(r.refund.cents === FIVE_SEVENTHS && w.refunds.length === 1 && w.refunds[0].amount === FIVE_SEVENTHS && w.refunds[0].payment_intent === "pi_cs_test_1" && ask(w) === null, "ended for no breach: 5/7 of the price, rounded up, goes back to the card and the ad stops");
+  ok(w.mails.at(-1).text.includes(`$${(FIVE_SEVENTHS / 100).toFixed(2)} to your card for 5 unused days of 7`), "the seller is told the amount and the days");
   await w.ads.tick(); await w.ads.tick();
   ok((await thrown(() => w.ads.end(a.id)))?.statusCode === 409 && w.refunds.length === 1, "ending it again refunds nothing more");
-  ok((await w.ads.status(a.id, a.token)).refunds[0].usd === 7.15, "the private page shows the refund");
+  ok((await w.ads.status(a.id, a.token)).refunds[0].usd === FIVE_SEVENTHS / 100, "the private page shows the refund");
   const b = await w.run(2); w.t += DAY; await w.ads.end(b.id, { breach: true });
   ok(w.refunds.length === 1 && /not refunded/.test(w.mails.at(-1).text), "ended for a breach: nothing is refunded, and the seller is told why");
   const c = await w.run(3); await w.ads.end(c.id, { full: true });
-  ok(w.refunds.at(-1).amount === 1000, "the operator can return the whole price");
+  ok(w.refunds.at(-1).amount === PRICE, "the operator can return the whole price");
 }
 {
   const w = rig(), a = await w.run(1); w.refundFails = 1; w.t += DAY;
@@ -289,7 +291,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   ok(w.refunds.length === 1 && (await w.get(a.id)).refunds[0].state === "done" && w.owed.length === 0, "then it is sent");
   const b = await w.run(2); w.refundFails = 99; await w.ads.end(b.id);
   for (let i = 0; i < 200 && !w.owed.length; i++) { w.t += MIN; await w.ads.tick(); }
-  ok(w.owed.length === 1 && w.owed[0].network === "card" && w.owed[0].priceUsd === 10 && (await w.get(b.id)).refunds[0].attempts === REFUND_ATTEMPTS, "one that never goes through is booked owed in the refund ledger, once, for a person");
+  ok(w.owed.length === 1 && w.owed[0].network === "card" && w.owed[0].priceUsd === PRICE / 100 && (await w.get(b.id)).refunds[0].attempts === REFUND_ATTEMPTS, "one that never goes through is booked owed in the refund ledger, once, for a person");
   // Sent, and the reply was lost: the next pass takes Stripe's own record of it.
   const c = rig(), d = await c.run(1); c.refundStatus = "pending"; await c.ads.end(d.id);
   ok((await c.get(d.id)).refunds[0].state === "pending", "a refund Stripe has not finished is pending");
@@ -335,7 +337,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   await w.ads.tick(); ok((await w.get(b.id)).pausedBy === "switch", "and the running ad's time stops");
   process.env.SELLER_ADS = "on"; await w.ads.tick(); ok(ask(w) !== null, "switched on again, it runs on");
   process.env.SELLER_ADS = "off"; await w.ads.tick(); w.t += 7 * DAY; await w.ads.tick();
-  ok(w.refunds.at(-1).amount === 1000 && (await w.get(b.id)).status === "ended", "left off for 7 days, its unused days are refunded");
+  ok(w.refunds.at(-1).amount === PRICE && (await w.get(b.id)).status === "ended", "left off for 7 days, its unused days are refunded");
   process.env.SELLER_ADS = "closing";
   const closing = await thrown(() => w.ads.create(order(3)));
   ok(closing?.statusCode === 404 && sellerAdsForSale() === false, "closing: no ad is sold");
@@ -350,7 +352,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   await w.ads.disputeClosed(pi, { won: false });
   ok((await w.get(c.id)).reason === "dispute_lost" && w.refunds.length === refunds, "a lost dispute ends it with nothing more sent");
   const d = await w.run(4); await w.ads.fraudWarning((await w.get(d.id)).pi);
-  ok(w.refunds.at(-1).amount === 1000 && (await w.ads.paymentReversed("pi_other", "charge.dispute.created", {})) === false, "a fraud warning returns the whole price; another payment is not this store's");
+  ok(w.refunds.at(-1).amount === PRICE && (await w.ads.paymentReversed("pi_other", "charge.dispute.created", {})) === false, "a fraud warning returns the whole price; another payment is not this store's");
 }
 {
   const w = rig(), a = await w.run(1); w.answer = () => new Response("{}", { status: 500 }); const before = w.probes;
@@ -437,7 +439,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   w.t += DAY; const mails = w.mails.length; await w.ads.end(a.id);
   ok((await w.get(a.id)).status === "ended" && w.refunds.length === 0 && w.mails.length === mails, "the operator can end it, and nothing is sent beside the dispute");
   await w.ads.disputeClosed(pi, { won: true }); await w.ads.disputeClosed(pi, { won: true });
-  ok(w.refunds.length === 1 && w.refunds[0].amount === 1000 && /refunding/.test(w.mails.at(-1).text), "the dispute won, the unused days are refunded once");
+  ok(w.refunds.length === 1 && w.refunds[0].amount === PRICE && /refunding/.test(w.mails.at(-1).text), "the dispute won, the unused days are refunded once");
   const b = await w.run(3), pb = (await w.get(b.id)).pi; await w.ads.paymentReversed(pb, "charge.dispute.created", {}); await w.ads.end(b.id); await w.ads.disputeClosed(pb, { won: false });
   ok(w.refunds.length === 1, "lost, nothing more is sent");
   const c = await w.run(4), pc = (await w.get(c.id)).pi; await w.ads.setPaused(c.id, true);
