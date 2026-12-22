@@ -143,6 +143,13 @@ writeFileSync(TXT, "{}");
     // The /search page.
     const page = (await s.page()).body;
     ok(/class="sp-group sp-ad" aria-label="Ad"/.test(page) && page.indexOf("sp-ad\"") > page.indexOf("aria-label=\"Tools\"") && /paid for by Example Data Co/.test(page), "/search: a separate card labeled Ad after the results");
+    {
+      const at = page.indexOf('<section class="sp-group sp-ad"'), card = at < 0 ? "" : page.slice(at, page.indexOf("</section>", at) + 10);
+      const text = card.replace(/<[^>]+>/g, "\n").split("\n").map((x) => x.trim()).filter(Boolean);
+      ok(card.startsWith('<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">Ad: paid for by Example Data Co</h2>') && text[0] === "Ad: paid for by Example Data Co" && (card.match(/<h2[\s>]/g) || []).length === 1, "/search: the card's first text is the label Ad: paid for by, as its one heading (" + String(text[0]).slice(0, 60) + ")");
+      ok(/^Ad: Example Data Co paid Agent402 to show this tool here/.test(text[text.length - 2] || "") && /ranked only by how well each tool matches your search\.$/.test(text[text.length - 2] || "") && text[text.length - 1] === "About ads" && /<a href="[^"]*\/sponsored">About ads<\/a><\/p><\/section>$/.test(card) && /a call, first call free for a new wallet/.test(card), "/search: the price words, the whole disclosure sentence and the About ads link are shown");
+      ok(new RegExp('<h3><a href="/tools/' + made.slug + '">[^<]+</a></h3>').test(card) && !/sp-ad-says|The seller says|\sstyle=|<img|<script|ml-sr|aria-hidden/.test(card), "/search: the tool's link is its own page, and our catalog words are not set as a seller's");
+    }
     ok(!/sp-ad/.test((await s.page(Q, "&sponsored=off")).body), "/search: sponsored=off leaves the card out");
     // The connector.
     const mf = await s.mcp("catalog.find", { task: Q });

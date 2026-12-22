@@ -103,27 +103,44 @@ export function searchTools(q, { catalog, powSlugs, weakScore = 3, max = SEARCH_
 // The sponsored card (src/sponsored-listing.js): its own labeled section after
 // the results, written only when the server hands the page an ad. Its CSS is
 // added with it, so a page without an ad is the same bytes as before.
+// Three bands on one bordered, raised surface: the label, which is the card's
+// heading and its first text ("Ad: paid for by ..."), so a reader by eye or by
+// screen reader meets "Ad" before anything the payer wrote; the name, price and
+// words; the disclosure. The name is the size of a result's title, never larger.
+// A seller's words sit behind a rule, as a quotation; our own catalog words do not.
 const AD_CSS = `
-.sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);padding:var(--sp-1) var(--sp-4h) var(--sp-2);background:var(--card);}
-.sp-ad h2{border-bottom:0;}
-.sp-ad-label{font-family:var(--font-mono);font-size:var(--fs-sm);font-weight:600;color:var(--ink);margin:0 0 var(--sp-1);}
-.sp-ad .sp-list li{border-bottom:0;}
-.sp-ad .sp-price{white-space:normal;font-family:var(--font-body);font-size:var(--fs-base);}
-.sp-ad .sp-ad-note{font-size:var(--fs-sm);margin:var(--sp-2) 0 0;}
+.sp-ad{border:1px solid var(--hairline);border-radius:var(--radius);background:var(--card);}
+.sp-ad h2.sp-ad-label{font-family:var(--font-body);font-size:var(--fs-sm);font-weight:700;line-height:1.4;color:var(--ink);margin:0;padding:var(--sp-3) var(--sp-5);border-bottom:1px solid var(--hairline);overflow-wrap:break-word;}
+.sp-ad-body{padding:var(--sp-4h) var(--sp-5) var(--sp-5);}
+.sp-ad-body h3{font-size:var(--fs-lg);font-weight:600;line-height:1.25;margin:0 0 var(--sp-1);overflow-wrap:break-word;}
+.sp-ad-body h3 a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:3px;}
+.sp-ad-body h3 a:hover{text-decoration-color:var(--accent);}
+.sp-ad .sp-price{white-space:normal;font-family:var(--font-body);font-size:var(--fs-base);line-height:1.4;margin:0;overflow-wrap:break-word;}
+.sp-ad .sp-ad-ours{color:var(--muted);}
+.sp-ad-fig{font-family:var(--font-mono);font-weight:500;color:var(--accent);}
+.sp-ad-words{font-size:var(--fs-base);line-height:1.55;color:var(--muted);margin:var(--sp-3) 0 0;overflow-wrap:break-word;}
+.sp-ad-says{border-left:2px solid var(--control);padding-left:var(--sp-3);}
+.sp-ad-who{font-weight:600;color:var(--ink);}
+.sp-ad-note{font-size:var(--fs-sm);line-height:1.55;color:var(--muted);margin:0;padding:var(--sp-3) var(--sp-5) var(--sp-3h);border-top:1px solid var(--hairline);overflow-wrap:break-word;}
+.sp-ad-note a{white-space:nowrap;}
+@media (max-width:640px){.sp-ad h2.sp-ad-label{padding:var(--sp-3) var(--sp-4);}.sp-ad-body{padding:var(--sp-4) var(--sp-4) var(--sp-4h);}.sp-ad-note{padding:var(--sp-3) var(--sp-4) var(--sp-3h);}}
+@media (pointer:coarse){.sp-ad-body h3 a,.sp-ad-note a{display:inline-block;padding:var(--sp-3) 0;margin:calc(-1 * var(--sp-3)) 0;}}
 `;
 function adCard(ad) {
   if (!ad || !Array.isArray(ad.sponsored) || !ad.sponsored[0]) return "";
   const r = ad.sponsored[0];
-  // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own.
-  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</p><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><span class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</span><p>The seller says: ${esc(r.sellerProvided.description)}</p><p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
-  return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</p><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call, first call free for a new wallet</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
+  const note = `<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p>`;
+  // A seller ad (src/seller-ads.js): the seller's own service, its words named as its own, its price in one voice with the words that say whose it is.
+  if (r.outsideService === true) return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sellerProvided.sellerName)} (${esc(r.sponsor.domain)})</h2><div class="sp-ad-body"><h3><a href="${esc(r.link)}" rel="sponsored nofollow noopener">${esc(r.sellerProvided.name)}</a></h3><p class="sp-price">${esc(r.endpoint.price)} a call when we read it, paid to that seller</p><p class="sp-ad-words sp-ad-says"><span class="sp-ad-who">The seller says:</span> ${esc(r.sellerProvided.description)}</p></div>${note}</section>`;
+  // A sponsored tool of our own catalog: our price figure as a catalog row sets it, our description with no quote rule.
+  return `<section class="sp-group sp-ad" aria-label="Ad"><h2 class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</h2><div class="sp-ad-body"><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<p class="sp-price sp-ad-ours"><span class="sp-ad-fig">${esc(r.price)}</span> a call, first call free for a new wallet</p>` : ""}${r.description ? `<p class="sp-ad-words">${esc(r.description)}</p>` : ""}</div>${note}</section>`;
 }
 
 // The place left empty: our own notice that it is for sale, never labeled as a
 // seller's ad, on this page only (an API or MCP answer carries none). It is a
 // dashed outline on the page ground (the rule of an empty place), with no fill
-// and no accent, so the paid card's solid raised surface outranks it; nothing
-// in it is larger than that card's heading. Its CSS is added with it.
+// and no accent, so the paid card's solid raised surface outranks it. Its CSS
+// is added with it.
 const HOUSE_CSS = `
 .sp-house{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sp-6);row-gap:var(--sp-4);border:1px dashed var(--dash);border-radius:var(--radius);padding:var(--sp-4h) var(--sp-5);}
 .sp-house h2{font-size:var(--fs-lg);font-weight:700;margin:0 0 var(--sp-2);padding-bottom:0;border-bottom:0;}
