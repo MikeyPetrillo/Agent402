@@ -119,8 +119,8 @@ for (const t of cache.get("https://new.example").tools) t.slug = `op-${t.slug}`;
   cache.set("https://old.example", { ...old, redirectedTo: "https://new.example" });
   const aliases = computeAliasOrigins(cache);
   ok(aliases.has("https://old.example") && !aliases.has("https://new.example"), "a redirected host whose tools sit at the primary's addresses is folded");
-  const sellers = routeQuery({ query: "url to markdown", top: 10, include: "external", ...ctx }).results.map((x) => x.seller);
-  ok(sellers.includes("https://new.example") && !sellers.includes("https://old.example"), "and only the primary produces route rows");
+  const sellers = new Set(routeQuery({ query: "url to markdown", top: 10, include: "external", ...ctx }).results.map((x) => x.seller));
+  ok(sellers.has("https://new.example") && !sellers.has("https://old.example"), "and only the primary produces route rows");
   // The tool directory lists each origin's rows on its own: the same proofs
   // take the old host's rows off it, and nothing weaker does.
   const listed = () => { _resetFlatCacheForTest(); _resetIndexRowsForTest(); return new Set(allIndexedTools({ ourTools: [], excludeOrigin: "http://127.0.0.1:1", limit: 50 }).results.map((x) => x.seller)); };
