@@ -119,6 +119,10 @@ function adCard(ad) {
   return `<section class="sp-group sp-ad" aria-label="Ad"><h2>Ad</h2><ul class="sp-list"><li><p class="sp-ad-label">${esc(r.label)}: paid for by ${esc(r.sponsor?.name)}</p><h3><a href="${esc(`/tools/${r.slug}`)}">${esc(r.name || r.slug)}</a></h3>${r.price ? `<span class="sp-price">${esc(r.price)} a call, first call free for a new wallet</span>` : ""}${r.description ? `<p>${esc(r.description)}</p>` : ""}<p class="sp-ad-note">${esc(r.disclosure)} <a href="${esc(ad.sponsoredPolicy)}">About ads</a></p></li></ul></section>`;
 }
 
+// The place left empty: our own line that it is for sale, never labeled as a
+// seller's ad, on this page only (an API or MCP answer carries none).
+const houseCard = (o) => `<section class="sp-group sp-ad" aria-label="Advertise here"><h2>Advertise here</h2><p class="sp-ad-note">Run a paid service for agents? One labeled ad can appear after the results of a matching tool search: ${esc(o.price)} for ${esc(o.days)} days, by card. <a href="${esc(o.href)}">See how it works</a></p></section>`;
+
 const SEARCH_CSS = `
 .sp-wrap{max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) var(--sp-8);}
 .sp-h1{font-family:var(--font-body);font-weight:800;letter-spacing:-.02em;font-size:var(--fs-3xl);line-height:1.02;margin:0 0 var(--sp-5);color:var(--ink);text-wrap:balance;overflow-wrap:break-word;}
@@ -159,7 +163,7 @@ const exampleLinks = () => `<div class="sp-try"><h2>Try a search</h2><ul>${SEARC
  * @param {number} [o.weakScore]  the find score under which a tool answer is a miss
  * @param {string} [o.notice]     shown in place of results (a search refused for load)
  */
-export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null } = {}) {
+export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScore, notice = "", sponsoredFor = null, adSpace = null } = {}) {
   const query = searchQueryOf(q);
   const canonical = `${baseUrl}${SEARCH_PATH}`;
   const title = query ? `Search: ${query}` : "Search Agent402";
@@ -180,6 +184,7 @@ export function searchPage(baseUrl, { q = "", catalog = null, powSlugs, weakScor
       const card = adCard(ad);
       if (card) { results += card; adCss = AD_CSS; }
     }
+    if (groups && !adCss && adSpace) { results += houseCard(adSpace); adCss = AD_CSS; }
   } else {
     results = exampleLinks();
   }

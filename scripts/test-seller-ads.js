@@ -26,7 +26,7 @@ const answer402 = (a = accepts(), description = "Shipping quote") => new Respons
 const order = (n = 1, over = {}) => ({ url: `https://api.seller${n}.test/v1/quote`, method: "POST", name: "Parcel Quotes", text: "Shipping quotes for a parcel from several carriers, by size, weight and postal code.", legalName: `Seller ${n}, Inc.`, country: "US", email: `pay@seller${n}.test`, agree: true, ...over });
 
 function rig(over = {}) {
-  const w = { t: Date.parse("2027-01-04T12:00:00Z"), dns: new Set(), marker: {}, answer: () => answer402(), names: [{ id: "1", name: "BLOCKED TRADING COMPANY LTD" }], sessions: new Map(), refunds: [], mails: [], sales: [], owed: [], events: [], calls: [], refundStatus: "succeeded", refundFails: 0, keys: new Map(), probes: 0 };
+  const w = { t: Date.parse("2027-01-04T12:00:00Z"), dns: new Set(), marker: {}, answer: () => answer402(), names: [{ id: "1", name: "BLOCKED TRADING COMPANY LTD" }], sessions: new Map(), refunds: [], notes: [], mails: [], sales: [], owed: [], events: [], calls: [], refundStatus: "succeeded", refundFails: 0, keys: new Map(), probes: 0 };
   const stripe = {
     checkout: { sessions: {
       create: async (p) => { w.calls.push(["create", p]); if ("payment_method_types" in p) throw new Error("payment_method_types is no longer supported (Stripe API 2026-09-30)"); if (w.createFails) throw new Error("stripe is down"); const s = { id: `cs_test_${w.sessions.size + 1}`, url: `https://pay.test/${w.sessions.size + 1}`, mode: "payment", metadata: p.metadata, payment_status: "unpaid", amount_total: null, currency: "usd", payment_intent: null, customer_details: null }; w.sessions.set(s.id, s); return s; },
@@ -45,6 +45,7 @@ function rig(over = {}) {
     probe: async (url, o) => { w.probes++; return w.answer(url, o); },
     readMarker: async (origin, path) => (path === "/.well-known/agent402-owner" ? w.marker[origin] ?? null : null),
     dnsPublishes: async (host, record) => w.dns.has(`${host} ${record}`),
+    countries: ["US", "GB", "DE"], // the EU and UK paths are kept and proven; the sold default is SELLER_AD_COUNTRIES
     sanctionNames: () => { if (!w.names) throw new Error("not loaded"); return w.names; },
     addressListed: (a) => (a.toLowerCase() === LISTED ? { ok: false, reason: "listed" } : { ok: true }),
     selfCheck: (o) => (o === "https://agent402.test" ? "this host is already the local catalog" : null),
@@ -53,7 +54,7 @@ function rig(over = {}) {
     recordSale: (s) => { w.sales.push(s); },
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
     termsDate: () => "2027-01-02",
-    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (m) w.mails.push({ kind, ...m }); return true; },
+    mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: "https://agent402.test", ...extra }); if (m) (kind === "started" || kind === "match" ? w.notes : w.mails).push({ kind, ...m }); return true; },
     ...over,
   });
   w.ads = w.make();
@@ -295,6 +296,24 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
   c.refunds[0].status = "failed"; c.refundStatus = "succeeded"; await c.ads.refundUpdated(c.refunds[0]);
   ok(c.refunds.length === 2 && (await c.get(d.id)).refunds[0].state === "done", "one that failed later is sent anew, under a key of its own");
   ok((await c.ads.refundUpdated({ metadata: { credits_refund_request: "x" } })) === false, "another product's refund is left alone");
+}
+
+// ---- Sold in the United States for now; what we are told ----
+{
+  const { SELLER_AD_COUNTRIES } = await import("../src/sponsored-switch.js");
+  ok(SELLER_AD_COUNTRIES.join() === "US", "ads are sold to businesses in the United States only");
+  const w = rig({ countries: undefined });
+  for (const over of [{ country: "DE", vatId: "DE123456789" }, { country: "GB", vatId: "GB123456789" }, { country: "FR" }]) {
+    let e = null; try { await w.ads.create(order(1, over)); } catch (x) { e = x; }
+    ok(e?.statusCode === 400 && /based in the United States for now/.test(e.message), `an order from ${over.country} is refused at the form, not left to wait`);
+  }
+  const ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1"); await w.ads.claim("cs_test_1"); await w.ads.claim("cs_test_1");
+  const n = w.notes[0];
+  ok(w.notes.length === 1 && n.kind === "started" && n.to !== ad.email && n.text.includes(ad.id) && n.text.includes(order(1).text) && !n.text.includes(ad.token), "an ad that starts tells us once, with what to look at and never its private link");
+  w.names = [{ name: order(1).legalName.toUpperCase() }]; w.t += 25 * 3_600_000;
+  await w.ads.tick(); w.t += 25 * 3_600_000; await w.ads.tick();
+  const st = await w.ads.status(ad.id, ad.token);
+  ok(ask(w) === null && st.showing === false && st.inReview === true && w.events.filter((x) => x.kind === "seller-ad-match" && x.via === "seller-ad-daily").length === 1 && w.notes.filter((x) => x.kind === "match").length === 1, `a match found while it runs hides the ad, records one sanctions event and tells us once (${JSON.stringify([st.showing, st.inReview, w.events.length, w.notes.length])})`);
 }
 
 // ---- Pauses, the switch, disputes, the daily check, retention ----

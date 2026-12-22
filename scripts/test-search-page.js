@@ -40,6 +40,13 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
   const none = searchPages(searchTerms("zzzqqqxxy"));
   ok(none.guides.length === 0 && none.docs.length === 0, "a word on no page matches nothing");
   const html = searchPage(BASE, { q: "zzzqqqxxy", catalog: {} });
+  {
+    // The ad place left empty: our own line, only under results, never labeled as an ad.
+    const adSpace = { price: "$10", days: 7, href: "/sell/ads" };
+    const own = searchPage(BASE, { q: "x402", catalog: {}, adSpace }), plain = searchPage(BASE, { q: "x402", catalog: {} });
+    ok(/aria-label="Advertise here"/.test(own) && /\$10 for 7 days, by card/.test(own) && /href="\/sell\/ads"/.test(own) && !/aria-label="Ad"/.test(own), "an empty ad place says it is for sale, in our own name");
+    ok(!/Advertise here/.test(plain) && !/Advertise here/.test(searchPage(BASE, { q: "zzzqqqxxy", catalog: {}, adSpace })) && !/Advertise here/.test(searchPage(BASE, { adSpace })), "control: nothing while none is sold, on a search that matched nothing, or before one");
+  }
   ok(/Nothing matched zzzqqqxxy\./.test(html) && !/class="sp-group"/.test(html), "a query with no match says so and lists nothing");
 }
 

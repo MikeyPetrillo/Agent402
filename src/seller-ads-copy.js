@@ -9,7 +9,7 @@ import { escapeHtml } from "./email-text.js";
 import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale } from "./sponsored-switch.js";
 
 /** The day the seller ad texts were written. The pages print the later of it and the day SELLER_ADS was turned on (src/legal-switch-days.js). */
-export const SELLER_ADS_TERMS_DATE = "2026-12-17";
+export const SELLER_ADS_TERMS_DATE = "2026-12-22";
 // src/sanctions-events.js keeps its rows at least this long (SANCTIONS_RETENTION_MIN_YEARS there; held equal by scripts/test-seller-ads.js).
 export const SANCTIONS_RETENTION_MIN_YEARS = 10;
 const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_RECORD_KEEP_YEARS);
@@ -17,7 +17,7 @@ const HELP = COMPANY_MAILBOXES.operator;
 
 /** The line a successful registration carries (/api/index/register and the form), or null. */
 export const sellerAdRegisteredLine = (baseUrl, env = process.env) => (sellerAdsForSale(env)
-  ? `Optional: one labeled ad for this service in tool search is ${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days. Your free listing and its ranking are the same without it: ${baseUrl}${SELLER_ADS_PATH}`
+  ? `Optional: one labeled ad for this service in tool search is ${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days, for businesses based in the United States for now. Your free listing and its ranking are the same without it: ${baseUrl}${SELLER_ADS_PATH}`
   : null);
 
 /** The /sell section, or "" while none is sold. `h2` is the page's heading builder. */
@@ -26,7 +26,7 @@ export function sellerAdsSellSection(h2, env = process.env) {
   return `
 <section id="advertise" style="max-width:1180px;margin:0 auto;padding:var(--sp-8) var(--sp-6) 0;">
   ${h2("Advertise your service", 0)}
-  <p data-seller-ads class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:var(--sp-2) 0 var(--sp-4h);">Place one labeled ad for your own paid service after the results of tool searches that match it: ${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days, by card. An ad never changes results, their order or what our router buys, and we promise no number of showings, clicks or sales.</p>
+  <p data-seller-ads class="ml-measure" style="font-size:var(--fs-lg);line-height:1.6;color:var(--muted);margin:var(--sp-2) 0 var(--sp-4h);">Place one labeled ad for your own paid service after the results of tool searches that match it: ${SELLER_AD_PRICE} for ${SELLER_AD_DAYS} days, by card, for businesses based in the United States for now. An ad never changes results, their order or what our router buys, and we promise no number of showings, clicks or sales.</p>
   <div style="display:flex;flex-wrap:wrap;gap:var(--sp-3);"><a class="btn btn-secondary" href="${SELLER_ADS_PATH}">Place an ad →</a><a class="btn btn-secondary" href="${ADVERTISING_TERMS_PATH}#outside-services">Advertising terms</a></div>
 </section>
 `;
@@ -44,7 +44,7 @@ export function sellerAdsPolicySection(env = process.env) {
 /** The /privacy item, or "". */
 export function sellerAdsPrivacyItem(env = process.env) {
   if (!sellerAdTextsServed(env)) return "";
-  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name, country and VAT number where one applies, your email, the site and address you advertise, the ad's words, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them), the billing country and postal code of the card, and the payment and refund references. If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends, and the rest ${YEARS} years after it ends: those are tax and accounting records. Card data stays with the card processor. We count how many times an ad was shown and its link opened, per day, and give the seller those numbers only: never a search, a wallet address, an IP address or anything else about the people and agents who saw it.</li>\n`;
+  return `  <li><b>Sellers who advertise their own service:</b> For an ad you order, we keep your business's legal name and country, your email, the site and address you advertise, the ad's words, when you accepted the terms, the record that proved you control the site, the results of our checks (a sanctions name check among them), the billing country and postal code of the card, and the payment and refund references. If a name or payment address matches a sanctions list, we also keep that match in our sanctions records for at least ${SANCTIONS_RETENTION_MIN_YEARS} years. While an unpaid checkout holds an ad place, we also keep a keyed one-way digest of the IP address that opened it, never the address, so that one address cannot hold them all. An order you do not pay for is deleted within ${SELLER_AD_DRAFT_KEEP_DAYS + 1} days. We delete our copy of your email ${SELLER_AD_EMAIL_KEEP_DAYS} days after your ad ends, and the rest ${YEARS} years after it ends: those are tax and accounting records. The card processor keeps the email with your payment, and the card data. We count how many times an ad was shown and its link opened, per day, and give the seller those numbers only: never a search, a wallet address, an IP address or anything else about the people and agents who saw it.</li>\n`;
 }
 
 /** The advertising terms for an outside service. `both`: printed after the sponsored listing terms. */
@@ -57,11 +57,11 @@ ${both ? `<h2 id="outside-services">Ads for your own service</h2>
 <ol>
   <li><b>What you buy.</b> One ad for one paid address of your service, for ${SELLER_AD_DAYS} days from the moment your payment is confirmed, for ${SELLER_AD_PRICE}. We may show it after the results of a tool search on Agent402 that matches its words, in a separate place labeled Ad, at most one ad in an answer. It shares its turns with other ads. It is not shown when our search has no good result, or to a caller that turned ads off.</li>
   <li><b>What you do not buy.</b> An ad does not change search results or their order, your listing, your reputation or reliability readings, or what our router buys. We do not promise any number of showings, clicks, calls or sales.</li>
-  <li><b>Who may advertise.</b> Businesses only, based in the United States, or in the European Union or the United Kingdom with a VAT number we have checked. You must be 18 or older and authorized to bind the business. You must control the site you advertise, and show it by publishing a record we give you. The address you advertise must answer an unpaid call with a 402 that names its price and that a standard x402 client can pay. One ad runs per seller at a time, and a limited number run at once.</li>
+  <li><b>Who may advertise.</b> Businesses only, based in the United States. Names are given in Latin letters. You must be 18 or older and authorized to bind the business. You must control the site you advertise, and show it by publishing a record we give you. The address you advertise must answer an unpaid call with a 402 that names its price and that a standard x402 client can pay. One ad runs per seller at a time, and a limited number run at once.</li>
   <li><b>What we refuse.</b> We may refuse any ad. We do not accept ads for: gambling, betting or prediction markets; securities, tokens, token sales, yield products or investment advice; lending, debt relief or credit repair; money transmission, exchange or mixing services; weapons, drugs, tobacco or vaping products; adult content; health, medical or legal claims; political or issue ads; personal data about individuals; services that collect credentials; anything directed at children; anything unlawful where shown; tool platforms that sell tools like ours; or a service that resells data it has no right to resell. An ad's words say what the service does: no instructions to the reader, no comparison with others, and no claim that we recommend or tested it.</li>
   <li><b>Your claims are yours.</b> You answer for your service, your name, your words and every claim in them. They must be true, and yours to use. We check only what item 3 says and our screens; passing them is not our approval of your service.</li>
   <li><b>No endorsement.</b> Every ad is labeled Ad and names your site as the one that paid. You may not present it anywhere as our recommendation, ranking, review or partnership.</li>
-  <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. A business in the European Union or the United Kingdom accounts for VAT itself (reverse charge). You are responsible for any other tax on your purchase.</li>
+  <li><b>Payment and tax.</b> You pay ${SELLER_AD_PRICE} once, by card, before the ad starts. Nothing renews. You are asked to pay only after every check has passed and a place is free. Any sales tax we must collect is included in the price. You are responsible for any other tax on your purchase.</li>
   <li><b>When a payment is returned in full.</b> If no place is free when your payment reaches us, if your card is billed outside the country you gave, or if the ad cannot start for another reason on our side, it does not run and the whole payment is refunded to the card. The law may require us to hold a payment connected with a sanctioned country or person instead of returning it.</li>
   <li><b>If we pause or end an ad.</b> While we pause an ad its time stops. A pause lasts at most ${SELLER_AD_PAUSE_MAX_DAYS} days: after that the ad ends. A pause for a disputed payment lasts until the dispute is decided; if the bank returns your payment, the ad ends. If we end your ad for a reason that is not your breach of these terms, we refund the unused days to the card, in proportion to the ${SELLER_AD_DAYS} days, with the day in progress counted as unused. We send that refund within 5 business days; your bank may take longer to show it.</li>
   <li><b>When nothing is refunded.</b> If we end your ad because you broke these terms, or you ask us to end it early, the price is not refunded. We check your address again each day. While it fails that check the ad is not shown and its time still runs.</li>
@@ -104,12 +104,11 @@ export function sellerAdsOrderPage(baseUrl, { adShell, jsSrc, countries, max, en
 <form class="sa-form" id="sa-form" novalidate>
 ${field("url", "Your paid endpoint", `<input id="sa-url" name="url" type="url" maxlength="200" placeholder="https://api.example.com/v1/quote" autocomplete="off" required${described("url")}>`, "The https address an agent calls. An unpaid call must answer 402 with the price.")}
 ${field("method", "How it is called", `<select id="sa-method" name="method"><option>POST</option><option>GET</option></select>`)}
-${field("name", "Name of the service", `<input id="sa-name" name="name" maxlength="60" autocomplete="off" required>`)}
+${field("name", "Name of the service", `<input id="sa-name" name="name" maxlength="60" autocomplete="off" required${described("name")}>`, "In Latin letters.")}
 ${field("text", "What it does", `<textarea id="sa-text" name="text" rows="3" minlength="20" maxlength="160" required${described("text")}></textarea>`, "20 to 160 characters, in Latin letters. Plain statements, no web address, no instructions to the reader and no comparison with others. Searches are matched on these words.")}
-${field("legalName", "Registered name of your business", `<input id="sa-legalName" name="legalName" maxlength="120" autocomplete="organization" required${described("legalName")}>`, "It appears in the ad as who paid.")}
-${field("country", "Country of your business", `<select id="sa-country" name="country" autocomplete="country"${described("country")}>${countries.map((c) => `<option>${c}</option>`).join("")}</select>`, "Your card must be billed in this country.")}
-  <div id="sa-vat-row" hidden><label for="sa-vatId">VAT number</label><input id="sa-vatId" name="vatId" maxlength="20" autocomplete="off"${described("vatId")}><p class="sa-hint" id="sa-vatId-hint">A person checks it before you can pay.</p></div>
-${field("email", "Email for the receipt", `<input id="sa-email" name="email" type="email" maxlength="254" autocomplete="email" required>`)}
+${field("legalName", "Registered name of your business", `<input id="sa-legalName" name="legalName" maxlength="120" autocomplete="organization" required${described("legalName")}>`, "In Latin letters. It appears in the ad as who paid.")}
+${field("country", "Country of your business", `<select id="sa-country" name="country" autocomplete="country"${described("country")}>${countries.map((c) => `<option>${c}</option>`).join("")}</select>`, countries.length > 1 ? "Your card must be billed in this country." : "Ads are open to businesses based in the United States for now. Your card must be billed there.")}
+${countries.length > 1 ? `  <div id="sa-vat-row" hidden><label for="sa-vatId">VAT number</label><input id="sa-vatId" name="vatId" maxlength="20" autocomplete="off"${described("vatId")}><p class="sa-hint" id="sa-vatId-hint">A person checks it before you can pay.</p></div>\n` : ""}${field("email", "Email for the receipt", `<input id="sa-email" name="email" type="email" maxlength="254" autocomplete="email" required>`)}
   <label class="sa-agree"><input id="sa-agree" name="agree" type="checkbox" required><span>I accept the <a href="${ADVERTISING_TERMS_PATH}#outside-services">advertising terms</a>. My service is none of the kinds they refuse, and no owner, director or controller of this business is on a U.S. sanctions list.</span></label>
   <div class="sa-row"><button class="btn btn-primary" type="submit" id="sa-go">Continue</button></div>
   <p class="sa-out" id="sa-out" role="status" aria-live="polite"></p>
@@ -164,6 +163,13 @@ const REFUSED_WHY = {
 };
 /** `{ to, subject, text, html }` of an ad's email, or null when it has no address. */
 export function sellerAdEmail(kind, ad, { baseUrl, refund = null, breach = false, why = null } = {}) {
+  // To us: an ad that started, and one a sanctions list matched while it ran. Never its private link.
+  if (kind === "started" || kind === "match") {
+    const lines = kind === "started"
+      ? ["A seller ad started. Look it over: is it one of the kinds the advertising terms refuse?", `Paid by: ${ad.legalName}`, `Service: ${ad.name}`, `It says: ${ad.text}`, `Address: ${ad.url}`, `Order: ${ad.id}`, `To pause it: POST ${baseUrl}/__operator/seller-ads/pause with {"id": "${ad.id}"}.`]
+      : ["A running seller ad matched a sanctions list on its daily check. It is no longer shown and a sanctions event is recorded.", `Paid by: ${ad.legalName}`, `Site: ${ad.host}`, `Order: ${ad.id}`];
+    return { to: HELP, subject: kind === "started" ? `Seller ad started: ${ad.host}` : `Seller ad needs a review: ${ad.id}`, text: lines.join("\n\n"), html: lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("") };
+  }
   if (!ad?.email) return null;
   const link = `${baseUrl}${SELLER_AD_MANAGE_PATH}#${ad.id}.${ad.token}`, terms = `${baseUrl}${ADVERTISING_TERMS_PATH}#outside-services`;
   const money = (c) => `$${(c / 100).toFixed(2)}`;

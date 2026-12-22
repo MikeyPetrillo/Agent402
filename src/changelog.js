@@ -22,7 +22,7 @@ import { lightningAnyEnabled, mppLightningEnabled, x402LnbtcEnabled, l402Enabled
 import { contractorReportEnabled } from "./contractor-report-switch.js";
 import { formInboxOffered } from "./form-inbox-copy.js";
 import { batchJobsEnabled, batchMaxItems, batchDiscountText } from "./tools/batch-kit.js";
-import { sponsoredListingsEnabled } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, sellerAdsShown } from "./sponsored-switch.js";
 import { coinAlertsEnabled } from "./coin-alert-switch.js";
 import { rugcheckEnabled } from "./rugcheck-switch.js";
 import { heicDecodeEnabled } from "./heic-switch.js";
@@ -116,6 +116,14 @@ const ENTRIES = [
       "Search: While the seller index is catching up, for example after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.",
       "Payments: When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.",
       "Packages: agent402-mcp 0.23.9 ships the site's current listing-text rules.",
+    ],
+  },
+  {
+    date: "2026-12-22",
+    title: "Ads for sellers",
+    shownWhen: sellerAdsShown,
+    items: [
+      "Search: On a server that sets `SELLER_ADS=on`, a seller based in the United States can place one labeled ad for its own paid service in tool search: $10 for 7 days, by card, at `/sell/ads`. The ad sits apart from the results and changes no result, ranking or router choice. Add `sponsored=off` to a search for an answer without ads. The terms are at `/advertising-terms`.",
     ],
   },
   {

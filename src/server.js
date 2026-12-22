@@ -749,7 +749,7 @@ import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisput
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
 import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdTextsServed } from "./sponsored-switch.js";
+import { anyAdsShown, sellerAdsMode, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
@@ -8585,6 +8585,8 @@ function sponsoredFor(args) {
   return sellerAdTurn ? sellerAd() || sponsoredToolFor(args) : sponsoredToolFor(args) || sellerAd();
 }
 let sellerAdTurn = false;
+/** What the search page says of an ad place that is for sale and free now, or null. */
+const adSpaceForSale = () => (sellerAdsForSale() && !sellerAds.board().full ? { price: SELLER_AD_PRICE, days: SELLER_AD_DAYS, href: SELLER_ADS_PATH } : null);
 function sponsoredToolFor({ query, organicSlugs, weak, rowFields, surface = "http", count = true, bySlug = sponsorDefOf }) {
   if (!sponsoredListingsEnabled()) return null;
   return sponsoredEnvelope({ store: sponsorStoreOf(), query, organicSlugs, weak, ranking: sponsoredRanking, rowFields, weakScore: FIND_WEAK_SCORE, surface, baseUrl: BASE_URL, catalogBySlug: (slug) => { const d = bySlug(slug); return d && !sponsorRefusal(d) ? d : null; }, count });
@@ -8648,7 +8650,7 @@ app.get(SEARCH_PATH, (req, res) => {
   if (clientBudget?.over()) return refuse(429, clientBudget.retryAfterSeconds(), "Too many searches from this address at once. Try again in a few seconds.");
   if (outside && discoveryCpuBudget.over()) { noteShed("discovery-budget"); return refuse(503, 2, "Search is busy right now. Try again in a few seconds."); }
   const started = Date.now();
-  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(anyAdsShown() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }) } : {}) });
+  const html = searchPage(BASE_URL, { q, catalog: CATALOG, powSlugs: POW_SLUGS, weakScore: FIND_WEAK_SCORE, ...(anyAdsShown() && !sponsoredOptOut(req.query?.sponsored) ? { sponsoredFor: (args) => sponsoredFor({ ...args, surface: "html", count: outside }), adSpace: adSpaceForSale() } : {}) });
   const ms = Date.now() - started;
   discoveryCpuBudget.record(ms);
   clientBudget?.record(ms);

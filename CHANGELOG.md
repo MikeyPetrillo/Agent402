@@ -29,6 +29,10 @@ Payments:
 Packages:
 - agent402-mcp 0.23.9 ships the site's current listing-text rules.
 
+### 2026-12-22 (Ads for sellers)
+Search:
+- On a server that sets `SELLER_ADS=on`, a seller based in the United States can place one labeled ad for its own paid service in tool search: $10 for 7 days, by card, at `/sell/ads`. The ad sits apart from the results and changes no result, ranking or router choice. Add `sponsored=off` to a search for an answer without ads. The terms are at `/advertising-terms`.
+
 ## v2.29.12 - 2026-12-21
 
 ### 2026-12-21 (Seller prices and routes read once and right)

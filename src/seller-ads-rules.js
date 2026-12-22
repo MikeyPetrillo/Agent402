@@ -5,7 +5,7 @@
 // act on; nothing here takes money, stores anything or pays anyone.
 import { randomBytes } from "node:crypto";
 import { domainToUnicode } from "node:url";
-import { DOMAIN_VERIFICATION_PREFIX } from "./sponsored-switch.js";
+import { DOMAIN_VERIFICATION_PREFIX, SELLER_AD_COUNTRIES } from "./sponsored-switch.js";
 import { EU_COUNTRIES } from "./sponsored-listing.js";
 import { hasHiddenCharacters } from "./hidden-chars.js";
 import { servedListingVerdict, sellerProvidedScreened, sellerHostLabel, identifierInstructs, identifierWords, wordsDirect, neutralPath, screenSellerUrlForServe } from "./listing-text.js";
@@ -83,7 +83,7 @@ export function adEnvelope({ legalName, name, text: words }) {
 }
 
 /** An order from the form's fields, or a 400 naming the field. */
-export function parseAdOrder(body, { selfCheck = () => null } = {}) {
+export function parseAdOrder(body, { selfCheck = () => null, countries = SELLER_AD_COUNTRIES } = {}) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw bad("send a JSON object");
   const raw = text(own(body, "url"));
   if (!raw || raw.length > 200) throw bad("url: your paid endpoint's https address, at most 200 characters");
@@ -108,7 +108,7 @@ export function parseAdOrder(body, { selfCheck = () => null } = {}) {
   if (!adEnvelope({ legalName, name, text: words })) throw bad(`name and text: ${WORDS_REFUSED}`);
   const country = text(own(body, "country")).toUpperCase();
   const vatArea = EU_COUNTRIES.includes(country) || country === "GB";
-  if (country !== "US" && !vatArea) throw bad("country: ads are sold to businesses in the United States, the European Union and the United Kingdom");
+  if (!countries.includes(country)) throw bad(countries.length > 1 ? "country: ads are sold to businesses in the United States, the European Union and the United Kingdom" : "country: ads are open to businesses based in the United States for now");
   const vatId = vatArea ? text(own(body, "vatId")).replace(/\s+/g, "").toUpperCase() : null;
   if (vatArea && !VAT.test(vatId)) throw bad("vatId: a business in the European Union or the United Kingdom needs its VAT number");
   const email = text(own(body, "email"));
