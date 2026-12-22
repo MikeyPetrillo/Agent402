@@ -50,7 +50,7 @@ ok(searchTerms("word ".repeat(400) + Array.from({ length: 200 }, (_, i) => `t${i
       // Its words: the heading is ours, nothing reads as a paid placement, and it promises nothing.
       const words = card.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
       ok((card.match(/<h[1-6][^>]*>[^<]*<\/h[1-6]>/g) || []).join("") === "<h2>Advertise here</h2>" && !/\bAds?\b|\bAD\b/.test(words) && !/sponsor|promoted|paid for by/i.test(words) && !/rel="sponsored/.test(card), "the card's one heading is exactly Advertise here, and it carries no Ad label");
-      ok(/For businesses based in the United States/.test(words) && /one labeled ad after the results of matching tool searches/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
+      ok(/For businesses based in the United States/.test(words) && /one labeled ad that can show after the results of matching tool searches/.test(words) && /paid by card/.test(words) && !/can place/.test(words), "the card says who it is for, what is sold and how it is paid, as an offer");
       ok(!/visitor|reader|impression|view|click|sale|traffic|reach|guarantee|best|top\b|only|now\b|today|limited|hurry/i.test(words) && (words.match(/\d[\d,.]*/g) || []).join(" ") === "10 7", "the card holds no number of visitors, no promise and no number but the price and the days");
       // The price, the days and the link are the caller's, escaped; a typed literal fails here.
       const otherPage = searchPage(BASE, { q: "x402", catalog: {}, adSpace: { price: "$25<b>", days: 14, href: "/sell/ads?a=1&b=<2>" } });
