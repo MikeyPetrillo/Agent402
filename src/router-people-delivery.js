@@ -322,6 +322,21 @@ const NAME_WORD_RE = /^\p{Lu}[\p{Ll}'\u2019-]{1,24}$/u;
 // linear in the value.
 const JOB_VALUE_RE = /(?:^|[^a-z])(?:ceo|cfo|cto|coo|cmo|cio|ciso|cro|cpo|chief|founder|cofounder|co-founder|owner|co-owner|coowner|proprietor|president|vp|svp|evp|avp|vice president|director|head of|manager|supervisor|foreman|lead|engineer|officer|partner|principal|recruiter|analyst|consultant|architect|developer|programmer|designer|scientist|researcher|counsel|attorney|lawyer|solicitor|paralegal|notary|secretary|treasurer|chairman|chairwoman|chairperson|chair|executive|specialist|coordinator|administrator|accountant|bookkeeper|controller|comptroller|auditor|actuary|broker|agent|realtor|underwriter|banker|trader|advisor|adviser|planner|economist|nurse|doctor|physician|surgeon|dentist|pharmacist|therapist|psychologist|veterinarian|teacher|professor|lecturer|instructor|tutor|dean|editor|writer|journalist|reporter|author|producer|photographer|buyer|merchandiser|technician|electrician|plumber|contractor|mechanic|carpenter|driver|chef|assistant|associate|clerk|receptionist|representative|rep|salesperson|salesman|saleswoman|intern|trainee|apprentice|employee|staff|superintendent|inspector|surveyor|pastor|mayor|senator|governor|councilmember|c-level|c-suite)(?:$|[^a-z])/i;
 const COMPANY_WORD_RE = /(?:^|[^a-z])(?:inc|corp|corporation|llc|ltd|limited|plc|gmbh|company|group|holding|holdings|partners|ventures?|labs?|systems|solutions|technologies|technology|industries|services|consulting|associates|agency|studios?|foundation|institute|university|bank|capital|media|networks?|software|enterprises|international|global|department|dept|team|office|desk|sales|support)(?:$|[^a-z])/i;
+// A name in a script with no capitals (Chinese, Japanese, Korean, Arabic,
+// Hebrew, the Indic scripts, Thai): nothing in its shape says a person, so it
+// is one only under a key that names a person, and never with a business word.
+// Han, kana and Hangul: two to six letters, a space or a middle dot allowed;
+// any other: two to four words.
+const UNCASED_NAME_RE = /^(?:[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u30fc]{1,4}[ \u3000\u30fb\u00b7]?[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\u30fc]{1,6}|\p{sc=Hangul}{1,3} ?\p{sc=Hangul}{1,3}|[\p{Lo}\p{M}'\u2019-]{2,20}(?: [\p{Lo}\p{M}'\u2019-]{2,20}){1,3})$/u;
+const UNCASED_BUSINESS_RE = /\u516c\u53f8|\u96c6\u56e2|\u96c6\u5718|\u9152\u5e97|\u9910\u5385|\u9910\u5ef3|\u5546\u5e97|\u533b\u9662|\u91ab\u9662|\u75c5\u9662|\u94f6\u884c|\u9280\u884c|\u5927\u5b66|\u5927\u5b78|\u5b66\u6821|\u4f1a\u793e|\u90e8\u95e8|\u90e8\u9580|[\u5e97\u9928\u9986\u7ad9\u99c5]$|\ud68c\uc0ac|\uc740\ud589|\ubcd1\uc6d0|\ud638\ud154|\uc2dd\ub2f9|\ub300\ud559|\u0634\u0631\u0643\u0629|\u0645\u0624\u0633\u0633\u0629|\u0641\u0646\u062f\u0642|\u0645\u0637\u0639\u0645|\u0628\u0646\u0643|\u05d7\u05d1\u05e8\u05ea|\u0915\u0902\u092a\u0928\u0940|\u092c\u0948\u0902\u0915|\u0e1a\u0e23\u0e34\u0e29\u0e31\u0e17/u;
+// Job words of those scripts: executives, managers, engineers, sales.
+const UNCASED_JOB_RE = /\u7ecf\u7406|\u7d93\u7406|\u603b\u76d1|\u7e3d\u76e3|\u603b\u88c1|\u7e3d\u88c1|\u8463\u4e8b|\u4e3b\u7ba1|\u4e3b\u4efb|\u5de5\u7a0b\u5e08|\u5de5\u7a0b\u5e2b|\u521b\u59cb\u4eba|\u5275\u59cb\u4eba|\u53d6\u7de0\u5f79|\u793e\u9577|\u90e8\u9577|\u8ab2\u9577|\u62c5\u5f53|\u30de\u30cd\u30fc\u30b8\u30e3\u30fc|\u30a8\u30f3\u30b8\u30cb\u30a2|\ub300\ud45c|\uc774\uc0ac|\ubd80\uc7a5|\ud300\uc7a5|\uacfc\uc7a5|\ub9e4\ub2c8\uc800|\uc5d4\uc9c0\ub2c8\uc5b4|\u0645\u062f\u064a\u0631|\u0631\u0626\u064a\u0633|\u0645\u0647\u0646\u062f\u0633|\u05de\u05e0\u05d4\u05dc|\u05de\u05e0\u05db"?\u05dc|\u05de\u05d4\u05e0\u05d3\u05e1|\u092a\u094d\u0930\u092c\u0902\u0927\u0915|\u0928\u093f\u0926\u0947\u0936\u0915|\u0905\u092d\u093f\u092f\u0902\u0924\u093e|\u0e1c\u0e39\u0e49\u0e08\u0e31\u0e14\u0e01\u0e32\u0e23|\u0e01\u0e23\u0e23\u0e21\u0e01\u0e32\u0e23/u;
+/** Whether a value under a key that names a person is a name in a script with no capitals. */
+export function uncasedNameValue(x) {
+  if (typeof x !== "string" || x.length > 200) return false;
+  const core = normValue(x);
+  return core.length <= 80 && UNCASED_NAME_RE.test(core) && !UNCASED_BUSINESS_RE.test(core) && !UNCASED_JOB_RE.test(core);
+}
 export const ROLE_RECORD_NODES_MAX = SCAN_NODES_MAX;
 
 // ---------------------------------------------------------------------------
@@ -369,7 +384,7 @@ function titleCased(core) {
 }
 // HTML entities a value may hide a name behind, decoded (bounded patterns).
 const ENTITY_RE = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z]{2,8});/g;
-const NAMED_ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ensp: " ", emsp: " ", thinsp: " ", ndash: "\u2013", mdash: "\u2014", rsquo: "\u2019", lsquo: "\u2018" };
+const NAMED_ENTITIES = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", ensp: " ", emsp: " ", thinsp: " ", ndash: "\u2013", mdash: "\u2014", rsquo: "\u2019", lsquo: "\u2018", commat: "@", period: ".", lowbar: "_", plus: "+", hyphen: "-" };
 function decodeEntities(s) {
   if (s.indexOf("&") < 0) return s;
   return s.replace(ENTITY_RE, (m, e) => {
@@ -378,9 +393,23 @@ function decodeEntities(s) {
     return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
   });
 }
+// An address written so a reader of raw text misses it (jane.doe%40acme.example,
+// jane.doe&#64;acme&#46;example, encoded once more over that) reads as its
+// letters. Only the characters an address or a profile URL is made of are
+// decoded from a percent escape. Two rounds, each linear, never longer than
+// what it reads.
+const ESCAPE_RE = /%(25(?=[0-9a-fA-F]{2})|2[bBdDeEfF]|3[0-9]|40|4[1-9a-fA-F]|5[0-9aAfF]|6[1-9a-fA-F]|7[0-9aA])/g;
+export function unhidden(s) {
+  for (let i = 0; i < 2; i++) {
+    const t = decodeEntities(s.indexOf("%") < 0 ? s : s.replace(ESCAPE_RE, (_, h) => String.fromCharCode(parseInt(h, 16))));
+    if (t === s) break;
+    s = t;
+  }
+  return s;
+}
 // A record's job value: a job word in a value of at most 80 characters once
 // padding is dropped (a page or product title longer than that is not a job).
-const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && JOB_VALUE_RE.test(core); };
+const jobValue = (x) => { const core = lettersCore(normValue(x)); return core.length <= 80 && (JOB_VALUE_RE.test(core) || UNCASED_JOB_RE.test(core)); };
 
 // A person's contact channel in a piece of text, found by one forward pass
 // with no regular expression: a phone number (a run of digits and phone
@@ -825,7 +854,8 @@ function readStructure(body, echoed, out, onOverflow, budget) {
     const core = lettersCore(normValue(s));
     const sentOf = () => echoed(core) || echoed(s);
     if (nameAtom(core, sentOf)) { check(); return strong(); }
-    if (core.length <= 80 && JOB_VALUE_RE.test(core)) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
+    if (keyOf != null && core.length <= 80 && uncasedNameValue(s) && roleKey(ROLE_NAME_KEY_RE, keyOf)) { setName({ at, group, src, words: normValue(s).split(/[ \u3000\u30fb\u00b7]/), sent: sentOf() }); check(); return strong(); }
+    if (core.length <= 80 && (JOB_VALUE_RE.test(core) || UNCASED_JOB_RE.test(core))) { job = { at, group, src, key: keyOf, by: byline, text: core, bare: null, plain: null, sent: sentOf() }; if (boxed === group && jobOf(boxer, job)) hit("person_role_row", false); else check(); return strong(); }
     if (!businessKey) {
       const c = contactIn(s) || (TYPESET_RE.test(s) ? (budget.spend(s.length * 4), typeset(typesetPhone(s, hint))) : null);
       const held = contact;
@@ -849,7 +879,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
   const scalar = (v, businessKey, underPhone = false) => {
     if (typeof v === "string") {
       budget.spend(v.length * 2 + 1);
-      v = decodeEntities(v);
+      v = unhidden(v);
       if (!businessKey && spacedRows(v, budget, echoed, (pattern) => { gap = 0; if (++spaced < 2) return false; hit(pattern, false); return true; }, () => { if (++gap > 1) spaced = 0; })) return strong();
       const cells = cellsOf(v, budget);
       const outer = group;
@@ -920,7 +950,7 @@ function readStructure(body, echoed, out, onOverflow, budget) {
         const x = v[k];
         if (typeof x !== "string") continue;
         budget.spend(k.length * 3 + x.length * 3 + 8);
-        if (roleKey(ROLE_NAME_KEY_RE, k) && personNameValue(x)) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
+        if (roleKey(ROLE_NAME_KEY_RE, k) && (personNameValue(x) || uncasedNameValue(x))) { named = true; if (!nameSent && echoed(normValue(x))) nameSent = true; }
         else if (roleKey(ROLE_JOB_KEY_RE, k) && jobValue(x)) { hasJob = true; if (!jobSent && echoed(normValue(x))) jobSent = true; }
       }
       if (named && hasJob && !(nameSent && jobSent)) out.record = true;
@@ -953,9 +983,17 @@ export function scanPersonData(body, { sent = null, workMax = SCAN_WORK_MAX, onW
   const budget = workBudget(workMax);
   const done = (r) => { if (onWork) onWork(budget.used); return r; };
   try {
-    echoed = echoCheck(sent == null ? null : sentStrings(sent));
+    // What the router sent is read both as sent and as the scan reads it.
+    const sentAs = sent == null ? null : sentStrings(sent);
+    echoed = echoCheck(sentAs && [...new Set([...sentAs, ...sentAs.map(unhidden)])]);
     text = answerText(body, SCAN_MAX, { weak, onOverflow });
     budget.spend(text.length);
+    // A quote an entity hid closes no field: blanked as answerText blanks one.
+    if (/[&%]/.test(text)) {
+      budget.spend(text.length * 4);
+      text = text.replace(/&(?:quot|#0*34|#[xX]0*22|#0*92|#[xX]0*5[cC]|bsol);/g, " ");
+      text = unhidden(text);
+    }
   } catch (e) { return done(e instanceof ScanBudgetSpent ? { ...unscanned, budget: true } : unscanned); }
   if (!complete) return done(unscanned);
   if (!text) return done(null);

@@ -787,5 +787,25 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const b of ["Jane Doe CEO 1 250 500\nRaj Patel CTO 1 150 500", "Jane Doe Director 2019-05-01 2021-06-30\nRaj Patel Director 2018-01-01 2020-12-31", "Jane Doe CEO 9780141439518\nRaj Patel CTO 9780142437179", "Blue Ridge Bakery 828-555-0100\nSunny Side Cafe 828-555-0101", "For press, call Jane Doe CEO 415-555-0132.", "Grand Plaza General Store 212-555-0188\nOcean View Property Manager 415-555-0132"]) ok(scanPersonData({ data: b }) === null, `control: ${JSON.stringify(b).slice(0, 60)} is delivered`);
   ok(scanPersonData({ data: "Jane Doe CEO 415-555-0132\nRaj Patel CTO 212-555-0188" }, { sent: { a: "Jane Doe", b: "415-555-0132", c: "Raj Patel", d: "212-555-0188" } }) === null, "control: rows the caller sent itself are an echo");
 }
+{
+  // An address written in escapes is the address.
+  for (const e of ["jane.doe%40acme.example", "jane.doe&#64;acme.example", "jane.doe&#x40;acme&#46;example", "jane&period;doe&commat;acme&period;example", "jane.doe%2540acme.example", "&#106;&#97;&#110;&#101;&#46;&#100;&#111;&#101;&#64;acme.example", "%6Aane.doe%40acme.example"]) {
+    ok(scanPersonData({ contact: e })?.pattern === "personal_email", `an encoded address is read (${e.slice(0, 40)})`);
+    ok(scanPersonData({ contact: e }, { sent: { q: "jane.doe@acme.example" } }) === null, `control: the address the caller sent, answered encoded, is an echo (${e.slice(0, 40)})`);
+  }
+  ok(scanPersonData({ url: "https://api.example/find?email=jane.doe%40acme.example" }, { sent: { url: "https://api.example/find?email=jane.doe%40acme.example" } }) === null, "control: the request's own URL answered back is an echo");
+  ok(scanPersonData([{ a: "Jane Doe", b: "CEO", c: "jdoe%40acme.example" }])?.weak === undefined && scanPersonData([{ a: "Jane Doe", b: "CEO", c: "jdoe%40acme.example" }]), "a lead row whose address is encoded is a lead row");
+  for (const b of [{ contact: "info%40acme.example" }, { note: "up 40% on 25%25 volume" }, { url: "https://acme.example/a%20b%2Fc?x=%22y%22" }, { html: "a &quot;b&quot; &amp; c &#64; d" }]) ok(scanPersonData(b) === null, `control: escapes that hold no person's address (${JSON.stringify(b).slice(0, 60)})`);
+  // Names in scripts with no capitals, beside the person's job.
+  const names = ["\u738b\u5c0f\u660e", "\u5c71\u7530 \u592a\u90ce", "\uae40\ubbfc\uc218", "\u0645\u062d\u0645\u062f \u0639\u0644\u064a", "\u05d3\u05d5\u05d3 \u05db\u05d4\u05df", "\u0930\u093e\u091c \u092a\u091f\u0947\u0932"];
+  for (const n of names) {
+    ok(scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.weak === undefined && scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.pattern === "person_role_row", `a lead row named in a script with no capitals (${n})`);
+    ok(scanPersonData({ name: n, title: "CEO" })?.pattern === "person_role_record", `...and the name beside the job alone, weak (${n})`);
+    ok(scanPersonData({ name: n, title: "CEO", phone: "+86 138 0013 8000" }, { sent: { name: n, title: "CEO" } }) === null, `control: sent by the caller, an echo (${n})`);
+    ok(scanPersonData({ name: n, city: "x", phone: "+86 138 0013 8000" }) === null, `control: a name and a phone with no job (${n})`);
+  }
+  for (const [n, t] of [["\u738b\u5c0f\u660e", "\u9500\u552e\u7ecf\u7406"], ["\u5c71\u7530 \u592a\u90ce", "\u4ee3\u8868\u53d6\u7de0\u5f79"], ["\uae40\ubbfc\uc218", "\ub300\ud45c\uc774\uc0ac"], ["\u0645\u062d\u0645\u062f \u0639\u0644\u064a", "\u0645\u062f\u064a\u0631 \u0627\u0644\u0645\u0628\u064a\u0639\u0627\u062a"]]) ok(scanPersonData([{ name: n, title: t, phone: "+86 138 0013 8000" }])?.pattern === "person_role_row", `the job in the same script (${t})`);
+  for (const b of [{ name: "\u5317\u4eac\u9152\u5e97", title: "Manager", phone: "+86 138 0013 8000" }, { company_name: "\u738b\u5c0f\u660e", title: "CEO" }, { city: "\u6771\u4eac", title: "Director's cut", phone: "+81 3 1234 5678" }, { product_name: "\u738b\u5c0f\u660e", role: "CEO" }]) ok(scanPersonData(b) === null, `control: a business, a city or a product (${JSON.stringify(b).slice(0, 60)})`);
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
