@@ -58,7 +58,7 @@ const ENDING = "(?:com|net|org|io|ai|dev|app|xyz|tools|co|finance|shop|site|onli
 const SPELLED_DOT = new RegExp(`\\(\\s*(?:dot|\\.)\\s*\\)\\s*\\p{L}|[\\p{L}\\p{N}][^\\p{L}\\p{N}]{1,8}dot[^\\p{L}\\p{N}]{1,8}${ENDING}|\\s\\.\\s*${ENDING}`, "iu");
 const SPACED_DOT = new RegExp(`[\\p{L}\\p{N}]\\.\\s+${ENDING}`, "u"); // lower case only: "by weight. Store hours" begins a sentence
 
-export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address, no mention of us, and Latin letters, digits and common punctuation only.";
+export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address, no mention of us, nothing about ads, rankings or being recommended, and Latin letters, digits and common punctuation only.";
 
 // Our own name in an ad reads as our word for the service: read with accents
 // off, the few accented letters that do not come apart and look-alike digits
@@ -66,9 +66,14 @@ export const WORDS_REFUSED = "These words can't run as an ad. Say what the servi
 const PLAIN = { "ø": "o", "ħ": "h", "ŧ": "t", "ŋ": "n", "ı": "i", "đ": "d", "ł": "l", "0": "o", "3": "e" };
 const plainLetters = (v) => [...String(v).toLowerCase().normalize("NFKD")].map((c) => PLAIN[c] ?? c).join("").replace(/[^\p{L}\p{N}]+/gu, "");
 const namesUs = (v) => /agent4o2|havok/.test(plainLetters(v));
+// An ad's own words never speak about ads, results or rankings, or about being
+// picked, verified or recommended: beside our label they would deny it
+// ("This is not an ad. It is a normal result picked for this search.").
+const AD_TALK = /(?<![\p{L}\p{N}])(?:ads?|adverts?|advertis\p{L}*|sponsor\p{L}*|promoted|organic|rank(?:s|ed|ing|ings)?|(?:normal|real|genuine|top|best|first)\s{1,3}results?|(?:recommended|endorsed|verified|picked|chosen|selected|approved|trusted)\s{1,3}(?:by|for))(?![\p{L}\p{N}])/iu;
+const talksOfAds = (v) => AD_TALK.test(String(v).normalize("NFKC"));
 /** Why a seller's name and ad text cannot be shown, or null: the listing screen's verdict over both, read as they are served. */
 export function adWordsRefusal({ name, text: words }) {
-  for (const v of [name, words]) if (hasHiddenCharacters(v) || ADDRESS_IN_WORDS.test(v) || SPELLED_DOT.test(v) || SPACED_DOT.test(v) || namesUs(v)) return WORDS_REFUSED;
+  for (const v of [name, words]) if (hasHiddenCharacters(v) || ADDRESS_IN_WORDS.test(v) || SPELLED_DOT.test(v) || SPACED_DOT.test(v) || namesUs(v) || talksOfAds(v)) return WORDS_REFUSED;
   if (!NAME.test(name) || !WORDS.test(words)) return WORDS_REFUSED;
   // A flagged listing has no envelope; a withheld or dropped sentence leaves one that is not the words as written.
   const env = servedListingVerdict({ name, description: words }).provided?.env;
@@ -77,7 +82,7 @@ export function adWordsRefusal({ name, text: words }) {
 
 /** The seller-provided envelope of an ad, judged as served, or null when any of it is withheld. */
 export function adEnvelope({ legalName, name, text: words }) {
-  if (adWordsRefusal({ name, text: words }) || namesUs(legalName) || !NAME.test(legalName)) return null;
+  if (adWordsRefusal({ name, text: words }) || namesUs(legalName) || talksOfAds(legalName) || !NAME.test(legalName)) return null;
   const { env, finding } = sellerProvidedScreened({ sellerName: legalName, name, description: words });
   return !finding && env && env.sellerName === legalName && env.name === name && env.description === words ? env : null;
 }
