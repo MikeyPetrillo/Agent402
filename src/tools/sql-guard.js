@@ -212,6 +212,7 @@ export const RISK_CATALOGUE = {
   "lock-or-maintenance": { severity: "block", why: "the statement locks out other sessions while it runs or until its transaction ends: LOCK, VACUUM FULL, CLUSTER, REINDEX, CHECKPOINT, PREPARE TRANSACTION" },
   "row-lock": { severity: "warn", why: "SELECT ... FOR UPDATE or FOR SHARE holds its rows against other sessions' writes until the transaction ends" },
   "extension-function": { severity: "warn", why: "calls a function of an extension that sends, queues, schedules, moves or deletes past this statement (net, aws_lambda, pgmq, partman, http_post, drop_chunks and the like), which this check does not read" },
+  "unknown-pg-name": { severity: "warn", why: "names a pg_ relation or function in a schema of your own that this check does not know. PostgreSQL and its extensions use the pg_ prefix, so it may be an extension's view of other sessions or of the server; confirm it is your own object" },
   "drop-column": { severity: "block", why: "DROP COLUMN destroys the data in that column" },
   "ddl": { severity: "warn", why: "schema change - review that a migration path exists" },
   "unterminated-literal": { severity: "block", why: "an unterminated string or comment means the statement does not parse as submitted" },
