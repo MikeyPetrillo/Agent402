@@ -355,7 +355,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
   }
   /** The request headers of one new, distinct payment from `w` for `route`. */
   // tempoCurrency: pay the tempo challenge in that token (it must be one the 402 lists); default the rig's own.
-  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null, txLifeMs = TEMPO_TX_LIFE_MS } = {}) {
+  async function credentialFor(w, route, { ttlMs = null, validForSeconds = null, scheme = "exact", tempoCurrency = null, txLifeMs = TEMPO_TX_LIFE_MS, avmLastValid = 2000 } = {}) {
     const o = await offerOf(route);
     const x402 = (accept, payload) => ({ "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, resource: o.offer.resource, accepted: accept, payload })).toString("base64") });
     // An upto (Permit2) payment from an EVM wallet, on the Base upto accept.
@@ -410,7 +410,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     }
     if (w.wire === "avm") {
       const a = acceptOn(o, (n) => n.startsWith("algorand:"));
-      const sp = { fee: 1000, flatFee: true, minFee: 1000, firstValid: 1000, lastValid: 2000, genesisID: "mainnet-v1.0", genesisHash: new Uint8Array(Buffer.from("wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "base64")) };
+      const sp = { fee: 1000, flatFee: true, minFee: 1000, firstValid: 1000, lastValid: avmLastValid, genesisID: "mainnet-v1.0", genesisHash: new Uint8Array(Buffer.from("wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=", "base64")) };
       const stx = Buffer.from(algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({ sender: w.account.addr, receiver: algoPayTo.addr, amount: Number(a.amount), assetIndex: Number(a.asset), suggestedParams: sp, note: new Uint8Array(Buffer.from(`n${avmSeq++}`)) }).signTxn(w.account.sk)).toString("base64");
       payments.set(stx, { id: w.id, amount: BigInt(a.amount) });
       return x402(a, { paymentGroup: [stx], paymentIndex: 0 });

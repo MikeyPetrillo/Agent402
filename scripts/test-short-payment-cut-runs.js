@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+// Runs cut short by an x402 payment's own life (src/tempo-cut-runs.js, wired
+// for x402 in server.js watchCutRun).
+//
+// x402 settles after the handler, so a run ended by its payment's own expiry
+// (a Solana blockhash, an Algorand lastValid round, an EVM validBefore) has
+// reached its paid upstream and is charged nothing. On a PAID-mode server
+// (scripts/lib/paid-wires-rig.js), with a model slower than the payment's
+// life, for each wire:
+//   - the first CUT_RUNS_MAX runs are ended uncharged, as before;
+//   - the next one is settled BEFORE its upstream call, completes, and is paid;
+//   - no call is ever refused, and another wallet is untouched.
+//
+//   node scripts/test-short-payment-cut-runs.js
+import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
+import "./lib/file-mode.js";
+import { bootPaidWires, sleep } from "./lib/paid-wires-rig.js";
+import { AVG_ROUND_SECONDS } from "../src/avm-validity.js";
+import { CUT_RUNS_MAX } from "../src/tempo-cut-runs.js";
+
+let pass = 0, rig = null;
+const fail = async (m) => { console.error(`FAIL - ${m}`); for (const l of (rig?.log() || "").split("\n").filter(Boolean).slice(-25)) console.error("  server:", l.slice(0, 300)); await rig?.stop().catch(() => {}); process.exit(1); };
+const ok = async (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else await fail(m); };
+
+const LIFE = { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import ./scripts/lib/payment-life-preload.js`.trim(), TEST_SVM_LIFE_SECONDS: "13" };
+const CHAT = { method: "POST", path: "/v1/chat/completions", body: { messages: [{ role: "user", content: "hi" }] } };
+let slowMs = 0, broken = false;
+// Its payments' lives, and a model that answers after each has ended.
+const WIRES = [
+  ["evm", () => ({ validForSeconds: 16 }), 9_000],
+  ["svm", () => ({}), 5_000],
+  ["avm", () => ({ avmLastValid: roundNow() + 8 }), 16_000],
+];
+// Algorand's round as the server counts it on from the one it read: 8 rounds are about 22 s.
+const T0 = Date.now(), roundNow = () => 1500 + Math.floor((Date.now() - T0) / (AVG_ROUND_SECONDS * 1000));
+
+rig = await bootPaidWires({ label: "short-payment-cut-runs", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0" }) });
+const rounds = setInterval(() => { rig.st.algodRound = roundNow(); }, 250);
+rig.st.algodRound = roundNow();
+rig.st.llmHook = async ({ reply }) => {
+  if (slowMs) await sleep(slowMs);
+  if (broken) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
+  return false;
+};
+const orderOf = (w, from) => rig.st.events.slice(from).filter((e) => e.t === "upstream" || (e.t === "settle" && e.id === w.id)).map((e) => e.t);
+const funded = async (wire) => { const w = await rig.wallet(wire); rig.fund(w, (await rig.priceOf(w, CHAT)) * 50n); return w; };
+try {
+  for (const [wire, opts, slow] of WIRES) {
+    const w = await funded(wire);
+    slowMs = slow;
+    const cut = [];
+    for (let i = 0; i < CUT_RUNS_MAX; i++) cut.push((await rig.pay(w, CHAT, opts())).status);
+    await ok(cut.every((s) => s >= 500) && rig.outcomesOf(w).attempts === 0, `${wire}: ${CUT_RUNS_MAX} runs outlived by their payments are ended uncharged, none refused (${cut})`);
+    const from = rig.st.events.length;
+    const r = await rig.pay(w, CHAT, opts());
+    await ok(r.status === 200 && orderOf(w, from)[0] === "settle" && rig.outcomesOf(w).settled === 1,
+      `${wire}: the next run is paid BEFORE its upstream call and completes past its payment's life (${r.status} ${orderOf(w, from)} ${JSON.stringify(rig.outcomesOf(w))} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
+    slowMs = 0;
+    const other = await funded(wire), at = rig.st.events.length;
+    const q = await rig.pay(other, CHAT, opts());
+    await ok(q.status === 200 && orderOf(other, at)[0] === "upstream" && rig.outcomesOf(other).settled === 1, `${wire}: control, another wallet is served first as ever (${q.status} ${orderOf(other, at)})`);
+    // A quick failure of the model's is nobody's cut run.
+    const third = await funded(wire);
+    broken = true;
+    for (let i = 0; i < CUT_RUNS_MAX + 1; i++) await rig.pay(third, CHAT, wire === "evm" ? {} : opts());
+    broken = false;
+    const f3 = rig.st.events.length, r3 = await rig.pay(third, CHAT, opts());
+    await ok(r3.status === 200 && orderOf(third, f3)[0] === "upstream", `${wire}: control, a model that fails fast counts against nobody (${r3.status} ${orderOf(third, f3)})`);
+  }
+} finally {
+  slowMs = 0; broken = false; clearInterval(rounds);
+  await rig.stop();
+}
+console.log(`\n${pass} passed, 0 failed`);

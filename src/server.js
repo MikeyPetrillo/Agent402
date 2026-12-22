@@ -104,7 +104,7 @@ import { creditFromTx as solanaCreditFromTx } from "./solana-buyer.js";
 import { historyAwareRpc, solanaHistoryStatus } from "./solana-history-rpc.js";
 import { evmLogsStatus } from "./evm-logs-rpc.js";
 import { compositeGuardBlocked, compositeGuardRetryAfterSeconds, compositeGuardAlarmStatus, recordCompositeSpendFailure, OWN_GLOBAL_BOUND_SLUGS, recordCompositeSpendSuccess, isExpensiveCompositeSlug, isSpendGuardedSlug, spentBeforeAnswer, isLongRunningSlug, spendsBeforeSettlement, _compositeGuardState, compositeUsageSnapshot, withCompositeContext } from "./composite-spend-guard.js";
-import { gatewaySettleBreakerCheck, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
+import { gatewaySettleBreakerCheck, gatewaySettleBreakerCountKey, payerOfKey, gatewaySettleFailuresStatus, unpaidBatchesStatus, setGatewaySettleBreakerSalesLedger, gatewaySettleFirstPlan, settleFirstEnabled, noteSettleFirst, setUnsettledRunListener, setSettleFirstRouteReader } from "./gateway-settle-breaker.js";
 import { armSettleFirst, disarmSettleFirst, settleFirstStarted, markSettledFirst, settledFirstOf, setSettleFirstAmbient, setPaidBeforeRunAmbient, scopePaidBeforeRun, markFinalBeforeHandler, settleFirstRefusal, isSettleFirstRefusal, settleFirstRefusalOf, settleFirstFailedNote, markExactRequired, exactRequiredOf, settledFirstResendOf, markResendRanNothing, markSettledFirstResend, markResendEnded, resendEndedOf, isSettleFirstFailedRefund, SETTLE_FIRST_RESEND_HOLD, resendSpentBody } from "./settle-first.js";
 import { RETRY_SAME_PAYMENT } from "./payment-reject.js";
 import { batchChargeFirstDue, noteBatchChargeFirst } from "./batch-charge-first.js";
@@ -618,7 +618,8 @@ import { phaseArrivalMiddleware, markPaidHandlerStart, markCoverRefusalLine, pai
 import { slowPaidMsFromEnv, slowPaidVerdict, recentSlowPaidCalls } from "./slow-paid-calls.js";
 import { createRailValidityGuard, PAYMENT_EXPIRES_BEFORE_RUN } from "./rail-validity.js";
 import { noteSvmPayment } from "./svm-blockhash-life.js";
-import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote } from "./evm-validity.js";
+import { assertEvmValidityCovers, evmRunSecondsFor, runTimeNote, paymentSettleableUntil } from "./evm-validity.js";
+import { createCutRuns } from "./tempo-cut-runs.js";
 import { createAsyncJobs, wantsAsync } from "./async-jobs.js";
 import { isOwnReplay } from "./own-replay.js";
 import { providerRegionsMiddleware, providerRegionGate, modelRefusal, outsideProviderRegions, answerBlockedHere, KEPT_ANSWER_REFUSAL } from "./provider-regions.js";
@@ -14252,6 +14253,37 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
  * Refuses nothing else: an armed run whose payment settles is served.
  * Called after every admission that can refuse the call uncharged.
  */
+// Runs an x402 payment's own life cut short (src/tempo-cut-runs.js, the count
+// the Tempo gate keeps for its pulls). A Solana blockhash, an Algorand lastValid
+// round or an EVM validBefore the buyer chose ends the run before its answer:
+// the upstream was called, and nothing can be charged for it. Once a wallet
+// holds CUT_RUNS_MAX of them unpaid, its next run is settled before its upstream
+// work, so it completes past the payment's life and is paid. Refuses nobody.
+const x402CutRuns = createCutRuns();
+// The gateway ends a run about 5 s before its payment can no longer settle, the
+// run's ceiling 4 s before (SETTLE_MARGIN_SECONDS): one that failed in this
+// last stretch was ended by it.
+const PAYMENT_CUT_WINDOW_MS = 6_000;
+/** The wallet and the price (micro-dollars) of an x402 run, or null. */
+function cutRunBuyerOf(req, def) {
+  const key = gatewaySettleBreakerCountKey(req);
+  let price = 0;
+  try { price = Math.round(quotedPriceUsd(def, req) * 1e6); } catch { price = 0; }
+  return key && payerOfKey(key) && price > 0 ? { key: `x402:${key}`, price } : null;
+}
+/** Note how a paid run ended: cut by its payment's life, paid after its work,
+ *  or failed after it was paid for. */
+function watchCutRun(req, res, { key, price }) {
+  onSettleOutcome(req, res, () => {
+    const st = res.statusCode, first = settledFirstOf(req);
+    if (st >= 500 && first) void x402CutRuns.failed(key, price).catch(() => {});
+    else if (st === 200 && !first) void x402CutRuns.paid(key, price).catch(() => {});
+    else if (st >= 500 && !settleFirstRefusalOf(req) && res.locals.shed !== true && (paymentSettleableUntil(req) ?? Infinity) - Date.now() <= PAYMENT_CUT_WINDOW_MS) {
+      void x402CutRuns.cut(key, price).catch(() => {});
+      noteUnpaidRun(req);
+    }
+  });
+}
 // A batch's guard key, and whether its payment could be charged first.
 const batchBuyers = new WeakMap();
 async function settleFirstPlanFor(req, res, def) {
@@ -14270,6 +14302,12 @@ async function settleFirstPlanFor(req, res, def) {
   if (lane === BATCH_LANE && kind !== "exact" && !tempo) return null;
   try { plan = await gatewaySettleFirstPlan(req, { lane }); } catch { plan = null; }
   let due = plan?.due || null;
+  // The same for an x402 payment, whose own life ended its wallet's runs.
+  const cut = tempo || lane === BATCH_LANE ? null : cutRunBuyerOf(req, def);
+  if (cut) {
+    watchCutRun(req, res, cut);
+    if (!due) { try { if (await x402CutRuns.due(cut.key, cut.price)) due = { reason: "cut-runs" }; } catch { due = null; } }
+  }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
   if (!due && guarded?.first && await batchChargeFirstDue(guarded.key)) due = { reason: "batch-cut-short" };
