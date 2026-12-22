@@ -21,10 +21,10 @@ API:
 - `sql-guard` warns on a `pg_` table or function in your own schema that it does not know, since PostgreSQL extensions use that prefix. If it is your own object, send `allow: ["unknown-pg-name"]` and the statement can pass.
 
 Search:
-- In the first minutes after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.
+- While the seller index is catching up, for example after a restart, `/api/find` and `/api/route` answer from the sellers read so far and say so (`indexing: true`), where some searches were answered busy.
 
 Payments:
-- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so that wallet is asked for an exact payment instead, with nothing charged.
+- When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first. An `upto` or Circle batched payment cannot settle first, so a short-lived one from that wallet is answered with the ask for an exact payment, with nothing charged.
 
 Packages:
 - agent402-mcp 0.23.9 ships the site's current listing-text rules.

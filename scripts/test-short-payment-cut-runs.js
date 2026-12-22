@@ -76,13 +76,23 @@ try {
     slowMs = 9_000;
     for (let i = 0; i < CUT_RUNS_MAX; i++) await upto({ validForSeconds: 16 });
     slowMs = 0;
-    const from = rig.st.events.length, r = await upto(), body = JSON.parse(r.text || "{}");
+    const from = rig.st.events.length, r = await upto({ validForSeconds: 60 }), body = JSON.parse(r.text || "{}");
     await ok(r.status === 402 && body.reason === "exact_payment_required" && body.charged === false && orderOf(w, from).length === 0, `upto: after ${CUT_RUNS_MAX} cut runs the wallet is asked for an exact payment and nothing runs (${r.status} ${r.text.slice(0, 160)})`);
+    const long = await upto({ validForSeconds: 300 });
+    await ok(long.status === 200, `upto: one signed for five minutes is served whatever the cut runs (${long.status})`);
     const e = await rig.pay(w, CHAT);
-    await ok(e.status === 200 && rig.outcomesOf(w).settled === 1, `upto: the exact payment asked for is served (${e.status})`);
+    await ok(e.status === 200 && rig.outcomesOf(w).settled === 2, `upto: the exact payment asked for is served (${e.status})`);
     await ok(/for up to 15 minutes/.test(body.hint) && !/until one of its payments settles/.test(body.hint), `upto: the answer says for how long (${body.hint})`);
     const fresh = await funded("evm"), r2 = await rig.credentialFor(fresh, CHAT, { scheme: "upto" }).then((c) => rig.send(CHAT, c));
     await ok(r2.status === 200, `upto: control, another wallet's upto call is served (${r2.status})`);
+  }
+  // Short upto payments started together, from a wallet with no cut run: none is refused.
+  {
+    const w = await funded("evm");
+    slowMs = 1_000;
+    const rs = await Promise.all(Array.from({ length: 6 }, () => rig.credentialFor(w, CHAT, { scheme: "upto", validForSeconds: 25 }).then((c) => rig.send(CHAT, c))));
+    slowMs = 0;
+    await ok(rs.every((r) => r.status === 200), `upto: six short payments at once from a new wallet are all served (${rs.map((r) => r.status)})`);
   }
   // Started together on short payments: past the ones that may run unpaid, each settles first.
   {

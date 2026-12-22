@@ -10075,11 +10075,11 @@ const computeRoute = async (q, k, include, net, scoredMemo = null, meter = null)
     out.indexingNote = `the seller index is still loading on this server (${ready.state}), so an absence here is not a reading about the ecosystem - retry in ${ready.retryAfterSeconds}s`;
     out.retryAfterSeconds = ready.retryAfterSeconds;
   } else if (partial) {
-    // Ranked from the sellers indexed so far (a restart's first minutes):
+    // Ranked from the sellers indexed so far (after a restart, or a large crawl):
     // served, marked, and not kept in the answer cache.
     out.indexing = true;
     out.indexState = "indexing";
-    out.indexingNote = "this server restarted a few minutes ago and is still indexing sellers: these rows are ranked from the ones indexed so far, so an absence here is not a reading about the ecosystem - retry in 60s for the full ranking";
+    out.indexingNote = "this server is still indexing sellers: these rows are ranked from the ones indexed so far, so an absence here is not a reading about the ecosystem - retry in 60s for the full ranking";
     out.retryAfterSeconds = 60;
   }
   return out;
@@ -14276,8 +14276,9 @@ setSettleFirstRouteReader((req) => { const d = CATALOG[`${req.method} ${req.path
 // the upstream was called, and nothing can be charged for it. Once a wallet
 // holds CUT_RUNS_MAX of them unpaid, its next run is settled before its upstream
 // work, so it completes past the payment's life and is paid. An upto or Circle
-// batched payment cannot settle first: its wallet is asked for an exact payment
-// instead, uncharged (OPTION A), where the route takes one.
+// batched payment cannot settle first: a short-lived one from such a wallet is
+// answered with the ask for an exact payment, uncharged (OPTION A), where the
+// route takes one.
 const x402CutRuns = createCutRuns();
 // The gateway ends a run about 5 s before its payment can no longer settle, the
 // run's ceiling 4 s before (SETTLE_MARGIN_SECONDS): one that failed in this
@@ -14297,6 +14298,9 @@ function cutRunBuyerOf(req, def) {
 // the ones before it put at risk. This process's own; a stock client signs far
 // longer than this.
 const CUT_RUN_SHORT_LIFE_MS = 30_000;
+// A payment signed for this long outlives a run, and is served whatever its
+// wallet's cut runs (a stock client signs for five minutes).
+const CUT_RUN_LONG_LIFE_MS = 240_000;
 const shortLifeRuns = new Map(); // wallet -> micro-dollars in flight
 function shortLifeAtRisk(req, res, { key, price }) {
   const before = shortLifeRuns.get(key) || 0;
@@ -14348,7 +14352,11 @@ async function settleFirstPlanFor(req, res, def) {
   if (cut) {
     watchCutRun(req, res, cut);
     const atRisk = shortLifeAtRisk(req, res, cut);
-    if (!due && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, atRisk)) due = { reason: "cut-runs" }; } catch { due = null; } }
+    // An exact payment is only settled earlier, so runs still going count for it
+    // too. A payment that cannot settle first is refused, so only cut runs count,
+    // and only while it is itself signed for less than a run may take.
+    const canWait = kind !== "exact" && (paymentSettleableUntil(req) ?? Infinity) - Date.now() >= CUT_RUN_LONG_LIFE_MS;
+    if (!due && !canWait && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price, kind === "exact" ? atRisk : 0)) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
@@ -14402,7 +14410,7 @@ function exactPaymentRequiredBody(def, kind, reason = null) {
     tool: def.slug,
     charged: false,
     retry: "exact-payment",
-    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). An ${kind === "upto" ? "upto" : "Circle Gateway batched"} payment is not accepted from this wallet on this route ${reason === "cut-runs" ? `for up to ${Math.round(CUT_RUN_WINDOW_MS / 60_000)} minutes, because its recent runs ended when their payments expired` : "until one of its payments settles"}. Nothing was charged.`,
+    hint: `Send this call with an exact payment: sign one of the exact accepts listed first in this 402 (PAYMENT-REQUIRED). An ${kind === "upto" ? "upto" : "Circle Gateway batched"} payment is not accepted from this wallet on this route ${reason === "cut-runs" ? `for up to ${Math.round(CUT_RUN_WINDOW_MS / 60_000)} minutes, because its recent runs ended when their payments expired; one signed to stay valid for 5 minutes is accepted now` : "until one of its payments settles"}. Nothing was charged.`,
   };
 }
 // The ambient request of a settle point: the armed request of the scope the

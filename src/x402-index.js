@@ -16920,7 +16920,7 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
   let release = null;
   if (scans && routeIndexHasBacklog()) {
-    if (partialOk && routeIdx.pending.size > BACKLOG_LARGE_ENTRIES) return routeQueryInThreadRun({ ...args, indexedOnly: true }, sliceMs, onBusy, signal);
+    if (partialOk && routeIdx.pending.size > BACKLOG_LARGE_ENTRIES) return routeQueryIndexedOnly(args, sliceMs, onBusy, signal);
     const turn = backlogTurn();
     let timer = null;
     const late = partialOk ? new Promise((r) => { timer = setTimeout(() => r(undefined), BACKLOG_WAIT_MS); }) : null;
@@ -16928,7 +16928,7 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
     clearTimeout(timer);
     if (release === undefined) {
       turn.then((r) => r?.());
-      return routeQueryInThreadRun({ ...args, indexedOnly: true }, sliceMs, onBusy, signal);
+      return routeQueryIndexedOnly(args, sliceMs, onBusy, signal);
     }
   }
   // A caller that stopped waiting while this query waited for its turn (its
@@ -16969,6 +16969,14 @@ async function backlogTurn() {
   if (!routeIndexHasBacklog()) { release(); return null; }
   return release;
 }
+// Marked `partialIndex` when the query left a seller out, whatever the index
+// has taken in by the time it answers.
+async function routeQueryIndexedOnly(args, sliceMs, onBusy, signal) {
+  let skipped = false;
+  const out = await routeQueryInThreadRun({ ...args, indexedOnly: true, onSkipped: () => { skipped = true; } }, sliceMs, onBusy, signal);
+  if (skipped && out && typeof out === "object") out.partialIndex = true;
+  return out;
+}
 async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
   // In this thread a backlog is scanned, never indexed inline (see routeIndexSync).
   const steps = routeQuerySteps({ ...args, drainBacklog: false });
@@ -16993,7 +17001,6 @@ async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
     r = steps.next();
   }
   if (onBusy) onBusy(performance.now() - sliceStart);
-  if (args.indexedOnly && routeIndexHasBacklog() && r.value && typeof r.value === "object") r.value.partialIndex = true;
   return r.value;
 }
 
@@ -17065,7 +17072,7 @@ function* routeQuerySteps(args) {
   rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
   try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
 }
-function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true, indexedOnly = false }) {
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true, indexedOnly = false, onSkipped = null }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -17254,6 +17261,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
     const live = new Set(liveOrder);
     routeQueryViews++;
     const unindexed = routeIndexUnindexedLive(); // entry -> origin, scanned whole
+    if (indexedOnly && unindexed.size) onSkipped?.();
     // Which entries are in the pool this query: the routable / alias / self
     // filters, decided once per ENTRY (a seller's 500 candidate rows used to
     // re-run them 500 times). A per-query set dedupes a tool reached through
