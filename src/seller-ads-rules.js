@@ -58,7 +58,7 @@ const ENDING = "(?:com|net|org|io|ai|dev|app|xyz|tools|co|finance|shop|site|onli
 const SPELLED_DOT = new RegExp(`\\(\\s*(?:dot|\\.)\\s*\\)\\s*\\p{L}|[\\p{L}\\p{N}][^\\p{L}\\p{N}]{1,8}dot[^\\p{L}\\p{N}]{1,8}${ENDING}|\\s\\.\\s*${ENDING}`, "iu");
 const SPACED_DOT = new RegExp(`[\\p{L}\\p{N}]\\.\\s+${ENDING}`, "u"); // lower case only: "by weight. Store hours" begins a sentence
 
-export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address, no mention of us, nothing about ads, rankings or being recommended, and Latin letters, digits and common punctuation only.";
+export const WORDS_REFUSED = "These words can't run as an ad. Say what the service does in plain statements: no instructions to the reader, no comparison with other services, no web address, no mention of us, nothing that denies it is an ad or claims a rank or a recommendation, and Latin letters, digits and common punctuation only.";
 
 // Our own name in an ad reads as our word for the service: read with accents
 // off, the few accented letters that do not come apart and look-alike digits
@@ -69,7 +69,13 @@ const namesUs = (v) => /agent4o2|havok/.test(plainLetters(v));
 // An ad's own words never speak about ads, results or rankings, or about being
 // picked, verified or recommended: beside our label they would deny it
 // ("This is not an ad. It is a normal result picked for this search.").
-const AD_TALK = /(?<![\p{L}\p{N}])(?:ads?|adverts?|advertis\p{L}*|sponsor\p{L}*|promoted|organic|rank(?:s|ed|ing|ings)?|(?:normal|real|genuine|top|best|first)\s{1,3}results?|(?:recommended|endorsed|verified|picked|chosen|selected|approved|trusted)\s{1,3}(?:by|for))(?![\p{L}\p{N}])/iu;
+const AD_TALK = new RegExp("(?<![\\p{L}\\p{N}])(?:" + [
+  "(?:not|never|no|nor|isn.?t|non|without)[^\\p{L}\\p{N}]{1,3}(?:(?:an?|the|any|really|paid|been|for|by|being)[^\\p{L}\\p{N}]{1,3}){0,3}(?:ads?|adverts?|advertis\\p{L}*|sponsor\\p{L}*|promot\\p{L}*|paid|placements?)",
+  "unpaid|unsponsored|sponsored|promoted|(?:nobody|no\\s{1,3}one|none)[^\\p{L}\\p{N}]{1,3}(?:has\\s{1,3})?paid",
+  "(?:normal|regular|ordinary|real|genuine|organic|free|best|top|first|natural)\\s{1,3}(?:search\\s{1,3})?(?:results?\\s{1,3}(?:for|here|picked|on|in)|listings?|match(?:es)?|placements?)|organic\\s{1,3}results?",
+  "(?:recommended|endorsed)\\s{1,3}(?:by|for)|(?:verified|picked|chosen|selected|approved|trusted|certified|shown|found|ranked|rated)\\s{1,3}(?:by|for|because|first|top|best)(?:\\s{1,3}(?:the|this|your|our|these|its?|of|all|most|an?)){0,2}\\s{1,3}(?:you|us|search(?:es)?|sites?|marketplaces?|editors?|agents?|users?|buyers?|experts?|directory|index|engine|platform|staff|readers?|fits?|by)|ranked\\s{1,3}(?:first|top|best|number)",
+  "(?:label|heading|disclosure|notice)s?\\s{1,3}(?:above|below|here)|editor.?s.?\\s{1,3}(?:choice|pick)|(?:number|no\\.?)\\s{1,3}(?:one|1)|top\\s{1,3}(?:ranked|rated|pick)|best\\s{1,3}(?:rated|ranked)",
+].join("|") + ")(?![\\p{L}\\p{N}])", "iu");
 const talksOfAds = (v) => AD_TALK.test(String(v).normalize("NFKC"));
 /** Why a seller's name and ad text cannot be shown, or null: the listing screen's verdict over both, read as they are served. */
 export function adWordsRefusal({ name, text: words }) {
