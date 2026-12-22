@@ -418,6 +418,30 @@ check("the example's unproven lane equals the live lane under the default env", 
     assert.equal(g.crawledPayToSettledCalls, 145);
     assert.ok(!("walletNote" in g));
   });
+  check("the gate's own payer count is shown, with whether it is enough and never the figure it is held to", () => {
+    const small = { ...PROVEN, origin: "https://small.example", payToByNetwork: { "eip155:8453": W_LIVE } };
+    const ask = (payers, settled = 5) => build([small], { [small.origin]: settled }, { sorMinPayers: 3, getGateEvidence: () => ({ wallet: W_LIVE, settled, payers, byWallet: new Map([[W_LIVE, { settled, payers }]]) }) }).handler({ origin: "small.example" });
+    const one = ask(1);
+    assert.equal(one.routerGate.distinctPayers, 1);
+    assert.equal(one.routerGate.meetsPayerThreshold, false);
+    assert.ok(!Object.keys(one.routerGate).some((k) => /min.*payer|payerThreshold$/i.test(k) && k !== "meetsPayerThreshold"), "the floor's figure is not a field");
+    assert.ok(one.provenBlockers.some((b) => /payer floor/.test(b)), "a payer shortfall is named among the blockers");
+    assert.equal(ask(3).routerGate.meetsPayerThreshold, true);
+    assert.ok(!ask(3).provenBlockers.some((b) => /payer floor/.test(b)));
+    const unknown = ask(undefined).routerGate;
+    assert.ok(unknown.distinctPayers === null && unknown.meetsPayerThreshold === null, "an unread payer count is null, not zero");
+  });
+  check("the advertised payTo's figure never contradicts the gate's own count at that wallet", () => {
+    const small = { ...PROVEN, origin: "https://small.example", payToByNetwork: { "eip155:8453": W_LIVE } };
+    const scan = { advertisedPayTo: W_LIVE, checked: true, settlementsObserved: 0, observedAtAdvertisedAddress: false, note: "we have observed no settlements" };
+    const ask = (s, wallet = W_LIVE) => build([small], { [small.origin]: 5 }, { getPayToEvidence: () => s, getGateEvidence: () => ({ wallet, settled: 5, payers: 1, byWallet: new Map([[wallet, { settled: 5, payers: 1 }]]) }) }).handler({ origin: "small.example" }).advertisedPayTo;
+    assert.equal(ask(scan).settlementsObserved, 5);
+    assert.equal(ask(scan).observedAtAdvertisedAddress, true);
+    assert.doesNotMatch(ask(scan).note, /no settlements/);
+    assert.ok(ask({ advertisedPayTo: W_LIVE, checked: false, reason: "no on-chain merchant scan available" }).checked === true, "the gate's count stands in for a scan not run");
+    assert.deepEqual(ask(scan, W_OLD), scan, "payments counted at another wallet change nothing");
+    assert.deepEqual(ask({ ...scan, settlementsObserved: 9 }), { ...scan, settlementsObserved: 9 }, "a larger scan figure stands");
+  });
   check("no evidence, or no readable payTo: nothing is claimed", () => {
     const g = tool(null, [moved]).handler({ origin: "moved.example" }).routerGate;
     assert.equal(g.measuredAtWallet, null);

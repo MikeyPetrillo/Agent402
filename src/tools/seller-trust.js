@@ -76,13 +76,19 @@ export const WALLET_MISMATCH_NOTE = "measured at a wallet other than the payTo t
 
 /** routerGate's wallet fields: where its figures were measured, the payTo the
  *  seller's 402 named at our last crawl, and the calls counted at that payTo.
- *  Reporting only: the gate's figures and every verdict are unchanged, and no
- *  per-wallet payer count is published. */
-export function gateWalletFields({ evidence, crawledPayTo }) {
+ *  Reporting only: the gate's figures and every verdict are unchanged. The one
+ *  payer figure is the gate's own (`distinctPayers`, with whether it is
+ *  enough); no payer count is published for any other wallet. */
+export function gateWalletFields({ evidence, crawledPayTo, minPayers = null }) {
   const measuredAt = typeof evidence?.wallet === "string" ? evidence.wallet : null;
   const own = crawledPayTo && evidence?.byWallet instanceof Map ? evidence.byWallet.get(crawledPayTo) : null;
   const same = measuredAt && crawledPayTo ? measuredAt === crawledPayTo : null;
+  // Null when the evidence names no payer count: unknown is not zero.
+  const counted = evidence?.payers;
+  const payers = counted === undefined || counted === null || !Number.isFinite(Number(counted)) ? null : Number(counted);
   return {
+    distinctPayers: payers,
+    ...(minPayers != null ? { meetsPayerThreshold: payers === null ? null : payers >= minPayers } : {}),
     measuredAtWallet: measuredAt,
     crawledPayTo: crawledPayTo || null,
     measuredAtCrawledPayTo: same,
@@ -91,7 +97,19 @@ export function gateWalletFields({ evidence, crawledPayTo }) {
   };
 }
 
-export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGateEvidence, getPayToEvidence, getToolVerdicts, getUnprovenMaxUsd = baseUnprovenAllowanceUsd, execTiers, sorThreshold = 50, sorCap = 0.005, settlementNetwork = "eip155:8453", selfHost = "" }) {
+/** What the merchant scan saw at the advertised address, beside what the gate
+ *  counted there. The scan covers only the busiest receivers, so it reads 0
+ *  for a small seller whose payments the gate did count at that same wallet:
+ *  the two figures must not contradict each other in one answer. */
+export function payToEvidenceWithGate(scan, gate) {
+  const counted = Number(gate?.crawledPayToSettledCalls) || 0;
+  const at = typeof scan?.advertisedPayTo === "string" ? scan.advertisedPayTo.toLowerCase() : null;
+  if (!at || at !== gate?.crawledPayTo || !(counted > (Number(scan.settlementsObserved) || 0))) return scan;
+  const { reason: _unchecked, ...rest } = scan;
+  return { ...rest, checked: true, settlementsObserved: counted, observedAtAdvertisedAddress: true, note: "the address this seller advertises is one we have observed receiving settlements" };
+}
+
+export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGateEvidence, getPayToEvidence, getToolVerdicts, getUnprovenMaxUsd = baseUnprovenAllowanceUsd, execTiers, sorThreshold = 50, sorMinPayers = null, sorCap = 0.005, settlementNetwork = "eip155:8453", selfHost = "" }) {
   // Without the router's own per-route verdicts this tool could only guess at
   // the lanes, so the wiring has to hand them in.
   if (typeof getToolVerdicts !== "function") throw new Error("seller-trust needs getToolVerdicts (the router's per-route dispatch verdicts)");
@@ -137,7 +155,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
           priceRangeUsd: { min: 0.005, max: 0.02 },
           advertisedNetworks: ["eip155:8453"],
           settledCallsObserved: 3,
-          routerGate: { settledCalls: 3, settlementThreshold: 50, meetsSettlementThreshold: false, advertisesSettlementNetwork: true, cheapestPaidToolUsd: 0.005, routerUnderlyingCapUsd: 0.005, hasToolWithinRouterCap: true, measuredAtWallet: "0x1111111111111111111111111111111111111111", crawledPayTo: "0x1111111111111111111111111111111111111111", measuredAtCrawledPayTo: true, crawledPayToSettledCalls: 3 },
+          routerGate: { settledCalls: 3, settlementThreshold: 50, meetsSettlementThreshold: false, advertisesSettlementNetwork: true, cheapestPaidToolUsd: 0.005, routerUnderlyingCapUsd: 0.005, hasToolWithinRouterCap: true, distinctPayers: 1, meetsPayerThreshold: false, measuredAtWallet: "0x1111111111111111111111111111111111111111", crawledPayTo: "0x1111111111111111111111111111111111111111", measuredAtCrawledPayTo: true, crawledPayToSettledCalls: 3 },
           lanes: {
             proven: { eligible: false, chain: "base", toolCount: 0, cheapestUsd: null, cheapestTier: null, tiers: [], blockers: ["settled calls observed on-chain are below the router's settlement floor (routerGate.settlementThreshold)"] },
             unproven: exampleUnprovenLane({ priceUsd: 0.005, execTiers }),
@@ -201,6 +219,10 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
       const asProven = !isSelf && lanes.proven.eligible;
       const gateBlockers = a.blockers.filter((b) => !b.startsWith("no paid resource at or under"));
       const provenBlockers = asProven ? [] : [...gateBlockers, ...lanes.proven.blockers.filter((b) => !gateBlockers.length || /route-execute tier/.test(b))];
+      const gate = typeof getGateEvidence === "function"
+        ? { ...a.gate, ...gateWalletFields({ evidence: getGateEvidence(detail.origin), crawledPayTo: crawledPayTo(detail, settlementNetwork), minPayers: sorMinPayers }) }
+        : a.gate;
+      if (!asProven && gate.meetsPayerThreshold === false) provenBlockers.unshift("distinct payers observed on-chain are below the router's payer floor (routerGate.distinctPayers)");
       const viaUnproven = !isSelf && !asProven && lanes.unproven.eligible;
       const routable = asProven || viaUnproven;
       return {
@@ -225,10 +247,8 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
         settledCallsObserved: a.gate.settledCalls,
         // What the seller CLAIMS as its payTo, against what we have observed
         // receiving money. A claim is not a receipt.
-        ...(typeof getPayToEvidence === "function" ? { advertisedPayTo: getPayToEvidence(detail) } : {}),
-        routerGate: typeof getGateEvidence === "function"
-          ? { ...a.gate, ...gateWalletFields({ evidence: getGateEvidence(detail.origin), crawledPayTo: crawledPayTo(detail, settlementNetwork) }) }
-          : a.gate,
+        ...(typeof getPayToEvidence === "function" ? { advertisedPayTo: payToEvidenceWithGate(getPayToEvidence(detail), gate) } : {}),
+        routerGate: gate,
         lanes: isSelf
           ? { proven: { ...lanes.proven, eligible: false, blockers: ["this host is the local catalog"] }, unproven: { ...lanes.unproven, eligible: false, reason: "this host is the local catalog" } }
           : { proven: { ...lanes.proven, eligible: asProven, blockers: provenBlockers }, unproven: lanes.unproven },
@@ -252,7 +272,7 @@ export function buildSellerTrustTool({ getSellerDetail, getSettledCalls, getGate
           "healthScore measures whether the manifest parsed, NOT whether paid routes work - read it with `paywall`, never instead of it",
           "routableByOurRouter is true when either lane can pay; the unproven lane read here is the Base one, bounded by its ceiling and daily caps, and flagged unproven on the buyer's receipt - read routableAsProven for the proven-only answer",
           "routerGate.routerUnderlyingCapUsd is the cheapest route-execute tier's cap; lanes.proven.tiers lists every tier that can pay a proven route",
-          ...(typeof getGateEvidence === "function" ? ["routerGate.settledCalls was measured at routerGate.measuredAtWallet; routerGate.crawledPayTo is the Base payTo the seller's 402 named at our last crawl, and the router reads the live 402 again before it pays"] : []),
+          ...(typeof getGateEvidence === "function" ? ["routerGate.distinctPayers counts the outside wallets behind routerGate.settledCalls (null = not counted); payments funded from the wallet the seller is paid at, or made from our own wallets, are left out of both", "routerGate.settledCalls was measured at routerGate.measuredAtWallet; routerGate.crawledPayTo is the Base payTo the seller's 402 named at our last crawl, and the router reads the live 402 again before it pays"] : []),
         ],
         evidenceSource: "x402 seller crawl + on-chain settlement counts + the router's per-route dispatch verdicts",
       };

@@ -2918,6 +2918,7 @@ for (const tier of EXEC_TIERS) {
     getUnprovenMaxUsd: () => baseUnprovenAllowanceUsd(),
     execTiers: EXEC_TIERS,
     sorThreshold: SOR_MIN_SETTLED_TX,
+    sorMinPayers: SOR_MIN_DISTINCT_PAYERS,
     sorCap: EXEC_TIERS[0].underlyingMaxUsd,
     settlementNetwork: "eip155:8453",
     selfHost: (() => { try { return new URL(BASE_URL).host.toLowerCase(); } catch { return ""; } })(),
