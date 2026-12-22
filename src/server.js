@@ -1293,7 +1293,7 @@ import { createSpendStatement, SPEND_STATEMENT_PATH, STATEMENT_WALLET_HEADER, ST
 import { createIdentityReadLimit } from "./identity-read-limit.js";
 import { withCapRefusalCount, upstreamCapsWord, upstreamCapRefusals } from "./upstream-cap-refusals.js";
 import { pageToolsFor, PAGE_TOOLS_PATH } from "./webmcp-tools.js";
-import { issueChallenge, verifySolution, isComputePayable, powInfo, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
+import { issueChallenge, verifySolution, isComputePayable, powInfo, challengeUrlHelp, POW_DIFFICULTY, verifyHeartbeatToken, PROBE_POW_SLUG, powReplayFlush, WALLET_ONLY_SLUGS } from "./pow.js";
 import { withReadTime, runWithReadTime, isLiveDataTool, ageSecondsOf, READ_TIME_OUTPUT_FIELDS, CACHED_FIELD } from "./read-time.js";
 import { createLimiter as createRateLimiter, LIMITS_LABEL as POW_LIMITS_LABEL, limiterKey, limitedWithRetryAfter, retryAfterSecondsOf, retryAfterFromError, toolErrorRetryAfter } from "./rate-limit.js";
 import { createPowChallengeLimit } from "./pow-challenge-limit.js";
@@ -10840,6 +10840,12 @@ app.get("/api/pow/challenge", (req, res) => {
     return res.status(429).json({ error: `Too many challenge requests (${POW_CHALLENGE_PER_MIN}/min). Solve the ones you have, or pay via x402.` });
   }
   const requested = (req.query.slug || req.query.path || "").toString().replace(/^.*\//, "");
+  // The address on its own (as challengeUrl names it) is a request missing its
+  // slug, not an unknown tool: say what to add.
+  if (!requested) {
+    const { challengeUrlTemplate, challengeUrlExample } = challengeUrlHelp(BASE_URL);
+    return res.status(400).json({ error: "Missing slug: a challenge is issued for one tool. Add ?slug=<tool>.", challengeUrlTemplate, challengeUrlExample, eligibleTools: `${BASE_URL}/api/pow` });
+  }
   // Challenges are strictly scoped to one known compute-payable tool — no
   // wildcard tokens, so a solved challenge can never be retargeted.
   if (!POW_SLUGS.has(requested)) {
@@ -11276,6 +11282,7 @@ app.get("/api/pricing", (_req, res) => {
       protocol: "proof-of-work",
       summary: "No wallet? Solve a sha256 puzzle (a fraction of a second of CPU) instead - no money, no AI tokens, no model involved.",
       challengeUrl: `${BASE_URL}/api/pow/challenge`,
+      ...challengeUrlHelp(BASE_URL),
       info: `${BASE_URL}/api/pow`,
       difficultyBits: POW_DIFFICULTY,
       eligibleTools: [...POW_SLUGS].sort(),

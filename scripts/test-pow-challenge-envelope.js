@@ -98,11 +98,24 @@ try {
   const unknownBody = await unknown.json();
   ok(typeof unknownBody.error === "string" && unknownBody.error.includes("Unknown"), `unknown-slug error mentions 'Unknown' (got '${unknownBody.error}')`);
 
-  // Negative: missing slug → 404 (no wildcard tokens — a future regression
+  // Negative: missing slug → 400 that says what to add (no wildcard tokens — a future regression
   // that issued a wildcard challenge would let a free-tier caller hit any
   // tool with one challenge).
   const noSlug = await fetch(`${BASE}/api/pow/challenge`);
-  ok(noSlug.status === 404, `no slug → 404 (got ${noSlug.status}) — no wildcard tokens`);
+  ok(noSlug.status === 400, `no slug → 400 (got ${noSlug.status}) — no wildcard tokens`);
+  const noSlugBody = await noSlug.json();
+  ok(!noSlugBody.token && !noSlugBody.challenge && /slug/.test(noSlugBody.error), "no slug: no challenge issued, and the error names the missing slug");
+
+  // Every surface that names the bare address gives one that works as written
+  // (an outside agent followed the bare one to a 404, 2026-12-21).
+  const manifest = await (await fetch(`${BASE}/.well-known/x402`)).json();
+  const pricing = await (await fetch(`${BASE}/api/pricing`)).json();
+  for (const [where, o] of [["/api/pow", info], ["/.well-known/x402", manifest.payment?.proofOfWork], ["/api/pricing", pricing.altPayment], ["the 400 itself", noSlugBody]]) {
+    ok(o?.challengeUrlTemplate?.endsWith("/api/pow/challenge?slug={slug}"), `${where} names the slug in challengeUrlTemplate`);
+    const u = new URL(o.challengeUrlExample);
+    const ex = await fetch(`${BASE}${u.pathname}${u.search}`);
+    ok(ex.status === 200 && (await ex.json()).slug === u.searchParams.get("slug"), `${where}: challengeUrlExample answers with a challenge`);
+  }
 
   console.log(`\n${pass} passed`);
   proc.kill("SIGKILL");
