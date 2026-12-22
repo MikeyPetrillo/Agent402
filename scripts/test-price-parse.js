@@ -65,4 +65,11 @@ eq(priceToMicroUsd({ amount: "10000", currency: "0x00000000000000000000000000000
   "an unknown token contract cannot be sized");
 eq(priceToMicroUsd({ amount: "5", currency: "USDC" }), 5000000,
   "a ticker with no payment context stays a dollar figure");
+// A ticker in `asset` beside a network: a whole amount that is no per-call
+// price in dollars is base units; a small whole or a fractional one is dollars.
+eq(priceToMicroUsd({ amount: "5000", asset: "USDC", network: "eip155:8453" }), 5000, "5000 of USDC on a named network is $0.005, never $5000");
+eq(priceToMicroUsd({ amount: 20000, asset: "USDC", network: "base" }), 20000, "a numeric amount reads the same way ($0.02)");
+eq(priceToMicroUsd({ amount: "2", asset: "USDC", network: "eip155:8453" }), 2000000, "a small whole amount beside a ticker stays dollars ($2)");
+eq(priceToMicroUsd({ amount: "0.005", asset: "USDC", network: "eip155:8453" }), 5000, "a fractional amount beside a ticker stays dollars");
+eq(priceToMicroUsd({ amount: "5000", asset: "USDC" }), 5000000000, "with no network the ticker is a label and the amount stays dollars");
 console.log(`test-price-parse: ${n} assertions OK`);

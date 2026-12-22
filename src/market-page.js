@@ -78,7 +78,7 @@ const usdExact = (n) => {
 /** Per-chain identity + copy. Add a chain here (not a new route) once it has
  *  a live page. Ordered to match src/rails.js (primary rail first). */
 import { marketTerminalHtml, TERMINAL_CSS, compactUsd, trendOf } from "./market-terminal.js";
-import { crawlIntervalLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
+import { crawlIntervalLabel, reprobeLabel, discoveryIntervalLabel } from "./crawl-cadence.js";
 
 import { repoUrl } from "./repo-link.js";
 import { publicIndexChains, PUBLIC_INDEX_ANCHOR } from "./facilitator-public-index.js";
@@ -1649,7 +1649,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       <div style="display:flex;flex-direction:column;">${[
         "Discovery: the x402 Bazaar discovery listing plus our own crawler, plus anyone who self-registers at POST /api/index/register.",
         "We read each seller's manifest for its tools, routes and prices, and its live 402 challenge for the chains it accepts.",
-        `A probe ${crawlIntervalLabel()} records whether the manifest and challenge still respond. Probes are never paid calls.`,
+        `Each site is read ${reprobeLabel()}, to see that its manifest still answers. Its paid routes are checked separately and less often. Checks are never paid calls.`,
         "Rolling health feeds the Smart Order Router, which routes around sellers that are down.",
       ].map((body_, i) => `<div style="display:grid;grid-template-columns:26px 1fr;gap:var(--sp-3);padding:var(--sp-3) 0;border-bottom:1px solid var(--hairline);"><span style="font-family:var(--font-mono);font-size:var(--fs-xs);color:var(--accent);">${String(i + 1).padStart(2, "0")}</span><span style="font-size:var(--fs-md);line-height:1.55;color:var(--muted);">${esc(body_)}</span></div>`).join("")}</div>
       <p style="font-size:var(--fs-sm);line-height:1.6;color:var(--faint);margin:var(--sp-3h) 0 0;">No editorial gate and no pay-for-placement. A row can be corrected or withdrawn on request (see below), and a seller that stops answering is marked unreachable.</p>
@@ -1674,7 +1674,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
   <div class="ml-cta-panel" style="margin:var(--sp-7) 0 0;background:var(--panel);border:1px solid var(--hairline);padding:var(--sp-7) var(--sp-7);position:relative;overflow:hidden;border-radius:var(--radius);">
     <div style="position:relative;">
       <h2 style="font-weight:700;font-size:var(--fs-2xl);letter-spacing:-.02em;margin:0 0 var(--sp-3);color:var(--on-panel);">Add your API to the index.</h2>
-      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Listing is free, takes no signup and deducts nothing from your price. Serve a 402 and register the origin: the crawler reads it at once and re-probes it ${crawlIntervalLabel()}.</p>
+      <p style="font-size:var(--fs-base);line-height:1.6;color:var(--on-panel-muted);margin:0 0 var(--sp-5);max-width:var(--measure);">Listing is free, takes no signup and deducts nothing from your price. Serve a 402 and register the origin: the crawler reads it at once and re-probes it ${reprobeLabel()}.</p>
       <div style="display:flex;gap:var(--sp-3);flex-wrap:wrap;">
         <a class="btn btn-primary" href="/sell">List your API - free →</a>
         <a href="/leaderboard" style="background:transparent;border:1.5px solid var(--panel-rule-2);color:var(--on-panel);font-family:var(--font-mono);font-weight:700;font-size:var(--fs-md);text-decoration:none;padding:var(--sp-3) var(--sp-5);">SEE THE LEADERBOARD</a>
@@ -1701,7 +1701,7 @@ function* marketPageAllSteps(baseUrl, { snapshot, leaderboardSnap, economySnap, 
       "@type": "Dataset",
       "@id": `${baseUrl}/marketplace#dataset`,
       name: "x402 seller index",
-      description: `Crawl of every discoverable x402 seller, re-probed ${crawlIntervalLabel()}: origin, advertised tools with route and price, settlement networks from the 402 challenge, last successful fetch and rolling crawl health. Discovery is the x402 Bazaar discovery listing plus Agent402's own crawler.`,
+      description: `Crawl of every discoverable x402 seller, re-probed ${reprobeLabel()}: origin, advertised tools with route and price, settlement networks from the 402 challenge, last successful fetch and rolling crawl health. Discovery is the x402 Bazaar discovery listing plus Agent402's own crawler.`,
       license: "https://www.gnu.org/licenses/agpl-3.0.html",
       isAccessibleForFree: true,
       variableMeasured: [

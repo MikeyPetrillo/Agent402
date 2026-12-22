@@ -81,7 +81,9 @@ ok(packs.length >= 60, `the skill packs are built (${packs.length})`);
   for (const slug of ["image-gen-premium", "v1-images-fast", "v1-images-pro", "v1-images-edit", "v1-videos"]) ok(isLongRunningSlug(slug), `${slug} is long-running (EVM exact only: settlement runs after a handler that outlives an AVM validity window)`);
   ok(isIdentityBoundRoute({ slug: "attest" }) && !isLongRunningSlug("attest"), "attest is identity-bound (the handler needs the signed EIP-3009 payer)");
   const canary = readFileSync(new URL("./algorand-rail-canary.js", import.meta.url), "utf8");
-  ok(/const expectedNoAvm = isIdentityBoundRoute\(t\) \|\| isLongRunningSlug\(t\.slug\);/.test(canary), "the sweep expects a missing Algorand accept from exactly those two server rules");
+  ok(/const expectedNoAvm = isIdentityBoundRoute\(t\) \|\| isLongRunningSlug\(t\.slug\) \|\| uptoOnly;/.test(canary)
+    && /const uptoOnly = isUptoOnlyRow\(t\) && \(paymentRequired\.accepts \|\| \[\]\)\.length > 0 && paymentRequired\.accepts\.every\(\(a\) => a\.scheme === "upto"\);/.test(canary),
+  "the sweep expects a missing Algorand accept from exactly three server rules: those two, and a row marked upto-only whose 402 offers upto alone");
   ok(/EXIT_UNFUNDED = 3/.test(canary) && /if \(out === "unfunded"\) \{ unfunded\(\); break; \}/.test(canary) && /process\.exit\(EXIT_UNFUNDED\)/.test(canary), "...and stops with the funding exit code when its own wallet cannot pay");
 }
 

@@ -71,6 +71,7 @@ jobs:
         # Wallet/pow secrets scoped to THIS step only (audit R-07).
         env:
           ALGORAND_BURNER_MNEMONIC: ${{ secrets.ALGORAND_BURNER_MNEMONIC }}
+          ALGORAND_ALGOD_BACKUP_URL: ${{ secrets.ALGORAND_ALGOD_BACKUP_URL }}
           POW_SECRET: ${{ secrets.POW_SECRET }}
           CANARY_MAX_USD: ${{ inputs.max_usd || '15' }}
           CANARY_TOOL_MAX_USD: ${{ inputs.tool_max_usd || '0.25' }}
@@ -85,6 +86,9 @@ jobs:
             echo "result=noconfig" >> "$GITHUB_OUTPUT"; exit 0
           fi
           [ -n "$ALGORAND_BURNER_MNEMONIC" ] && echo "::add-mask::$ALGORAND_BURNER_MNEMONIC"
+          # The node address holds a key in its path: mask that part on its own too.
+          NODE_KEY="${ALGORAND_ALGOD_BACKUP_URL##*/}"
+          if [ "${#NODE_KEY}" -ge 12 ]; then echo "::add-mask::$NODE_KEY"; fi
           # Exit 3 is the sweep's own wallet holding less USDC than a price
           # (EXIT_UNFUNDED in the script): funding, filed apart from a rail failure.
           set +e

@@ -15,6 +15,7 @@ export const CLASS_TEXT = {
   "charged-no-answer": "**charged with no answer**: a paid request got no HTTP answer and its payment landed on chain, or could not be ruled out.",
   "no-answer": "**no answer**: a paid request got no HTTP answer on its last attempt; its payment is not on chain.",
   "charged-empty": "**charged, empty answer**: a 200 with an empty or unreadable body, after settlement.",
+  "node-refused": "**chain nodes refused the sweep**: no public Algorand node would prepare a payment for these tools, so they were not tested. Nothing was sent or charged; this is no verdict on a tool or the rail.",
   "aborted": "**sweep aborted**: the sweep stopped before measuring every tool.",
 };
 

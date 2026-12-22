@@ -362,11 +362,69 @@ export function isBuyerNetworkError(e) {
   }
   return false;
 }
+/**
+ * True when a chain node ANSWERED the runner's own read (the suggested params
+ * a payment is built from) with a refusal: 403, 429 or a 5xx. Nothing was sent
+ * to us and nothing was charged, so it is no verdict on the tool: in the run of
+ * 2026-12-21 one public node began answering 403 after 54 purchases and 101
+ * tools were filed as tool failures. The sweep signs through its next node
+ * (nodeRing). Any other status (a 400) stays a failure: the request was wrong.
+ */
+export function isChainNodeRefusal(e) {
+  for (let x = e, depth = 0; x && depth < 5; x = x.cause, depth++) {
+    const m = /\/v2\/[\w/.-]{0,200} failed with status (\d{3})\b/.exec(String(x.message || "").slice(0, 1000));
+    if (m) { const st = Number(m[1]); return st === 403 || st === 429 || st >= 500; }
+  }
+  return false;
+}
+/** The chain nodes a sweep signs through, in order: `current` is the one in
+ *  use, `next()` moves on after a refusal and wraps, so a node that refused
+ *  for a while is asked again. A single node stays where it is. */
+export function nodeRing(urls) {
+  const list = [...new Set((Array.isArray(urls) ? urls : String(urls || "").split(",")).map((u) => String(u).trim().replace(/\/+$/, "")).filter(Boolean))];
+  let i = 0;
+  return { list, get current() { return list[i]; }, next() { i = (i + 1) % list.length; return list[i]; } };
+}
+
+/** `fetchImpl` with a node's base path put back: the Algorand client resolves
+ *  "/v2/..." against a node's address and keeps its host alone, so a node
+ *  reached under a path (one that carries the account's key) was asked at the
+ *  root and refused. Requests to any other host are passed on as they are. */
+export function nodePathFetch(urls, fetchImpl) {
+  const bases = new Map();
+  for (const u of urls) { try { const x = new URL(u), path = x.pathname.replace(/\/+$/, ""); if (path) bases.set(x.origin, path); } catch { /* not a node address */ } }
+  if (!bases.size) return fetchImpl;
+  return (input, init) => {
+    if (typeof input !== "string" && !(input instanceof URL)) return fetchImpl(input, init);
+    const url = new URL(String(input)), base = bases.get(url.origin);
+    if (!base || url.pathname === base || url.pathname.startsWith(`${base}/`)) return fetchImpl(input, init);
+    url.pathname = base + url.pathname;
+    return fetchImpl(url.href, init);
+  };
+}
+/** `text` with each node's path (it can hold a key) taken out: the run's
+ *  report is a public artifact. */
+export function withoutNodePaths(text, urls) {
+  let out = String(text);
+  for (const u of urls) {
+    let path = "", query = []; try { const x = new URL(u); path = x.pathname.replace(/\/+$/, ""); query = [...x.searchParams.values(), x.username, x.password]; } catch { /* not a node address */ }
+    for (const part of [path, ...path.split("/"), ...query].filter((x) => x.length >= 12)) out = out.replaceAll(part, "[node path]");
+  }
+  return out;
+}
+
+/** True when the catalog row says the route is paid from a credits key only:
+ *  its 402 offers no x402 payment, so there is nothing for this sweep to buy. */
+export const isCreditsOnlyRow = (row) => Array.isArray(row?.paymentMethods) && row.paymentMethods.length > 0 && row.paymentMethods.every((m) => m === "credits");
+/** True when the catalog row says the route's one x402 scheme is `upto` (it
+ *  charges what the run read), which is offered on EVM networks alone. */
+export const isUptoOnlyRow = (row) => Array.isArray(row?.x402Schemes) && row.x402Schemes.length > 0 && row.x402Schemes.every((m) => m === "upto");
+
 /** The error's message with its cause chain's codes and messages, for a log line. */
-export function errorText(e, max = 200) {
+export function errorText(e, max = 200, clean = (t) => t) {
   const parts = [];
   for (let x = e, depth = 0; x && depth < 4; x = x.cause, depth++) parts.push([x.code, x.message || String(x)].filter(Boolean).join(" "));
-  return parts.join(" <- ").slice(0, max);
+  return clean(parts.join(" <- ")).slice(0, max);
 }
 /** The failure classes a finished report holds, by the report's own buckets,
  *  for an alert that names only what failed. */
@@ -378,6 +436,7 @@ export function failedClasses(report, unexpectedNoAvm = []) {
   if ((report.chargedNoAnswer?.length || 0) + (report.chargeUnverified?.length || 0)) out.push("charged-no-answer");
   if (report.noAnswer?.length) out.push("no-answer");
   if (report.chargedEmpty?.length) out.push("charged-empty");
+  if (report.nodeRefused?.length) out.push("node-refused");
   if (report.aborted && !out.length) out.push("aborted");
   return out;
 }

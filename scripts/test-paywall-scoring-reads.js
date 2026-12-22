@@ -6,7 +6,8 @@
 // that holds a reading and has fewer than MIN_SAMPLES.paywallUptime in the
 // window is read again once a day has passed since its last reading, from a
 // budget of its own per cycle (X402_PAYWALL_SCORING_PER_CYCLE), until it has
-// the minimum (src/x402-index.js paywallScoringTurn).
+// the minimum (src/x402-index.js paywallScoringTurn). One whose entry holds no
+// reading is read from up to half of that budget, at most once a day.
 //
 // What is pinned, on a fake clock over a stub fleet with the real reputation
 // fold (src/seller-reputation.js foldEntry and its loaded state):
@@ -115,7 +116,7 @@ const fleetOf = () => {
   fleet.push({ origin: "https://one.example.test", readings: [t0] });
   // Sellers already at the minimum: one reading on each of the last 5 days.
   for (let i = 0; i < 6; i++) fleet.push({ origin: `https://full${i}.example.test`, readings: [1, 2, 3, 4, 5].map((d) => t0 - d * DAY + i * HOUR) });
-  // A seller with no reading at all: the rotation's to read first.
+  // A seller with no reading at all.
   fleet.push({ origin: "https://none.example.test", readings: [] });
   // Padding the cache so the rotation reads each seller days apart, as in production.
   for (let i = 0; i < 400; i++) fleet.push({ origin: `https://pad${i}.pad.test`, readings: [1, 2, 3, 4, 5].map((d) => t0 - d * DAY) });
@@ -143,7 +144,7 @@ const fleetOf = () => {
   const fullScoring = [...reads].filter(([o]) => /full\d|pad\d/.test(o)).flatMap(([, rs]) => rs).filter((r) => r.kind === "scoring");
   ok(fullScoring.length === 0, `a seller at the minimum takes no scoring read (${fullScoring.length})`);
   const none = reads.get("https://none.example.test");
-  ok(!none.length || none[0].kind === "rotation", `a seller with no reading is left to the rotation for its first one (${JSON.stringify(none.slice(0, 2).map((r) => r.kind))})`);
+  ok(none.length >= MIN && none[0].at < t0 + DAY && none.slice(1, MIN).every((r, k) => r.at - none[k].at < DAY + 2 * CRAWL_INTERVAL_MS), `a seller with no reading gets its first within the day, then one a day to the minimum (${none.slice(0, MIN).map((r) => ((r.at - t0) / HOUR).toFixed(1))} h)`);
   ok(maxOf(cycleCaps) <= PAYWALL_SCORING_PER_CYCLE, `no cycle exceeds the budget (${maxOf(cycleCaps)})`);
 
   // The same fleet with no scoring budget: the full sellers' reads are identical.
@@ -183,7 +184,25 @@ const fleetOf = () => {
   __adoptReputationForTest({ v: 1, since: t0, updatedAt: now, sellers: { [o]: foldEntry(null, prev, now) } });
   ok(paywallScoringTurn(prev, o, now) === true, "one reading, a day old: due");
   ok(paywallScoringTurn({ paywall: { ...prev.paywall, at: now - 23 * HOUR } }, o, now) === false, "one reading, 23 hours old: not due");
-  ok(paywallScoringTurn({ paywall: null }, o, now) === false, "no reading: not due");
+  // No reading held: read from at most half the budget, and not again inside a
+  // day of the last try, whether or not that try read anything.
+  {
+    resetBudgets({ cursor: 1, recheckBudget: 0, scoringBudget: 4 });
+    const none = { paywall: null }, turns = [];
+    for (let i = 0; i < 6; i++) turns.push(turnOf(none, { now, origin: `https://unread${i}.example.test`, tools: null }));
+    ok(turns.filter((t) => t === "scoring").length === 2 && budgets().scoring === 2, `sellers with no reading take at most half the budget (${turns.map(String)})`);
+    ok(turnOf(prev, { now, origin: o, tools: null }) === "scoring", "and the rest is left for a seller part way to its score");
+    resetBudgets({ cursor: 1, recheckBudget: 0, scoringBudget: 50 });
+    const again = (at) => paywallScoringTurn(none, "https://unread0.example.test", at);
+    ok(again(now) === true && turnOf(none, { now, origin: "https://unread0.example.test", tools: null }) === "scoring" && again(now + 23 * HOUR) === false && again(now + DAY) === true, "one that was tried is not tried again for a day, though it still holds no reading");
+    // The entry lost its reading, the reputation record did not: still a day apart.
+    const lost = "https://lost.example.test", readAt = now - 2 * HOUR;
+    __adoptReputationForTest({ v: 1, since: t0, updatedAt: now, sellers: { [lost]: foldEntry(null, { paywall: { ok: true, status: 402, at: readAt } }, readAt) } });
+    ok(paywallScoringTurn(none, lost, now) === false && paywallScoringTurn(none, lost, readAt + DAY) === true, "a reading the entry no longer holds, but the reputation record does, is counted from");
+    __adoptReputationForTest({ v: 1, since: t0, updatedAt: now, sellers: { [o]: foldEntry(null, prev, now) } });
+    resetBudgets({ cursor: 1, recheckBudget: 0, scoringBudget: 0 });
+    ok(turnOf(none, { now, origin: "https://unread9.example.test", tools: null }) === false, "no budget: none is read");
+  }
   ok(paywallScoringTurn(prev, null, now) === false, "no seller key: not due");
   __setReputationEnabledForTest(false);
   ok(paywallScoringTurn(prev, o, now) === false, "reputation not recorded in this process: not due");
