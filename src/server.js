@@ -56,7 +56,7 @@ setGlobalDispatcher(new UndiciAgent({ allowH2: false, connect: withDistrust({ fa
 // is a TIMER firing, so a blocked loop is indistinguishable from an unreachable
 // upstream - which is what seven CDP verify failures looked like on 2026-08-30
 // while CDP answered from outside in 15-37 ms. See src/loop-lag.js.
-import { loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
+import { noteBoot, loopLagStatus, setStallContext, resetLoopLag, stallsInWindow, recentStalls, longStallVerdict, stallAlarmMsFromEnv } from "./loop-lag.js";
 import { runAsJob, activeJobs } from "./active-jobs.js";
 import { contained, containedTurnsSummary, containedTurnsStatus } from "./contained-turn.js";
 import { isReadinessRead, readinessHolds, waitMsFrom, sinceProcessStartMs, directoryWaitMsFrom } from "./health-ready.js";
@@ -14306,7 +14306,8 @@ async function settleFirstPlanFor(req, res, def) {
   const cut = tempo || lane === BATCH_LANE ? null : cutRunBuyerOf(req, def);
   if (cut) {
     watchCutRun(req, res, cut);
-    if (!due) { try { if (await x402CutRuns.due(cut.key, cut.price)) due = { reason: "cut-runs" }; } catch { due = null; } }
+    // Only a payment that can settle first is asked to: an upto one is served as ever.
+    if (!due && kind === "exact") { try { if (await x402CutRuns.due(cut.key, cut.price)) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;
@@ -15428,6 +15429,8 @@ if (EARLY_LISTENER) app.listen = (_port, onListening) => adoptEarlyListener(EARL
 // A PORT=0 boot with a BASE_URL listens on the loopback too (src/early-listener.js);
 // a fixed PORT keeps express's own listen.
 else if (isPortZero(PORT)) { const listen = app.listen.bind(app); app.listen = (_port, onListening) => listen(0, PORT_ZERO_HOST, onListening); }
+// A container that keeps restarting: its boots' stalls count (src/loop-lag.js).
+if (sharedLimitsEnabled()) void noteBoot(sharedLimits);
 const httpServer = app.listen(PORT, () => {
   listenedAt = Date.now();
   noteListening(listenedAt);

@@ -411,7 +411,7 @@ function parseAll(text) {
  *
  * @param {string} sql              exactly the text the caller will execute
  * @param {object} [opts]
- * @param {string[]} [opts.allow]   risk ids downgraded from block to warn
+ * @param {string[]} [opts.allow]   risk ids downgraded from block to warn; unknown-pg-name is cleared
  * @param {boolean} [opts.allowMultiStatement]
  * @returns {{ sha256, statementCount, statements, risks, verdict, blocked, policy }}
  */
@@ -439,6 +439,9 @@ export function analyzeSql(sql, opts = {}) {
   const collected = [];
   const push = (id, statementIndex, always = false) => {
     const meta = RISK_CATALOGUE[id];
+    // The caller says the pg_ name is its own object: nothing is left to warn
+    // about, and the certificate's policy records what was allowed.
+    if (id === "unknown-pg-name" && allow.has(id)) return;
     const severity = meta.severity === "block" && allow.has(id) && !always ? "warn" : meta.severity;
     collected.push({ id, severity, why: meta.why, ...(statementIndex == null ? {} : { statement: statementIndex }) });
   };

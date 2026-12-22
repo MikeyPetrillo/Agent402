@@ -3406,7 +3406,10 @@ export function nameCores(name) {
   if (typeof name !== "string" || name.length > NAME_MAX * 2) return out;
   let t = name;
   for (let step = 0; step < 4; step++) {
-    let next = t.replace(NAME_SIGNS, "").replace(NAME_ARTICLE, "").replace(NAME_LED, "").replace(NAME_KIND, "");
+    let next = t.replace(NAME_SIGNS, "").replace(NAME_ARTICLE, "").replace(NAME_LED, "");
+    // The kind comes off a brand, never off an ordinary word ("Translate API").
+    const kindless = next.replace(NAME_KIND, "");
+    if (kindless.includes(" ") || !NAME_PLAIN_WORD(kindless.toLowerCase())) next = kindless;
     for (const re of NAME_QUALIFIED) next = next.replace(re, "");
     next = next.trim();
     if (next === t || !next) break;

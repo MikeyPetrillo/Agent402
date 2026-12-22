@@ -2856,10 +2856,17 @@ export function listRemovedOrigins() {
  * handful of requests a cycle. A marker we could not READ changes nothing: an
  * origin that is merely down must not be un-retired by its own outage.
  */
+const successionTriedAt = new Map(); // old origin -> the order of its latest re-check
+let successionTries = 0;
 export async function reverifySuccessions({ now = Date.now(), maxAgeMs = 24 * 3600_000, limit = 5, verify = verifySuccessionMarkers } = {}) {
-  const due = [...successions.entries()].filter(([, r]) => now - (r.at || 0) >= maxAgeMs).slice(0, limit);
+  // The least recently tried first: an old host that never answers again keeps
+  // its record and goes to the back, so it never holds the others' turn.
+  for (const k of successionTriedAt.keys()) if (!successions.has(k)) successionTriedAt.delete(k);
+  const due = [...successions.entries()].filter(([, r]) => now - (r.at || 0) >= maxAgeMs)
+    .sort((a, b) => (successionTriedAt.get(a[0]) || 0) - (successionTriedAt.get(b[0]) || 0)).slice(0, limit);
   let dropped = 0;
   for (const [from, r] of due) {
+    successionTriedAt.set(from, ++successionTries);
     let res = null;
     try { res = await verify(r.to, from); } catch { res = null; }
     if (res && res.ok === false && res.reason && res.unread !== true) {
@@ -3121,6 +3128,7 @@ async function readMarker(origin, fetchImpl, opts = {}) { return readOriginMarke
  *  `noAnswer()` is called when the null says nothing about the marker: the
  *  origin was not reached, or answered with an error of its own, a rate limit
  *  or a refusal. An origin that answered without the document (404, 410, a
+ *  body past the size read, a
  *  redirect off it, a body that is not JSON) does not call it. */
 export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null } = {}) {
   let reached = false, offOrigin = false;
@@ -3149,7 +3157,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noA
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
         beforeRedirect: (next) => { if (!sameOrigin(next, origin)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
-      }).catch((e) => { if (e?.upstreamStatus === 404 || e?.upstreamStatus === 410) reached = true; return null; });
+      }).catch((e) => { if (e?.upstreamStatus === 404 || e?.upstreamStatus === 410 || e?.statusCode === 413) reached = true; return null; });
     if (!res) return unread();
     reached = true;
     // THE MARKER MUST BE SERVED BY THE ORIGIN ITSELF.

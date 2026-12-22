@@ -205,6 +205,18 @@ ok(fn(lag.stallAlarmMsFromEnv) && lag.stallAlarmMsFromEnv("junk") === 5000, "an 
     ok(L.stallsInWindow(H, now).count === 1 && L.longStallVerdict(5000, H, now).degraded, "a stall that outlasts the boot counts and alarms");
     L.recordStall({ at: now - 19 * 60_000, ms: 31_000 });
     ok(L.stallsInWindow(H, now).maxMs === 31_000, "a stall of 30 s or more counts even inside the boot");
+    const M = await tryImport("../src/loop-lag.js?boot-long");
+    M.__setProcessStartForTest(now - 20 * 60_000);
+    for (let i = 0; i < 10; i++) M.recordStall({ at: now - 19 * 60_000 + i * 20_000, ms: 29_000 });
+    ok(M.stallsInWindow(H, now).count === 10 && M.longStallVerdict(5000, H, now).degraded, "a boot whose stalls add up to 90 s or more is no normal boot: all of them count");
+    const R = await tryImport("../src/loop-lag.js?boot-loop");
+    R.__setProcessStartForTest(now - 60_000);
+    R.recordStall({ at: now - 30_000, ms: 6_000 });
+    const { createMemoryLimits } = await import("../src/shared-limits.js");
+    const store = createMemoryLimits(), seen = [];
+    for (let i = 0; i < R.BOOTS_PER_HOUR_MAX; i++) seen.push([await R.noteBoot(store, { now, member: `m${i}` }), R.stallsInWindow(H, now).count]);
+    ok(seen.slice(0, -1).every(([r, n]) => !r && n === 0) && seen.at(-1)[0] && seen.at(-1)[1] === 1, `a process that keeps restarting has its boots' stalls counted (${JSON.stringify(seen)})`);
+    ok(await R.noteBoot({ windowAdd: async () => { throw new Error("down"); } }) === true && await tryImport("../src/loop-lag.js?boot-down").then((D) => D.noteBoot({ windowAdd: async () => ({ ok: false }) })) === false, "a store that does not answer changes nothing");
   } else ok(false, "the boot's stalls are counted apart");
 }
 

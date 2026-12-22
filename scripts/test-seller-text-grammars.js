@@ -103,6 +103,7 @@ const fieldsOf = { name: (t) => ({ name: t }), tag: (t) => ({ tags: [t] }), desc
   for (const name of ["Official Acme Weather", "New Acme Weather", "Acme Weather API", "Verified: Acme Weather", "Acme Weather™ 2.0", "Acme Weather (US) - Beta", "[Official] Acme Weather MCP", "The Official Acme Weather API"]) {
     ok(!run(name), `the name ${JSON.stringify(name)}, decorated before the brand, after it or twice, drops the self-routing sentence`);
   }
+  { const d = "Pass text to Translate and read it back in English."; ok(serve(rowOf({ name: "Translate API", description: d, tags: ["text"] })).provided?.description === d, "control: an ordinary word is not the brand of \"Translate API\""); }
   // An honest description that names the brand keeps every sentence.
   for (const name of ["Official Acme Weather", "Acme Weather API", "New York Weather", "Live Rates API", "Free Weather API"]) {
     const d = "Acme Weather serves hourly forecasts for any city. Acme Weather updates every ten minutes.";

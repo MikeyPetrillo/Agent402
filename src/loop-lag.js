@@ -55,7 +55,28 @@ export const BOOT_STALL_MAX_MS = 30_000;
 let processStartedAt = performance.timeOrigin;
 /** Test hook: when this process is taken to have started (epoch ms). */
 export function __setProcessStartForTest(at) { processStartedAt = at; }
-export function isBootStall(at, ms) { return at - processStartedAt <= BOOT_STALL_MS && ms < BOOT_STALL_MAX_MS; }
+// Two boots that are not normal, whose stalls all count: one whose stalls come
+// to BOOT_STALL_TOTAL_MS or more, and one of a process that keeps restarting.
+export const BOOT_STALL_TOTAL_MS = 90_000;
+export const BOOTS_PER_HOUR_MAX = 6;
+let repeatedBoots = false;
+const inBoot = (at) => at - processStartedAt <= BOOT_STALL_MS;
+export function isBootStall(at, ms) {
+  if (repeatedBoots || !inBoot(at) || ms >= BOOT_STALL_MAX_MS) return false;
+  let total = 0;
+  for (const [t, m] of stallTimes) if (inBoot(t)) total += m;
+  return total < BOOT_STALL_TOTAL_MS;
+}
+/** Count this start among every container's in the last hour (the shared
+ *  limits store); from BOOTS_PER_HOUR_MAX on, a boot's stalls are counted like
+ *  any other. A store that does not answer changes nothing. */
+export async function noteBoot(limits, { now = Date.now(), member = `${process.pid}:${now}` } = {}) {
+  try {
+    const r = await limits.windowAdd("process-boots", "all", { windowMs: 3600_000, member, now });
+    repeatedBoots = r?.ok === true && r.count >= BOOTS_PER_HOUR_MAX;
+  } catch { /* the boot is taken as normal */ }
+  return repeatedBoots;
+}
 /** The boot's own stalls in the window, for the operator's read. */
 export function bootStallsInWindow(windowMs = 3600_000, now = Date.now()) {
   const rows = stallTimes.filter(([at, ms]) => now - at <= windowMs && isBootStall(at, ms));

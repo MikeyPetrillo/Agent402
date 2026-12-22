@@ -385,6 +385,11 @@ for (const tool of SQL_GUARD_TOOLS) {
     const a = analyzeSql(q);
     ok(a.verdict === "warn" && !a.mutating && a.risks.map((r) => r.id).join() === "unknown-pg-name", `unknown-pg-name, a warning: ${q} (${a.verdict} ${a.risks.map((r) => r.id).join()})`);
   }
+  {
+    const own = analyzeSql("SELECT * FROM app.pg_orders", { allow: ["unknown-pg-name"] });
+    ok(own.verdict === "pass" && own.policy.allow.join() === "unknown-pg-name", `the caller's own pg_ object, allowed, passes and the policy records it (${own.verdict})`);
+    ok(analyzeSql("SELECT * FROM pg_authid", { allow: ["unknown-pg-name"] }).verdict === "block", "control: allowing it clears nothing else");
+  }
   P("SELECT * FROM app.orders", "SELECT * FROM app.pg_search_documents", "SELECT * FROM app.pgorders", "SELECT app.custom(1)");
   B("copy-from-program", "COPY (SELECT 1) TO PROGRAM 'sh'", "COPY t FROM/**/PROGRAM 'sh'");
   B("drop-column", "ALTER TABLE t DROP email", "ALTER TABLE t DROP CONSTRAINT c");

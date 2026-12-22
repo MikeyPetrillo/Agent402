@@ -34,7 +34,7 @@ const WIRES = [
 // Algorand's round as the server counts it on from the one it read: 8 rounds are about 22 s.
 const T0 = Date.now(), roundNow = () => 1500 + Math.floor((Date.now() - T0) / (AVG_ROUND_SECONDS * 1000));
 
-rig = await bootPaidWires({ label: "short-payment-cut-runs", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0" }) });
+rig = await bootPaidWires({ label: "short-payment-cut-runs", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0", X402_UPTO_NETWORKS: "eip155:8453" }) });
 const rounds = setInterval(() => { rig.st.algodRound = roundNow(); }, 250);
 rig.st.algodRound = roundNow();
 rig.st.llmHook = async ({ reply }) => {
@@ -66,6 +66,15 @@ try {
     broken = false;
     const f3 = rig.st.events.length, r3 = await rig.pay(third, CHAT, opts());
     await ok(r3.status === 200 && orderOf(third, f3)[0] === "upstream", `${wire}: control, a model that fails fast counts against nobody (${r3.status} ${orderOf(third, f3)})`);
+  }
+  // An upto payment cannot settle first: it is served after its cut runs, never refused.
+  {
+    const w = await funded("evm"), upto = (o = {}) => rig.credentialFor(w, CHAT, { scheme: "upto", ...o }).then((c) => rig.send(CHAT, c));
+    slowMs = 9_000;
+    for (let i = 0; i < CUT_RUNS_MAX; i++) await rig.pay(w, CHAT, { validForSeconds: 16 });
+    slowMs = 0;
+    const r = await upto();
+    await ok(r.status === 200, `upto: a wallet with cut runs is served its next upto call (${r.status} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
   }
 } finally {
   slowMs = 0; broken = false; clearInterval(rounds);

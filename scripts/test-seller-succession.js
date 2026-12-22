@@ -366,10 +366,23 @@ const NEW = `https://api.seller-${TAG}.com`;
       eq((await pass(side)).dropped, 0, `an old origin that ${what} keeps its succession`);
       ok(succeededBy(A) === B, `...and stays retired (${what})`);
     }
-    for (const [what, side] of [["answers 404", answer(404)], ["answers 410", answer(410)], ["answers a page that is not JSON", answer(200, "<html></html>")], ["names another successor", answer(200, JSON.stringify({ succeededBy: "https://third.example" }))]]) {
+    for (const [what, side] of [["answers 404", answer(404)], ["answers 410", answer(410)], ["answers a page that is not JSON", answer(200, "<html></html>")], ["answers a page past the size read", answer(200, `<html>${"x".repeat(9000)}</html>`)], ["names another successor", answer(200, JSON.stringify({ succeededBy: "https://third.example" }))]]) {
       eq((await pass(side)).dropped, 1, `an old origin that ${what} has taken its marker down: dropped`);
       recordSuccession(A, B);
     }
+  }
+
+  // Old hosts that never answer do not hold the others' turn.
+  {
+    __testResetSubmitted();
+    for (let i = 0; i < 7; i++) recordSuccession(`https://dead${i}.example`, B);
+    recordSuccession("https://undone.example", B);
+    const verify = async (_to, from) => (from === "https://undone.example" ? { ok: false, reason: "taken down" } : { ok: false, unread: true, reason: "no answer" });
+    let n = 0;
+    for (let i = 0; i < 2; i++) n += (await reverifySuccessions({ maxAgeMs: -1, limit: 5, verify })).dropped;
+    ok(n === 1 && succeededBy("https://undone.example") === null && succeededBy("https://dead0.example") === B, "a removed marker behind seven dead hosts is read by the second pass, and the dead hosts keep theirs");
+    __testResetSubmitted();
+    recordSuccession(A, B);
   }
 
   // A still-good claim is refreshed rather than dropped.
