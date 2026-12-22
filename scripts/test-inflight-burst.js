@@ -31,6 +31,7 @@
 // boots show the lever: INFLIGHT_COVER=composite judges the report and media
 // routes only, with the limits the check had before, and INFLIGHT_COVER=off
 // judges nothing: every call runs, nothing is counted in flight.
+import { CUT_RUNS_MAX } from "../src/tempo-cut-runs.js";
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
 import "./lib/file-mode.js";
 import { maxOf } from "./lib/spread-safe.js";
@@ -532,7 +533,12 @@ try {
       c0 = rig.st.completions;
       rs = await rig.burst(one, CHAT, 40);
       const refusal = rs.find((r) => r.status === 429);
-      await ok(rig.st.completions - c0 === UNREAD_PAID_MAX && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} runs and the rest are 429 with Retry-After 5, uncharged (${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
+      // A Solana payment lives for less than a run may take: once three of
+      // the wallet's runs are going on such payments, the next is charged
+      // before its model call (src/tempo-cut-runs.js), so of the allowance
+      // only those three and the one that paid reach the model.
+      const reach = wire === "svm" ? CUT_RUNS_MAX + 1 : UNREAD_PAID_MAX;
+      await ok(rig.st.completions - c0 === reach && tallyOf(rs)[200] === 1 && tallyOf(rs)[429] === 40 - UNREAD_PAID_MAX && /could not be read just now/.test(refusal?.json?.error || "") && /You have not been charged\./.test(refusal.json.error) && refusal.headers.get("retry-after") === "5", `${wire}: balance unreadable, a wallet whose last good read held one price: never stricter than no read, so the allowance of ${UNREAD_PAID_MAX} is admitted (${reach} reach the model) and the rest are 429 with Retry-After 5, uncharged (${rig.st.completions - c0}; ${JSON.stringify(tallyOf(rs))})`);
     }
     rig.st.llmDelayMs = 0;
     const after = (await rig.operator("/api/gateway-status")).inflightCover;
