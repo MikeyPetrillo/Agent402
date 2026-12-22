@@ -573,7 +573,7 @@ Packages: 95. Licenses: MIT 85, Apache-2.0 4, ISC 4, BSD-3-Clause 2.
   accepts@2.0.0  MIT
   agent-base@6.0.2  MIT
   asynckit@0.4.0  MIT
-  axios@1.20.0  MIT
+  axios@1.21.1  MIT
   bignumber.js@11.1.5  MIT
   body-parser@2.4.0  MIT
   bytes@3.1.2  MIT
