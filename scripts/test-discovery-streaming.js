@@ -176,6 +176,8 @@ async function oldDiscoverOneSource(source, selfOrigin, fetcher, st, { onWalked 
             error: null,
             source: "bazaar-fallback",
             history: rollHistory(existing, true),
+            // Written on every seeded entry since 2.29.12, null when none is held.
+            paywall: existing?.paywall ?? null,
           });
         }
       }
@@ -245,7 +247,7 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail+
 // entry and a good manifest entry for origins a seeding registry lists.
 __testSeedCache([
   [PATH_SELLER, { manifest: { name: "App one" }, tools: [], fetchedAt: 1, error: null, history: [1] }],
-  ["https://s13.stubreg.xyz", { manifest: { name: "old" }, tools: [], fetchedAt: 1, error: "HTTP 500", history: [0] }],
+  ["https://s13.stubreg.xyz", { manifest: { name: "old" }, tools: [], fetchedAt: 1, error: "HTTP 500", history: [0], paywall: { ok: true, status: 402, at: 5 } }],
   ["https://s14.stubreg.xyz", { manifest: { name: "Real manifest" }, tools: [{ route: "/x" }], fetchedAt: 1, error: null, history: [1] }],
 ]);
 const SOURCES = [
@@ -277,6 +279,7 @@ ok(same(now.status, old.status), `per-source status is identical (${JSON.stringi
 ok(now.status.get("stub open registry")?.droppedTestnet > 0 && now.status.get("stub open registry")?.droppedJunk > 0, "the strict source drops testnet-only and placeholder listings");
 const seeded = [...old.cache.keys()];
 ok(seeded.length > 0 && seeded.every((o) => same(_cacheForTests().get(o), old.cache.get(o))), `seeded cache entries are identical (${seeded.length} origins)`);
+ok(_cacheForTests().get("https://s13.stubreg.xyz")?.paywall?.at === 5 && _cacheForTests().get("https://s15.stubreg.xyz")?.paywall === null, "a seeded entry keeps the paywall reading it held, and holds null when there was none");
 ok(_cacheForTests().get("https://s14.stubreg.xyz")?.manifest?.name === "Real manifest", "a good manifest entry is not clobbered by the registry seed");
 ok(_cacheForTests().get("https://s13.stubreg.xyz")?.source === "bazaar-fallback", "an errored entry is replaced by the registry seed");
 
