@@ -3588,7 +3588,7 @@ function selfNameReadings(names) {
       // Two words or more of the name first; one coined word only where calls are sent to it.
       if (runList.some((w) => low.includes(w))) low = replaceNames(low, runList, " this endpoint ");
       if (low === was && loneList.some((w) => plain.includes(w))) {
-        const lone = replaceNames(form.replace(/[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/gu, " ").replace(RUN_MARKS, " ").replace(/\s{2,}/g, " "), loneList, " this endpoint ").toLowerCase();
+        const lone = replaceNames(form.replace(/(?<![\p{L}\p{N}_])[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/gu, " ").replace(RUN_MARKS, " ").replace(/\s{2,}/g, " "), loneList, " this endpoint ").toLowerCase();
         return lone !== was && LONE_AS_TARGET.test(lone) && RUN_STEERS.test(lone) ? lone : null;
       }
       const named = low;
