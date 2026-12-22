@@ -540,7 +540,11 @@ export function createSellerLoad({
       if (!st || (st.streak <= 0 && !(st.nextAt > 0))) return { due: true, streak: 0, nextAt: 0, intervalMs: 0 };
       // The wait the origin is on: its back-off, or its own hint when longer.
       const intervalMs = Math.max(revisitIntervalMs(st.streak, { baseMs: revisitBaseMs, capMs: revisitCapMs }), revisitHintWaitMs(st.h, revisitCapMs));
-      return { due: clock() >= st.nextAt, streak: st.streak, nextAt: st.nextAt, intervalMs, ...(st.h > 0 ? { hintMs: st.h } : {}) };
+      // Whether the seller's own hint has not passed yet, whatever our back-off
+      // says: the read was made nextAt minus the wait it set.
+      const hintWait = revisitHintWaitMs(st.h, revisitCapMs);
+      const hinted = hintWait > 0 && clock() < st.nextAt - intervalMs + hintWait;
+      return { due: clock() >= st.nextAt, streak: st.streak, nextAt: st.nextAt, intervalMs, ...(st.h > 0 ? { hintMs: st.h, hinted } : {}) };
     },
 
     /** Record a completed read of the discovery documents. Each hash is the
@@ -833,8 +837,9 @@ export function createSellerLoad({
      *  back-off) or null, and `intervalMs` the back-off the origin is on (0 on
      *  the normal cycle). `asked`: a re-check request is waiting for this read
      *  (POST /api/reputation/recheck promises the next cycle), so the back-off
-     *  is ours to set aside; a Retry-After, a spent day and a slow origin's
-     *  interval still hold it. Never throws, and an unreadable state crawls. */
+     *  is ours to set aside; a Retry-After, a spent day, a slow origin's
+     *  interval and the wait the seller itself asked for (its revisit hint)
+     *  still hold it. Never throws, and an unreadable state crawls. */
     async crawlPlan(origin, { landsOn = null, lane = "x402", asked = false } = {}) {
       try {
         if (this.slowWaiting(origin, lane)) { counts.skipped.slow++; return { skip: "slow", intervalMs: 0 }; }
@@ -844,7 +849,7 @@ export function createSellerLoad({
           if (await this.landingSpent(to, origin)) { counts.skipped.landing++; return { skip: "landing", intervalMs: 0 }; }
         }
         const due = await this.revisitDue(origin);
-        if (!due.due && !asked) { counts.skipped.unchanged++; return { skip: "unchanged", intervalMs: due.intervalMs }; }
+        if (!due.due && (!asked || due.hinted)) { counts.skipped.unchanged++; return { skip: "unchanged", intervalMs: due.intervalMs }; }
         return { skip: null, intervalMs: due.intervalMs };
       } catch { return { skip: null, intervalMs: 0 }; }
     },

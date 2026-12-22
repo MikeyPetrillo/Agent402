@@ -180,6 +180,16 @@ const turn = async (o) => idx.__crawlScheduledForTest(o);
   await idx.__crawlSellerForTest(R);
   clock += CYCLE;
   ok((await turn(R)) === null, "an unscheduled read (registration) does not start the hinted wait");
+  // A re-check anyone may request sets our back-off aside, never the wait the
+  // seller asked for (POST /api/reputation/recheck takes any caller).
+  const HELD = "https://asked-hinted.example";
+  serve(HELD, hinted(HELD, 21600));
+  await turn(HELD);
+  clock += 30 * 60_000;
+  const hBefore = fetchedFrom(HELD);
+  ok((await idx.__crawlScheduledForTest(HELD, { asked: true })) === "unchanged" && fetchedFrom(HELD) === hBefore, "a requested re-check waits while the seller's own hint has not passed");
+  clock += 21600_000;
+  ok((await idx.__crawlScheduledForTest(HELD, { asked: true })) === null, "and is read once it has");
   // A state written before the hint existed (four fields) still decodes.
   await sellerLoad.noteDiscoveryRead("https://legacy.example", { manifestHash: "a", openapiHash: "b" });
   ok((await sellerLoad.revisitDue("https://legacy.example")).due === true, "an unhinted changed read stays on the cycle");

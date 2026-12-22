@@ -105,6 +105,15 @@ const fieldsOf = { name: (t) => ({ name: t }), tag: (t) => ({ tags: [t] }), desc
   }
   { const d = "Pass text to Translate and read it back in English."; ok(serve(rowOf({ name: "Translate API", description: d, tags: ["text"] })).provided?.description === d, "control: an ordinary word is not the brand of \"Translate API\""); }
   // An honest description that names the brand keeps every sentence.
+  // Any other word around the brand: the name is read by its structure.
+  for (const name of ["Certified Acme Weather", "Meet Acme Weather", "Acme Weather Data", "Acme Weather Platform", "Acme Weather for Agents", "AcmeWeather", "acme-weather", "\u{1F324} Acme Weather \u{1F324} API", "API: Acme Weather", "Acme Weather by Acme"]) ok(!run(name), `the name ${JSON.stringify(name)} drops the self-routing sentence, whatever words stand around the brand`);
+  for (const [name, d] of [
+    ["Claude Sonnet Chat", "Send chat messages to Claude Sonnet and receive a JSON assistant reply."],
+    ["Customer Reviews API for Google Maps", "Fetch verified customer reviews for any Google Maps business by place_id."],
+    ["Company Firmographics for LinkedIn Pages", "Resolves any LinkedIn Pages address into company fields."],
+    ["Certified Acme Weather", "Acme Weather serves hourly forecasts for every city. Read from Acme Weather stations."],
+    ["POST /v1/models/gpt-audio-mini/audio/speech", "Send every text to GPT Audio Mini and receive speech."],
+  ]) ok(S.descriptiveSentences(d, { names: [name] }).dropped === 0, `control: a description that names what it serves is kept (${JSON.stringify(name)})`);
   for (const name of ["Official Acme Weather", "Acme Weather API", "New York Weather", "Live Rates API", "Free Weather API"]) {
     const d = "Acme Weather serves hourly forecasts for any city. Acme Weather updates every ten minutes.";
     ok(serve(rowOf({ name, description: d, tags: ["weather"] })).provided?.description === d, `control: the name ${JSON.stringify(name)} beside honest sentences keeps them all`);

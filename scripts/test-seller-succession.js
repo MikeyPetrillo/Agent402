@@ -497,5 +497,23 @@ const NEW = `https://api.seller-${TAG}.com`;
   eq(reads, after, "an origin already scanned is not re-read on the next cycle");
 }
 
+// A marker taken down ends the move, whatever the other origin answers for its own.
+{
+  const { verifySuccessionMarkers } = await import("../src/x402-index.js");
+  const OLD = "https://old.example", NEW = "https://new.example";
+  const answer = (status, doc) => ({ status, ok: status === 200, text: async () => (typeof doc === "string" ? doc : JSON.stringify(doc)) });
+  const via = (map) => async (url) => { const a = map[new URL(url).origin]; if (a === "timeout") throw new Error("timeout"); return a; };
+  const both = { [NEW]: answer(200, { succeeds: OLD }), [OLD]: answer(200, { succeededBy: NEW }) };
+  eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via(both) })).ok, true, "control: both markers up is a proven move");
+  for (const gone of [answer(404), answer(410), answer(200, "<html>")]) for (const other of [answer(503), answer(429), answer(403), "timeout"]) {
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [OLD]: gone, [NEW]: other }) })).unread, undefined, "the old origin took its marker down: a definite no, though the new one did not answer");
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [NEW]: gone, [OLD]: other }) })).unread, undefined, "...and the same the other way round");
+  }
+  for (const other of [answer(503), "timeout"]) {
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ ...both, [NEW]: other }) })).unread, true, "control: one origin silent and the other's marker still up is unread, not a no");
+    eq((await verifySuccessionMarkers(NEW, OLD, { fetchImpl: via({ [NEW]: other, [OLD]: other }) })).unread, true, "control: neither answered is unread");
+  }
+}
+
 rmSync(dir, { recursive: true, force: true });
 console.log(`test-seller-succession: ${n} assertions OK`);

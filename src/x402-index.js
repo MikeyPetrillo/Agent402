@@ -3194,12 +3194,15 @@ const sameSeller = (named, sellerKey) => {
 
 /** Both origins must name the other, so neither can be annexed by the other. */
 export async function verifySuccessionMarkers(claimant, predecessor, { fetchImpl } = {}) {
-  // `unread`: an origin did not answer, so a missing marker is not a removed one.
-  let unread = 0;
-  const noAnswer = () => { unread++; };
-  const [mNew, mOld] = await Promise.all([readMarker(claimant, fetchImpl, { noAnswer }), readMarker(predecessor, fetchImpl, { noAnswer })]);
-  if (mNew && !sameSeller(mNew.succeeds || "", predecessor)) unread = 0; // read, and it no longer names the pair
-  if (mOld && !sameSeller(mOld.succeededBy || "", claimant)) unread = 0;
+  // `unread`: every marker missing here is one its origin did not answer for,
+  // so none is known to be removed. An origin that answered without a marker
+  // naming the pair ends it, whatever the other one answers.
+  let newUnread = false, oldUnread = false;
+  const [mNew, mOld] = await Promise.all([
+    readMarker(claimant, fetchImpl, { noAnswer: () => { newUnread = true; } }),
+    readMarker(predecessor, fetchImpl, { noAnswer: () => { oldUnread = true; } }),
+  ]);
+  const unread = (newUnread || sameSeller(mNew?.succeeds || "", predecessor)) && (oldUnread || sameSeller(mOld?.succeededBy || "", claimant));
   if (!mNew || !mOld) return { ok: false, ...(unread ? { unread: true } : {}), reason: `serve a JSON document at ${SUCCESSION_PATH} on BOTH origins: {"succeeds":"<old origin>"} on the new one and {"succeededBy":"<new origin>"} on the old one` };
   if (!sameSeller(mNew.succeeds || "", predecessor)) return { ok: false, reason: `${SUCCESSION_PATH} on the new origin must name the old origin as "succeeds"` };
   if (!sameSeller(mOld.succeededBy || "", claimant)) return { ok: false, reason: `${SUCCESSION_PATH} on the old origin must name the new origin as "succeededBy"` };

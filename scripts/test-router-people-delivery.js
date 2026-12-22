@@ -775,7 +775,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   const row = (i) => `${i},Acme LLC,TX,US,4.5,120,512-555-${String(1000 + (i % 9000))},info@acme.com\n`;
   let csv = ""; for (let i = 0; csv.length < 500_000; i++) csv += row(i);
   ok(scanPersonData({ data: csv }) === null, "control: a business directory of 500,000 characters is read to its end and delivered");
-  const spent = scanPersonData({ note: "Bob Ray <bray@acme.com>", rest: Array(2000).fill("a b c d") }, { workMax: 60_000 });
+  const spent = scanPersonData({ note: "Bob Ray <bray@acme.com>", rest: Array(2000).fill("a b c d") }, { workMax: 80_000 });
   ok(spent?.weak === true && !spent.unscanned, `a weak match stands when the work budget ends after it (${JSON.stringify(spent)})`);
 }
 
@@ -799,7 +799,7 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   // Names in scripts with no capitals, beside the person's job.
   const names = ["\u738b\u5c0f\u660e", "\u5c71\u7530 \u592a\u90ce", "\uae40\ubbfc\uc218", "\u0645\u062d\u0645\u062f \u0639\u0644\u064a", "\u05d3\u05d5\u05d3 \u05db\u05d4\u05df", "\u0930\u093e\u091c \u092a\u091f\u0947\u0932"];
   for (const n of names) {
-    ok(scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.weak === undefined && scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.pattern === "person_role_row", `a lead row named in a script with no capitals (${n})`);
+    ok(scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.weak === true && scanPersonData([{ name: n, title: "CEO", phone: "+86 138 0013 8000" }])?.pattern === "person_role_row", `a lead row named in a script with no capitals is withheld, weak: a company can have the same shape (${n})`);
     ok(scanPersonData({ name: n, title: "CEO" })?.pattern === "person_role_record", `...and the name beside the job alone, weak (${n})`);
     ok(scanPersonData({ name: n, title: "CEO", phone: "+86 138 0013 8000" }, { sent: { name: n, title: "CEO" } }) === null, `control: sent by the caller, an echo (${n})`);
     ok(scanPersonData({ name: n, city: "x", phone: "+86 138 0013 8000" }) === null, `control: a name and a phone with no job (${n})`);
@@ -810,6 +810,21 @@ ok(await barSellerForPeopleData({ seller: "", pattern: "x" }) === false, "no sel
   for (const e of ["jane.doe@acme.com4155550132", "jane.doe@10.0.0.12"]) ok(scanPersonData({ contact: e })?.pattern === "personal_email", `an address with figures after it, or at a numbered host, is still an address (${e})`);
   for (const [n, t] of [["\u738b\u5c0f\u660e", "\u9500\u552e\u7ecf\u7406"], ["\u5c71\u7530 \u592a\u90ce", "\u4ee3\u8868\u53d6\u7de0\u5f79"], ["\uae40\ubbfc\uc218", "\ub300\ud45c\uc774\uc0ac"], ["\u0645\u062d\u0645\u062f \u0639\u0644\u064a", "\u0645\u062f\u064a\u0631 \u0627\u0644\u0645\u0628\u064a\u0639\u0627\u062a"]]) ok(scanPersonData([{ name: n, title: t, phone: "+86 138 0013 8000" }])?.pattern === "person_role_row", `the job in the same script (${t})`);
   for (const b of [{ name: "\u5317\u4eac\u9152\u5e97", title: "Manager", phone: "+86 138 0013 8000" }, { company_name: "\u738b\u5c0f\u660e", title: "CEO" }, { city: "\u6771\u4eac", title: "Director's cut", phone: "+81 3 1234 5678" }, { product_name: "\u738b\u5c0f\u660e", role: "CEO" }]) ok(scanPersonData(b) === null, `control: a business, a city or a product (${JSON.stringify(b).slice(0, 60)})`);
+}
+{
+  // The other ways a page or a mail body writes the "@", and marks nobody sees.
+  for (const e of ["jane.doe&#64acme.example", "jane.doe&#00000064;acme.example", "jane.doe\uff20acme.example", "jane.doe\ufe6bacme.example", "jane.doe%EF%BC%A0acme.example", "jane.doe\\u0040acme.example", "jane.doe\\x40acme.example", "jane.doe=40acme.example", "jane.doe&shy;@acme.example", "jane.doe&zwnj;@acme.example", "jane.doe\u200b@acme.example", "jane.doe%E2%80%8B@acme.example", "jane.doe<wbr>@acme.example", "jane.doe@<b>acme.example", "jane.doe%25252540acme.example", "jane.doe&amp#64;acme.example"]) {
+    ok(scanPersonData({ contact: e })?.pattern === "personal_email", `an address written another way is read (${JSON.stringify(e)})`);
+    ok(scanPersonData(e)?.pattern === "personal_email", `...and in an answer that is one string (${JSON.stringify(e)})`);
+    ok(scanPersonData({ contact: e }, { sent: { q: "jane.doe@acme.example" } }) === null, `control: sent by the caller, an echo (${JSON.stringify(e)})`);
+  }
+  for (const b of [{ html: "<img width=40 height=40 src=a.b.png>" }, { url: "https://acme.example/i?size=40&w=2.5" }, { t: "\uff21\uff22\uff23 \uff11\uff12\uff13" }, { q: "a &quot;first_name&quot;:&quot;x&quot; b" }, { size: "501\u200b1000" }]) ok(scanPersonData(b) === null, `control: ${JSON.stringify(b).slice(0, 60)} is delivered`);
+  // A table's heading names its column, whatever the table is written as.
+  const P = "+86 138 0013 8000", W = "\u738b\u5c0f\u660e", L = "\u674e\u96f7";
+  for (const [k, b] of Object.entries({ csv: { csv: `name,title,phone\n${W},CEO,${P}\n${L},CTO,${P}` }, quoted: { csv: `"name","title","phone"\n"${W}","CEO","${P}"\n"${L}","CTO","${P}"` }, tabs: { t: `\u59d3\u540d\ttitle\tphone\n${W}\tCEO\t${P}` }, arrays: { rows: [["name", "title", "phone"], [W, "CEO", P]] }, beside: { columns: ["name", "title", "phone"], rows: [[W, "CEO", P], [L, "CTO", P]] }, top: [["name", "title", "phone"], [W, "CEO", P]], native: [{ "\u59d3\u540d": W, "\u804c\u4f4d": "\u9500\u552e\u7ecf\u7406", "\u7535\u8bdd": P }], five: [{ name: "\u0645\u062d\u0645\u062f \u0628\u0646 \u0639\u0644\u064a \u0628\u0646 \u062d\u0633\u0646", title: "CEO", phone: P }], georgian: [{ name: "\u10d2\u10d8\u10dd\u10e0\u10d2\u10d8 \u10d1\u10d4\u10e0\u10d8\u10eb\u10d4", title: "CEO", phone: P }] })) {
+    const h = scanPersonData(b); ok(h?.pattern === "person_role_row" && h.weak === true, `a lead table with uncased names is withheld (${k}: ${JSON.stringify(h)})`);
+  }
+  for (const [k, b] of Object.entries({ company: { csv: `company,title,phone\n${W},CEO,${P}\n${L},CTO,${P}` }, desk: [{ contact: "\u524d\u53f0", title: "Receptionist", phone: P }], none: { rows: [[W, "CEO", P], [L, "CTO", P]] }, dept: [{ contact: "\u4eba\u4e8b\u90e8", title: "Manager", phone: P }] })) ok(scanPersonData(b) === null, `control: no person's column or a desk (${k})`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

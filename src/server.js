@@ -14307,7 +14307,7 @@ async function settleFirstPlanFor(req, res, def) {
   if (cut) {
     watchCutRun(req, res, cut);
     // Only a payment that can settle first is asked to: an upto one is served as ever.
-    if (!due && kind === "exact") { try { if (await x402CutRuns.due(cut.key, cut.price)) due = { reason: "cut-runs" }; } catch { due = null; } }
+    if (!due && kind === "exact" && settleFirstEnabled()) { try { if (await x402CutRuns.due(cut.key, cut.price)) due = { reason: "cut-runs" }; } catch { due = null; } }
   }
   if (!due && tempo) { try { if (await tempo.due()) due = { reason: "cut-runs" }; } catch { due = null; } }
   const guarded = lane === BATCH_LANE ? batchBuyers.get(req) : null;

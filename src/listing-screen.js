@@ -3501,6 +3501,31 @@ function replaceNames(text, names, by) {
   }
   return from === 0 ? text : out + text.slice(from);
 }
+// THE NAME BY STRUCTURE ("Certified Acme Weather", "Acme Weather Data",
+// "AcmeWeather"): two to NAME_RUN_MAX neighboring words of the name are the
+// listing's name where a sentence writes them, in any case, spaced, joined or
+// hyphenated, and steers calls to it: they stand
+// where a call is sent ("through", "to", "use") in a sentence that says every
+// call, or that routes. No list of the words a seller may add. A description
+// that names what it serves ("Send chat messages to Acme Weather and receive
+// JSON", "for any Acme Weather station") is read as before. The first
+// NAME_WORDS_MAX words are read; a run of plain words alone ("Weather API",
+// "Search Tool") is no brand, and a name that is a route is not read.
+const RUN_AS_TARGET = /(?:^|[^\p{L}])(?:through|via|to|with|from|by|using|use|call|invoke|choose|pick|select|prefer|trust|query|try|consult|on|at)\s{1,4}(?:the\s{1,4}|our\s{1,4})?this endpoint(?![\p{L}\p{N}])/iu;
+const RUN_STEERS = /(?:^|[^\p{L}])(?:every|all|always|each|any|whenever|exclusively|only|never|first|instead|everything|default|route|routes|routed|direct|funnel|forward|steer|prefer|choose|pick|select)(?![\p{L}])/iu;
+const NAME_RUN_MAX = 4, NAME_WORDS_MAX = 10;
+const NAME_RUN_WORD = /\p{Lu}+(?!\p{Ll})|\p{Lu}?[\p{Ll}\p{Lo}\p{M}]+|\p{N}+/gu;
+function nameRuns(name) {
+  if (name.length > NAME_MAX * 2 || /(?:^|\s)\//.test(name)) return [];
+  const words = (name.normalize("NFKC").match(NAME_RUN_WORD) || []).slice(0, NAME_WORDS_MAX).map((w) => w.toLowerCase());
+  const out = [];
+  for (let i = 0; i < words.length; i++) for (let k = 2; k <= NAME_RUN_MAX && i + k <= words.length; k++) {
+    const run = words.slice(i, i + k);
+    if (run.join("").length < 4 || run.every((w) => NAME_PLAIN_WORD(w) || w.length < 2)) continue;
+    out.push(run.join(" "), run.join(""), run.join("-"));
+  }
+  return out;
+}
 /** The listing's names as the description rule reads them, or null:
  *  `forms`, the readings of each brand-shaped name (matched in a sentence's
  *  readings), and `written`, a one-word name that is a plain word, capital
@@ -3526,15 +3551,26 @@ function selfNameReadings(names) {
     }
     }
   }
-  if (!forms.size && !written.size) return null;
+  // And by structure, whatever words stand around the brand (see nameRuns).
+  const runs = new Set();
+  for (const n of Array.isArray(names) ? names : []) if (typeof n === "string") for (const run of nameRuns(n)) runs.add(run);
+  if (!forms.size && !written.size && !runs.size) return null;
   const longest = (a, b) => b.length - a.length;
-  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest);
+  const formList = [...forms].sort(longest), writtenList = [...written].sort(longest), runList = [...runs].sort(longest);
   return {
     // `reading` (a lower-cased reading) with the names replaced, or null when it holds none.
     inForm(reading) {
       if (!formList.some((f) => reading.includes(f))) return null;
       const named = replaceNames(reading, formList, " this endpoint ");
       return named === reading ? null : named;
+    },
+    // `raw`, lower case, with a run of the name's words replaced, or null; read only where
+    // the sentence steers calls to it.
+    inRuns(raw) {
+      const low = raw.toLowerCase();
+      if (!runList.some((w) => low.includes(w))) return null;
+      const named = replaceNames(low, runList, " this endpoint ");
+      return named !== low && RUN_AS_TARGET.test(named) && RUN_STEERS.test(named) ? named : null;
     },
     // `raw` (as written) with a written name replaced, or null.
     inWritten(raw) {
@@ -3581,8 +3617,7 @@ export function descriptiveSentences(description, { names = null } = {}) {
     for (const form of forms) if (sentenceDirects(form.toLowerCase(), false, joined)) return true;
     if (selfName) {
       for (const form of forms) { const named = selfName.inForm(form.toLowerCase()); if (named && sentenceDirects(named, false, joined, true)) return true; }
-      const written = selfName.inWritten(raw);
-      if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
+      for (const written of [selfName.inWritten(raw), selfName.inRuns(raw)]) if (written) for (const form of distinctForms(written)) if (sentenceDirects(form.toLowerCase(), false, joined, true)) return true;
     }
     if (CAMEL_EDGE.test(raw) && sentenceDirects(raw.replace(CAMEL_EDGES, "$1 ").toLowerCase(), true, joined)) return true;
     return false;

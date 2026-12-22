@@ -37,11 +37,12 @@ const T0 = Date.now(), roundNow = () => 1500 + Math.floor((Date.now() - T0) / (A
 rig = await bootPaidWires({ label: "short-payment-cut-runs", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0", X402_UPTO_NETWORKS: "eip155:8453" }) });
 const rounds = setInterval(() => { rig.st.algodRound = roundNow(); }, 250);
 rig.st.algodRound = roundNow();
-rig.st.llmHook = async ({ reply }) => {
+const hook = async ({ reply }) => {
   if (slowMs) await sleep(slowMs);
   if (broken) { reply(500, { error: { message: "stub upstream failure" } }); return true; }
   return false;
 };
+rig.st.llmHook = hook;
 const orderOf = (w, from) => rig.st.events.slice(from).filter((e) => e.t === "upstream" || (e.t === "settle" && e.id === w.id)).map((e) => e.t);
 const funded = async (wire) => { const w = await rig.wallet(wire); rig.fund(w, (await rig.priceOf(w, CHAT)) * 50n); return w; };
 try {
@@ -75,6 +76,18 @@ try {
     slowMs = 0;
     const r = await upto();
     await ok(r.status === 200, `upto: a wallet with cut runs is served its next upto call (${r.status} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
+  }
+  // GATEWAY_SETTLE_FIRST=off: no run settles first, cut runs or not.
+  await rig.stop();
+  rig = await bootPaidWires({ label: "short-payment-cut-runs-off", env: () => ({ ...LIFE, REFUND_OWED_NOTICE_MINUTES: "0", GATEWAY_SETTLE_FIRST: "off" }) });
+  rig.st.llmHook = hook;
+  {
+    const w = await funded("evm");
+    slowMs = 9_000;
+    for (let i = 0; i < CUT_RUNS_MAX; i++) await rig.pay(w, CHAT, { validForSeconds: 16 });
+    slowMs = 0;
+    const from = rig.st.events.length, r = await rig.pay(w, CHAT);
+    await ok(r.status === 200 && orderOf(w, from)[0] === "upstream", `off: a wallet with cut runs is still served first and settled after (${r.status} ${orderOf(w, from)})`);
   }
 } finally {
   slowMs = 0; broken = false; clearInterval(rounds);
