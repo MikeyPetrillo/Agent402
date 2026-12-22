@@ -189,3 +189,39 @@ export async function runBounded(items, { run, concurrency = 3, budgetMs = Infin
   }));
   return { results, notRun: queue };
 }
+
+/** The lines of a failed run that say what failed. */
+const failLines = (r) => String(r?.tail || "").split("\n").filter((l) => /FAIL|not ok|Error/.test(l)).slice(0, 8).map((l) => l.slice(0, 240));
+
+/**
+ * The weekly sweep's runs and verdicts. Every item runs shifted, `concurrency`
+ * at a time; one that fails is held until every other run has ended, then
+ * judged alone: a bound on time or CPU reads the suite's work and not its
+ * neighbours' (its own CI lane runs it alone too).
+ *   pass             the shifted run passed
+ *   not-reproduced   a shifted run passed alone: load, not the calendar
+ *   fails-unshifted  it fails alone today too
+ *   rot              it passes alone today and fails alone shifted, twice
+ */
+export async function sweepSuites(items, { run, shift, concurrency = 3, onPass = () => {}, onHeld = () => {}, onJudged = () => {} }) {
+  const results = [], held = [], queue = [...items];
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (queue.length) {
+      const it = queue.shift();
+      const r = await run(it, shift);
+      if (r.code === 0) { results.push({ key: it.key, verdict: "pass", ms: Math.round(r.ms) }); onPass(it, r); } else { held.push({ it, first: r }); onHeld(it, r); }
+    }
+  }));
+  for (const { it, first } of held) {
+    let verdict = "not-reproduced", last = first;
+    const alone = await run(it, shift);
+    if (alone.code !== 0) {
+      last = alone;
+      if ((await run(it, 0)).code !== 0) verdict = "fails-unshifted";
+      else if ((await run(it, shift)).code !== 0) verdict = "rot";
+    }
+    const row = { key: it.key, verdict, ms: Math.round(first.ms), lines: failLines(last) };
+    results.push(row); onJudged(row);
+  }
+  return results;
+}

@@ -6,7 +6,7 @@
 // upstream vendor 5xx was booked as a broken tool on first sight.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { readFileSync } from "node:fs";
-import { outcomeOf, nextStep, transportAttempt, avmPaymentTxid, readPaymentOnChain, settledChainReading, noAnswerVerdict, recheckVerdict, isUpstreamOutage, isThrottle, isOurSettleBreaker, subcentBudget, rotateSubcent, isBuyerNetworkError, errorText, failedClasses, isEdgeTimeout, isNoSellerMatched, isCatalogWarming } from "./avm-canary-classify.js";
+import { outcomeOf, nextStep, transportAttempt, avmPaymentTxid, readPaymentOnChain, settledChainReading, noAnswerVerdict, recheckVerdict, isUpstreamOutage, isThrottle, isOurSettleBreaker, subcentBudget, rotateSubcent, isBuyerNetworkError, errorText, failedClasses, isEdgeTimeout, isNoSellerMatched, isCatalogWarming, isChainNodeRefusal, nodeRing, nodePathFetch, withoutNodePaths, isCreditsOnlyRow, isUptoOnlyRow } from "./avm-canary-classify.js";
 import { classesText } from "./algorand-canary-classes.js";
 
 let pass = 0, fail = 0;
@@ -219,7 +219,7 @@ ok(outcomeOf({ status: 429, body: BREAKER_BODY, elapsedMs: 50 }) === "breaker", 
   const src = readFileSync(new URL("./algorand-rail-canary.js", import.meta.url), "utf8");
   ok(/try \{ paid = await signed\.send\(\); \} catch \(e\) \{ return transportAttempt\(e, Date\.now\(\) - startedMs, signed\.txid\); \}/.test(src),
      "the sweep shapes a thrown request as an attempt that carries its signed payment's id");
-  ok(/let signed;\s*try \{ signed = await signOnce\(\); \} catch \(e\) \{ if \(isBuyerNetworkError\(e\)\) e\.buyerSide = true; throw e; \}\s*let paid;/.test(src), "...while a throw from signing stays outside that catch: marked as the runner's network only when it is a transport failure, and thrown either way");
+  ok(/let signed;\s*try \{ signed = await signOnce\(\); \} catch \(e\) \{ if \(isBuyerNetworkError\(e\) \|\| isChainNodeRefusal\(e\)\) e\.buyerSide = true; throw e; \}\s*let paid;/.test(src), "...while a throw from signing stays outside that catch: marked as the runner's side only when it is a transport failure or a chain node's refusal, and thrown either way");
   // A throw before the paid request left is signed again once, and only then:
   // the retry inside attemptOnce runs on e.buyerSide alone (nothing was sent).
   {
@@ -252,7 +252,7 @@ ok(outcomeOf({ status: 429, body: BREAKER_BODY, elapsedMs: 50 }) === "breaker", 
      "an empty 200 is recorded as charged with an empty answer (tool, receipt transaction id) and counted in the spend");
   ok(/CHARGED, empty answer: 200 with [^\n]*\$\{t\.slug\}\$\{a\.tx \? ` · tx \$\{a\.tx\}`/.test(src), "its line names the tool and the receipt's transaction id");
   ok(!/report\.toolFail\.push\([^\n]*empty body/.test(src), "an empty 200 is never booked as an uncharged tool failure");
-  ok(/const bad = [^;]*\+ noAnswerBad \+ report\.chargedEmpty\.length;/.test(src), "a charge with an empty answer FAILS the run");
+  ok(/const bad = [^;]*\+ noAnswerBad \+ report\.chargedEmpty\.length\b/.test(src), "a charge with an empty answer FAILS the run");
   ok(/const body = await paid\.text\(\)\.catch\(\(\) => \{ unreadable = true; return ""; \}\);/.test(src), "a body that cannot be read is an empty one");
   ok(/const chain = x\.txid \? await chainReading\(x\.txid\) : "unreadable";\s*const verdict = noAnswerVerdict\(\{ chain, retried: wasRetry \}\);/.test(src),
      "the verdict is the classifier's, on the chain's reading; a payment with no id is unreadable");
@@ -429,6 +429,39 @@ ok(outcomeOf({ status: 429, body: BREAKER_BODY, elapsedMs: 50 }) === "breaker", 
   eq(failedClasses(r, []), [], "no seller for the task fails no class: it is an ecosystem condition");
   const bad = /const bad = ([^;]+);/.exec(canary)?.[1] || "";
   ok(bad && !/noSeller/.test(bad) && /noAnswerBad/.test(bad), "...and does not count toward the run's failure total");
+}
+// ---- a chain node that refuses the runner is no verdict on a tool ----------------
+{
+  // The message the run of 2026-12-21 recorded 101 times as a tool failure.
+  const refused = (st) => new Error(`Request to /v2/transactions/params failed with status ${st}`);
+  ok([403, 429, 500, 503].every((st) => isChainNodeRefusal(refused(st))), "a chain node answering 403, 429 or 5xx to the runner's own read is the node refusing us");
+  ok(isChainNodeRefusal(new Error("could not build", { cause: refused(403) })), "...read through the cause chain");
+  ok(!isChainNodeRefusal(refused(400)) && !isChainNodeRefusal(refused(404)) && !isChainNodeRefusal(new Error("HTTP 403")) && !isChainNodeRefusal(new Error("No scheme registered")) && !isChainNodeRefusal(null), "control: a bad request, another 403 and an offer that cannot be signed stay failures");
+  const ring = nodeRing("https://a.example/, https://b.example,https://a.example");
+  ok(ring.list.length === 2 && ring.current === "https://a.example" && ring.next() === "https://b.example" && ring.current === "https://b.example" && ring.next() === "https://a.example", "the sweep moves to its next node and comes back round");
+  ok(nodeRing("https://a.example").next() === "https://a.example", "one node stays in use");
+  const src = readFileSync(new URL("./algorand-rail-canary.js", import.meta.url), "utf8");
+  ok(/isBuyerNetworkError\(e\) \|\| isChainNodeRefusal\(e\)\) e\.buyerSide = true/.test(src) && /const url = NODES\.next\(\); await useNode\(url\)/.test(src), "the sweep prepares the retry through its next node");
+  ok(nodeRing(["https://a.example", ""]).list.length === 1 && /ALGORAND_ALGOD_BACKUP_URL: \$\{\{ secrets\.ALGORAND_ALGOD_BACKUP_URL \}\}/.test(readFileSync(new URL("../.github/workflows/algorand-rail-canary.yml", import.meta.url), "utf8")), "the second node is the deployment's to set, and unset it is one node");
+  const seen = [], f = nodePathFetch(["https://a.example", "https://b.example/algorand/abcdefghijklmnop/"], async (u) => { seen.push(String(u)); });
+  await f("https://a.example/v2/x"); await f("https://b.example/v2/x?q=1"); await f("https://b.example/algorand/abcdefghijklmnop/v2/x"); await f("https://c.example/v2/x");
+  eq(seen, ["https://a.example/v2/x", "https://b.example/algorand/abcdefghijklmnop/v2/x?q=1", "https://b.example/algorand/abcdefghijklmnop/v2/x", "https://c.example/v2/x"], "a node reached under a path is asked under it, once; no other host changes");
+  ok(!/abcdefgh/.test(withoutNodePaths("GET https://b.example/algorand/abcdefghijklmnop/v2 and abcdefghijklmnop", ["https://b.example/algorand/abcdefghijklmnop"])), "and its path is taken out of the report");
+  // What a refused sweep buys and exits with: scripts/test-algorand-canary-run.js, which runs the script.
+  eq(failedClasses({ nodeRefused: [{}] }), ["node-refused"], "tools no node would prepare a payment for fail the run under their own name");
+}
+// ---- routes this rail has nothing to buy from ------------------------------------
+{
+  ok(isCreditsOnlyRow({ paymentMethods: ["credits"] }) && !isCreditsOnlyRow({}) && !isCreditsOnlyRow({ paymentMethods: [] }) && !isCreditsOnlyRow({ paymentMethods: ["credits", "x402"] }), "only a row paid from a credits key alone is skipped");
+  ok(isUptoOnlyRow({ x402Schemes: ["upto"] }) && !isUptoOnlyRow({ upto: true }) && !isUptoOnlyRow({ x402Schemes: ["upto", "exact"] }) && !isUptoOnlyRow({ x402Schemes: [] }), "a row offering upto beside exact is not an upto-only one");
+  const src = readFileSync(new URL("./algorand-rail-canary.js", import.meta.url), "utf8");
+  ok(/isUptoOnlyRow\(t\) && \(paymentRequired\.accepts \|\| \[\]\)\.length > 0 && paymentRequired\.accepts\.every\(\(a\) => a\.scheme === "upto"\)/.test(src), "and its missing Algorand accept is excused only while the 402 itself offers upto alone");
+  // The mark is the route's own rule: on the routes that refuse every exact payment, and nowhere else.
+  const { POLICY_FINDER_TOOL } = await import("../src/tools/policy-finder-kit.js");
+  const { roomTypesBatchDef } = await import("../src/tools/room-types-multi.js");
+  const defs = [POLICY_FINDER_TOOL, roomTypesBatchDef({ perPageUsd: 0.01, packDef: { discovery: { inputSchema: { properties: {} }, output: { example: {} } } }, runOne: async () => ({}) })];
+  const exactHeaders = { "payment-signature": Buffer.from(JSON.stringify({ x402Version: 2, accepted: { scheme: "exact" }, payload: {} })).toString("base64") }; const exact = { headers: exactHeaders, get: (n) => exactHeaders[String(n).toLowerCase()], header: (n) => exactHeaders[String(n).toLowerCase()] };
+  ok(defs.every((d) => d.uptoOnly === true && d.paymentRefusal(exact, {})?.refused === true), `each route marked upto-only refuses an exact payment (${defs.map((d) => d.slug).join(", ")})`);
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

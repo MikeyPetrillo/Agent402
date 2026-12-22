@@ -11331,6 +11331,10 @@ app.get("/api/pricing", (_req, res) => {
         // Paid from a prepaid credits key only (src/tools/form-inbox-kit.js):
         // its 402 offers no x402, MPP or Lightning payment.
         ...(def.creditsOnly === true ? { paymentMethods: ["credits"] } : {}),
+        // Takes no x402 scheme but upto (it charges what the run read, so an
+        // exact payment is refused before the run: multiPagePaymentRefusal).
+        // Absent where the 402 offers exact too.
+        ...(def.uptoOnly === true ? { x402Schemes: ["upto"] } : {}),
         // The content type the published example answers with, on a tool
         // whose answer is raw bytes (the same field its x402 listing carries),
         // and every type a 200 can carry where there is more than one.

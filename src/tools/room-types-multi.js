@@ -316,6 +316,7 @@ export function roomTypesBatchDef({ perPageUsd, packDef, runOne }) {
     cardOffer: false,
     // Read by server.js before every payment gate and the async front.
     paymentRefusal: (req, body) => multiPagePaymentRefusal(req, body, { always: true }),
+    uptoOnly: true, // published as x402Schemes on /api/pricing
     paymentRefusalError: MULTI_PAGE_PAYMENT_ERROR,
     paymentRefusalHint: MULTI_PAGE_HINT,
     // Its unsettled runs count toward the wallet's settle breaker, and a wallet

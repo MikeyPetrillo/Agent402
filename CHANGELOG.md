@@ -7,6 +7,17 @@ carries its own version on npm.
 Older releases, v2.11.0 and earlier, are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## v2.29.12 - 2026-12-21
+
+### 2026-12-21 (Seller prices and routes read once and right)
+Index:
+- A whole-number price of 1,000 or more is read as USDC base units in two more shapes: a price object that names USDC as its `asset` with a `network`, and a plain `price` under a manifest whose top-level payment options name USDC by address. For example, `"amount": 5000` is $0.005, not $5,000.
+- A route that a seller's manifest and OpenAPI name with different placeholders (`/v2/accounts/{id}` and `/v2/accounts/{account-id}`) is listed once, under the OpenAPI's name, when both give it the same method and no different price.
+- A listed seller we hold no paywall reading for is normally checked within a day, not only when the slower rotation reaches it. The seller pages say a site is read less often while its documents stay unchanged, and its paid routes separately.
+
+API:
+- `/api/pricing` marks a route whose only x402 scheme is `upto` with `x402Schemes: ["upto"]` (`policy-finder` and `room-types-batch`), so an agent learns it before paying.
+
 ## v2.29.11 - 2026-12-21
 
 ### 2026-12-21 (Search for several checks at once, and easier version changes)

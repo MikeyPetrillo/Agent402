@@ -132,6 +132,29 @@ export function atomicAmountToDollars(obj, amount) {
   return usd;
 }
 
+/** A price object that names a dollar token by its TICKER beside the network it
+ *  settles on (`{ amount: "5000", asset: "USDC", network: "eip155:8453" }`) is
+ *  written both ways in the crawl: some sellers mean dollars, some base units.
+ *  A whole amount is base units only where the dollar reading is no per-call
+ *  price ($1,000 or more); a smaller figure ("2") or a fractional one stays
+ *  dollars. NaN when neither reading is one. Without a network the ticker is a catalogue's label, and the
+ *  amount stays dollars. Null when the rule does not apply. */
+export const DOLLAR_READING_CEILING = 1000;
+/** Does a field beside the figure name US dollars ("USD", "$")? */
+export const saysDollars = (obj) => ["currency", "unit", "currencyCode", "currency_code", "priceCurrency", "price_currency", "priceUnit"].some((k) => /^(?:usd|us dollars?|dollars?|\$)$/i.test(String(obj?.[k] ?? "").trim()));
+export function tickerBaseUnitDollars(obj, amount) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj) || atomicContext(obj)) return null;
+  if (typeof obj.network !== "string" || !obj.network.trim() || typeof obj.asset !== "string") return null;
+  if (saysDollars(obj)) return null;
+  const text = typeof amount === "number" || typeof amount === "string" ? String(amount).trim() : "";
+  if (!/^\d+$/.test(text) || Number(text) < DOLLAR_READING_CEILING) return null;
+  const usd = atomicAmountToDollars({ asset: obj.asset }, text);
+  // The ticker is read at six decimals. A result that is still no per-call
+  // price was written in more (USDC on BNB Chain has eighteen): NaN, a price
+  // that cannot be read, so the live 402 supplies it.
+  return typeof usd === "number" ? (usd < DOLLAR_READING_CEILING ? usd : NaN) : null;
+}
+
 /** USD → integer micro-dollars for exact compares (avoids float !== hazards).
  *  Exported for the dataset snapshot, which needs a price column that is NULL
  *  when the origin published something unparseable - never parsePrice's 0,
@@ -153,7 +176,7 @@ export function priceToMicroUsd(p) {
     // `amount` beside payment context (decimals / asset / an MPP currency) is
     // BASE UNITS, the same rule parseManifestPrice reads it by: the million-
     // fold overquote arrives here too whenever a row stores its price object.
-    const amount = p.amount != null && atomicContext(p) ? atomicAmountToDollars(p, p.amount) : p.amount;
+    const amount = p.amount != null && atomicContext(p) ? atomicAmountToDollars(p, p.amount) : (tickerBaseUnitDollars(p, p.amount) ?? p.amount);
     return priceToMicroUsd(p.display ?? p.price ?? amount ?? null);
   }
   if (typeof p !== "string") return null;

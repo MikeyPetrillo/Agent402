@@ -732,6 +732,12 @@ export function paywallBelowMinimum(origin, { now = Date.now() } = {}) {
   const rec = state.body?.sellers?.[origin];
   return seriesTotals(rec?.p, now, skipMemo.skip).n < MIN_SAMPLES.paywallUptime;
 }
+/** When the record last folded a paywall reading of this seller, ms; 0 when
+ *  never, or while the records are not loaded. The index entry can lose its
+ *  own copy (an entry rebuilt from a registry); this one outlives it. */
+export function lastPaywallReadingAt(origin) {
+  return state.loaded ? Number(state.body?.sellers?.[origin]?.lp) || 0 : 0;
+}
 /** This process's loaded records, for a reader that aggregates over every
  *  seller (src/router-benchmarks.js): the two maps as they are held (read
  *  only; never mutate them), the confirmed our-side days, and the state word

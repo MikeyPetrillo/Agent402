@@ -97,7 +97,7 @@ import { openapiReader, resolveReplayableInput } from "./lib/replayable-example.
 
 import { ALGORAND_INDEXERS } from "../src/payment-verify.js";
 
-import { FAST_REJECT_MS, isThrottle, isUpstreamOutage, isOurSettleBreaker, outcomeOf, nextStep, transportAttempt, avmPaymentTxid, readPaymentOnChain, settledChainReading, noAnswerVerdict, recheckVerdict, subcentBudget, rotateSubcent, isBuyerNetworkError, errorText, failedClasses, isEdgeTimeout, isNoSellerMatched, isCatalogWarming } from "./avm-canary-classify.js";
+import { FAST_REJECT_MS, isThrottle, isUpstreamOutage, isOurSettleBreaker, outcomeOf, nextStep, transportAttempt, avmPaymentTxid, readPaymentOnChain, settledChainReading, noAnswerVerdict, recheckVerdict, subcentBudget, rotateSubcent, isBuyerNetworkError, errorText, failedClasses, isEdgeTimeout, isNoSellerMatched, isCatalogWarming, isChainNodeRefusal, nodeRing, nodePathFetch, withoutNodePaths, isCreditsOnlyRow, isUptoOnlyRow } from "./avm-canary-classify.js";
 
 const TARGET = assertOwnPaidTarget((process.env.TARGET_URL || "https://agent402.tools").replace(/\/$/, ""), "algorand-rail-canary");
 const AVM_CAIP2_PREFIX = "algorand:";
@@ -149,7 +149,18 @@ const ABORT_AFTER_CONSECUTIVE = Number(process.env.CANARY_ABORT_AFTER_CONSECUTIV
 // the run, no sooner than this long after the request failed: the server may
 // still have been inside its handler or its settle call at the first reading.
 const CHARGE_RECHECK_MS = Number(process.env.CANARY_CHARGE_RECHECK_MS || "120000");
-const ALGOD_URL = (process.env.ALGORAND_ALGOD_URL || "https://mainnet-api.algonode.cloud").trim();
+// The nodes a payment is prepared through, in order. One refusing the runner
+// (403, 429, 5xx) hands the sweep to the next (isChainNodeRefusal). The second
+// is set on the deployment (ALGORAND_ALGOD_BACKUP_URL, an Actions secret since
+// it can hold a key) and has to be another operator's: nodely.dev and
+// algonode.cloud are one service with one allowance a caller. Unset, there is
+// one node, and a sweep it refuses fails as untested.
+const NODES = nodeRing([process.env.ALGORAND_ALGOD_URL || "https://mainnet-api.4160.nodely.dev", process.env.ALGORAND_ALGOD_BACKUP_URL || ""]);
+globalThis.fetch = nodePathFetch(NODES.list, globalThis.fetch);
+const cleanText = (t) => withoutNodePaths(t, NODES.list);
+// A node's error text can repeat the path it was asked under, which can hold
+// the account's key: every line this run prints leaves it out, before any cut.
+for (const k of ["log", "warn", "error"]) { const write = console[k].bind(console); console[k] = (...a) => write(...a.map((x) => (typeof x === "string" ? withoutNodePaths(x, NODES.list) : x))); }
 // A genuine settlement rejection means the facilitator actually attempted (and
 // failed) an on-chain broadcast - real Algorand round trips through this
 // script measured 5s+. A 402 that comes back in under this window never
@@ -176,7 +187,7 @@ const heartbeatHeaders = () =>
     : {};
 
 // ── Algorand signer (skipped in dry mode - quoting needs no key) ──────────────
-let client, http, payerAddress = "(dry)";
+let client, http, payerAddress = "(dry)", useNode = async () => {};
 if (!DRY) {
   const mnemonic = (process.env.ALGORAND_BURNER_MNEMONIC || "").trim();
   if (!mnemonic) die("ALGORAND_BURNER_MNEMONIC not set (or use CANARY_DRY=1 to preview)");
@@ -186,15 +197,17 @@ if (!DRY) {
   ]);
   const account = algosdk.mnemonicToSecretKey(mnemonic);
   const signer = toClientAvmSigner(Buffer.from(account.sk).toString("base64"));
-  const algodUrl = ALGOD_URL;
   const { AlgorandClient } = await import("@algorandfoundation/algokit-utils/algorand-client");
-  const algorandClient = AlgorandClient.fromConfig({ algodConfig: { server: algodUrl, token: "" } })
-    .setDefaultValidityWindow(1000);
-  client = disableVendorSpendControls(new x402Client());
-  client.register("algorand:*", new ExactAvmScheme(signer, { algorandClient }));
-  // Algorand mainnet USDC only, and no single payment above the per-tool cap.
-  guardCappedSigning(client, { maxUsd: TOOL_MAX_USD, networks: [ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2] });
-  http = new x402HTTPClient(client);
+  useNode = async (algodUrl) => {
+    const algorandClient = AlgorandClient.fromConfig({ algodConfig: { server: algodUrl, token: "" } })
+      .setDefaultValidityWindow(1000);
+    client = disableVendorSpendControls(new x402Client());
+    client.register("algorand:*", new ExactAvmScheme(signer, { algorandClient }));
+    // Algorand mainnet USDC only, and no single payment above the per-tool cap.
+    guardCappedSigning(client, { maxUsd: TOOL_MAX_USD, networks: [ALGORAND_MAINNET_CAIP2, ALGORAND_MAINNET_LEGACY_CAIP2] });
+    http = new x402HTTPClient(client);
+  };
+  await useNode(NODES.current);
   payerAddress = account.addr.toString();
   // The wallet's USDC holding, read before anything is bought. A wallet that
   // runs dry mid-sweep used to read as a string of rail failures on whichever
@@ -203,7 +216,7 @@ if (!DRY) {
   // noted, and the first refusal for the balance stops the run the same way
   // (isBuyerUnfunded). The figure itself is never printed.
   try {
-    const r = await fetch(`${algodUrl}/v2/accounts/${payerAddress}/assets/31566704`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(`${NODES.current}/v2/accounts/${payerAddress}/assets/31566704`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15000) });
     const holding = r.status === 404 ? 0 : r.ok ? Number((await r.json())?.["asset-holding"]?.amount ?? 0) / 1e6 : null;
     if (holding !== null && holding <= 0) {
       console.error("ABORT: the sweep wallet holds no USDC on Algorand. Fund it and re-run; this is funding, not the rail.");
@@ -238,6 +251,8 @@ let tools = walkTools(pricing).map((t) => ({
   path: t.path || (t.route || "").replace(/^[A-Z]+\s+/, ""),
   slug: t.slug,
   category: t.category,
+  paymentMethods: t.paymentMethods,
+  x402Schemes: t.x402Schemes,
   priceUsd: Number(String(t.price).replace("$", "")),
 }));
 const seen = new Set();
@@ -318,6 +333,10 @@ const report = {
   // The runner could not reach the chain to prepare a payment, twice: no paid
   // request was sent, nothing was charged. Printed, does not fail the run.
   buyerNetwork: [],
+  // Every chain node asked refused to prepare the payment (403, 429, 5xx):
+  // nothing was sent or charged, and nothing was measured about the tool, so
+  // it is no tool failure and no pass either. Fails the run.
+  nodeRefused: [],
   // Paid requests that got no HTTP answer (see the header rule). All three
   // fail the run: the payment landed; a charge could not be ruled out; the
   // tool's last attempt got no answer with nothing charged.
@@ -344,7 +363,9 @@ let consecutiveBlind = 0;
 // end of the run; and the transaction ids that answered 200.
 const absentPayments = [];
 const deliveredTxids = new Set();
-const chainReading = (txid) => settledChainReading({ read: () => readPaymentOnChain({ txid, algodUrl: ALGOD_URL, indexers: ALGORAND_INDEXERS }), sleep });
+// Read at the first node whatever the sweep signs through now: the second
+// serves the params read alone, and an unreadable chain fails the run.
+const chainReading = (txid) => settledChainReading({ read: () => readPaymentOnChain({ txid, algodUrl: NODES.list[0], indexers: ALGORAND_INDEXERS }), sleep });
 
 for (const t of tools) {
   if (processed >= LIMIT) break;
@@ -353,6 +374,10 @@ for (const t of tools) {
   // Outside this week's sub-cent window: recorded, never bought, never a
   // failure. It is measured next time its window comes round.
   if (t.subcentSkip) { report.skipped.push({ key, slug: t.slug, reason: "sub-cent tool outside this week's budget window (facilitator's free sponsored quota reserved for buyers)" }); continue; }
+
+  // Paid from a prepaid credits key only (form-inbox): its 402 carries no x402
+  // offer on any network, so this rail has nothing to buy.
+  if (isCreditsOnlyRow(t)) { report.skipped.push({ key, slug: t.slug, reason: "paid from a credits key only: its 402 offers no x402 payment" }); continue; }
 
   // A bare request yields the 402 challenge, which carries BOTH the live
   // accepts and the tool's own canonical example input (the paywall precedes
@@ -457,7 +482,12 @@ for (const t of tools) {
     continue;
   }
 
-  const expectedNoAvm = isIdentityBoundRoute(t) || isLongRunningSlug(t.slug);
+  //  - UPTO-ONLY (policy-finder, room-types-batch) charges for the pages it read,
+  //    so its 402 offers the upto scheme alone, and upto is EVM only. The
+  //    catalog row says so (x402Schemes, src/server.js), and the 402 has to
+  //    agree: an offer holding any other scheme is not excused.
+  const uptoOnly = isUptoOnlyRow(t) && (paymentRequired.accepts || []).length > 0 && paymentRequired.accepts.every((a) => a.scheme === "upto");
+  const expectedNoAvm = isIdentityBoundRoute(t) || isLongRunningSlug(t.slug) || uptoOnly;
   if (!accepts.length) {
     // THIRD reason, and a temporary one: a sub-cent route while the server has
     // withdrawn Algorand for the facilitator's spent sub-cent allowance (it can
@@ -536,7 +566,7 @@ for (const t of tools) {
     // carries its payment's id, so the chain can be asked what became of it. A
     // throw from SIGNING is not caught here and stays a failure on first sight.
     let signed;
-    try { signed = await signOnce(); } catch (e) { if (isBuyerNetworkError(e)) e.buyerSide = true; throw e; }
+    try { signed = await signOnce(); } catch (e) { if (isBuyerNetworkError(e) || isChainNodeRefusal(e)) e.buyerSide = true; throw e; }
     let paid;
     try { paid = await signed.send(); } catch (e) { return transportAttempt(e, Date.now() - startedMs, signed.txid); }
     if (paid.status === 200 && signed.txid) deliveredTxids.add(signed.txid);
@@ -583,7 +613,8 @@ for (const t of tools) {
   const attemptOnce = async () => {
     try { return await attempt(); } catch (e) {
       if (!e?.buyerSide) throw e;
-      console.log(`WAIT ${key.padEnd(46)} could not prepare the payment (${errorText(e, 140)}); no paid request was sent - retrying in ${THROTTLE_BACKOFF_MS}ms`);
+      console.log(`WAIT ${key.padEnd(46)} could not prepare the payment (${errorText(e, 140, cleanText)}); no paid request was sent - retrying in ${THROTTLE_BACKOFF_MS}ms`);
+      if (NODES.list.length > 1) { const url = NODES.next(); await useNode(url); console.log(`NODE ${key.padEnd(46)} preparing payments through ${new URL(url).host}`); }
       await sleep(THROTTLE_BACKOFF_MS);
       return await attempt();
     }
@@ -704,11 +735,15 @@ for (const t of tools) {
     else consecutiveBlind = 0;
   } catch (e) {
     if (e?.buyerSide) {
-      report.buyerNetwork.push({ key, slug: t.slug, reason: `prepare: ${errorText(e, 160)} (twice; no paid request sent)` });
-      console.log(`BUYER ${key.padEnd(44)} the runner could not prepare the payment, twice (${errorText(e, 100)}); nothing sent, nothing charged`);
+      // Refused by every node asked: kept apart, since it fails the run.
+      (isChainNodeRefusal(e) ? report.nodeRefused : report.buyerNetwork).push({ key, slug: t.slug, reason: `prepare: ${errorText(e, 160, cleanText)} (twice; no paid request sent)` });
+      console.log(`BUYER ${key.padEnd(44)} the runner could not prepare the payment, twice (${errorText(e, 100, cleanText)}); nothing sent, nothing charged`);
+      // Nothing was measured: a run of these ends the sweep as unfinished,
+      // which fails it, never as a pass over tools nobody bought.
+      consecutiveBlind++;
     } else {
-      report.toolFail.push({ key, slug: t.slug, reason: `pay: ${errorText(e, 160)}` });
-      console.log(`FAIL ${key.padEnd(46)} pay: ${errorText(e, 120)}`);
+      report.toolFail.push({ key, slug: t.slug, reason: `pay: ${errorText(e, 160, cleanText)}` });
+      console.log(`FAIL ${key.padEnd(46)} pay: ${errorText(e, 120, cleanText)}`);
     }
   }
 
@@ -718,7 +753,7 @@ for (const t of tools) {
       afterTools: processed,
       unmeasured: tools.length - processed,
       consecutive: consecutiveBlind,
-      why: "settlement or our own breaker refused every attempt in a row - the remaining tools could not be observed",
+      why: "settlement, our own breaker or every chain node refused each attempt in a row - the remaining tools could not be observed",
     };
     console.log(`\nABORTED after ${processed} tools: ${consecutiveBlind} consecutive attempts measured nothing.`);
     console.log(`${report.aborted.unmeasured} tools were NOT tested. This is not a verdict about them.`);
@@ -761,7 +796,7 @@ console.log(`settled+payload: ${report.ok.length} · rail failures: ${report.rai
 if (report.blocked.length) console.log(`blocked by OUR OWN settle breaker (nothing measured, neither pass nor fail): ${report.blocked.length}`);
 if (report.aborted) console.log(`ABORTED: ${report.aborted.unmeasured} tools never tested (${report.aborted.why})`);
 if (report.unfunded.length) console.log(`SWEEP WALLET UNFUNDED at ${report.unfunded[0].key}: the wallet holds less USDC than the price (funding, not a rail verdict)`);
-console.log(`no AVM accept: ${report.noAvm.length} (${report.noAvm.length - unexpectedNoAvm.length} expected: identity-bound, long-running, or sub-cent while the facilitator's sub-cent allowance is spent (${report.noAvm.filter((n) => n.why).length}); ${unexpectedNoAvm.length} unexpected) · skipped: ${report.skipped.length}`);
+console.log(`no AVM accept: ${report.noAvm.length} (${report.noAvm.length - unexpectedNoAvm.length} expected: identity-bound, long-running, upto-only, or sub-cent while the facilitator's sub-cent allowance is spent (${report.noAvm.filter((n) => n.why).length}); ${unexpectedNoAvm.length} unexpected) · skipped: ${report.skipped.length}`);
 if (capped) console.log("[TOTAL CAP REACHED]");
 
 if (report.railFail.length) {
@@ -831,10 +866,15 @@ if (report.buyerNetwork.length) {
   console.log(`\nRUNNER NETWORK (the runner could not reach the chain to prepare a payment, twice; no paid request was sent and nothing was charged, so these do NOT fail the run):`);
   for (const f of report.buyerNetwork) console.log(`  ${f.key} - ${f.reason}`);
 }
+if (report.nodeRefused.length) {
+  console.log(`\nCHAIN NODES REFUSED THE SWEEP (every node asked refused to prepare the payment; nothing sent, nothing charged, and these tools were NOT tested):`);
+  for (const f of report.nodeRefused.slice(0, 15)) console.log(`  ${f.key} - ${f.reason}`);
+  if (report.nodeRefused.length > 15) console.log(`  … ${report.nodeRefused.length - 15} more (see the report artifact)`);
+}
 // The classes that fail the run, by name, for the alert's text.
 report.failedClasses = failedClasses(report, unexpectedNoAvm);
 // The report is kept as a run artifact, which is public: the run's spend total stays out of it.
-if (OUT) { const { spentUsd: _spent, ...kept } = report; writeFileSync(OUT, JSON.stringify(kept, null, 2)); console.log(`\nwrote ${OUT}`); }
+if (OUT) { const { spentUsd: _spent, ...kept } = report; writeFileSync(OUT, withoutNodePaths(JSON.stringify(kept, null, 2), NODES.list)); console.log(`\nwrote ${OUT}`); }
 
 // Rail failures and tool failures are both real defects. Unexpected missing
 // accepts mean the rail silently stopped being offered, which is the exact
@@ -858,7 +898,7 @@ if (OUT) { const { spentUsd: _spent, ...kept } = report; writeFileSync(OUT, JSON
 // charged, not ruled out, or unanswered on the last attempt, it fails the run
 // (header rule). So does a 200 with an empty body: it was charged.
 const noAnswerBad = report.chargedNoAnswer.length + report.chargeUnverified.length + report.noAnswer.length;
-const bad = report.railFail.length + report.toolFail.length + unexpectedNoAvm.length + noAnswerBad + report.chargedEmpty.length;
+const bad = report.railFail.length + report.toolFail.length + unexpectedNoAvm.length + noAnswerBad + report.chargedEmpty.length + report.nodeRefused.length;
 // The sweep's own wallet ran short: a real defect seen before that still fails
 // the run; otherwise the run exits EXIT_UNFUNDED, which the workflow files as
 // funding and never as a rail failure.
@@ -874,4 +914,10 @@ if (report.aborted && !bad) {
   process.exit(1);
 }
 if (bad) { console.error(`\nFAIL: ${bad} problem(s) on the Algorand rail.${report.aborted ? ` Sweep ABORTED with ${report.aborted.unmeasured} tools never tested.` : ""}`); process.exit(1); }
-console.log(`\nPASS: every attempted tool settled on Algorand and returned a payload.`);
+// A pass says something was bought: a run whose every payment failed to be
+// prepared, for whatever reason, measured nothing.
+if (!DRY && !report.ok.length) {
+  console.error(`\nFAIL: nothing was bought (${report.buyerNetwork.length} payment(s) could not be prepared, ${report.skipped.length} tool(s) skipped, ${report.noAvm.length} without an Algorand offer), so nothing was tested.`);
+  process.exit(1);
+}
+console.log(`\nPASS: every attempted tool settled on Algorand and returned a payload.${report.buyerNetwork.length ? ` ${report.buyerNetwork.length} were not tested (the runner's network).` : ""}`);

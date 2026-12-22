@@ -57,6 +57,8 @@ export const SELLER_EYE_RULES = Object.freeze({
   "mpp-offers-differ": "an MPP seller's served payment offers differ from the challenge the MPP index read",
 });
 export const SELLER_EYE_RULE_NAMES = Object.freeze(Object.keys(SELLER_EYE_RULES));
+/** The CPU one seller's comparison may take in a run. */
+export const SELLER_EYE_SELLER_CPU_MS = 3_000;
 /** The examples kept per seller on the operator route. */
 export const SELLER_EYE_EXAMPLES_MAX = 5;
 
@@ -85,6 +87,10 @@ export function keysMeet(a, b) {
   for (let i = 0; i < x.length; i++) if (x[i] !== y[i] && x[i] !== "{}" && y[i] !== "{}") return false;
   return true;
 }
+// Work between two steps, in compared keys (a long key counts for more): well
+// under a millisecond.
+const STEP_WORK = 500;
+const runWhole = (steps) => { for (;;) { const r = steps.next(); if (r.done) return r.value; } };
 /** Route keys with their items, looked up by a key in one pass over the items
  *  that can meet it: the exact key, and the keys with a template segment of
  *  the same length (a lookup key with a template reads every key of its length). */
@@ -101,15 +107,29 @@ export class KeyIndex {
     if (key.includes("{}")) push(this.#templated);
     push(this.#byLength);
   }
+  #pool(key) { const n = key.split("/").length; return (key.includes("{}") ? this.#byLength.get(n) : this.#templated.get(n)) || []; }
   /** Every item whose key meets `key` (keysMeet), each once. */
-  meeting(key) {
-    const n = key.split("/").length;
+  meeting(key) { return runWhole(this.meetingSteps(key)); }
+  /** The same in steps: a lookup may read every key of its length. */
+  *meetingSteps(key) {
     const out = new Set(this.#exact.get(key) || []);
-    const pool = key.includes("{}") ? this.#byLength.get(n) : this.#templated.get(n);
-    for (const [k, item] of pool || []) if (k !== key && keysMeet(k, key)) out.add(item);
+    let work = 0;
+    for (const [k, item] of this.#pool(key)) {
+      if ((work += 1 + k.length / 100) >= STEP_WORK) { work = 0; yield; }
+      if (k !== key && keysMeet(k, key)) out.add(item);
+    }
     return [...out];
   }
-  has(key) { return this.meeting(key).length > 0; }
+  has(key) { return runWhole(this.hasSteps(key)); }
+  *hasSteps(key) {
+    if (this.#exact.has(key)) return true;
+    let work = 0;
+    for (const [k] of this.#pool(key)) {
+      if ((work += 1 + k.length / 100) >= STEP_WORK) { work = 0; yield; }
+      if (keysMeet(k, key)) return true;
+    }
+    return false;
+  }
 }
 const pathOnly = (route) => route.split("?")[0];
 /** The query of a route as written, "" without one. */
@@ -135,13 +155,13 @@ function registryOffers(rows) {
  *  tools of one MCP endpoint) are offers of their own, beside the endpoint's
  *  own row; so are the prices one of the seller's documents itself gives one
  *  route (`statedPrices`, how many). Two prices from two sources are not. */
-function extraRows(rows, statedPrices = 1) {
+function extraRows(rows, statedPrices = 1, statedNames = 1) {
   if (rows.length < 2) return 0;
   const priceOf = (s) => priceToMicroUsd(s.price) ?? null;
   const offers = registryOffers(rows), docs = rows.filter((s) => s.source !== "registry");
   const prices = new Set(docs.map(priceOf));
   const own = !docs.length ? 0 : new Set(docs.map((s) => s.route)).size === 1 && !prices.has(null) ? Math.min(prices.size, Math.max(1, statedPrices)) : 1;
-  return rows.length - Math.max(1, offers.size > 1 || own > 1 ? offers.size + own : 1);
+  return rows.length - Math.max(1, Math.min(statedNames, new Set(docs.map((s) => operationRoute(s.route))).size), offers.size > 1 || own > 1 ? offers.size + own : 1);
 }
 const upper = (m) => (typeof m === "string" ? m.toUpperCase() : "");
 const garbageText = (v) => typeof v === "string" && (GARBAGE_TEXT.test(v) || GARBAGE_WHOLE.has(v.trim().toLowerCase()));
@@ -166,30 +186,41 @@ function servedTexts(row) {
  * evidence in the binding). Answers the mismatches as
  * [{ rule, method, route }]. Pure: reads only its arguments.
  */
-export function checkSellerView({ view, evidence = null, binding = null, measured = null } = {}) {
+export function checkSellerView(args) { return runWhole(checkSellerSteps(args)); }
+/** checkSellerView in steps, for the scheduled run. */
+export function* checkSellerSteps({ view, evidence = null, binding = null, measured = null } = {}) {
   const out = [];
   const add = (rule, method = null, route = null) => out.push({ rule, method: method || null, route: typeof route === "string" ? route.slice(0, 200) : null });
   if (!view || typeof view !== "object") return out;
   const served = Array.isArray(view.tools) ? view.tools.filter((t) => t && typeof t === "object") : [];
   const ev = evidence && typeof evidence === "object" ? evidence : null;
-  const declared = ev ? [...(ev.manifestRows || []), ...(ev.openapiRows || [])].filter((d) => d && typeof d.route === "string") : [];
+  let at = 0;
+  const pause = () => ++at % 200 === 0;
+  const declaredKeyed = []; // each declared row with its keys
+  for (const doc of ev ? [ev.manifestRows, ev.openapiRows] : []) for (const d of doc || []) {
+    if (pause()) yield;
+    if (d && typeof d.route === "string") declaredKeyed.push({ d, key: routeKey(d.route), query: queryOf(d.route), method: upper(d.method) });
+  }
   // The stored rows, by verb and path as stored (the served row names the same).
   const stored = new Map();
-  for (const r of ev?.stored || []) if (r && typeof r.route === "string") stored.set(`${upper(r.method)} ${r.route}`, r);
+  for (const r of ev?.stored || []) { if (pause()) yield; if (r && typeof r.route === "string") stored.set(`${upper(r.method)} ${r.route}`, r); }
   // Declared rows by key, verb-exact first.
-  const declaredKeyed = declared.map((d) => ({ d, key: routeKey(d.route), query: queryOf(d.route), method: upper(d.method) }));
   const declaredIdx = new KeyIndex();
-  for (const x of declaredKeyed) declaredIdx.add(x.key, x);
+  for (const x of declaredKeyed) { if (pause()) yield; declaredIdx.add(x.key, x); }
   const declaredRouteIdx = new KeyIndex();
-  if (ev) for (const k of [...declaredKeyed.map((x) => x.key), ...(ev.openapiRoutes || []).map(routeKey)]) declaredRouteIdx.add(k, k);
+  if (ev) {
+    for (const x of declaredKeyed) { if (pause()) yield; declaredRouteIdx.add(x.key, x.key); }
+    for (const r of ev.openapiRoutes || []) { if (pause()) yield; const k = routeKey(r); declaredRouteIdx.add(k, k); }
+  }
 
   // What the registries record, by verb and route: a price found there is the registry's own word.
   const registryPrices = new Set((ev?.registryRows || []).map((r) => `${upper(r.method)} ${operationRoute(r.route)} ${r.micro}`));
   const operations = new Map(); // verb, route and query -> the rows served for it
   const operationOf = (s) => `${upper(s.method)} ${routeKey(operationRoute(s.route))}?${queryOf(s.route)}`;
-  for (const s of served) { const k = operationOf(s), rows = operations.get(k); if (rows) rows.push(s); else operations.set(k, [s]); }
+  for (const s of served) { if (pause()) yield; const k = operationOf(s), rows = operations.get(k); if (rows) rows.push(s); else operations.set(k, [s]); }
   const servedIdx = new KeyIndex();
   for (const s of served) {
+    if (pause()) yield;
     const method = upper(s.method);
     const route = s.route;
     if (malformedRoute(route)) add("route-malformed", method, route);
@@ -197,7 +228,7 @@ export function checkSellerView({ view, evidence = null, binding = null, measure
     const key = routeKey(route);
     servedIdx.add(key, key);
     // The declared rows on this path (any verb), the verb's own first.
-    const onPath = ev ? declaredIdx.meeting(key) : [];
+    const onPath = ev ? yield* declaredIdx.meetingSteps(key) : [];
     const query = queryOf(route);
     const ownVerb = speaksFor(onPath.filter((x) => x.method === method), key, query);
     // One of several offers a registry records on this endpoint: its price is its own.
@@ -207,7 +238,7 @@ export function checkSellerView({ view, evidence = null, binding = null, measure
     if (servedTexts(s).some((v) => garbageText(v) && !ownText.includes(v.trim()))) add("text-garbage", method, route);
     if (!ev) continue;
     if (typeof route === "string" && typeof ev.leaves === "function" && ev.leaves(method, route, s.declared !== false)) add("route-withdrawn-listed", method, route);
-    if (ev.documentsHeld && s.declared === true && !declaredRouteIdx.has(key)) add("declared-unbacked", method, route);
+    if (ev.documentsHeld && s.declared === true && !(yield* declaredRouteIdx.hasSteps(key))) add("declared-unbacked", method, route);
     const own = ownVerb.map((x) => x.d);
     const servedMicro = priceToMicroUsd(s.price) ?? null;
     // Every price the seller states for this verb: its manifest may name the
@@ -247,13 +278,31 @@ export function checkSellerView({ view, evidence = null, binding = null, measure
     }
   }
 
-  const statedPricesOf = (s) => {
-    const want = operationOf(s);
-    return Math.max(0, ...[ev?.manifestRows, ev?.openapiRows].map((doc) => new Set((doc || []).filter((d) => d && d.micro != null && typeof d.route === "string" && operationOf(d) === want).map((d) => d.micro)).size));
-  };
-  for (const rows of operations.values()) {
+  // What ONE of the seller's documents says of an operation served twice: its
+  // prices, and how many template names it gives the route (it sells that many
+  // things there; two names from two documents are one route). Each document is
+  // read once.
+  const stated = new Map(); // operation -> { prices, names }, the larger of the two documents' counts
+  for (const [k, rows] of operations) { if (pause()) yield; if (rows.length > 1) stated.set(k, { prices: 0, names: 1 }); }
+  if (stated.size) for (const doc of [ev?.manifestRows, ev?.openapiRows]) {
+    const said = new Map();
+    for (const d of doc || []) {
+      if (pause()) yield;
+      if (!d || typeof d.route !== "string") continue;
+      const k = operationOf(d);
+      if (!stated.has(k)) continue;
+      let x = said.get(k);
+      if (!x) { x = { prices: new Set(), names: new Set() }; said.set(k, x); }
+      if (d.micro != null) x.prices.add(d.micro);
+      x.names.add(operationRoute(d.route));
+    }
+    for (const [k, x] of said) { if (pause()) yield; const o = stated.get(k); o.prices = Math.max(o.prices, x.prices.size); o.names = Math.max(o.names, x.names.size); }
+  }
+  for (const [k, rows] of operations) {
+    if (pause()) yield;
     if (rows.length < 2) continue;
-    for (let n = extraRows(rows, statedPricesOf(rows[0])); n > 0; n--) add("route-duplicate", upper(rows[rows.length - n].method), rows[rows.length - n].route);
+    const { prices, names } = stated.get(k);
+    for (let n = extraRows(rows, prices, names); n > 0; n--) add("route-duplicate", upper(rows[rows.length - n].method), rows[rows.length - n].route);
   }
 
   if (ev) {
@@ -261,8 +310,13 @@ export function checkSellerView({ view, evidence = null, binding = null, measure
     // out: a capped or truncated list, the seller's gone or withdrawn marks.
     if (!view.toolsTruncated && !view.toolsCapped && !ev.redirected) {
       const reported = new Set();
+      // What the crawl itself left out by a listing rule, as it was read then:
+      // the manifest that said so (its free endpoints, a testnet) may not be held.
+      const leftOut = new Set(Array.isArray(ev.leftOut) ? ev.leftOut : []);
       for (const { d, key, method } of declaredKeyed) {
-        if (d.optional === true || servedIdx.has(key)) continue;
+        if (leftOut.has(`${method} ${pathOnly(d.route)}`)) continue;
+        if (pause()) yield;
+        if (d.optional === true || (yield* servedIdx.hasSteps(key))) continue;
         if (typeof ev.leaves === "function" && ev.leaves(method, d.route, true)) continue;
         const k = `${method} ${key}`;
         if (reported.has(k)) continue;
@@ -336,7 +390,7 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
   // a new mismatch still pages. In memory, like the streaks it reads.
   const acks = new Map();
   const fingerprintOf = (counts) => JSON.stringify(Object.keys(counts || {}).filter((rule) => !muted.has(rule)).sort().map((rule) => [rule, counts[rule]]));
-  const state = { runs: 0, lastRunAt: 0, lastRunMs: 0, lastRunCpuMs: 0, lastRunSellers: 0, cursor: null, running: null, passes: 0, longestSliceMs: 0 };
+  const state = { runs: 0, lastRunAt: 0, lastRunMs: 0, lastRunCpuMs: 0, lastRunSellers: 0, cursor: null, running: null, passes: 0, longestSliceMs: 0, notChecked: 0, notCheckedSellers: [] };
 
   function record(key, found, documents) {
     const counts = {};
@@ -362,7 +416,8 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
     if (state.running) return state.running;
     state.running = (async () => {
       const t0 = Date.now();
-      let cpu = 0, start = performance.now(), until = sliceUntil(), sellers = 0, longest = 0;
+      let cpu = 0, start = performance.now(), until = sliceUntil(), sellers = 0, longest = 0, tooLarge = 0;
+      const unread = [];
       const close = () => { const d = performance.now() - start; cpu += d; if (d > longest) longest = d; };
       const open = () => { start = performance.now(); until = sliceUntil(); };
       const tick = async () => { if (performance.now() >= until) { close(); await nextTurn(); open(); } };
@@ -395,7 +450,15 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
             await tick();
           }
           const view = { ...(first || deps.view({ ...head, tools: [] })), tools };
-          const found = checkSellerView({ view, evidence, binding: deps.binding?.(origin) ?? null, measured: deps.measured ?? null });
+          const steps = checkSellerSteps({ view, evidence, binding: deps.binding?.(origin) ?? null, measured: deps.measured ?? null });
+          // In slices, with a bound per seller: past it the seller keeps no
+          // result and the run goes on to the next.
+          const from = cpu + (performance.now() - start);
+          let step = steps.next();
+          while (!step.done && cpu + (performance.now() - start) - from < SELLER_EYE_SELLER_CPU_MS) { await tick(); step = steps.next(); }
+          if (!step.done) { tooLarge++; unread.push(origin); bySeller.delete(origin); // an old result that can no longer clear is not kept
+            log("[seller-eye] a seller's documents are too large to compare inside its share of a run; it was not checked"); state.cursor = origin; await tick(); continue; }
+          const found = step.value;
           record(origin, found, evidence ? { manifest: evidence.manifestRows !== null, openapi: evidence.openapiRows !== null } : null);
           sellers++;
         } catch (e) {
@@ -424,9 +487,11 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
       state.lastRunMs = Date.now() - t0;
       state.lastRunCpuMs = Math.round(cpu);
       state.lastRunSellers = sellers;
+      state.notChecked = tooLarge;
+      state.notCheckedSellers = unread.slice(0, 20);
       state.longestSliceMs = Math.round(longest * 10) / 10;
       const sum = summary();
-      log(`[seller-eye] run: checked=${sellers} flagged=${sum.sellersFlagged} repeating=${sum.sellersRepeating} cpuMs=${state.lastRunCpuMs} longestSliceMs=${state.longestSliceMs}`);
+      log(`[seller-eye] run: checked=${sellers} flagged=${sum.sellersFlagged} repeating=${sum.sellersRepeating} notChecked=${tooLarge} cpuMs=${state.lastRunCpuMs} longestSliceMs=${state.longestSliceMs}`);
     })().finally(() => { state.running = null; });
     return state.running;
   }
@@ -468,6 +533,8 @@ export function createSellerEye(deps = {}, { cpuBudgetMs = envNum("SELLER_EYE_RU
       lastRunMs: state.lastRunMs,
       lastRunCpuMs: state.lastRunCpuMs,
       lastRunSellers: state.lastRunSellers,
+      notChecked: state.notChecked, // too large to compare, in the last run
+      notCheckedSellers: state.notCheckedSellers,
       longestSliceMs: state.longestSliceMs,
       cpuBudgetMs,
       mutedRules: [...muted],

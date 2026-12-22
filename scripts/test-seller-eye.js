@@ -70,12 +70,13 @@ const has = (found, rule) => found.some((f) => f.rule === rule);
 
 // ---------------------------------------------------------------- the crawl, offline
 const docs = new Map();
+const noValidator = new Set(); // hosts that send no validator: the entry keeps no manifest
 idx.__setCrawlFetchForTest(async (url) => {
   if (url.endsWith("/robots.txt")) return { html: "User-agent: *\nAllow: /\n", finalUrl: url, validators: null };
   const d = docs.get(url);
   if (!d) throw Object.assign(new Error(`Upstream returned HTTP 404 for ${url}`), { statusCode: 422, upstreamStatus: 404 });
   // A validator, so the entry keeps the packed manifest (what the check reads).
-  return { html: JSON.stringify(d), finalUrl: url, validators: { etag: `"${url.length}"` } };
+  return { html: JSON.stringify(d), finalUrl: url, validators: noValidator.has(new URL(url).hostname) ? null : { etag: `"${url.length}"` } };
 });
 // Probes: per host, (method, path, query) -> status. Unset: a 400 (the
 // route checks its input), so no quote changes a row.
@@ -537,6 +538,101 @@ ok(corpus.length === 10, `ten reports in the corpus (${corpus.length})`);
   ok(/json\(sellerRecordAsServed\(detail\)\)/.test(server) && /view: \(detail\) => sellerRecordAsServed\(detail\)/.test(server), "the ?seller= route and the check share sellerRecordAsServed");
   ok(/app\.get\("\/__operator\/seller-eye\.json", \(req, res\) => \{\n\s+if \(!operatorAuthed\(req\)\) return operatorNotFound\(req, res\);/.test(server), "the operator route is token-only, registered on the app");
   ok(/sellerEye: statusWord\(sellerEyeStatus, \{ full \}\)/.test(server), "gateway-status carries the word");
+}
+
+// ---------------------------------------------------------------- one very large seller
+// The comparison runs in steps, with a bound per seller.
+{
+  const N = 6000, rows = [], decl = [];
+  for (let i = 0; i < N; i++) for (const name of ["a", "b"]) {
+    rows.push({ method: "GET", route: `/v1/r${i}/{${name}}`, price: "$0.01", networks: ["eip155:8453"], declared: true, source: "openapi" });
+    decl.push({ method: "GET", route: `/v1/r${i}/{${name}}`, micro: 10000, networks: [], source: "openapi" });
+  }
+  const evidence = { manifestRows: [], openapiRows: decl, openapiRoutes: decl.map((d) => d.route), registryRows: [], stored: [], documentsHeld: true, leaves: () => false };
+  const steps = eye.checkSellerSteps({ view: { tools: rows }, evidence });
+  let worst = 0, n = 0, total = 0, r;
+  const until = oursMs() + 4_000;
+  do { const t = oursMs(); r = steps.next(); const d = oursMs() - t; worst = Math.max(worst, d); total += d; n++; } while (!r.done && oursMs() < until);
+  ok(n > 100 && worst < 60, `the comparison runs in short steps (${n} steps, worst ${worst.toFixed(1)} ms of ${total.toFixed(0)})`);
+  // Through the run: the seller past its bound is left, and the next is checked.
+  const logs = [];
+  const small = { tools: [{ method: "GET", route: "/v1/x", price: "$0.01", networks: ["eip155:8453"], source: "manifest" }] };
+  const lookup = { "https://big.example.test": { rows, evidence }, "https://small.example.test": { rows: small.tools, evidence: null } };
+  const e = createSellerEye({
+    origins: () => Object.keys(lookup), evidence: async (o) => lookup[o].evidence, head: (o) => ({ origin: o, toolsReturned: lookup[o].rows.length }),
+    rows: (o, from, to) => ({ tools: lookup[o].rows.slice(from, to) }), view: (d) => d,
+  }, { log: (m) => logs.push(m) });
+  const t0 = oursMs();
+  await e.runOnce();
+  const rep = e.report();
+  ok(oursMs() - t0 < 3 * eye.SELLER_EYE_SELLER_CPU_MS + 2_000 && rep.sellersChecked >= 1 && rep.sellersChecked + rep.notChecked === 2 && rep.longestSliceMs < 250, `a run gives each seller its share and goes on (${rep.sellersChecked} checked, longest slice ${rep.longestSliceMs} ms)`);
+}
+
+// ---------------------------------------------------------------- one route, two placeholder names
+{
+  const get = (summary, price) => ({ get: { summary, "x-payment-info": { price }, parameters: [], responses: { 200: { description: "ok" }, 402: { description: "pay" } } } });
+  const row = (o, path, price, description) => ({ resource: `${o}${path}`, method: "GET", description, price, accepts: acceptsAt(String(Math.round(Number(price.slice(1)) * 1e6))) });
+  const asked = [];
+  const o = seller("twonames", (o) => ({ x402Version: 2, name: "Two names", resources: [
+    row(o, "/v2/accounts/{id}", "$0.01", "One account."), row(o, "/v2/accounts/{id}/assets/{n}", "$0.02", "One asset."),
+    row(o, "/v1/lookup/{wallet}", "$0.01", "Wallet history."), row(o, "/v1/lookup/{ticker}", "$0.01", "Stock quote."),
+    row(o, "/v1/files/{path*}", "$0.01", "Any depth."),
+  ] }), () => ({ openapi: "3.1.0", info: { title: "Two names", version: "1" }, paths: {
+    "/v2/accounts/{account-id}": get("An account", "0.01"), "/v2/accounts/{account-id}/assets/{index}": get("An asset", "0.02"),
+    "/v1/lookup/{key}": get("Lookup", "0.01"), "/v1/files/{name}": get("One file", "0.03"),
+  } }));
+  behavior.set(new URL(o).hostname, (method, path) => { asked.push(`${method} ${path}`); return 400; });
+  await crawl(o);
+  const r = await eyeOf(o), list = cache.get(o).tools.map((t) => t.route).sort();
+  ok(list.filter((x) => x.startsWith("/v2/")).join() === "/v2/accounts/{account-id},/v2/accounts/{account-id}/assets/{index}", `a route the manifest and the OpenAPI name differently is listed once, under the OpenAPI's name (${list.filter((x) => x.startsWith("/v2/"))})`);
+  ok(cache.get(o).tools.filter((t) => t.route.startsWith("/v2/")).every((t) => priceUsdOf(t.price) > 0 && t.networks?.includes("eip155:8453")), "and carries the manifest's price and network");
+  ok(["/v1/lookup/{wallet}", "/v1/lookup/{ticker}"].every((x) => list.includes(x)), `two routes ONE document names stay two listings (${list.filter((x) => x.startsWith("/v1/lookup"))})`);
+  ok(list.some((x) => x.includes("path*")) && list.includes("/v1/files/{name}"), "a wildcard is not the single segment beside it");
+  ok(!r.found.some((f) => f.route?.startsWith("/v2/")), `the check reads no mismatch on them (${JSON.stringify(r.found)})`);
+  const first = asked.length;
+  for (let i = 0; i < 3; i++) await crawl(o);
+  const again = asked.slice(first).filter((x) => x.includes("/v2/")).length;
+  ok(again <= 2 * 3, `the joined routes are not asked again and again on later crawls (${again} asks in three)`);
+}
+{
+  // The merge joins rows by path, so a name is shared only between operations
+  // both documents declare: a paid POST beside a free GET stays its own row.
+  const op = (price) => ({ summary: "User", ...(price ? { "x-payment-info": { price } } : {}), responses: { 200: { description: "ok" }, ...(price ? { 402: { description: "pay" } } : {}) } });
+  const item = (o, method, path, price, description) => ({ resource: `${o}${path}`, method, description, price, accepts: acceptsAt(String(Math.round(Number(price.slice(1)) * 1e6))) });
+  const listed = async (name, resources, paths) => {
+    const o = seller(name, (o) => ({ x402Version: 2, name, resources: resources(o) }), () => ({ openapi: "3.1.0", info: { title: name, version: "1" }, paths }));
+    await crawl(o);
+    return cache.get(o).tools.map((t) => `${t.method} ${t.route} ${priceUsdOf(t.price) ?? "-"}`).sort().join(" | ");
+  };
+  for (const [name, price] of [["verbs-free", null], ["verbs-paid", "0.01"]]) {
+    const got = await listed(name, (o) => [item(o, "POST", "/u/{id}", "$0.02", "Create a user.")], { "/u/{user}": { get: op(price) } });
+    ok(got.includes("POST /u/{id} 0.02") && got.includes(`GET /u/{user} ${price ?? "-"}`), `a paid POST keeps its row and price beside the other document's GET (${got})`);
+  }
+  const two = await listed("two-prices", (o) => [item(o, "GET", "/v1/lookup/{wallet}", "$0.50", "Wallet history.")], { "/v1/lookup/{ticker}": { get: op("0.01") } });
+  ok(two.includes("{wallet} 0.5") && two.includes("{ticker} 0.01"), `two documents that state two prices keep both (${two})`);
+}
+
+// ---------------------------------------------------------------- routes left out on purpose
+// A seller that sends no validator: its manifest is not held, so what it said
+// of its free endpoints is known only to the crawl that read it (2026-12-21:
+// one seller's own free_endpoints read as a missing route twice).
+{
+  const op = (summary) => ({ get: { summary, responses: { 200: { description: "ok" } } } });
+  const o = seller("freelist", (o) => ({ x402Version: 2, name: "Free list", free_endpoints: [`${o}/api/audit/preview`], resources: [{ resource: `${o}/v1/a`, method: "POST", description: "A.", price: "$0.01", accepts: acceptsAt("10000") }] }),
+    () => ({ openapi: "3.1.0", info: { title: "Free list", version: "1" }, paths: { "/api/audit/preview": op("Preview"), "/api/plain": op("A free lookup"), "/v1/a": { post: { summary: "A.", "x-payment-info": { price: "0.01" }, responses: { 200: { description: "ok" }, 402: { description: "pay" } } } } } }));
+  noValidator.add(new URL(o).hostname);
+  const e = await crawl(o);
+  const r = await eyeOf(o);
+  ok(r.evidence.manifestRows === null && r.evidence.openapiRows?.some((d) => d.route === "/api/audit/preview"), "control: the manifest is not held, and the OpenAPI declares the seller's free endpoint");
+  ok(!e.tools.some((t) => t.route === "/api/audit/preview") && JSON.stringify(e.leftOut) === '["GET /api/audit/preview"]', `the crawl keeps the name of the route it left out (${JSON.stringify(e.leftOut)})`);
+  ok(!has(r.found, "route-missing"), `a route left out as the seller's own free endpoint is not missing (${JSON.stringify(r.found)})`);
+  const gone = checkSellerView({ view: { ...r.view, tools: r.view.tools.filter((t) => t.route !== "/api/plain") }, evidence: r.evidence });
+  ok(gone.some((f) => f.rule === "route-missing" && f.route === "/api/plain") && !gone.some((f) => f.route === "/api/audit/preview"), "control: a declared route that is simply not served still reads as missing");
+  // A route whose live 402 names a testnet alone is dropped where it is stored; its document names no network.
+  cache.set(o, { ...cache.get(o), tools: cache.get(o).tools.map((t) => (t.route === "/api/plain" ? { ...t, networks: ["eip155:84532"] } : t)) });
+  const t = await eyeOf(o);
+  ok(!cache.get(o).tools.some((x) => x.route === "/api/plain") && cache.get(o).leftOut.join() === "GET /api/audit/preview,GET /api/plain" && !has(t.found, "route-missing"), `nor is one offered on a testnet alone (${JSON.stringify(cache.get(o).leftOut)}; ${JSON.stringify(t.found)})`);
+  ok(idx.leftOutOf(Array.from({ length: 5000 }, (_, i) => ({ method: "GET", route: `/r/${i}` }))).length === idx.MAX_LEFT_OUT && idx.leftOutOf([]) === null, "the kept list is bounded, and absent when nothing was left out");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

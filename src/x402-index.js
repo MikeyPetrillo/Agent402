@@ -199,7 +199,7 @@ import { partialFields, clampFields } from "./partial-answer.js";
 import { sellerLookupShape, sellerLookupBuildSteps, sellerLookupSlot, sellerBlock } from "./seller-lookup.js";
 import { responseContractOf, packResponseContract, responseContractProjection } from "./response-contract.js";
 import { deliveryProjection } from "./response-observation.js";
-import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
+import { sellerReputation, sellerDeliveryRoutes, paywallBelowMinimum, lastPaywallReadingAt, reputationSummaryOf, toolReputationSummaryOf, TOOL_REPUTATION_SUMMARY_LEGEND } from "./seller-reputation.js";
 import { capabilityGap, gapNamedBy } from "./capability-gaps.js";
 import { requestContractOf, requestContractFromInputSchema, packRequestContract, requestContractProjection, requestContractStrength, prewarmRequestContract, requestContractNamesOf } from "./request-contract.js";
 import { toolList } from "./pages.js";
@@ -211,7 +211,7 @@ import { WELL_KNOWN_PATH, discoveryNote } from "./discovery-note.js";
 import { judgeFreeResponse } from "./tool-judge.js";
 import { acceptsOfChallenge, challengeFromLive402, unfillableExtensionOf, quoteFromAccepts, probeMethodsFor, probeAttemptsFor, isQuoteResponse, joinSellerRoute } from "./x402-live-quote.js";
 import { evmDomainsOfAccepts, domainTruthFor } from "./evm-usdc-domain.js";
-import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAmountToDollars, tokenDecimalsOf } from "./price-usd.js";
+import { priceToMicroUsd, priceUsdOf, isPricedAboveZero, atomicContext, atomicAmountToDollars, tickerBaseUnitDollars, DOLLAR_READING_CEILING, saysDollars, tokenDecimalsOf } from "./price-usd.js";
 // Re-exported: the dataset snapshot, the server and the tests import it from here.
 export { priceToMicroUsd };
 import { queryTerms, withoutFiller, isCjkTerm, splitTokens, caseRuns, substringMatcher, arithmeticAsk } from "./query-terms.js";
@@ -1286,6 +1286,102 @@ warmListingScreens();
 // Origins whose last stored read held only testnet-only rows (and so is not
 // listed): a registration answers them with the reason. One per origin read.
 const testnetOnlyOrigins = new Set();
+// A path every reader of the listing keeps as written: a placeholder of letters,
+// digits, "_", "-" or ".", nothing that a URL would escape.
+const SERVABLE_TEMPLATE = /^\/(?:[A-Za-z0-9._~!$&'()+,;=:@%-]|\{[A-Za-z0-9_.-]{1,64}\}|\/)*$/;
+/** A route with its placeholders unnamed: "/v2/accounts/{id}" and
+ *  "/v2/accounts/{account-id}" are one route on the wire, since the name is
+ *  never sent. Null for a route with no placeholder of a whole segment. A
+ *  wildcard ("{path*}", "{+path}") takes several segments and keeps its name. */
+export function unnamedTemplate(route) {
+  if (typeof route !== "string" || !/\/(?:\{|:|%7[Bb])/.test(route)) return null;
+  const path = operationRoute(route).split("?")[0], out = path.replace(/\/\{(?!\+)[^{}/*]{1,200}\}(?=\/|$)/g, "/{}");
+  return out === path ? null : out;
+}
+/** The manifest's rows, a template the OpenAPI names otherwise taking the
+ *  OpenAPI's name. Only for an operation both documents declare (verb and
+ *  route: the merge joins rows by path, so a paid POST given the name of a
+ *  free GET would be folded into it), only where each document gives that
+ *  route ONE name (a document naming it twice sells two things there), and not
+ *  where the two state different prices: a buyer should see both. */
+export function* alignTemplateNamesSteps(rows, openapiRoutes, openapiTools = null, examples = null) {
+  if (!Array.isArray(rows) || !rows.length || !Array.isArray(openapiRoutes) || !openapiRoutes.length) return rows;
+  let n = 0;
+  const verb = (t) => String(t?.method || "GET").toUpperCase();
+  const namesIn = function* (list) {
+    const by = new Map(); // unnamed route -> its one spelling, or null for several
+    for (const t of list) {
+      if (++n % FALLBACK_STEP_ROWS === 0) yield;
+      const route = typeof t === "string" ? t : t?.route, key = unnamedTemplate(route);
+      if (key === null) continue;
+      const spelt = route.split("?")[0], held = by.get(key);
+      if (held === undefined) by.set(key, spelt); else if (held !== null && operationRoute(held) !== operationRoute(spelt)) by.set(key, null);
+    }
+    return by;
+  };
+  const theirs = yield* namesIn(openapiRoutes);
+  if (!theirs.size) return rows;
+  const ours = yield* namesIn(rows);
+  const declared = new Set(), prices = new Map(); // "VERB unnamed" -> declared; its stated prices
+  for (const t of [...openapiRoutes, ...(openapiTools || [])]) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const key = t && typeof t === "object" ? unnamedTemplate(t.route) : null;
+    if (key === null) continue;
+    const op = `${verb(t)} ${key}`, m = priceToMicroUsd(t.price);
+    declared.add(op);
+    if (m != null) { if (!prices.has(op)) prices.set(op, new Set()); prices.get(op).add(m); }
+  }
+  // Every verb the manifest gives a route has to be one the OpenAPI declares.
+  const apart = new Set();
+  for (const r of rows) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const key = unnamedTemplate(r?.route);
+    if (key === null || !theirs.has(key)) continue;
+    const op = `${verb(r)} ${key}`, m = priceToMicroUsd(r.price), stated = prices.get(op);
+    if (!declared.has(op) || (m != null && stated && !stated.has(m))) apart.add(key);
+  }
+  let out = null;
+  for (let i = 0; i < rows.length; i++) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    const r = rows[i], key = unnamedTemplate(r?.route);
+    const to = key === null || apart.has(key) ? null : theirs.get(key), from = key === null ? null : ours.get(key);
+    if (!to || !from || operationRoute(to) === operationRoute(from) || !SERVABLE_TEMPLATE.test(to)) continue;
+    const q = r.route.indexOf("?"), route = q < 0 ? to : to + r.route.slice(q);
+    if (examples) { const ex = probeExampleFor(examples, r.method, r.route); if (ex != null && probeExampleFor(examples, r.method, route) == null) noteProbeExample(examples, r.method, route, ex); }
+    (out ||= rows.slice())[i] = { ...r, route, ...(r.name === r.route ? { name: route } : {}) };
+  }
+  return out || rows;
+}
+/** The routes a listing left out by its own rules (the seller's free endpoints,
+ *  service paths, testnet-only rows), kept on the entry as "GET /path" for the
+ *  seller's-eye check: a manifest not held any more cannot say why a declared
+ *  route is not listed. At most MAX_LEFT_OUT, sorted, null when none. */
+export const MAX_LEFT_OUT = 200;
+export function leftOutOf(rows, kept = [], before = null) { return runSteps(leftOutSteps(rows, kept, before)); }
+// In steps, for the crawl's lane: the crawl reads a document's rows here before
+// the tool cap, and one document can declare hundreds of thousands. Only the
+// MAX_LEFT_OUT first names are held as it goes, never the whole list.
+function* leftOutSteps(rows, kept = [], before = null) {
+  const have = new Set(), out = [];
+  let n = 0;
+  const take = (name) => {
+    if (out.length === MAX_LEFT_OUT && name >= out[MAX_LEFT_OUT - 1]) return;
+    let lo = 0, hi = out.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (out[mid] < name) lo = mid + 1; else hi = mid; }
+    if (out[lo] === name) return;
+    out.splice(lo, 0, name);
+    if (out.length > MAX_LEFT_OUT) out.pop();
+  };
+  const listed = new Set(); // a path one of whose queries is still listed is not left out
+  const nameOf = (t) => `${String(t.method || "GET").toUpperCase()} ${t.route.split("?")[0]}`;
+  for (const t of kept) { if (++n % FALLBACK_STEP_ROWS === 0) yield; have.add(t); if (t && typeof t.route === "string" && t.route.includes("?")) listed.add(nameOf(t)); }
+  if (Array.isArray(before)) for (const name of before) take(name);
+  for (const t of rows) {
+    if (++n % FALLBACK_STEP_ROWS === 0) yield;
+    if (t && typeof t.route === "string" && t.route.length <= 300 && !have.has(t) && !listed.has(nameOf(t))) take(nameOf(t));
+  }
+  return out.length ? out : null;
+}
 class IndexCache extends Map {
   set(origin, v) {
     if (isRemovedOrigin(origin)) { this.delete(origin); return this; }
@@ -1298,7 +1394,8 @@ class IndexCache extends Map {
     // whichever path found the seller (a registration, the crawl, a registry).
     const net = dropTestnetOnlyRows(v);
     if (net.dropped) {
-      v = net.entry;
+      const leftOut = leftOutOf(v.tools, net.entry.tools, v.leftOut);
+      v = { ...net.entry, leftOut };
       if (!v.tools.length) { testnetOnlyOrigins.add(origin); this.delete(origin); return this; }
     }
     testnetOnlyOrigins.delete(origin);
@@ -3840,6 +3937,9 @@ async function discoverOneSource(source, selfOrigin) {
             error: null,
             source: "bazaar-fallback",
             history: rollHistory(existing, true),
+            // Its last reading stands until the next: without it the seller
+            // reads as never checked.
+            paywall: existing?.paywall ?? null,
           });
         }
       }
@@ -5012,13 +5112,34 @@ function bareAmountEntry(raw) {
     && !acceptShaped(raw) && !atomicContext(raw) && dollarLabelOf(raw) == null;
 }
 
+/** A row whose only figure is a plain `price` with no currency sign, label or
+ *  payment context beside it, in a manifest whose own accepts name the token:
+ *  one seller writes `"price": "20000"` for the $0.02 its 402 asks. */
+function barePriceEntry(raw) {
+  return !!raw && typeof raw === "object" && (typeof raw.price === "string" || typeof raw.price === "number")
+    && raw.price_usd == null && raw.priceUsd == null && raw.amount == null
+    && raw.unit == null && raw.currency == null && !saysDollars(raw)
+    && !acceptShaped(raw) && !atomicContext(raw) && dollarLabelOf(raw) == null;
+}
+/** The amounts the manifest's own accepts ask, in base units: a plain price
+ *  that is one of them in DOLLARS is dollars, whatever its size. In steps. */
+function* askedAmountsSteps(...lists) {
+  const out = new Set();
+  let n = 0;
+  for (const list of lists) for (const a of Array.isArray(list) ? list : []) {
+    if (++n % 5000 === 0) yield;
+    const v = a && typeof a === "object" ? Number(a.amount ?? a.maxAmountRequired) : NaN;
+    if (Number.isFinite(v)) out.add(v);
+  }
+  return out;
+}
+
 /** A whole `amount` is read as base units only where the dollar reading is
  *  not a per-call price ($1,000 or more) and the base-unit reading is one (at
  *  least $0.000001); a small whole figure such as 1 or 5 stays dollars. */
-const BARE_AMOUNT_DOLLAR_CEILING = 1000;
 function baseUnitReading(ctx, amount) {
   const text = String(amount).trim();
-  if (!/^\d+$/.test(text) || Number(text) < BARE_AMOUNT_DOLLAR_CEILING) return null;
+  if (!/^\d+$/.test(text) || Number(text) < DOLLAR_READING_CEILING) return null;
   const usd = atomicAmountToDollars(ctx, text);
   return typeof usd === "number" && usd >= 0.000001 ? usd : null;
 }
@@ -5049,7 +5170,7 @@ function parseManifestPrice(raw) {
     p = o.amountUsd ?? o.priceUsd ?? o.price_usd ?? dollarLabelOf(o) ?? null;
     if (p == null) {
       const fig = o.amount ?? o.value;
-      if (fig != null) p = atomicContext(o) ? atomicAmountToDollars(o, fig) : fig;
+      if (fig != null) p = atomicContext(o) ? atomicAmountToDollars(o, fig) : (tickerBaseUnitDollars(o, fig) ?? fig);
     }
   }
   return listingPriceText(p);
@@ -5545,7 +5666,7 @@ function* manifestRowsPassSteps(manifest, originUrl, exampleOf, wideKeys, seen) 
   // said (see pathRecordWith), so a thin sibling method can borrow it.
 
   yield;
-  let read = 0;
+  let read = 0, asked = null; // the amounts the accepts ask, read once, for a manifest that needs them
   for (const list of catalogues) {
     for (const raw of list.slice(0, MANIFEST_CATALOGUE_READ_MAX)) {
       if (++read % MANIFEST_STEP_ENTRIES === 0) yield;
@@ -5566,6 +5687,13 @@ function* manifestRowsPassSteps(manifest, originUrl, exampleOf, wideKeys, seen) 
         if (manifestAtomic && bareAmountEntry(raw)) {
           const usd = baseUnitReading(manifestAtomic, raw.amount);
           if (usd != null) price = `$${usd}`;
+        } else if (manifestAtomic && barePriceEntry(raw)) {
+          // Neither reading a per-call price: none is listed, and the live 402 supplies it.
+          const usd = baseUnitReading(manifestAtomic, raw.price);
+          if (usd != null) {
+            asked ||= yield* askedAmountsSteps(manifest.accepts, manifestAccepts);
+            if (!asked.has(Math.round(Number(raw.price) * 1e6))) price = usd < DOLLAR_READING_CEILING ? `$${usd}` : null;
+          }
         }
         // The input schema a seller declares beside the route (issue #1503).
         inputSchema = raw.input_schema && typeof raw.input_schema === "object" ? raw.input_schema
@@ -6885,7 +7013,11 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null,
   // The rotation first, so its cursor moves exactly as it would without the
   // scoring reads below and every other seller keeps its turn.
   if (paywallProbeDue()) return true;
-  if (paywallScoringBudget > 0 && paywallScoringTurn(prev, origin, now)) { paywallScoringBudget--; return PAYWALL_SCORING_TURN; }
+  if (paywallScoringBudget > 0 && paywallScoringTurn(prev, origin, now)) {
+    paywallScoringBudget--;
+    if (!holdsPaywallReading(prev)) { paywallUnreadBudget--; notePaywallTried(origin, now); }
+    return PAYWALL_SCORING_TURN;
+  }
   return false;
 }
 // A SELLER BELOW ITS PAYWALL MINIMUM IS READ DAILY. The reputation record
@@ -6897,16 +7029,30 @@ function paywallProbeTurn(prev, { force = false, now = Date.now(), tools = null,
 // last reading (whatever it read), from PAYWALL_SCORING_PER_CYCLE reads per
 // cycle (src/crawl-cadence.js), refilled with the re-check budget; the
 // visiting order rotates, so the budget reaches every such seller. At the
-// minimum it is the rotation's again. A seller with no reading at all is the
-// rotation's (and a registration's) to read first. The holds above still
+// minimum it is the rotation's again. A seller whose entry holds no reading (it
+// was never read, or the entry was rebuilt without it) has no time to count
+// from, and the rotation alone took more than a week to reach it: it is read
+// from the same budget, at most half of it a cycle so the sellers part way to
+// a score keep theirs, and is asked again no sooner than the same gap after
+// this process last tried (paywallTriedAt). The holds above still
 // apply, and X402_PAYWALL_PROBES_PER_CYCLE=0 still stops every probe.
 const PAYWALL_SCORING_TURN = "scoring";
 let paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE;
+const unreadShareOf = (budget) => (budget === 1 ? 1 : Math.floor(budget / 2));
+let paywallUnreadBudget = unreadShareOf(PAYWALL_SCORING_PER_CYCLE);
+const paywallTriedAt = new Map(); // origin with no reading held -> when this process last tried it
+function notePaywallTried(origin, now) {
+  paywallTriedAt.delete(origin); // the newest last, so the oldest leave first
+  paywallTriedAt.set(origin, now);
+  for (const [o, at] of paywallTriedAt) { if (now - at < PAYWALL_SCORING_MIN_GAP_MS) break; paywallTriedAt.delete(o); }
+}
+const holdsPaywallReading = (prev) => Number(prev?.paywall?.at) > 0;
 /** Is this seller due a scoring read now? Pure apart from the reputation
  *  lookup, which reads this process's loaded record. */
 export function paywallScoringTurn(prev, origin, now = Date.now()) {
-  const at = Number(prev?.paywall?.at);
-  if (!(at > 0) || now - at < PAYWALL_SCORING_MIN_GAP_MS) return false;
+  const at = holdsPaywallReading(prev) ? Number(prev.paywall.at) : Math.max(paywallTriedAt.get(origin) || 0, lastPaywallReadingAt(origin));
+  if (at > 0 && now - at < PAYWALL_SCORING_MIN_GAP_MS) return false;
+  if (!holdsPaywallReading(prev) && !(paywallUnreadBudget > 0)) return false;
   return typeof origin === "string" && paywallBelowMinimum(origin, { now });
 }
 /** Test seam: the rotation cursor and the re-check and scoring budgets. */
@@ -6914,6 +7060,8 @@ export function __resetPaywallProbeForTest({ cursor = 0, recheckBudget = PAYWALL
   paywallProbeCursor = cursor;
   paywallRecheckBudget = recheckBudget;
   paywallScoringBudget = scoringBudget;
+  paywallUnreadBudget = unreadShareOf(scoringBudget);
+  paywallTriedAt.clear();
 }
 /** Test seam: one crawl's paywall decision for `prev` at `now`, as the crawl
  *  takes it (true, "scoring" or false), and the budgets left. */
@@ -8577,7 +8725,13 @@ async function paywallForCrawl(prev, tools, { origin = null, redirectedTo, force
   const v = await probePaywall(tools, { redirectedTo, gated, probeExamples });
   // A scoring read that sent nothing (no paid route to ask, or the host's
   // load controls held it back) gives its place back to the next seller.
-  if (turn === PAYWALL_SCORING_TURN && (v === PAYWALL_NOT_SENT || v == null)) paywallScoringBudget++;
+  if (turn === PAYWALL_SCORING_TURN && (v === PAYWALL_NOT_SENT || v == null)) {
+    paywallScoringBudget++;
+    if (!holdsPaywallReading(prev)) {
+      paywallUnreadBudget++;
+      if (v === PAYWALL_NOT_SENT) paywallTriedAt.delete(origin); // held back, not asked: due on its next crawl
+    }
+  }
   return v === PAYWALL_NOT_SENT ? (prev?.paywall ?? null) : v;
 }
 // The answers to our own malformed probe request, read as no verdict.
@@ -9706,6 +9860,7 @@ async function crawlReadUnchanged({ originUrl, prev, reuse, manifestRes, manifes
     manifest: prev.manifest,
     manifestBody,
     openapiPacked: prev.openapiPacked ?? null,
+    leftOut: prev.leftOut ?? null,
     openapiSummary: prev.openapiSummary ?? null,
     tools,
     fetchedAt: Date.now(),
@@ -9773,6 +9928,7 @@ async function fallbackReadUnchanged({ originUrl, prev, reuse, deadlineAt, force
   // cleaning and the kept-row check walk every row).
   laneSpan("crawl-store", () => cache.set(originUrl, {
     ...listBase,
+    leftOut: null,
     readIncomplete: undefined,
     holdFromAt: undefined,
     manifest: prev.manifest,
@@ -9969,12 +10125,19 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     // probes only: a local Map, never on a row or the cache entry, dropped when
     // this crawl returns (src/probe-example.js). Manifest first, then OpenAPI.
     const probeExamples = new Map();
-    const manifestRows = await crawlManifestRows(manifest, originUrl, { examples: probeExamples }, manifestPass);
+    const manifestAsWritten = await crawlManifestRows(manifest, originUrl, { examples: probeExamples }, manifestPass);
+    // One route the two documents name with different placeholders takes the
+    // OpenAPI's name here, before any pass meets it, so the merges, the quotes
+    // carried forward and the probe schedule all read one route.
+    const manifestRows = await stepsPass("align-templates", manifestAsWritten.length + (openapiRoutes?.length || 0),
+      () => alignTemplateNamesSteps(manifestAsWritten, openapiRoutes, openapiTools, probeExamples),
+      () => runSteps(alignTemplateNamesSteps(manifestAsWritten, openapiRoutes, openapiTools, probeExamples)));
     // Which routes the seller's own manifest names, never written by the
     // passes below: each manifest row's route, taken before the merge. Every
     // reader of this list reads `route` alone, so a second whole reading of the
     // manifest (the same rows: `examples` only collects) is not made for it.
-    const declaredRows = await manifestPass(() => manifestRows.map((r) => ({ route: r?.route })));
+    // A route taken under the OpenAPI's name is still named by the manifest under its own.
+    const declaredRows = await manifestPass(() => manifestRows.flatMap((r, i) => (r === manifestAsWritten[i] ? [{ route: r?.route }] : [{ route: r?.route }, { route: manifestAsWritten[i]?.route }])));
     tools = await manifestPass(() => mergeManifestIntoTools(manifestRows, tools));
     // What the manifest takes back (see manifestWithdrawalSteps): only a
     // manifest this origin served that names at least one route, and only a
@@ -9998,9 +10161,13 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
     const manifestHadExamples = probeExamples.size > 0;
     mergeProbeExamples(probeExamples, openapiExamples);
     probeExampleMemo.set(originUrl, "openapi", openapiExamples);
+    const beforeVouch = tools;
     tools = await stepsPass("vouch", tools.length,
       () => dropUnvouchedNonProductRoutesSteps(dropDeclaredFreeEndpoints(tools, manifest), registryRows.map((t) => t.route)),
       () => dropUnvouchedNonProductRoutes(dropDeclaredFreeEndpoints(tools, manifest), registryRows.map((t) => t.route)));
+    const leftOut = tools.length === beforeVouch.length ? null : await stepsPass("left-out", beforeVouch.length,
+      () => leftOutSteps(beforeVouch, tools),
+      () => leftOutOf(beforeVouch, tools));
     // Which routes the seller's own documents name; the rest must prove
     // themselves live (see stampDeclared / needsLiveProof).
     await stepsPass("stamp", tools.length,
@@ -10043,6 +10210,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
       manifestBody,
       // Kept, packed, so a 304 on the next cycle has something to reuse.
       openapiPacked,
+      leftOut,
       openapiSummary: openapiTools
         ? (openapiPathCount
             ? { paths: openapiPathCount }
@@ -10372,6 +10540,7 @@ async function crawlSellerOnce(originUrl, { deadlineAt = 0, forcePaywall = false
         // A fresh tool list: the total is read from it, not the old entry
         // (a seller that shrank from 77,000 tools to 6,000 reads 6,000).
         ...freshListBase(prev),
+        leftOut: null,
         readIncomplete: undefined,
         holdFromAt: undefined,
         manifest,
@@ -11250,6 +11419,7 @@ async function runCrawl() {
     liveQuoteBudget = LIVE_QUOTE_PROBES_PER_CYCLE;   // fresh allowance each cycle
     paywallRecheckBudget = PAYWALL_RECHECKS_PER_CYCLE; // expired failed paywall verdicts, per cycle
     paywallScoringBudget = PAYWALL_SCORING_PER_CYCLE; // sellers below the paywall minimum, per cycle
+    paywallUnreadBudget = unreadShareOf(PAYWALL_SCORING_PER_CYCLE); // the part of it a seller with no reading may take
     // ROTATE the visiting order each cycle. The per-cycle quote budget is spent
     // first-come, so a fixed order hands every probe to whichever sellers sit at
     // the front of the list and starves the tail FOREVER - the sellers at the
@@ -14272,6 +14442,7 @@ export async function sellerEyeEvidence(origin) {
     stored,
     paywall: v.paywall || null,
     hasExample: (method, route) => probeExampleFor(examples, method, route) != null,
+    leftOut: Array.isArray(v.leftOut) ? v.leftOut : [],
     leaves: (method, route, declared = true) => rowDropped(origin, { method, route, declared }, Date.now()),
   };
 }
@@ -16632,7 +16803,7 @@ export function _routerReplicaApply(msg) {
  *  304 path are left out (nothing a query reads is in them). */
 export function _routerReplicaEntryOf(v) {
   if (!v || typeof v !== "object") return v;
-  const { openapiTools, openapiRoutes, openapiPacked, manifestBody, ...rest } = v;
+  const { openapiTools, openapiRoutes, openapiPacked, manifestBody, leftOut, ...rest } = v;
   if (rest.manifest && typeof rest.manifest === "object") rest.manifest = slimManifestForPersist(rest.manifest);
   return rest;
 }

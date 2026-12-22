@@ -105,6 +105,28 @@ for (const c of manifestCases) {
   }
   const labelled = normaliseManifestTools({ ...manifest, services: [{ method: "POST", path: "/check", name: "check", amount: 100000, unit: "usd" }] }, "https://seller.example");
   ok(labelled[0]?.price !== "$0.1", `a row with a unit label is not reread as base units (got ${labelled[0]?.price})`);
+  // The same figure under `price`: one seller's manifest names USDC by address
+  // in its accepts and writes `"price": "20000"` for the $0.02 its 402 asks.
+  for (const [price, want] of [["20000", "$0.02"], [10000, "$0.01"], ["999", "$999"], ["$5000", "$5000"], ["1500.50", "$1500.50"]]) {
+    const r = normaliseManifestTools({ ...manifest, services: [{ method: "GET", path: "/trend", name: "trend", price }] }, "https://seller.example");
+    ok(Number(String(r[0]?.price).replace(/[$,]/g, "")) === Number(want.slice(1)), `price ${JSON.stringify(price)} under base-unit accepts reads ${want} (got ${r[0]?.price})`);
+  }
+  for (const k of ["currency", "priceCurrency", "price_currency", "currencyCode", "unit"]) {
+    const r = normaliseManifestTools({ ...manifest, services: [{ method: "GET", path: "/trend", name: "trend", price: "2500", [k]: "USD" }] }, "https://seller.example");
+    ok(Number(String(r[0]?.price).replace(/[$,]/g, "")) === 2500, `${k}: "USD" beside it keeps the price in dollars (got ${r[0]?.price})`);
+  }
+  const asks = normaliseManifestTools({ ...manifest, accepts: [{ ...manifest.accepts[0], amount: "2500000000" }], services: [{ method: "GET", path: "/trend", name: "trend", price: "2500" }] }, "https://seller.example");
+  ok(Number(String(asks[0]?.price).replace(/[$,]/g, "")) === 2500, `an accept asking exactly that many dollars keeps it in dollars (got ${asks[0]?.price})`);
+  for (const [amount, want] of [["1500000000", 1500], ["2000000000", 2000]]) {
+    const r = normaliseManifestTools({ ...manifest, services: [{ method: "POST", path: "/check", name: "check", amount }] }, "https://seller.example");
+    ok(Number(String(r[0]?.price).replace(/[$,]/g, "")) === want, `a base-unit amount worth $${want} reads as that, never as dollars (got ${r[0]?.price})`);
+  }
+  const big = normaliseManifestTools({ ...manifest, services: [{ method: "GET", path: "/trend", name: "trend", price: "2000000000" }] }, "https://seller.example");
+  ok(big[0] && big[0].price == null, `a plain price that is no per-call price either way is left unread (got ${big[0]?.price})`);
+  const huge = normaliseManifestTools({ ...manifest, services: [{ method: "GET", path: "/trend", name: "trend", price: "5000000000000000" }] }, "https://seller.example");
+  ok(huge[0]?.price == null || !(Number(String(huge[0].price).replace(/[$,]/g, "")) > 1e6), `a figure that is no per-call price either way is not listed as one (got ${huge[0]?.price})`);
+  const dollars = normaliseManifestTools({ services: [{ method: "GET", path: "/trend", name: "trend", price: "20000" }] }, "https://seller.example");
+  ok(Number(String(dollars[0]?.price).replace(/[$,]/g, "")) === 20000, `with no payment context anywhere the same price stays dollars (got ${dollars[0]?.price})`);
   // A ticker in the manifest accepts is not payment context.
   const ticker = normaliseManifestTools({ accepts: [{ network: "base", asset: "USDC", amount: "2" }], services: [{ method: "POST", path: "/check", name: "check", amount: "2" }] }, "https://seller.example");
   ok(ticker[0]?.price === "$2", `a ticker-only manifest accept leaves a bare amount as dollars (got ${ticker[0]?.price})`);

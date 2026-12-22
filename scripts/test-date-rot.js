@@ -46,7 +46,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TODAY, UNSHIFTABLE, RUNS, PRELOAD, DATED_RE, STORE_ENV, shiftedEnv, runSuite, laneSuites, laneSuiteSteps, pushTargets, runBounded, daysToYearStart } from "./lib/date-rot.js";
+import { TODAY, UNSHIFTABLE, RUNS, PRELOAD, DATED_RE, STORE_ENV, shiftedEnv, runSuite, laneSuites, laneSuiteSteps, pushTargets, runBounded, sweepSuites, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SHIFT_DAYS = 40;
@@ -193,6 +193,38 @@ for (const f of storeSkipped) console.log(`# left to its own lane step (needs a 
   ok(results.length === ran.length && ran.length < 5 && notRun.length === 5 - ran.length && notRun.length > 0, `past its budget the queue starts no further run and returns what it did not run (ran ${ran.join(",")}, left ${notRun.join(",")})`);
   const done = await runBounded(["a", "b"], { concurrency: 2, budgetMs: 100, now: () => 0, run: async (x) => x });
   ok(done.notRun.length === 0 && done.results.length === 2, "control: inside its budget every run starts");
+}
+
+// ---- the weekly sweep's verdicts: a failure is judged alone ------------------------
+{
+  // Each stand-in suite says whether it fails, given the shift and whether
+  // another run is open beside it. Three at a time, as the sweep runs.
+  const suites = {
+    fine: () => false,
+    dated: ({ shift }) => shift > 0,
+    tight: ({ beside }) => beside, // a CPU bound a neighbour pushes over
+    broken: () => true,
+    tightAndDated: ({ shift, beside }) => beside || shift > 0,
+    fine2: () => false, fine3: () => false,
+  };
+  let open = 0, aloneBroken = 0, judging = false;
+  const beat = () => new Promise((r) => setTimeout(r, 5));
+  const runs = [];
+  const got = await sweepSuites(Object.keys(suites).map((key) => ({ key })), {
+    shift: 40, concurrency: 3,
+    run: async ({ key }, shift) => {
+      open++; await beat(); const beside = open > 1 || !judging; if (judging && open > 1) aloneBroken++;
+      runs.push([key, shift, judging]); const bad = suites[key]({ shift, beside }); await beat(); open--;
+      if (!judging && runs.length === Object.keys(suites).length) judging = true;
+      return { code: bad ? 1 : 0, ms: 10, tail: bad ? `FAIL - ${key} at ${shift}` : "" };
+    },
+  });
+  const verdict = Object.fromEntries(got.map((r) => [r.key, r.verdict]));
+  ok(verdict.dated === "rot" && verdict.tightAndDated === "rot", `the sweep names a suite that fails only ahead of today as date rot, with a tight bound or without (${verdict.dated}, ${verdict.tightAndDated})`);
+  ok(verdict.tight === "not-reproduced", `a bound missed only beside other suites is not date rot (${verdict.tight})`);
+  ok(verdict.broken === "fails-unshifted" && ["fine", "fine2", "fine3"].every((k) => verdict[k] === "pass"), "control: a suite that fails today too is left to its lane, and passing suites pass");
+  ok(aloneBroken === 0 && runs.filter((r) => r[2]).length === 3 + 1 + 2 + 3, `every judging run is alone on the runner (${runs.filter((r) => r[2]).length} runs, ${aloneBroken} beside another)`);
+  ok(got.length === Object.keys(suites).length && got.find((r) => r.key === "dated").lines[0] === "FAIL - dated at 40", "each suite has one verdict, with the lines that failed");
 }
 
 // Each suite runs 40 days ahead (the next month or two), 400 days ahead (a

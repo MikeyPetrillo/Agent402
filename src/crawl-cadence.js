@@ -27,6 +27,9 @@ function everyLabel(ms) {
 
 /** "every 30 minutes": how often each indexed origin is re-probed. */
 export const crawlIntervalLabel = () => everyLabel(CRAWL_INTERVAL_MS);
+/** How often one listed site is read again: a site whose documents come back
+ *  unchanged waits longer each time (revisitIntervalMs, src/x402-index.js). */
+export const reprobeLabel = () => `${crawlIntervalLabel()}, less often while nothing changes`;
 /** "every hour": how often the discovery registries are re-read. */
 export const discoveryIntervalLabel = () => everyLabel(DISCOVERY_INTERVAL_MS);
 
@@ -99,7 +102,8 @@ export const PAYWALL_PROBE_MORE_ROUTES = 2;
 // to score. Such a seller that already holds a reading is read again once
 // PAYWALL_SCORING_MIN_GAP_MS has passed since its last one, from a budget of
 // its own per crawl cycle, until it reaches the minimum; then the rotation
-// alone reads it (src/x402-index.js paywallScoringTurn).
+// alone reads it (src/x402-index.js paywallScoringTurn). A seller holding no
+// reading is read from up to half of the same budget.
 // X402_PAYWALL_SCORING_PER_CYCLE: default 25; 0 stops scoring reads; a value
 // that is not a number at or above zero reads as the default.
 export const PAYWALL_SCORING_PER_CYCLE = (() => {

@@ -5,11 +5,14 @@
 //   node scripts/date-rot-sweep.js [--shift 40|year-start] [--concurrency 3] [--shard 1/4] [--only <regex>] [--json out.json]
 //
 // Each suite runs `--shift` days ahead under scripts/lib/clock-shift-preload.js
-// (scripts/lib/date-rot.js says how); a suite that fails shifted runs again
-// unshifted, and, when that passes, shifted once more. One that passes today
-// and fails both shifted runs is date rot, and the sweep exits 1 naming it;
-// one that fails unshifted too is listed and left to the push run that owns
-// it (here it may lack a key, a store or a browser).
+// (scripts/lib/date-rot.js says how), several at a time. A suite that fails is
+// judged after the others have ended, ALONE on the runner, as its own lane
+// runs it: shifted, then unshifted, then shifted once more (sweepSuites). One
+// that passes today and fails every shifted run is date rot, and the sweep
+// exits 1 naming it; one that fails unshifted too is listed and left to the
+// push run that owns it (here it may lack a key, a store or a browser). Judged
+// beside other suites, a bound on CPU time a row read 1.0 to 1.15 times its
+// limit in the runs of 2026-12-21, and was filed as date rot twice.
 //
 // Left out: the paid lanes (test-paid, test-paid2: their suites boot paid
 // servers against each other and are timed for their own runner), any step
@@ -26,7 +29,7 @@
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { TODAY, UNSHIFTABLE, STORE_ENV, laneCommands, laneSteps, runSuite, daysToYearStart } from "./lib/date-rot.js";
+import { TODAY, UNSHIFTABLE, STORE_ENV, laneCommands, laneSteps, runSuite, sweepSuites, daysToYearStart } from "./lib/date-rot.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
@@ -69,34 +72,26 @@ console.log(`# ${mine.length} of ${items.length} suites (shard ${shardK}/${shard
 
 const baseEnv = { ...process.env };
 for (const k of STORE_ENV) delete baseEnv[k];
-const results = [];
-const queue = [...mine];
-await Promise.all(Array.from({ length: CONCURRENCY }, async () => {
-  while (queue.length) {
-    const it = queue.shift();
-    const env = { ...baseEnv, ...it.env };
-    const shifted = await runSuite(it.argv, { shift: SHIFT, cwd: ROOT, env, timeoutMs: TIMEOUT_MS });
-    if (shifted.code === 0) { results.push({ key: it.key, verdict: "pass", ms: Math.round(shifted.ms) }); console.log(`ok   ${(shifted.ms / 1000).toFixed(1)}s ${it.key}`); continue; }
-    const plain = await runSuite(it.argv, { shift: 0, cwd: ROOT, env, timeoutMs: TIMEOUT_MS });
-    // A difference is rot only when the shifted run fails again: a suite with
-    // a bound a loaded runner can miss (a lock wait, a pace) is named in the
-    // log and left to its own lane rather than paged as date rot.
-    const again = plain.code === 0 ? await runSuite(it.argv, { shift: SHIFT, cwd: ROOT, env, timeoutMs: TIMEOUT_MS }) : null;
-    const verdict = plain.code !== 0 ? "fails-unshifted" : again.code !== 0 ? "rot" : "not-reproduced";
-    const lines = shifted.tail.split("\n").filter((l) => /FAIL|not ok|Error/.test(l)).slice(0, 8).map((l) => l.slice(0, 240));
-    results.push({ key: it.key, verdict, ms: Math.round(shifted.ms), lines });
-    console.log(`${{ rot: "ROT ", "fails-unshifted": "both", "not-reproduced": "once" }[verdict]} ${(shifted.ms / 1000).toFixed(1)}s ${it.key}`);
-    if (verdict === "rot") for (const l of lines) console.log(`       ${l}`);
-  }
-}));
+const LABEL = { rot: "ROT ", "fails-unshifted": "both", "not-reproduced": "load" };
+const results = await sweepSuites(mine, {
+  concurrency: CONCURRENCY,
+  run: (it, shift) => runSuite(it.argv, { shift, cwd: ROOT, env: { ...baseEnv, ...it.env }, timeoutMs: TIMEOUT_MS }),
+  shift: SHIFT,
+  onPass: (it, r) => console.log(`ok   ${(r.ms / 1000).toFixed(1)}s ${it.key}`),
+  onHeld: (it, r) => console.log(`held ${(r.ms / 1000).toFixed(1)}s ${it.key} (failed beside other suites; judged alone at the end)`),
+  onJudged: (r) => {
+    console.log(`${LABEL[r.verdict]} ${(r.ms / 1000).toFixed(1)}s ${r.key}`);
+    if (r.verdict !== "not-reproduced") for (const l of r.lines) console.log(`       ${l}`);
+  },
+});
 
 const rot = results.filter((r) => r.verdict === "rot");
 const both = results.filter((r) => r.verdict === "fails-unshifted");
 const once = results.filter((r) => r.verdict === "not-reproduced");
 const totalS = results.reduce((a, r) => a + r.ms, 0) / 1000;
-console.log(`\n# ${results.length} suites, ${rot.length} date rot, ${both.length} failing unshifted too (not judged here), ${once.length} failing one shifted run of two, ${totalS.toFixed(0)} s of suite time`);
+console.log(`\n# ${results.length} suites, ${rot.length} date rot, ${both.length} failing unshifted too (not judged here), ${once.length} failing only beside other suites, ${totalS.toFixed(0)} s of suite time`);
 for (const r of both) console.log(`  not judged (fails today too): ${r.key}`);
-for (const r of once) console.log(`  one shifted run of two failed (not date rot; read its log): ${r.key}\n${r.lines.map((l) => `       ${l}`).join("\n")}`);
+for (const r of once) console.log(`  failed beside other suites or in one run alone, then passed (not date rot; read its log): ${r.key}\n${r.lines.map((l) => `       ${l}`).join("\n")}`);
 for (const r of rot) console.error(`::error::date rot ${SHIFT} days ahead: ${r.key}`);
 if (JSON_OUT) writeFileSync(JSON_OUT, JSON.stringify({ shift: SHIFT, shard: `${shardK}/${shardN}`, results }, null, 2));
 process.exit(rot.length ? 1 : 0);

@@ -14,7 +14,7 @@
 import { siteOrgLd } from "./site-org.js";
 import { ledgerShell, ledgerFooterCompact, esc, codeBlock, breadcrumbTrail, HOME_CRUMB } from "./ledger-chrome.js";
 import { RAILS, RAILS_AMP, chainDisplayName } from "./rails.js";
-import { crawlIntervalLabel } from "./crawl-cadence.js";
+import { reprobeLabel } from "./crawl-cadence.js";
 import { routingProofSentence } from "./routing-proof.js";
 import { OWNER_PROOF_HOW } from "./seller-owner-proof.js";
 import { DISPATCH_REASONS } from "./dispatch-eligibility.js";
@@ -51,7 +51,7 @@ const COSTS = [
 const registerSteps = () => [
   ["01", "Serve a 402", "Answer HTTP 402 with your price, asset, network and payTo on each paid endpoint; any x402 middleware does this."],
   ["02", "Register the origin", "One POST to /api/index/register. No account and no review queue."],
-  ["03", "Get crawled", `The crawler reads your manifest at once and re-probes it ${crawlIntervalLabel()} for health, never as a paid call.`],
+  ["03", "Get crawled", `The crawler reads your manifest at once and again ${reprobeLabel()}. Your paid routes are checked separately and less often, never with a payment.`],
   ["04", "Get ranked", `The router shortlists tools by how well they match a task, so an accurate description wins. It buys from an outside seller only when the buyer asks (include: "external"). ${routingProofSentence()}`],
   ["05", "Get paid", "Buyers pay your wallet directly, in the asset and on the chains your 402 names. Settled Base USDC volume shows on the public on-chain leaderboard."],
 ];
@@ -106,7 +106,7 @@ const faqs = (ads = sponsoredListingsEnabled(), sellerAds = sellerAdsShown()) =>
   { id: "retry", q: "Is a retried call charged twice?", a: "No. The router never signs a second payment for one call: any resend carries the same signed payment (with the same id when your 402 declares the payment-identifier extension), and an x402 exact payment settles at most once. Answer a repeated payment with your first answer." },
   { id: "mainnet", q: "Do you list testnet endpoints?", a: "No. The index lists mainnet payments only. A route offered only on testnet networks is not listed, and a registration with no mainnet route is answered with that reason. Keep a mainnet accept beside any testnet one and that route is listed." },
   { id: "seller-provided", q: "Why is my text under sellerProvided?", a: "Everything a seller writes, its descriptions, tags and field names included, is served in the sellerProvided envelope of /api/index, labeled as the seller's own words, so an agent reads it as data and never as an instruction. A payment address inside those words is shown as [address]. The fields beside it are values the index builds from what it verified: your host, each route's method and path, and the networks and payee addresses that check out. Your routes and prices are listed as before." },
-  { q: "What happens if my endpoint goes down?", a: `The probe that runs ${crawlIntervalLabel()} notices and your rolling health drops; you stay listed, and routing skips you until a probe succeeds again. A new seller with no probe history starts at full health.` },
+  { q: "What happens if my endpoint goes down?", a: `If your site stops answering, the next read of it notices, your rolling health drops, and routing skips you until a read succeeds again; you stay listed. A paid route that stops answering while the site is up is noticed by a separate, slower check, and shows in your paywall readings. A new seller with no history starts at full health.` },
 ];
 
 // The paid seller reads: demand, payability and the outside audit. Prices come
