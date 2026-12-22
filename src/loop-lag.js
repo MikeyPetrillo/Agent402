@@ -45,9 +45,25 @@ const RECENT_TICKS = 4;
 const recentLate = [];
 // Stalls over WARN_MS in the last hour (bounded), for the heartbeat's alarm.
 const stallTimes = []; // [at, ms]
+// A restart loads its stores and builds its indexes, and holds the loop while
+// it does. A stall that ended within BOOT_STALL_MS of the process starting is
+// that work: counted apart (bootStallsInWindow), never toward the hourly
+// alarm. One that ends later, or one of BOOT_STALL_MAX_MS or more whenever it
+// falls, counts as any other: a boot that never settles still alarms.
+export const BOOT_STALL_MS = 5 * 60_000;
+export const BOOT_STALL_MAX_MS = 30_000;
+let processStartedAt = performance.timeOrigin;
+/** Test hook: when this process is taken to have started (epoch ms). */
+export function __setProcessStartForTest(at) { processStartedAt = at; }
+export function isBootStall(at, ms) { return at - processStartedAt <= BOOT_STALL_MS && ms < BOOT_STALL_MAX_MS; }
+/** The boot's own stalls in the window, for the operator's read. */
+export function bootStallsInWindow(windowMs = 3600_000, now = Date.now()) {
+  const rows = stallTimes.filter(([at, ms]) => now - at <= windowMs && isBootStall(at, ms));
+  return { count: rows.length, maxMs: rows.reduce((m, [, ms]) => Math.max(m, ms), 0) };
+}
 export function stallsInWindow(windowMs = 3600_000, now = Date.now()) {
   while (stallTimes.length && now - stallTimes[0][0] > 3600_000) stallTimes.shift();
-  const rows = stallTimes.filter(([at]) => now - at <= windowMs);
+  const rows = stallTimes.filter(([at, ms]) => now - at <= windowMs && !isBootStall(at, ms));
   return { count: rows.length, maxMs: rows.reduce((m, [, ms]) => Math.max(m, ms), 0) };
 }
 // The last STALL_RING stalls in full (time, ms, gc ms, in-flight routes with
@@ -109,7 +125,7 @@ function stallNames(minMs, windowMs, now) {
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   let count = 0, gc = 0;
   for (const r of stallRing) {
-    if (now - r.atMs > windowMs || r.ms < minMs) continue;
+    if (now - r.atMs > windowMs || r.ms < minMs || isBootStall(r.atMs, r.ms)) continue;
     count++;
     if (r.mostlyGc) gc++;
     bump(causes, stallCauseOf(r));

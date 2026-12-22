@@ -17,13 +17,19 @@
 // REDIS_URL is left as the caller has it: a suite that must not see Redis
 // imports ./file-mode.js, and one that shares Redis on purpose scopes its keys
 // with its own SHARED_LIMITS_PREFIX.
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { storeEnv } from "./state-stores.mjs";
 
+// Removed when the suite's process ends (a full catalog's stores are over a
+// gigabyte). A child still writing as it dies may leave a file: never an error.
+const made = [];
+process.on("exit", () => { for (const d of made) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* left for the system's own cleanup */ } } });
+
 export function ownStoreEnv(label = "server") {
   const dir = mkdtempSync(join(tmpdir(), `a402-${label}-`));
+  made.push(dir);
   return {
     ...storeEnv(dir),
     STATE_DATABASE_URL: "", LEDGER_JOURNAL_REDIS: "",

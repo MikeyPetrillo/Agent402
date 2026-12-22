@@ -24,6 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 delete process.env.ALERT_SLOW_PAID_MS;
 const S = await tryImport("../src/slow-paid-calls.js");
 const L = await tryImport("../src/loop-lag.js");
+L.__setProcessStartForTest?.(0); // a process long past its boot
 
 // --- the bound ----------------------------------------------------------------
 ok(fn(S.slowPaidMsFromEnv) && S.slowPaidMsFromEnv(undefined) === 20000, "ALERT_SLOW_PAID_MS defaults to 20000 ms");
