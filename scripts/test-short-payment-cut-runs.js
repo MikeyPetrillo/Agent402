@@ -9,7 +9,8 @@
 // life, for each wire:
 //   - the first CUT_RUNS_MAX runs are ended uncharged, as before;
 //   - the next one is settled BEFORE its upstream call, completes, and is paid;
-//   - no call is ever refused, and another wallet is untouched.
+//   - no exact payment is ever refused, and another wallet is untouched;
+//   - an upto wallet is asked for an exact payment, uncharged.
 //
 //   node scripts/test-short-payment-cut-runs.js
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports
@@ -68,14 +69,35 @@ try {
     const f3 = rig.st.events.length, r3 = await rig.pay(third, CHAT, opts());
     await ok(r3.status === 200 && orderOf(third, f3)[0] === "upstream", `${wire}: control, a model that fails fast counts against nobody (${r3.status} ${orderOf(third, f3)})`);
   }
-  // An upto payment cannot settle first: it is served after its cut runs, never refused.
+  // An upto payment cannot settle first: after its cut runs its wallet is asked
+  // for an exact one, uncharged, before anything runs.
   {
     const w = await funded("evm"), upto = (o = {}) => rig.credentialFor(w, CHAT, { scheme: "upto", ...o }).then((c) => rig.send(CHAT, c));
     slowMs = 9_000;
-    for (let i = 0; i < CUT_RUNS_MAX; i++) await rig.pay(w, CHAT, { validForSeconds: 16 });
+    for (let i = 0; i < CUT_RUNS_MAX; i++) await upto({ validForSeconds: 16 });
     slowMs = 0;
-    const r = await upto();
-    await ok(r.status === 200, `upto: a wallet with cut runs is served its next upto call (${r.status} ${r.status !== 200 ? r.text.slice(0, 200) : ""})`);
+    const from = rig.st.events.length, r = await upto(), body = JSON.parse(r.text || "{}");
+    await ok(r.status === 402 && body.reason === "exact_payment_required" && body.charged === false && orderOf(w, from).length === 0, `upto: after ${CUT_RUNS_MAX} cut runs the wallet is asked for an exact payment and nothing runs (${r.status} ${r.text.slice(0, 160)})`);
+    const e = await rig.pay(w, CHAT);
+    await ok(e.status === 200 && rig.outcomesOf(w).settled === 1, `upto: the exact payment asked for is served (${e.status})`);
+    await ok(/for up to 15 minutes/.test(body.hint) && !/until one of its payments settles/.test(body.hint), `upto: the answer says for how long (${body.hint})`);
+    const fresh = await funded("evm"), r2 = await rig.credentialFor(fresh, CHAT, { scheme: "upto" }).then((c) => rig.send(CHAT, c));
+    await ok(r2.status === 200, `upto: control, another wallet's upto call is served (${r2.status})`);
+  }
+  // Started together on short payments: past the ones that may run unpaid, each settles first.
+  {
+    const w = await funded("evm"), from = rig.st.events.length;
+    slowMs = 9_000;
+    const rs = await Promise.all(Array.from({ length: 8 }, () => rig.pay(w, CHAT, { validForSeconds: 16 })));
+    slowMs = 0;
+    const paid = rs.filter((r) => r.status === 200).length;
+    await ok(paid >= 8 - CUT_RUNS_MAX && rig.outcomesOf(w).settled === paid, `eight short payments at once: at most ${CUT_RUNS_MAX} run unpaid, the rest are paid first and served (${rs.map((r) => r.status)} ${JSON.stringify(rig.outcomesOf(w))})`);
+    // The same number on payments with an ordinary life: served first, as ever.
+    const o = await funded("evm"), at = rig.st.events.length;
+    slowMs = 1_000;
+    const os = await Promise.all(Array.from({ length: 8 }, () => rig.pay(o, CHAT)));
+    slowMs = 0;
+    await ok(os.every((r) => r.status === 200) && orderOf(o, at)[0] === "upstream", `control: eight ordinary payments at once are served first (${os.map((r) => r.status)} ${orderOf(o, at).slice(0, 3)})`);
   }
   // GATEWAY_SETTLE_FIRST=off: no run settles first, cut runs or not.
   await rig.stop();

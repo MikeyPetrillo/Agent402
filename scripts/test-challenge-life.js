@@ -58,6 +58,12 @@ const ok = async (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else a
   for (let k = 0; k < 600; k++) await runs.paid("a", 1);
   for (let k = 0; k < 63; k++) await runs.cut("a", 10);
   await ok(await runs.due("a", 10) === true, "cheap settled runs count for what they paid, however many");
+  for (let k = 0; k < 6; k++) { await runs.cut("alt", 10); await runs.paid("alt", 10); }
+  await ok(await runs.due("alt", 10) === true, "paying for every other run does not keep the rest free");
+  for (let k = 0; k < 40; k++) await runs.paid("steady", 10);
+  for (let k = 0; k < 8; k++) await runs.cut("steady", 10);
+  await ok(await runs.due("steady", 10) === false, "control: a wallet that pays for nearly all its runs is served first as ever");
+  await ok(await runs.due("fresh", 10, 20) === false && await runs.due("fresh", 10, 30) === true, "runs still going on payments about to end count as at risk");
   t += 15 * 60_000 + 1;
   await ok(await runs.due("a", 10) === false, "the window passes");
   const other = createCutRuns({ now: () => t, limits });

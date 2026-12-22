@@ -553,6 +553,10 @@ export function mcpJsonResult(obj, text = JSON.stringify(obj, null, 2)) {
  * match docs/ecosystem-listings.md + wiki/MCP-Connector.md.
  */
 export const AGENT402_MCP_VERSION = "0.23.9";
+/** What to do after changing the pinned version (the text src/mcp-flagship.js
+ *  serves): an app's first start on a new version downloads it, which can
+ *  outlast the app's start-up limit. */
+export const afterVersionChangeText = () => `After changing the pinned version, run npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version once in a terminal before restarting the app, so its first start is not a download that can run past the app's start-up limit. Or install it once with npm i -g agent402-mcp@${AGENT402_MCP_VERSION} and use agent402-mcp as the command.`;
 
 /** A listed MCP tool description, at most `max` characters. Hosts truncate or
  *  skip long descriptions, so the listing keeps the first whole sentences; the
@@ -590,6 +594,8 @@ export function mcpInstallHints(baseUrl) {
       },
     },
     npm: "npx -y agent402-mcp@0.23.9",
+    warmCache: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} --version`,
+    afterVersionChange: afterVersionChangeText(),
     // One command: the client configs, a wallet only when asked, a free proof call.
     init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
     codexHosted: `codex mcp add agent402 --url ${hosted}`,

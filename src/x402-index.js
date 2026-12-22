@@ -4061,11 +4061,14 @@ function priceKnownProjection(t) {
  *  quote its `price` is; every other row gets nothing, so its answer keeps
  *  its shape. */
 function perRequestProjection(t) {
-  if (!isPricedPerRequest(t)) return {};
-  const at = t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
-  const range = t.declaredPriceRange;
+  const perRequest = isPricedPerRequest(t), range = t?.declaredPriceRange;
+  // A row listed at one price whose seller declares that a request can cost
+  // more carries the range too ($0.02 a day is $7.30 a year); one whose range
+  // is a single price does not.
+  if (!perRequest && !(Array.isArray(range) && range[1] > range[0])) return {};
+  const at = perRequest && t.quoteSource === "live-402" ? Number(t.quoteObservedAt) : NaN;
   return {
-    pricing: PRICING_PER_REQUEST,
+    ...(perRequest ? { pricing: PRICING_PER_REQUEST } : {}),
     ...(Number.isFinite(at) && at > 0 ? { priceObservedAt: new Date(at).toISOString() } : {}),
     // The lowest and highest price the seller's own OpenAPI says a request can
     // cost. Shown, never read for ranking, routing or payment.
@@ -4079,7 +4082,7 @@ function executeViaOf(t) {
   if (!hint) return null;
   return isPricedPerRequest(t) ? { ...hint, pricing: PRICING_PER_REQUEST } : hint;
 }
-export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares.";
+export const PER_REQUEST_LEGEND = "pricing per-request = the seller quotes each request; price is the latest live quote, at priceObservedAt. declaredPriceRangeUsd, when present, is the lowest and highest price the seller's own OpenAPI declares: the price depends on the request.";
 function isObservedFree(t, now = Date.now()) {
   const at = Number(t?.freeObservedAt || t?.quoteRetiredAt);
   return t?.quoteSource === "live-200" && Number.isFinite(at) && at > 0 && now - at < QUOTE_MAX_AGE_MS;
@@ -14689,7 +14692,7 @@ function sellerDetailOf(origin, v, rows = null) {
     tools: detailRows(),
   };
   if (detail.tools.some((t) => t.sellerDocsUrl)) detail.sellerDocsUrlLegend = SELLER_DOCS_URL_LEGEND;
-  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST)) detail.pricingLegend = PER_REQUEST_LEGEND;
+  if (detail.tools.some((t) => t.pricing === PRICING_PER_REQUEST || t.declaredPriceRangeUsd)) detail.pricingLegend = PER_REQUEST_LEGEND;
   return detail;
 }
 
@@ -16901,7 +16904,12 @@ const yieldToLoop = () => new Promise((r) => setImmediate(r));
 // read their view of the cache (so a suite can stop one right after it has).
 let routeQueryViews = 0;
 export function _routeQueryStepsForTest(args) { return { steps: routeQuerySteps({ ...args, drainBacklog: false }), views: () => routeQueryViews }; }
-export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null } = {}) {
+// `partialOk` (the free searches): while the index is still taking in a large
+// backlog (minutes after a restart), or when the turn does not come within
+// BACKLOG_WAIT_MS, the query answers from the rows indexed so far, marked
+// `partialIndex`, instead of holding its caller for the rest.
+const BACKLOG_WAIT_MS = 2500, BACKLOG_LARGE_ENTRIES = 300;
+export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null, onTurn = null, signal = null, partialOk = false } = {}) {
   // Our own rows' statics are being read at boot (warmLocalRouteStatics): wait
   // for that pass, off this query's slices, rather than read them here.
   if (localStaticsWarm && args?.include !== "external") await localStaticsWarm;
@@ -16910,7 +16918,19 @@ export async function routeQueryAsyncInThread(args, { sliceMs = 8, onBusy = null
   // call whose scored memo already holds its ranking (the /api/route
   // shortlist after its page) scans nothing and goes straight on.
   const scans = args?.include !== "local" && !(args?.scoredMemo && args.scoredMemo.key !== undefined);
-  const release = scans && routeIndexHasBacklog() ? await backlogTurn() : null;
+  let release = null;
+  if (scans && routeIndexHasBacklog()) {
+    if (partialOk && routeIdx.pending.size > BACKLOG_LARGE_ENTRIES) return routeQueryInThreadRun({ ...args, indexedOnly: true }, sliceMs, onBusy, signal);
+    const turn = backlogTurn();
+    let timer = null;
+    const late = partialOk ? new Promise((r) => { timer = setTimeout(() => r(undefined), BACKLOG_WAIT_MS); }) : null;
+    release = late ? await Promise.race([turn, late]) : await turn;
+    clearTimeout(timer);
+    if (release === undefined) {
+      turn.then((r) => r?.());
+      return routeQueryInThreadRun({ ...args, indexedOnly: true }, sliceMs, onBusy, signal);
+    }
+  }
   // A caller that stopped waiting while this query waited for its turn (its
   // busy answer is already sent: `signal`) scans nothing: the turn passes on
   // at once, so the queries behind it are not held by work nobody reads.
@@ -16973,6 +16993,7 @@ async function routeQueryInThreadRun(args, sliceMs, onBusy, signal = null) {
     r = steps.next();
   }
   if (onBusy) onBusy(performance.now() - sliceStart);
+  if (args.indexedOnly && routeIndexHasBacklog() && r.value && typeof r.value === "object") r.value.partialIndex = true;
   return r.value;
 }
 
@@ -17044,7 +17065,7 @@ function* routeQuerySteps(args) {
   rowIds.active.set(token, { n: ++rowIds.queriesStarted, at: Date.now() });
   try { return yield* routeQueryStepsRun(args); } finally { rowIds.active.delete(token); }
 }
-function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true }) {
+function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork = false, baseUrl, catalog, prices, network, toolCount, walletName, scoredMemo = null, drainBacklog = true, indexedOnly = false }) {
   if (routeQueryFaultForTest) { const e = routeQueryFaultForTest; routeQueryFaultForTest = null; throw e; }
   const q = String(query || "").slice(0, 500);
   // Unicode-aware (src/query-terms.js): a CJK query used to tokenize to
@@ -17318,7 +17339,7 @@ function* routeQueryStepsRun({ query, top, include, networkFilter, strictNetwork
       for (const tok of toks) for (const sel of selectedBy) if (sel(tok)) return true;
       return false;
     };
-    for (const [v, origin] of unindexed) {
+    for (const [v, origin] of indexedOnly ? [] : unindexed) {
       if (!okOf(v, origin)) continue;
       let pool;
       // An entry whose rows cannot be read is dropped (decoration contains it);

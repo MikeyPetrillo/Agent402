@@ -103,7 +103,7 @@ import {
   mcpInitializeInstructions,
   hostedConnectorWiresFor,
   toolInputBoundRefusal,
-  AGENT402_MCP_VERSION,
+  AGENT402_MCP_VERSION, afterVersionChangeText,
   clipToolDescription,
 } from "./output-schemas.js";
 
@@ -2013,6 +2013,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           cursorHosted: { mcpServers: { agent402: { url: `${BASE}/mcp` } } },
           npm: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
+          afterVersionChange: afterVersionChangeText(),
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
           maintainer: "Havok Holdings LLC",
@@ -2040,6 +2041,7 @@ server.setRequestHandler("tools/call", redacted(withCatalog(async (req, extra) =
           claudeCodeNpm: `claude mcp add agent402 -s user -- npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           npm: `npx -y agent402-mcp@${AGENT402_MCP_VERSION}`,
           init: `npx -y agent402-mcp@${AGENT402_MCP_VERSION} init`,
+          afterVersionChange: afterVersionChangeText(),
           codexHosted: `codex mcp add agent402 --url ${BASE}/mcp`,
           opencodeHosted: { mcp: { agent402: { type: "remote", url: `${BASE}/mcp`, enabled: true } } },
           maintainer: "Havok Holdings LLC",

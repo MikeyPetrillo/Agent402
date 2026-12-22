@@ -362,7 +362,7 @@ export async function bootPaidWires({ label = "paid-wires", env = {}, operatorTo
     if (w.wire === "evm" && scheme === "upto") {
       const a = (o.offer?.accepts || []).find((x) => x.scheme === "upto" && x.network === BASE);
       if (!a) throw new Error("rig: the route offers no upto accept on Base");
-      return x402(a, { signature: "0x" + "11".repeat(65), permit2Authorization: { from: w.address, permitted: { token: a.asset, amount: a.amount }, spender: "0x" + "22".repeat(20), nonce: BigInt("0x" + randomBytes(16).toString("hex")).toString(), deadline: "9999999999", witness: { to: a.payTo, validAfter: "0", extra: "0x" } } });
+      return x402(a, { signature: "0x" + "11".repeat(65), permit2Authorization: { from: w.address, permitted: { token: a.asset, amount: a.amount }, spender: "0x" + "22".repeat(20), nonce: BigInt("0x" + randomBytes(16).toString("hex")).toString(), deadline: validForSeconds == null ? "9999999999" : String(Math.floor(Date.now() / 1000) + validForSeconds), witness: { to: a.payTo, validAfter: "0", extra: "0x" } } });
     }
     if (w.wire === "evm") {
       const a = acceptOn(o, (n) => n === BASE);

@@ -293,6 +293,21 @@ const digest = (r) => createHash("sha256").update(JSON.stringify([r.total, r.mat
     return k < 0 ? "" : `; row ${k}: ${JSON.stringify(sliced.results[k]).slice(0, 300)} vs ${JSON.stringify(drained.results[k]).slice(0, 300)}`;
   };
   ok(sliced.count > 0 && JSON.stringify([sliced.count, sliced.sellersMatched, sliced.results]) === JSON.stringify([drained.count, drained.sellersMatched, drained.results]), `...and its answer equals the answer once the backlog is indexed (${sliced.count} rows${firstDiff()})`);
+  // A free search (`partialOk`) over a large backlog answers from the rows
+  // indexed so far, marked, at once: twenty together never queue for a turn.
+  {
+    i = 0;
+    for (const [o, v] of [...cache]) if (i++ % 2 === 0) cache.set(o, { ...v, tools: v.tools.map((t) => ({ ...t, description: `${t.description} more` })) });
+    const before = x._routeIndexStatsForTest().pending;
+    const at = performance.now();
+    const many = await Promise.all(Array.from({ length: 20 }, () => x.routeQueryAsyncInThread({ query: Q, top: 25, ...routeCtx }, { partialOk: true })));
+    const took = performance.now() - at;
+    const whole = await x.routeQueryAsyncInThread({ query: Q, top: 25, ...routeCtx });
+    ok(before > 300 && many.every((m) => m.partialIndex === true && m.count > 0) && whole.partialIndex === undefined, `twenty free searches over a ${before}-entry backlog answer from what is indexed, marked (${Math.round(took)} ms); a query without partialOk still reads every seller`);
+    while (x._routeIndexStatsForTest().pending || x._routeIndexStatsForTest().partial) await new Promise((r) => setImmediate(r));
+    const done = await x.routeQueryAsyncInThread({ query: Q, top: 25, ...routeCtx }, { partialOk: true });
+    ok(done.partialIndex === undefined && JSON.stringify(done.results) === JSON.stringify(x.routeQuery({ query: Q, top: 25, ...routeCtx }).results), "once the backlog is indexed a free search is the full answer, unmarked");
+  }
   // A pending row is a candidate by the index's own rule: a row that shares
   // only a non-selecting word ("to", "the") with the query is not one, so a
   // query whose one real word matches nothing answers nothing, backlog or not.

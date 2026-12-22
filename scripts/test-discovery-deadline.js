@@ -101,7 +101,7 @@ ok(/DISCOVERY_TURN_MAX_MS\)\; return Number\.isFinite\(n\) && n >= 100 \? Math\.
   // find stops waiting for a turn) and no onTurn (a hint never holds find).
   const miss = src.slice(src.indexOf("const externalServes = async"), src.indexOf("const externalServes = async") + 1200);
   const call = (miss.match(/routeQueryAsync\([^\n]*/) || [""])[0];
-  ok(/\{ onBusy: meter, signal: meter\?\.signal \}\)/.test(call) && !/onTurn/.test(call), `/api/find's miss hint passes the signal and no onTurn (${call.slice(0, 160)})`);
+  ok(/\{ onBusy: meter, signal: meter\?\.signal, partialOk: true \}\)/.test(call) && !/onTurn/.test(call), `/api/find's miss hint passes the signal and no onTurn (${call.slice(0, 160)})`);
 }
 ok(gate.indexOf("releaseSlot()") > gate.indexOf("raceDeadline(pending") && gate.indexOf("releaseSlot()") < gate.indexOf("if (pastDeadline)"), "the slot is released before the deadline answer is written");
 {

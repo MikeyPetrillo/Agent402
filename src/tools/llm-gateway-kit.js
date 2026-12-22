@@ -1136,6 +1136,9 @@ export const PAYMENT_WINDOW_TAIL_MS = 5_000;
  *  `defaultMs` when the request carries none; throws a 504 (not charged)
  *  when too little is left to start another attempt. */
 const windowAttempted = new WeakSet();
+// Requests whose run was ended here, for want of payment life (server.js watchCutRun).
+const windowEnded = new WeakSet();
+export const paymentWindowEnded = (req) => windowEnded.has(req);
 /** Whether a direct attempt's timeout was cut short by the caller's own
  *  window: shorter than the timeout it would have had with no window (the
  *  configured direct timeout capped by the route's default). Exported for
@@ -1159,6 +1162,7 @@ export function paymentWindowTimeoutMs(req, defaultMs) {
   const first = req && typeof req === "object" && !windowAttempted.has(req);
   if (first) windowAttempted.add(req);
   if (left <= PAYMENT_WINDOW_TAIL_MS || (!first && left < PAYMENT_WINDOW_MIN_START_MS)) {
+    if (!cdnBinds && !first && req && typeof req === "object") windowEnded.add(req);
     throw bad(cdnBinds
       ? `The call did not finish within the time this connection waits for an answer.${notChargedOn(req)} Retry, or ask for a streamed answer where the route offers one.`
       : `The call did not finish within the payment window.${notChargedOn(req)} Retry with a fresh payment.`, 504);
