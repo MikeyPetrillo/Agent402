@@ -66,15 +66,16 @@ export const WORDS_REFUSED = "These words can't run as an ad. Say what the servi
 const PLAIN = { "ø": "o", "ħ": "h", "ŧ": "t", "ŋ": "n", "ı": "i", "đ": "d", "ł": "l", "0": "o", "3": "e" };
 const plainLetters = (v) => [...String(v).toLowerCase().normalize("NFKD")].map((c) => PLAIN[c] ?? c).join("").replace(/[^\p{L}\p{N}]+/gu, "");
 const namesUs = (v) => /agent4o2|havok/.test(plainLetters(v));
-// An ad's own words never speak about ads, results or rankings, or about being
-// picked, verified or recommended: beside our label they would deny it
-// ("This is not an ad. It is a normal result picked for this search.").
+// An ad's own words never deny that it is one, or claim a rank or a
+// recommendation: beside our label they would contradict it ("This is not an
+// ad. It is a normal result picked for this search."). The topic itself is no
+// reason: ad reports, rank trackers, unpaid invoices and best matches are sold.
 const AD_TALK = new RegExp("(?<![\\p{L}\\p{N}])(?:" + [
-  "(?:not|never|no|nor|isn.?t|non|without)[^\\p{L}\\p{N}]{1,3}(?:(?:an?|the|any|really|paid|been|for|by|being)[^\\p{L}\\p{N}]{1,3}){0,3}(?:ads?|adverts?|advertis\\p{L}*|sponsor\\p{L}*|promot\\p{L}*|paid|placements?)",
-  "unpaid|unsponsored|sponsored|promoted|(?:nobody|no\\s{1,3}one|none)[^\\p{L}\\p{N}]{1,3}(?:has\\s{1,3})?paid",
-  "(?:normal|regular|ordinary|real|genuine|organic|free|best|top|first|natural)\\s{1,3}(?:search\\s{1,3})?(?:results?\\s{1,3}(?:for|here|picked|on|in)|listings?|match(?:es)?|placements?)|organic\\s{1,3}results?",
-  "(?:recommended|endorsed)\\s{1,3}(?:by|for)|(?:verified|picked|chosen|selected|approved|trusted|certified|shown|found|ranked|rated)\\s{1,3}(?:by|for|because|first|top|best)(?:\\s{1,3}(?:the|this|your|our|these|its?|of|all|most|an?)){0,2}\\s{1,3}(?:you|us|search(?:es)?|sites?|marketplaces?|editors?|agents?|users?|buyers?|experts?|directory|index|engine|platform|staff|readers?|fits?|by)|ranked\\s{1,3}(?:first|top|best|number)",
-  "(?:label|heading|disclosure|notice)s?\\s{1,3}(?:above|below|here)|editor.?s.?\\s{1,3}(?:choice|pick)|(?:number|no\\.?)\\s{1,3}(?:one|1)|top\\s{1,3}(?:ranked|rated|pick)|best\\s{1,3}(?:rated|ranked)",
+  "(?:not|never|nor|isn.?t|non)[^\\p{L}\\p{N}]{1,3}(?:(?:an?|the|any|really|paid|been|for|by|being)[^\\p{L}\\p{N}]{1,3}){0,3}(?:ads?|adverts?|advertis\\p{L}*|sponsor\\p{L}*|promot\\p{L}*|paid|placements?)",
+  "no\\s{1,3}(?:ad|advert|advertisement|paid\\s{1,3}placement)|(?:unpaid|unsponsored)\\s{1,3}(?:ad|result|listing|placement|recommendation)s?|(?:nobody|no\\s{1,3}one|none)[^\\p{L}\\p{N}]{1,3}(?:has\\s{1,3})?paid",
+  "(?:normal|regular|ordinary|genuine|natural|organic)\\s{1,3}(?:search\\s{1,3})?(?:results?|listings?|match(?:es)?|placements?)|free\\s{1,3}listing|(?:this\\s{1,3}is|as)\\s{1,3}(?:an?|the)\\s{1,3}(?:real|free|best|top|first)\\s{1,3}(?:search\\s{1,3})?(?:result|listing|match)",
+  "(?:recommended|endorsed)\\s{1,3}(?:by|for)|(?:verified|picked|chosen|selected|approved|trusted|certified|shown|found)\\s{1,3}(?:because|(?:by|for)\\s{1,3}(?:you|us|editors?|(?:the|this|your|our|these)\\s{1,3}(?:search(?:es)?|sites?|marketplaces?|editors?|directory|index|platform|staff)))|(?:ranked|rated)\\s{1,3}(?:first|top|best|number)",
+  "(?:label|disclosure|notice)s?\\s{1,3}(?:above|below)|editor.?s.?\\s{1,3}(?:choice|pick)|(?:number|no\\.?)\\s{1,3}(?:one|1)\\s{1,3}(?:tool|choice|pick|service|api|source|result|seller)|top\\s{1,3}(?:ranked|rated|pick)|best\\s{1,3}(?:rated|ranked)",
 ].join("|") + ")(?![\\p{L}\\p{N}])", "iu");
 const talksOfAds = (v) => AD_TALK.test(String(v).normalize("NFKC"));
 /** Why a seller's name and ad text cannot be shown, or null: the listing screen's verdict over both, read as they are served. */
