@@ -114,7 +114,7 @@ const ENTRIES = [
       "API: `/api/pow/challenge` without a `slug` answers 400 with what to add, and `/api/pow`, the manifest and `/api/pricing` carry a template and an example of the challenge address.",
       "API: `sql-guard` warns on a `pg_` table or function in your own schema that it does not know, since PostgreSQL extensions use that prefix. If it is your own object, send `allow: [\"unknown-pg-name\"]` and the statement can pass.",
       "Payments: When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first.",
-      "Packages: agent402-mcp 0.23.9 carries the current listing screen, so a listing that tells agents to use it by a decorated form of its own name is read there as it is on the site.",
+      "Packages: agent402-mcp 0.23.9 ships the site's current listing-text rules.",
     ],
   },
   {
