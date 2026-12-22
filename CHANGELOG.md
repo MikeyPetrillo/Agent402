@@ -23,6 +23,9 @@ API:
 Payments:
 - When a wallet's runs keep ending because the x402 payment behind them expired first, its next payment can be settled before the run, so a slow run can finish. If the run then fails, the payment is owed back, as for any payment settled first.
 
+Packages:
+- agent402-mcp 0.23.9 carries the current listing screen, so a listing that tells agents to use it by a decorated form of its own name is read there as it is on the site.
+
 ## v2.29.12 - 2026-12-21
 
 ### 2026-12-21 (Seller prices and routes read once and right)
