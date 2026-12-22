@@ -2862,7 +2862,7 @@ export async function reverifySuccessions({ now = Date.now(), maxAgeMs = 24 * 36
   for (const [from, r] of due) {
     let res = null;
     try { res = await verify(r.to, from); } catch { res = null; }
-    if (res && res.ok === false && res.reason) {
+    if (res && res.ok === false && res.reason && res.unread !== true) {
       // A definite NO from a readable pair of origins: the claim no longer
       // holds, so stop hiding the predecessor.
       successions.delete(from);
@@ -2871,7 +2871,7 @@ export async function reverifySuccessions({ now = Date.now(), maxAgeMs = 24 * 36
     } else if (res?.ok) {
       successions.set(from, { to: r.to, at: now });
     }
-    // res === null means unreadable. Leave it exactly as it was and try again
+    // res === null, or `unread`, means unreadable. Leave it exactly as it was and try again
     // next pass: an outage is not evidence either way.
   }
   if (dropped) persistSuccessions();
@@ -3110,15 +3110,21 @@ export function sharesPayTo(claimant, predecessor) {
 
 /** Fetch one origin's succession marker. Never throws; an unreadable marker is
  *  simply not a proof. */
-async function readMarker(origin, fetchImpl) { return readOriginMarker(origin, SUCCESSION_PATH, { fetchImpl }); }
+async function readMarker(origin, fetchImpl, opts = {}) { return readOriginMarker(origin, SUCCESSION_PATH, { fetchImpl, ...opts }); }
 
 /** Fetch the JSON document an origin serves at `path` (a well-known path), as
  *  the proof of control over that origin: served by the origin itself (a
  *  redirect off the origin, or off a path seller's prefix, is never followed
  *  or accepted), at most 4 KB, through the SSRF-guarded fetcher. The succession
  *  check and the seller owner proof (src/seller-owner-proof.js) read their
- *  markers here. Never throws; an unreadable marker is null. */
-export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = {}) {
+ *  markers here. Never throws; an unreadable marker is null.
+ *  `noAnswer()` is called when the null says nothing about the marker: the
+ *  origin was not reached, or answered with an error of its own, a rate limit
+ *  or a refusal. An origin that answered without the document (404, 410, a
+ *  redirect off it, a body that is not JSON) does not call it. */
+export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs, noAnswer = null } = {}) {
+  let reached = false, offOrigin = false;
+  const unread = () => { if (!offOrigin && !reached) noAnswer?.(); return null; };
   try {
     const url = `${String(origin).replace(/(?<!\/)\/+$/, "")}${path}`;
     // SSRF: `origin` is caller-supplied, so this goes through safeFetch - the
@@ -3137,14 +3143,15 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = 
     //
     // `fetchImpl` remains only for tests and is never the network path.
     const res = fetchImpl
-      ? await fetchImpl(url).then(async (r) => (r.ok ? { html: await r.text(), finalUrl: r.url || url } : null))
+      ? await fetchImpl(url).then(async (r) => { if (r.status === 404 || r.status === 410) reached = true; return r.ok ? { html: await r.text(), finalUrl: r.url || url } : null; })
       : await safeFetch(url, {
         headers: { accept: "application/json" }, maxBytes: 4096, userAgent: CRAWLER_UA, ...(timeoutMs ? { timeoutMs } : {}),
         // A marker served from another origin is never a proof (below), so a
         // redirect that leaves this origin is not followed at all.
-        beforeRedirect: (next) => { if (!sameOrigin(next, origin)) throw new Error("the marker redirects off its origin"); },
-      }).catch(() => null);
-    if (!res) return null;
+        beforeRedirect: (next) => { if (!sameOrigin(next, origin)) { offOrigin = true; throw new Error("the marker redirects off its origin"); } },
+      }).catch((e) => { if (e?.upstreamStatus === 404 || e?.upstreamStatus === 410) reached = true; return null; });
+    if (!res) return unread();
+    reached = true;
     // THE MARKER MUST BE SERVED BY THE ORIGIN ITSELF.
     //
     // safeFetch follows redirects (redirect: "follow"), and its SSRF guard
@@ -3161,7 +3168,7 @@ export async function readOriginMarker(origin, path, { fetchImpl, timeoutMs } = 
     // app on the same host is not the seller.
     if (res.finalUrl && !(sellerPrefixOf(origin) ? isUnderSeller(res.finalUrl, origin) : sameOrigin(res.finalUrl, origin))) return null;
     return JSON.parse(String(res.html).slice(0, 4000));
-  } catch { return null; }
+  } catch { return unread(); }
 }
 
 const sameOrigin = (a, b) => {
@@ -3179,8 +3186,13 @@ const sameSeller = (named, sellerKey) => {
 
 /** Both origins must name the other, so neither can be annexed by the other. */
 export async function verifySuccessionMarkers(claimant, predecessor, { fetchImpl } = {}) {
-  const [mNew, mOld] = await Promise.all([readMarker(claimant, fetchImpl), readMarker(predecessor, fetchImpl)]);
-  if (!mNew || !mOld) return { ok: false, reason: `serve a JSON document at ${SUCCESSION_PATH} on BOTH origins: {"succeeds":"<old origin>"} on the new one and {"succeededBy":"<new origin>"} on the old one` };
+  // `unread`: an origin did not answer, so a missing marker is not a removed one.
+  let unread = 0;
+  const noAnswer = () => { unread++; };
+  const [mNew, mOld] = await Promise.all([readMarker(claimant, fetchImpl, { noAnswer }), readMarker(predecessor, fetchImpl, { noAnswer })]);
+  if (mNew && !sameSeller(mNew.succeeds || "", predecessor)) unread = 0; // read, and it no longer names the pair
+  if (mOld && !sameSeller(mOld.succeededBy || "", claimant)) unread = 0;
+  if (!mNew || !mOld) return { ok: false, ...(unread ? { unread: true } : {}), reason: `serve a JSON document at ${SUCCESSION_PATH} on BOTH origins: {"succeeds":"<old origin>"} on the new one and {"succeededBy":"<new origin>"} on the old one` };
   if (!sameSeller(mNew.succeeds || "", predecessor)) return { ok: false, reason: `${SUCCESSION_PATH} on the new origin must name the old origin as "succeeds"` };
   if (!sameSeller(mOld.succeededBy || "", claimant)) return { ok: false, reason: `${SUCCESSION_PATH} on the old origin must name the new origin as "succeededBy"` };
   return { ok: true, via: "cross-served markers" };

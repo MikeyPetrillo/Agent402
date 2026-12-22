@@ -354,6 +354,24 @@ const NEW = `https://api.seller-${TAG}.com`;
   eq(unreadable.dropped, 0, "an unreadable origin changes nothing: an outage is not evidence either way");
   ok(succeededBy(A) === B, "so the retirement stands until something is actually read");
 
+  // The same through the real check: only an origin that answered without its
+  // marker has taken it down.
+  {
+    const { verifySuccessionMarkers } = await import("../src/x402-index.js");
+    const answer = (status, text = "") => async () => ({ ok: status === 200, status, text: async () => text });
+    const down = async () => { throw new Error("connect ETIMEDOUT"); };
+    const pass = (oldSide) => reverifySuccessions({ maxAgeMs: -1, limit: 10, verify: (to, from) => verifySuccessionMarkers(to, from, {
+      fetchImpl: async (u) => (new URL(u).origin === B ? { ok: true, status: 200, text: async () => JSON.stringify({ succeeds: A }) } : oldSide()) }) });
+    for (const [what, side] of [["does not answer", down], ["answers 503", answer(503)], ["answers 429", answer(429)], ["answers 403", answer(403)]]) {
+      eq((await pass(side)).dropped, 0, `an old origin that ${what} keeps its succession`);
+      ok(succeededBy(A) === B, `...and stays retired (${what})`);
+    }
+    for (const [what, side] of [["answers 404", answer(404)], ["answers 410", answer(410)], ["answers a page that is not JSON", answer(200, "<html></html>")], ["names another successor", answer(200, JSON.stringify({ succeededBy: "https://third.example" }))]]) {
+      eq((await pass(side)).dropped, 1, `an old origin that ${what} has taken its marker down: dropped`);
+      recordSuccession(A, B);
+    }
+  }
+
   // A still-good claim is refreshed rather than dropped.
   const before = listSuccessions().find((r) => r.from === A).recordedAt;
   const LATER = Date.now() + 9_000_000;
