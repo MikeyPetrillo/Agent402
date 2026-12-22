@@ -10960,15 +10960,6 @@ function* computeAliasOriginsBaseSteps(entries) {
     if (!m) { m = new Set((v.tools || []).map((t) => t.slug)); slugSetMemo.set(v, m); }
     return m;
   };
-  // The addresses an entry lists ("POST /v1/x"). Built only for a primary some
-  // other host permanently redirects to, once per pass.
-  const addressSets = new Map();
-  const addressOf = (t) => (typeof t?.route === "string" && t.route ? `${String(t.method || "GET").toUpperCase()} ${t.route}` : null);
-  const addressSet = (v) => {
-    let m = addressSets.get(v);
-    if (!m) { m = new Set((v?.tools || []).map(addressOf).filter(Boolean)); addressSets.set(v, m); }
-    return m;
-  };
   const aliases = new Set();
   for (const [origin, v] of entries) {
     if (++walked % ALIAS_YIELD_ENTRIES === 0) yield;
@@ -10993,10 +10984,7 @@ function* computeAliasOriginsBaseSteps(entries) {
     // a registry (named by their path) and the primary's from its OpenAPI
     // (named by operationId), and a name mismatch kept both listed. A homepage
     // field alone is a claim, so it still needs the names.
-    if (!subset && canonicalHostOf(v?.redirectedTo) === homeHost) {
-      const at = addressSet(primary.v);
-      subset = v.tools.every((t) => theirs.has(t.slug) || at.has(addressOf(t)));
-    }
+    if (!subset && canonicalHostOf(v?.redirectedTo) === homeHost) subset = toolsAllAt(v.tools, primary.v);
     if (subset) aliases.add(origin);
   }
   // One service on a durable domain and again on a generated deployment host
@@ -18142,7 +18130,42 @@ function directoryListsEntry(origin, v, self) {
   if (!origin.startsWith("https:")) return false;
   if (isSelfSeller(origin, { baseUrl: self || "", redirectedTo: v?.redirectedTo })) return false;
   if (v?.error) return false;
-  return healthScore(v) > 0;
+  if (!(healthScore(v) > 0)) return false;
+  return !movedAway(origin, v);
+}
+/** Has this seller moved to another origin we list, by a proof of its own: a
+ *  recorded succession, or a permanent redirect to an origin that lists every
+ *  one of its tools (by name or at the same address)? The router and the
+ *  seller list fold such an origin (computeAliasOrigins); the directory reads
+ *  this per origin, so its two builds need no walk of the whole cache. Only
+ *  these two proofs: a homepage field alone never takes rows off the
+ *  directory. False while the new origin is missing or in error. */
+function movedAway(origin, v) {
+  if (sellerPrefixOf(origin)) return false;
+  const heir = cache.get(successions.get(origin)?.to);
+  if (heir && !heir.error) return true;
+  const host = canonicalHostOf(v?.redirectedTo);
+  if (!host || host === canonicalHostOf(origin) || !v.tools?.length) return false;
+  const to = cache.get(`https://${host}`) || cache.get(String(v.redirectedTo).replace(/\/+$/, ""));
+  if (!to || to === v || to.error) return false;
+  const home = canonicalHostOf(to.manifest?.homepage);
+  if (home && home !== host) return false; // the new origin names another home (the fold's rule)
+  return toolsAllAt(v.tools, to);
+}
+/** The address a tool is listed at ("POST /v1/x"), or null. */
+function toolAddressOf(t) { return typeof t?.route === "string" && t.route ? `${String(t.method || "GET").toUpperCase()} ${t.route}` : null; }
+// Kept per entry (the crawler replaces an entry, it does not edit one): any
+// number of hosts may redirect to one large seller.
+const namesAndAddressesMemo = keyMemo("namesAndAddressesMemo"); // entry -> { names, at }
+/** Is every one of `mine` a tool of the entry `to`, by name or at the same address? */
+function toolsAllAt(mine, to) {
+  let m = namesAndAddressesMemo.get(to);
+  if (!m) {
+    m = { names: new Set(), at: new Set() };
+    for (const t of to.tools || []) { m.names.add(t?.slug); const a = toolAddressOf(t); if (a) m.at.add(a); }
+    namesAndAddressesMemo.set(to, m);
+  }
+  return mine.every((t) => m.names.has(t?.slug) || m.at.has(toolAddressOf(t)));
 }
 /** One crawled tool as the directory serves it. The in-memory directory and the
  *  database-backed one both build their rows here, so they cannot drift.

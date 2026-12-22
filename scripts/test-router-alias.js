@@ -9,7 +9,7 @@
 //
 // Offline, no server, no network.
 import "./lib/offline-stores.js"; // per-process and file backends whatever the caller exports (see the file)
-import { computeAliasOrigins, routeQuery, _cacheForTests } from "../src/x402-index.js";
+import { computeAliasOrigins, routeQuery, allIndexedTools, recordSuccession, _cacheForTests, _resetFlatCacheForTest, _resetIndexRowsForTest } from "../src/x402-index.js";
 
 const fail = (m) => { console.error("FAIL:", m); process.exit(1); };
 const ok = (c, m) => { if (!c) fail(m); };
@@ -121,6 +121,22 @@ for (const t of cache.get("https://new.example").tools) t.slug = `op-${t.slug}`;
   ok(aliases.has("https://old.example") && !aliases.has("https://new.example"), "a redirected host whose tools sit at the primary's addresses is folded");
   const sellers = routeQuery({ query: "url to markdown", top: 10, include: "external", ...ctx }).results.map((x) => x.seller);
   ok(sellers.includes("https://new.example") && !sellers.includes("https://old.example"), "and only the primary produces route rows");
+  // The tool directory lists each origin's rows on its own: the same proofs
+  // take the old host's rows off it, and nothing weaker does.
+  const listed = () => { _resetFlatCacheForTest(); _resetIndexRowsForTest(); return new Set(allIndexedTools({ ourTools: [], excludeOrigin: "http://127.0.0.1:1", limit: 50 }).results.map((x) => x.seller)); };
+  ok(listed().has("https://new.example") && !listed().has("https://old.example"), "the directory lists the primary's rows and not the redirected host's");
+  const primary = cache.get("https://new.example");
+  cache.set("https://new.example", { ...primary, error: "HTTP 500" });
+  ok(listed().has("https://old.example"), "a redirected host stays in the directory while its new home is in error");
+  cache.set("https://new.example", primary);
+  cache.set("https://old.example", { ...old, manifest: { name: "seller", homepage: "https://new.example" } });
+  ok(listed().has("https://old.example"), "a homepage field alone takes nothing off the directory");
+  cache.set("https://old.example", old);
+  ok(listed().has("https://old.example"), "control: with no redirect the old host is in the directory");
+  seed("https://was.example", "https://was.example", ["unlike-any-other"]);
+  ok(listed().has("https://was.example"), "control: an origin with no succession is in the directory");
+  recordSuccession("https://was.example", "https://new.example");
+  ok(!listed().has("https://was.example"), "a recorded succession takes the old origin's rows off the directory");
   cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: [...old.tools, tool("https://old.example", "only-here")] });
   ok(!computeAliasOrigins(cache).has("https://old.example"), "a redirected host with a tool the primary lacks stays listed");
   cache.set("https://old.example", { ...old, redirectedTo: "https://new.example", tools: old.tools.map((t) => ({ ...t, method: "GET" })) });
