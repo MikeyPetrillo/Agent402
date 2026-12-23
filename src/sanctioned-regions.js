@@ -13,12 +13,13 @@
 // (90 FR 41505); the Secretary of State rescinded Syria's state sponsor of
 // terrorism determination effective August 24, 2026 (91 FR 55965); and BIS
 // removed 15 CFR 746.9 and 742.9 and moved Syria to Country Group B
-// effective December 8, 2026 (91 FR 80862). What remains is not a country
-// rule: list-based sanctions (31 CFR part 569 and other authorities, the SDN
-// List; the payer screens read that list by address, src/sanctions-screen.js)
-// and the Export Administration Regulations' item, end-use and end-user
-// controls (that rule keeps a license requirement for advanced computing
-// items to Syria). Read at the sources on 2026-12-23.
+// effective December 8, 2026 (91 FR 80862). What remains is not a
+// comprehensive embargo: list-based sanctions (31 CFR part 569 and other
+// authorities, the SDN List; the payer screens read that list by address,
+// src/sanctions-screen.js) and the Export Administration Regulations'
+// controls, some of them by destination (that rule keeps Syria in Country
+// Groups D:3 and D:4 and keeps a license requirement for advanced computing
+// items to or within Syria). Read at the sources on 2026-12-23.
 //
 // WHERE THE LOCATION COMES FROM. Only Cloudflare's own headers, and only on a
 // request the CDN resolver proved came through Cloudflare (req.viaCdn: a CDN
@@ -44,7 +45,10 @@
 // REPLACES the default country set: an operator who wants one more country
 // refused names the defaults too, "CU,IR,KP,XX"). An entry that is not two
 // letters is dropped, and the boot warns with its position
-// (warnGeoCountryLists). A country on that list is one of three kinds:
+// (warnGeoCountryLists), as it warns of a list that leaves out a program
+// country (nothing refuses that country then), of a code no country carries,
+// and of a choice entry the list does not refuse. A country on that list is
+// one of three kinds:
 //   - a PROGRAM country (PROGRAM_COUNTRIES): recorded as below, named on
 //     /terms as under comprehensive US sanctions;
 //   - a country blocked by CHOICE (choiceCountries: Syria, plus any the
@@ -56,6 +60,9 @@
 //     keeps the record), and named on /terms without a reason.
 // A refusal that names an occupied region of Ukraine is read before the
 // whole-country match and is always recorded, whatever list its country is on.
+// So is the refusal of a listed Ukraine or Russia whose region header cannot
+// be read (regionUnreadable): it may be an occupied region, so it is never
+// counted as a choice.
 // The exempt paths (/health and the legal pages) answer from anywhere.
 //
 // RECORDS. Every refusal is counted in memory (operator view, by country).
@@ -136,6 +143,11 @@ export const refusedCountryKind = (country, env = process.env) => {
   const c = String(country || "").toUpperCase();
   return PROGRAM_COUNTRIES.has(c) ? "program" : choiceCountries(env).has(c) ? "choice" : "other";
 };
+/** The listed countries that are neither a program country nor a choice
+ *  ("other"): refused, and their paid refusals recorded as a program
+ *  country's are. Codes in list order; /privacy names them beside the
+ *  sanctions record, never as sanctioned. */
+export const recordedAddedCountries = (env = process.env) => [...sanctionedCountries(env)].filter((c) => refusedCountryKind(c, env) === "other");
 export const GEO_EVENTS_PER_CLIENT_DAY = 5;
 /** New proven geo-payment rows in all per hour; past it, the hour's aggregate. */
 export const GEO_EVENTS_PER_HOUR = 100;
@@ -240,32 +252,64 @@ export function sanctionedCountries(env = process.env) {
   return new Set(codes.length ? codes : DEFAULT_SANCTIONED_COUNTRIES);
 }
 
+/** Is a two-letter code one a country carries, as far as this runtime's
+ *  region names say: it has a name of its own, is not another code's alias
+ *  (UK reads as GB) and is not the unknown region (ZZ)? Feeds a boot warning
+ *  only, never a verdict; a runtime without region names answers true. */
+const knownCountryCode = (code) => {
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "region" }).of(code);
+    return typeof name === "string" && name !== "" && name !== code && name !== "Unknown Region" && Intl.getCanonicalLocales(`und-${code}`)[0] === `und-${code}`;
+  } catch { return true; }
+};
+
 /**
- * Boot: one warning per country variable whose value does not read as
- * written, naming entries by POSITION only (never the value): an entry of
- * SANCTIONS_GEO_COUNTRIES that is not a two-letter code is dropped, so the
- * country the operator meant is NOT refused, and a list with no usable entry
- * falls back to the default set; an entry of SANCTIONS_GEO_CHOICE_COUNTRIES
- * that is malformed is dropped, and one that names a program country changes
- * nothing. Returns the lines it logged. Changes no verdict.
+ * Boot: warnings for a country variable whose value does not do what it
+ * reads as, naming the operator's entries by POSITION only (never the value).
+ * SANCTIONS_GEO_COUNTRIES: an entry that is not a two-letter code is dropped,
+ * so the country the operator meant is NOT refused, and a list with no usable
+ * entry falls back to the default set; a list that leaves out a program
+ * country (PROGRAM_COUNTRIES, named: they are this code's own constants) no
+ * longer refuses it; a two-letter entry no country carries matches no request
+ * while /terms names it. SANCTIONS_GEO_CHOICE_COUNTRIES: a malformed entry is
+ * dropped, one that names a program country changes nothing, and neither does
+ * one the country list does not refuse. Returns the lines it logged. Changes
+ * no verdict.
  */
 export function warnGeoCountryLists({ env = process.env, log = console.warn } = {}) {
   const lines = [];
   const say = (l) => { lines.push(l); log(l); };
   const places = (a) => `${a.length === 1 ? "entry" : "entries"} ${a.join(", ")}`;
+  const one = (a) => a.length === 1;
+  // The 1-based positions of the two-letter entries a predicate holds for.
+  const positionsOf = (raw, holds) => { const at = []; raw.split(",").forEach((entry, i) => { const v = entry.trim().toUpperCase(); if (COUNTRY_CODE_RE.test(v) && holds(v)) at.push(i + 1); }); return at; };
+  const blockOn = sanctionsGeoBlockEnabled(env);
   const refusedRaw = String(env?.SANCTIONS_GEO_COUNTRIES ?? "").trim();
   if (refusedRaw) {
     const { codes, dropped } = parseCountryList(refusedRaw);
-    if (!codes.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES holds no two-letter country code (${dropped.length ? `${places(dropped)} dropped` : "it is empty"}): the default set ${DEFAULT_SANCTIONED_COUNTRIES.join(",")} is refused instead; write ISO 3166-1 alpha-2 codes separated by commas`);
-    else if (dropped.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES: ${places(dropped)} (counted from 1) ${dropped.length === 1 ? "is" : "are"} not a two-letter country code and ${dropped.length === 1 ? "is" : "are"} dropped, so that country is NOT refused; write ISO 3166-1 alpha-2 codes separated by commas`);
+    // With the block off no request is refused by region, so the line does
+    // not say the default set is refused: the checkouts still read the set.
+    const instead = blockOn ? "is refused instead" : "is read instead (SANCTIONS_GEO_BLOCK is off, so no request is refused by region; the checkouts that read the country set use the default)";
+    if (!codes.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES holds no two-letter country code (${dropped.length ? `${places(dropped)} dropped` : "it is empty"}): the default set ${DEFAULT_SANCTIONED_COUNTRIES.join(",")} ${instead}; write ISO 3166-1 alpha-2 codes separated by commas`);
+    else if (dropped.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES: ${places(dropped)} (counted from 1) ${one(dropped) ? "is" : "are"} not a two-letter country code and ${one(dropped) ? "is" : "are"} dropped, so that country is NOT refused; write ISO 3166-1 alpha-2 codes separated by commas`);
+    if (codes.length) {
+      // The list REPLACES the default set: one that leaves out a country under
+      // a sanctions program stops refusing it. Named, never guessed at.
+      const left = [...PROGRAM_COUNTRIES].filter((c) => !codes.includes(c));
+      if (left.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES replaces the default set and leaves out ${left.join(", ")}, under a comprehensive US sanctions program: ${one(left) ? "that country is" : "those countries are"} NOT refused, by the region block or by a checkout that reads this list; to refuse one more country name the defaults too, as in ${DEFAULT_SANCTIONED_COUNTRIES.join(",")},SY`);
+      const unknown = positionsOf(refusedRaw, (v) => !knownCountryCode(v));
+      if (unknown.length) say(`[sanctions-geo] SANCTIONS_GEO_COUNTRIES: ${places(unknown)} (counted from 1) ${one(unknown) ? "is" : "are"} two letters but not a country code this server knows, so ${one(unknown) ? "it" : "each"} may match no request while /terms names it; write the ISO 3166-1 alpha-2 code (GB for the United Kingdom)`);
+    }
   }
   const choiceRaw = String(env?.SANCTIONS_GEO_CHOICE_COUNTRIES ?? "").trim();
   if (choiceRaw) {
     const { dropped } = parseCountryList(choiceRaw);
-    const program = [];
-    choiceRaw.split(",").forEach((entry, i) => { if (PROGRAM_COUNTRIES.has(entry.trim().toUpperCase())) program.push(i + 1); });
-    if (dropped.length) say(`[sanctions-geo] SANCTIONS_GEO_CHOICE_COUNTRIES: ${places(dropped)} (counted from 1) ${dropped.length === 1 ? "is" : "are"} not a two-letter country code and ${dropped.length === 1 ? "is" : "are"} dropped, so a refusal from that country is still recorded`);
-    if (program.length) say(`[sanctions-geo] SANCTIONS_GEO_CHOICE_COUNTRIES: ${places(program)} (counted from 1) ${program.length === 1 ? "names" : "name"} a country under a sanctions program; it stays a program country and its refusals are still recorded`);
+    const program = positionsOf(choiceRaw, (v) => PROGRAM_COUNTRIES.has(v));
+    const refused = sanctionedCountries(env);
+    const unlisted = positionsOf(choiceRaw, (v) => !PROGRAM_COUNTRIES.has(v) && !refused.has(v));
+    if (dropped.length) say(`[sanctions-geo] SANCTIONS_GEO_CHOICE_COUNTRIES: ${places(dropped)} (counted from 1) ${one(dropped) ? "is" : "are"} not a two-letter country code and ${one(dropped) ? "is" : "are"} dropped, so a refusal from that country is still recorded`);
+    if (program.length) say(`[sanctions-geo] SANCTIONS_GEO_CHOICE_COUNTRIES: ${places(program)} (counted from 1) ${one(program) ? "names" : "name"} a country under a sanctions program; it stays a program country and its refusals are still recorded`);
+    if (unlisted.length) say(`[sanctions-geo] SANCTIONS_GEO_CHOICE_COUNTRIES: ${places(unlisted)} (counted from 1) ${one(unlisted) ? "names a country" : "name countries"} SANCTIONS_GEO_COUNTRIES does not refuse; ${one(unlisted) ? "it changes" : "they change"} nothing until the country is on that list`);
   }
   return lines;
 }
@@ -311,7 +355,11 @@ function regionNameHeader(req) {
  * The block verdict for a request: null (serve it) or { country, region }.
  * `country` is an ISO 3166-1 alpha-2 code (or null); `region` an ISO 3166-2
  * code from the fixed list of blocked subdivisions ("UA-43"), null for a
- * whole blocked country; never a name, city or coordinate. A location header
+ * whole blocked country; never a name, city or coordinate. A whole listed
+ * country whose subdivision header could have named an occupied region and
+ * cannot be read (Ukraine by code or name, Russia by name) also carries
+ * `regionUnreadable: true`: the verdict is the same refusal, and its record is
+ * kept whatever list the country is on. A location header
  * that arrived twice, joined or malformed, where it could decide the verdict,
  * gives { country: null, region: null, unreadable: true }: the location is
  * not proven (the middleware refuses only a paid request on it).
@@ -342,12 +390,15 @@ export function sanctionedLocationOf(req, { trusted = false, countries = sanctio
   // A subdivision header is the caller's network to vary, and would open a
   // new row and aggregate key per value; only the fixed subdivision list
   // above keeps a region code.
-  if (country && countries.has(country)) return { country, region: null };
   // An unreadable subdivision header matters only where a subdivision decides
   // the verdict: the code in Ukraine, the name in Ukraine, Russia or with no
   // country sent. Elsewhere it changes nothing, whatever it holds.
-  if (regionRaw === UNREADABLE && country === "UA") return unreadable;
-  if (regionNameRaw === UNREADABLE && (country === "UA" || country === "RU" || !country)) return unreadable;
+  const regionUnreadable = (regionRaw === UNREADABLE && country === "UA") || (regionNameRaw === UNREADABLE && (country === "UA" || country === "RU" || !country));
+  // A listed country is refused either way. Where its region could have been
+  // an occupied one and cannot be read, the refusal says so: it is recorded,
+  // never counted as the operator's choice (the region may be a program's).
+  if (country && countries.has(country)) return regionUnreadable ? { country, region: null, regionUnreadable: true } : { country, region: null };
+  if (regionUnreadable) return unreadable;
   return null;
 }
 
@@ -355,7 +406,8 @@ const counts = { lightningHeld: 0, lightningNotHeld: 0, refused: 0, refusedWithP
 
 /**
  * The geo-payment event gate: resolves what to record for a refused paid
- * request, or null (a country blocked by choice: counted only). `verify(req)`
+ * request, or null (a country blocked by choice: counted only, unless its
+ * region header could not be read, `regionUnreadable`). `verify(req)`
  * resolves { payer, nonce } for a payment whose payer is proven (in
  * production only a Tempo push whose transfer to us the chain shows; an x402
  * payment is never verified before the 451, so it has no `verify`), else null. A proven payment resolves its event (the same payment re-sent
@@ -370,8 +422,8 @@ export function createGeoPaymentGate({ verify, perClientDay = GEO_EVENTS_PER_CLI
   let hour = -1, hourN = 0;
   const trim = (m) => { while (m.size > maxKeys) m.delete(m.keys().next().value); };
   const aggregate = (kind, reason, country, region) => ({ aggregate: true, kind, reason, country, region });
-  return async function gate({ req, country, region }) {
-    if (blockedByChoice(country, region, choice)) { counts.nonProgram++; return null; }
+  return async function gate({ req, country, region, regionUnreadable = false }) {
+    if (regionUnreadable !== true && blockedByChoice(country, region, choice)) { counts.nonProgram++; return null; }
     let proof = null;
     try { proof = typeof verify === "function" ? await verify(req) : null; } catch { proof = null; }
     if (!proof || typeof proof.payer !== "string" || !proof.payer) { counts.paymentUnverified++; return aggregate("unproven-refusal", "before-verify", country, region); }
@@ -539,9 +591,10 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
           // stays an unproven refusal.
           Promise.resolve(lnHolding || false)
             .then((held) => {
-              if (held !== true) return (pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region });
-              // A country blocked by choice is counted only, as everywhere.
-              if (blockedByChoice(hit.country, hit.region, choice)) { counts.nonProgram++; return null; }
+              if (held !== true) return (pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region, regionUnreadable: hit.regionUnreadable === true });
+              // A country blocked by choice is counted only, as everywhere
+              // (never one whose region could not be read: that is recorded).
+              if (hit.regionUnreadable !== true && blockedByChoice(hit.country, hit.region, choice)) { counts.nonProgram++; return null; }
               return { aggregate: true, kind: "geo-payment", reason: "held-invoice", country: hit.country, region: hit.region };
             })
             .then((ev) => (ev ? record({ req, ...ev, ...(pushHash ? { pushHash } : {}), ...(lnProof ? { lightning: true } : {}) }) : null))
