@@ -1185,10 +1185,21 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   with a sanctions event for a blocking-program country. A kept ad is read before it starts (`sellerAdsReadFirst`: the
   default; `SELLER_ADS_REVIEW=off` starts it at its payment, and a checkout keeps what it told its seller): it is
   `waiting`, shown nowhere, on its place, screened each day, its days not begun, and the operator is mailed the two routes.
-  `approve` starts it (`startsAt` and `endsAt` count from then); `decline` (a reason of `SELLER_AD_DECLINE_REASONS`, an
-  optional plain note) or `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price by the same refund
-  path. One a list matched is never started and is not refunded by the clock: a person declines it, or ends it as a
-  breach. A dispute on a waiting ad turns it away, its price sent only if the dispute is won. `end` refunds the unused days (the day in progress counts as
+  `approve` starts it (`startsAt` and `endsAt` count from then; its answer says when the ad is not shown because its
+  address failed the last check); `decline` (a reason of `SELLER_AD_DECLINE_REASONS`, an optional plain note) or
+  `SELLER_AD_REVIEW_MAX_DAYS` (3) unread turns it away with its whole price by the same refund path. Those two are the
+  only ways a waiting ad's price goes back: a card network's warning, a dispute and a screen's match send nothing by
+  themselves. A warned ad (`warnedAt`) is never started, and we are mailed at once. A disputed one (`disputedAt`) is
+  held off the board with its wait stopped, neither started nor declined; won, it waits to be read again with the time
+  it had left; lost, it is turned away. One a list matched is never started and never refunded by the clock: at its
+  wait's end it leaves the board (`heldAt`), its seller is mailed that the check goes on, and it waits for a person, who
+  declines it (the whole price) or holds its payment (`/end` with breach: `blocked`, a `blocked-payment` sanctions event,
+  nothing refunded; refused for a waiting ad no screen matched). We are mailed again each day while an ad waits to be
+  read or a matched one waits for a person, and `sellerAdReview` on the operator view of `/api/gateway-status` reads
+  clear, pending or due. A mail its seller is owed for one of these changes (`owedMail`) is tried again by the minute
+  job, at growing intervals, for `OWED_MAIL_DAYS`. A checkout an earlier release opened starts at its payment, as its
+  card page said. Before rolling back to a release without `waiting`, approve or decline every waiting ad: that release
+  neither shows nor refunds one. `end` refunds the unused days (the day in progress counts as
   unused) unless the reason is a breach. A refund is written before it is sent, found again by its
   `seller_ad_refund` metadata, retried `REFUND_ATTEMPTS` times, then booked owed in the refund ledger (network `card`,
   evidence `seller-ad:<id>:<key>`). An unpaid checkout holds a
@@ -1196,7 +1207,8 @@ response finishing, a buyer gone while it waited; a buyer gone mid-run keeps it 
   without a hold, nobody is refused. A dispute pauses the ad, frees its place and is never refunded beside (an ad the
   operator ends meanwhile is refunded once the dispute is won); a pause of ours comes back after a won one. A checked VAT
   number goes to Stripe on a reverse-charge customer. While any record is held, /privacy, the advertising terms and the
-  private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`).
+  private page stay with the switch off (`sellerAdTextsServed`); their date follows the switch (`src/legal-switch-days.js`),
+  and the advertising terms' date also follows `SELLER_ADS_REVIEW`, whose two settings print different terms (`advertisingTermsDate`).
   A sanctions match from a proven site is a `seller-ad-match` event for review. The router, the index and the
   organic ranking never read the store. An advertiser's words are served only in `sellerProvided`. Operator:
   `GET /__operator/seller-ads.json`, `POST /__operator/seller-ads/approve`, `/decline`, `/pause`, `/refund`, `/end` (breach only), `/vat-verified`.
