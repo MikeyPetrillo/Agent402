@@ -12,6 +12,7 @@ import {
 } from "../src/external-spend-guard.js";
 
 import { readFile } from "node:fs/promises";
+import { serverSource } from "./lib/server-source.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else { fail++; console.error(`FAIL - ${m}`); } };
@@ -506,7 +507,7 @@ const noEnv = () => { for (const k of Object.keys(process.env)) if (k.startsWith
   ok(maySpend(P, 2, { chain: "base", now: t }).ok === true, "and can be switched off");
   delete process.env.SOR_WALLET_DAILY_GROSS_USD;
   delete process.env.SOR_WALLET_DAILY_PAID_BACK;
-  const server = await readFile(new URL("../src/server.js", import.meta.url), "utf8");
+  const server = serverSource();
   const at = server.indexOf("spendPaidBack(req.__externalSpends"), before = server.slice(at - 700, at);
   ok(at > 0 && /paidAndSettled\(req, res/.test(before) && /req\.creditsStarter !== true && !req\.stripeSettled/.test(before) && /!FREE_MODE && res\.statusCode === 200/.test(before), "the server clears on settle evidence only, never for a starter balance, a per-call card or a free call");
   __reset();
