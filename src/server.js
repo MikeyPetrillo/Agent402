@@ -748,8 +748,8 @@ import { sponsoredListingsEnabled, createSponsorStore, sponsoredEnvelope, sponso
 import { fundCampaignBudget, undoCampaignBudget, closeCampaignBudget, voidDisputedBudgetOwed } from "./sponsored-budget.js";
 import { domainPublishesRecord } from "./sponsored-domain.js";
 import { sponsoredPayerVerified } from "./charge-waiver.js";
-import { sponsoredPolicyPage, advertisingTermsPage, adTextsDate } from "./sponsored-listing-copy.js";
-import { anyAdsShown, sellerAdsMode, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
+import { sponsoredPolicyPage, advertisingTermsPage, advertisingTermsDate } from "./sponsored-listing-copy.js";
+import { anyAdsShown, sellerAdsMode, sellerAdsReadFirst, sellerAdTextsServed, sellerAdsForSale, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_ADS_PATH } from "./sponsored-switch.js";
 import { createSellerAds, SELLER_AD_SLUG } from "./seller-ads.js";
 import { mountSellerAds } from "./seller-ads-routes.js";
 import { sellerAdEmail, sellerAdRegisteredLine } from "./seller-ads-copy.js";
@@ -4247,7 +4247,7 @@ const _xReplyWatch = createXReplyWatch({ isDraining: () => draining });
 _xReplyWatch.start();
 // The switches whose text the legal pages print: the day one moves is the day
 // those pages were last updated (src/legal-switch-days.js).
-void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off" });
+void startLegalSwitchDays({ X_REPLY_WATCH: xReplyWatchOn(), FORM_INBOX: formInboxDataServed(), SELLER_ADS: sellerAdsMode() !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst() });
 app.get("/__operator/x-replies.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   try { res.set("Cache-Control", "private, no-store").json(await _xReplyWatch.view()); }
@@ -4548,7 +4548,7 @@ const sellerAds = createSellerAds({
   selfCheck: (origin) => validateOriginInput(origin, { selfOrigin: BASE_URL }).error || null,
   regionTreatment: (cc) => (sanctionedCountry(cc) ? sanctionedRegionTreatment(cc) : null),
   recordSanctions: recordSanctionsEvent,
-  termsDate: () => adTextsDate(),
+  termsDate: () => advertisingTermsDate(),
   recordSale: ({ priceUsd, tx, billing, email }) => recordSale({ slug: SELLER_AD_SLUG, priceUsd, rail: "card", network: "stripe", payer: null, tx, wire: "stripe-checkout", ...billingLocationOf(billing), buyerEmail: email }),
   recordOwed: recordRefundOwedVerdict,
   mail: async (kind, ad, extra) => { const m = sellerAdEmail(kind, ad, { baseUrl: BASE_URL, ...extra }); return m ? faSendEmail(m) : false; },

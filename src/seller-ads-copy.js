@@ -9,7 +9,10 @@ import { escapeHtml } from "./email-text.js";
 import { SELLER_ADS_PATH, SELLER_AD_MANAGE_PATH, SELLER_AD_PRICE, SELLER_AD_DAYS, SELLER_AD_PAUSE_MAX_DAYS, SELLER_AD_DRAFT_KEEP_DAYS, SELLER_AD_EMAIL_KEEP_DAYS, SELLER_AD_REVIEW_MAX_DAYS, ADVERTISING_TERMS_PATH, SPONSORED_POLICY_PATH, ADVERTISER_RECORD_KEEP_YEARS, sellerAdsShown, sellerAdTextsServed, sellerAdsForSale, sellerAdsReadFirst } from "./sponsored-switch.js";
 
 /** The day the seller ad texts were written. The pages print the later of it and the day SELLER_ADS was turned on (src/legal-switch-days.js). */
-export const SELLER_ADS_TERMS_DATE = "2026-12-23";
+export const SELLER_ADS_TERMS_DATE = "2026-12-22";
+/** The day the advertising terms' text on an ad read before it starts was written. Only the advertising terms carry it
+ *  (/terms and /privacy say nothing of it), with the day SELLER_ADS_REVIEW last moved (advertisingTermsDate, src/sponsored-listing-copy.js). */
+export const SELLER_AD_READ_FIRST_DATE = "2026-12-23";
 // src/sanctions-events.js keeps its rows at least this long (SANCTIONS_RETENTION_MIN_YEARS there; held equal by scripts/test-seller-ads.js).
 export const SANCTIONS_RETENTION_MIN_YEARS = 10;
 const YEARS = { 7: "seven" }[ADVERTISER_RECORD_KEEP_YEARS] || String(ADVERTISER_RECORD_KEEP_YEARS);

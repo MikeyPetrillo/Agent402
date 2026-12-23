@@ -347,9 +347,38 @@ const DPA_PIN = { date: "2026-12-17", sha: "6e561285598ba951", subs: "6577577177
     noteSellerAdRecords(true);
     ok(/Sellers who advertise their own service/.test(sellerAdsPrivacyItem({})) && /Ads for your own service/.test(advertisingTermsPage("https://x.test", {})), "off while a record is held: the /privacy item and the advertising terms stay");
     noteSellerAdRecords(false);
+    // SELLER_ADS_REVIEW changes the advertising terms' text (an ad read before it starts, or started at its
+    // payment), so their date follows that switch too: two texts never share one date. /terms, /privacy and
+    // /sponsored say nothing of it and keep theirs.
+    const { advertisingTermsDate } = await import("../src/sponsored-listing-copy.js");
+    const { sellerAdTerms, SELLER_ADS_TERMS_DATE, SELLER_AD_READ_FIRST_DATE } = await import("../src/seller-ads-copy.js");
+    const READ = { SELLER_ADS: "on" }, AT_ONCE = { SELLER_ADS: "on", SELLER_ADS_REVIEW: "off" };
+    ok(sellerAdTerms("https://x.test", READ) !== sellerAdTerms("https://x.test", AT_ONCE) && /When your ad starts/.test(sellerAdTerms("https://x.test", READ)), "control: the advertising terms differ with SELLER_ADS_REVIEW");
+    D.__resetLegalSwitchDaysForTest();
+    ok(SELLER_AD_READ_FIRST_DATE > SELLER_ADS_TERMS_DATE && advertisingTermsDate(READ, "2027-03-01") === SELLER_AD_READ_FIRST_DATE && advertisingTermsDate(AT_ONCE, "2027-03-01") === SELLER_ADS_TERMS_DATE, "with no switch day on record, read first carries the day its text was written; started at payment, the earlier text's day");
+    await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: false }, { now: at("2027-01-18") });
+    ok(advertisingTermsDate(AT_ONCE, "2027-03-01") === "2027-01-18", "an ad started at its payment: the advertising terms carry the day SELLER_ADS went on");
+    await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: true }, { now: at("2027-02-02") });
+    ok(advertisingTermsDate(READ, "2027-03-01") === "2027-02-02" && advertisingTermsDate(READ, "2027-02-01") === "2027-01-18", "SELLER_ADS_REVIEW turned to read first: the advertising terms are dated that day, never after today");
+    ok(a(READ, "2027-03-01") === "2027-01-18" && adTextsDate(READ, "2027-03-01") === "2027-01-18", "/terms, /privacy and /sponsored, which say nothing of it, keep their date");
+    await D.recordLegalSwitches({ SELLER_ADS: true, SELLER_ADS_REVIEW: false }, { now: at("2027-02-20") });
+    ok(advertisingTermsDate(AT_ONCE, "2027-03-01") === "2027-02-20", "turned back: the date says when");
+    ok(advertisingTermsDate({}, "2027-03-01") === adTextsDate({}, "2027-03-01"), "with no seller ad text served the switch dates nothing");
+    // Each seller ad terms text is pinned to the date it carries: a change to the terms of an ad started at its
+    // payment needs a later SELLER_ADS_TERMS_DATE, a change to the terms of an ad read first a later
+    // SELLER_AD_READ_FIRST_DATE, and a new row here (append-only, like the histories above).
+    const AD_TERMS = { atOnce: [["2026-12-22", "84aad213f3595e05"]], readFirst: [["2026-12-23", "6fb4bae160a653d7"]] };
+    const termsHash = (env) => createHash("sha256").update(sellerAdTerms("https://agent402.tools", env)).digest("hex").slice(0, 16);
+    for (const [variant, env, date] of [["atOnce", AT_ONCE, SELLER_ADS_TERMS_DATE], ["readFirst", READ, SELLER_AD_READ_FIRST_DATE]]) {
+      const rows = AD_TERMS[variant], last = rows.at(-1);
+      ok(last[0] === date && last[1] === termsHash(env) && rows.every((r, i) => i === 0 || r[0] > rows[i - 1][0]), `the seller ad terms (${variant}) are the text pinned to ${date} (a text change needs a later date and a new row; now ${termsHash(env)})`);
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    ok(advertisingTermsPage("https://x.test", READ).includes(`last updated ${advertisingTermsDate(READ, today)}.`) && advertisingTermsPage("https://x.test", AT_ONCE).includes(`last updated ${advertisingTermsDate(AT_ONCE, today)}.`), "the advertising terms page prints that date for the setting it is rendered for");
   }
   D.__resetLegalSwitchDaysForTest();
-  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off" \}\)/.test(serverSource()), "the server records both switches at boot");
+  ok(/startLegalSwitchDays\(\{ X_REPLY_WATCH: xReplyWatchOn\(\), FORM_INBOX: formInboxDataServed\(\), SELLER_ADS: sellerAdsMode\(\) !== "off", SELLER_ADS_REVIEW: sellerAdsReadFirst\(\) \}\)/.test(serverSource()), "the server records each switch at boot");
+  ok(/termsDate: \(\) => advertisingTermsDate\(\),/.test(serverSource()), "an ad's order keeps the date of the advertising terms it was made under");
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

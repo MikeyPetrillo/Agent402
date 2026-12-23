@@ -8,10 +8,10 @@
 //   /terms, /privacy      one item each
 //   /llms.txt, /llms-full.txt, the connector's catalog.search and catalog.find
 import { ledgerShell, ledgerFooterCompact } from "./ledger-chrome.js";
-import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
+import { sponsoredListingsEnabled, anyAdsShown, sellerAdsShown, sellerAdTextsServed, sellerAdsReadFirst, SPONSORED_POLICY_PATH, ADVERTISING_TERMS_PATH, AD_LABEL, REDEMPTION_KEEP_MONTHS, ADVERTISER_RECORD_KEEP_YEARS } from "./sponsored-switch.js";
 import { legalSwitchDate } from "./legal-switch-days.js";
 import { CARD_REFUND_DAYS } from "./sponsored-budget.js";
-import { SELLER_ADS_TERMS_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsPrivacyItem } from "./seller-ads-copy.js";
+import { SELLER_ADS_TERMS_DATE, SELLER_AD_READ_FIRST_DATE, sellerAdTerms, sellerAdsPolicySection, sellerAdsPrivacyItem } from "./seller-ads-copy.js";
 
 const YEARS_WORD = { 7: "seven" };
 
@@ -22,8 +22,17 @@ function withAdDates(own, env, today, records = true) {
   const d = sponsoredListingsEnabled(env) && SPONSORED_TERMS_DATE > own && SPONSORED_TERMS_DATE <= today ? SPONSORED_TERMS_DATE : own;
   return legalSwitchDate(d, "SELLER_ADS", { on: records ? sellerAdTextsServed(env) : sellerAdsShown(env), textDate: SELLER_ADS_TERMS_DATE, today });
 }
-/** The date of the ad pages served now, and the terms version an ad's order records. */
+/** The date of the ad pages served now. */
 export const adTextsDate = (env = process.env, today = new Date().toISOString().slice(0, 10)) => withAdDates(SPONSORED_TERMS_DATE, env, today);
+/**
+ * The date of the advertising terms served now, and the terms version an ad's order records. The seller ad terms
+ * read SELLER_ADS_REVIEW (an ad read before it starts, or started at its payment), so while they are served the
+ * date also follows that text's own day and the day the switch last moved: two texts never share one date.
+ */
+export function advertisingTermsDate(env = process.env, today = new Date().toISOString().slice(0, 10)) {
+  const d = adTextsDate(env, today);
+  return sellerAdTextsServed(env) ? legalSwitchDate(d, "SELLER_ADS_REVIEW", { on: sellerAdsReadFirst(env), textDate: SELLER_AD_READ_FIRST_DATE, today }) : d;
+}
 
 /** One sentence for the connector's catalog.search and catalog.find descriptions. */
 export function sponsoredToolSentence(env = process.env) {
@@ -124,5 +133,5 @@ ${sponsoredListingsEnabled(env) ? `<p>These terms apply when a business ("you", 
   <li><b>Indemnity and liability.</b> You will defend and indemnify us against claims arising from your name, domain, offer, tool or breach of these terms. Our total liability for a campaign is limited to what you paid for it. The liability and dispute sections of the Agent402 Terms of Service apply.</li>
   <li><b>Changes and ending.</b> We may change these terms for future campaigns; a campaign already paid runs under the terms in force when you paid. Either side may end a campaign at any time; item 7 governs refunds.</li>
   <li><b>Contact.</b> Questions about a campaign: the contact address on <a href="/terms#contact">/terms</a>.</li>
-</ol>` : ""}${sellerAdTerms(baseUrl, env, { both: sponsoredListingsEnabled(env) })}`);
+</ol>` : ""}${sellerAdTerms(baseUrl, env, { both: sponsoredListingsEnabled(env) })}`, { updated: advertisingTermsDate(env) });
 }
