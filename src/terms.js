@@ -33,7 +33,7 @@ import { LEGAL_ENTITY_NAME, LEGAL_ENTITY_SENTENCE, FORMER_LEGAL_NAME } from "./l
 import { companyPostalLine } from "./email.js";
 import { lowBalanceWords, signInLifeWords } from "./credits-figures.js";
 import { decideConfig } from "./decide/config.js";
-import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, NON_PROGRAM_COUNTRIES, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { sanctionedCountries, SANCTIONED_UA_REGION_CODES, PROGRAM_COUNTRIES, sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
 // Where a fraud-warning refund goes (src/credits.js fraudWarning and
 // approveFraudRefund): to the warned payment's own card when it can take the
 // whole balance back, automatically only while CREDITS_EFW_AUTO_REFUND is on
@@ -45,15 +45,15 @@ const FRAUD_WARNING_REFUND = "to that payment's card when that payment can take 
 // Ukraine by their ISO 3166-2 codes.
 const UA_REGION_NAMES = Object.freeze({ "43": "Crimea", "40": "Sevastopol", "14": "Donetsk", "09": "Luhansk" });
 /** The sentence naming where the service is not offered: the countries under
- *  comprehensive US sanctions programs, then any country blocked by our own
- *  choice, named separately (NON_PROGRAM_COUNTRIES), and the occupied regions
- *  of Ukraine where the request carries region data. */
+ *  comprehensive US sanctions programs (PROGRAM_COUNTRIES), then any country
+ *  the operator added by choice (SANCTIONS_GEO_COUNTRIES), named separately,
+ *  and the occupied regions of Ukraine where the request carries region data. */
 export function refusedRegionsText(env = process.env) {
   const codes = [...sanctionedCountries(env)];
   const name = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
   const list = (a) => (a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
-  const program = codes.filter((c) => !NON_PROGRAM_COUNTRIES.has(c)).map(name).sort();
-  const own = codes.filter((c) => NON_PROGRAM_COUNTRIES.has(c)).map(name).sort();
+  const program = codes.filter((c) => PROGRAM_COUNTRIES.has(c)).map(name).sort();
+  const own = codes.filter((c) => !PROGRAM_COUNTRIES.has(c)).map(name).sort();
   const ua = SANCTIONED_UA_REGION_CODES.map((c) => UA_REGION_NAMES[c] || `UA-${c}`);
   const sanctioned = `${program.length ? `${list(program)} or from ` : ""}the ${list(ua)} regions of Ukraine (where the request carries region data)`;
   const ownText = own.length ? ` As a business choice we also do not serve requests from ${list(own)}.` : "";
@@ -174,7 +174,7 @@ sessions and the skill packs built on them. When you use them:</p>
 <div class="tm-wrap ml-col">
 <section>
 <h1 class="ml-h1-display tm-h1">Terms of Service</h1>
-<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-19.</p>
+<p class="tm-updated">Agent402 (agent402.tools), last updated 2026-12-23.</p>
 <!--lg-top-->
 </section>
 

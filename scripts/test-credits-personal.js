@@ -386,8 +386,17 @@ personal(true);
   ok(!(await cr.refusalsToRefund()).some((x) => ["cs_all_kp", "cs_biz_cu"].includes(String(x?.sessionId || x))), "...and neither held payment is listed as a refund owed");
   const AIRB = await cr.claim(paid("cs_biz_ir", { country: "IR", card: "crypto", address: { country: "IR" } }));
   ok(AIRB.status === "not_completed" && AIRB.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_ir"), `a business purchase billed in Iran is refused and returned (${AIRB.status})`);
-  const ASY = await cr.claim(paid("cs_biz_sy", { country: "SY", card: "crypto", address: { country: "SY" } }));
-  ok(ASY.status === "not_completed" && ASY.refunded === true, `a purchase billed in a listed country under no program is refused and returned (${ASY.status})`);
+  // Syria is not in the default refused set: a purchase billed there is treated like any other country's.
+  const ASYD = await cr.claim(paid("cs_biz_sy_default", { country: "SY", card: "crypto", address: { country: "SY" } }));
+  const ADE = await cr.claim(paid("cs_biz_de_like", { country: "DE", card: "crypto", address: { country: "DE" } }));
+  ok(ASYD.status === ADE.status && ASYD.reason === ADE.reason && ASYD.status === "minted", `by default a business purchase billed in Syria is treated as one billed in Germany is (${ASYD.status} ${ASYD.reason || ""}; ${ADE.status} ${ADE.reason || ""})`);
+  // A country an operator re-added by choice (the list replaces the default): refused and returned, no report.
+  const geoBefore = process.env.SANCTIONS_GEO_COUNTRIES;
+  process.env.SANCTIONS_GEO_COUNTRIES = "CU,IR,KP,SY";
+  let ASY;
+  try { ASY = await cr.claim(paid("cs_biz_sy", { country: "SY", card: "crypto", address: { country: "SY" } })); }
+  finally { if (geoBefore === undefined) delete process.env.SANCTIONS_GEO_COUNTRIES; else process.env.SANCTIONS_GEO_COUNTRIES = geoBefore; }
+  ok(ASY.status === "not_completed" && ASY.refunded === true && refunds.some((r) => r.payment_intent === "pi_cs_biz_sy"), `a purchase billed in a country the operator added by choice is refused and returned (${ASY.status})`);
   ok((await cr.claim("cs_all_ir")).reason === "personal_region" && (await cr.claim("cs_all_kp")).refunded === false, "...and a second claim answers the same");
   const AUS = await cr.claim(paid("cs_biz_us", { country: "US", card: "US" }));
   ok(AUS.status === "minted", "control: a US business purchase issues its key");
@@ -396,9 +405,9 @@ personal(true);
   const blockedEvents = sanctionsEvents.filter((e) => e.kind === "blocked-payment");
   ok(regionEvents.map((e) => e.country).join() === "IR,IR" && regionEvents.every((e) => !e.address && /cs_all_ir|cs_biz_ir/.test(e.detail) && e.paymentRef), `Iran: each refusal is recorded once as a rejected transaction (${JSON.stringify(regionEvents.map((e) => e.country))})`);
   ok(blockedEvents.map((e) => e.country).join() === "KP,CU" && blockedEvents.every((e) => e.amountUsd === CENTS / 100 && e.paymentRef && !e.address), `North Korea and Cuba: each held payment is recorded once as blocked property (${JSON.stringify(blockedEvents.map((e) => e.country))})`);
-  ok(!sanctionsEvents.some((e) => e.country === "SY" || e.country === "US"), "a country under no program and the US control record no sanctions event");
+  ok(!sanctionsEvents.some((e) => e.country === "SY" || e.country === "US" || e.country === "DE"), "a country blocked by choice, a served country and the US control record no sanctions event");
   const { sanctionedRegionTreatment } = await import("../src/credits.js");
-  ok(["CU", "KP", "IR", "SY", "cu"].map(sanctionedRegionTreatment).join() === "blocked,blocked,rejected,refused,blocked", "the treatment by program: Cuba and North Korea blocked, Iran rejected, a non-program country refused");
+  ok(["CU", "KP", "IR", "SY", "cu", "ir", "RU"].map(sanctionedRegionTreatment).join() === "blocked,blocked,rejected,refused,blocked,rejected,refused", "the treatment by program: Cuba and North Korea blocked, Iran rejected, a country outside the named programs refused");
   const AB = await cr.claim(paid("cs_all_biz", { country: "DE", card: "DE" }));
   ok(AB.status === "minted", "control: a business purchase billed in Germany issues its key");
   // The location the least collection leaves: a US ZIP with no state.

@@ -51,7 +51,7 @@ function rig(over = {}) {
     sanctionNames: () => { if (!w.names) throw new Error("not loaded"); return w.names; },
     addressListed: (a) => (a.toLowerCase() === LISTED ? { ok: false, reason: "listed" } : { ok: true }),
     selfCheck: (o) => (o === "https://agent402.test" ? "this host is already the local catalog" : null),
-    regionTreatment: (cc) => ({ CU: "blocked", IR: "rejected" })[cc] || null,
+    regionTreatment: (cc) => ({ CU: "blocked", IR: "rejected", ZZ: "refused" })[cc] || null, // ZZ: a country an operator added by choice
     recordSanctions: async (e) => { w.events.push(e); return e; },
     recordSale: (s) => { w.sales.push(s); },
     recordOwed: async (r) => { w.owed.push(r); return "minted"; },
@@ -255,7 +255,7 @@ const ask = (w, query = "shipping quote for a parcel", over = {}) => w.ads.envel
 }
 // Payments that are not kept.
 {
-  for (const [label, pay, reason, events] of [["a card billed in another country", { country: "CA" }, "country", 0], ["a card billed in a country under sanctions", { country: "IR" }, "region", 1], ["another amount", { cents: 500 }, "amount", 0]]) {
+  for (const [label, pay, reason, events] of [["a card billed in another country", { country: "CA" }, "country", 0], ["a card billed in a country under sanctions", { country: "IR" }, "region", 1], ["a card billed in a country refused by the operator's choice (no sanctions record)", { country: "ZZ" }, "region", 0], ["another amount", { cents: 500 }, "amount", 0]]) {
     const w = rig(), ad = await w.ads.create(order(1)); w.prove(ad); await w.ads.checkout(ad.id, ad.token); w.pay("cs_test_1", pay); await w.ads.claim("cs_test_1");
     ok((await w.get(ad.id)).reason === reason && w.refunds.length === 1 && w.refunds[0].amount === (pay.cents || PRICE) && ask(w) === null && w.events.length === events, `${label}: no ad, refunded in full`);
   }

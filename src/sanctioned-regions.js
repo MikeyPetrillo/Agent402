@@ -1,8 +1,8 @@
 // Requests from comprehensively sanctioned jurisdictions are answered 451
 // before any payment work: no payment header is verified, nothing settles and
 // no handler runs. A legal block, not a buyer limit: it touches only the
-// regions US sanctions programs close (Cuba, Iran, North Korea, Syria, and
-// the occupied Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine).
+// regions US sanctions programs close (Cuba, Iran, North Korea, and the
+// occupied Crimea, Sevastopol, Donetsk and Luhansk regions of Ukraine).
 //
 // WHERE THE LOCATION COMES FROM. Only Cloudflare's own headers, and only on a
 // request the CDN resolver proved came through Cloudflare (req.viaCdn: a CDN
@@ -24,7 +24,11 @@
 //     neither is a sanctions event. Copies of one value read as that value.
 //
 // SWITCH. SANCTIONS_GEO_BLOCK (default on; "off" turns it off) and
-// SANCTIONS_GEO_COUNTRIES (a comma list replacing the default country set).
+// SANCTIONS_GEO_COUNTRIES (a comma list of ISO 3166-1 alpha-2 codes that
+// REPLACES the default country set: an operator who wants one more country
+// refused names the defaults too, "CU,IR,KP,XX"). A country on that list
+// that is not in PROGRAM_COUNTRIES is the operator's own choice: refused the
+// same way, counted, never recorded as a report, and named apart on /terms.
 // The exempt paths (/health and the legal pages) answer from anywhere.
 //
 // RECORDS. Every refusal is counted in memory (operator view, by country).
@@ -43,9 +47,9 @@
 // per client (an IPv6 address by its /64, an IPv4-mapped address as IPv4) a
 // day and GEO_EVENTS_PER_HOUR in all; past either it is counted in the hour's
 // geo-payment aggregate row for its country or region (a report, no address).
-// The same transfer re-sent adds an attempt to its row. Nothing is dropped. A refusal whose only reason is a country our own choice blocks
-// rather than a sanctions program (NON_PROGRAM_COUNTRIES: Syria, whose
-// program was revoked) is counted only, never recorded as a report. An event
+// The same transfer re-sent adds an attempt to its row. Nothing is dropped. A refusal whose only reason is a country the operator's own choice blocks
+// rather than a sanctions program (blockedByChoice: a whole country outside
+// PROGRAM_COUNTRIES) is counted only, never recorded as a report. An event
 // keeps the country or region code that is the refusal's reason (a report
 // must state why), and nothing more of the location: this layer keeps no
 // location for a request that is served (a paid sale's country and region
@@ -58,10 +62,16 @@ import { NOT_CHARGED } from "./not-charged.js";
 import { limiterKey } from "./rate-limit.js";
 import { cdnProxyEnabled, cdnOriginSecret } from "./cdn-client-ip.js";
 
-export const DEFAULT_SANCTIONED_COUNTRIES = Object.freeze(["CU", "IR", "KP", "SY"]);
-// Countries in the block list by our own choice, not under a sanctions
-// program today: a refusal from one is counted, never recorded as a report.
-export const NON_PROGRAM_COUNTRIES = Object.freeze(new Set(["SY"]));
+export const DEFAULT_SANCTIONED_COUNTRIES = Object.freeze(["CU", "IR", "KP"]);
+// The countries this code names a US sanctions program for (each one's
+// regulation is cited where its treatment is decided, src/credits.js). The
+// default set is exactly these.
+export const PROGRAM_COUNTRIES = Object.freeze(new Set(DEFAULT_SANCTIONED_COUNTRIES));
+/** Is a refusal's only reason a whole country the operator added by choice
+ *  (SANCTIONS_GEO_COUNTRIES), under no program named here? Such a refusal is
+ *  counted, never recorded as a report. A refusal that names a region (the
+ *  occupied regions of Ukraine) is a program refusal whatever its country. */
+export const blockedByChoice = (country, region = null) => !region && typeof country === "string" && country !== "" && !PROGRAM_COUNTRIES.has(country.toUpperCase());
 export const GEO_EVENTS_PER_CLIENT_DAY = 5;
 /** New proven geo-payment rows in all per hour; past it, the hour's aggregate. */
 export const GEO_EVENTS_PER_HOUR = 100;
@@ -265,7 +275,7 @@ export function createGeoPaymentGate({ verify, perClientDay = GEO_EVENTS_PER_CLI
   const trim = (m) => { while (m.size > maxKeys) m.delete(m.keys().next().value); };
   const aggregate = (kind, reason, country, region) => ({ aggregate: true, kind, reason, country, region });
   return async function gate({ req, country, region }) {
-    if (country && NON_PROGRAM_COUNTRIES.has(country)) { counts.nonProgram++; return null; }
+    if (blockedByChoice(country, region)) { counts.nonProgram++; return null; }
     let proof = null;
     try { proof = typeof verify === "function" ? await verify(req) : null; } catch { proof = null; }
     if (!proof || typeof proof.payer !== "string" || !proof.payer) { counts.paymentUnverified++; return aggregate("unproven-refusal", "before-verify", country, region); }
@@ -430,7 +440,7 @@ export function sanctionedRegionsMiddleware({ env = process.env, trustedOf = (re
             .then((held) => {
               if (held !== true) return (pushHash ? pushPasses : passes)({ req, country: hit.country, region: hit.region });
               // A country blocked by choice is counted only, as everywhere.
-              if (hit.country && NON_PROGRAM_COUNTRIES.has(hit.country)) { counts.nonProgram++; return null; }
+              if (blockedByChoice(hit.country, hit.region)) { counts.nonProgram++; return null; }
               return { aggregate: true, kind: "geo-payment", reason: "held-invoice", country: hit.country, region: hit.region };
             })
             .then((ev) => (ev ? record({ req, ...ev, ...(pushHash ? { pushHash } : {}), ...(lnProof ? { lightning: true } : {}) }) : null))

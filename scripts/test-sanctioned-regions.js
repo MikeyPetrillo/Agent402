@@ -41,7 +41,22 @@ const ok = (c, m) => { if (c) { pass++; console.log(`ok - ${m}`); } else fail(m)
 // ---- unit: the verdict
 const req = (h, path = "/api/x") => ({ headers: h, path, method: "GET", header: (n) => h[n.toLowerCase()] });
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: true })?.country === "IR", "Iran is blocked when the header is trusted");
-for (const c of ["CU", "KP", "SY"]) ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true })?.country === c, `${c} is blocked`);
+for (const c of ["CU", "KP"]) ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true })?.country === c, `${c} is blocked`);
+// The default set is the three countries the code names a program for, and
+// nothing else: Syria is served like any other country.
+ok(geo.DEFAULT_SANCTIONED_COUNTRIES.join() === "CU,IR,KP" && [...geo.sanctionedCountries({})].join() === "CU,IR,KP" && [...geo.PROGRAM_COUNTRIES].join() === "CU,IR,KP", "the default refused countries are Cuba, Iran and North Korea, each under a named program");
+ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY" }), { trusted: true }) === null && geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY", "cf-region-code": "DI", "cf-region": "Damascus" }), { trusted: true }) === null, "Syria is served by default, whatever its region headers say");
+// An operator re-adds a country by naming the whole list (it replaces the default).
+{
+  const readded = geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" });
+  ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "SY" }), { trusted: true, countries: readded })?.country === "SY" && ["CU", "IR", "KP"].every((c) => geo.sanctionedLocationOf(req({ "cf-ipcountry": c }), { trusted: true, countries: readded })?.country === c), "SANCTIONS_GEO_COUNTRIES=CU,IR,KP,SY refuses Syria again beside the defaults");
+  ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: true, countries: geo.sanctionedCountries({ SANCTIONS_GEO_COUNTRIES: "SY" }) }) === null, "the list replaces the default: a list of one country refuses that country only");
+}
+// Which refusals are the operator's own choice: a whole country outside the
+// named programs. A program country, and any refusal that names a region, never is.
+ok(geo.blockedByChoice("SY") && geo.blockedByChoice("sy") && geo.blockedByChoice("RU", null), "a whole country outside the named programs is blocked by choice");
+ok(!geo.blockedByChoice("CU") && !geo.blockedByChoice("IR") && !geo.blockedByChoice("KP") && !geo.blockedByChoice("ir"), "a program country is never blocked by choice");
+ok(!geo.blockedByChoice("UA", "UA-43") && !geo.blockedByChoice("RU", "UA-43") && !geo.blockedByChoice(null, "UA-14") && !geo.blockedByChoice(null) && !geo.blockedByChoice("") && !geo.blockedByChoice(undefined, null), "a refusal that names an occupied region, or no country, is never blocked by choice");
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "IR" }), { trusted: false }) === null, "an untrusted CF-IPCountry is never read");
 // A header far longer than any location value is unreadable without being split.
 ok(geo.sanctionedLocationOf(req({ "cf-ipcountry": "US" + " ".repeat(100) }), { trusted: true })?.unreadable === true, "an over-long CF-IPCountry is unreadable");
@@ -187,9 +202,28 @@ const run = (mw, r) => new Promise((resolve) => {
     ok(ctl.status === 451 && ctl.body.charged === false && recorded.length === n0 + 3, "control: `Paymentx <credential>` is not a payment: refused as unpaid, nothing recorded");
     recorded.length = n0;
   }
-  const sy = await run(mw, { ...req({ "cf-ipcountry": "SY", authorization: push(`0x${"ef".repeat(32)}`) }), viaCdn: true });
+  // By default Syria is served: the request goes on to the payment gates.
+  const H3 = `0x${"ef".repeat(32)}`;
+  senders[H3] = "0x3333333333333333333333333333333333333333";
+  const syDefault = await run(mw, { ...req({ "cf-ipcountry": "SY", authorization: push(H3) }), viaCdn: true });
   await new Promise((r) => setTimeout(r, 20));
-  ok(sy.status === 451 && sy.body.transferClaimed === false && recorded.length === 3, "a push transfer from a country blocked by choice (SY) is refused the same way and never recorded as a report");
+  ok(syDefault.status === "next" && recorded.length === 3, "a push payment from Syria is served by default and nothing is recorded");
+  // A country an operator added by choice: refused the same way, counted, never a report,
+  // even when the chain shows the sender. A program country beside it is recorded as before.
+  {
+    const choice = [];
+    const choiceMw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, record: (e) => choice.push(e), pushSender: async (r) => senders[geo.pushCredentialHashOf(r)] ?? null, log: () => {} });
+    const countedBefore = geo.sanctionedRegionsView({}).countedOnly.nonProgram;
+    const sy = await run(choiceMw, { ...req({ "cf-ipcountry": "SY", authorization: push(H3) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(sy.status === 451 && sy.body.transferClaimed === false && sy.body.reason === "unavailable_in_region" && choice.length === 0 && geo.sanctionedRegionsView({}).countedOnly.nonProgram === countedBefore + 1, "a push transfer from a country blocked by choice (SY re-added) is refused the same way, counted, and never recorded as a report");
+    const ir = await run(choiceMw, { ...req({ "cf-ipcountry": "IR", authorization: push(H3) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(ir.status === 451 && choice.length === 1 && choice[0].payer === senders[H3] && choice[0].country === "IR", "control: the same transfer from a program country is still recorded with its sender");
+    const ua = await run(choiceMw, { ...req({ "cf-ipcountry": "UA", "cf-region-code": "43", authorization: push(`0x${"12".repeat(32)}`) }), viaCdn: true });
+    await new Promise((r) => setTimeout(r, 20));
+    ok(ua.status === 451 && choice.length === 2 && choice[1].aggregate === true && choice[1].kind === "unproven-refusal" && choice[1].region === "UA-43" && geo.sanctionedRegionsView({}).countedOnly.nonProgram === countedBefore + 1, "control: a paid refusal from an occupied region of Ukraine is still passed on to the record, never counted as a choice");
+  }
   // The x402 payment's 451 is unchanged.
   const x = await run(mw, { ...req({ "cf-ipcountry": "IR", "payment-signature": "e30=" }), viaCdn: true });
   ok(x.body.charged === false && x.body.error.includes(NOT_CHARGED), "an x402 payment's 451 still says nothing was charged");
@@ -372,11 +406,16 @@ const run = (mw, r) => new Promise((resolve) => {
   for (let i = 0; i < 5; i++) outs.push(await hourGate({ req: { ip: `192.0.2.${i}` }, country: "CU", region: null }));
   ok(outs.slice(0, 3).every((o) => o.payer && !o.aggregate) && outs.slice(3).every((o) => o.aggregate && o.kind === "geo-payment" && o.reason === "hour-bound" && !o.payer), "past the hourly bound, a proven payment is an aggregate count (no address), never dropped");
   rows = await own();
-  // Syria: in the block list by choice, not a program: refused, counted, never reported.
+  // Syria is served by default: nothing refused, counted or recorded.
   const before = rows.length;
-  const sy = await run(mw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
+  const syServed = await run(mw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
   await new Promise((r) => setTimeout(r, 50));
-  ok(sy.status === 451 && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 1, "a verified payment from SY is refused and counted, never recorded as a report");
+  ok(syServed.status === "next" && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 0 && !("SY" in geo.sanctionedRegionsView({}).byCountry), "a verified payment from SY is served by default: no refusal, count or record");
+  // A country the operator re-added by choice, not a program: refused, counted, never reported.
+  const choiceMw = geo.sanctionedRegionsMiddleware({ env: { SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }, log: () => {}, verify: async (r) => proven.get(r.headers?.["payment-signature"]) ?? null, record: recordGeo });
+  const sy = await run(choiceMw, { ...req({ "cf-ipcountry": "SY", "payment-signature": await signed(privateKeyToAccount(generatePrivateKey())) }), ip: "203.0.113.12", viaCdn: true });
+  await new Promise((r) => setTimeout(r, 50));
+  ok(sy.status === 451 && (await own()).length === before && geo.sanctionedRegionsView({}).countedOnly.nonProgram === 1 && geo.sanctionedRegionsView({ SANCTIONS_GEO_COUNTRIES: "CU,IR,KP,SY" }).countries.join() === "CU,IR,KP,SY", "with SY re-added, a verified payment from SY is refused and counted, never recorded as a report");
   // File mode appends one line per event (never rewrites the file for a new one).
   const { readFileSync: rf } = await import("node:fs");
   const fileLines = rf(process.env.SANCTIONS_EVENTS_FILE, "utf8").trim().split("\n").map((l) => JSON.parse(l));

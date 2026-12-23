@@ -75,7 +75,7 @@ import { screenAddresses } from "./sanctions-screen.js";
 import { sanctionsAddressListed } from "./tools/sanctions-kit.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { recordSanctionsEvent, sanctionsEventPaymentRefs } from "./sanctions-events.js";
-import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
+import { blockedByChoice } from "./sanctioned-regions.js";
 
 // A credits checkout billed in or started from a country under comprehensive
 // US sanctions gets the treatment that country's program requires:
@@ -88,13 +88,14 @@ import { NON_PROGRAM_COUNTRIES } from "./sanctioned-regions.js";
 //     the transaction is prohibited, not blocked: refused, the payment
 //     returned, and a "region-checkout" event for the rejected-transaction
 //     report (31 CFR 501.604);
-//   - a listed country under no program today (NON_PROGRAM_COUNTRIES,
-//     src/sanctioned-regions.js): refused and returned, no report.
+//   - a country an operator added to the refused set by choice
+//     (SANCTIONS_GEO_COUNTRIES; blockedByChoice, src/sanctioned-regions.js),
+//     under no program named here: refused and returned, no report.
 export const BLOCKING_PROGRAM_COUNTRIES = Object.freeze(new Set(["CU", "KP"]));
 /** "blocked", "rejected" or "refused": the treatment for a sanctioned country's checkout. */
 export const sanctionedRegionTreatment = (country) => {
   const c = String(country || "").toUpperCase();
-  return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : NON_PROGRAM_COUNTRIES.has(c) ? "refused" : "rejected";
+  return BLOCKING_PROGRAM_COUNTRIES.has(c) ? "blocked" : blockedByChoice(c) ? "refused" : "rejected";
 };
 import { paymentProcessing } from "./checkout-processing.js";
 import { STARTER_NO_CASH_SENTENCE, starterOutText } from "./credits-starter.js";
