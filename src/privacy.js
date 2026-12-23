@@ -22,7 +22,7 @@ import { auditRetentionDays, AUDIT_SWEEP_MS } from "./memory-retention.js";
 import { RECEIPT_STORE_DAYS, RECEIPT_FETCH_DAYS } from "./receipt-store.js";
 import { SUBSCRIPTION_RECEIPTS_KEPT } from "./receipt-signing.js";
 import { ADDRESS_MAX_AGE_MS, MAX_SEND_FAILURES, RECORD_KEEP_MS } from "./followups.js";
-import { creditsPersonalUsOn, creditsPersonalAllOn, creditsSalesEnabled, creditsHoldersServed, withCreditsSalesDate, mcpOAuthSwitch, creditsConnectorOn, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
+import { creditsPersonalUsOn, creditsPersonalAllOn, refusedSetIsProgramOnly, creditsSalesEnabled, creditsHoldersServed, withCreditsSalesDate, mcpOAuthSwitch, creditsConnectorOn, CONNECTED_APP_KEEP_DAYS } from "./credits-sales.js";
 import { starterPrivacyText } from "./credits-starter.js";
 import { signInLifeWords, sessionIdleWords, sessionMaxWords, lowBalanceWords, revealKeepWords, revealCookieWords } from "./credits-figures.js";
 import { IDEM_TTL_MS } from "./idempotency-store.js";
@@ -49,7 +49,7 @@ import { solanaActivityStoreEnabled, solanaActivityMaxWallets, SOLANA_ACTIVITY_K
 import { evmActivityStoreEnabled, evmActivityMaxWallets, EVM_ACTIVITY_KEEP_DAYS } from "./evm-activity-store.js";
 import { oneHopPublicBounds } from "./sanctions-screen.js";
 import { companiesHouseEnabled } from "./companies-house-switch.js";
-import { sanctionsGeoBlockEnabled } from "./sanctioned-regions.js";
+import { sanctionsGeoBlockEnabled, recordedAddedCountries } from "./sanctioned-regions.js";
 import { providerRegionsEnabled } from "./provider-regions.js";
 import { lightningAnyEnabled } from "./lightning-config.js";
 import { endedRecordRetentionPublic, offerRetentionPublic } from "./mpp-subscription-retention.js";
@@ -78,13 +78,26 @@ const COVER_IDLE_MINUTES = Math.round(GOOD_READ_MAX_MS / 60_000);
 const COVER_RESERVATION_MAX_MINUTES = Math.round((2 * sharedWindowMs()) / 60_000);
 const COVER_SETTLED_MARK_MINUTES = Math.round(SETTLED_MARK_MS / 60_000);
 const DAYS = (ms) => Math.round(ms / 86_400_000);
+// The region block's country set (src/sanctioned-regions.js). By default every
+// refused country is under a comprehensive US sanctions program, and the
+// sentences here say so. With a country outside those programs on the
+// operator's list (SANCTIONS_GEO_COUNTRIES) the personal-use sentences say
+// "we do not serve", as /terms does, and a country whose paid refusals are
+// recorded as a program country's are (recordedAddedCountries) is named
+// beside the sanctions record: no sentence calls an added country sanctioned.
+const refusedRegionsWords = () => (refusedSetIsProgramOnly() ? "under U.S. sanctions" : "we do not serve");
+const recordedAddedNames = () => {
+  const name = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch { return c; } };
+  const a = recordedAddedCountries().map(name).sort();
+  return a.length <= 1 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`;
+};
 // Where personal-use credits read the visitor's country (src/credits-sales.js):
 // only while they are sold, and as each switch sells them.
 const personalWhereClause = () => (creditsPersonalAllOn()
-  ? "to offer credits for personal use outside the regions under U.S. sanctions and, kept with the checkout that offers it, as evidence of where a buyer is for tax, "
+  ? `to offer credits for personal use outside the regions ${refusedRegionsWords()} and, kept with the checkout that offers it, as evidence of where a buyer is for tax, `
   : creditsPersonalUsOn() ? "to offer credits for personal use only in the US (kept with the checkout that offers it), " : "");
 const personalDecideSentence = () => (creditsPersonalAllOn()
-  ? " The country you connect from and the billing country are kept as the evidence of where you are for tax, and decide only that personal-use credits are not sold in a region under U.S. sanctions."
+  ? ` The country you connect from and the billing country are kept as the evidence of where you are for tax, and decide only that personal-use credits are not sold in a region ${refusedRegionsWords()}.`
   : creditsPersonalUsOn() ? " The country you connect from, the billing country and, when a card pays, the country that issued it decide whether you can buy for personal use." : "");
 
 // The page-speed beacon's sentence (src/cdn-rum.js), printed only while
@@ -123,6 +136,9 @@ export function privacyPage(baseUrl) {
   // The region block (src/sanctioned-regions.js): the location sentences
   // follow the same switch /terms reads.
   const geoBlockOn = sanctionsGeoBlockEnabled();
+  // Countries the operator added whose paid refusals are recorded (none by
+  // default): named in the two sentences that say what a refusal keeps.
+  const addedRecorded = geoBlockOn ? recordedAddedNames() : "";
   // The places OpenAI or Anthropic does not serve (src/provider-regions.js).
   const modelRegions = providerRegionsEnabled();
   // Job and task results, and the funding screen's bounds, as the server runs
@@ -434,7 +450,7 @@ ${onrampConfig() !== null ? `<li id="onramp-session">a request for a one-time li
   sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log any of them, with one exception: a request refused from a region
   under U.S. sanctions that carried a payment keeps the country or region code as the reason it was refused, in an
   hourly count, or, when it named a transfer already sent whose sender the chain shows, with that sender (see
-  Retention).` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.`}
+  Retention).${addedRecorded ? ` We keep the same for a request refused from ${addedRecorded} that carried a payment.` : ""}` : modelRegions ? `the country and the region, to leave out an AI model its provider does not offer there or refuse a call that needs it (counted by country, in memory only), ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.` : `the country and the region, ${personalWhereClause()}for the tax record each sale keeps (see On-chain payments) and, for the analytics choice above, the country. Apart from that tax record${lightningAnyEnabled() ? " and the record of a bitcoin payment over Lightning" : ""} we do not store or log them.`}
   The tollbooth waitlist form is closed, and every record it collected has been deleted from our
   database; those records were never part of our offsite backups.</li>
   <li><b>AI gateway inputs.</b> Prompts and inputs sent to the <code>/v1</code> endpoints (chat in the
@@ -725,7 +741,7 @@ five years after that report. A record of a payment refused or held under sancti
 screening${geoBlockOn ? ", or refused because it came from a region under U.S. sanctions" : ""} (the address, rail, network, amount, route, time, the IP
 address the request came from, the list entry, the number of attempts within a day${geoBlockOn ? ", and for a refusal by location the sanctioned country or region code" : ""}), and an
 hourly count of refusals made before a payment was verified, or that name an address other than the verified payer${geoBlockOn ? ", and of refusals by location past the per-caller and hourly bounds" : ""} (no address is kept with it${geoBlockOn ? "; a count of refusals by location keeps the country or region code" : ""}), are
-kept privately for ten years, as US sanctions rules require. A record of each payment we refuse on a paid
+kept privately for ten years, as US sanctions rules require.${addedRecorded ? ` A payment refused because it came from ${addedRecorded}, which we also do not serve, is recorded with the same fields and kept as long.` : ""} A record of each payment we refuse on a paid
 route (the day, the first and last time, the tool, the payment rail and network, the refusal's reason code,
 the HTTP status, the price quoted, how many times it repeated that day, for a payment header we could not read
 a one-word description of its format and a band for its length, and for one we could not read, or refused for its version or its transaction's encoding, the names of the fields it was built of, its x402 version, scheme and network (never the header itself, a signature, an amount or any other value in it), and the
