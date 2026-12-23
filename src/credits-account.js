@@ -817,6 +817,7 @@ export function mountCreditsAccount(app, { express, account, credits, baseUrl, s
     if (limited(req, res)) return;
     const id = keyIdOf(req.body?.key);
     const r = id ? await credits.revokeFor(id, email) : { status: "unknown" };
+    if (r.status === "in_flight") return res.status(409).set("Retry-After", "60").json({ error: "A top-up of this key is being confirmed. Nothing changed; revoke it again in a minute.", reason: "in_flight" });
     if (r.status !== "revoked") return res.status(404).json({ error: "No balance with that id is on this account." });
     res.json({ ...r, message: "The key is revoked and no longer works. The unspent balance stays refundable to the payment method that paid, from this page." });
   });

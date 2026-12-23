@@ -778,7 +778,7 @@ const SENDERS = { evm: true, stellar: true, algorand: true, solana: false };
   const crawl = (over) => mk({ slug: "site-crawl-large", note: unreadNote("https://site.example", 1, 500), ...over });
   const heldBy = (p, row) => Object.entries(p.held).find(([, rs]) => rs.some((x) => x.id === row.id))?.[0] || null;
   const sent = (p, row) => p.send.some((x) => x.id === row.id); // the planner plans copies of the rows
-  ok(CLASS_CAPS.length === 1 && CLASS_CAPS[0].name === LARGE_CRAWL_UNREAD && CRAWL_LARGE_MAX_QUOTE_USD === Math.round(MAX_PAGES * PER_PAGE_USD * 1e6) / 1e6 && CLASS_CAPS[0].maxEachUsd === CRAWL_LARGE_MAX_QUOTE_USD, `one named class, capped at the crawl's largest quote ($${CRAWL_LARGE_MAX_QUOTE_USD})`);
+  ok(CLASS_CAPS.length === 2 && CLASS_CAPS[1].name === "credits-wallet-top-up" && CLASS_CAPS[1].maxEachUsd === 100 && CLASS_CAPS[1].onePerPayerPerRun === true && CLASS_CAPS[0].name === LARGE_CRAWL_UNREAD && CRAWL_LARGE_MAX_QUOTE_USD === Math.round(MAX_PAGES * PER_PAGE_USD * 1e6) / 1e6 && CLASS_CAPS[0].maxEachUsd === CRAWL_LARGE_MAX_QUOTE_USD, `two named classes: the crawl's, capped at its largest quote ($${CRAWL_LARGE_MAX_QUOTE_USD}), and the wallet top-up's, capped at the largest pack`);
   {
     const a = crawl({ id: 1, priceUsd: 0.998, payer: "0xC1" });
     const p = planRefunds([a], { senders: SENDERS });

@@ -1,5 +1,5 @@
 import { creditsGuards, creditsGuardsReady } from "./credits-guards.js";
-import { legalSwitchDate } from "./legal-switch-days.js";
+import { legalSwitchDate, legalSwitchDay } from "./legal-switch-days.js";
 import { formInboxDataServed, FORM_INBOX_TERMS_DATE } from "./form-inbox-switch.js";
 import { COMPANY_MAILBOXES } from "./company-mailboxes.js";
 import { windDownOn } from "./wind-down.js";
@@ -237,7 +237,7 @@ export const creditsTermsVersion = () => legalSwitchDate(legalSwitchDate(legalSw
 export const creditsApiPurchaseSwitch = (env = process.env) => String(env.CREDITS_MPP_PURCHASE || "").trim() === "on";
 /** What the switch still waits for, by name (empty = ready). The Tempo half
  *  is tempoConfigured's own rule (src/mpp-tempo.js), read from the same
- *  variables so this module stays a leaf (scripts/test-credits-purchase-switch.js
+ *  variables so this module stays a leaf (scripts/test-credits-purchase-key.js
  *  holds the two equal). */
 export function creditsApiPurchaseMissing(env = process.env) {
   const missing = [];
@@ -256,7 +256,21 @@ export const CREDITS_PURCHASE_KEY_HEADER = "X-Api-Key";
  *  first terms version that says software presenting a key acts for its
  *  holder and that a top-up paid from a wallet is final. A key takes a wallet
  *  top-up only once its holder accepted this version or a later one. */
-export const CREDITS_PURCHASE_TERMS_DATE = "2026-12-22";
+export const CREDITS_PURCHASE_TERMS_DATE = "2026-12-23";
+/**
+ * The earliest terms version whose acceptance covers a wallet top-up: the
+ * version /terms carried once the route's text was on the page. That is the
+ * day the switch was turned on (src/legal-switch-days.js records it at the
+ * boot that saw it move), never earlier than the day the text was written. A
+ * key whose holder accepted the terms before that day never saw the text,
+ * whatever date its version carries. While the route sells and no day is
+ * recorded yet (the store has not answered), null: no key is taken as covered.
+ */
+export function creditsPurchaseTermsFloor(env = process.env) {
+  const day = legalSwitchDay("CREDITS_MPP_PURCHASE");
+  if (day) return day > CREDITS_PURCHASE_TERMS_DATE ? day : CREDITS_PURCHASE_TERMS_DATE;
+  return creditsApiPurchaseOn(env) ? null : CREDITS_PURCHASE_TERMS_DATE;
+}
 /** How long the record of a top-up paid from a wallet is kept (src/credits-purchase.js). */
 export const CREDITS_PURCHASE_RETENTION_YEARS = 10;
 /** A rendered legal page with its "last updated" date moved for the route's text. */
@@ -289,6 +303,7 @@ export function noAccountsSentence(off) {
 // top-up page; while they are not, that page sells nothing, so the answer
 // says so and names the paths that do take payment.
 export function creditsTopupFields(baseUrl) {
-  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits` };
+  // While a key can be topped up from a wallet, the answer also names where an agent reads how.
+  if (creditsSalesEnabled()) return { topup: `${baseUrl}/credits`, ...(creditsApiPurchaseOn() ? { topupFromWallet: `${baseUrl}${CREDITS_PURCHASE_PATH}/setup` } : {}) };
   return { topup: null, topupNote: "New credits are not on sale; a key already issued keeps working. Pay per call with a wallet over x402 or MPP instead.", pay: `${baseUrl}/api/pricing` };
 }

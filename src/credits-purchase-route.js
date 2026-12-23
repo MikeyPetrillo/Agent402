@@ -11,19 +11,32 @@
 // A key in the URL is refused.
 //
 // THE ORDER OF CHECKS on the POST, all before any challenge and before any
-// money moves: the switch (404), the wind-down (503), the rate limiter (only
-// for a request with no credential this server's own secret verifies), the
-// key (401, through the failed-key bound), the Idempotency-Key and the body
-// (400), a purchase already made under that Idempotency-Key (its state), the
-// key's eligibility (409, 403), the sanctions lists (503), then 402 or the
-// paid path.
+// money moves: the switch (404), the wind-down (503), the body's size (413),
+// the rate limiter, the key (401, through the failed-key bound), the
+// Idempotency-Key and the body (400), a purchase already made under that
+// Idempotency-Key (its state), the key's eligibility (409, 403), the
+// sanctions lists (503), then 402 or the paid path.
+//
+// WHO PASSES THE RATE LIMITER UNCOUNTED. Only the paid retry of a purchase:
+// a request whose credential answers a challenge this server issued FOR A
+// PURCHASE, for the key and the Idempotency-Key the request itself presents,
+// and then at most PAID_RETRY_PASSES times per challenge (a purchase already
+// on record is answered from its row and needs none). A challenge issued for
+// a paid call, or for another key or purchase, is counted like any request.
 import { mppProblem, sendMppProblem } from "./mpp-problem.js";
 import { limitedWithRetryAfter } from "./rate-limit.js";
 import { redactSecrets } from "./tools/redact.js";
 import { CREDITS_PURCHASE_PATH, CREDITS_PURCHASE_KEY_HEADER } from "./credits-sales.js";
 import { isPurchaseId, parsePurchaseBody } from "./credits-purchase.js";
+import { readCredential } from "./mpp-credential.js";
+import { challengeKindOf, challengeMetaOf, CREDITS_PURCHASE_KIND } from "./challenge-kind.js";
 
 export const IDEMPOTENCY_KEY_MAX = 256;
+/** The request body is a pack name and a terms version: nothing larger is read. */
+export const PURCHASE_BODY_MAX_BYTES = 4096;
+/** How many requests one purchase challenge passes the rate limiter uncounted. */
+export const PAID_RETRY_PASSES = 3;
+const PASS_BOOK_MAX = 5000;
 const KEY_SHAPE = /^a402_[A-Za-z0-9_-]{32,64}$/;
 const PAYMENT_RE = /^payment\s+(\S.*)$/i;
 const one = (v) => (Array.isArray(v) ? v[0] : v);
@@ -89,8 +102,32 @@ export function purchaseSetupText({ baseUrl, packs, termsVersion, tokensPhrase }
  * @param {()=>object} deps.packs, {()=>string} deps.termsVersion
  * @param {()=>string|null} deps.screenUnavailable  why the sanctions lists cannot be screened against now, or null
  */
-export function creditsPurchaseHandlers({ engine, credits, selling, served = selling, rateLimited, credentialVerifies, packs, termsVersion, screenUnavailable, baseUrl, countryOf = () => null, isOwnKey = () => false, whoOf = () => null, closedText = "Prepaid credits are no longer sold.", tokensPhrase = () => "stablecoins", warn = console.warn }) {
+export function creditsPurchaseHandlers({ engine, credits, selling, served = selling, rateLimited, credentialVerifies, packs, termsVersion, screenUnavailable, baseUrl, countryOf = () => null, regionOf = () => null, isOwnKey = () => false, whoOf = () => null, closedText = "Prepaid credits are no longer sold.", tokensPhrase = () => "stablecoins", warn = console.warn }) {
   const notFound = (res) => res.status(404).json({ error: "Not found" });
+  // The challenge of a credential that pays a purchase: issued here (the
+  // server's own secret verifies it) and marked as a purchase's. Null for
+  // anything else, a challenge for a paid call included.
+  const purchaseChallengeOf = (text) => {
+    try {
+      if (credentialVerifies(text) !== true) return null;
+      const ch = readCredential(text)?.challenge;
+      return challengeKindOf(ch) === CREDITS_PURCHASE_KIND ? ch : null;
+    } catch { return null; }
+  };
+  // Passes used per challenge id, in this process (a challenge lives minutes).
+  const passes = new Map();
+  const takePass = (challengeId) => {
+    const used = passes.get(challengeId) || 0;
+    if (used >= PAID_RETRY_PASSES) return false;
+    if (!passes.has(challengeId) && passes.size >= PASS_BOOK_MAX) passes.delete(passes.keys().next().value);
+    passes.set(challengeId, used + 1);
+    return true;
+  };
+  const bodyTooLarge = (req) => {
+    const declared = Number(one(req.headers?.["content-length"]));
+    if (Number.isFinite(declared) && declared > PURCHASE_BODY_MAX_BYTES) return true;
+    try { return req.body != null && Buffer.byteLength(JSON.stringify(req.body)) > PURCHASE_BODY_MAX_BYTES; } catch { return true; }
+  };
   const badKey = async (req, res, malformed) => {
     const busy = await credits.badKeyHeld(req.ip); credits.noteBadKey(req.ip);
     if (busy) { res.set("Retry-After", String(credits.badKeyRetryAfter(req.ip))); return res.status(429).json({ error: "Too many requests with a credits key from this client. Try again later.", reason: "rate_limited" }); }
@@ -118,13 +155,16 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
     res.set("Cache-Control", "no-store");
     if (!selling()) return res.status(503).json({ error: closedText, code: "closed" });
     try {
+      if (bodyTooLarge(req)) return res.status(413).json({ error: `The request body is at most ${PURCHASE_BODY_MAX_BYTES} bytes: a pack and a terms version.`, code: "body_too_large", charged: false });
       const where = purchaseKeyOf(req);
       const credential = purchaseCredentialOf(req, where.inAuthorization);
-      // The limiter counts unpaid requests only: a request carrying a
-      // credential this server's own secret verifies never meets it, and a
-      // made-up credential does not get past it.
-      const paidRetry = Boolean(credential) && credentialVerifies(credential) === true;
-      if (!paidRetry && !req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)))) return res.status(429).json({ error: "Too many requests, please slow down." });
+      // The limiter counts every request but the paid retry of a purchase (see
+      // the header). A made-up credential, or one for a paid call, is counted
+      // here; one for a purchase is judged below, once the key is known.
+      const paying = credential ? purchaseChallengeOf(credential) : null;
+      const limited = () => !req.__checkoutRateChecked && limitedWithRetryAfter(res, verdictOf(rateLimited(req)));
+      const slowDown = () => res.status(429).json({ error: "Too many requests, please slow down." });
+      if (!paying && limited()) return slowDown();
       const who = await authed(req, res);
       if (!who) return undefined;
       const idem = one(req.headers["idempotency-key"]);
@@ -136,6 +176,12 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
       const id = engine.idOf(who.keyId, idem.trim());
       const again = engine.replayAnswer(await engine.rowOf(id), { packKey });
       if (again) return send(res, again);
+      // A purchase challenge passes uncounted only for its own key and
+      // purchase, a bounded number of times; otherwise it is counted now.
+      if (paying) {
+        const m = challengeMetaOf(paying) || {};
+        if (!(m.a402_key === who.keyId && m.a402_id === id && takePass(paying.id)) && limited()) return slowDown();
+      }
       const eligible = await credits.walletTopup.eligibility(who.keyId, { cents, id });
       if (!eligible.ok) {
         const { ok: _ok, http, message, ...rest } = eligible;
@@ -147,7 +193,7 @@ export function creditsPurchaseHandlers({ engine, credits, selling, served = sel
         if (!offer) return res.status(503).json({ error: "This route is briefly unavailable. No payment was sent; try again shortly.", code: "method_unavailable", charged: false });
         return res.status(402).set("WWW-Authenticate", offer.header).json(offer.body);
       }
-      const out = await engine.pay({ keyId: who.keyId, id, packKey, cents, credential, country: countryOf(req), who: whoOf(req), own: isOwnKey(who.keyId), keyInAuthorization: who.inAuthorization });
+      const out = await engine.pay({ keyId: who.keyId, id, packKey, cents, credential, country: countryOf(req), region: regionOf(req), who: whoOf(req), own: isOwnKey(who.keyId), keyInAuthorization: who.inAuthorization });
       return send(res, out);
     } catch (e) {
       warn("[credits-purchase] request failed:", redactSecrets(String(e?.message || e)).slice(0, 200));

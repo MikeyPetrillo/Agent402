@@ -590,7 +590,7 @@ import { monitorsPage, monitorThanksPage } from "./monitors-page.js";
 import { createManageLinkHandler, createManageOpenHandler, createFreshLinkHandler, subManageMessage, reportManageMessage, manageExpiryAt } from "./monitor-manage-link.js";
 import { insiderPage, fundPage, dossierPage, hubPage, loadTeaser, normalizeTicker, normalizeManagerSlug, isSeededTicker, seededManager, programmaticThinReady } from "./programmatic-pages.js";
 import { createMonitorScheduler } from "./monitor-scheduler.js";
-import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment } from "./credits.js";
+import { createCredits, sellablePacks, CREDIT_PACKS, sanctionedRegionTreatment, EU_UK as CREDITS_EU_UK } from "./credits.js";
 import { blockedWalletAmong } from "./wallet-blocklist-extra.js";
 import { callsLeft as creditsCallsLeft, offeredPackCoverage, setCoverageReadiness } from "./credits-coverage.js";
 import { openAiRoutes } from "./tools/openai-upstream.js";
@@ -1186,8 +1186,9 @@ import { ledgerIntegrationsPage } from "./ledger-integrations.js";
 import { routerBenchmarks, ROUTER_BENCHMARKS_PATH } from "./router-benchmarks.js";
 import { agentcorePage, AGENTCORE_SLUG } from "./agentcore-page.js";
 import { managedAgentsPage, MANAGED_AGENTS_SLUG, managedAgentsListed } from "./managed-agents-page.js";
-import { createCreditsPurchaseService } from "./credits-purchase-wiring.js";
-import { WALLET_PREPAID_RAIL, WALLET_PREPAID_WIRE } from "./credits-purchase.js";
+import { createCreditsPurchaseService, createWalletCreditWindDown, settleWalletOwedByHand } from "./credits-purchase-wiring.js";
+import { WALLET_PREPAID_RAIL, WALLET_PREPAID_WIRE, createPurchaseStore, prunePurchaseRecords } from "./credits-purchase.js";
+import { createPurchaseScreen } from "./credits-purchase-screen.js";
 import { creditsApiPurchaseOn, creditsApiPurchaseSwitch, creditsApiPurchaseMissing, CREDITS_PURCHASE_PATH, creditsSalesEnabled, creditsHoldersServed, creditsSalesSwitch, mcpOAuthSwitch, creditsTopupFields, creditsBalanceMaxCents, creditsTermsVersion, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, creditsPayPhrase, creditsCryptoOn, keyRefundAnswer, creditsConnectorOn, sanctionedCountry } from "./credits-sales.js";
 
 // The /v1 settle breaker reads whether a wallet has ever paid from the sales
@@ -3641,7 +3642,9 @@ startSanctionsJournalReplay();
 // records only: refusal records are removed at 90 days whatever it says, and
 // so are credits key records and card report records past the periods
 // /privacy states (the stores are read when the pass runs).
-startLedgerRetention({ stores: () => ({ credits: _credits, reports: _humanCheckout }) });
+// The wallet top-up's purchase records are stored only on the state database.
+const creditPurchaseRecords = () => (stateDbEnabled() ? { pruneRetention: (o) => prunePurchaseRecords(_creditsPurchase?.store || createPurchaseStore(), o) } : null);
+startLedgerRetention({ stores: () => ({ credits: _credits, reports: _humanCheckout, creditPurchases: creditPurchaseRecords() }) });
 // A credits key in a URL is refused before anything reads or records the URL
 // (src/credits-key-url.js).
 app.use(refuseCreditsKeyInUrl());
@@ -4537,7 +4540,24 @@ let _credits = null;
 // CREDITS_MPP_PURCHASE is on with everything it needs. Null otherwise, and
 // its routes then answer as any unknown path does.
 let _creditsPurchase = null;
+// Built whether or not that switch is on: credit bought while it was on
+// outlives it, and the wind-down books its unspent share as owed by hand.
+let _walletCreditWindDown = null;
+const walletCreditWindDown = (part) => (_creditsPurchase ? _creditsPurchase.windDownOwed : (_walletCreditWindDown ||= createWalletCreditWindDown({
+  store: createPurchaseStore(), screen: createPurchaseScreen(), recordOwed: recordRefundOwedVerdict,
+  ledgerKnows: async (tx) => Boolean(tx && await refundByEvidenceFresh(tx)), recordSanctions: recordSanctionsEvent,
+})))(part);
 let _creditsAccount = null;
+// The word /api/gateway-status and /status publish for wallet top-ups, shared
+// for a minute (it reads the purchase records' counts).
+let _creditsPurchasesWord = { at: 0, word: "unknown" };
+async function creditsPurchasesWord(now = Date.now()) {
+  if (!_creditsPurchase) return creditsApiPurchaseMissing().length ? "missing" : "unknown";
+  if (now - _creditsPurchasesWord.at < 60_000) return _creditsPurchasesWord.word;
+  const word = await _creditsPurchase.statusWord().catch(() => "unknown");
+  _creditsPurchasesWord = { at: now, word };
+  return word;
+}
 // Seller ads (src/seller-ads.js), off unless SELLER_ADS: an outside seller buys
 // one labeled ad for its own service by card. Made without reading its store.
 let _sellerAdsStripe = null;
@@ -4590,11 +4610,14 @@ try {
     // on its own non-paying rail and wire, under the transfer's hash: a
     // prepayment, counted when spent (rail "credits"), never as a card
     // payment and never as a call paid on Tempo.
-    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, billing, taxStatus, wallet = null }) => { if (wallet) return recordSale({ slug: `credits:${pack}`, priceUsd, rail: WALLET_PREPAID_RAIL, network: "tempo", payer: keyId, tx: wallet.tx, wire: WALLET_PREPAID_WIRE, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
+    onLoad: ({ pack, priceUsd, keyId, paymentIntent, source, wallet = null, billing, taxStatus }) => { if (wallet) return recordSale({ slug: `credits:${pack}`, priceUsd, rail: WALLET_PREPAID_RAIL, network: "tempo", payer: keyId, tx: wallet.tx, wire: WALLET_PREPAID_WIRE, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); try { capturePostHogCardFunnel({ step: "paid", pack, priceUsd }); } catch { /* telemetry never breaks the sale */ } return recordSale({ slug: `credits:${pack}`, priceUsd, rail: "card-prepaid", network: "stripe", payer: keyId, tx: paymentIntent, wire: "stripe-checkout", source, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     onDebit: ({ slug, priceUsd, keyId, via, buyerOrigin = null, billing, taxStatus, runKey = null, calls = null }) => { if (calls === 1 && firstCallOnce(keyId)) { try { capturePostHogCardFunnel({ step: "first_call" }); } catch { /* telemetry never breaks the debit */ } } return recordSale({ slug, priceUsd, runKey, rail: "credits", network: "stripe", payer: keyId, tx: null, wire: "credits", via, buyerOrigin, ...billingLocationOf(billing), taxStatus, creditsKey: keyId }); },
     // A VAT number confirmed after the sale: the key's sales are relabeled
     // reverse-charge; no balance changes.
-    onTaxVerified: ({ paymentIntents }) => relabelCreditsTax(paymentIntents),
+    onTaxVerified: ({ paymentIntents, walletTxs = [] }) => relabelCreditsTax(paymentIntents, undefined, { walletTxs }),
+    // If the service stops: the unspent share a wallet paid for is booked as
+    // owed to that wallet, for the hand-run refund (src/credits-purchase-wiring.js).
+    walletRefundOwed: (part) => walletCreditWindDown(part),
     // Our own emails (src/credits-account.js), sent only while credits are on sale.
     onLowBalance: (n) => { void _creditsAccount?.sendLowBalance(n); },
     onReceipt: (r) => { void _creditsAccount?.sendReceipt(r); },
@@ -6052,6 +6075,13 @@ app.get("/api/gateway-status", async (req, res) => {
     // The word is shared for 30 seconds (refundsOwedWord), since both reads
     // walk every key record and this surface is public.
     creditsRefunds: _credits ? await _credits.refundsOwedWord().then((status) => ({ status })).catch(() => ({ status: "unknown" })) : { status: "ok" },
+    // Top-ups of a credits key paid from a wallet (CREDITS_MPP_PURCHASE,
+    // src/credits-purchase.js), present only while that switch is on:
+    // ok / attention (a purchase settled and not credited, an owed row not
+    // booked, one past its window, or the sanctions lists unread) / missing
+    // (switched on, not set up) / off (credits are not on sale) / unknown. A
+    // word only; the counts are on /__operator/credits-purchases.json.
+    ...(creditsApiPurchaseSwitch() ? { creditsPurchases: { status: await creditsPurchasesWord() } } : {}),
     // CDN-range peers that reached the origin without the shared origin
     // secret (src/cdn-client-ip.js): with the resolver on, each such request
     // is keyed on the edge address instead of its client, so a missing or
@@ -6820,7 +6850,12 @@ if (_credits) {
     { const rl = creditsRevokeLimiter.check(clientIp(req)); if (rl.limited) { res.set("Retry-After", String(Math.max(1, Math.ceil(Number(rl.retryAfterSeconds) || 60)))); return res.status(429).json({ status: "rate_limited", error: "Too many requests, please slow down." }); } }
     const auth = String(req.headers.authorization || "");
     const key = /^Bearer a402_/.test(auth) ? auth.slice(7).trim() : creditsKeyFromText(req.body?.key);
-    try { res.json(await _credits.revokeByKey(key)); }
+    try {
+      const out = await _credits.revokeByKey(key);
+      // A top-up paid from a wallet is being confirmed on the key: nothing changed, send it again.
+      if (out?.status === "in_flight") return res.status(409).set("Retry-After", "60").json(out);
+      res.json(out);
+    }
     catch (e) { console.warn("[credits] revoke failed:", redactSecrets(String(e?.message || e)).slice(0, 200)); res.status(503).json({ status: "error", error: "Could not take the request right now. Retry shortly." }); }
   });
   // The claim: the API route, and the thanks page's own read under /credits,
@@ -6898,6 +6933,13 @@ registerOperatorCredits(app, { _credits, operatorAuthed, operatorNotFound, opera
 // (dry run first). The plan is counts and totals; the needs-other-method
 // list (ids and amounts) is the operator's only.
 startWindDownRefresh();
+// While the wind-down is on: a wallet-paid share booked as owed closes on its
+// key once the refund ledger shows it paid (src/credits-purchase-wiring.js).
+// Runs whether or not wallet top-ups are switched on; reads nothing otherwise.
+if (_credits) {
+  const walletOwedPass = leased("credits-wallet-owed", { ttlMs: 5 * 60_000 }, () => settleWalletOwedByHand({ credits: _credits, ledgerRowOf: (evidence) => refundByEvidenceFresh(evidence) }));
+  setInterval(contained("credits-wallet-owed", () => { if (windDownOn()) void Promise.resolve().then(walletOwedPass).catch(() => {}); }), 10 * 60_000).unref?.();
+}
 let _windDownRun = null;
 const windDownRun = () => (_windDownRun ||= createWindDownRun({
   credits: _credits, subs: _subs, mppSubs: _mppSubs,
@@ -6905,6 +6947,20 @@ const windDownRun = () => (_windDownRun ||= createWindDownRun({
   recordOwed: recordRefundOwedVerdict,
   book: windDownBook(createCreditsAccountStore({ name: "wind-down-book", file: windDownBookFile(), log: () => {} })),
 }));
+// Top-ups of a credits key paid from a wallet (src/credits-purchase.js):
+// the records by state, what is open, the 12-month totals by billing place,
+// the unspent credit by token (the cover view) and the alarms. With the
+// switch off it answers the stored records' counts, so rows left open when
+// the switch was turned off stay visible.
+app.get("/__operator/credits-purchases.json", async (req, res) => {
+  if (!operatorAuthed(req)) return operatorNotFound(req, res);
+  res.set("Cache-Control", "no-store");
+  try {
+    if (_creditsPurchase) return res.json(await _creditsPurchase.operatorView());
+    const counts = stateDbEnabled() ? await createPurchaseStore().countByState() : {};
+    res.json({ switch: creditsApiPurchaseSwitch(), selling: false, missing: creditsApiPurchaseSwitch() ? creditsApiPurchaseMissing() : [], counts });
+  } catch (e) { res.status(503).json({ error: redactSecrets(String(e?.message || e)).slice(0, 200) }); }
+});
 app.get("/__operator/wind-down.json", async (req, res) => {
   if (!operatorAuthed(req)) return operatorNotFound(req, res);
   res.set("Cache-Control", "no-store");
@@ -11248,7 +11304,9 @@ app.get("/api/pricing", (_req, res) => {
         balance: `${BASE_URL}/api/credits/balance`,
         // The terms the purchase carries (src/terms.js), as fields.
         balanceMaxUsd: creditsBalanceMaxCents() / 100, expires: false, inactiveBalance: CREDITS_INACTIVE_SENTENCE, feesUsd: 0,
-        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE } }
+        refund: { method: "POST", url: `${BASE_URL}/api/credits/refund`, auth: "Authorization: Bearer a402_<key>", returns: "the unspent balance, rounded up to the cent, to the payment method that bought the key; the key is disabled", promotionCode: PROMO_REFUND_SENTENCE },
+        // A key topped up from a wallet (src/credits-purchase.js), only while that route sells.
+        ...(creditsApiPurchaseOn() ? { purchase: { method: "POST", url: `${BASE_URL}${CREDITS_PURCHASE_PATH}`, setup: `${BASE_URL}${CREDITS_PURCHASE_PATH}/setup`, packs: Object.keys(sellablePacks()), methods: ["tempo"], feesUsd: 0, keyHeader: "X-Api-Key", idempotencyKey: "required, new for each purchase", termsVersion: creditsTermsVersion(), for: "a key bought by card for business use", final: true, note: "adds one pack to a key you already hold, paid in stablecoins on Tempo over MPP; a top-up paid from a wallet is final and is not refunded on request" } } : {}) }
         : { onSale: false, how: `new credits are not on sale; a key already issued keeps working: Authorization: Bearer a402_<key> on any paid route except the wallet-identity-bound ones and the routes that buy from an outside seller; the list price is held before the call and debited only on ${SUCCESS_ANSWER}`, balance: `${BASE_URL}/api/credits/balance`, revoke: { method: "POST", url: `${BASE_URL}/api/credits/revoke`, auth: "Authorization: Bearer a402_<key>" } },
       humanProducts: {
         reports: Object.entries(HUMAN_PRODUCTS).map(([k, p]) => ({ product: k, label: p.label, priceUsd: p.price / 100, slug: p.slug, buy: `${BASE_URL}/reports` })),
@@ -12279,20 +12337,32 @@ if (!FREE_MODE) {
     else {
       try {
         _creditsPurchase = createCreditsPurchaseService({
-          credits: _credits, replayGuard: tempoReplayGuard, verifyOriginalKey: verifyTempoOriginalKey, confirmSettlement: confirmTempoSettlement,
+          credits: _credits, replayGuard: tempoReplayGuard, verifyOriginalKey: verifyTempoOriginalKey,
           secretKey: process.env.MPP_SECRET_KEY, realm: new URL(BASE_URL).host, baseUrl: BASE_URL, packs: () => sellablePacks(),
           recordOwed: recordRefundOwedVerdict,
           ledgerHolds: async (tx) => { const row = tx ? await refundByEvidenceFresh(tx) : null; return Boolean(row && row.status !== "void"); },
+          ledgerKnows: async (tx) => Boolean(tx && await refundByEvidenceFresh(tx)),
+          ledgerRowOf: (evidence) => refundByEvidenceFresh(evidence),
+          saleOf: async (tx) => Boolean(tx && await (await import("./sales-ledger.js")).saleByTxFresh(tx)),
           recordSanctions: recordSanctionsEvent, isOwnKey: isOwnCreditsKey,
           rateLimited: (req) => checkoutLimiter.check(clientIp(req)),
           countryOf: (req) => saleLocationOf(req).buyerCountry,
+          regionOf: (req) => saleLocationOf(req).buyerRegion,
+          isEuUk: (country) => CREDITS_EU_UK.has(country),
         });
         const purchaseSweep = leased("credits-purchase-sweep", { ttlMs: 2 * 60_000 }, () => _creditsPurchase.sweep());
         const purchaseRescreen = leased("credits-purchase-rescreen", { ttlMs: 10 * 60_000 }, () => _creditsPurchase.rescreen());
+        // When either sanctions list is refreshed, the re-screen runs within
+        // five minutes (a comparison of two dates when nothing moved).
+        const purchaseRescreenOnRefresh = leased("credits-purchase-rescreen", { ttlMs: 10 * 60_000 }, () => _creditsPurchase.rescreenIfListsMoved());
+        // Reservations nothing stands behind.
+        const purchaseTidy = leased("credits-purchase-tidy", { ttlMs: 5 * 60_000 }, () => _creditsPurchase.releaseOrphans());
         const purchaseEvery = (ms, name, fn) => { const t = setInterval(contained(name, () => { void Promise.resolve().then(fn).catch(() => {}); }), ms); t.unref?.(); };
         setTimeout(contained("credits-purchase-sweep-first", () => { void Promise.resolve().then(purchaseSweep).catch(() => {}); }), 20_000).unref?.();
         purchaseEvery(60_000, "credits-purchase-sweep", purchaseSweep);
         purchaseEvery(60 * 60_000, "credits-purchase-rescreen", purchaseRescreen);
+        purchaseEvery(5 * 60_000, "credits-purchase-rescreen-on-refresh", purchaseRescreenOnRefresh);
+        purchaseEvery(10 * 60_000, "credits-purchase-tidy", purchaseTidy);
         console.log(`[credits-purchase] wallet top-ups of existing keys: ${creditsApiPurchaseOn() ? "on" : "built, not selling (credits sales are off)"}`);
       } catch (e) { _creditsPurchase = null; console.warn("[credits-purchase] not built:", String(e?.message || e).slice(0, 200)); }
     }

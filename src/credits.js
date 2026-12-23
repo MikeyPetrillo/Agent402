@@ -51,7 +51,7 @@ import { join, basename } from "node:path";
 import { createHash, createHmac, randomBytes, createCipheriv, createDecipheriv } from "node:crypto";
 import { secretEqual } from "./secret-equal.js";
 import { sendEmail } from "./email.js";
-import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
+import { creditsTopupFields, creditsDailyMaxCents, creditsBalanceMaxCents, creditsTermsVersion, creditsSalesEnabled, creditsConnectorOn, purchaseChecks, PURCHASE_REFUSED, CREDITS_PURCHASE_TERMS_DATE, creditsPurchaseTermsFloor, CREDITS_INACTIVE_SENTENCE, PROMO_REFUND_SENTENCE, personalUseOffered, creditsPersonalUsOn, creditsUsePhrase, personalUseNote, PERSONAL_US_ONLY, PERSONAL_REGION_REFUSED, creditsPersonalAllOn, sanctionedCountry, creditsPromoCodesOn, creditsCheckoutMethodFields, CREDITS_HELP_EMAIL, creditsFeedbackSubject, creditsFeedbackHref } from "./credits-sales.js";
 import { REPORT_TAX_CODE } from "./checkout-tax.js";
 import { shared } from "./shared-limits.js";
 import { creditsGuards } from "./credits-guards.js";
@@ -100,7 +100,7 @@ import { paymentProcessing } from "./checkout-processing.js";
 import { STARTER_NO_CASH_SENTENCE, starterOutText } from "./credits-starter.js";
 /** A starter balance (src/credits-starter.js issueStarter): promotional credit, never paid for. */
 export const isStarterRec = (rec) => Boolean(rec && rec.starter && typeof rec.starter === "object");
-import { billingStateOf } from "./us-zip-state.js";
+import { billingStateOf, stateOfUsZip } from "./us-zip-state.js";
 
 // A hold whose buyer left before the first byte is decided when the response
 // ends; one that nothing ends within this long is released (call-time read,
@@ -244,7 +244,7 @@ const refusalRefunded = (v) => { const o = refusalOutcome(v); return o === "refu
 // whatever it gives at checkout: with no VAT number, as a consumer (VAT
 // inside the price); with one, as a consumer until the number is verified,
 // then reverse charged (taxIdVerification, taxIdUpdated).
-const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"]);
+export const EU_UK = new Set(["AT", "BE", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IE", "IT", "LV", "LT", "LU", "MT", "NL", "PL", "PT", "RO", "SK", "SI", "ES", "SE", "GB"]);
 /** A billing location ({ country, state, postal }) from a Stripe address, or null. Only these three are kept. */
 function billingOfAddress(addr) {
   const country = addr?.country ? String(addr.country).toUpperCase() : null;
@@ -577,7 +577,7 @@ function servedWithoutRun(req, res) {
     || streamCapCutTakesNothing(req);
 }
 
-export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
+export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLowBalance = null, onReceipt = null, onNewKey = null, onRevoked = null, onSpendLimit = null, onTaxVerified = null, startLinks = () => [], tagSecret = null, recordSanctions = recordSanctionsEvent, walletRefundOwed = null, purchaseTermsFloor = creditsPurchaseTermsFloor, heldRefusalRefs = () => sanctionsEventPaymentRefs({ kind: "blocked-payment", via: HELD_REFUSAL_VIA }), now = () => Date.now(), log = console.log }) {
   const dir = storeDir || DEFAULT_DIR();
   try { ensurePrivateDir(dir); } catch { /* writes fail loudly below */ }
   const SESSIONS = join(dir, "_sessions.json"); // sessionId -> key hash (claim-once)
@@ -1050,7 +1050,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         || (buyer.customer && rec.customer === buyer.customer);
       if (!same) continue;
       if (Array.isArray(rec.payments) && rec.payments.length) {
-        for (const p of rec.payments) if (Number(p.at) > at - windowMs && !(sessionId && p.session === sessionId)) n++;
+        // A top-up paid from a wallet is not counted: these windows bound card
+        // purchases, and the wallet door never changes what the card door answers.
+        for (const p of rec.payments) if (!isWalletPay(p) && Number(p.at) > at - windowMs && !(sessionId && p.session === sessionId)) n++;
         continue;
       }
       if (!(Date.parse(rec.createdAt) > at - windowMs)) continue;
@@ -1345,7 +1347,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const st = await taxIdVerification({ customer_details: { tax_ids: rec.taxIds || [] } }, customer);
       if (st !== "verified") continue;
       const out = await Promise.resolve().then(() => mutate(hash, (r) => (r && r.taxIdStatus === "unverified" ? { rec: Object.assign(r, { taxIdStatus: "verified" }), result: true } : { result: false }))).catch(() => false);
-      if (out) { n++; try { await onTaxVerified?.({ keyId: rec.keyId, paymentIntents: [...(rec.paymentIntents || [])] }); } catch { /* accounting never breaks the webhook */ } }
+      if (out) { n++; try { await onTaxVerified?.({ keyId: rec.keyId, paymentIntents: [...(rec.paymentIntents || [])], walletTxs: (Array.isArray(rec.payments) ? rec.payments : []).filter((p) => p?.rail === WALLET_PAY_RAIL && typeof p.tx === "string").map((p) => p.tx) }); } catch { /* accounting never breaks the webhook */ } }
     }
     return n;
   }
@@ -2578,6 +2580,20 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // sanctions list (freezeForListedWallet). It ranks with an operator's own
   // disable, so no other cause replaces it, and nothing here lifts it.
   const CAUSE_RANK = { operator: 3, "wallet-listed": 3, "fraud-warning": 2, revoked: 2, refunded: 2, "refund-requested": 2, "refunded-winddown": 2, disputed: 1 };
+  // Of a charge's refunded total moving from `before` to `after` cents: the
+  // cents a refund request on the key already took off the balance for that
+  // payment. A request handed back to the balance took nothing.
+  function requestedOutCents(rec, paymentIntent, before, after) {
+    const rr = rec?.refundRequest;
+    if (!rr || rr.state === "returned" || !(after > before)) return 0;
+    let out = 0;
+    for (const p of partsOf(rec)) {
+      if (p.pi !== paymentIntent || p.state === "returned") continue;
+      const hi = Number(p.targetCents) || 0, lo = hi - (Number(p.cents) || 0);
+      out += Math.max(0, Math.min(after, hi) - Math.max(before, lo));
+    }
+    return Math.min(out, after - before);
+  }
   function disableByPaymentIntent(paymentIntent, reason = "refunded", { amountRefundedCents = null, fullyRefunded = null, disputeId = null } = {}) {
     if (!paymentIntent) return answer(null);
     const cents = amountRefundedCents == null ? null : Number(amountRefundedCents);
@@ -2606,7 +2622,15 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         if (delta > 0) {
           // The credits the refunded money stood for (more than the money on a
           // payment bought at a discount) leave the balance.
-          const creditDelta = pay ? creditMicroForMoney(pay, Math.round(cents) - before) : delta;
+          // The share of this refund a refund request already took off the
+          // balance when it was made (its part on this payment covers the
+          // charge's total from targetCents - cents up to targetCents) is not
+          // taken a second time: on a key that also holds wallet-bought
+          // credit the balance left after the request is that credit, which
+          // is final and no card refund reduces.
+          const outCents = requestedOutCents(r, paymentIntent, before, Math.round(cents));
+          const moneyCents = Math.max(0, Math.round(cents) - before - outCents);
+          const creditDelta = pay ? creditMicroForMoney(pay, moneyCents) : moneyCents * 10_000;
           const off = Math.min(Math.max(0, r.balanceMicro), creditDelta);
           r.balanceMicro = Math.max(0, r.balanceMicro - creditDelta);
           r.refundedMicro = (r.refundedMicro || 0) + delta;
@@ -2879,7 +2903,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   };
   // The whole unspent balance, rounded up to the cent, split over the payments
   // that loaded the key, newest first, never more than a payment has left.
-  function refundPlan(rec) {
+  function refundPlan(rec, { windDown = false } = {}) {
     // A starter balance has no cash value: nothing of it is ever refunded.
     if (isStarterRec(rec)) return { cents: 0, parts: [] };
     const balanceCents = Math.ceil(rec.balanceMicro / 10_000);
@@ -2899,7 +2923,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const had = Number(p.refundedCents) || 0;
       // A share a lost dispute returned to the card is never refunded again.
       const moneyLeft = Math.max(0, (Number(p.cents) || 0) - had - (Number(p.lostCents) || 0));
-      if (isWalletPay(p)) { const stay = Math.min(left, moneyLeft); stayCents += stay; left -= stay; continue; }
+      if (isWalletPay(p)) {
+        const share = Math.min(left, moneyLeft);
+        // IF THE SERVICE STOPS, the unspent share a wallet paid for is repaid
+        // too (/terms): never by this server, which sends no stablecoin. It
+        // is planned as a part of its own, booked as owed in the refund
+        // ledger to the wallet that paid and repaid by the hand-run refund.
+        if (windDown && share > 0 && p.tx && p.session) parts.push({ pi: `wallet:${p.session}`, wallet: true, tx: p.tx, session: p.session, token: p.token || null, cents: share, targetCents: had + share, state: "by-hand" });
+        else stayCents += share;
+        left -= share; continue;
+      }
       if (p.creditCents == null) {
         const take = Math.min(left, moneyLeft);
         if (take > 0) { parts.push({ pi: p.pi || null, cents: take, targetCents: had + take, state: "pending" }); left -= take; }
@@ -2917,6 +2950,8 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     }
     return { cents: parts.reduce((a, p) => a + p.cents, 0), parts, stayCents };
   }
+  /** A request's parts a wallet payment stands behind: owed by hand, never sent from here. */
+  const byHandOpen = (parts) => parts.filter((p) => p.wallet === true && p.state === "by-hand");
   // An unfinished request's parts, each clamped to what its payment has left
   // now: a share a lost dispute returned to the card (lostCents) since the
   // request was made is never refunded again. A part already at Stripe
@@ -3022,7 +3057,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (windDown && (rec.fraudReview?.state === "owed" || rec.fraudReview?.state === "disputed")) return { result: { status: "skipped", keyId: rec.keyId, reason: "fraud-review" } };
       // The amount, and the charge total each part brings its charge to, are
       // fixed here, under the lock, so every send of this request is the same one.
-      const plan = refundPlan(rec);
+      const plan = refundPlan(rec, { windDown });
       // WALLET-BOUGHT CREDIT IS FINAL (/terms): the share of the balance
       // counted against a payment a wallet made is refunded to nobody. It
       // stays on the key and the key keeps working; only the rest goes back
@@ -3069,6 +3104,29 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const part = rr.parts[i];
       if (part.state === "done") continue;
       const pi = part.pi;
+      // A wallet payment's share (the wind-down only): booked as owed to the
+      // wallet that paid, once; nothing is sent from here, and the part stays
+      // open until the refund ledger shows it paid (walletOwedParts,
+      // closeWalletOwed). A wallet found listed is held, with nothing owed.
+      if (part.wallet === true) {
+        if (part.state !== "by-hand" || part.booked === true) continue;
+        let v = "failed";
+        try { v = typeof walletRefundOwed === "function" ? await walletRefundOwed({ keyId, purchase: part.session, tx: part.tx, cents: part.cents, token: part.token || null }) : "failed"; } catch { v = "failed"; }
+        await step((rec) => {
+          const parts = partsOf(rec);
+          const mine = parts.find((x) => x.pi === pi);
+          if (!mine || mine.state !== "by-hand" || mine.booked === true) return null;
+          const at = new Date(now()).toISOString();
+          if (v === "minted" || v === "exists") Object.assign(mine, { booked: true, bookedAt: at });
+          else if (v === "blocked") Object.assign(mine, { state: "done", blockedProperty: true, doneAt: at });
+          else if (v === "no_record") Object.assign(mine, { state: "failed", why: "no_payment_record" });
+          else return null; // not written, or the lists could not be read: the next pass books it
+          rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+          return true;
+        });
+        if (v !== "minted" && v !== "exists" && v !== "blocked") log(`[credits] key ${keyId}: the unspent share a wallet paid for was not booked as owed (${v}); the next wind-down pass tries again`);
+        continue;
+      }
       if (!pi) { await failPart(pi, "no_payment"); log(`[credits] key ${keyId}: refund requested but the key names no payment - refund it by hand (creditsRefunds on /api/gateway-status)`); continue; }
       // A refund we sent and Stripe holds as pending: read where it stands now.
       if (part.state === "pending" && part.refundId) {
@@ -3168,12 +3226,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       if (!open && parts.some((p) => p.lostToDispute)) return { cls: "skipped", cents: 0 };
       const failed = parts.filter((p) => p.state === "failed");
       if (rr.cause === "winddown" && failed.length) return { cls: "needs-other-method", cents: failed.reduce((a, p) => a + (Number(p.cents) || 0), 0), why: failed[0].why || "refund_failed" };
-      return { cls: "pending", cents: parts.filter((p) => p.state !== "done").reduce((a, p) => a + (Number(p.cents) || 0), 0) };
+      // Nothing left but shares booked as owed to the wallets that paid: the
+      // hand-run refund repays them; the pass has no more to do on this key.
+      const openParts = parts.filter((p) => p.state !== "done");
+      if (openParts.length && openParts.every((p) => p.wallet === true && p.state === "by-hand" && p.booked === true)) return { cls: "owed-by-hand", cents: openParts.reduce((a, p) => a + (Number(p.cents) || 0), 0) };
+      return { cls: "pending", cents: openParts.reduce((a, p) => a + (Number(p.cents) || 0), 0) };
     }
     if (!(Number(rec?.balanceMicro) > 0)) return { cls: "none", cents: 0 };
     if ((rec.disabled && WINDDOWN_SKIPPED_CAUSES.has(rec.disabledReason)) || disputeHolds(rec) || rec.fraudReview?.state === "owed" || rec.fraudReview?.state === "disputed") return { cls: "skipped", cents: Math.ceil(rec.balanceMicro / 10_000) };
     if ((Number(rec.heldMicro) || 0) > 0) return { cls: "held", cents: Math.ceil(rec.balanceMicro / 10_000) };
-    return { cls: "refund", cents: refundPlan(rec).cents };
+    return { cls: "refund", cents: refundPlan(rec, { windDown: true }).cents };
   }
   /** Every key's wind-down class: [{ keyId, cls, cents, why? }]. */
   async function windDownPlan() {
@@ -3234,7 +3296,9 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       const rr = rec?.refundRequest;
       if (!rr || rr.state === "done" || rr.state === "returned") return false;
       if (rr.state === "failed") return true;
-      return partsOf(rec).some((p) => p.state === "failed" || (p.state !== "done" && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
+      // A share owed by hand to a wallet is on the refund ledger, which has
+      // its own alarms: it is not a card refund this list waits on.
+      return partsOf(rec).some((p) => p.state === "failed" || (p.state !== "done" && !(p.wallet === true && p.booked === true) && (p.refundId ? t - Number(p.sentAt || rr.at) > SENT_STUCK_MS : t - Number(rr.at) > STUCK_MS)));
     }).map(({ rec }) => rec.keyId);
   }
 
@@ -3892,6 +3956,14 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   /** Disable a key presented in full, without spending it. The same answer for
    *  any key, live or not: nothing says whether the key existed. */
   const REVOKED = { status: "received", message: "If this is a live credits key, it is now disabled and cannot be spent. Its unspent balance stays refundable to the payment method that bought it, from the balance page." };
+  // A top-up paid from a wallet is being confirmed on the key: revoking now
+  // would turn a payment already on its way into one repaid by hand, so the
+  // request waits (in_flight) and is sent again. Only a reservation younger
+  // than REVOKE_WAIT_MS holds it: a holder is never kept from revoking a key
+  // by a purchase that stopped moving.
+  const REVOKE_WAIT_MS = 10 * 60_000;
+  const topupSettling = (rec) => Object.values(pendingLoadsOf(rec)).some((r) => now() - (Number(r?.at) || 0) < REVOKE_WAIT_MS);
+  const REVOKE_WAITS = { status: "in_flight", message: "A top-up of this key is being confirmed. Nothing changed; send the request again in a minute." };
   // A revoked key ends what was made from it (the connector's grants, through
   // onRevoked), on every revocation of it, so a hook that failed once is run
   // again by the next. A hook's failure never changes the answer.
@@ -3901,10 +3973,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   };
   async function revokeByKey(keyString) {
     if (typeof keyString === "string" && KEY_RE.test(keyString)) {
-      let revokedId = null;
+      let revokedId = null, waiting = false;
       await mutate(hashKey(keyString), (r) => {
         revokedId = r && r.keyId ? r.keyId : null;
         if (!r) return { result: null };
+        if (topupSettling(r)) { waiting = true; revokedId = null; return { result: null }; }
         // Revocation is its own mark: a freeze with another cause (a refund,
         // a fraud warning) may name the key's state, never undo this.
         const first = !r.revokedAt;
@@ -3915,6 +3988,7 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
         log(`[credits] key ${r.keyId} revoked by key`);
         return { rec: r, result: true };
       });
+      if (waiting) return { ...REVOKE_WAITS };
       await afterRevoke(revokedId);
     }
     return { ...REVOKED };
@@ -3923,14 +3997,17 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   async function revokeFor(keyId, email) {
     const hit = await ownedRec(keyId, email);
     if (!hit) return { status: "unknown" };
+    let waiting = false;
     await mutate(hit.hash, (r) => {
       if (!r || !recHasEmail(r, emailKeyOf(email))) return { result: null };
+      if (topupSettling(r)) { waiting = true; return { result: null }; }
       const first = !r.revokedAt;
       if (first) r.revokedAt = isoNow();
       if (r.disabled && CAUSE_RANK[r.disabledReason] >= CAUSE_RANK.revoked) return first ? { rec: r, result: true } : { result: null };
       disableFor(r, "revoked"); note(r, { k: "revoked" });
       return { rec: r, result: true };
     });
+    if (waiting) return { status: "in_flight", keyId };
     await afterRevoke(keyId);
     return { status: "revoked", keyId };
   }
@@ -4186,6 +4263,16 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
   // reserved on the key first (pendingLoads), so two purchases cannot both
   // fit one room, and are added only by loadPaid, once.
   const purchaseRefusal = (http, code, message, extra = {}) => ({ ok: false, http, code, message, ...extra });
+  // Billed in New York, by any of the ways a billing record can say so: the
+  // state as a code or spelled out (a checkout stores what the buyer's
+  // payment method gave), or a ZIP code the state's ranges hold. Either one
+  // saying New York is enough: where they disagree the key is not served here.
+  const NY_NAMES = new Set(["NY", "NYS", "NEWYORK", "NEWYORKSTATE", "STATEOFNEWYORK"]);
+  const billedInNewYork = (billing) => {
+    if (NY_NAMES.has(String(billing?.state || "").toUpperCase().replace(/[^A-Z]/g, ""))) return true;
+    const zip = String(billing?.postal ?? "").trim();
+    return stateOfUsZip(zip) === "NY" || /^06390(?:-?\d{4})?$/.test(zip);
+  };
   /** Why this record cannot take a wallet top-up of `cents`, or null. Pure. */
   function purchaseTargetRefusal(rec, cents, { ownId = null } = {}) {
     const cardTopup = `${baseUrl}/credits/account`;
@@ -4203,8 +4290,12 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     // whose place cannot be read is not served here (the card top-up is).
     const state = country === "US" ? String(billingStateOf(billing) || "").toUpperCase() : "";
     if (!country || (country === "US" && !state)) return purchaseRefusal(403, "billing_location_unknown", "This balance has no billing location on record, so it cannot be topped up from a wallet. Top it up by card from its balance page.", { cardTopup });
-    if (country === "US" && state === "NY") return purchaseRefusal(403, "wallet_topup_not_offered", "A top-up paid from a wallet is not offered for a balance billed in New York. Top it up by card from its balance page.", { cardTopup });
-    if (!(typeof rec.consent?.terms === "string" && rec.consent.terms >= CREDITS_PURCHASE_TERMS_DATE)) return purchaseRefusal(403, "terms_not_accepted", `The holder of this balance has not yet accepted the terms version that covers a top-up by the software holding its key (${CREDITS_PURCHASE_TERMS_DATE} or later). Accept the current terms with a card top-up from the balance page first.`, { cardTopup, termsUrl: `${baseUrl}/terms` });
+    if (country === "US" && billedInNewYork(billing)) return purchaseRefusal(403, "wallet_topup_not_offered", "A top-up paid from a wallet is not offered for a balance billed in New York. Top it up by card from its balance page.", { cardTopup });
+    // The version must be one the holder accepted once the route's text was
+    // on /terms (creditsPurchaseTermsFloor): the day the route was turned on,
+    // never only the day the text was written.
+    const floor = purchaseTermsFloor();
+    if (!floor || !(typeof rec.consent?.terms === "string" && rec.consent.terms >= floor)) return purchaseRefusal(403, "terms_not_accepted", `The holder of this balance has not yet accepted the terms version that covers a top-up by the software holding its key (${floor || CREDITS_PURCHASE_TERMS_DATE} or later). Accept the current terms with a card top-up from the balance page first.`, { cardTopup, termsUrl: `${baseUrl}/terms` });
     const others = Object.entries(pendingLoadsOf(rec)).reduce((a, [id, r]) => a + (id === ownId ? 0 : Number(r?.micro) || 0), 0);
     const capCents = creditsBalanceMaxCents();
     const usedMicro = (Number(rec.balanceMicro) || 0) + (Number(rec.heldMicro) || 0) + others;
@@ -4228,8 +4319,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     if (!c) return true;
     const e = emailKeyOf(email);
     if (await held(tagOf("acct", e))) return true;
-    const buyer = { email: e, cardDigest: null, cardFingerprint: null, customer: null };
-    return (await purchasesIn(buyer, now(), HOUR_MS, sessionId)) >= c.buyerPerHour || (await purchasesIn(buyer, now(), DAY_MS, sessionId)) >= c.buyerPerDay;
+    // The hourly and daily purchase counts bound card purchases (a card can
+    // be tested with small charges; a wallet payment is final and proven on
+    // chain before any credit). They are not applied to this door, whose
+    // bounds are the balance cap and the daily dollar limit.
+    return false;
   }
   /**
    * Whether the key (by id) can take a wallet top-up of `cents` now: every
@@ -4343,7 +4437,11 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     try { onLoad?.({ sessionId: id, pack, priceUsd: cents / 100, keyId, paymentIntent: null, billing: out.billing, taxStatus: out.taxStatus, wallet: { tx, token: token || null } }); } catch { /* accounting never breaks a top-up */ }
     receipt({ kind: "topup", email: out.email, keyId, cents, balanceMicro: out.balanceMicro, paymentIntent: null, sessionId: id });
     log(`[credits] topped up key ${keyId} ($${(cents / 100).toFixed(2)}) from a wallet, purchase ${id}`);
-    return { ok: true, balanceMicro: out.balanceMicro };
+    // Where the key is billed rides back for the purchase record's own tally
+    // (country, and a US state by its ZIP code where one is on record).
+    const country = out.billing?.country ? String(out.billing.country).toUpperCase() : null;
+    const state = country === "US" ? (stateOfUsZip(String(out.billing?.postal ?? "").trim()) || billingStateOf(out.billing) || null) : null;
+    return { ok: true, balanceMicro: out.balanceMicro, billing: { country, state } };
   }
   /** Unspent wallet-bought credit, per key: what the cover view and the
    *  re-screen read. [{ keyId, payerDigests, unspentCents, tokens }] for keys
@@ -4353,16 +4451,49 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
     for (const { rec } of await allKeys()) {
       if (!rec || !Array.isArray(rec.payments) || !rec.payments.some(isWalletPay)) continue;
       let left = Math.ceil((Number(rec.balanceMicro) || 0) / 10_000), unspentCents = 0;
-      const byToken = {};
+      const byToken = {}, bySession = {};
       for (const p of [...rec.payments].reverse()) {
         if (left <= 0) break;
         const take = Math.min(left, Math.max(0, (Number(p.cents) || 0) - (Number(p.refundedCents) || 0) - (Number(p.lostCents) || 0)));
         left -= take;
-        if (isWalletPay(p) && take > 0) { unspentCents += take; const t = String(p.token || "unknown"); byToken[t] = (byToken[t] || 0) + take; }
+        if (isWalletPay(p) && take > 0) { unspentCents += take; const t = String(p.token || "unknown"); byToken[t] = (byToken[t] || 0) + take; if (p.session) bySession[p.session] = (bySession[p.session] || 0) + take; }
       }
-      out.push({ keyId: rec.keyId, sessions: rec.payments.filter(isWalletPay).map((p) => p.session), unspentCents, byToken, frozen: Boolean(rec.disabled) });
+      // `listed`: frozen because a paying wallet was found on the sanctions list (held, never part of the cover figure).
+      out.push({ keyId: rec.keyId, sessions: rec.payments.filter(isWalletPay).map((p) => p.session), unspentCents, byToken, bySession, frozen: Boolean(rec.disabled), listed: rec.disabled === true && rec.disabledReason === "wallet-listed" });
     }
     return out;
+  }
+  /** Every reservation held for a purchase still settling: [{ keyId, id, at, micro }]. */
+  async function purchaseReservations() {
+    const out = [];
+    for (const { rec } of await allKeysLite()) for (const [id, r] of Object.entries(pendingLoadsOf(rec))) out.push({ keyId: rec.keyId, id, at: Number(r?.at) || 0, micro: Number(r?.micro) || 0 });
+    return out;
+  }
+  /** The wind-down's shares owed by hand to a wallet, still open: [{ keyId, purchase, tx, cents, booked }]. */
+  async function walletOwedParts() {
+    const out = [];
+    for (const { rec } of await allKeysLite()) {
+      if (!rec?.refundRequest || rec.refundRequest.state === "done" || rec.refundRequest.state === "returned") continue;
+      for (const p of byHandOpen(partsOf(rec))) out.push({ keyId: rec.keyId, purchase: p.session, tx: p.tx, cents: Number(p.cents) || 0, booked: p.booked === true });
+    }
+    return out;
+  }
+  /** Close a share owed by hand once the refund ledger shows it paid (a
+   *  person sent it): the part is done, the payment shows what went back. */
+  async function closeWalletOwed(keyId, purchase, { paidTx = null } = {}) {
+    const hash = await keyHashById(String(keyId || ""));
+    if (!hash) return false;
+    return Boolean(await mutate(hash, (rec) => {
+      if (!rec?.refundRequest || rec.keyId !== keyId) return { result: false };
+      const parts = partsOf(rec);
+      const part = parts.find((p) => p.wallet === true && p.session === purchase);
+      if (!part || part.state !== "by-hand") return { result: false };
+      Object.assign(part, { state: "done", paidByHand: true, doneAt: new Date(now()).toISOString(), ...(typeof paidTx === "string" && paidTx ? { paidTx: paidTx.slice(0, 100) } : {}) });
+      if (Array.isArray(rec.payments)) rec.payments = rec.payments.map((p) => (isWalletPay(p) && p.session === purchase ? { ...p, refundedCents: Math.max(Number(p.refundedCents) || 0, Number(part.targetCents) || 0) } : p));
+      if (Array.isArray(rec.payments)) rec.refundedMicro = rec.payments.reduce((a, p) => a + (Number(p.refundedCents) || 0) * 10_000, 0);
+      rec.refundRequest = withPartsState(rec.refundRequest, parts, now);
+      return { rec, result: true };
+    }));
   }
   /** Freeze a key whose paying wallet was found on the sanctions list (the
    *  re-screen): disabled under its own cause, its balance left as it is. */
@@ -4377,5 +4508,5 @@ export function createCredits({ stripe, baseUrl, storeDir, onDebit, onLoad, onLo
       return { rec, result: true };
     }));
   }
-  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf }), _internals: { boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
+  return { pruneRetention, migrateBuyerDigests: () => (usePg ? readyP().then(migrateBuyerDigestsPg) : migrateBuyerDigestsFile()), endRun, authorizeGrant, grantSpentToday, grantAccount, sessionOwner, emailOfKey, emailOfKeyId, accountEmailOfKeyId, refundsOwedWord, createCheckout, createTopupCheckout, claim, authorize, settle, release, charge, balance, balanceRecords, balanceRecordsShared, remitDormant, repayDebt, fundCampaign, returnCampaignFunds, campaignDisputeShare, windDownPlan, windDownRefund, windDownSettle, status, setDisabled, disableByPaymentIntent, enableByPaymentIntent, gate, keyIdOf, balanceById, keyHasSpent, keyDisabledById, billingByKeyId, chargesBetween, refusalsToRefund, markRefusalRefunded, taxIdUpdated, requestRefund, refundRequestsOwed, settleRefund, noteBadKey, balancesForEmail, inboxHoldsKey, historyFor, spendView, requestRefundFor, issueNewKey, issueStarter, setLowNotice, fraudWarning, approveFraudRefund, fraudReviews, disputeClosed, disputeFundsWithdrawn, disputeLostByPaymentIntent, disputesToReview, resolveDispute, revokeByKey, revokeFor, setLimits, notePaymentFailed, sourceTag, badKeyHeld, badKeyRetryAfter, failedLookup, walletTopup: Object.freeze({ keyOf: purchaseKey, eligibility: purchaseEligibility, reserve: reserveLoad, release: releaseLoad, paid: loadPaid, fundedKeys: walletFundedKeys, freezeListed: freezeForListedWallet, digestOf: walletDigestOf, reservations: purchaseReservations, owedParts: walletOwedParts, closeOwed: closeWalletOwed }), _internals: { boughtInDayCents, refundPlan, refuseAndRefund, refuseSession, purchasesIn, failNextRefusalWrites: (n) => { refusalWriteFailures = Math.max(0, Number(n) || 0); }, heldLocally: (id) => heldRefusals.has(String(id)) }, badKeyStats: () => ({ ...badKeyStats, clientsTracked: badKeys.size }), _dir: dir, ready: () => readyP(), sweepAbandonedHolds, sweepReveals, backend: usePg ? "pg" : "file" };
 }

@@ -1182,24 +1182,26 @@ export async function saleByTxFresh(tx, { force = false } = {}) {
  *  decided by `UPDATE ... WHERE attest_uid IS NULL RETURNING` in Postgres. */
 /**
  * A credits key's VAT number was confirmed: the credits it was loaded with
- * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents)
+ * (the pack and top-up sales, rail card-prepaid, by their PaymentIntents, and
+ * the packs a wallet paid for, rail wallet-prepaid, by their transfers)
  * recorded as consumer-unverified are relabeled reverse-charge. A debit
  * carries the key's status when it is booked (the ledger keeps no key id on
  * it). Amounts never change. Answers the rows changed (database mode: a
  * Promise of it).
  */
-export function relabelCreditsTax(paymentIntents, status = "reverse-charge") {
-  const pis = (Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x));
+export function relabelCreditsTax(paymentIntents, status = "reverse-charge", { walletTxs = [] } = {}) {
+  // A pack a wallet paid for (rail wallet-prepaid) is keyed by its transfer's hash.
+  const pis = [...(Array.isArray(paymentIntents) ? paymentIntents : []).filter((x) => typeof x === "string" && /^pi_[A-Za-z0-9_]{1,200}$/.test(x)), ...(Array.isArray(walletTxs) ? walletTxs : []).filter((x) => typeof x === "string" && /^0x[0-9a-f]{64}$/.test(x))];
   const st = cleanTaxStatus(status);
   if (!pis.length || !st) return USE_PG ? Promise.resolve(0) : 0;
   if (USE_PG) {
     return pgWrite("relabel-credits-tax", async () => {
-      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
+      const r = await stateQuery(`UPDATE ${T("sales")} SET tax_status = $1, updated_at = ${PG_NOW_MS} WHERE tx = ANY($2::text[]) AND rail IN ('card-prepaid', 'wallet-prepaid') AND tax_status = 'consumer-unverified' RETURNING *`, [st, pis]);
       for (const row of r.rows) { applySale(row); writeThrough(fileSale, saleRowOf(row)); }
       return r.rows.length;
     }, 0);
   }
-  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail = 'card-prepaid' AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
+  try { return db.prepare(`UPDATE sales SET tax_status = ? WHERE tx IN (${pis.map(() => "?").join(",")}) AND rail IN ('card-prepaid', 'wallet-prepaid') AND tax_status = 'consumer-unverified'`).run(st, ...pis).changes; }
   catch { return 0; }
 }
 
@@ -1843,16 +1845,18 @@ export function externalSalesForSlugs(slugs, sinceMs, untilMs) {
 /**
  * Prepaid credits by US state and calendar year (UTC), from the key's billing
  * address: packs sold (dollars and count) and the calls paid from them, the two
- * figures a state's sales tax threshold counts. Private, like the reader below.
+ * figures a state's sales tax threshold counts. A pack is counted however it
+ * was paid: by card (card-prepaid) or from a wallet (wallet-prepaid). Private,
+ * like the reader below.
  */
 export function creditsSalesByState() {
   try {
     return db.prepare(
       `SELECT strftime('%Y', ts / 1000, 'unixepoch') AS year, substr(buyer_region, 4) AS state,
-              SUM(rail = 'card-prepaid') AS packs, ROUND(SUM(CASE WHEN rail = 'card-prepaid' THEN price_usd ELSE 0 END), 2) AS packsUsd,
+              SUM(rail IN ('card-prepaid', '${WALLET_PACK_RAIL}')) AS packs, ROUND(SUM(CASE WHEN rail IN ('card-prepaid', '${WALLET_PACK_RAIL}') THEN price_usd ELSE 0 END), 2) AS packsUsd,
               SUM(rail = 'credits') AS calls, ROUND(SUM(CASE WHEN rail = 'credits' THEN price_usd ELSE 0 END), 4) AS callsUsd
          FROM sales
-        WHERE internal = 0 AND rail IN ('card-prepaid', 'credits') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
+        WHERE internal = 0 AND rail IN ('card-prepaid', '${WALLET_PACK_RAIL}', 'credits') AND ${ONCE_SQL} AND buyer_region LIKE 'US-%'
         GROUP BY year, state ORDER BY year DESC, state`
     ).all();
   } catch { return []; }
@@ -2261,13 +2265,14 @@ export function mppTxHashes() {
 }
 
 // Every MPP-wire row in a time window, for the daily reconciliation job
-// (src/mpp-reconcile.js). Includes the Tempo subscription charges, which pay
-// the same recipient. The payer rides along ONLY because the EVM leg's
+// (src/mpp-reconcile.js). Includes the Tempo subscription charges and the
+// credits packs a wallet paid for (wire mpp-tempo-credits), which pay the
+// same recipient. The payer rides along ONLY because the EVM leg's
 // on-chain check needs it (from == payer); the reconciler never copies it
 // into its summary. Bounded by `limit`.
 const qMppWindow = db.prepare(`
   SELECT id, ts, slug, price_usd, quote_usd, rail, network, payer, tx, internal, wire
-  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session') AND ts >= ? AND ts < ?
+  FROM sales WHERE wire IN ('mpp', 'mpp-tempo', 'mpp-stripe', 'mpp-lightning', 'mpp-tempo-subscription', 'mpp-session', 'mpp-tempo-credits') AND ts >= ? AND ts < ?
   ORDER BY id ASC LIMIT ?`);
 // Database mode: reads the in-memory mirror; exact for this process's landed writes, at most REFRESH_MS (15 s) behind another container's.
 export function mppLedgerRows(sinceMs, untilMs = Date.now(), { limit = 50_000 } = {}) {

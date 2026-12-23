@@ -62,10 +62,12 @@ function harness(o = {}) {
     screen: (addresses) => (h.screenVerdict === "unavailable" ? { verdict: "unavailable" } : (addresses.includes(LISTED) || h.screenVerdict === "listed") && addresses.length ? { verdict: "listed", address: addresses.includes(LISTED) ? LISTED : addresses[0], publishDate: "2026-12-20" } : { verdict: "clear", publishDate: "2026-12-20", fetchedAt: "2026-12-23T00:00:00.000Z" }),
     validate: async () => h.validateResult || { ok: true, validation: {} },
     broadcast: async (c) => { h.sent.push(c); return h.broadcastResult; },
-    confirm: async (c) => { h.confirms = (h.confirms || 0) + 1; if (!h.landed) return null; const ch = Credential.deserialize(c).challenge; return { txId: `0x${"cd".repeat(32)}`, amountAtomic: h.landedAmount ?? BigInt(ch.request.amount) }; },
+    // The chain as the engine reads it: readable, and either showing the transfer final or showing no receipt
+    // (its head at the harness clock). A chain that cannot be read is scripts/test-credits-purchase-chain.js.
+    confirm: async (c) => { h.confirms = (h.confirms || 0) + 1; if (!h.landed) return { state: "absent", headTimeMs: h.now }; const ch = Credential.deserialize(c).challenge; return { txId: `0x${"cd".repeat(32)}`, amountAtomic: h.landedAmount ?? BigInt(ch.request.amount) }; },
     txHashOf: () => `0x${"cd".repeat(32)}`, validBeforeMs: () => h.now + 60_000, highS: () => false,
     replayGuard: h.guard, recordOwed: async (row) => { if (h.owedFails) return "failed"; h.owed.push(row); return "minted"; }, ledgerHolds: async () => Boolean(h.ledgerHolds),
-    recordSanctions: async (ev) => { h.events.push(ev); }, onPushRefused: async (c, ctx) => { h.pushes = [...(h.pushes || []), ctx]; },
+    recordSanctions: async (ev) => { h.events.push(ev); }, pushTransfer: async (c) => { h.pushes = [...(h.pushes || []), c]; return h.pushTransfer || null; },
     confirmBoundMs: o.confirmBoundMs ?? 50, now: () => h.now, log: () => {},
   });
   h.offer = (keyId = "key_1", packKey = "credits-10", idem = "idem-1", extra = {}) => {

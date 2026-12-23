@@ -62,38 +62,57 @@ export function createPurchaseScreen({
     if (blocked) return { verdict: "blocked", address: blocked, publishDate, fetchedAt };
     return { verdict: "clear", publishDate, fetchedAt };
   }
-  return { screen, listsUnavailable };
+  /** Both lists' fetch times and publication dates in one string: it moves when either list is refreshed. */
+  function listsMark() {
+    const part = (read) => { try { const a = read(); return `${a?.fetchedAt ?? ""}@${a?.publishDate ?? ""}`; } catch { return "unread"; } };
+    return `${part(evmAge)}|${part(fullAge)}`;
+  }
+  return { screen, listsUnavailable, listsMark };
 }
 
 /**
  * THE RE-SCREEN, run after each list refresh: the stored paying addresses of
  * purchases already credited are screened again. A hit freezes the whole key
- * (src/credits.js walletTopup.freezeListed) and records one `blocked-credit`
- * event carrying the unspent credit the wallet's payments still fund, due for
- * report 10 business days from the list's publication date. Nothing is
- * credited, repaid or moved by it. Answers { screened, hits }.
+ * (src/credits.js walletTopup.freezeListed) and records ONE `blocked-credit`
+ * event per key and listed wallet, carrying the unspent credit THAT wallet's
+ * payments still fund on the key (never the key's whole wallet-bought
+ * balance, and never the same cents twice), due for report 10 business days
+ * from the list's publication date. Nothing is credited, repaid or moved by
+ * it. Answers { screened, hits, events }.
  *   rows()            credited purchase rows ({ id, keyId, payer, payers, tx, tokenLabel })
- *   fundedKeys()      src/credits.js walletTopup.fundedKeys
+ *   fundedKeys()      src/credits.js walletTopup.fundedKeys ({ keyId, bySession: { purchase id: unspent cents } })
  *   freeze(keyId), recordSanctions(ev), mark(id, patch)
  */
 export async function rescreenWalletFundedKeys({ rows, screen, fundedKeys, freeze, recordSanctions, mark = async () => {}, log = console.warn, now = () => Date.now() } = {}) {
   const first = screen([]);
-  if (first.verdict === "unavailable") return { screened: 0, hits: 0, skipped: "lists unavailable" };
+  if (first.verdict === "unavailable") return { screened: 0, hits: 0, events: 0, skipped: "lists unavailable" };
   const credited = await rows();
-  let funded = null, hits = 0, screened = 0;
+  let hits = 0, screened = 0, events = 0;
+  // key and listed address -> the rows that wallet paid on that key
+  const groups = new Map();
   for (const row of credited) {
     if (row.listedAt) continue;
     screened++;
     const v = screen(Array.isArray(row.payers) && row.payers.length ? row.payers : [row.payer]);
     if (v.verdict !== "listed") continue;
     hits++;
-    if (!funded) funded = await fundedKeys();
-    const key = funded.find((k) => k.keyId === row.keyId) || null;
-    try { await freeze(row.keyId); } catch (e) { log(`[credits-purchase] re-screen: key ${row.keyId} could not be frozen (${String(e?.message || e).slice(0, 80)}); tried again at the next refresh`); continue; }
-    try {
-      await recordSanctions({ kind: "blocked-credit", address: v.address || row.payer, rail: "mpp-tempo", network: "tempo", amountUsd: (Number(key?.unspentCents) || 0) / 100, asset: row.tokenLabel || null, route: "/api/credits/purchases", listPublishDate: v.publishDate || null, via: "credits-purchase-rescreen", paymentRef: row.tx, dueFrom: Date.parse(String(v.publishDate || "")) || null, detail: `credits purchase ${row.id}: the paying wallet was listed after the credit; key ${row.keyId} frozen, the unspent credit its payments fund is held` });
-    } catch { /* the freeze stands; the next refresh records it */ continue; }
-    await mark(row.id, { listedAt: now(), listPublishDate: v.publishDate || null });
+    const address = v.address || row.payer;
+    const k = `${row.keyId}|${address}`;
+    const g = groups.get(k) || { keyId: row.keyId, address, publishDate: v.publishDate || null, rows: [] };
+    g.rows.push(row);
+    groups.set(k, g);
   }
-  return { screened, hits };
+  if (!groups.size) return { screened, hits, events };
+  const funded = await fundedKeys();
+  for (const g of groups.values()) {
+    try { await freeze(g.keyId); } catch (e) { log(`[credits-purchase] re-screen: key ${g.keyId} could not be frozen (${String(e?.message || e).slice(0, 80)}); tried again at the next refresh`); continue; }
+    const key = funded.find((k) => k.keyId === g.keyId) || null;
+    const cents = g.rows.reduce((a, r) => a + (Number(key?.bySession?.[r.id]) || 0), 0);
+    try {
+      await recordSanctions({ kind: "blocked-credit", address: g.address, rail: "mpp-tempo", network: "tempo", amountUsd: cents / 100, asset: g.rows[0].tokenLabel || null, route: "/api/credits/purchases", listPublishDate: g.publishDate, via: "credits-purchase-rescreen", paymentRef: g.rows[0].tx, dueFrom: Date.parse(String(g.publishDate || "")) || null, detail: `credits purchase${g.rows.length > 1 ? "s" : ""} ${g.rows.map((r) => r.id).join(", ").slice(0, 300)}: the paying wallet was listed after the credit; key ${g.keyId} frozen, the unspent credit its payments fund is held` });
+      events++;
+    } catch { /* the freeze stands; the next refresh records it */ continue; }
+    for (const r of g.rows) await mark(r.id, { listedAt: now(), listPublishDate: g.publishDate });
+  }
+  return { screened, hits, events };
 }

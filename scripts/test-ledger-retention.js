@@ -94,7 +94,7 @@ const later = NOW + 8 * 365 * 86_400_000; // eight years on: every row above is 
 {
   const src = serverSource();
   const wired = src.split("\n").filter((l) => /startLedgerRetention\(/.test(l) && !/^\s*(\/\/|import)/.test(l));
-  ok(wired.length === 1 && wired[0].trim() === "startLedgerRetention({ stores: () => ({ credits: _credits, reports: _humanCheckout }) });", `the server starts the daily pass unconditionally, with the purchase stores (${JSON.stringify(wired)})`);
+  ok(wired.length === 1 && wired[0].trim() === "startLedgerRetention({ stores: () => ({ credits: _credits, reports: _humanCheckout, creditPurchases: creditPurchaseRecords() }) });", `the server starts the daily pass unconditionally, with the purchase stores (${JSON.stringify(wired)})`);
   const mod = readFileSync(new URL("../src/ledger-retention.js", import.meta.url), "utf8");
   ok(/leased\("ledger-retention"/.test(mod) && /contained\("ledger-retention"/.test(mod), "the pass runs under its lease and inside a contained turn");
 }

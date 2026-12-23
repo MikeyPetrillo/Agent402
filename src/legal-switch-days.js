@@ -64,5 +64,13 @@ export function legalSwitchDate(own, name, { on, textDate, today = new Date().to
   return latest;
 }
 
+/** The day `name` was last turned on, while it is on; null when it is off or no day is recorded. */
+export function legalSwitchDay(name) {
+  const d = days[name];
+  return d && d.on === true && DAY_RE.test(String(d.day || "")) ? d.day : null;
+}
+
 /** Test seam. */
 export function __resetLegalSwitchDaysForTest() { days = {}; doc = null; }
+/** Test seam: the kept state as a boot would have read it. */
+export function __setLegalSwitchDaysForTest(next) { days = next && typeof next === "object" ? { ...next } : {}; }

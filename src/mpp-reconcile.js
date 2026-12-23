@@ -89,9 +89,11 @@ export const MISMATCH_CATEGORIES = Object.freeze(CATEGORIES.filter((k) => k !== 
 const DAY_MS = 86_400_000;
 const MATCH_MARGIN_MS = 60 * 60_000;         // look this far past each edge when matching
 const EPS_USD = 0.000001;                    // one base unit of a 6-decimal stablecoin
-const TEMPO_WIRES = new Set(["mpp-tempo", "mpp-tempo-subscription"]);
+// "mpp-tempo-credits": a credits pack paid from a wallet (src/credits-purchase.js). It is
+// a transfer to the same recipient, booked under its hash, so it is matched like any other.
+const TEMPO_WIRES = new Set(["mpp-tempo", "mpp-tempo-subscription", "mpp-tempo-credits"]);
 const TEMPO_NETWORKS = new Set(["tempo", "eip155:4217"]);
-const MPP_WIRES = new Set(["mpp", "mpp-tempo", "mpp-stripe", "mpp-tempo-subscription"]);
+const MPP_WIRES = new Set(["mpp", "mpp-tempo", "mpp-stripe", "mpp-tempo-subscription", "mpp-tempo-credits"]);
 const SESSION_WIRE = "mpp-session";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const RPC_CHUNK_BLOCKS = 99_000;             // rpc.tempo.xyz caps eth_getLogs at 100k blocks

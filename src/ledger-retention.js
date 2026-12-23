@@ -15,6 +15,10 @@
 //     (src/human-checkout.js): deleted 7 years after the purchase (never one
 //     whose refund is owed). Like the refusal records, these parts always
 //     apply, whatever LEDGER_RETENTION says: /privacy states the periods.
+//   - records of a credits top-up paid from a wallet
+//     (src/credits-purchase.js): 10 years after their last change; one still
+//     open, or held as blocked, is never removed. A money record: counted in
+//     a dry run, removed only under LEDGER_RETENTION=apply.
 //
 // DRY RUN BY DEFAULT. A daily pass under the lease `ledger-retention` counts
 // what is past its period and logs the counts; it deletes only while
@@ -62,6 +66,7 @@ export function purchaseRecordDeps(stores) {
   return {
     creditKeys: async (o) => { const s = of().credits; return s?.pruneRetention ? s.pruneRetention(o) : { due: 0, removed: 0, skipped: "store off" }; },
     cardReports: async (o) => { const s = of().reports; return s?.pruneRetention ? s.pruneRetention(o) : { due: 0, removed: 0, skipped: "store off" }; },
+    creditPurchases: async (o) => { const s = of().creditPurchases; return s?.pruneRetention ? s.pruneRetention(o) : { due: 0, removed: 0, skipped: "store off" }; },
   };
 }
 
@@ -83,6 +88,7 @@ export async function runLedgerRetention({ now = Date.now(), env = process.env, 
     await part("sales", () => d.sales(yearsBefore(now, s.salesYears), { apply: s.apply }));
     await part("refunds", () => d.refunds(yearsBefore(now, s.refundYears), { apply: s.apply, remittedBefore: yearsBefore(now, REMITTED_RETENTION_YEARS) }));
     await part("sanctions", () => d.sanctions({ apply: s.apply, now }));
+    if (typeof d.creditPurchases === "function") await part("creditPurchases", () => d.creditPurchases({ apply: s.apply, now }));
   }
   for (const k of ALWAYS_APPLIED_PARTS) if (typeof d[k] === "function") await part(k, () => d[k]({ apply: true, now }));
   const line = Object.entries(out.parts).map(([k, v]) => (v.error ? `${k} error (${v.error})` : `${k} ${v.due} past retention${s.apply || ALWAYS_APPLIED_PARTS.includes(k) ? `${v.reduced ? `, ${v.reduced} reduced` : ""}, ${v.removed} removed` : ""}`)).join("; ");

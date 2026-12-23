@@ -14,6 +14,13 @@
 //     never sent again here; the operator then records it paid by another
 //     method or hands it back to the balance, where unclaimed it follows the
 //     unclaimed-property path.
+//   - Prepaid credits a wallet paid for (a top-up over MPP,
+//     src/credits-purchase.js): the unspent share each wallet payment still
+//     funds is booked as owed in the refund ledger to the wallet that paid,
+//     keyed on that payment's transaction (so a second pass books nothing),
+//     and the existing human-run refund job repays it. Nothing is sent from
+//     here. Such a key reads `owed-by-hand` once every share is booked, and
+//     its request closes when the ledger shows the share paid.
 //   - Card monitors: the unused part of the period paid, measured from the
 //     wind-down's start (stamped once in the run's book by the first live
 //     pass, so every pass and replica computes the same amount for the same
@@ -164,7 +171,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
     const walletOpen = wallet.filter((w) => !walletDone.some((b) => b.subId === w.subId && (b.state === "done" || b.state === "needs-other-method")));
     const needs = [...by("needs-other-method").map((k) => usd(k.cents)), ...booked.filter((b) => b.state === "needs-other-method").map((b) => usd(b.cents))];
     return {
-      credits: { refund: bucket(by("refund")), pending: bucket(by("pending")), held: bucket(by("held")), skipped: bucket(by("skipped")), needsOtherMethod: bucket(by("needs-other-method")), done: bucket(by("done")) },
+      credits: { refund: bucket(by("refund")), pending: bucket(by("pending")), held: bucket(by("held")), skipped: bucket(by("skipped")), needsOtherMethod: bucket(by("needs-other-method")), done: bucket(by("done")), owedByHand: bucket(by("owed-by-hand")) },
       cardMonitors: { toRefund: cardOpen.filter((c) => !c.disputed).length, disputedSkipped: cardOpen.filter((c) => c.disputed).length, refunded: { count: cardDone.filter((b) => b.state === "done").length, usd: sumUsd(cardDone.filter((b) => b.state === "done").map((b) => usd(b.cents))) }, needsOtherMethod: cardDone.filter((b) => b.state === "needs-other-method").length },
       walletMonitors: { toBook: walletOpen.length, usd: sumUsd(walletOpen.map((w) => Math.floor((Number(w.priceUsd) || 0) * 100 * w.fraction) / 100)), booked: walletDone.filter((b) => b.state === "done").length, needsOtherMethod: walletDone.filter((b) => b.state === "needs-other-method").length },
       needsOtherMethod: { count: needs.length, usd: sumUsd(needs) },
@@ -200,7 +207,7 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
   }
   async function runPass({ limit = 20 } = {}) {
     const startMs = await startedAt();
-    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
+    const out = { credits: { refunded: 0, pending: 0, skipped: 0, inFlight: 0, needsOtherMethod: 0, bookedOwed: 0, errors: 0, usd: 0 }, cardMonitors: { done: 0, skipped: 0, needsOtherMethod: 0, errors: 0 }, walletMonitors: { booked: 0, needsOtherMethod: 0, errors: 0 } };
     let n = 0;
     const keys = credits ? (await credits.windDownPlan()).filter((k) => k.cls === "refund" || k.cls === "pending") : [];
     const sent = new Set();
@@ -222,6 +229,8 @@ export function createWindDownRun({ credits = null, subs = null, mppSubs = null,
       for (const k of await credits.windDownPlan()) {
         if (!sent.has(k.keyId)) continue;
         if (k.cls === "needs-other-method") out.credits.needsOtherMethod++;
+        // Every share left is booked as owed to the wallet that paid: the hand-run refund repays it.
+        else if (k.cls === "owed-by-hand") out.credits.bookedOwed++;
         else out.credits.pending++;
       }
     }

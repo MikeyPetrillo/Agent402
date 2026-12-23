@@ -173,6 +173,104 @@ export async function confirmTempoSettlement(authorizationHeader, {
   }
 }
 
+// TIP-20 Transfer(address indexed from, address indexed to, uint256 amount)
+const TRANSFER_TOPIC = keccak256(toBytes("Transfer(address,address,uint256)"));
+const hexInt = (v) => { const n = Number.parseInt(String(v || ""), 16); return Number.isFinite(n) ? n : null; };
+
+/**
+ * WHAT THE CHAIN SAYS of a pull credential's transaction, in one of five
+ * words, so a caller can tell "it did not land" from "the chain could not be
+ * read" (confirmTempoSettlement answers null for both, which is right for its
+ * caller and wrong for one that must decide a payment is over):
+ *
+ *   final     { txId, amountAtomic, currency, bound, exact }  a finalized,
+ *             successful transaction that moved a token in `currencies` to
+ *             the recipient. `bound`: under this challenge's memo. `exact`:
+ *             bound, the challenge's own token and exactly its amount.
+ *   pending   a candidate is on the chain and its block is not finalized yet
+ *   reverted  { txId }  a candidate is finalized and failed, or succeeded and
+ *             moved nothing to the recipient
+ *   absent    { headTimeMs }  every candidate was read and none has a receipt;
+ *             `headTimeMs` is the head block's own time, read BEFORE the
+ *             receipts, so a transaction whose validity ended before it can
+ *             no longer be included
+ *   unknown   a read failed, or the credential is not a pull credential
+ *
+ * One pass, each read bounded by `rpcTimeoutMs`. Never throws.
+ */
+export async function tempoPullOutcome(authorizationHeader, {
+  rpcUrl = process.env.TEMPO_RPC_URL || "https://rpc.tempo.xyz",
+  fetchImpl = fetch,
+  rpcTimeoutMs = 4000,
+  currencies = null,
+} = {}) {
+  const unknown = (why) => ({ state: "unknown", why: String(why || "").slice(0, 60) });
+  try {
+    const credential = readCredential(authorizationHeader);
+    const ch = credential?.challenge;
+    const payload = credential?.payload;
+    if (!ch || ch.method !== "tempo" || payload?.type !== "transaction") return unknown("not a pull credential");
+    const r = ch.request || {};
+    const currency = String(r.currency || "").toLowerCase();
+    const recipient = String(r.recipient || "").toLowerCase();
+    let amount;
+    try { amount = BigInt(String(r.amount)); } catch { return unknown("challenge amount"); }
+    if (!currency.startsWith("0x") || !recipient.startsWith("0x") || !(amount > 0n)) return unknown("challenge request");
+    const accepted = new Set([currency, ...(Array.isArray(currencies) ? currencies : []).map((c) => String(c).toLowerCase())]);
+    const candidates = candidateTxIds(payload.signature);
+    const sponsoredId = ch.request?.methodDetails?.feePayer === true ? sponsoredTxIdFor(ch.id) : null;
+    if (sponsoredId && !candidates.includes(sponsoredId)) candidates.push(sponsoredId);
+    if (!candidates.length) return unknown("no transaction id");
+    // The head first: a receipt read after it that finds nothing is a
+    // statement about a chain at least this far along.
+    let head;
+    try { head = await rpcCall(fetchImpl, rpcUrl, "eth_getBlockByNumber", ["latest", false], rpcTimeoutMs); } catch (e) { return unknown(e?.name === "TimeoutError" ? "timeout" : e?.message || e); }
+    const headSeconds = hexInt(head?.timestamp);
+    if (headSeconds == null) return unknown("head block time");
+    let failed = null, pending = false, reverted = null;
+    for (const txId of candidates) {
+      let receipt;
+      try { receipt = await rpcCall(fetchImpl, rpcUrl, "eth_getTransactionReceipt", [txId], rpcTimeoutMs); }
+      catch (e) { failed = e?.name === "TimeoutError" ? "timeout" : String(e?.message || e); continue; }
+      if (!receipt) continue;
+      let fin;
+      try { fin = await rpcCall(fetchImpl, rpcUrl, "eth_getBlockByNumber", ["finalized", false], rpcTimeoutMs); } catch (e) { failed = String(e?.message || e); continue; }
+      const finalized = hexInt(fin?.number), included = hexInt(receipt.blockNumber);
+      if (finalized == null || included == null) { failed = "block number"; continue; }
+      if (included > finalized) { pending = true; continue; }
+      if (receipt.status !== "0x1") { reverted = txId; continue; }
+      // The transfer to the recipient: one under this challenge's memo first,
+      // else any transfer of an accepted token (money that arrived all the same).
+      let best = null;
+      for (const log of receipt.logs || []) {
+        const token = String(log.address || "").toLowerCase();
+        if (!accepted.has(token)) continue;
+        const topics = log.topics || [];
+        const memo = topics[0] === TRANSFER_WITH_MEMO_TOPIC, plain = topics[0] === TRANSFER_TOPIC;
+        if (!memo && !plain) continue;
+        if (`0x${String(topics[2] || "").slice(-40)}`.toLowerCase() !== recipient) continue;
+        let value;
+        try { value = BigInt(log.data); } catch { continue; }
+        if (!(value > 0n)) continue;
+        const bound = memo && memoBoundToChallenge(topics[3], ch.id);
+        const exact = bound && token === currency && value === amount;
+        const rank = exact ? 3 : bound ? 2 : 1;
+        if (!best || rank > best.rank) best = { rank, value, token, bound, exact };
+      }
+      if (best) return { state: "final", txId, amountAtomic: best.value, currency: best.token, bound: best.bound, exact: best.exact };
+      reverted = txId;
+    }
+    if (pending) return { state: "pending" };
+    if (failed) return unknown(failed);
+    // A finalized failure spent the account's nonce: no other form of the
+    // same transaction can land after it.
+    if (reverted) return { state: "reverted", txId: reverted };
+    return { state: "absent", headTimeMs: headSeconds * 1000 };
+  } catch (e) {
+    return unknown(e?.message || e);
+  }
+}
+
 /** The account that sent a PUSH credential's transfer, read from the chain:
  *  the `from` of the TransferWithMemo log in the named transaction that pays
  *  the challenge's recipient at least the challenge's amount in the
