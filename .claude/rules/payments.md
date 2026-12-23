@@ -176,16 +176,24 @@ Loaded when a payment-path file is read. The settlement-ordering rule in the roo
   `awaitingApproval`, a refused purchase is recorded with the outcome `approval`, and both read `creditsRefunds=owed` at once and are
   listed on `/__operator/credits.json` (`refundApprovalsOwed`, `refusalsAwaitingApproval`). It is sent only inside a request the
   operator makes: `POST /__operator/credits/refund-approve {keyId, live: true}` (`approveRefundRequest`),
-  `POST /__operator/credits/refusal-refund {session, live: true}` (`approveRefusalRefund`), the wind-down pass and an approved fraud
-  review; each screens the paying wallet again, and without `live: true` the two routes answer what waits and send nothing. A send that
-  fails is owed and needs an approval again. A card payment is refunded as before (`scripts/test-credits-usdc-refunds.js`). Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
+  `POST /__operator/credits/refusal-refund {session, live: true}` (`approveRefusalRefund`), the wind-down pass and a fraud review
+  approved with `live: true` (`POST /__operator/credits/fraud-refund` sends the card shares as before and holds a stablecoin share
+  without it); each screens the paying wallet again, and without `live: true` the two routes answer what waits and send nothing, from
+  the lookup the live call makes (`refundApprovalPreview`). A send that fails is owed and needs an approval again. An approved refusal
+  is one refund across servers: its send carries an idempotency key made from the session and the row's stamp, a failed send is written
+  `failed@<ms>` (a new stamp) and never over a row another server recorded refunded (`setRefusal` `unless`). A request that also holds
+  a share not done for another reason answers `retryUsd` beside `awaitingUsd`, and the holder is told to ask again for that share. A
+  claim's `refunded` is true only once the refund was sent, and the pages and the refusal email say "will be refunded" until then. A card
+  payment is refunded as before (`scripts/test-credits-usdc-refunds.js`; on the database, `scripts/test-credits-pg.js`). Redemptions are listed on `/__operator/credits.json` (`promoRedemptions`) (`scripts/test-credits-promo.js`).
   `CREDITS_CRYPTO=on` (default off; read only while credits are on sale, `creditsCryptoOn`) is what offers that method: off, the pack
   and top-up checkouts send `excluded_payment_method_types: ["crypto"]`; every surface that says how credits are bought reads
   `creditsPayPhrase()` ("card", or "card or crypto (USDC)" while on), never a typed method (`scripts/test-credits-promo.js`).
   The method is withheld (`noCrypto`, the card and every other method stay, nothing refused or capped) on a checkout whose visitor the
   CDN places in a region on `CRYPTO_WITHHELD_REGIONS` (`src/credits-crypto-region.js`: New York, from `cf-region-code` on a request
-  the CDN carried) and on a top-up of a balance whose billing location on record is there (its state, or its ZIP code's); an unknown
-  location withholds nothing.
+  the CDN carried) and on a checkout, a new balance or a top-up, of a signed-in account one of whose balances is billed there: its own
+  billing location (the state's code, the state spelled out, or the state its ZIP code is in) or the region code a top-up billed there
+  left on the balance (`cryptoWithheld` on the key's record, set in `topUp`; the key keeps no other billing location of a top-up). An
+  unknown location withholds nothing.
 - **Personal-use credits (US only):** `CREDITS_PERSONAL_US=on` (default off; read only while credits are on sale,
   `creditsPersonalUsOn`, `src/credits-sales.js`) adds "Personal use (US only)" to the checkout's use question for a buyer the CDN
   places in the US; every other buyer's checkout is unchanged. A personal purchase or top-up without a US billing address and a card issued in the US

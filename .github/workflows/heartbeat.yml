@@ -2140,9 +2140,11 @@ jobs:
               ;;
           esac
 
-      # Credits purchases refused by the daily limit whose card refund failed
-      # (src/credits.js): one word on /api/gateway-status. owed pages; ok
-      # closes; unknown does neither. Session ids stay on the operator view.
+      # Credits refunds a person has to make or approve (src/credits.js): a
+      # refused purchase or a holder's request whose card refund failed, a
+      # dispute to review, and a refund of a payment made in USDC, which waits
+      # for approval. One word on /api/gateway-status. owed pages; ok closes;
+      # unknown does neither. Session and key ids stay on the operator view.
       - name: Credits refunds check (alarm when a refused purchase was not refunded)
         if: always()
         continue-on-error: true
@@ -2158,7 +2160,7 @@ jobs:
           OPEN=$(ISSUE_TITLE="$TITLE" ISSUE_OWNER="${GITHUB_REPOSITORY%%/*}" gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$TITLE\"" --json number,title,author --jq '[.[] | select(.title == env.ISSUE_TITLE) | select((.author.login // "" | ascii_downcase) as $a | $a == "github-actions[bot]" or $a == "app/github-actions" or $a == (env.ISSUE_OWNER | ascii_downcase))][0].number // empty' 2>/dev/null || echo "")
           case "$WORD" in
             owed)
-              BODY="/api/gateway-status reports creditsRefunds.status=owed at $(date -u +%FT%TZ): a credits purchase was refused (the daily purchase limit, or an EU or UK billing address without a VAT number), issued no key, and its automatic card refund failed. Read the session ids on /__operator/credits.json (refusalsToRefund), refund each payment in the Stripe dashboard, then POST /__operator/credits/refusal-refunded {\"session\":\"cs_...\"}. Auto-closes when nothing is owed."
+              BODY="/api/gateway-status reports creditsRefunds.status=owed at $(date -u +%FT%TZ): a credits purchase was refused (the daily purchase limit, or an EU or UK billing address without a VAT number), issued no key, and its automatic card refund failed. Read the session ids on /__operator/credits.json (refusalsToRefund), refund each payment in the Stripe dashboard, then POST /__operator/credits/refusal-refunded {\"session\":\"cs_...\"}. It also reads owed while a refund of a payment made in USDC waits for approval (refundApprovalsOwed and refusalsAwaitingApproval on the same view). Auto-closes when nothing is owed."
               if [ -z "$OPEN" ]; then
                 node scripts/check-issue.js --title "$TITLE" --trust-owner >/dev/null 2>&1 || echo "issue create failed"
               fi
